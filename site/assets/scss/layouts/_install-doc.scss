@@ -1,0 +1,656 @@
+// Install docs page POC: course-style layout, Space Grotesk, column-wide hero eyebrow, shell chrome.
+
+@import "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400%3B500%3B600&family=Space+Grotesk:wght@400%3B500%3B600%3B700&display=swap";
+
+body.install-doc-poc {
+  --install-page-gutter: clamp(2.25rem, 20vw, 20rem);
+  --install-copper: #d98d65;
+  --install-copper-soft: rgba(217, 141, 101, 0.35);
+  --install-shell-bg: #f2f1ef;
+  --install-shell-elevated: #faf9f8;
+  --install-nav-bg: #ebe9e6;
+  --install-nav-ink: #1a1a1a;
+  --install-nav-muted: #5c5c5c;
+  --install-surface: #fbfaf9;
+  --install-hero-inner-bg: rgba(217, 141, 101, 0.08);
+  --install-ink: #0f172a;
+  --install-muted: #64748b;
+  --install-rule: rgba(15, 23, 42, 0.12);
+  --install-chip-bg: #ede8e4;
+  --install-chip-fg: #8b4a32;
+  --install-radius: 3px;
+
+  .wrap.container-xxl {
+    background: var(--install-shell-bg);
+  }
+
+  .content {
+    padding-left: var(--install-page-gutter);
+    background: var(--install-shell-bg);
+  }
+
+  // Same token + weight as .install-doc-poc__hero-inner border (0.5px often
+  // rasterizes as a bright 1px line on dark backgrounds).
+  .sticky-top {
+    background: var(--install-nav-bg);
+    border-bottom: 1px solid var(--install-rule);
+  }
+
+  // Match hero/card rule color (not copper accent strip).
+  .header-bar {
+    border-image: none;
+    border-top: 1px solid var(--install-rule);
+  }
+
+  .navbar,
+  .doks-subnavbar {
+    background-color: var(--install-nav-bg) !important;
+    border-bottom: none !important;
+    box-shadow: none;
+  }
+
+  .navbar-light .navbar-brand,
+  .navbar-light .navbar-nav .nav-link,
+  .navbar-light .navbar-text,
+  .navbar-light .navbar-text a {
+    color: var(--install-nav-ink) !important;
+  }
+
+  .navbar-light .navbar-nav .nav-link:hover,
+  .navbar-light .navbar-nav .nav-link:focus {
+    color: var(--install-copper) !important;
+  }
+
+  .navbar-light .navbar-nav .nav-link.active {
+    color: #2563eb !important;
+  }
+
+  .navbar .btn-link {
+    color: var(--install-nav-muted) !important;
+  }
+
+  .navbar .btn-link:hover {
+    color: var(--install-nav-ink) !important;
+  }
+
+  .form-control.is-search {
+    background: rgba(255, 255, 255, 0.65);
+    border-color: var(--install-rule);
+  }
+
+  // Tighter shell chrome (brand, search, icons) on install POC.
+  .doks-navbar.navbar {
+    --bs-navbar-padding-y: 0.4rem;
+  }
+
+  .doks-navbar > .container-xxl,
+  .doks-navbar > .container-fluid {
+    align-items: center;
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
+  }
+
+  // py-lg-1 on #offcanvasDoks shifts inner row vs brand; strip on this page.
+  .install-doc-poc__offcanvas.offcanvas {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  .doks-navbar .navbar-brand-version {
+    align-items: center;
+    align-self: center;
+    margin-right: 0.65rem !important;
+  }
+
+  .doks-navbar .navbar-brand {
+    font-size: clamp(0.95rem, 1.8vw, 1.05rem) !important;
+    letter-spacing: 0.02em;
+    line-height: 1.2;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  .doks-navbar .navbar-version {
+    font-size: 0.65rem !important;
+    line-height: 1.2;
+  }
+
+  // Bootstrap navbar-expand sets offcanvas-body to flex row + stretch; center
+  // every chunk on one cross-axis with the brand.
+  @include media-breakpoint-up(lg) {
+    .navbar-expand-lg .offcanvas.install-doc-poc__offcanvas .offcanvas-body {
+      align-items: center !important;
+    }
+
+    .navbar-expand-lg .offcanvas.install-doc-poc__offcanvas .offcanvas-body > * {
+      align-self: center;
+    }
+
+    #offcanvasDoks .offcanvas-body .nav.flex-column.flex-lg-row {
+      align-items: center;
+    }
+  }
+
+  .doks-navbar .doks-search {
+    align-self: center;
+    display: flex;
+    align-items: center;
+  }
+
+  .doks-navbar #mode.btn-link,
+  .doks-navbar #mode.btn {
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
+    line-height: 1;
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+
+  .doks-navbar .form-control.is-search {
+    font-size: 0.78rem;
+    min-height: 2rem;
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+
+  .doks-navbar .btn.btn-menu svg,
+  .doks-navbar #mode svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .doks-navbar .social-link svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .doks-navbar .btn.btn-link,
+  .doks-navbar .gh-stars-link {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .doks-navbar .gh-stars-count {
+    font-size: 0.72rem;
+  }
+
+  .install-doc-poc__navbar-crumbs {
+    align-self: center;
+    margin-top: 0 !important;
+    min-width: 0;
+  }
+
+  .install-doc-poc__breadcrumb-list--navbar {
+    margin: 0;
+    font-size: 0.58rem;
+    line-height: 1.25;
+  }
+
+  .install-doc-poc__navbar-crumbs .install-doc-poc__breadcrumb-list--navbar {
+    align-items: center;
+  }
+
+  .install-doc-poc__main {
+    font-family: "Space Grotesk", $font-family-sans-serif;
+    font-size: 0.9375rem;
+    color: var(--install-ink);
+    padding-top: 0.5rem;
+    padding-bottom: 3rem;
+  }
+
+  .install-doc-poc__breadcrumb-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 1.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+    font-family: "JetBrains Mono", $font-family-monospace;
+    font-size: 0.66rem;
+    letter-spacing: 0.06em;
+    color: var(--install-muted);
+
+    a {
+      color: var(--install-copper);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    li[aria-current="page"] {
+      color: var(--install-ink);
+      font-weight: 600;
+    }
+  }
+
+  // One bordered card: rounded on the outer shell; top buffer matches title
+  // panel (no inner radius); eyebrow strip is flat between buffer and title.
+  .install-doc-poc__hero {
+    margin-top: 4rem;
+    margin-bottom: 2rem;
+    border: 1px solid var(--install-rule);
+    border-radius: var(--install-radius);
+    overflow: hidden;
+    background: var(--install-shell-elevated);
+  }
+
+  .install-doc-poc__hero-top-buffer {
+    border-radius: 0;
+    min-height: 0.35rem;
+    padding: 1.5rem 1.35rem 0.5rem;
+    box-sizing: border-box;
+    background: linear-gradient(180deg, var(--install-hero-inner-bg), transparent 48%), var(--install-shell-elevated);
+  }
+
+  .install-doc-poc__eyebrow-bar {
+    width: 100%;
+    box-sizing: border-box;
+    border-radius: 0;
+    background: var(--install-copper);
+    padding: 0.45rem 1.35rem 0.42rem;
+  }
+
+  .install-doc-poc__eyebrow-text {
+    display: block;
+    font-family: "JetBrains Mono", $font-family-monospace;
+    font-size: 0.56rem;
+    font-weight: 600;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: #0a0a0a;
+  }
+
+  .install-doc-poc__hero-inner {
+    padding: 1.1rem 1.35rem 1.25rem;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(180deg, var(--install-hero-inner-bg), transparent 52%), var(--install-shell-elevated);
+  }
+
+  .install-doc-poc__title {
+    font-weight: 700;
+    font-size: clamp(1.4rem, 2.65vw, 0.85rem);
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    margin: 0 0 0.45rem;
+    color: var(--install-ink);
+  }
+
+  .install-doc-poc__lead {
+    font-size: 0.95rem;
+    margin-top: 1rem;
+    line-height: 1.55;
+    color: var(--install-ink);
+
+    p {
+      margin: 0;
+    }
+
+    // Match body `p code` chips (e.g. install.sh). custom.scss `[data-dark-mode] p
+    // code` loads after this file — use full chain + !important so lead wins.
+    p > code,
+    p code,
+    li > code,
+    li code {
+      font-family: "JetBrains Mono", $font-family-monospace !important;
+      font-size: 0.86em !important;
+      font-weight: 500 !important;
+      font-style: normal !important;
+      line-height: 1.35 !important;
+      color: var(--install-chip-fg) !important;
+      background-color: var(--install-chip-bg) !important;
+      background-image: none !important;
+      border: 1px solid rgba(217, 141, 101, 0.28) !important;
+      border-radius: var(--install-radius) !important;
+      padding: 0.12em 0.45em !important;
+      margin: 0 !important;
+      text-decoration: none !important;
+      display: inline !important;
+      vertical-align: baseline;
+    }
+  }
+
+  .install-doc-poc__lead:empty {
+    display: none;
+  }
+
+  .install-doc-poc__body {
+    counter-reset: inst-sec;
+
+    h2 {
+      counter-increment: inst-sec;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.65rem 0.85rem;
+      margin-top: 2.5rem;
+      margin-bottom: 1rem;
+      padding-bottom: 0.65rem;
+      border-bottom: 1px solid var(--install-rule);
+      font-size: 1.12rem;
+      font-weight: 600;
+      color: var(--install-ink);
+      scroll-margin-top: 5.5rem;
+    }
+
+    h2::before {
+      content: counter(inst-sec, decimal-leading-zero);
+      font-family: "JetBrains Mono", $font-family-monospace;
+      font-weight: 600;
+      font-size: 0.92rem;
+      color: var(--install-copper);
+      letter-spacing: 0.02em;
+    }
+
+    h3 {
+      font-size: 0.96rem;
+      font-weight: 600;
+      margin-top: 1.75rem;
+      color: var(--install-ink);
+      scroll-margin-top: 5.5rem;
+    }
+
+    p,
+    li {
+      line-height: 1.7;
+    }
+
+    p code,
+    li code,
+    td code {
+      font-family: "JetBrains Mono", $font-family-monospace;
+      font-size: 0.86em;
+      font-weight: 500;
+      color: var(--install-chip-fg);
+      background: var(--install-chip-bg);
+      border: 1px solid rgba(217, 141, 101, 0.28);
+      border-radius: var(--install-radius);
+      padding: 0.12em 0.45em;
+    }
+
+    // Tighten vs global .highlight { margin: 40px 0 10px } and .highlight > .chroma { padding: 10px }.
+    .highlight,
+    .highlight-wrapper .highlight {
+      margin: 0.75rem 0 0.65rem;
+      border-radius: var(--install-radius);
+      border: 1px solid var(--install-rule);
+    }
+
+    .highlight > .chroma,
+    .highlight > pre.chroma {
+      border-radius: var(--install-radius);
+      padding: 0;
+    }
+
+    // Line-number gutter: match global .chroma .lntd but without the 7px buffer.
+    .chroma .lntd:first-child {
+      padding: 0 0 0 0.6rem;
+    }
+
+    .chroma .lntd:last-child {
+      padding: 0 0.6rem 0 0;
+    }
+
+    pre {
+      margin: 0;
+    }
+
+    .highlight pre code,
+    pre.chroma code {
+      display: block;
+      padding: 0.5rem 0.65rem;
+      border-radius: var(--install-radius);
+    }
+
+    // _code.scss sets .hljs { padding: 1.5rem !important } on some blocks.
+    .highlight pre code.hljs {
+      padding: 0.5rem 0.65rem !important;
+    }
+
+    // Copy / lang label chips (from _copy-button.scss).
+    .copy-code-button,
+    .chroma [data-lang]::before {
+      border-radius: var(--install-radius);
+    }
+
+    table {
+      border: 1px solid var(--install-rule);
+      border-radius: var(--install-radius);
+      overflow: hidden;
+    }
+
+    table th {
+      font-family: "JetBrains Mono", $font-family-monospace;
+      font-size: 0.65rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--install-muted);
+    }
+
+    .alert {
+      border-radius: var(--install-radius);
+      border-left-width: 4px;
+      border-left-color: var(--install-copper);
+    }
+  }
+
+  .install-toc-card {
+    border: 1px solid var(--install-rule);
+    border-radius: var(--install-radius);
+    background: rgba(255, 255, 255, 0.95);
+  }
+
+  .install-toc-toggle .doks-collapse {
+    display: none;
+  }
+
+  .install-toc-toggle:not(.collapsed) .doks-expand {
+    display: none;
+  }
+
+  .install-toc-toggle:not(.collapsed) .doks-collapse {
+    display: inline-block;
+  }
+
+  .install-toc-toggle-icons {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-left: 0.35rem;
+  }
+
+  // Desktop: rail sits in the viewport vertical middle while scrolling; extra
+  // inset from main column via gutter + padding-left.
+  @include media-breakpoint-up(xl) {
+    .install-doc-layout.row {
+      align-items: stretch;
+
+      --bs-gutter-x: 2.5rem;
+    }
+
+    // Wider rail than a plain col-xl-3 would leave; keep main at 70% of the
+    // row (vs ~75% for col-9) so body copy is not under-sized.
+    .install-doc-layout > .install-doc-poc__main {
+      flex: 0 0 70%;
+      max-width: 70%;
+      width: 70%;
+    }
+
+    .install-doc-layout > .install-doc-poc__rail {
+      flex: 0 0 30%;
+      max-width: 30%;
+      width: 30%;
+    }
+
+    .install-doc-poc__rail {
+      padding-left: clamp(1.25rem, 2.75vw, 2.75rem);
+    }
+
+    // No translateY: it would shift the rail before sticky engages and overlap
+    // the main column. top ≈ 50vh minus half a typical TOC band centers the
+    // block in the viewport while stuck.
+    .install-rail-sticky {
+      position: sticky;
+      top: clamp(5.5rem, calc(50vh - 9rem), 40vh);
+      max-height: calc(100vh - 8rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-left: 0.25rem;
+    }
+  }
+
+  .install-toc-heading {
+    font-family: "JetBrains Mono", $font-family-monospace;
+    font-size: 0.58rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--install-muted);
+    margin-bottom: 0.65rem;
+  }
+
+  .install-toc-nav {
+    ul {
+      padding-left: 0;
+      margin: 0;
+      list-style: none;
+    }
+
+    ul ul {
+      padding-left: 0.65rem;
+      margin-top: 0.25rem;
+    }
+
+    a {
+      position: relative;
+      display: block;
+      padding: 0.4rem 0.15rem 0.4rem 0.5rem;
+      font-family: "JetBrains Mono", $font-family-monospace;
+      font-size: 0.56rem;
+      font-weight: 400;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--install-muted);
+      text-decoration: none;
+      white-space: normal;
+      overflow-wrap: break-word;
+      word-break: break-word;
+      border-left: 2.5px solid transparent;
+      transition: color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    }
+
+    a:hover {
+      color: var(--install-ink);
+    }
+
+    a:focus-visible {
+      outline: 2px solid var(--install-copper);
+      outline-offset: 2px;
+    }
+
+    a.active {
+      color: var(--install-copper);
+      font-weight: 600;
+      border-left-color: var(--install-copper);
+    }
+  }
+
+  footer.footer {
+    background: var(--install-shell-bg);
+    border-top: 1px solid var(--install-rule);
+  }
+}
+
+[data-dark-mode] body.install-doc-poc {
+  --install-shell-bg: #050505;
+  --install-shell-elevated: #101010;
+  --install-nav-bg: #0c0c0c;
+  --install-nav-ink: #f4f4f5;
+  --install-nav-muted: #a1a1aa;
+  --install-surface: #050505;
+  --install-hero-inner-bg: rgba(217, 141, 101, 0.12);
+  --install-ink: #f4f4f5;
+  --install-muted: #a1a1aa;
+  --install-rule: rgba(244, 244, 245, 0.1);
+  --install-chip-bg: #1a1412;
+  --install-chip-fg: #e8b09a;
+
+  // Beat later global `[data-dark-mode] div.sticky-top` (custom.scss) so the
+  // shell matches the hero card edge, not a high-contrast hairline.
+  .sticky-top {
+    background-color: var(--install-nav-bg) !important;
+    border-bottom: 1px solid var(--install-rule);
+  }
+
+  .navbar-light .navbar-brand,
+  .navbar-light .navbar-nav .nav-link,
+  .navbar-light .navbar-text,
+  .navbar-light .navbar-text a {
+    color: var(--install-nav-ink) !important;
+  }
+
+  .navbar-light .navbar-nav .nav-link:hover,
+  .navbar-light .navbar-nav .nav-link:focus {
+    color: var(--install-copper) !important;
+  }
+
+  .navbar-light .navbar-nav .nav-link.active {
+    color: #7ca7c9 !important;
+  }
+
+  .navbar .btn-link {
+    color: var(--install-nav-muted) !important;
+  }
+
+  .navbar .btn-link:hover {
+    color: var(--install-nav-ink) !important;
+  }
+
+  .form-control.is-search {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--install-rule);
+    color: var(--install-nav-ink);
+  }
+
+  // Match breadcrumb link color (sq / docs).
+  .doks-navbar .navbar-version,
+  .doks-navbar #sq-version {
+    color: var(--install-copper) !important;
+    opacity: 1;
+  }
+
+  .install-doc-poc__eyebrow-text {
+    color: #0a0a0a;
+  }
+
+  .install-toc-card {
+    border-color: var(--install-rule);
+    background: rgba(24, 24, 27, 0.75);
+  }
+
+  .install-doc-poc__body {
+    .highlight {
+      border-color: var(--install-rule);
+    }
+
+    table {
+      border-color: var(--install-rule);
+    }
+  }
+
+  .install-toc-nav a {
+    color: var(--install-muted);
+  }
+
+  .install-toc-nav a:hover {
+    color: var(--install-ink);
+  }
+
+  .install-toc-nav a.active {
+    color: var(--install-chip-fg);
+    border-left-color: var(--install-copper);
+  }
+}

@@ -1,4 +1,45 @@
 {{ define "main" }}
+{{- $installPoc := and (eq .Section "docs") (eq .File.ContentBaseName "install") -}}
+{{ if $installPoc -}}
+<div class="row flex-xl-nowrap install-doc-layout gx-xl-4">
+  <main class="col-12 col-xl-9 install-doc-poc__main order-1">
+    <header class="install-doc-poc__hero">
+      <div class="install-doc-poc__hero-top-buffer" aria-hidden="true"></div>
+      <div class="install-doc-poc__eyebrow-bar">
+        <span class="install-doc-poc__eyebrow-text">Documentation</span>
+      </div>
+      <div class="install-doc-poc__hero-inner">
+        <h1 class="install-doc-poc__title">{{ .Title }}</h1>
+        {{- with .Params.lead -}}
+        <div class="install-doc-poc__lead lead">{{ . | markdownify }}</div>
+        {{- end -}}
+      </div>
+    </header>
+    {{- if ne .Params.toc false -}}
+    <div class="d-xl-none mb-3">
+      {{ partial "docs/toc-rail.html" (dict "Context" . "Layout" "mobile") }}
+    </div>
+    {{- end -}}
+    <div class="install-doc-poc__body">
+      {{ .Content }}
+    </div>
+    <div class="page-footer-meta d-flex flex-column flex-md-row justify-content-between">
+      {{ if .Site.Params.lastMod -}}
+        {{ partial "main/last-modified.html" . }}
+      {{ end -}}
+      {{ if .Site.Params.editPage -}}
+        {{ partial "main/edit-page.html" . }}
+      {{ end -}}
+    </div>
+    {{ partial "main/docs-navigation.html" . }}
+  </main>
+  {{- if ne .Params.toc false -}}
+  <aside class="col-xl-3 d-none d-xl-block install-doc-poc__rail order-2" aria-label="{{ i18n "on-this-page" }}">
+    {{ partial "docs/toc-rail.html" (dict "Context" . "Layout" "desktop") }}
+  </aside>
+  {{- end -}}
+</div>
+{{ else -}}
 	<div class="row flex-xl-nowrap">
 		<div class="col-lg-5 col-xl-4 docs-sidebar{{ if ne .Site.Params.options.navbarSticky true }} docs-sidebar-top{{ end }} d-none d-lg-block">
 			<nav {{ if eq .Site.Params.menu.section.collapsibleSidebar false }}id="sidebar-default" {{ end }}class="docs-links" aria-label="Main navigation">
@@ -44,4 +85,5 @@
 			-->
 		</main>
 	</div>
+{{ end -}}
 {{ end }}

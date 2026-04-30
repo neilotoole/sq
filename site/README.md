@@ -363,6 +363,23 @@ including when preparing a numbered revision. Older revisions stay on sq.io. The
 - Use `bun run gen:syntax-css` to regenerate the syntax highlight theme. The themes (light and dark)
   are specified in [generate-syntax-css.sh](./generate-syntax-css.sh).
 
+### Install page theme (POC)
+
+The install doc (`content/en/docs/install.md`) uses a dedicated branch in
+[`layouts/docs/single.html`](layouts/docs/single.html): no left docs sidebar,
+monospace breadcrumb, hero header, numbered section headings, inline code
+“chips,” and the former “On this page” TOC as a **right rail** (mobile
+collapse). The `body` gets class `install-doc-poc` from
+[`layouts/_default/baseof.html`](layouts/_default/baseof.html).
+
+- TOC rail partial: [`layouts/partials/docs/toc-rail.html`](layouts/partials/docs/toc-rail.html).
+- Scroll/active rail script: [`assets/js/docs-toc-rail.js`](assets/js/docs-toc-rail.js) (loaded only for that page from [`layouts/partials/footer/script-footer.html`](layouts/partials/footer/script-footer.html)).
+- Styles: [`assets/scss/layouts/_install-doc.scss`](assets/scss/layouts/_install-doc.scss) (imported from [`assets/scss/critical.scss`](assets/scss/critical.scss)).
+
+**Scaling out:** Reuse the same rail partial and SCSS tokens on other docs
+pages by widening the `ContentBaseName` / section condition and restoring a
+left nav variant if needed.
+
 ### Asciinema
 
 The site makes use of [asciinema](https://asciinema.org) via

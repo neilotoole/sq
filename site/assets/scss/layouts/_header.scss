@@ -140,7 +140,7 @@ button#doks-versions {
 
 .header-bar {
   border-top: 4px solid;
-  border-image-source: linear-gradient(90deg, $primary, #8ed6fb 50%, #d32e9d);
+  border-image-source: linear-gradient(90deg, $primary, #8ed6fb 50%, $gradient-accent-end);
   border-image-slice: 1;
 }
 
@@ -438,7 +438,7 @@ button#doks-versions {
 .btn-menu:hover,
 .btn-doks-light:hover,
 .doks-sidebar-toggle:hover {
-  background: $pink-100;
+  background: $ui-hover-bg;
   border: transparent;
 }
 

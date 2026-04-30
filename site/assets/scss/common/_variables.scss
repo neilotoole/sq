@@ -98,8 +98,14 @@ $purple: #2f5086;
 $brown: #aa9c84;
 
 $blue-300: #8ed6fb;
-$pink-100: #fcfaff;
-$pink-500: #d32e9d;
+
+// Light-mode UI surfaces and gradient stops (neutral; avoids pink/magenta cast).
+$ui-hover-bg: #f1f5f9;
+$gradient-accent-end: #3a5688;
+
+// Legacy names kept for any downstream references; values are neutral blues.
+$pink-100: $ui-hover-bg;
+$pink-500: $gradient-accent-end;
 
 $primary: $purple;
 
