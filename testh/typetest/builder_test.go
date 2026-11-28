@@ -1,6 +1,7 @@
 package typetest_test
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -199,4 +200,21 @@ func TestCase_WithSetupTeardown(t *testing.T) {
 	require.Equal(t, []string{"CREATE SEQUENCE {table}_seq", "SELECT 1"}, c.Setup)
 	require.Equal(t, []string{"DROP SEQUENCE {table}_seq"}, c.Teardown)
 	require.Equal(t, []string{"CREATE SEQUENCE {table}_seq"}, base.Setup, "the base case is unchanged")
+}
+
+// TestCase_WithPerVariant_EveryVariant sets an expectation in each field of
+// PerVariant in turn, so that a variant WithPerVariant doesn't layer fails
+// here, including one added later.
+func TestCase_WithPerVariant_EveryVariant(t *testing.T) {
+	pvType := reflect.TypeFor[typetest.PerVariant]()
+	for i := range pvType.NumField() {
+		field := pvType.Field(i)
+		t.Run(field.Name, func(t *testing.T) {
+			var pv typetest.PerVariant
+			reflect.ValueOf(&pv).Elem().Field(i).Set(reflect.ValueOf(typetest.Want{GeneratedExpr: typetest.Is("x")}))
+			c := intCase("x").WithPerVariant(pv)
+			got := reflect.ValueOf(c.PerVariant).Field(i).Interface().(typetest.Want)
+			require.Equal(t, typetest.Is("x"), got.GeneratedExpr, "PerVariant.%s", field.Name)
+		})
+	}
 }
