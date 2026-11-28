@@ -206,6 +206,11 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	if w.Default.Set {
 		col.Default = w.Default.Val
 	}
+	col.Identity = w.Identity.Val
+	col.AutoIncrement = w.AutoIncrement.Val
+	col.Generated = w.Generated.Val
+	col.GeneratedExpr = w.GeneratedExpr.Val
+	col.Collation = w.Collation
 
 	if w.QueryErr.Set && w.QueryErr.Val == "" {
 		return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: QueryErr is set but empty",
@@ -311,6 +316,11 @@ func layer(dst *Want, src Want) {
 	setIf(&dst.LiteralVal, src.LiteralVal)
 	setIf(&dst.QueryErr, src.QueryErr)
 	setIf(&dst.Nullable, src.Nullable)
+	setIf(&dst.Identity, src.Identity)
+	setIf(&dst.AutoIncrement, src.AutoIncrement)
+	setIf(&dst.Generated, src.Generated)
+	setIf(&dst.GeneratedExpr, src.GeneratedExpr)
+	setIf(&dst.Collation, src.Collation)
 }
 
 func setIf[T any](dst *Opt[T], src Opt[T]) {

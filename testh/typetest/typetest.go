@@ -1,7 +1,9 @@
 // Package typetest is a shared harness for testing how a SQL driver handles
 // each of its database's column types. A driver declares a table of cases,
 // one per column type, and Run checks what sq reports for each: the inspect
-// fields (base_type, column_type, kind, nullable, default_value) from both
+// fields (base_type, column_type, kind, nullable, default_value, the
+// identity, auto_increment and generated flags, generated_expr, and
+// collation where a case sets it) from both
 // the single-table and the source-wide inspect paths, the kind of the query
 // result column, and the values read back through sq's query pipeline.
 //
@@ -198,6 +200,15 @@ type Want struct {
 	// Default is the expected default_value. Defaults to "" (no default).
 	Default Opt[string]
 
+	// GeneratedExpr is the expected generated_expr, the generation
+	// expression of a generated column. Defaults to "".
+	GeneratedExpr Opt[string]
+
+	// Collation is the expected collation. Unlike the other fields, it's
+	// checked only where set: several databases report a collation for every
+	// text column, which says little about the type.
+	Collation Opt[string]
+
 	// QueryErr, if set, records that querying the column fails today. The
 	// error must contain both the column name and this text.
 	QueryErr Opt[string]
@@ -213,6 +224,11 @@ type Want struct {
 	// declares: false for NotNull, true for Nullable. Set it to record a
 	// database reporting a column's nullability wrongly.
 	Nullable Opt[bool]
+
+	// Identity, AutoIncrement and Generated are the expected identity,
+	// auto_increment and generated flags. Each defaults to false, so every
+	// column is checked for a flag it shouldn't have.
+	Identity, AutoIncrement, Generated Opt[bool]
 }
 
 // PerVariant holds expectations that apply to only one Variant of a case,
@@ -357,9 +373,14 @@ type Column struct {
 	// for the other variants.
 	DefaultExpr string
 
-	BaseType   string
-	ColumnType string
-	Default    string
+	BaseType      string
+	ColumnType    string
+	Default       string
+	GeneratedExpr string
+
+	// Collation, if set, is the expected collation. Unset means it isn't
+	// checked (see Want.Collation).
+	Collation Opt[string]
 
 	// QueryErr, if set, is expected text of the column's query error.
 	QueryErr Opt[string]
@@ -369,6 +390,10 @@ type Column struct {
 
 	Variant  Variant
 	Nullable bool
+
+	Identity      bool
+	AutoIncrement bool
+	Generated     bool
 }
 
 // Inserted reports whether c is given a value by the INSERT statements: every

@@ -26,7 +26,8 @@ func TestFormatActual(t *testing.T) {
 	got := formatActual(col, md, "", kind.Decimal, []any{int64(0), "7", nil}, nil)
 	require.Equal(t,
 		`col_int_n (INT, nullable): base_type "int4", column_type "integer", kind int, nullable true, `+
-			`default_value "", query kind decimal, values [int64(0) "7" <nil>]`,
+			`default_value "", identity false, auto_increment false, generated false, generated_expr "", `+
+			`collation "", query kind decimal, values [int64(0) "7" <nil>]`,
 		got)
 
 	got = formatActual(col, md, "", kind.Unknown, nil, nil)

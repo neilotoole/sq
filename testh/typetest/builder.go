@@ -139,6 +139,13 @@ func (c Case) WithWantDefault(s string) Case {
 	return c
 }
 
+// WithWantCollation returns a copy of c expecting every variant's column to
+// report s as its collation. Collation is checked only where it's set.
+func (c Case) WithWantCollation(s string) Case {
+	c.Want.Collation = Is(s)
+	return c
+}
+
 // WithDefaultExpr returns a copy of c with DefaultExpr set to expr: the
 // Defaulted column's default expression, in place of the SQL literal for Val.
 // The column's expected value still comes from Val (see Case.DefaultExpr).

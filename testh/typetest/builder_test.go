@@ -131,6 +131,11 @@ func TestCase_WithWantDefault(t *testing.T) {
 	require.False(t, c.Want.Default.Set, "only the Defaulted variant")
 }
 
+func TestCase_WithWantCollation(t *testing.T) {
+	c := intCase("x").WithWantCollation("utf8mb4_bin")
+	require.Equal(t, typetest.Is("utf8mb4_bin"), c.Want.Collation)
+}
+
 func TestCase_WithDefaultExpr(t *testing.T) {
 	require.Equal(t, "42", intCase("x").WithDefaultExpr("42").DefaultExpr)
 }

@@ -3,6 +3,7 @@ package typetest
 import (
 	"context"
 	"database/sql/driver"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -306,6 +307,9 @@ func checkMeta(t *testing.T, path string, fold func(string) string, serverVer st
 		gotNames[i] = c.Name
 	}
 	require.Equal(t, wantNames, gotNames, "%s: server %s: column names", path, serverVer)
+	if msgs := diffTable(path, tblMeta); len(msgs) > 0 {
+		t.Error(strings.Join(msgs, "\n"))
+	}
 
 	for i, col := range cols {
 		t.Run(col.Name, func(t *testing.T) {
@@ -314,6 +318,22 @@ func checkMeta(t *testing.T, path string, fold func(string) string, serverVer st
 			}
 		})
 	}
+}
+
+// diffTable returns one message for each table-level field of tblMeta, from
+// the inspect path named by path, that isn't empty: the test tables have no
+// view definition, triggers or check constraints, so any reported is wrong.
+func diffTable(path string, tblMeta *metadata.Table) []string {
+	var msgs []string
+	add := func(field string, n int) {
+		if n > 0 {
+			msgs = append(msgs, fmt.Sprintf("%s: table %s: %s: want none, got %d", path, tblMeta.Name, field, n))
+		}
+	}
+	add("view_definition", len(tblMeta.ViewDefinition))
+	add("triggers", len(tblMeta.Triggers))
+	add("check_constraints", len(tblMeta.CheckConstraints))
+	return msgs
 }
 
 // checkColumnQuery reads col alone and checks its result kind and values,

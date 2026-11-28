@@ -100,9 +100,11 @@ func formatActual(col Column, md *metadata.Column, tbl string, queryKind kind.Ki
 	}
 
 	return fmt.Sprintf("%s (%s, %s): base_type %q, column_type %q, kind %s, nullable %t, "+
-		"default_value %q, query kind %s, values %s",
+		"default_value %q, identity %t, auto_increment %t, generated %t, generated_expr %q, collation %q, "+
+		"query kind %s, values %s",
 		col.Name, col.Case.Decl, col.Variant, md.BaseType, md.ColumnType, md.Kind, md.Nullable,
-		defaultWithToken(md.DefaultValue, tbl), queryKind, valStr)
+		defaultWithToken(md.DefaultValue, tbl), md.Identity, md.AutoIncrement, md.Generated,
+		defaultWithToken(md.GeneratedExpr, tbl), md.Collation, queryKind, valStr)
 }
 
 // fmtGoValue formats a record value as the dump and the value checks show

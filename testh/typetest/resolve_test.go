@@ -262,6 +262,26 @@ func TestResolve_Errors(t *testing.T) {
 	}
 }
 
+func TestResolve_FlagsLayer(t *testing.T) {
+	c := intCase("int").WithWant(typetest.Want{Generated: typetest.Is(true)}).
+		WithVersionOverrides(typetest.Override{Before: "v8.0.0", Want: typetest.Want{Generated: typetest.Is(false)}}).
+		WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{Collation: typetest.Is("C")}})
+
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+	require.NoError(t, err)
+	require.True(t, cols[0].Generated)
+	require.True(t, cols[1].Generated)
+	require.False(t, cols[0].Collation.Set, "Collation only on the nullable column")
+	require.Equal(t, typetest.Is("C"), cols[1].Collation)
+	require.False(t, cols[0].Identity)
+	require.False(t, cols[0].AutoIncrement)
+	require.Empty(t, cols[0].GeneratedExpr)
+
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.False(t, cols[0].Generated, "the override applies on the old server")
+}
+
 func TestResolve_InvalidServerVer(t *testing.T) {
 	for _, ver := range []string{"", "8.0", "nope"} {
 		t.Run(ver, func(t *testing.T) {
