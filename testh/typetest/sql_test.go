@@ -120,6 +120,19 @@ func TestSelectAll(t *testing.T) {
 		typetest.SelectAll("t1", cols))
 }
 
+func TestSelectAll_Generated(t *testing.T) {
+	gen := typetest.NewGeneratedCase("gen", "INT", "AS (row_id * 2)", [3]any{int64(2), int64(4), int64(6)},
+		"int", "int", kind.Int).WithWant(typetest.Want{GeneratedExpr: typetest.Is("(row_id * 2)")})
+	cols := mustResolve(t, intCase("a").WithVariants(typetest.NotNull), gen)
+	require.Equal(t, "SELECT row_id, col_a, col_gen_g FROM t1 ORDER BY row_id", typetest.SelectAll("t1", cols))
+}
+
+func TestDefaultColumnDecl_Generated(t *testing.T) {
+	require.Equal(t, "INTEGER AS (row_id * 2)",
+		typetest.DefaultColumnDecl("INTEGER", typetest.Generated, "AS (row_id * 2)"))
+	require.Equal(t, "AS (row_id * 2)", typetest.DefaultColumnDecl("", typetest.Generated, "AS (row_id * 2)"))
+}
+
 func TestSelectAllNames(t *testing.T) {
 	c := intCase("int")
 	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{QueryErr: typetest.Is("boom")}}

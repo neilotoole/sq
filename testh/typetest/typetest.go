@@ -53,6 +53,12 @@
 // NULL and has the right Go type, never what it is: nothing is compared
 // with the clock or the date.
 //
+// A generated column is a case of its own too, built by NewGeneratedCase: a
+// Generated column only, declared with Case.GenClause, and never inserted.
+// Its expression computes from row_id, so the value each row reads back is
+// known in advance, and Want.Rows holds the three. Its expected
+// generated_expr is required.
+//
 // # Generated DDL
 //
 // A driver's case tables also generate testdata/coltypes.ddl, for manual and
@@ -112,6 +118,12 @@ const (
 	// Config.DefaultExpr and Case.DefaultExpr). Its expected default_value
 	// must be set, with Case.WithWantDefault.
 	Defaulted
+
+	// Generated is the column "col_<name>_g", a generated column declared
+	// with Case.GenClause, and left out of every INSERT. Its expected values
+	// come from Want.Rows. NewGeneratedCase builds a case with only this
+	// variant.
+	Generated
 )
 
 // String implements fmt.Stringer.
@@ -123,6 +135,8 @@ func (v Variant) String() string {
 		return "nullable"
 	case Defaulted:
 		return "defaulted"
+	case Generated:
+		return "generated"
 	default:
 		return "unknown"
 	}
@@ -137,6 +151,8 @@ func (v Variant) suffix() string {
 		return "_n"
 	case Defaulted:
 		return "_d"
+	case Generated:
+		return "_g"
 	default:
 		return ""
 	}
@@ -204,6 +220,12 @@ type Want struct {
 	// expression of a generated column. Defaults to "".
 	GeneratedExpr Opt[string]
 
+	// Rows holds the expected record values for rows 1 to 3 of a column
+	// that isn't inserted and doesn't read back the same value in every row:
+	// a Generated column (see NewGeneratedCase). It's an error on any other
+	// variant. A row's value may be a Matcher.
+	Rows Opt[[3]any]
+
 	// Collation is the expected collation. Unlike the other fields, it's
 	// checked only where set: several databases report a collation for every
 	// text column, which says little about the type.
@@ -246,6 +268,7 @@ type PerVariant struct {
 	NotNull   Want
 	Nullable  Want
 	Defaulted Want
+	Generated Want
 }
 
 // get returns the expectations for v.
@@ -257,6 +280,8 @@ func (pv PerVariant) get(v Variant) Want {
 		return pv.Nullable
 	case Defaulted:
 		return pv.Defaulted
+	case Generated:
+		return pv.Generated
 	default:
 		return Want{}
 	}
@@ -314,6 +339,12 @@ type Case struct {
 	// PerVariant.Defaulted's Val set to match. For an expression default,
 	// NewExprCase sets both DefaultExpr and Case.Want.Val.
 	DefaultExpr string
+
+	// GenClause is a Generated column's generation clause, the text after
+	// the type in its declaration, e.g. "GENERATED ALWAYS AS (row_id * 2)
+	// STORED". The expression computes from row_id, so that each row's value
+	// is known. Set only on a case built by NewGeneratedCase.
+	GenClause string
 
 	// MinVer, if set, excludes the case on servers older than this canonical
 	// semver.
@@ -373,6 +404,10 @@ type Column struct {
 	// for the other variants.
 	DefaultExpr string
 
+	// GenClause is the generation clause of a Generated column (see
+	// Case.GenClause). It's empty for the other variants.
+	GenClause string
+
 	BaseType      string
 	ColumnType    string
 	Default       string
@@ -397,7 +432,18 @@ type Column struct {
 }
 
 // Inserted reports whether c is given a value by the INSERT statements: every
-// column but a Defaulted one, which is left out so that it takes its default.
+// column but a Defaulted one, which is left out so that it takes its default,
+// and a Generated one, which the database computes.
 func (c Column) Inserted() bool {
-	return c.Variant != Defaulted
+	return c.Variant != Defaulted && c.Variant != Generated
+}
+
+// declExpr returns the expression that c's declaration needs: the default
+// expression of a Defaulted column, or the generation clause of a Generated
+// one. It's empty for the other variants.
+func (c Column) declExpr() string {
+	if c.Variant == Generated {
+		return c.GenClause
+	}
+	return c.DefaultExpr
 }

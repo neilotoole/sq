@@ -100,6 +100,10 @@ func validateCase(c *Case) error {
 		}
 	}
 
+	if err := validateNewVariants(c); err != nil {
+		return err
+	}
+
 	if c.MinVer != "" && !semver.IsValid(c.MinVer) {
 		return errz.Errorf("typetest: case {%s}: invalid MinVer {%s}: must be a canonical semver",
 			c.Name, c.MinVer)
@@ -128,6 +132,37 @@ func validateCase(c *Case) error {
 		}
 	}
 
+	return nil
+}
+
+// validateNewVariants checks the fields of c that only a Generated case
+// uses: such a case lists no other variant and has no inputs, and only it
+// sets GenClause, which it must.
+func validateNewVariants(c *Case) error {
+	lists := [][]Variant{c.Variants}
+	for _, o := range c.VersionOverrides {
+		lists = append(lists, o.Variants)
+	}
+	generated := false
+	for _, vs := range lists {
+		if !slices.Contains(vs, Generated) {
+			continue
+		}
+		generated = true
+		if len(vs) > 1 {
+			return errz.Errorf("typetest: case {%s}: a Generated case can't list other variants", c.Name)
+		}
+	}
+
+	switch {
+	case generated && c.GenClause == "":
+		return errz.Errorf("typetest: case {%s}: a Generated case needs GenClause", c.Name)
+	case !generated && c.GenClause != "":
+		return errz.Errorf("typetest: case {%s}: GenClause is only for the Generated variant", c.Name)
+	case generated && (c.Zero != nil || c.Val != nil || c.NullInput != nil):
+		return errz.Errorf("typetest: case {%s}: a Generated case has no inputs: Zero, Val and NullInput "+
+			"must be nil", c.Name)
+	}
 	return nil
 }
 
@@ -180,7 +215,7 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 		Case:     c,
 		Variant:  v,
 		Name:     "col_" + c.Name + v.suffix(),
-		Nullable: v == Nullable,
+		Nullable: v == Nullable || v == Generated,
 		QueryErr: w.QueryErr,
 	}
 
@@ -215,6 +250,25 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	if w.QueryErr.Set && w.QueryErr.Val == "" {
 		return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: QueryErr is set but empty",
 			c.Name, v)
+	}
+
+	if v == Generated {
+		// The column is never inserted: each row reads back the value its
+		// expression computes, on both the bound and the ddl table.
+		switch {
+		case !w.GeneratedExpr.Set:
+			return Column{}, missingErr(c, v, "GeneratedExpr")
+		case !w.Rows.Set:
+			return Column{}, missingErr(c, v, "Rows")
+		}
+		col.GenClause = c.GenClause
+		col.Want = w.Rows.Val
+		col.LiteralWant = col.Want
+		return col, nil
+	}
+	if w.Rows.Set {
+		return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: Want.Rows is only for a Generated "+
+			"or Identity column", c.Name, v)
 	}
 
 	zeroWant, err := expectedValue(c, v, "Zero", c.Zero, w.Zero)
@@ -321,6 +375,7 @@ func layer(dst *Want, src Want) {
 	setIf(&dst.Generated, src.Generated)
 	setIf(&dst.GeneratedExpr, src.GeneratedExpr)
 	setIf(&dst.Collation, src.Collation)
+	setIf(&dst.Rows, src.Rows)
 }
 
 func setIf[T any](dst *Opt[T], src Opt[T]) {

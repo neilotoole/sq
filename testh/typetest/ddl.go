@@ -158,7 +158,7 @@ func RenderStatements(cfg Config, tbl, serverVer string) ([]string, error) {
 	var sb strings.Builder
 	sb.WriteString("CREATE TABLE " + tbl + " (\n  " + rowIDCol + " " + cfg.RowIDDecl)
 	for _, col := range cols {
-		sb.WriteString(",\n  " + col.Name + " " + colDecl(col.Case.Decl, col.Variant, col.DefaultExpr))
+		sb.WriteString(",\n  " + col.Name + " " + colDecl(col.Case.Decl, col.Variant, col.declExpr()))
 	}
 	sb.WriteString("\n)")
 	if cfg.TableSuffix != "" {

@@ -27,10 +27,11 @@ import (
 
 // Config configures Run for one driver.
 type Config struct {
-	// ColumnDecl declares one column of type decl for variant v, with
-	// defaultExpr the default expression of a Defaulted column (empty for
-	// the other variants). Nil means DefaultColumnDecl.
-	ColumnDecl func(decl string, v Variant, defaultExpr string) string
+	// ColumnDecl declares one column of type decl for variant v, with expr
+	// the default expression of a Defaulted column or the generation clause
+	// of a Generated one (empty for the other variants). Nil means
+	// DefaultColumnDecl.
+	ColumnDecl func(decl string, v Variant, expr string) string
 
 	// DefaultExpr rewrites lit, the SQL literal for a case's Val, as the
 	// default expression of its Defaulted column col, where the dialect

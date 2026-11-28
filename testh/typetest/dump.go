@@ -171,6 +171,9 @@ func withDumpPlaceholderDefaults(cases []Case) []Case {
 		if !c.Want.Default.Set && !c.PerVariant.Defaulted.Default.Set {
 			c.PerVariant.Defaulted.Default = Is(dumpPlaceholderDefault)
 		}
+		if c.Creates(Generated) && !c.Want.GeneratedExpr.Set && !c.PerVariant.Generated.GeneratedExpr.Set {
+			c.PerVariant.Generated.GeneratedExpr = Is(dumpPlaceholderDefault)
+		}
 	}
 	return out
 }

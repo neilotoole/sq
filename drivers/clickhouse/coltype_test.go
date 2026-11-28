@@ -105,11 +105,14 @@ func checkCHSettings(ctx context.Context, db sqlz.DB, serverVer string) error {
 // chColumnDecl declares a column the ClickHouse way: columns are NOT NULL by
 // default, and a nullable column wraps its type in Nullable(T). For
 // LowCardinality(T), which can't be wrapped, the nullable form wraps the inner
-// type instead: LowCardinality(Nullable(T)).
-func chColumnDecl(decl string, v typetest.Variant, defaultExpr string) string {
+// type instead: LowCardinality(Nullable(T)). A generated column is decl
+// followed by its clause, such as MATERIALIZED row_id * 2.
+func chColumnDecl(decl string, v typetest.Variant, expr string) string {
 	switch v {
 	case typetest.Defaulted:
-		return decl + " DEFAULT " + defaultExpr
+		return decl + " DEFAULT " + expr
+	case typetest.Generated:
+		return decl + " " + expr
 	case typetest.Nullable:
 		if inner, ok := strings.CutPrefix(decl, "LowCardinality("); ok {
 			return "LowCardinality(Nullable(" + inner + ")"

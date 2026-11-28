@@ -45,6 +45,25 @@ func NewExprCase(name, decl, expr string, want any, baseType, columnType string,
 	return c
 }
 
+// NewGeneratedCase returns a case whose only column is a Generated column
+// declared decl followed by clause, such as "GENERATED ALWAYS AS (row_id * 2)
+// STORED". rows holds the values rows 1 to 3 read back. The expression
+// computes from row_id, so that they're known. The case has no inputs, and
+// expects the column to report Generated. Set its expected generated_expr
+// with WithWant, for example:
+//
+//	NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+//		[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int).
+//		WithWant(Want{GeneratedExpr: Is("(row_id * 2)")})
+func NewGeneratedCase(name, decl, clause string, rows [3]any, baseType, columnType string, k kind.Kind) Case {
+	c := NewCase(name, decl, nil, nil, baseType, columnType, k)
+	c.Variants = []Variant{Generated}
+	c.GenClause = clause
+	c.Want.Rows = Is(rows)
+	c.Want.Generated = Is(true)
+	return c
+}
+
 // The With methods return a modified copy of the case, so that a base case
 // can be reused. Slices are copied before they're appended to.
 

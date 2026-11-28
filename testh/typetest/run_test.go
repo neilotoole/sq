@@ -72,6 +72,13 @@ var duckCases = []typetest.Case{
 		WithWantDefault("now()"),
 	typetest.NewExprCase("expr_seven", "INTEGER", "(1 + 6)", int64(7), "INTEGER", "INTEGER", kind.Int).
 		WithWantDefault("(1 + 6)"),
+	// Generated columns, computed from row_id.
+	typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) VIRTUAL",
+		[3]any{int64(2), int64(4), int64(6)}, "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("CAST((row_id * 2) AS INTEGER)")}),
+	typetest.NewGeneratedCase("gen_text", "VARCHAR", "GENERATED ALWAYS AS ('g' || row_id) VIRTUAL",
+		[3]any{"g1", "g2", "g3"}, "VARCHAR", "VARCHAR", kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("CAST(('g' || row_id) AS VARCHAR)")}),
 }
 
 // TestRun_DuckDB runs the harness end to end against an embedded source, so

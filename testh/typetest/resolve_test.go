@@ -554,3 +554,98 @@ func TestResolve_MatcherInput(t *testing.T) {
 		})
 	}
 }
+
+// genCase returns a generated case with every expectation it needs.
+func genCase() typetest.Case {
+	return typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+		[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(row_id * 2)")})
+}
+
+func TestResolve_Generated(t *testing.T) {
+	cols := mustResolve(t, genCase())
+	require.Len(t, cols, 1)
+	col := cols[0]
+	require.Equal(t, "col_gen_int_g", col.Name)
+	require.Equal(t, typetest.Generated, col.Variant)
+	rows := [3]any{int64(2), int64(4), int64(6)}
+	require.Equal(t, rows, col.Want)
+	require.Equal(t, rows, col.LiteralWant)
+	require.Equal(t, [3]any{}, col.In)
+	require.True(t, col.Nullable)
+	require.True(t, col.Generated)
+	require.Equal(t, "(row_id * 2)", col.GeneratedExpr)
+	require.Equal(t, "GENERATED ALWAYS AS (row_id * 2) STORED", col.GenClause)
+	require.False(t, col.Inserted())
+}
+
+func TestResolve_RowsOnlyNewVariants(t *testing.T) {
+	rows := typetest.Is([3]any{int64(1), int64(2), int64(3)})
+	testCases := []struct {
+		name      string
+		c         typetest.Case
+		serverVer string
+	}{
+		{name: "want", c: intCase("int").WithWant(typetest.Want{Rows: rows}), serverVer: "v9.1.0"},
+		{
+			name:      "per_variant",
+			c:         intCase("int").WithPerVariant(typetest.PerVariant{NotNull: typetest.Want{Rows: rows}}),
+			serverVer: "v9.1.0",
+		},
+		{
+			name: "override",
+			c: intCase("int").WithVersionOverrides(typetest.Override{
+				Before: "v8.0.0", Want: typetest.Want{Rows: rows},
+			}),
+			serverVer: "v7.0.0",
+		},
+		{
+			name: "override_per_variant",
+			c: intCase("int").WithVariants(typetest.NotNull, typetest.Defaulted).WithWantDefault("7").
+				WithVersionOverrides(typetest.Override{
+					Before:     "v8.0.0",
+					PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Rows: rows}},
+				}),
+			serverVer: "v7.0.0",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, tc.serverVer)
+			require.ErrorContains(t, err, "Want.Rows is only for a Generated or Identity column")
+		})
+	}
+}
+
+func TestResolve_GeneratedErrors(t *testing.T) {
+	noClause := genCase()
+	noClause.GenClause = ""
+	noExpr := typetest.NewGeneratedCase("gen_int", "INTEGER", "AS (row_id * 2)",
+		[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int)
+	clauseElsewhere := intCase("int").WithVariants(typetest.NotNull)
+	clauseElsewhere.GenClause = "AS (row_id * 2)"
+	withInput := genCase()
+	withInput.Zero = int64(0)
+
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		wantErr string
+	}{
+		{name: "no_clause", c: noClause, wantErr: "needs GenClause"},
+		{name: "no_expr", c: noExpr, wantErr: "expectation GeneratedExpr is not set"},
+		{name: "clause_elsewhere", c: clauseElsewhere, wantErr: "GenClause is only for the Generated variant"},
+		{
+			name:    "other_variants",
+			c:       genCase().WithVariants(typetest.Generated, typetest.NotNull),
+			wantErr: "a Generated case can't list other variants",
+		},
+		{name: "input", c: withInput, wantErr: "has no inputs"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, "v9.1.0")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}

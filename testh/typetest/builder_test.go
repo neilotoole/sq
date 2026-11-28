@@ -166,3 +166,18 @@ func TestNewExprCase(t *testing.T) {
 	require.Equal(t, [3]any{m, m, m}, cols[0].Want)
 	require.Equal(t, cols[0].Want, cols[0].LiteralWant)
 }
+
+func TestNewGeneratedCase(t *testing.T) {
+	rows := [3]any{int64(2), int64(4), int64(6)}
+	c := typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED", rows,
+		"integer", "integer", kind.Int)
+	require.Equal(t, []typetest.Variant{typetest.Generated}, c.Variants)
+	require.Equal(t, "GENERATED ALWAYS AS (row_id * 2) STORED", c.GenClause)
+	require.Equal(t, typetest.Is(rows), c.Want.Rows)
+	require.Equal(t, typetest.Is(true), c.Want.Generated)
+	require.Nil(t, c.Zero)
+	require.Nil(t, c.Val)
+	require.Equal(t, typetest.Is("integer"), c.Want.BaseType)
+	require.Equal(t, typetest.Is("integer"), c.Want.ColumnType)
+	require.Equal(t, typetest.Is(kind.Int), c.Want.Kind)
+}
