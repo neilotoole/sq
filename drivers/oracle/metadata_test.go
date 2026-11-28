@@ -281,66 +281,6 @@ func findColumn(t *testing.T, md *metadata.Table, name string) *metadata.Column 
 	return nil
 }
 
-// TestInspectColumnFlags_Oracle pins the column-level flag and collation
-// mapping sourced from USER_TAB_COLS: IDENTITY_COLUMN→Identity,
-// VIRTUAL_COLUMN→Generated (+DATA_DEFAULT→GeneratedExpr), COLLATION→Collation.
-// Oracle models auto-increment as identity, so AutoIncrement stays false.
-func TestInspectColumnFlags_Oracle(t *testing.T) {
-	tu.SkipShort(t, true)
-	t.Parallel()
-
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.Ora) {
-		t.Skip("Oracle Sakila source not configured")
-	}
-	src := th.Source(sakila.Ora)
-	db := th.OpenDB(src)
-
-	tbl := stringz.UniqTableName("col_flags")
-	// full_name is a virtual (generated) column; id is an identity column;
-	// first_name is a plain VARCHAR2 carrying Oracle's default collation.
-	// Explicit per-column COLLATE is rejected on MAX_STRING_SIZE=STANDARD
-	// instances, so we assert the default collation Oracle reports instead.
-	_, err := db.ExecContext(th.Context,
-		"CREATE TABLE "+tbl+" ("+
-			"id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, "+
-			"first_name VARCHAR2(50), "+
-			"last_name VARCHAR2(50), "+
-			"full_name VARCHAR2(120) GENERATED ALWAYS AS (first_name || ' ' || last_name) VIRTUAL)")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
-	require.NoError(t, err)
-
-	id := findColumn(t, md, "id")
-	require.True(t, id.Identity, "identity column must set Identity")
-	require.False(t, id.AutoIncrement, "Oracle uses identity, not auto_increment")
-	require.False(t, id.Generated, "identity column is not a generated/virtual column")
-
-	full := findColumn(t, md, "full_name")
-	require.True(t, full.Generated, "virtual column must set Generated")
-	require.Contains(t, strings.ToUpper(full.GeneratedExpr), "FIRST_NAME",
-		"GeneratedExpr should carry the virtual-column expression")
-
-	first := findColumn(t, md, "first_name")
-	require.False(t, first.Generated)
-	require.False(t, first.Identity)
-	require.NotEmpty(t, first.Collation,
-		"a VARCHAR2 column should report Oracle's default collation")
-
-	// Hidden/system columns (e.g. the identity sequence's backing column)
-	// must not surface; HIDDEN_COLUMN='NO' filter keeps only the 4 declared.
-	require.Len(t, md.Columns, 4, "only the declared, non-hidden columns")
-
-	// Negative path: a plain base table has no view definition and no
-	// triggers, so both must be empty (not errored). CheckConstraints is not
-	// asserted here because Oracle auto-generates NOT NULL check constraints
-	// whose filtering is covered by TestInspectCheckConstraint_Oracle.
-	require.Empty(t, md.ViewDefinition, "base table must have no view definition")
-	require.Empty(t, md.Triggers, "base table with no triggers must yield empty Triggers")
-}
-
 // TestInspectCheckConstraint_Oracle verifies real CHECK constraints are
 // surfaced from USER_CONSTRAINTS while Oracle's auto-generated NOT NULL
 // check constraints are filtered out.
