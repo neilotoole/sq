@@ -66,11 +66,14 @@ func TestRQLiteral(t *testing.T) {
 
 // rqConfig is the typetest configuration for rqlite.
 var rqConfig = typetest.Config{
-	Handle:      sakila.RQ,
-	RowIDDecl:   "INTEGER NOT NULL PRIMARY KEY",
-	Cases:       rqTypeCases,
-	Literal:     rqLiteral,
-	DefaultExpr: rqDefaultExpr,
+	Handle:    sakila.RQ,
+	RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
+	// An identity case's column is its table's INTEGER PRIMARY KEY, so
+	// row_id there isn't a key.
+	IdentityRowIDDecl: "INTEGER NOT NULL",
+	Cases:             rqTypeCases,
+	Literal:           rqLiteral,
+	DefaultExpr:       rqDefaultExpr,
 }
 
 // rqDefaultExpr writes lit as the default expression of a Defaulted column:
@@ -236,4 +239,25 @@ var rqTypeCases = []typetest.Case{
 		WithWantDefault("1 + 6"),
 	typetest.NewExprCase("expr_lower", "TEXT", "(lower('SEVEN'))", "seven", "TEXT", "TEXT", kind.Text).
 		WithWantDefault("lower('SEVEN')"),
+
+	// Identity, sequences and generated columns.
+	// An INTEGER PRIMARY KEY is an alias for the rowid, numbered by SQLite
+	// with or without AUTOINCREMENT. Each gets a table of its own.
+	typetest.NewIdentityCase("ident_autoinc", "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{AutoIncrement: typetest.Is(true)}),
+	// candidate issue (#1388): a rowid alias without AUTOINCREMENT is numbered
+	// by SQLite too, but isn't flagged AutoIncrement or Identity.
+	typetest.NewIdentityCase("ident_rowid", "INTEGER PRIMARY KEY", "INTEGER", "INTEGER", kind.Int),
+	typetest.NewGeneratedCase("gen_int_v", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) VIRTUAL",
+		[3]any{int64(2), int64(4), int64(6)}, "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("row_id * 2")}),
+	typetest.NewGeneratedCase("gen_int_s", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+		[3]any{int64(2), int64(4), int64(6)}, "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("row_id * 2")}),
+	typetest.NewGeneratedCase("gen_text", "TEXT", "GENERATED ALWAYS AS ('g' || row_id) VIRTUAL",
+		[3]any{"g1", "g2", "g3"}, "TEXT", "TEXT", kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("'g' || row_id")}),
+	// candidate issue (#1388): the driver reports no collation.
+	typetest.NewCase("coll_nocase", "TEXT COLLATE NOCASE", "", "alfa", "TEXT", "TEXT", kind.Text).
+		WithWantDefault("'alfa'").WithWantCollation(""),
 }
