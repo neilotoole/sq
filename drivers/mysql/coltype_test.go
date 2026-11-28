@@ -492,6 +492,62 @@ var mysqlTypeCases = []typetest.Case{
 		kind.Text).
 		WithMinVer("v8.0.13").
 		WithWantDefault("lower(_utf8mb4\\'SEVEN\\')"),
+
+	// Identity, sequences and generated columns.
+	// An AUTO_INCREMENT column must be a key. Each gets a table of its own.
+	typetest.NewIdentityCase("ident_tinyint", "TINYINT AUTO_INCREMENT UNIQUE", "tinyint", "tinyint", kind.Int).
+		WithWant(mysqlAutoIncrement).
+		WithVersionOverrides(displayWidthBefore8019("tinyint(4)")),
+	typetest.NewIdentityCase("ident_int", "INT AUTO_INCREMENT UNIQUE", "int", "int", kind.Int).
+		WithWant(mysqlAutoIncrement).
+		WithVersionOverrides(displayWidthBefore8019("int(11)")),
+	typetest.NewIdentityCase("ident_bigint_u", "BIGINT UNSIGNED AUTO_INCREMENT UNIQUE", "bigint", "bigint unsigned",
+		kind.Int).
+		WithWant(mysqlAutoIncrement).
+		WithVersionOverrides(displayWidthBefore8019("bigint(20) unsigned")),
+	// Generated columns arrived in MySQL 5.7.6.
+	typetest.NewGeneratedCase("gen_int_v", "INT", "GENERATED ALWAYS AS (row_id * 2) VIRTUAL",
+		[3]any{int64(2), int64(4), int64(6)}, "int", "int", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(`row_id` * 2)")}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(displayWidthBefore8019("int(11)")),
+	typetest.NewGeneratedCase("gen_int_s", "INT", "GENERATED ALWAYS AS (row_id * 2) STORED",
+		[3]any{int64(2), int64(4), int64(6)}, "int", "int", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(`row_id` * 2)")}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(displayWidthBefore8019("int(11)")),
+	typetest.NewGeneratedCase("gen_text", "VARCHAR(16)", "GENERATED ALWAYS AS (CONCAT('g', row_id)) VIRTUAL",
+		[3]any{"g1", "g2", "g3"}, "varchar", "varchar(16)", kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is(mysqlGenConcat)}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(mysqlGenConcatBefore8),
+	typetest.NewGeneratedCase("gen_coll", "VARCHAR(16) COLLATE utf8mb4_bin",
+		"GENERATED ALWAYS AS (CONCAT('g', row_id)) VIRTUAL", [3]any{"g1", "g2", "g3"}, "varchar", "varchar(16)",
+		kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is(mysqlGenConcat)}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(mysqlGenConcatBefore8).
+		WithWantCollation("utf8mb4_bin"),
+	typetest.NewCase("coll_bin", "VARCHAR(16) COLLATE utf8mb4_bin", fixt.TextZ, fixt.Text, "varchar",
+		"varchar(16)", kind.Text).
+		WithWantDefault("seven").
+		WithWantCollation("utf8mb4_bin"),
+}
+
+// mysqlAutoIncrement is what an AUTO_INCREMENT column expects beyond its
+// type.
+var mysqlAutoIncrement = typetest.Want{AutoIncrement: typetest.Is(true)}
+
+// mysqlGenConcat is the generation expression MySQL reports for
+// CONCAT('g', row_id).
+const mysqlGenConcat = "concat(_utf8mb4\\'g\\',`row_id`)"
+
+// mysqlGenConcatBefore8 is the override for mysqlGenConcat on MySQL 5.7,
+// which writes the string literal without its character set introducer. The
+// change is somewhere in the 8.0 series: 8.4 is the oldest 8.x the tests run.
+var mysqlGenConcatBefore8 = typetest.Override{
+	Before: "v8.0.0",
+	Want:   typetest.Want{GeneratedExpr: typetest.Is("concat('g',`row_id`)")},
 }
 
 // mysqlSettings are the server settings the expectations in mysqlTypeCases
