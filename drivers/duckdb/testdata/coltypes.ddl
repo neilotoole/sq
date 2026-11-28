@@ -122,7 +122,12 @@ CREATE TABLE coltypes (
   col_expr_gen_random_uuid_d UUID DEFAULT gen_random_uuid() NOT NULL,
   col_expr_random_d DOUBLE DEFAULT random() NOT NULL,
   col_expr_seven_d INTEGER DEFAULT (1 + 6) NOT NULL,
-  col_expr_lower_d VARCHAR DEFAULT lower('SEVEN') NOT NULL
+  col_expr_lower_d VARCHAR DEFAULT lower('SEVEN') NOT NULL,
+  col_gen_int_g INTEGER GENERATED ALWAYS AS (row_id * 2) VIRTUAL,
+  col_gen_text_g VARCHAR GENERATED ALWAYS AS ('g' || row_id) VIRTUAL,
+  col_coll_nocase VARCHAR COLLATE NOCASE NOT NULL,
+  col_coll_nocase_n VARCHAR COLLATE NOCASE NULL,
+  col_coll_nocase_d VARCHAR COLLATE NOCASE DEFAULT 'alfa' NOT NULL
 );
 
 INSERT INTO coltypes (
@@ -196,7 +201,9 @@ INSERT INTO coltypes (
   col_struct,
   col_struct_n,
   col_map,
-  col_map_n
+  col_map_n,
+  col_coll_nocase,
+  col_coll_nocase_n
 ) VALUES (
   -- row_id
   1,
@@ -339,7 +346,11 @@ INSERT INTO coltypes (
   -- col_map
   MAP {},
   -- col_map_n
-  MAP {}
+  MAP {},
+  -- col_coll_nocase
+  '',
+  -- col_coll_nocase_n
+  ''
 );
 
 INSERT INTO coltypes (
@@ -413,7 +424,9 @@ INSERT INTO coltypes (
   col_struct,
   col_struct_n,
   col_map,
-  col_map_n
+  col_map_n,
+  col_coll_nocase,
+  col_coll_nocase_n
 ) VALUES (
   -- row_id
   2,
@@ -556,7 +569,11 @@ INSERT INTO coltypes (
   -- col_map
   MAP {'k': 7},
   -- col_map_n
-  MAP {'k': 7}
+  MAP {'k': 7},
+  -- col_coll_nocase
+  'alfa',
+  -- col_coll_nocase_n
+  'alfa'
 );
 
 INSERT INTO coltypes (
@@ -630,7 +647,9 @@ INSERT INTO coltypes (
   col_struct,
   col_struct_n,
   col_map,
-  col_map_n
+  col_map_n,
+  col_coll_nocase,
+  col_coll_nocase_n
 ) VALUES (
   -- row_id
   3,
@@ -773,5 +792,65 @@ INSERT INTO coltypes (
   -- col_map
   MAP {'k': 7},
   -- col_map_n
+  NULL,
+  -- col_coll_nocase
+  'alfa',
+  -- col_coll_nocase_n
   NULL
+);
+
+CREATE SEQUENCE coltypes_seq_int_seq;
+
+CREATE TABLE coltypes_seq_int (
+  row_id INTEGER NOT NULL PRIMARY KEY,
+  col_seq_int_i INTEGER DEFAULT nextval('coltypes_seq_int_seq') NOT NULL
+);
+
+INSERT INTO coltypes_seq_int (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_seq_int (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_seq_int (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE SEQUENCE coltypes_seq_bigint_seq;
+
+CREATE TABLE coltypes_seq_bigint (
+  row_id INTEGER NOT NULL PRIMARY KEY,
+  col_seq_bigint_i BIGINT DEFAULT nextval('coltypes_seq_bigint_seq') NOT NULL
+);
+
+INSERT INTO coltypes_seq_bigint (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_seq_bigint (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_seq_bigint (
+  row_id
+) VALUES (
+  -- row_id
+  3
 );

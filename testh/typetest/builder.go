@@ -176,6 +176,21 @@ func (c Case) WithWantCollation(s string) Case {
 	return c
 }
 
+// WithSetup returns a copy of c with stmts appended to its Setup statements,
+// run before an Identity case's table is created. See Case.Setup.
+func (c Case) WithSetup(stmts ...string) Case {
+	c.Setup = append(slices.Clone(c.Setup), stmts...)
+	return c
+}
+
+// WithTeardown returns a copy of c with stmts appended to its Teardown
+// statements, run after an Identity case's table is dropped. See
+// Case.Teardown.
+func (c Case) WithTeardown(stmts ...string) Case {
+	c.Teardown = append(slices.Clone(c.Teardown), stmts...)
+	return c
+}
+
 // WithDefaultExpr returns a copy of c with DefaultExpr set to expr: the
 // Defaulted column's default expression, in place of the SQL literal for Val.
 // The column's expected value still comes from Val (see Case.DefaultExpr).

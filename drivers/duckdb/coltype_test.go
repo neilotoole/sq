@@ -264,4 +264,29 @@ var duckTypeCases = []typetest.Case{
 		WithWantDefault("(1 + 6)"),
 	typetest.NewExprCase("expr_lower", "VARCHAR", "lower('SEVEN')", "seven", "VARCHAR", "VARCHAR", kind.Text).
 		WithWantDefault("lower('SEVEN')"),
+
+	// Identity, sequences and generated columns.
+	// DuckDB has no identity or auto-increment columns: a sequence default is
+	// how it numbers rows. Each such case gets a table of its own.
+	duckSeqCase("seq_int", "INTEGER", kind.Int),
+	duckSeqCase("seq_bigint", "BIGINT", kind.Int),
+	// DuckDB supports VIRTUAL generated columns only.
+	typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) VIRTUAL",
+		[3]any{int64(2), int64(4), int64(6)}, "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("CAST((row_id * 2) AS INTEGER)")}),
+	typetest.NewGeneratedCase("gen_text", "VARCHAR", "GENERATED ALWAYS AS ('g' || row_id) VIRTUAL",
+		[3]any{"g1", "g2", "g3"}, "VARCHAR", "VARCHAR", kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("CAST(('g' || row_id) AS VARCHAR)")}),
+	// candidate issue (#1388): the driver reports no collation.
+	typetest.NewCase("coll_nocase", "VARCHAR COLLATE NOCASE", "", "alfa", "VARCHAR", "VARCHAR", kind.Text).
+		WithWantDefault("'alfa'").WithWantCollation(""),
+}
+
+// duckSeqCase returns an Identity case declared decl with a default from a
+// sequence created beside its table.
+func duckSeqCase(name, decl string, k kind.Kind) typetest.Case {
+	return typetest.NewIdentityCase(name, decl+" DEFAULT nextval('{table}_seq')", decl, decl, k).
+		WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq')")}).
+		WithSetup("CREATE SEQUENCE {table}_seq").
+		WithTeardown("DROP SEQUENCE {table}_seq")
 }

@@ -191,3 +191,12 @@ func TestNewIdentityCase(t *testing.T) {
 	require.Equal(t, typetest.Is("int"), c.Want.BaseType)
 	require.Equal(t, typetest.Is(kind.Int), c.Want.Kind)
 }
+
+func TestCase_WithSetupTeardown(t *testing.T) {
+	base := typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "INTEGER", "INTEGER",
+		kind.Int).WithSetup("CREATE SEQUENCE {table}_seq")
+	c := base.WithSetup("SELECT 1").WithTeardown("DROP SEQUENCE {table}_seq")
+	require.Equal(t, []string{"CREATE SEQUENCE {table}_seq", "SELECT 1"}, c.Setup)
+	require.Equal(t, []string{"DROP SEQUENCE {table}_seq"}, c.Teardown)
+	require.Equal(t, []string{"CREATE SEQUENCE {table}_seq"}, base.Setup, "the base case is unchanged")
+}
