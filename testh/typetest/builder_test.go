@@ -181,3 +181,13 @@ func TestNewGeneratedCase(t *testing.T) {
 	require.Equal(t, typetest.Is("integer"), c.Want.ColumnType)
 	require.Equal(t, typetest.Is(kind.Int), c.Want.Kind)
 }
+
+func TestNewIdentityCase(t *testing.T) {
+	c := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+	require.Equal(t, []typetest.Variant{typetest.Identity}, c.Variants)
+	require.False(t, c.Want.Rows.Set, "Rows falls back to 1, 2, 3 in Resolve")
+	require.Nil(t, c.Zero)
+	require.Nil(t, c.Val)
+	require.Equal(t, typetest.Is("int"), c.Want.BaseType)
+	require.Equal(t, typetest.Is(kind.Int), c.Want.Kind)
+}

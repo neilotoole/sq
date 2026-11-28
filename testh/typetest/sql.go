@@ -13,7 +13,7 @@ const rowIDCol = "row_id"
 // decl + " NOT NULL" for NotNull, decl + " NULL" for Nullable,
 // decl + " DEFAULT " + expr + " NOT NULL" for Defaulted, and decl + " " +
 // expr for Generated, expr being its generation clause, which says whether
-// it's nullable if anything does. NULL is explicit because some engines make
+// it's nullable if anything does, and decl + " NOT NULL" for Identity. NULL is explicit because some engines make
 // a column NOT NULL by default for some types (MySQL 5.6 and 5.7 TIMESTAMP,
 // for example). DEFAULT comes before NOT NULL because Oracle requires that
 // order. expr is ignored for the other variants.
@@ -28,6 +28,8 @@ func DefaultColumnDecl(decl string, v Variant, expr string) string {
 		clause = "DEFAULT " + expr + " NOT NULL"
 	case Generated:
 		clause = expr
+	case Identity:
+		clause = "NOT NULL"
 	default:
 		clause = "NOT NULL"
 	}

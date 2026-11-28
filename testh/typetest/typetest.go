@@ -59,6 +59,19 @@
 // known in advance, and Want.Rows holds the three. Its expected
 // generated_expr is required.
 //
+// # Identity columns and own tables
+//
+// An identity, auto-increment or sequence-default column is built by
+// NewIdentityCase: an Identity column only, never inserted, whose rows read
+// back 1, 2 and 3. Most databases allow one such column per table, so each
+// Identity case gets a table of its own, holding row_id (declared by
+// Config.IdentityRowIDDecl if set) and the one column. Run checks it as it
+// checks the main table, in a subtest named after the case, and the
+// generated DDL file has it after the main table, named after the case.
+// Case.Setup and Case.Teardown create and drop what the column needs beside
+// its table, such as a sequence, with TableToken standing for the table's
+// name.
+//
 // # Generated DDL
 //
 // A driver's case tables also generate testdata/coltypes.ddl, for manual and
@@ -124,6 +137,14 @@ const (
 	// come from Want.Rows. NewGeneratedCase builds a case with only this
 	// variant.
 	Generated
+
+	// Identity is the column "col_<name>_i", numbered by the database: an
+	// identity, auto-increment or sequence-default column, declared NOT NULL
+	// and left out of every INSERT. It's created in a table of its own (see
+	// the package doc), since most databases allow one such column per
+	// table. Its expected values are 1, 2 and 3 unless Want.Rows says
+	// otherwise. NewIdentityCase builds a case with only this variant.
+	Identity
 )
 
 // String implements fmt.Stringer.
@@ -137,6 +158,8 @@ func (v Variant) String() string {
 		return "defaulted"
 	case Generated:
 		return "generated"
+	case Identity:
+		return "identity"
 	default:
 		return "unknown"
 	}
@@ -153,6 +176,8 @@ func (v Variant) suffix() string {
 		return "_d"
 	case Generated:
 		return "_g"
+	case Identity:
+		return "_i"
 	default:
 		return ""
 	}
@@ -222,8 +247,9 @@ type Want struct {
 
 	// Rows holds the expected record values for rows 1 to 3 of a column
 	// that isn't inserted and doesn't read back the same value in every row:
-	// a Generated column (see NewGeneratedCase). It's an error on any other
-	// variant. A row's value may be a Matcher.
+	// a Generated column (see NewGeneratedCase), or an Identity column that
+	// doesn't read back int64 1, 2 and 3. It's an error on any other variant.
+	// A row's value may be a Matcher.
 	Rows Opt[[3]any]
 
 	// Collation is the expected collation. Unlike the other fields, it's
@@ -269,6 +295,7 @@ type PerVariant struct {
 	Nullable  Want
 	Defaulted Want
 	Generated Want
+	Identity  Want
 }
 
 // get returns the expectations for v.
@@ -282,6 +309,8 @@ func (pv PerVariant) get(v Variant) Want {
 		return pv.Defaulted
 	case Generated:
 		return pv.Generated
+	case Identity:
+		return pv.Identity
 	default:
 		return Want{}
 	}
@@ -345,6 +374,13 @@ type Case struct {
 	// STORED". The expression computes from row_id, so that each row's value
 	// is known. Set only on a case built by NewGeneratedCase.
 	GenClause string
+
+	// Setup and Teardown hold statements run before an Identity case's table
+	// is created and after it's dropped, such as CREATE SEQUENCE and DROP
+	// SEQUENCE. TableToken in them, and in Decl, stands for the case's table
+	// name, so a sequence can be named after it. Set only on an Identity
+	// case.
+	Setup, Teardown []string
 
 	// MinVer, if set, excludes the case on servers older than this canonical
 	// semver.
@@ -433,9 +469,9 @@ type Column struct {
 
 // Inserted reports whether c is given a value by the INSERT statements: every
 // column but a Defaulted one, which is left out so that it takes its default,
-// and a Generated one, which the database computes.
+// and a Generated or Identity one, whose values the database supplies.
 func (c Column) Inserted() bool {
-	return c.Variant != Defaulted && c.Variant != Generated
+	return c.Variant != Defaulted && c.Variant != Generated && c.Variant != Identity
 }
 
 // declExpr returns the expression that c's declaration needs: the default

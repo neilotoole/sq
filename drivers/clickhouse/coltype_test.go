@@ -118,7 +118,7 @@ func chColumnDecl(decl string, v typetest.Variant, expr string) string {
 			return "LowCardinality(Nullable(" + inner + ")"
 		}
 		return "Nullable(" + decl + ")"
-	case typetest.NotNull:
+	case typetest.NotNull, typetest.Identity:
 		return decl
 	default:
 		return decl

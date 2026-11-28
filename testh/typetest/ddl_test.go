@@ -1,6 +1,7 @@
 package typetest_test
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -354,5 +355,29 @@ func TestRenderStatements_Generated(t *testing.T) {
 	require.Len(t, stmts, 4, "CREATE TABLE and three INSERTs")
 	for _, stmt := range stmts[1:] {
 		require.NotContains(t, stmt, "col_gen_int_g")
+	}
+}
+
+func TestRenderStatements_Identity(t *testing.T) {
+	seq := typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "INTEGER", "INTEGER",
+		kind.Int)
+	seq.Setup = []string{"CREATE SEQUENCE {table}_seq"}
+	seq.Teardown = []string{"DROP SEQUENCE {table}_seq"}
+	cfg := typetest.Config{
+		RowIDDecl:         "INTEGER NOT NULL PRIMARY KEY",
+		IdentityRowIDDecl: "INTEGER NOT NULL",
+		Cases:             []typetest.Case{intCase("int").WithVariants(typetest.NotNull), seq},
+	}
+	stmts, err := typetest.RenderStatements(cfg, "coltypes", "v9.1.0")
+	require.NoError(t, err)
+	require.Len(t, stmts, 9)
+	require.Equal(t, "CREATE TABLE coltypes (\n  row_id INTEGER NOT NULL PRIMARY KEY,\n  col_int INT NOT NULL\n)",
+		stmts[0])
+	require.Equal(t, "CREATE SEQUENCE coltypes_seq_int_seq", stmts[4])
+	require.Equal(t, "CREATE TABLE coltypes_seq_int (\n  row_id INTEGER NOT NULL,\n  "+
+		"col_seq_int_i INTEGER DEFAULT nextval('coltypes_seq_int_seq') NOT NULL\n)", stmts[5])
+	for i, stmt := range stmts[6:] {
+		require.Equal(t, fmt.Sprintf("INSERT INTO coltypes_seq_int (\n  row_id\n) VALUES (\n  -- row_id\n  %d\n)", i+1),
+			stmt)
 	}
 }

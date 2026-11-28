@@ -133,6 +133,10 @@ func TestDefaultColumnDecl_Generated(t *testing.T) {
 	require.Equal(t, "AS (row_id * 2)", typetest.DefaultColumnDecl("", typetest.Generated, "AS (row_id * 2)"))
 }
 
+func TestDefaultColumnDecl_Identity(t *testing.T) {
+	require.Equal(t, "INT IDENTITY(1,1) NOT NULL", typetest.DefaultColumnDecl("INT IDENTITY(1,1)", typetest.Identity, ""))
+}
+
 func TestSelectAllNames(t *testing.T) {
 	c := intCase("int")
 	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{QueryErr: typetest.Is("boom")}}

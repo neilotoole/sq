@@ -649,3 +649,53 @@ func TestResolve_GeneratedErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestResolve_Identity(t *testing.T) {
+	c := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int).
+		WithWant(typetest.Want{Identity: typetest.Is(true)})
+	cols := mustResolve(t, intCase("a"), c)
+	require.Len(t, cols, 3)
+	col := cols[2]
+	require.Equal(t, "col_ident_int_i", col.Name)
+	require.Equal(t, typetest.Identity, col.Variant)
+	require.Equal(t, [3]any{int64(1), int64(2), int64(3)}, col.Want)
+	require.Equal(t, col.Want, col.LiteralWant)
+	require.False(t, col.Nullable)
+	require.True(t, col.Identity)
+	require.False(t, col.Inserted())
+
+	rows := [3]any{"1", "2", "3"}
+	cols = mustResolve(t, c.WithWant(typetest.Want{Rows: typetest.Is(rows)}))
+	require.Equal(t, rows, cols[0].Want)
+}
+
+func TestResolve_IdentityErrors(t *testing.T) {
+	setupElsewhere := intCase("int")
+	setupElsewhere.Setup = []string{"CREATE SEQUENCE s"}
+	teardownElsewhere := intCase("int")
+	teardownElsewhere.Teardown = []string{"DROP SEQUENCE s"}
+	withInput := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+	withInput.Val = int64(7)
+
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		wantErr string
+	}{
+		{name: "setup", c: setupElsewhere, wantErr: "Setup and Teardown are only for an Identity case"},
+		{name: "teardown", c: teardownElsewhere, wantErr: "Setup and Teardown are only for an Identity case"},
+		{
+			name: "other_variants",
+			c: typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int).
+				WithVariants(typetest.Identity, typetest.Nullable),
+			wantErr: "an Identity case can't list other variants",
+		},
+		{name: "input", c: withInput, wantErr: "has no inputs"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, "v9.1.0")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}

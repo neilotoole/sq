@@ -140,8 +140,41 @@ func RenderLiteral(cfg Config, col Column, v any) (string, error) {
 // Run creates, and one INSERT per row with each input written as a SQL
 // literal (see Config.Literal). They're formatted for reading, one column or
 // value per line, each value preceded by a comment naming its column, and
-// have no terminating semicolon.
+// have no terminating semicolon. They start with cfg.DDLPrelude. Each
+// Identity case's table follows the main table, named tbl + "_" + its case
+// name, preceded by its Setup statements.
 func RenderStatements(cfg Config, tbl, serverVer string) ([]string, error) {
+	tables, err := renderTables(cfg, tbl, serverVer)
+	if err != nil {
+		return nil, err
+	}
+	stmts := slices.Clone(cfg.DDLPrelude)
+	for _, t := range tables {
+		stmts = append(stmts, t.Setup...)
+		stmts = append(stmts, t.Create)
+		stmts = append(stmts, t.Inserts...)
+	}
+	return stmts, nil
+}
+
+// tableStmts is one table of the generated DDL, rendered for one server
+// version: its name, its columns (row_id aside), the statements run before
+// it's created, its CREATE TABLE statement, its three INSERT statements, and
+// the statements that clean up after it once it's dropped.
+type tableStmts struct {
+	Name     string
+	Create   string
+	Cols     []Column
+	Setup    []string
+	Inserts  []string
+	Teardown []string
+}
+
+// renderTables renders the tables of cfg on a server at serverVer: tbl,
+// holding every column but the Identity ones, then a table of its own for
+// each Identity column, named tbl + "_" + its case name. See
+// RenderStatements.
+func renderTables(cfg Config, tbl, serverVer string) ([]tableStmts, error) {
 	cols, err := Resolve(cfg.Cases, serverVer)
 	if err != nil {
 		return nil, err
@@ -150,13 +183,35 @@ func RenderStatements(cfg Config, tbl, serverVer string) ([]string, error) {
 		return nil, err
 	}
 
+	mainCols, identCols := splitTables(cols)
+	main, err := renderTable(cfg, tbl, cfg.RowIDDecl, mainCols)
+	if err != nil {
+		return nil, err
+	}
+	tables := []tableStmts{main}
+	for _, col := range identCols {
+		name := tbl + "_" + col.Case.Name
+		own, setup, teardown := ownTable(col, name)
+		t, err := renderTable(cfg, name, identityRowIDDecl(cfg), []Column{own})
+		if err != nil {
+			return nil, err
+		}
+		t.Setup, t.Teardown = setup, teardown
+		tables = append(tables, t)
+	}
+	return tables, nil
+}
+
+// renderTable renders table tbl of cols, with row_id declared rowIDDecl:
+// its CREATE TABLE statement and its three INSERT statements.
+func renderTable(cfg Config, tbl, rowIDDecl string, cols []Column) (tableStmts, error) {
 	colDecl := cfg.ColumnDecl
 	if colDecl == nil {
 		colDecl = DefaultColumnDecl
 	}
 
 	var sb strings.Builder
-	sb.WriteString("CREATE TABLE " + tbl + " (\n  " + rowIDCol + " " + cfg.RowIDDecl)
+	sb.WriteString("CREATE TABLE " + tbl + " (\n  " + rowIDCol + " " + rowIDDecl)
 	for _, col := range cols {
 		sb.WriteString(",\n  " + col.Name + " " + colDecl(col.Case.Decl, col.Variant, col.declExpr()))
 	}
@@ -164,15 +219,15 @@ func RenderStatements(cfg Config, tbl, serverVer string) ([]string, error) {
 	if cfg.TableSuffix != "" {
 		sb.WriteString(" " + cfg.TableSuffix)
 	}
-	stmts := append(slices.Clone(cfg.DDLPrelude), sb.String())
+	t := tableStmts{Name: tbl, Cols: cols, Create: sb.String()}
 
 	// Each value's comment goes on the line before it, not after it: on
 	// ClickHouse 26.5, an unquoted Float32 literal followed by a comment
 	// read back as 0.
 	//
-	// The column list leaves out the Defaulted columns, so that they take
-	// their defaults. A DEFAULT keyword in VALUES isn't an option: SQLite
-	// doesn't support it.
+	// The column list leaves out the columns that aren't Inserted, so that
+	// they take their defaults or the values the database gives them. A
+	// DEFAULT keyword in VALUES isn't an option: SQLite doesn't support it.
 	names := []string{rowIDCol}
 	for _, col := range cols {
 		if col.Inserted() {
@@ -190,14 +245,53 @@ func RenderStatements(cfg Config, tbl, serverVer string) ([]string, error) {
 			}
 			lit, err := RenderLiteral(cfg, col, col.In[row])
 			if err != nil {
-				return nil, errz.Wrapf(err, "typetest: column %s (%s), row %d", col.Name, col.Case.Decl, row+1)
+				return tableStmts{}, errz.Wrapf(err, "typetest: column %s (%s), row %d", col.Name, col.Case.Decl,
+					row+1)
 			}
 			sb.WriteString(",\n  -- " + col.Name + "\n  " + lit)
 		}
 		sb.WriteString("\n)")
-		stmts = append(stmts, sb.String())
+		t.Inserts = append(t.Inserts, sb.String())
 	}
-	return stmts, nil
+	return t, nil
+}
+
+// splitTables splits cols, as returned by Resolve, into those of the main
+// table and the Identity columns, each of which gets a table of its own.
+func splitTables(cols []Column) (main, ident []Column) {
+	for _, col := range cols {
+		if col.Variant == Identity {
+			ident = append(ident, col)
+			continue
+		}
+		main = append(main, col)
+	}
+	return main, ident
+}
+
+// ownTable returns col, an Identity column, as declared in its own table
+// tbl, with TableToken in its Decl replaced by tbl, and its case's Setup and
+// Teardown statements, likewise.
+func ownTable(col Column, tbl string) (own Column, setup, teardown []string) {
+	c := *col.Case
+	c.Decl = strings.ReplaceAll(c.Decl, TableToken, tbl)
+	col.Case = &c
+	expand := func(stmts []string) []string {
+		out := make([]string, len(stmts))
+		for i, stmt := range stmts {
+			out[i] = strings.ReplaceAll(stmt, TableToken, tbl)
+		}
+		return out
+	}
+	return col, expand(c.Setup), expand(c.Teardown)
+}
+
+// identityRowIDDecl returns how an Identity case's table declares row_id.
+func identityRowIDDecl(cfg Config) string {
+	if cfg.IdentityRowIDDecl != "" {
+		return cfg.IdentityRowIDDecl
+	}
+	return cfg.RowIDDecl
 }
 
 // ResolveDefaultExprs sets the DefaultExpr of each Defaulted column in cols,

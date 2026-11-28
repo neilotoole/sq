@@ -64,6 +64,17 @@ func NewGeneratedCase(name, decl, clause string, rows [3]any, baseType, columnTy
 	return c
 }
 
+// NewIdentityCase returns a case whose only column is an Identity column
+// declared decl, such as "INT IDENTITY(1,1)" or "INTEGER DEFAULT
+// nextval('{table}_seq')", in a table of its own. Its rows read back int64
+// 1, 2 and 3 unless Want.Rows says otherwise. The case has no inputs. A
+// sequence it uses is created and dropped by Case.Setup and Case.Teardown.
+func NewIdentityCase(name, decl, baseType, columnType string, k kind.Kind) Case {
+	c := NewCase(name, decl, nil, nil, baseType, columnType, k)
+	c.Variants = []Variant{Identity}
+	return c
+}
+
 // The With methods return a modified copy of the case, so that a base case
 // can be reused. Slices are copied before they're appended to.
 

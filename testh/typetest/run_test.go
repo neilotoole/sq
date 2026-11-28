@@ -79,6 +79,19 @@ var duckCases = []typetest.Case{
 	typetest.NewGeneratedCase("gen_text", "VARCHAR", "GENERATED ALWAYS AS ('g' || row_id) VIRTUAL",
 		[3]any{"g1", "g2", "g3"}, "VARCHAR", "VARCHAR", kind.Text).
 		WithWant(typetest.Want{GeneratedExpr: typetest.Is("CAST(('g' || row_id) AS VARCHAR)")}),
+	// A sequence default, in a table of its own.
+	seqIntCase(),
+}
+
+// seqIntCase returns an Identity case numbered by a sequence created beside
+// its table.
+func seqIntCase() typetest.Case {
+	c := typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "INTEGER", "INTEGER",
+		kind.Int).
+		WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq')")})
+	c.Setup = []string{"CREATE SEQUENCE {table}_seq"}
+	c.Teardown = []string{"DROP SEQUENCE {table}_seq"}
+	return c
 }
 
 // TestRun_DuckDB runs the harness end to end against an embedded source, so

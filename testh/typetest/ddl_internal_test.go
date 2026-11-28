@@ -81,8 +81,40 @@ func TestCheckDDLLoads_SingleConnPool(t *testing.T) {
 			NewCase("int", "INTEGER", int64(0), int64(7), "INTEGER", "INTEGER", kind.Int).WithWantDefault("7"),
 		},
 	}
-	cols, err := Resolve(cfg.Cases, serverVer)
-	require.NoError(t, err)
+	checkDDLLoads(t, th, src, cfg, func(s string) string { return s }, serverVer)
+}
 
-	checkDDLLoads(t, th, src, cfg, func(s string) string { return s }, serverVer, cols)
+// TestCreateTable_Cleanup checks that the cleanups createTable registers
+// drop an Identity case's table and then run its Teardown, so that a run
+// leaves no sequence behind.
+func TestCreateTable_Cleanup(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	db := th.OpenDB(src)
+
+	tbl := tableStmts{
+		Name:     "cleanup_test",
+		Setup:    []string{"CREATE SEQUENCE cleanup_test_seq"},
+		Create:   "CREATE TABLE cleanup_test (row_id INTEGER, n INTEGER DEFAULT nextval('cleanup_test_seq'))",
+		Teardown: []string{"DROP SEQUENCE cleanup_test_seq"},
+	}
+	count := func(query string) int {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context, query).Scan(&n))
+		return n
+	}
+	const seqs = "SELECT count(*) FROM duckdb_sequences() WHERE sequence_name = 'cleanup_test_seq'"
+	const tbls = "SELECT count(*) FROM duckdb_tables() WHERE table_name = 'cleanup_test'"
+
+	t.Run("create", func(t *testing.T) {
+		createTable(t, th, src, "v2.0.0", tbl, func(stmt string) {
+			_, err := db.ExecContext(th.Context, stmt)
+			require.NoError(t, err, stmt)
+		})
+		require.Equal(t, 1, count(seqs))
+		require.Equal(t, 1, count(tbls))
+	})
+
+	require.Equal(t, 0, count(tbls), "the table is dropped")
+	require.Equal(t, 0, count(seqs), "the sequence is dropped after the table")
 }

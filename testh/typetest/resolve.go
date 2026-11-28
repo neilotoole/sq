@@ -135,22 +135,26 @@ func validateCase(c *Case) error {
 	return nil
 }
 
-// validateNewVariants checks the fields of c that only a Generated case
-// uses: such a case lists no other variant and has no inputs, and only it
-// sets GenClause, which it must.
+// validateNewVariants checks the fields of c that only a Generated or
+// Identity case uses: such a case lists no other variant and has no inputs,
+// only a Generated case sets GenClause, which it must, and only an Identity
+// case sets Setup or Teardown.
 func validateNewVariants(c *Case) error {
 	lists := [][]Variant{c.Variants}
 	for _, o := range c.VersionOverrides {
 		lists = append(lists, o.Variants)
 	}
-	generated := false
+	var generated, identity bool
 	for _, vs := range lists {
-		if !slices.Contains(vs, Generated) {
-			continue
-		}
-		generated = true
-		if len(vs) > 1 {
-			return errz.Errorf("typetest: case {%s}: a Generated case can't list other variants", c.Name)
+		for _, v := range []Variant{Generated, Identity} {
+			if !slices.Contains(vs, v) {
+				continue
+			}
+			generated = generated || v == Generated
+			identity = identity || v == Identity
+			if len(vs) > 1 {
+				return errz.Errorf("typetest: case {%s}: %s case can't list other variants", c.Name, article(v))
+			}
 		}
 	}
 
@@ -159,11 +163,21 @@ func validateNewVariants(c *Case) error {
 		return errz.Errorf("typetest: case {%s}: a Generated case needs GenClause", c.Name)
 	case !generated && c.GenClause != "":
 		return errz.Errorf("typetest: case {%s}: GenClause is only for the Generated variant", c.Name)
-	case generated && (c.Zero != nil || c.Val != nil || c.NullInput != nil):
-		return errz.Errorf("typetest: case {%s}: a Generated case has no inputs: Zero, Val and NullInput "+
-			"must be nil", c.Name)
+	case !identity && (c.Setup != nil || c.Teardown != nil):
+		return errz.Errorf("typetest: case {%s}: Setup and Teardown are only for an Identity case", c.Name)
+	case (generated || identity) && (c.Zero != nil || c.Val != nil || c.NullInput != nil):
+		return errz.Errorf("typetest: case {%s}: a Generated or Identity case has no inputs: Zero, Val and "+
+			"NullInput must be nil", c.Name)
 	}
 	return nil
+}
+
+// article returns the name of v, Generated or Identity, with its article.
+func article(v Variant) string {
+	if v == Identity {
+		return "an Identity"
+	}
+	return "a Generated"
 }
 
 // validateVariants checks a variant list of c, named field: nil, or
@@ -263,6 +277,15 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 		}
 		col.GenClause = c.GenClause
 		col.Want = w.Rows.Val
+		col.LiteralWant = col.Want
+		return col, nil
+	}
+	if v == Identity {
+		// The column is never inserted: the database numbers the rows.
+		col.Want = [3]any{int64(1), int64(2), int64(3)}
+		if w.Rows.Set {
+			col.Want = w.Rows.Val
+		}
 		col.LiteralWant = col.Want
 		return col, nil
 	}
