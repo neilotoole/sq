@@ -100,7 +100,10 @@ CREATE TABLE coltypes (
   col_expr_rand_d UInt32 DEFAULT rand(),
   col_expr_current_user_d String DEFAULT currentUser(),
   col_expr_seven_d Int32 DEFAULT 1 + 6,
-  col_expr_lower_d String DEFAULT lower('SEVEN')
+  col_expr_lower_d String DEFAULT lower('SEVEN'),
+  col_gen_mat_g Int64 MATERIALIZED row_id * 2,
+  col_gen_alias_g Int64 ALIAS row_id * 2,
+  col_gen_text_g String MATERIALIZED concat('g', toString(row_id))
 ) ENGINE = MergeTree() ORDER BY row_id;
 
 INSERT INTO coltypes (

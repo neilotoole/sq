@@ -328,4 +328,34 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("1 + 6"),
 	typetest.NewExprCase("expr_lower", "String", "lower('SEVEN')", "seven", "String", "String", kind.Text).
 		WithWantDefault("lower('SEVEN')"),
+
+	// Identity, sequences and generated columns.
+	// ClickHouse has no identity or auto-increment columns. Its generated
+	// columns are MATERIALIZED (computed on insert and stored) and ALIAS
+	// (computed on read).
+	//
+	// candidate issue (#1388): MATERIALIZED and ALIAS columns aren't flagged
+	// Generated: their expression is reported as default_value, and
+	// generated_expr is empty.
+	typetest.NewGeneratedCase("gen_mat", "Int64", "MATERIALIZED row_id * 2", [3]any{int64(2), int64(4), int64(6)},
+		"Int64", "Int64", kind.Int).
+		WithWant(chGenerated("row_id * 2")),
+	typetest.NewGeneratedCase("gen_alias", "Int64", "ALIAS row_id * 2", [3]any{int64(2), int64(4), int64(6)},
+		"Int64", "Int64", kind.Int).
+		WithWant(chGenerated("row_id * 2")),
+	typetest.NewGeneratedCase("gen_text", "String", "MATERIALIZED concat('g', toString(row_id))",
+		[3]any{"g1", "g2", "g3"}, "String", "String", kind.Text).
+		WithWant(chGenerated("concat('g', toString(row_id))")),
+}
+
+// chGenerated returns what a MATERIALIZED or ALIAS column of expression expr
+// expects today: not flagged Generated, expr as its default_value, and NOT
+// NULL, as ClickHouse columns are unless declared Nullable(T).
+func chGenerated(expr string) typetest.Want {
+	return typetest.Want{
+		Generated:     typetest.Is(false),
+		GeneratedExpr: typetest.Is(""),
+		Default:       typetest.Is(expr),
+		Nullable:      typetest.Is(false),
+	}
 }
