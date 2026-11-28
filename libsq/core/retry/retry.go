@@ -26,11 +26,7 @@ func Do(ctx context.Context, maxDuration time.Duration, fn func() error, matches
 	b := newFibonacci(time.Millisecond * 100)
 	b = goretry.WithJitterPercent(10, b)
 
-	if maxDuration != 0 {
-		b = goretry.WithMaxDuration(maxDuration, b)
-	}
-
-	return do(ctx, fn, b, matches...)
+	return do(ctx, maxDuration, fn, b, matches...)
 }
 
 // DoConstant is similar to Do, but uses a constant backoff instead of fibonacci.
@@ -39,14 +35,24 @@ func DoConstant(ctx context.Context, interval, maxDuration time.Duration, fn fun
 	b := goretry.NewConstant(interval)
 	b = goretry.WithJitterPercent(10, b)
 
-	if maxDuration != 0 {
-		b = goretry.WithMaxDuration(maxDuration, b)
-	}
-
-	return do(ctx, fn, b, matches...)
+	return do(ctx, maxDuration, fn, b, matches...)
 }
 
-func do(ctx context.Context, fn func() error, b goretry.Backoff, matches ...MatchFunc) error {
+func do(
+	ctx context.Context,
+	maxDuration time.Duration,
+	fn func() error,
+	b goretry.Backoff,
+	matches ...MatchFunc,
+) error {
+	// go-retry v0.7.0 removed WithMaxDuration; bounding the total retry time is
+	// now done via the context deadline (see goretry.WithCappedDuration docs).
+	if maxDuration != 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, maxDuration)
+		defer cancel()
+	}
+
 	return goretry.Do(ctx, b, func(_ context.Context) error {
 		err := fn()
 		if err == nil {
@@ -84,26 +90,11 @@ func Match(s string) MatchFunc {
 
 const maxFibBackoff = time.Second * 5
 
-type fibonacci struct {
-	fib goretry.Backoff
-}
-
-// Next returns the next backoff interval, clamped to maxFibBackoff. The
-// second return value is a stop flag (false means keep retrying); a bare
-// fibonacci backoff never signals stop on its own.
-func (f fibonacci) Next() (next time.Duration, stop bool) {
-	next, stop = f.fib.Next()
-	if next > maxFibBackoff {
-		next = maxFibBackoff
-	}
-	return next, stop
-}
-
 // newFibonacci returns a backoff that clamps each interval to 5 seconds.
 // The cap applies per-interval: the underlying fibonacci sequence keeps
 // advancing internally, but no returned interval exceeds maxFibBackoff.
 func newFibonacci(d time.Duration) goretry.Backoff {
-	return fibonacci{fib: goretry.NewFibonacci(d)}
+	return goretry.WithCappedDuration(maxFibBackoff, goretry.NewFibonacci(d))
 }
 
 // Jitter returns some amount of jitter between 5ms and 25ms.

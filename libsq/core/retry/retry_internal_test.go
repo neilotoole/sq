@@ -18,8 +18,8 @@ func TestFibonacci(t *testing.T) {
 		sawUncapped bool
 		maxSeen     time.Duration
 	)
-	for range 10 {
-		d, stop := b.Next()
+	for attempt := range uint64(10) {
+		d, stop := b(attempt)
 		// A bare fibonacci backoff never signals stop on its own.
 		require.False(t, stop)
 		require.LessOrEqual(t, d, maxFibBackoff, "interval must never exceed the cap")
