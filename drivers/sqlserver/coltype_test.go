@@ -451,7 +451,45 @@ var msTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_lower", "NVARCHAR(20)", "LOWER(N'SEVEN')", "seven", "nvarchar", "nvarchar(20)",
 		kind.Text).
 		WithWantDefault("(lower(N'SEVEN'))"),
+
+	// Identity, sequences and generated columns.
+	// A table can have one IDENTITY column, so each identity or sequence case
+	// gets a table of its own.
+	typetest.NewIdentityCase("ident_tinyint", "TINYINT IDENTITY(1,1)", "tinyint", "tinyint(3)", kind.Int).
+		WithWant(msIdentity),
+	typetest.NewIdentityCase("ident_smallint", "SMALLINT IDENTITY(1,1)", "smallint", "smallint(5)", kind.Int).
+		WithWant(msIdentity),
+	typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int(10)", kind.Int).
+		WithWant(msIdentity),
+	typetest.NewIdentityCase("ident_bigint", "BIGINT IDENTITY(1,1)", "bigint", "bigint(19)", kind.Int).
+		WithWant(msIdentity),
+	typetest.NewIdentityCase("ident_decimal", "DECIMAL(10,0) IDENTITY(1,1)", "decimal", "decimal(10)", kind.Decimal).
+		WithWant(msIdentity).
+		WithWant(typetest.Want{Rows: typetest.Is([3]any{decimal.New(1, 0), decimal.New(2, 0), decimal.New(3, 0)})}),
+	// An INT sequence starts at its minimum unless told otherwise.
+	typetest.NewIdentityCase("seq_int", "INT DEFAULT NEXT VALUE FOR {table}_seq", "int", "int(10)", kind.Int).
+		WithWant(typetest.Want{Default: typetest.Is("(NEXT VALUE FOR [" + typetest.TableToken + "_seq])")}).
+		WithSetup("CREATE SEQUENCE {table}_seq AS INT START WITH 1").
+		WithTeardown("DROP SEQUENCE {table}_seq"),
+	// A computed column has no declared type.
+	typetest.NewGeneratedCase("gen_int", "", "AS (row_id * 2)", [3]any{int64(2), int64(4), int64(6)}, "int",
+		"int(10)", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("([row_id]*(2))")}),
+	typetest.NewGeneratedCase("gen_int_p", "", "AS (row_id * 2) PERSISTED", [3]any{int64(2), int64(4), int64(6)},
+		"int", "int(10)", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("([row_id]*(2))")}),
+	// CONCAT never returns NULL, so SQL Server makes the column NOT NULL.
+	typetest.NewGeneratedCase("gen_text", "", "AS (CONCAT('g', row_id))", [3]any{"g1", "g2", "g3"}, "varchar",
+		"varchar(13)", kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(concat('g',[row_id]))"), Nullable: typetest.Is(false)}),
+	typetest.NewCase("coll_bin", "NVARCHAR(16) COLLATE Latin1_General_BIN", fixt.TextZ, fixt.Text, "nvarchar",
+		"nvarchar(16)", kind.Text).
+		WithWantDefault("(N'seven')").
+		WithWantCollation("Latin1_General_BIN"),
 }
+
+// msIdentity is what an IDENTITY column expects beyond its type.
+var msIdentity = typetest.Want{Identity: typetest.Is(true)}
 
 // These are the pieces of how a GEOMETRY or GEOGRAPHY column holding a point
 // reads back today: a string of SQL Server's serialized form, a 4-byte

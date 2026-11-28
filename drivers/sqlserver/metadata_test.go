@@ -12,53 +12,6 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestInspect_ColumnFlags_SQLServer verifies that IDENTITY columns, computed
-// columns, and columns with an explicit COLLATE clause are correctly reflected
-// in table metadata.
-func TestInspect_ColumnFlags_SQLServer(t *testing.T) {
-	tu.SkipShort(t, true)
-	t.Parallel()
-
-	th := testh.New(t)
-	src := th.Source(sakila.MS)
-	db := th.OpenDB(src)
-
-	tblName := stringz.UniqTableName("col_flags")
-	// Computed column expression uses COLLATE DATABASE_DEFAULT to resolve
-	// the collation conflict between Latin1_General_BIN (first_name) and
-	// the server's default collation (last_name and the string literal).
-	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tblName+` (
-		id         INT          IDENTITY(1,1) NOT NULL PRIMARY KEY,
-		first_name NVARCHAR(50) COLLATE Latin1_General_BIN NOT NULL,
-		last_name  NVARCHAR(50) NOT NULL,
-		full_name  AS (first_name COLLATE DATABASE_DEFAULT + N' ' + last_name)
-	)`)
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
-
-	md, err := th.Open(src).TableMetadata(th.Context, tblName)
-	require.NoError(t, err)
-	require.Len(t, md.Columns, 4)
-
-	// id → IDENTITY
-	idCol := md.Columns[0]
-	require.Equal(t, "id", idCol.Name)
-	require.True(t, idCol.Identity, "id column must be Identity=true")
-	require.False(t, idCol.Generated, "id column must not be Generated")
-
-	// first_name → explicit collation
-	fnCol := md.Columns[1]
-	require.Equal(t, "first_name", fnCol.Name)
-	require.Equal(t, "Latin1_General_BIN", fnCol.Collation,
-		"first_name must carry its explicit Latin1_General_BIN collation")
-
-	// full_name → computed/generated
-	fqCol := md.Columns[3]
-	require.Equal(t, "full_name", fqCol.Name)
-	require.True(t, fqCol.Generated, "full_name must be Generated=true")
-	require.NotEmpty(t, fqCol.GeneratedExpr, "full_name must have a non-empty GeneratedExpr")
-}
-
 // TestInspect_CheckConstraints_SQLServer verifies that CHECK constraints
 // are reported in table metadata with the engine-formatted clause text.
 func TestInspect_CheckConstraints_SQLServer(t *testing.T) {
