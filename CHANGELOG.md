@@ -121,6 +121,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1422]: On MariaDB 12, `sq inspect` could report the wrong foreign keys for a table: the same
   column listed twice, such as `[x x]`, or another table's `ON DELETE` / `ON UPDATE` rule. This
   happened when two or more tables in the database had a foreign key declared without a name.
+- [#1423]: On MariaDB, `sq inspect` reported `NULL` as the default value of every nullable column
+  that has no declared default. Such a column now has no default value, as on MySQL.
+- [#1423]: On MariaDB, `sq inspect` could report another table's `CHECK` constraints for a table,
+  or report a constraint twice, when two tables had a `CHECK` constraint of the same name. MariaDB
+  also gives each `JSON` column a `CHECK` constraint named after the column, so this happened when
+  two tables had a `JSON` column of the same name.
 
 ## [v0.55.0] - 2026-09-09
 
@@ -1881,6 +1887,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1414]: https://github.com/neilotoole/sq/issues/1414
 [#1416]: https://github.com/neilotoole/sq/pull/1416
 [#1422]: https://github.com/neilotoole/sq/issues/1422
+[#1423]: https://github.com/neilotoole/sq/issues/1423
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4

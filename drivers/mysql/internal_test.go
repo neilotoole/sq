@@ -2,6 +2,7 @@
 package mysql
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/go-sql-driver/mysql"
@@ -205,6 +206,34 @@ func TestSupportsRenameColumn(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.v, func(t *testing.T) {
 			require.Equal(t, tc.want, supportsRenameColumn(tc.v))
+		})
+	}
+}
+
+func TestColumnDefault(t *testing.T) {
+	str := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+	testCases := []struct {
+		name      string
+		def       sql.NullString
+		serverVer string
+		want      string
+	}{
+		{name: "mysql_no_default", def: sql.NullString{}, serverVer: "v9.7.1", want: ""},
+		// On MySQL, a string default of 'NULL' is reported unquoted.
+		{name: "mysql_string_NULL", def: str("NULL"), serverVer: "v9.7.1", want: "NULL"},
+		{name: "mysql_literal", def: str("7"), serverVer: "v9.7.1", want: "7"},
+		{name: "mariadb_no_default_not_null", def: sql.NullString{}, serverVer: "v12.3.4", want: ""},
+		{name: "mariadb_no_default_nullable", def: str("NULL"), serverVer: "v12.3.4", want: ""},
+		{name: "mariadb_10_no_default_nullable", def: str("NULL"), serverVer: "v10.11.20", want: ""},
+		{name: "mariadb_string_NULL", def: str("'NULL'"), serverVer: "v12.3.4", want: "'NULL'"},
+		{name: "mariadb_literal", def: str("7"), serverVer: "v12.3.4", want: "7"},
+		{name: "mariadb_expr", def: str("current_timestamp()"), serverVer: "v12.3.4", want: "current_timestamp()"},
+		{name: "unknown_version", def: str("NULL"), serverVer: "", want: "NULL"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, columnDefault(tc.def, tc.serverVer))
 		})
 	}
 }

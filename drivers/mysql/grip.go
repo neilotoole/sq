@@ -46,7 +46,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, g.db, tblName)
+	return getTableMetadata(ctx, g.db, g.semverForMetadata(ctx), tblName)
 }
 
 // SourceMetadata implements driver.Grip.
@@ -55,7 +55,20 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, noSchema)
+	return getSourceMetadata(ctx, g.src, g.db, g.semverForMetadata(ctx), noSchema)
+}
+
+// semverForMetadata returns the server's semver for the metadata loaders,
+// which use it to tell MariaDB from MySQL. The version is normally cached when
+// the grip is opened. If it can't be determined, the loaders treat the server
+// as MySQL, so the error is logged rather than returned.
+func (g *grip) semverForMetadata(ctx context.Context) string {
+	v, err := g.DBSemver(ctx)
+	if err != nil {
+		g.log.Warn("Cannot determine server version for metadata", lga.Handle, g.src.Handle, lga.Err, err)
+		return ""
+	}
+	return v
 }
 
 // DBSemver implements driver.Grip.

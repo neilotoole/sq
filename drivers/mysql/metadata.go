@@ -176,8 +176,9 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 }
 
 // getTableMetadata gets the metadata for a single table. It is the
-// implementation of Grip.TableMetadata.
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+// implementation of Grip.TableMetadata. serverVer is the server's canonical
+// semver, or empty if unknown.
+func getTableMetadata(ctx context.Context, db sqlz.DB, serverVer, tblName string) (*metadata.Table, error) {
 	query := `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, (DATA_LENGTH + INDEX_LENGTH) AS table_size,
 (SELECT COUNT(*) FROM ` + stringz.BacktickQuote(tblName) + `) AS row_count
 FROM information_schema.TABLES
@@ -202,7 +203,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		tblMeta.Size = &tblSize.Int64
 	}
 
-	tblMeta.Columns, err = getColumnMetadata(ctx, db, tblMeta.Name)
+	tblMeta.Columns, err = getColumnMetadata(ctx, db, serverVer, tblMeta.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +240,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		return nil, err
 	}
 
-	tblMeta.CheckConstraints, err = getMySQLCheckConstraints(ctx, db, tblName)
+	tblMeta.CheckConstraints, err = getMySQLCheckConstraints(ctx, db, serverVer, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -574,8 +575,9 @@ ORDER BY kcu.TABLE_NAME, rc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION`
 	return fks, errw(rows.Err())
 }
 
-// getColumnMetadata returns column metadata for tblName.
-func getColumnMetadata(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.Column, error) {
+// getColumnMetadata returns column metadata for tblName. serverVer is the
+// server's canonical semver, or empty if unknown.
+func getColumnMetadata(ctx context.Context, db sqlz.DB, serverVer, tblName string) ([]*metadata.Column, error) {
 	log := lg.FromContext(ctx)
 
 	// generation_expression was added to information_schema.columns in MySQL 5.7.6.
@@ -642,7 +644,7 @@ ORDER BY cols.ordinal_position ASC`
 			col.PrimaryKey = true
 		}
 
-		col.DefaultValue = defVal.String
+		col.DefaultValue = columnDefault(*defVal, serverVer)
 		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType)
 
 		if strings.Contains(strings.ToLower(extra), "auto_increment") {
@@ -679,7 +681,9 @@ ORDER BY cols.ordinal_position ASC`
 // reasonable results by spinning off a goroutine (via errgroup) for
 // each SELECT COUNT(*) query. That said, the testing/benchmarking was
 // far from exhaustive, and this entire thing has a bit of a code smell.
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, serverVer string,
+	noSchema bool,
+) (*metadata.Source, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
 	md := &metadata.Source{
@@ -710,7 +714,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		g.Go(func() error {
 			return doRetry(gCtx, func() error {
 				var err error
-				md.Tables, err = getAllTblMetas(gCtx, db)
+				md.Tables, err = getAllTblMetas(gCtx, db, serverVer)
 				return err
 			})
 		})
@@ -737,7 +741,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		}
 		metadata.AssignUniqueConstraints(log, md.Tables, allUCs)
 
-		allChecks, err := getMySQLCheckConstraints(ctx, db, "")
+		allChecks, err := getMySQLCheckConstraints(ctx, db, serverVer, "")
 		if err != nil {
 			return nil, err
 		}
@@ -858,8 +862,9 @@ func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 	return m, nil
 }
 
-// getAllTblMetas returns Table for each table/view in db.
-func getAllTblMetas(ctx context.Context, db sqlz.DB) ([]*metadata.Table, error) {
+// getAllTblMetas returns Table for each table/view in db. serverVer is the
+// server's canonical semver, or empty if unknown.
+func getAllTblMetas(ctx context.Context, db sqlz.DB, serverVer string) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// GENERATION_EXPRESSION was added to information_schema.COLUMNS in MySQL 5.7.6.
@@ -987,7 +992,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 			Position:     colPosition.Int64,
 			BaseType:     colBaseType.String,
 			ColumnType:   colColumnType.String,
-			DefaultValue: colDefault.String,
+			DefaultValue: columnDefault(colDefault, serverVer),
 			Comment:      colComment.String,
 		}
 
@@ -1263,14 +1268,29 @@ func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 // MySQL 8.0.16. On older MySQL or some MariaDB variants the table is absent
 // and the query returns error 1146. In that case an empty slice is returned
 // (no error) so that inspect degrades silently rather than failing.
-func getMySQLCheckConstraints(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.CheckConstraint, error) {
+//
+// MySQL requires a CHECK constraint's name to be unique within its schema,
+// but MariaDB requires it only within its table: two tables can each have a
+// constraint c1, and a JSON column's implicit json_valid constraint is named
+// after the column. On MariaDB, the join must therefore match on the table
+// name too, or each table picks up the other's same-named constraints.
+// MySQL's CHECK_CONSTRAINTS has no TABLE_NAME column, so the predicate is
+// MariaDB-only. serverVer is the server's canonical semver, or empty if
+// unknown.
+func getMySQLCheckConstraints(ctx context.Context, db sqlz.DB, serverVer, tblName string,
+) ([]*metadata.CheckConstraint, error) {
 	log := lg.FromContext(ctx)
 
 	query := `SELECT tc.TABLE_NAME, cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
 FROM information_schema.CHECK_CONSTRAINTS cc
 JOIN information_schema.TABLE_CONSTRAINTS tc
   ON  tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA
-  AND tc.CONSTRAINT_NAME   = cc.CONSTRAINT_NAME
+  AND tc.CONSTRAINT_NAME   = cc.CONSTRAINT_NAME`
+	if isMariaDB(serverVer) {
+		query += `
+  AND tc.TABLE_NAME        = cc.TABLE_NAME`
+	}
+	query += `
 WHERE tc.CONSTRAINT_TYPE = 'CHECK'
   AND cc.CONSTRAINT_SCHEMA = DATABASE()`
 	var args []any
@@ -1455,11 +1475,33 @@ func (d *driveri) DBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 // helper returns false and callers fall back to the form valid on all versions.
 // See issue #973.
 
+// isMariaDB reports whether v, a canonical semver from parseSemver, is a
+// MariaDB server's version. MariaDB reports 10.x and later, a range MySQL has
+// never used. An empty or invalid v is not MariaDB.
+func isMariaDB(v string) bool {
+	return semver.Compare(v, "v10.0.0") >= 0
+}
+
+// columnDefault returns the default_value sq reports for a column whose
+// information_schema COLUMN_DEFAULT is def, on a server at serverVer. Since
+// 10.2.7, MariaDB reports a default as an SQL expression, and reports a
+// nullable column with no declared default as having the default NULL. sq
+// reports that as no default, as it does on MySQL, where COLUMN_DEFAULT is
+// itself NULL. A string default of 'NULL' isn't mistaken for it: MariaDB
+// reports a string default quoted. Other defaults are reported as the server
+// reports them.
+func columnDefault(def sql.NullString, serverVer string) string {
+	if isMariaDB(serverVer) && def.String == "NULL" {
+		return ""
+	}
+	return def.String
+}
+
 // supportsCastAsDouble reports whether the server supports CAST(... AS DOUBLE),
 // added to CAST()/CONVERT() in MySQL 8.0.17 and MariaDB 10.4.0. Below that, a
 // query must promote to DOUBLE another way (e.g. "expr + 0e0").
 func supportsCastAsDouble(v string) bool {
-	if semver.Compare(v, "v10.0.0") >= 0 { // MariaDB
+	if isMariaDB(v) {
 		return semver.Compare(v, "v10.4.0") >= 0
 	}
 	return semver.Compare(v, "v8.0.17") >= 0 // MySQL
@@ -1469,7 +1511,7 @@ func supportsCastAsDouble(v string) bool {
 // ALTER TABLE ... RENAME COLUMN, added in MySQL 8.0.0 and MariaDB 10.5.2. Below
 // that, a rename must go through CHANGE COLUMN (restating the column definition).
 func supportsRenameColumn(v string) bool {
-	if semver.Compare(v, "v10.0.0") >= 0 { // MariaDB
+	if isMariaDB(v) {
 		return semver.Compare(v, "v10.5.2") >= 0
 	}
 	return semver.Compare(v, "v8.0.0") >= 0 // MySQL

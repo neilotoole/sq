@@ -522,3 +522,69 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckConstraints_SameNamePerTable_MySQL verifies that each table gets
+// only its own CHECK constraints when another table has a constraint of the
+// same name. MariaDB scopes a CHECK constraint's name to its table, so two
+// tables can each have a constraint chk_n (and a JSON column's implicit
+// json_valid constraint is named after the column). A loader that joins on
+// the constraint name alone gives each table the other's constraints too.
+// MySQL requires the names to be unique within the schema, so there the
+// tables use distinct names, and the test checks the same result.
+func TestCheckConstraints_SameNamePerTable_MySQL(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			if !th.DBSemverAtLeast(handle, "v8.0.16") {
+				t.Skip("CHECK constraints require MySQL >= 8.0.16")
+			}
+			src := th.Source(handle)
+			db := th.OpenDB(src)
+
+			tbl1 := stringz.UniqTableName("chk_same1")
+			tbl2 := stringz.UniqTableName("chk_same2")
+			name1, name2 := "chk_n", "chk_n"
+			if handle == sakila.My {
+				name1, name2 = tbl1+"_chk", tbl2+"_chk"
+			}
+			for _, stmt := range []string{
+				"CREATE TABLE " + tbl1 + " (n INT, CONSTRAINT " + name1 + " CHECK (n > 1)) ENGINE=InnoDB",
+				"CREATE TABLE " + tbl2 + " (n INT, CONSTRAINT " + name2 + " CHECK (n > 2)) ENGINE=InnoDB",
+			} {
+				_, err := db.ExecContext(th.Context, stmt)
+				require.NoError(t, err)
+			}
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl1)) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl2)) })
+
+			want := map[string]struct{ name, clause string }{
+				tbl1: {name: name1, clause: "> 1"},
+				tbl2: {name: name2, clause: "> 2"},
+			}
+			check := func(path string, tblMeta *metadata.Table) {
+				require.NotNil(t, tblMeta, path)
+				w := want[tblMeta.Name]
+				require.Len(t, tblMeta.CheckConstraints, 1, "%s: %s", path, tblMeta.Name)
+				cc := tblMeta.CheckConstraints[0]
+				require.Equal(t, w.name, cc.Name, path)
+				require.Equal(t, tblMeta.Name, cc.Table, path)
+				require.Contains(t, cc.Clause, w.clause, path)
+			}
+
+			grip := th.Open(src)
+			srcMd, err := grip.SourceMetadata(th.Context, false)
+			require.NoError(t, err)
+			for tbl := range want {
+				md, err := grip.TableMetadata(th.Context, tbl)
+				require.NoError(t, err)
+				check("TableMetadata", md)
+				check("SourceMetadata", srcMd.Table(tbl))
+			}
+		})
+	}
+}
