@@ -10,13 +10,18 @@ import (
 const rowIDCol = "row_id"
 
 // DefaultColumnDecl declares a column of type decl for variant v:
-// decl + " NOT NULL" for NotNull, decl + " NULL" for Nullable,
-// decl + " DEFAULT " + expr + " NOT NULL" for Defaulted, and decl + " " +
-// expr for Generated, expr being its generation clause, which says whether
-// it's nullable if anything does, and decl + " NOT NULL" for Identity. NULL is explicit because some engines make
-// a column NOT NULL by default for some types (MySQL 5.6 and 5.7 TIMESTAMP,
-// for example). DEFAULT comes before NOT NULL because Oracle requires that
-// order. expr is ignored for the other variants.
+//
+//   - NotNull: decl + " NOT NULL"
+//   - Nullable: decl + " NULL"
+//   - Defaulted: decl + " DEFAULT " + expr + " NOT NULL"
+//   - Generated: decl + " " + expr, expr being the generation clause, which
+//     says whether the column is nullable, if anything does
+//   - Identity: decl + " NOT NULL", decl carrying the identity clause
+//
+// NULL is explicit because some engines make a column NOT NULL by default
+// for some types (MySQL 5.6 and 5.7 TIMESTAMP, for example). DEFAULT comes
+// before NOT NULL because Oracle requires that order. expr is ignored for
+// NotNull, Nullable and Identity.
 func DefaultColumnDecl(decl string, v Variant, expr string) string {
 	var clause string
 	switch v {
@@ -42,10 +47,10 @@ func DefaultColumnDecl(decl string, v Variant, expr string) string {
 
 // CreateTable returns the CREATE TABLE statement for tbl: the row_id column
 // declared as rowIDDecl, then cols in order, each declared via colDecl
-// (given the column's DefaultExpr), then suffix if it's not empty
-// (ClickHouse, for example, requires an ENGINE clause). cols must have been
-// passed through ResolveDefaultExprs: a Defaulted column's DefaultExpr is
-// empty until then.
+// (given a Defaulted column's DefaultExpr, or a Generated column's
+// GenClause), then suffix if it's not empty (ClickHouse, for example,
+// requires an ENGINE clause). cols must have been passed through
+// ResolveDefaultExprs: a Defaulted column's DefaultExpr is empty until then.
 // Identifiers are not quoted: Resolve restricts column names to
 // [a-z0-9_], and tbl is expected to come from stringz.UniqTableName.
 func CreateTable(tbl, rowIDDecl string, cols []Column, colDecl func(decl string, v Variant, expr string) string,
@@ -65,10 +70,11 @@ func CreateTable(tbl, rowIDDecl string, cols []Column, colDecl func(decl string,
 
 // Insert returns the INSERT statement for row (0, 1 or 2) of tbl, with
 // row_id = row+1, and its bound args. It leaves out the columns that aren't
-// Inserted, the Defaulted ones, so they take their defaults. A SQL input is written into the
-// statement as is; every other input is bound. placeholders is the
-// dialect's placeholder func (see dialect.Dialect.Placeholders). Insert
-// relies on its format, a parenthesized list of tokens joined by
+// Inserted: the Defaulted ones, which take their defaults, and the Generated
+// and Identity ones, whose values the database supplies. A SQL input is
+// written into the statement as is; every other input is bound.
+// placeholders is the dialect's placeholder func (see
+// dialect.Dialect.Placeholders). Insert relies on its format, a parenthesized list of tokens joined by
 // driver.Comma, which every dialect uses ("?", "$n", ":n", "@pN").
 func Insert(tbl string, cols []Column, row int, placeholders func(numCols, numRows int) string) (
 	query string, args []any,

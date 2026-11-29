@@ -289,26 +289,33 @@ func loadDDL(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, ser
 
 // createTable runs tbl's Setup statements and its Create statement through
 // exec, and registers the cleanups that drop the table and then run its
-// Teardown statements. Each cleanup is registered only once what it undoes
-// exists, so that a failed setup doesn't fail again in cleanup, and before
-// the next statement that could fail, so that nothing is left behind.
+// Teardown statements. The Teardown cleanup is registered before Setup runs,
+// so that a Setup statement that fails after an earlier one succeeded
+// leaves nothing behind. If Setup didn't finish, Teardown is best effort:
+// each statement runs, and an error is ignored, since what it drops may not
+// exist. The drop is registered once the table exists, so that a failed
+// CREATE TABLE doesn't fail again in cleanup.
 func createTable(tb testing.TB, th *testh.Helper, src *source.Source, serverVer string, tbl tableStmts,
 	exec func(stmt string),
 ) {
 	tb.Helper()
 
-	for _, stmt := range tbl.Setup {
-		exec(stmt)
-	}
+	var setupDone bool
 	if len(tbl.Teardown) > 0 {
 		tb.Cleanup(func() {
 			db := th.OpenDB(src)
 			for _, stmt := range tbl.Teardown {
 				_, err := db.ExecContext(th.Context, stmt)
-				require.NoError(tb, err, "server %s: teardown: %s", serverVer, stmt)
+				if setupDone {
+					require.NoError(tb, err, "server %s: teardown: %s", serverVer, stmt)
+				}
 			}
 		})
 	}
+	for _, stmt := range tbl.Setup {
+		exec(stmt)
+	}
+	setupDone = true
 	exec(tbl.Create)
 	tb.Cleanup(func() { th.DropTable(src, tablefq.From(tbl.Name)) })
 }

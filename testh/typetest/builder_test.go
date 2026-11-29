@@ -175,7 +175,7 @@ func TestNewGeneratedCase(t *testing.T) {
 	require.Equal(t, []typetest.Variant{typetest.Generated}, c.Variants)
 	require.Equal(t, "GENERATED ALWAYS AS (row_id * 2) STORED", c.GenClause)
 	require.Equal(t, typetest.Is(rows), c.Want.Rows)
-	require.Equal(t, typetest.Is(true), c.Want.Generated)
+	require.False(t, c.Want.Generated.Set, "Generated falls back to true in Resolve")
 	require.Nil(t, c.Zero)
 	require.Nil(t, c.Val)
 	require.Equal(t, typetest.Is("integer"), c.Want.BaseType)

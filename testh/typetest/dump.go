@@ -81,7 +81,9 @@ func dumpQuery(th *testh.Helper, src *source.Source, query string) (kind.Kind, [
 
 // formatActual formats what col actually reports: its inspect metadata md,
 // its query result kind, and its values in row order as Go literals, or
-// queryErr if the query failed. In default_value, tbl, the table name as the
+// queryErr if the query failed. Besides the type fields, it prints the
+// identity, auto_increment and generated flags, generated_expr and
+// collation. In default_value and generated_expr, tbl, the table name as the
 // database reports it, is replaced by TableToken, so that the output can be
 // pasted as an expectation.
 func formatActual(col Column, md *metadata.Column, tbl string, queryKind kind.Kind, vals []any,

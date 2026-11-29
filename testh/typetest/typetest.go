@@ -269,13 +269,16 @@ type Want struct {
 	QueryKind Opt[kind.Kind]
 
 	// Nullable is the expected nullable. Defaults to what the variant
-	// declares: false for NotNull, true for Nullable. Set it to record a
+	// declares: false for NotNull, Defaulted and Identity, true for Nullable
+	// and Generated, whose generation clause is declared with no NULL or NOT
+	// NULL. Set it to record a
 	// database reporting a column's nullability wrongly.
 	Nullable Opt[bool]
 
 	// Identity, AutoIncrement and Generated are the expected identity,
 	// auto_increment and generated flags. Each defaults to false, so every
-	// column is checked for a flag it shouldn't have.
+	// column is checked for a flag it shouldn't have, except Generated for a
+	// Generated column, which defaults to true.
 	Identity, AutoIncrement, Generated Opt[bool]
 }
 

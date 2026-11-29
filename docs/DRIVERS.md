@@ -407,21 +407,21 @@ databases allow one such column per table, so each identity case gets a table of
 the same checks, in a subtest named after the case. `Config.IdentityRowIDDecl` declares that
 table's `row_id` where the identity column must be the primary key itself (SQLite's
 `INTEGER PRIMARY KEY AUTOINCREMENT`). A sequence the column uses is created by the case's
-`Setup` statements and dropped by its `Teardown` statements, with `typetest.TableToken` for the
-table's name:
+`Setup` statements and dropped by its `Teardown` statements (`WithSetup` and `WithTeardown`),
+with `typetest.TableToken` for the table's name. This is Postgres's:
 
 ```go
-c := typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "integer",
-	"integer", kind.Int).
-	WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq'::regclass)")})
-c.Setup = []string{"CREATE SEQUENCE {table}_seq"}
-c.Teardown = []string{"DROP SEQUENCE {table}_seq"}
+typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "int4", "integer", kind.Int).
+	WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq'::regclass)")}).
+	WithSetup("CREATE SEQUENCE {table}_seq").
+	WithTeardown("DROP SEQUENCE {table}_seq"),
 ```
 
 These cases go at the end of the case table, after an
 `// Identity, sequences and generated columns.` comment. Their names start with `ident_`,
-`seq_` or `gen_`, and a collation case's with `coll_`, at most 20 characters, so that the
-table and sequence names fit every database's limit.
+`seq_` or `gen_`, and a collation case's with `coll_`. An identity case's name is at most 20
+characters, so that its table's name and a sequence named after it fit every database's
+identifier limit; `Resolve` rejects a longer one.
 
 #### Database-specific quirks
 

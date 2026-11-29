@@ -30,12 +30,18 @@ var caseNameRx = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // letting it surface as a confusing assertion failure: an invalid name or
 // semver, VersionOverrides out of order, an empty or repeating variant list
 // (Case.Variants or Override.Variants), colliding column names, a required
-// expectation left unset (Default, for a Defaulted column), a SQL input with
-// no expected value, an empty QueryErr, Zero or LiteralZero set for the
-// Defaulted variant, which has no Zero row, or a misused Matcher: one as an
-// input (Zero, Val or NullInput), one that reaches a NotNull or Nullable
-// column through any layer, or one on a Defaulted column whose case doesn't
-// set DefaultExpr.
+// expectation left unset (Default, for a Defaulted column; GeneratedExpr and
+// Rows, for a Generated one), a SQL input with no expected value, an empty
+// QueryErr, Zero or LiteralZero set for the Defaulted variant, which has no
+// Zero row, or a misused Matcher: one as an input (Zero, Val or NullInput),
+// one that reaches a NotNull or Nullable column through any layer, or one on
+// a Defaulted column whose case doesn't set DefaultExpr. For a Generated or
+// Identity case it also returns an error for: another variant listed with
+// it, in Case.Variants or an override; an override that switches variants;
+// an input, or a Zero, Val, LiteralZero or LiteralVal expectation; Want.Rows
+// on any other variant; GenClause missing from a Generated case or set on
+// another; Setup or Teardown on a case that isn't Identity; and an Identity
+// case's name longer than 20 characters.
 func Resolve(cases []Case, serverVer string) ([]Column, error) {
 	if !semver.IsValid(serverVer) {
 		return nil, errz.Errorf("typetest: invalid server version {%s}: must be a canonical semver",
@@ -135,10 +141,17 @@ func validateCase(c *Case) error {
 	return nil
 }
 
+// maxIdentityNameLen is the longest name an Identity case can have. The
+// case's table is named after it, and a sequence the case creates is named
+// after the table, so the limit keeps both within Postgres's 63-byte
+// identifier limit, the tightest of the databases that have sequences.
+const maxIdentityNameLen = 20
+
 // validateNewVariants checks the fields of c that only a Generated or
-// Identity case uses: such a case lists no other variant and has no inputs,
-// only a Generated case sets GenClause, which it must, and only an Identity
-// case sets Setup or Teardown.
+// Identity case uses: such a case lists no other variant, in Case.Variants
+// or in any VersionOverrides entry, and has no inputs; only a Generated case
+// sets GenClause, which it must; only an Identity case sets Setup or
+// Teardown, and its name is at most maxIdentityNameLen characters.
 func validateNewVariants(c *Case) error {
 	lists := [][]Variant{c.Variants}
 	for _, o := range c.VersionOverrides {
@@ -158,6 +171,25 @@ func validateNewVariants(c *Case) error {
 		}
 	}
 
+	if generated || identity {
+		// The case's one variant, on every version: Case.Variants, and each
+		// override that sets Variants, must list it alone.
+		v := Generated
+		if identity {
+			v = Identity
+		}
+		if !slices.Equal(c.Variants, []Variant{v}) {
+			return errz.Errorf("typetest: case {%s}: %s case can't switch variants in VersionOverrides",
+				c.Name, article(v))
+		}
+		for _, o := range c.VersionOverrides {
+			if o.Variants != nil && !slices.Equal(o.Variants, []Variant{v}) {
+				return errz.Errorf("typetest: case {%s}: %s case can't switch variants in VersionOverrides",
+					c.Name, article(v))
+			}
+		}
+	}
+
 	switch {
 	case generated && c.GenClause == "":
 		return errz.Errorf("typetest: case {%s}: a Generated case needs GenClause", c.Name)
@@ -168,6 +200,9 @@ func validateNewVariants(c *Case) error {
 	case (generated || identity) && (c.Zero != nil || c.Val != nil || c.NullInput != nil):
 		return errz.Errorf("typetest: case {%s}: a Generated or Identity case has no inputs: Zero, Val and "+
 			"NullInput must be nil", c.Name)
+	case identity && len(c.Name) > maxIdentityNameLen:
+		return errz.Errorf("typetest: case {%s}: an Identity case's name can't exceed %d characters",
+			c.Name, maxIdentityNameLen)
 	}
 	return nil
 }
@@ -257,7 +292,10 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	}
 	col.Identity = w.Identity.Val
 	col.AutoIncrement = w.AutoIncrement.Val
-	col.Generated = w.Generated.Val
+	col.Generated = v == Generated
+	if w.Generated.Set {
+		col.Generated = w.Generated.Val
+	}
 	col.GeneratedExpr = w.GeneratedExpr.Val
 	col.Collation = w.Collation
 
@@ -266,6 +304,10 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 			c.Name, v)
 	}
 
+	if (v == Generated || v == Identity) && (w.Zero.Set || w.Val.Set || w.LiteralZero.Set || w.LiteralVal.Set) {
+		return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: Zero, Val, LiteralZero and LiteralVal "+
+			"don't apply to a column that isn't inserted: Want.Rows holds its values", c.Name, v)
+	}
 	if v == Generated {
 		// The column is never inserted: each row reads back the value its
 		// expression computes, on both the bound and the ddl table.

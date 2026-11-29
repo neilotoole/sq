@@ -1,6 +1,7 @@
 package typetest_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -698,4 +699,116 @@ func TestResolve_IdentityErrors(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
+}
+
+// TestResolve_NewVariantsFixed checks that a Generated or Identity case
+// can't switch to other variants on some versions: its column is declared
+// and checked unlike any other, so a switch would fail in the database
+// rather than in Resolve.
+func TestResolve_NewVariantsFixed(t *testing.T) {
+	ident := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		wantErr string
+	}{
+		{
+			name: "generated_to_notnull",
+			c: genCase().WithVersionOverrides(
+				typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.NotNull}},
+			),
+			wantErr: "a Generated case can't switch variants in VersionOverrides",
+		},
+		{
+			name: "identity_to_generated",
+			c: ident.WithVersionOverrides(
+				typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.Generated}},
+			),
+			wantErr: "an Identity case can't switch variants in VersionOverrides",
+		},
+		{
+			name: "default_to_identity",
+			c: intCase("int").WithVersionOverrides(
+				typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.Identity}},
+			),
+			wantErr: "an Identity case can't switch variants in VersionOverrides",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, "v9.1.0")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+
+	// An override that restates the variant, or leaves Variants unset, is fine.
+	mustResolve(t, ident.WithVersionOverrides(
+		typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.Identity}},
+	))
+	mustResolve(t, ident.WithVersionOverrides(
+		typetest.Override{Before: "v8.0.0", Want: typetest.Want{Identity: typetest.Is(true)}},
+	))
+}
+
+// TestResolve_NewVariantsRejectValueWants checks that Zero, Val, LiteralZero
+// and LiteralVal, which a Generated or Identity column doesn't use, are an
+// error in any layer rather than silently ignored.
+func TestResolve_NewVariantsRejectValueWants(t *testing.T) {
+	ident := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+	wants := map[string]typetest.Want{
+		"zero":         {Zero: typetest.Is[any](int64(0))},
+		"val":          {Val: typetest.Is[any](int64(7))},
+		"literal_zero": {LiteralZero: typetest.Is[any](int64(0))},
+		"literal_val":  {LiteralVal: typetest.Is[any](int64(7))},
+	}
+	for name, w := range wants {
+		t.Run(name, func(t *testing.T) {
+			for _, c := range []typetest.Case{
+				genCase().WithWant(w),
+				ident.WithWant(w),
+				ident.WithPerVariant(typetest.PerVariant{Identity: w}),
+				genCase().WithVersionOverrides(typetest.Override{Before: "v10.0.0", Want: w}),
+			} {
+				_, err := typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+				require.ErrorContains(t, err, "Zero, Val, LiteralZero and LiteralVal don't apply")
+			}
+		})
+	}
+}
+
+// TestResolve_GeneratedFlagFallback checks that a Generated column expects
+// the generated flag by default, however its case was built.
+func TestResolve_GeneratedFlagFallback(t *testing.T) {
+	c := typetest.Case{
+		Name:      "gen_int",
+		Decl:      "INTEGER",
+		Variants:  []typetest.Variant{typetest.Generated},
+		GenClause: "GENERATED ALWAYS AS (row_id * 2) STORED",
+		Want: typetest.Want{
+			BaseType: typetest.Is("integer"), ColumnType: typetest.Is("integer"), Kind: typetest.Is(kind.Int),
+			GeneratedExpr: typetest.Is("(row_id * 2)"), Rows: typetest.Is([3]any{int64(2), int64(4), int64(6)}),
+		},
+	}
+	cols := mustResolve(t, c)
+	require.True(t, cols[0].Generated)
+
+	cols = mustResolve(t, c.WithWant(typetest.Want{Generated: typetest.Is(false)}))
+	require.False(t, cols[0].Generated, "a case can record a driver that doesn't flag it")
+}
+
+// TestResolve_IdentityNameLength checks the limit on an Identity case's
+// name, which its table's name, and a sequence named after the table, are
+// built from.
+func TestResolve_IdentityNameLength(t *testing.T) {
+	mustResolve(t, typetest.NewIdentityCase(strings.Repeat("i", 20), "INT IDENTITY(1,1)", "int", "int", kind.Int))
+
+	_, err := typetest.Resolve([]typetest.Case{
+		typetest.NewIdentityCase(strings.Repeat("i", 21), "INT IDENTITY(1,1)", "int", "int", kind.Int),
+	}, "v9.1.0")
+	require.ErrorContains(t, err, "an Identity case's name can't exceed 20 characters")
+
+	gen := genCase()
+	gen.Name = strings.Repeat("g", 21)
+	mustResolve(t, gen)
 }
