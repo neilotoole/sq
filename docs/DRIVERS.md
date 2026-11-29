@@ -178,6 +178,10 @@ const (
 )
 ```
 
+A handle names an engine, not a driver. If your driver serves more than one engine, give each its
+own handle, as the `mysql` driver's MySQL and MariaDB have `sakila.My` and `sakila.Maria`, and run
+the driver's tests as a subtest per handle.
+
 Integration tests that require a running database should use [`tu.SkipShort(t, true)`](../testh/tu/skip.go)
 to skip when running in short mode (`go test -short`):
 

@@ -12,6 +12,18 @@ The `sq` MySQL driver implements connectivity for
 the [MySQL](https://www.mysql.com) and [MariaDB](https://mariadb.org) databases.
 The driver implements all optional driver features.
 
+## Supported versions
+
+| Database | Versions tested in CI |
+| -------- | --------------------- |
+| MySQL    | 9, 8.4, 5.7, 5.6      |
+| MariaDB  | 12, 11.8, 10.11       |
+
+CI runs the test suite against each version using the
+[`sakiladb/mysql`](https://github.com/sakiladb/mysql) and
+[`sakiladb/mariadb`](https://github.com/sakiladb/mariadb) images. MariaDB versions before 10.11
+are not tested.
+
 ## Add source
 
 Use [`sq add`](/docs/cmd/add) to add a source. The location argument should start
@@ -43,3 +55,14 @@ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 | ----------- | --------------------------------------------------------------- |
 | `row_count` | live `` SELECT COUNT(*) FROM `tbl` ``                           |
 | `size`      | `(DATA_LENGTH + INDEX_LENGTH)` from `information_schema.TABLES` |
+
+### MariaDB
+
+On MariaDB, some column fields read differently from MySQL, because `sq inspect` reports them as
+MariaDB does:
+
+- `default_value` is the default as SQL: a string or date default is quoted, such as `'seven'`,
+  and a function default is in MariaDB's spelling, such as `current_timestamp()`.
+- `column_type` includes an integer column's display width, such as `int(11)`.
+- A `JSON` column is reported as `longtext`, which is how MariaDB stores it, with a
+  `json_valid` check constraint.

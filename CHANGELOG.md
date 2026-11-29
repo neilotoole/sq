@@ -22,6 +22,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1369]: The [Oracle](https://sq.io/docs/drivers/oracle) driver is now tested against Oracle
   21c, as well as 26ai. Earlier versions, including 19c, are not tested. See
   [supported versions](https://sq.io/docs/drivers/oracle#supported-versions).
+- [#1423]: The [MySQL](https://sq.io/docs/drivers/mysql) driver is now tested against MariaDB
+  10.11, 11.8 and 12, as well as MySQL. MariaDB versions before 10.11 are not tested. See
+  [supported versions](https://sq.io/docs/drivers/mysql#supported-versions).
 - [#1409]: The [ClickHouse](https://sq.io/docs/drivers/clickhouse) driver is now tested against
   ClickHouse 25.8, 26.3, 26.8 and 26.11, and requires 25.8 or later. It was documented as
   supporting v25+, but 25.3 and earlier lack the `UPDATE` statement the driver uses.

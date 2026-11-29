@@ -75,7 +75,8 @@ a pull request.
 `db-pr.yml` computes its selection from the PR's changed files (see
 [DB integration](#db-integration)) rather than from a hand-maintained path list: the engine names
 come from the keys of `.github/sakila-db.json`, which are the `drivers/<engine>/` directory
-names. A PR touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**`
+names, except where an entry's `driver` field names another driver's directory (`mariadb` has
+`"driver": "mysql"`, so a `drivers/mysql/` change selects both `mysql` and `mariadb`). A PR touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**`
 trigger, selects no external engine, and then skips the run job, which is why an embedded-only
 change shows the workflow as green with nothing under it. Selection is computed over the PR's
 whole diff against its base, the same set GitHub's `paths:` filter uses, so every push to a PR
@@ -206,7 +207,7 @@ how cross-source coverage works: each leg runs {embedded} × {engine} in both di
 to need that were rewritten onto embedded handles (#964, #1143).
 
 Why not all engines in one job: a single leg already deletes about 20 GB of preinstalled
-toolchains to avoid running out of disk, one runner cannot host six servers plus a parallel
+toolchains to avoid running out of disk, one runner cannot host seven servers plus a parallel
 `go test ./...`, and a shared job loses the ability to name which engine failed. The price is
 that the engine-independent part of the suite runs once per leg, which on the runs measured so
 far works out at roughly 4x the aggregate compute of one shared job. Wall clock, not aggregate
@@ -227,8 +228,12 @@ flowchart LR
 
 [`.github/sakila-db.json`](../.github/sakila-db.json) maps each engine to its port, the
 `SQ_TEST_SRC__*` envar the test harness reads, the DSN, and the supported `tags`, newest
-first. The engine keys are exactly the `drivers/<engine>/` directory names; `db-pr.yml`
-depends on that. `latest` is a floating tag and is never listed. The hermetic test
+first. The engine keys are the `drivers/<engine>/` directory names, and `db-pr.yml` depends on
+that. An engine served by another engine's driver names that driver's directory in a `driver`
+field: `mariadb` is served by `drivers/mysql/`. `port` is the host port the DSN uses. An entry
+whose image listens on another port sets it as `container_port`: `mariadb` publishes its 3306 on
+3307, so that it can run alongside `mysql` locally. No two engines share a port or an envar, and
+`scripts/build-db-matrix_test.sh` checks that. `latest` is a floating tag and is never listed. The hermetic test
 `scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first.
 
 To add a version: add the tag to `tags` in the right position. To add an engine: add an entry,
@@ -270,15 +275,15 @@ Dedup is best-effort: if a digest cannot be resolved the entry is kept.
 
 | Scenario     | Trigger                                        | Selection                   | Legs           |
 | ------------ | ---------------------------------------------- | --------------------------- | -------------- |
-| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 11             |
-| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 24             |
-| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 24             |
+| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 13             |
+| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 27             |
+| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 27             |
 | Driver PR    | paths `drivers/<engine>/**`                    | `{"<engine>":["bookends"]}` | 1-2 per engine |
-| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 11             |
+| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 13             |
 | Ad hoc       | dispatch                                       | as given                    |                |
 
-Eleven bookend legs, not twelve, because rqlite has one tag. Legs run
-in parallel with `fail-fast` off, so the wall clock of an eleven-leg or twenty-four-leg run is the
+Thirteen bookend legs, not fourteen, because rqlite has one tag. Legs run
+in parallel with `fail-fast` off, so the wall clock of a thirteen-leg or twenty-seven-leg run is the
 slowest leg plus queueing: about 6 to 8 minutes per leg in practice, most of it setup rather
 than tests. The disk cleanup alone costs 55 to 108 seconds, and the largest images (Oracle, SQL
 Server) add a multi-minute pull before the first test runs.
@@ -410,9 +415,9 @@ never a gate and never runs on PRs: the Codecov checks are informational.
   measured by the Monday all-versions run, then drops out again when the next nightly DB run
   uploads its `db-<engine>` flags to a newer commit, because carryforward only fills in flags a
   commit did not receive.
-- **Engines and forks with no image in `sakila-db.json`.** The MySQL driver also serves MariaDB,
-  but no MariaDB image is tested, so the MariaDB branches of the `supportsXxx` helpers in
-  `drivers/mysql/metadata.go` never run.
+- **Engine versions older than any image in `sakila-db.json`.** The oldest MariaDB tested is
+  10.11, so the branches of the `supportsXxx` helpers in `drivers/mysql/metadata.go` for MariaDB
+  before 10.4 and 10.5.2 never run.
 - **Which way a condition went.** Go coverage counts statements, so
   `return semver.Compare(v, "v8.0.17") >= 0` is covered whichever way it evaluates, and version
   differences in what the server returns do not show up at all. Cross-version correctness comes
