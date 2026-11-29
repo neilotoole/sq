@@ -1,7 +1,7 @@
 name: DB integration (PR)
 
 # Path-selected DB integration legs for pull requests (gh #1133):
-#   drivers/<engine>/**             -> that engine at bookends (latest + oldest)
+#   drivers/<engine>/**             -> that engine at bookends (newest + oldest)
 #   DB workflows, matrix scripts,   -> every engine at bookends (a smoke test
 #   .github/sakila-db.json             of the CI machinery itself)
 # Engine names come from the keys of .github/sakila-db.json, which are the

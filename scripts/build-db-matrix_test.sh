@@ -51,14 +51,18 @@ echo "$out" | jq -e '.[0].image == "example.test/ns/postgres:12"' >/dev/null
 out=$(build '{"postgres":["oldest"]}')
 echo "$out" | jq -e '[.[].tag] == ["9"]' >/dev/null
 
-# bookends: latest then oldest, in that order
-out=$(build '{"postgres":["bookends"]}')
-echo "$out" | jq -e '[.[].tag] == ["latest","9"]' >/dev/null
+# newest: the first entry in the engine's tags, a pinned tag, not :latest
+out=$(build '{"clickhouse":["newest"]}')
+echo "$out" | jq -e '[.[].tag] == ["26.11"]' >/dev/null
 
-# bookends on a single-tag engine yields latest and that tag; collapsing the
-# pair to one leg is dedup-db-matrix.sh's job (see dedup-db-matrix_test.sh)
-out=$(build '{"clickhouse":["bookends"]}')
-echo "$out" | jq -e '[.[].tag] == ["latest","25"]' >/dev/null
+# bookends: newest then oldest, in that order. Both are pinned tags, so a
+# bookends run doesn't change when the floating :latest image moves.
+out=$(build '{"postgres":["bookends"]}')
+echo "$out" | jq -e '[.[].tag] == ["18","9"]' >/dev/null
+
+# bookends on a single-tag engine is that one tag
+out=$(build '{"rqlite":["bookends"]}')
+echo "$out" | jq -e '[.[].tag] == ["10"]' >/dev/null
 
 # all: every entry in the engine's tags, in list order
 out=$(build '{"mysql":["all"]}')
@@ -77,8 +81,8 @@ echo "$out" | jq -e --argjson n "$engines" 'length == $n + 1' >/dev/null
 echo "$out" | jq -e '[.[] | select(.engine == "postgres") | .tag] == ["latest","9"]' >/dev/null
 
 # exact-string duplicates are dropped, first occurrence wins
-out=$(build '{"postgres":["bookends","oldest","9","latest"]}')
-echo "$out" | jq -e '[.[].tag] == ["latest","9"]' >/dev/null
+out=$(build '{"postgres":["bookends","oldest","9","18","latest"]}')
+echo "$out" | jq -e '[.[].tag] == ["18","9","latest"]' >/dev/null
 
 # unknown engine is a hard error, not a silently-empty/null row
 if build '{"bogus":["1"]}' 2>/dev/null; then
@@ -93,14 +97,14 @@ if build '{"postgres":["bookend"]}' 2>/dev/null; then
 fi
 
 # an engine with an empty tags list (only :latest published so far) still
-# accepts latest and explicit tags, but oldest, bookends and all are hard errors
+# accepts latest and explicit tags, but newest, oldest, bookends and all are hard errors
 # rather than a null tag that dies at image pull
 tmpcfg=$(mktemp)
 trap 'rm -f "$tmpcfg"' EXIT
 jq '. + {newdb: {port: 1, env: "SQ_TEST_SRC__NEWDB", dsn: "x", tags: []}}' "$config" >"$tmpcfg"
 out=$(SAKILADB_CONFIG="$tmpcfg" build '{"newdb":["latest","1"]}')
 echo "$out" | jq -e '[.[].tag] == ["latest","1"]' >/dev/null
-for sel in oldest bookends all; do
+for sel in newest oldest bookends all; do
   if SAKILADB_CONFIG="$tmpcfg" build "{\"newdb\":[\"$sel\"]}" 2>/dev/null; then
     echo "build-db-matrix_test: FAIL (expected error for $sel on an engine with no tags)" >&2
     exit 1
@@ -108,7 +112,7 @@ for sel in oldest bookends all; do
 done
 
 # contract: every engine's tags list is non-empty and newest-first.
-# oldest/bookends depend on it. Compared numerically per dotted component so
+# newest/oldest/bookends depend on it. Compared numerically per dotted component so
 # 5.7 sorts below 9.
 jq -e '
   to_entries | all(
