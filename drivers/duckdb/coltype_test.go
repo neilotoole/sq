@@ -16,6 +16,20 @@ import (
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
+// This file is the DuckDB entry in the column-type test suite. Every SQL
+// driver has a coltype_test.go that declares one case per column type and
+// hands the cases to the shared harness in testh/typetest. The files share a
+// layout:
+//
+//   - TestColumnTypes and TestColumnTypesDDL, the entry points.
+//   - duckConfig, the typetest.Config that ties the rest of the file together.
+//   - duckTypeCases, the case table, then the values and helpers its cases
+//     use.
+//   - The Config hook (duckLiteral), followed by its test.
+//
+// See the typetest package doc for what a case is and what the harness checks,
+// and the column-type tests section of docs/DRIVERS.md for how to write one.
+
 // TestColumnTypes checks what sq reports for each DuckDB column type: the
 // inspect fields, the query result kind, and the values read back. The
 // expectations record current behavior, including values known to be wrong,
@@ -34,16 +48,6 @@ func TestColumnTypesDDL(t *testing.T) {
 		typetest.DDLTable{Name: "coltypes", Config: duckConfig})
 }
 
-// TestDuckLiteral checks the SQL literal duckLiteral renders for a
-// TIMESTAMPTZ value in the generated DDL file: one with an explicit UTC
-// offset. It needs no database.
-func TestDuckLiteral(t *testing.T) {
-	got, ok := duckLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP WITH TIME ZONE"}},
-		time.Date(2017, 7, 7, 7, 7, 7, 0, time.UTC))
-	require.True(t, ok)
-	require.Equal(t, "'2017-07-07 07:07:07+00:00'", got)
-}
-
 // duckConfig is the typetest configuration for DuckDB.
 var duckConfig = typetest.Config{
 	Handle:    sakila.Duck,
@@ -55,36 +59,9 @@ var duckConfig = typetest.Config{
 	DDLCheckSession: []string{"SET SESSION TimeZone = '" + typetest.CheckTimeZone + "'"},
 }
 
-// duckLiteral renders the inputs DuckDB writes differently from
-// typetest.DefaultLiteral: bytes, as a BLOB literal with each byte escaped
-// ('\x73\x65'::BLOB), and a TIMESTAMPTZ value with an explicit offset, since
-// DuckDB reads one without an offset in the session's time zone.
-func duckLiteral(col typetest.Column, v any) (string, bool) {
-	switch v := v.(type) {
-	case []byte:
-		if v == nil {
-			return "", false
-		}
-		var sb strings.Builder
-		sb.WriteString("'")
-		for _, c := range v {
-			fmt.Fprintf(&sb, "\\x%02x", c)
-		}
-		sb.WriteString("'::BLOB")
-		return sb.String(), true
-	case time.Time:
-		if typetest.HasTimeZone(col.Case.Decl) {
-			return typetest.TimestampTZLiteral(v), true
-		}
-	}
-	return "", false
-}
-
-var (
-	duckTimestampMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
-	duckDecimal5_2Max   = decimal.RequireFromString("999.99")
-)
-
+// duckTypeCases are the DuckDB column-type cases, one per type declaration.
+// TestColumnTypes runs them, and TestColumnTypesDDL checks
+// testdata/coltypes.ddl against them.
 var duckTypeCases = []typetest.Case{
 	typetest.NewCase("boolean", "BOOLEAN", fixt.BoolZ, fixt.Bool, "BOOLEAN", "BOOLEAN", kind.Bool).
 		WithWantDefault("true"),
@@ -285,6 +262,14 @@ var duckTypeCases = []typetest.Case{
 		WithWantDefault("'alfa'").WithWantCollation(""),
 }
 
+// These are inputs for the cases that declare a precision: a time with
+// fractional seconds, and the largest value a decimal type of that precision
+// holds.
+var (
+	duckTimestampMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
+	duckDecimal5_2Max   = decimal.RequireFromString("999.99")
+)
+
 // duckSeqCase returns an Identity case declared decl with a default from a
 // sequence created beside its table.
 func duckSeqCase(name, decl string, k kind.Kind) typetest.Case {
@@ -292,4 +277,39 @@ func duckSeqCase(name, decl string, k kind.Kind) typetest.Case {
 		WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq')")}).
 		WithSetup("CREATE SEQUENCE {table}_seq").
 		WithTeardown("DROP SEQUENCE {table}_seq")
+}
+
+// duckLiteral renders the inputs DuckDB writes differently from
+// typetest.DefaultLiteral: bytes, as a BLOB literal with each byte escaped
+// ('\x73\x65'::BLOB), and a TIMESTAMPTZ value with an explicit offset, since
+// DuckDB reads one without an offset in the session's time zone.
+func duckLiteral(col typetest.Column, v any) (string, bool) {
+	switch v := v.(type) {
+	case []byte:
+		if v == nil {
+			return "", false
+		}
+		var sb strings.Builder
+		sb.WriteString("'")
+		for _, c := range v {
+			fmt.Fprintf(&sb, "\\x%02x", c)
+		}
+		sb.WriteString("'::BLOB")
+		return sb.String(), true
+	case time.Time:
+		if typetest.HasTimeZone(col.Case.Decl) {
+			return typetest.TimestampTZLiteral(v), true
+		}
+	}
+	return "", false
+}
+
+// TestDuckLiteral checks the SQL literal duckLiteral renders for a
+// TIMESTAMPTZ value in the generated DDL file: one with an explicit UTC
+// offset. It needs no database.
+func TestDuckLiteral(t *testing.T) {
+	got, ok := duckLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP WITH TIME ZONE"}},
+		time.Date(2017, 7, 7, 7, 7, 7, 0, time.UTC))
+	require.True(t, ok)
+	require.Equal(t, "'2017-07-07 07:07:07+00:00'", got)
 }

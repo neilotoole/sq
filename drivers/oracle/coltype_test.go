@@ -19,6 +19,20 @@ import (
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
+// This file is the Oracle entry in the column-type test suite. Every SQL
+// driver has a coltype_test.go that declares one case per column type and
+// hands the cases to the shared harness in testh/typetest. The files share a
+// layout:
+//
+//   - TestColumnTypes and TestColumnTypesDDL, the entry points.
+//   - oraConfig, the typetest.Config that ties the rest of the file together.
+//   - oraTypeCases, the case table, then the values and helpers its cases use.
+//   - The Config hooks (oraLiteral, checkOraSettings), each followed by its
+//     test, if it has one.
+//
+// See the typetest package doc for what a case is and what the harness checks,
+// and the column-type tests section of docs/DRIVERS.md for how to write one.
+
 // TestColumnTypes checks what sq reports for each Oracle column type: the
 // inspect fields, the query result kind, and the values read back. The
 // expectations record current behavior, including values known to be wrong,
@@ -35,19 +49,6 @@ func TestColumnTypesDDL(t *testing.T) {
 	typetest.CheckDDL(t, "testdata/coltypes.ddl", "Oracle 23ai", typetest.DDLTable{Name: "coltypes", Config: oraConfig})
 }
 
-// TestOraLiteral checks the SQL literals oraLiteral renders for a time in the
-// generated DDL file: a TIMESTAMP literal, with an explicit UTC offset for a
-// time zone type and none for a plain TIMESTAMP. It needs no database.
-func TestOraLiteral(t *testing.T) {
-	ts := time.Date(2017, 7, 7, 7, 7, 7, 0, time.UTC)
-	got, ok := oraLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP(3) WITH LOCAL TIME ZONE"}}, ts)
-	require.True(t, ok)
-	require.Equal(t, "TIMESTAMP '2017-07-07 07:07:07 +00:00'", got)
-	got, ok = oraLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP"}}, ts)
-	require.True(t, ok)
-	require.Equal(t, "TIMESTAMP '2017-07-07 07:07:07'", got)
-}
-
 // oraConfig is the typetest configuration for Oracle.
 var oraConfig = typetest.Config{
 	Handle:        sakila.Ora,
@@ -61,40 +62,10 @@ var oraConfig = typetest.Config{
 	DDLCheckSession: []string{"ALTER SESSION SET TIME_ZONE = '" + typetest.CheckTimeZoneOffset + "'"},
 }
 
-// oraLiteral renders the inputs Oracle writes differently from
-// typetest.DefaultLiteral: a time as a TIMESTAMP literal, since a plain string
-// is read with the session's NLS_DATE_FORMAT, with an explicit UTC offset for
-// the time zone types; and bytes with HEXTORAW.
-func oraLiteral(col typetest.Column, v any) (string, bool) {
-	switch v := v.(type) {
-	case time.Time:
-		ts := v.UTC().Format("2006-01-02 15:04:05.999999999")
-		if typetest.HasTimeZone(col.Case.Decl) {
-			ts += " +00:00"
-		}
-		return "TIMESTAMP '" + ts + "'", true
-	case []byte:
-		if v == nil {
-			return "", false
-		}
-		return "HEXTORAW('" + hex.EncodeToString(v) + "')", true
-	}
-	return "", false
-}
-
-var (
-	oraTimestampMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
-	oraNumber5_2Max    = decimal.RequireFromString("999.99")
-)
-
-// oraTextZ is the zero input for the text types. Oracle treats an empty
-// string as NULL, so "" can't go in a NOT NULL column; the varchar2_empty
-// case records what happens to "".
-const oraTextZ = "0"
-
-// oraBytesZ is the zero input for the binary types, for the same reason.
-var oraBytesZ = []byte{0}
-
+// oraTypeCases are the Oracle column-type cases, one per type declaration.
+// TestColumnTypes runs them, and TestColumnTypesDDL checks
+// testdata/coltypes.ddl against them.
+//
 // Every case's Defaulted column expects default_value "".
 //
 // candidate issue (#1388): the driver reports no default_value for a column with a
@@ -310,6 +281,22 @@ var oraTypeCases = []typetest.Case{
 		WithWant(typetest.Want{GeneratedExpr: typetest.Is(`'g'||TO_CHAR("ROW_ID")`)}),
 }
 
+// These are inputs for the cases that declare a precision: a time with
+// fractional seconds, and the largest value a decimal type of that precision
+// holds.
+var (
+	oraTimestampMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
+	oraNumber5_2Max    = decimal.RequireFromString("999.99")
+)
+
+// oraTextZ is the zero input for the text types. Oracle treats an empty
+// string as NULL, so "" can't go in a NOT NULL column; the varchar2_empty
+// case records what happens to "".
+const oraTextZ = "0"
+
+// oraBytesZ is the zero input for the binary types, for the same reason.
+var oraBytesZ = []byte{0}
+
 // oraIdentity is what an identity column expects beyond its type: the
 // Identity flag, and rows that read back as decimals.
 var oraIdentity = typetest.Want{Identity: typetest.Is(true), Rows: typetest.Is(oraDecimalRows(1, 2, 3))}
@@ -318,6 +305,40 @@ var oraIdentity = typetest.Want{Identity: typetest.Is(true), Rows: typetest.Is(o
 // NUMBER column's three rows read back.
 func oraDecimalRows(a, b, c int64) [3]any {
 	return [3]any{decimal.New(a, 0), decimal.New(b, 0), decimal.New(c, 0)}
+}
+
+// oraLiteral renders the inputs Oracle writes differently from
+// typetest.DefaultLiteral: a time as a TIMESTAMP literal, since a plain string
+// is read with the session's NLS_DATE_FORMAT, with an explicit UTC offset for
+// the time zone types; and bytes with HEXTORAW.
+func oraLiteral(col typetest.Column, v any) (string, bool) {
+	switch v := v.(type) {
+	case time.Time:
+		ts := v.UTC().Format("2006-01-02 15:04:05.999999999")
+		if typetest.HasTimeZone(col.Case.Decl) {
+			ts += " +00:00"
+		}
+		return "TIMESTAMP '" + ts + "'", true
+	case []byte:
+		if v == nil {
+			return "", false
+		}
+		return "HEXTORAW('" + hex.EncodeToString(v) + "')", true
+	}
+	return "", false
+}
+
+// TestOraLiteral checks the SQL literals oraLiteral renders for a time in the
+// generated DDL file: a TIMESTAMP literal, with an explicit UTC offset for a
+// time zone type and none for a plain TIMESTAMP. It needs no database.
+func TestOraLiteral(t *testing.T) {
+	ts := time.Date(2017, 7, 7, 7, 7, 7, 0, time.UTC)
+	got, ok := oraLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP(3) WITH LOCAL TIME ZONE"}}, ts)
+	require.True(t, ok)
+	require.Equal(t, "TIMESTAMP '2017-07-07 07:07:07 +00:00'", got)
+	got, ok = oraLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP"}}, ts)
+	require.True(t, ok)
+	require.Equal(t, "TIMESTAMP '2017-07-07 07:07:07'", got)
 }
 
 // oraSettings are the session settings the expectations in oraTypeCases

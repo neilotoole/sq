@@ -267,6 +267,19 @@ the database supports. It's built on the shared harness in
 complete example, and [#1368](https://github.com/neilotoole/sq/issues/1368) for
 the background.
 
+Every driver's `coltype_test.go` uses the same layout, so that a reader who
+knows one knows them all. Keep to it when adding a driver or a hook:
+
+1. A comment introducing the file and this layout.
+2. `TestColumnTypes` and `TestColumnTypesDDL`, the entry points.
+3. The `typetest.Config` (`pgConfig`, `mysqlConfig`, ...), which names every
+   other element in the file.
+4. The case table (`pgTypeCases`, ...), then the values and helpers its cases
+   use.
+5. Any `TestColumnTypes_<TYPE>` test, with its own config and case.
+6. The `Config` hooks (`Literal`, `DefaultExpr`, `CheckSettings`, ...), each
+   followed by its test.
+
 The driver declares a table of cases, one per type declaration (`VARCHAR(16)`,
 `DECIMAL(5,2)`, ...), and passes it to `typetest.Run` in a `typetest.Config`.
 Build each case with `typetest.NewCase`, which takes the inputs and the inspect

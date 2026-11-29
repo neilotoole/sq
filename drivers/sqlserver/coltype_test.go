@@ -25,6 +25,21 @@ import (
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
+// This file is the SQL Server entry in the column-type test suite. Every SQL
+// driver has a coltype_test.go that declares one case per column type and
+// hands the cases to the shared harness in testh/typetest. The files share a
+// layout:
+//
+//   - TestColumnTypes and TestColumnTypesDDL, the entry points.
+//   - msConfig, the typetest.Config that ties the rest of the file together.
+//   - msTypeCases, the case table, then the values and helpers its cases use.
+//   - TestColumnTypes_ROWVERSION, for a type that needs a table of its own.
+//   - The Config hooks (msLiteral, checkMSSettings), each followed by its
+//     test, if it has one.
+//
+// See the typetest package doc for what a case is and what the harness checks,
+// and the column-type tests section of docs/DRIVERS.md for how to write one.
+
 // TestColumnTypes checks what sq reports for each SQL Server column type: the
 // inspect fields, the query result kind, and the values read back. The
 // expectations record current behavior, including values known to be wrong,
@@ -42,35 +57,6 @@ func TestColumnTypesDDL(t *testing.T) {
 		typetest.DDLTable{Name: "coltypes", Config: msConfig})
 }
 
-// TestMSLiteral checks the SQL literals msLiteral renders for the generated
-// DDL file: N'...' strings, the BIGINT cast of an integer for a SQL_VARIANT
-// column and none for any other, and ISO 8601 times, with an explicit offset
-// only for DATETIMEOFFSET. It needs no database.
-func TestMSLiteral(t *testing.T) {
-	col := func(decl string) typetest.Column { return typetest.Column{Case: &typetest.Case{Decl: decl}} }
-	ts := time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
-	testCases := []struct {
-		col  typetest.Column
-		in   any
-		want string
-	}{
-		// N'...', as the driver binds a string, so NVARCHAR keeps non-ASCII
-		// text.
-		{col("NVARCHAR(16)"), "it's \u00fc", "N'it''s \u00fc'"},
-		// The base types the driver binds: bigint and nvarchar.
-		{col("SQL_VARIANT"), int64(0), "CAST(0 AS BIGINT)"},
-		{col("SQL_VARIANT"), "seven", "N'seven'"},
-		{col("INT"), int64(0), "0"},
-		{col("DATETIMEOFFSET(3)"), ts, "'2017-07-07T07:07:07.123+00:00'"},
-		{col("DATETIME2"), ts, "'2017-07-07T07:07:07.123'"},
-	}
-	for _, tc := range testCases {
-		got, err := typetest.RenderLiteral(msConfig, tc.col, tc.in)
-		require.NoError(t, err, "%s %#v", tc.col.Case.Decl, tc.in)
-		require.Equal(t, tc.want, got, "%s %#v", tc.col.Case.Decl, tc.in)
-	}
-}
-
 // msConfig is the typetest configuration for SQL Server.
 var msConfig = typetest.Config{
 	Handle:        sakila.MS,
@@ -79,134 +65,6 @@ var msConfig = typetest.Config{
 	CheckSettings: checkMSSettings,
 	Literal:       msLiteral,
 }
-
-// msLiteral renders the inputs SQL Server writes differently from
-// typetest.DefaultLiteral, as the driver binds them: booleans as 1 and 0, for
-// BIT; strings as N'...', as NVARCHAR, so non-ASCII text survives; an integer
-// for a SQL_VARIANT column cast to BIGINT, its bound base type; bytes as a
-// binary literal (0x7365); and times in ISO 8601 form, which SQL Server reads
-// the same whatever the session's language and DATEFORMAT, with an explicit
-// UTC offset for DATETIMEOFFSET.
-func msLiteral(col typetest.Column, v any) (string, bool) {
-	switch v := v.(type) {
-	case bool:
-		if v {
-			return "1", true
-		}
-		return "0", true
-	case string:
-		return "N'" + strings.ReplaceAll(v, "'", "''") + "'", true
-	case int64:
-		if strings.HasPrefix(strings.ToUpper(col.Case.Decl), "SQL_VARIANT") {
-			return "CAST(" + strconv.FormatInt(v, 10) + " AS BIGINT)", true
-		}
-	case []byte:
-		if v == nil {
-			return "", false
-		}
-		return "0x" + hex.EncodeToString(v), true
-	case time.Time:
-		ts := v.UTC().Format("2006-01-02T15:04:05.999999999")
-		if typetest.HasTimeZone(col.Case.Decl) {
-			ts += "+00:00"
-		}
-		return "'" + ts + "'", true
-	}
-	return "", false
-}
-
-// TestColumnTypes_ROWVERSION covers ROWVERSION, which typetest.Run can't: a
-// table can have only one ROWVERSION column, its values can't be inserted
-// (SQL Server generates them), and they depend on database activity. Like
-// TestColumnTypes, it records current behavior. Since the values aren't
-// known in advance, it checks their properties: 8 bytes, different per row,
-// and changed by an UPDATE.
-func TestColumnTypes_ROWVERSION(t *testing.T) {
-	tu.SkipShort(t, true)
-	t.Parallel()
-
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.MS) {
-		t.Skipf("source %s not configured", sakila.MS)
-	}
-	src := th.Source(sakila.MS)
-	db := th.OpenDB(src)
-
-	serverVer, err := th.Open(src).DBSemver(th.Context)
-	require.NoError(t, err)
-	t.Logf("%s: server version %s", sakila.MS, serverVer)
-
-	tbl := stringz.UniqTableName("rowversion")
-	_, err = db.ExecContext(th.Context,
-		"CREATE TABLE "+tbl+" (row_id INT NOT NULL PRIMARY KEY, col_val INT NULL, col_rowversion ROWVERSION)")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-	_, err = db.ExecContext(th.Context, "INSERT INTO "+tbl+" (row_id) VALUES (1), (2)")
-	require.NoError(t, err)
-
-	// INFORMATION_SCHEMA reports ROWVERSION by its old name, timestamp.
-	// candidate issue (#1388): it's kind int in inspect, but its query result kind is
-	// bytes, and its values come back as 8 raw bytes.
-	want := typetest.Column{
-		Case:       &typetest.Case{Name: "rowversion", Decl: "ROWVERSION"},
-		Name:       "col_rowversion",
-		BaseType:   "timestamp",
-		ColumnType: "timestamp",
-		Kind:       kind.Int,
-	}
-
-	t.Run("TableMetadata", func(t *testing.T) {
-		t.Parallel()
-		tblMeta, err := th.TableMetadata(src, tbl)
-		require.NoError(t, err)
-		col := tblMeta.Column(want.Name)
-		require.NotNil(t, col)
-		require.Empty(t, typetest.DiffMeta("TableMetadata", serverVer, col, want))
-	})
-
-	t.Run("SourceMetadata", func(t *testing.T) {
-		t.Parallel()
-		srcMeta, err := th.SourceMetadata(src)
-		require.NoError(t, err)
-		tblMeta := srcMeta.Table(tbl)
-		require.NotNil(t, tblMeta)
-		col := tblMeta.Column(want.Name)
-		require.NotNil(t, col)
-		require.Empty(t, typetest.DiffMeta("SourceMetadata", serverVer, col, want))
-	})
-
-	query := "SELECT row_id, col_rowversion FROM " + tbl + " ORDER BY row_id"
-	sink, err := th.QuerySQL(src, nil, query)
-	require.NoError(t, err)
-	require.Len(t, sink.Recs, 2)
-	require.Equal(t, kind.Bytes.String(), sink.RecMeta[1].Kind().String(), "query result kind")
-
-	before := make([][]byte, 2)
-	for i, rec := range sink.Recs {
-		v, ok := rec[1].([]byte)
-		require.True(t, ok, "row %d: want []byte, got %T", i+1, rec[1])
-		require.Len(t, v, 8, "row %d", i+1)
-		before[i] = v
-	}
-	require.NotEqual(t, before[0], before[1], "each row has its own rowversion")
-
-	// Updating a row gives it a new rowversion, greater than any before.
-	_, err = db.ExecContext(th.Context, "UPDATE "+tbl+" SET col_val = 7 WHERE row_id = 1")
-	require.NoError(t, err)
-	sink, err = th.QuerySQL(src, nil, query)
-	require.NoError(t, err)
-	after, ok := sink.Recs[0][1].([]byte)
-	require.True(t, ok)
-	require.Positive(t, bytes.Compare(after, before[0]), "the updated row's rowversion increased")
-	require.Positive(t, bytes.Compare(after, before[1]), "and is greater than the other row's")
-	require.Equal(t, before[1], sink.Recs[1][1], "the other row's rowversion is unchanged")
-}
-
-var (
-	msDatetimeMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
-	msDecimal5_2Max  = decimal.RequireFromString("999.99")
-	msDecimal10Max   = decimal.RequireFromString("9999999999")
-)
 
 // msTypeCases are the SQL Server column-type cases. Issue "#1363" marks a
 // column_type that #1363 says is wrong: a precision or storage size appended
@@ -492,8 +350,18 @@ var msTypeCases = []typetest.Case{
 		WithWantCollation("Latin1_General_BIN"),
 }
 
-// msIdentity is what an IDENTITY column expects beyond its type.
-var msIdentity = typetest.Want{Identity: typetest.Is(true)}
+// These are inputs for the cases that declare a precision: a time with
+// fractional seconds, and the largest value a decimal type of that precision
+// holds.
+var (
+	msDatetimeMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
+	msDecimal5_2Max  = decimal.RequireFromString("999.99")
+	msDecimal10Max   = decimal.RequireFromString("9999999999")
+)
+
+// msFixedLen is the length of the fixed-length CHAR, NCHAR and BINARY
+// cases, which pad their values to it.
+const msFixedLen = 255
 
 // These are the pieces of how a GEOMETRY or GEOGRAPHY column holding a point
 // reads back today: a string of SQL Server's serialized form, a 4-byte
@@ -507,9 +375,159 @@ const (
 	msPoint22  = "\x01\x0c" + "\x00\x00\x00\x00\x00\x00\x00@" + "\x00\x00\x00\x00\x00\x00\x00@"
 )
 
-// msFixedLen is the length of the fixed-length CHAR, NCHAR and BINARY
-// cases, which pad their values to it.
-const msFixedLen = 255
+// msIdentity is what an IDENTITY column expects beyond its type.
+var msIdentity = typetest.Want{Identity: typetest.Is(true)}
+
+// TestColumnTypes_ROWVERSION covers ROWVERSION, which typetest.Run can't: a
+// table can have only one ROWVERSION column, its values can't be inserted
+// (SQL Server generates them), and they depend on database activity. Like
+// TestColumnTypes, it records current behavior. Since the values aren't
+// known in advance, it checks their properties: 8 bytes, different per row,
+// and changed by an UPDATE.
+func TestColumnTypes_ROWVERSION(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.MS) {
+		t.Skipf("source %s not configured", sakila.MS)
+	}
+	src := th.Source(sakila.MS)
+	db := th.OpenDB(src)
+
+	serverVer, err := th.Open(src).DBSemver(th.Context)
+	require.NoError(t, err)
+	t.Logf("%s: server version %s", sakila.MS, serverVer)
+
+	tbl := stringz.UniqTableName("rowversion")
+	_, err = db.ExecContext(th.Context,
+		"CREATE TABLE "+tbl+" (row_id INT NOT NULL PRIMARY KEY, col_val INT NULL, col_rowversion ROWVERSION)")
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	_, err = db.ExecContext(th.Context, "INSERT INTO "+tbl+" (row_id) VALUES (1), (2)")
+	require.NoError(t, err)
+
+	// INFORMATION_SCHEMA reports ROWVERSION by its old name, timestamp.
+	// candidate issue (#1388): it's kind int in inspect, but its query result kind is
+	// bytes, and its values come back as 8 raw bytes.
+	want := typetest.Column{
+		Case:       &typetest.Case{Name: "rowversion", Decl: "ROWVERSION"},
+		Name:       "col_rowversion",
+		BaseType:   "timestamp",
+		ColumnType: "timestamp",
+		Kind:       kind.Int,
+	}
+
+	t.Run("TableMetadata", func(t *testing.T) {
+		t.Parallel()
+		tblMeta, err := th.TableMetadata(src, tbl)
+		require.NoError(t, err)
+		col := tblMeta.Column(want.Name)
+		require.NotNil(t, col)
+		require.Empty(t, typetest.DiffMeta("TableMetadata", serverVer, col, want))
+	})
+
+	t.Run("SourceMetadata", func(t *testing.T) {
+		t.Parallel()
+		srcMeta, err := th.SourceMetadata(src)
+		require.NoError(t, err)
+		tblMeta := srcMeta.Table(tbl)
+		require.NotNil(t, tblMeta)
+		col := tblMeta.Column(want.Name)
+		require.NotNil(t, col)
+		require.Empty(t, typetest.DiffMeta("SourceMetadata", serverVer, col, want))
+	})
+
+	query := "SELECT row_id, col_rowversion FROM " + tbl + " ORDER BY row_id"
+	sink, err := th.QuerySQL(src, nil, query)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 2)
+	require.Equal(t, kind.Bytes.String(), sink.RecMeta[1].Kind().String(), "query result kind")
+
+	before := make([][]byte, 2)
+	for i, rec := range sink.Recs {
+		v, ok := rec[1].([]byte)
+		require.True(t, ok, "row %d: want []byte, got %T", i+1, rec[1])
+		require.Len(t, v, 8, "row %d", i+1)
+		before[i] = v
+	}
+	require.NotEqual(t, before[0], before[1], "each row has its own rowversion")
+
+	// Updating a row gives it a new rowversion, greater than any before.
+	_, err = db.ExecContext(th.Context, "UPDATE "+tbl+" SET col_val = 7 WHERE row_id = 1")
+	require.NoError(t, err)
+	sink, err = th.QuerySQL(src, nil, query)
+	require.NoError(t, err)
+	after, ok := sink.Recs[0][1].([]byte)
+	require.True(t, ok)
+	require.Positive(t, bytes.Compare(after, before[0]), "the updated row's rowversion increased")
+	require.Positive(t, bytes.Compare(after, before[1]), "and is greater than the other row's")
+	require.Equal(t, before[1], sink.Recs[1][1], "the other row's rowversion is unchanged")
+}
+
+// msLiteral renders the inputs SQL Server writes differently from
+// typetest.DefaultLiteral, as the driver binds them: booleans as 1 and 0, for
+// BIT; strings as N'...', as NVARCHAR, so non-ASCII text survives; an integer
+// for a SQL_VARIANT column cast to BIGINT, its bound base type; bytes as a
+// binary literal (0x7365); and times in ISO 8601 form, which SQL Server reads
+// the same whatever the session's language and DATEFORMAT, with an explicit
+// UTC offset for DATETIMEOFFSET.
+func msLiteral(col typetest.Column, v any) (string, bool) {
+	switch v := v.(type) {
+	case bool:
+		if v {
+			return "1", true
+		}
+		return "0", true
+	case string:
+		return "N'" + strings.ReplaceAll(v, "'", "''") + "'", true
+	case int64:
+		if strings.HasPrefix(strings.ToUpper(col.Case.Decl), "SQL_VARIANT") {
+			return "CAST(" + strconv.FormatInt(v, 10) + " AS BIGINT)", true
+		}
+	case []byte:
+		if v == nil {
+			return "", false
+		}
+		return "0x" + hex.EncodeToString(v), true
+	case time.Time:
+		ts := v.UTC().Format("2006-01-02T15:04:05.999999999")
+		if typetest.HasTimeZone(col.Case.Decl) {
+			ts += "+00:00"
+		}
+		return "'" + ts + "'", true
+	}
+	return "", false
+}
+
+// TestMSLiteral checks the SQL literals msLiteral renders for the generated
+// DDL file: N'...' strings, the BIGINT cast of an integer for a SQL_VARIANT
+// column and none for any other, and ISO 8601 times, with an explicit offset
+// only for DATETIMEOFFSET. It needs no database.
+func TestMSLiteral(t *testing.T) {
+	col := func(decl string) typetest.Column { return typetest.Column{Case: &typetest.Case{Decl: decl}} }
+	ts := time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
+	testCases := []struct {
+		col  typetest.Column
+		in   any
+		want string
+	}{
+		// N'...', as the driver binds a string, so NVARCHAR keeps non-ASCII
+		// text.
+		{col("NVARCHAR(16)"), "it's \u00fc", "N'it''s \u00fc'"},
+		// The base types the driver binds: bigint and nvarchar.
+		{col("SQL_VARIANT"), int64(0), "CAST(0 AS BIGINT)"},
+		{col("SQL_VARIANT"), "seven", "N'seven'"},
+		{col("INT"), int64(0), "0"},
+		{col("DATETIMEOFFSET(3)"), ts, "'2017-07-07T07:07:07.123+00:00'"},
+		{col("DATETIME2"), ts, "'2017-07-07T07:07:07.123'"},
+	}
+	for _, tc := range testCases {
+		got, err := typetest.RenderLiteral(msConfig, tc.col, tc.in)
+		require.NoError(t, err, "%s %#v", tc.col.Case.Decl, tc.in)
+		require.Equal(t, tc.want, got, "%s %#v", tc.col.Case.Decl, tc.in)
+	}
+}
 
 // msSettings are the server settings the expectations in msTypeCases assume:
 // those of the sakiladb/sqlserver images.
