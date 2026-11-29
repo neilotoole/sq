@@ -101,4 +101,33 @@ func TestFileStore_Load(t *testing.T) {
 			require.Nil(t, cfg)
 		})
 	}
+
+	// A badopt fixture's only fault is an invalid option value. Load keeps
+	// the value instead of failing, so that sq's config commands can still
+	// repair it, but Save rejects it.
+	badOpt, err := filepath.Glob("testdata/badopt.*")
+	require.NoError(t, err)
+	require.NotEmpty(t, badOpt)
+
+	for _, match := range badOpt {
+		t.Run(tu.Name(match), func(t *testing.T) {
+			data, err := os.ReadFile(match)
+			require.NoError(t, err)
+			cfgPath := filepath.Join(t.TempDir(), "sq.yml")
+			require.NoError(t, os.WriteFile(cfgPath, data, 0o600))
+
+			store := &yamlstore.Store{
+				Path:            cfgPath,
+				HookLoad:        hookExpand,
+				OptionsRegistry: optsReg,
+			}
+			cfg, err := store.Load(context.Background())
+			require.NoError(t, err, match)
+			require.NotNil(t, cfg)
+
+			err = store.Save(context.Background(), cfg)
+			t.Log(err)
+			require.Error(t, err, match)
+		})
+	}
 }

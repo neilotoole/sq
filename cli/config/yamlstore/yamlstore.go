@@ -183,9 +183,10 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 		cfg.Options = options.Options{}
 	}
 
-	if cfg.Options, err = fs.OptionsRegistry.Process(cfg.Options); err != nil {
-		return nil, errz.Wrapf(err, "config: %s", fs.Path)
-	}
+	// Process the base options leniently, as for each source's options
+	// below: a value that can't be processed is kept, and logged, instead
+	// of failing the load. See processOptionsLenient.
+	cfg.Options = processOptionsLenient(ctx, fs.OptionsRegistry, cfg.Options, "")
 
 	if cfg.Collection == nil {
 		cfg.Collection = &source.Collection{}
@@ -196,7 +197,7 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 	// consumers such as options.Duration.Get fail the type assertion and
 	// silently fall back to the option's default. See #1165.
 	_ = cfg.Collection.Visit(func(src *source.Source) error {
-		src.Options = processOptionsLenient(fs.OptionsRegistry, src.Options)
+		src.Options = processOptionsLenient(ctx, fs.OptionsRegistry, src.Options, src.Handle)
 		return nil
 	})
 
@@ -228,7 +229,12 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 // repaired using sq's own config commands, and an unrecognized key is easier
 // to correct when the user can still see it. Save remains the gate that
 // rejects invalid values and drops unknown keys.
-func processOptionsLenient(reg *options.Registry, o options.Options) options.Options {
+//
+// A value kept verbatim is logged as a warning. Arg handle is the source
+// handle, or empty for the base config options.
+func processOptionsLenient(ctx context.Context, reg *options.Registry, o options.Options,
+	handle string,
+) options.Options {
 	if o == nil {
 		return nil
 	}
@@ -244,6 +250,12 @@ func processOptionsLenient(reg *options.Registry, o options.Options) options.Opt
 		processed, err := opt.Process(options.Options{key: v})
 		if err != nil {
 			// Keep the raw value. Save is where an invalid value is rejected.
+			// Until then, the option's Get returns its default.
+			log := lg.FromContext(ctx).With(lga.Key, key, lga.Val, v, lga.Err, err)
+			if handle != "" {
+				log = log.With(lga.Handle, handle)
+			}
+			log.Warn("Config option has invalid value: using default")
 			continue
 		}
 
