@@ -26,8 +26,9 @@ For each column, on the server version under test, a run checks:
   `auto_increment` and `generated` flags, `generated_expr`, and `collation`
   where a case sets it. The flags default to false or empty, so a flag reported
   where it shouldn't be fails too. The column names and their order are
-  checked, and the test table must report no view definition, triggers or
-  check constraints.
+  checked, and the test table must report no view definition or triggers, and
+  no check constraints beyond those the database adds on its own
+  (`Config.ImplicitChecks`, such as MariaDB's `json_valid` on a `JSON` column).
 - **The query result**, read through `sq`'s query pipeline (`libsq.QuerySQL`,
   as `sq sql` does), one query per column and then all columns in one query:
   the kind of the result column, which can differ from the inspect kind, and

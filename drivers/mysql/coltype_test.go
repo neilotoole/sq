@@ -38,15 +38,24 @@ import (
 //
 // See the typetest package doc for what a case is and what the harness checks,
 // and testh/typetest/README.md for how to write one.
+//
+// MariaDB runs the same cases, rewritten for what it reports differently: see
+// coltype_mariadb_test.go.
 
-// TestColumnTypes checks what sq reports for each MySQL column type: the
-// inspect fields, the query result kind, and the values read back. The
+// TestColumnTypes checks what sq reports for each MySQL column type, on MySQL
+// and on MariaDB: the inspect fields, the query result kind, and the values
+// read back. The
 // expectations record current behavior, including values known to be wrong,
 // which carry the issue that tracks them. See typetest and #1368.
 func TestColumnTypes(t *testing.T) {
 	t.Parallel()
 
-	typetest.Run(t, mysqlConfig)
+	for _, cfg := range []typetest.Config{mysqlConfig, mariadbConfig} {
+		t.Run(cfg.Handle, func(t *testing.T) {
+			t.Parallel()
+			typetest.Run(t, cfg)
+		})
+	}
 }
 
 // TestColumnTypesDDL checks that testdata/coltypes.ddl matches the case
@@ -467,7 +476,12 @@ var mysqlNoDefaultBefore8013 = typetest.Override{
 func TestColumnTypes_TIMESTAMP6(t *testing.T) {
 	t.Parallel()
 
-	typetest.Run(t, mysqlTimestamp6Config)
+	for _, cfg := range []typetest.Config{mysqlTimestamp6Config, mariadbTimestamp6Config} {
+		t.Run(cfg.Handle, func(t *testing.T) {
+			t.Parallel()
+			typetest.Run(t, cfg)
+		})
+	}
 }
 
 // mysqlTimestamp6Config is the typetest configuration for
@@ -576,7 +590,7 @@ func TestMySQLLiteral(t *testing.T) {
 }
 
 // mysqlSettings are the server settings the expectations in mysqlTypeCases
-// assume: those of the sakiladb/mysql images.
+// assume: those of the sakiladb/mysql and sakiladb/mariadb images.
 type mysqlSettings struct {
 	explicitDefaultsForTimestamp string
 	sqlMode                      string
@@ -584,6 +598,16 @@ type mysqlSettings struct {
 
 // wantMySQLSettings returns the settings expected on a server at serverVer.
 func wantMySQLSettings(serverVer string) mysqlSettings {
+	if isMariaDBVersion(serverVer) {
+		// The sakiladb/mariadb images: MariaDB's default sql_mode, which
+		// is strict but allows zero dates.
+		return mysqlSettings{
+			explicitDefaultsForTimestamp: "1",
+			sqlMode: "STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER," +
+				"NO_ENGINE_SUBSTITUTION",
+		}
+	}
+
 	if semver.Compare(serverVer, "v5.7.0") < 0 {
 		// The 5.6 image: sql_mode isn't strict.
 		return mysqlSettings{
@@ -643,18 +667,22 @@ func checkMySQLSettings(ctx context.Context, db sqlz.DB, serverVer string) error
 	// them, in the session's time zone, and the literals are UTC. Check the
 	// zone itself, not today's offset: a zone like Europe/London is at UTC+0
 	// in winter, but reads the July literals at +01:00.
+	server := "MySQL " + serverVer
+	if isMariaDBVersion(serverVer) {
+		server = "MariaDB " + serverVer
+	}
 	if !mysqlUTCZone(timeZone, systemTimeZone) {
-		return errz.Errorf("MySQL %s: the session time zone is {%s} (system time zone {%s}), expected UTC",
-			serverVer, timeZone, systemTimeZone)
+		return errz.Errorf("%s: the session time zone is {%s} (system time zone {%s}), expected UTC",
+			server, timeZone, systemTimeZone)
 	}
 
 	want := wantMySQLSettings(serverVer)
 	if got.explicitDefaultsForTimestamp != want.explicitDefaultsForTimestamp {
-		return errz.Errorf("MySQL %s: explicit_defaults_for_timestamp is {%s}, expected {%s}",
-			serverVer, got.explicitDefaultsForTimestamp, want.explicitDefaultsForTimestamp)
+		return errz.Errorf("%s: explicit_defaults_for_timestamp is {%s}, expected {%s}",
+			server, got.explicitDefaultsForTimestamp, want.explicitDefaultsForTimestamp)
 	}
 	if got.sqlMode != want.sqlMode {
-		return errz.Errorf("MySQL %s: sql_mode is {%s}, expected {%s}", serverVer, got.sqlMode, want.sqlMode)
+		return errz.Errorf("%s: sql_mode is {%s}, expected {%s}", server, got.sqlMode, want.sqlMode)
 	}
 	return nil
 }
@@ -664,38 +692,46 @@ func checkMySQLSettings(ctx context.Context, db sqlz.DB, serverVer string) error
 // in the session's time zone when it creates the table.
 func TestCheckMySQLSettings_TimeZone(t *testing.T) {
 	tu.SkipShort(t, true)
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.My) {
-		t.Skipf("source %s not configured", sakila.My)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			if !th.SourceConfigured(handle) {
+				t.Skipf("source %s not configured", handle)
+			}
+			src := th.Source(handle)
+			serverVer, err := th.Open(src).DBSemver(th.Context)
+			require.NoError(t, err)
+
+			conn, err := th.OpenDB(src).Conn(th.Context)
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				// Discard the connection, so its session time zone doesn't leak
+				// into the pool.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+				_ = conn.Close()
+			})
+
+			// Europe/London is at UTC+0 in winter, but reads the July 2017 literals
+			// at +01:00: the check is of the zone, not of today's offset.
+			for _, tz := range []string{"+05:45", "Europe/London"} {
+				_, err = conn.ExecContext(th.Context, "SET time_zone = '"+tz+"'")
+				require.NoError(t, err)
+				err = checkMySQLSettings(th.Context, conn, serverVer)
+				require.Error(t, err, tz)
+				require.Contains(t, err.Error(), "time zone", tz)
+			}
+
+			_, err = conn.ExecContext(th.Context, "SET time_zone = 'SYSTEM'")
+			require.NoError(t, err)
+			require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer), "the images' system time zone is UTC")
+
+			_, err = conn.ExecContext(th.Context, "SET time_zone = '+00:00'")
+			require.NoError(t, err)
+			require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer))
+		})
 	}
-	src := th.Source(sakila.My)
-	serverVer, err := th.Open(src).DBSemver(th.Context)
-	require.NoError(t, err)
-
-	conn, err := th.OpenDB(src).Conn(th.Context)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		// Discard the connection, so its session time zone doesn't leak
-		// into the pool.
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		_ = conn.Close()
-	})
-
-	// Europe/London is at UTC+0 in winter, but reads the July 2017 literals
-	// at +01:00: the check is of the zone, not of today's offset.
-	for _, tz := range []string{"+05:45", "Europe/London"} {
-		_, err = conn.ExecContext(th.Context, "SET time_zone = '"+tz+"'")
-		require.NoError(t, err)
-		err = checkMySQLSettings(th.Context, conn, serverVer)
-		require.Error(t, err, tz)
-		require.Contains(t, err.Error(), "time zone", tz)
-	}
-
-	_, err = conn.ExecContext(th.Context, "SET time_zone = 'SYSTEM'")
-	require.NoError(t, err)
-	require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer), "the images' system time zone is UTC")
-
-	_, err = conn.ExecContext(th.Context, "SET time_zone = '+00:00'")
-	require.NoError(t, err)
-	require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer))
 }
