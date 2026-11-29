@@ -34,6 +34,9 @@ func TestColumnTypesDDL(t *testing.T) {
 		typetest.DDLTable{Name: "coltypes", Config: duckConfig})
 }
 
+// TestDuckLiteral checks the SQL literal duckLiteral renders for a
+// TIMESTAMPTZ value in the generated DDL file: one with an explicit UTC
+// offset. It needs no database.
 func TestDuckLiteral(t *testing.T) {
 	got, ok := duckLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP WITH TIME ZONE"}},
 		time.Date(2017, 7, 7, 7, 7, 7, 0, time.UTC))

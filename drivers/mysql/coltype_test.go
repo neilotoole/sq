@@ -99,6 +99,9 @@ func TestCheckMySQLSettings_TimeZone(t *testing.T) {
 	require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer))
 }
 
+// TestMySQLLiteral checks the SQL literal mysqlLiteral renders for a string
+// in the generated DDL file: backslashes escaped and single quotes doubled.
+// It needs no database.
 func TestMySQLLiteral(t *testing.T) {
 	// MySQL reads a backslash in a string literal as an escape.
 	got, ok := mysqlLiteral(typetest.Column{Case: &typetest.Case{Decl: "TEXT"}}, `a\nb'c`)

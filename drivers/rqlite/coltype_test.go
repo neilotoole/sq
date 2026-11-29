@@ -52,6 +52,10 @@ func TestRQDefaultExpr(t *testing.T) {
 	}
 }
 
+// TestRQLiteral checks the SQL literals rqLiteral renders for a time in the
+// generated DDL file: the text rqlite stores for a bound time.Time, RFC 3339
+// in UTC whatever the value's zone, with the time of day kept at midnight. It
+// needs no database.
 func TestRQLiteral(t *testing.T) {
 	col := typetest.Column{Case: &typetest.Case{Decl: "DATETIME"}}
 

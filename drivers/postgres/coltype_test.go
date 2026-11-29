@@ -36,6 +36,10 @@ func TestColumnTypesDDL(t *testing.T) {
 	typetest.CheckDDL(t, "testdata/coltypes.ddl", "Postgres 18", typetest.DDLTable{Name: "coltypes", Config: pgConfig})
 }
 
+// TestPgLiteral checks the SQL literals pgLiteral renders for the generated
+// DDL file: an explicit offset for a column with a time zone and none for one
+// without, NULL for a nil array, the escaping of array elements, and the bytea
+// hex form. It needs no database.
 func TestPgLiteral(t *testing.T) {
 	col := func(decl string) typetest.Column { return typetest.Column{Case: &typetest.Case{Decl: decl}} }
 	ts := time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)

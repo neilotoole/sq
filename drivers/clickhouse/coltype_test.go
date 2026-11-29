@@ -38,6 +38,9 @@ func TestColumnTypesDDL(t *testing.T) {
 	typetest.CheckDDL(t, "testdata/coltypes.ddl", "ClickHouse 26", typetest.DDLTable{Name: "coltypes", Config: chConfig})
 }
 
+// TestCHLiteral checks the SQL literal chLiteral renders for a string in the
+// generated DDL file: backslashes escaped and single quotes doubled. It needs
+// no database.
 func TestCHLiteral(t *testing.T) {
 	// ClickHouse reads a backslash in a string literal as an escape.
 	got, ok := chLiteral(typetest.Column{Case: &typetest.Case{Decl: "String"}}, `a\nb'c`)

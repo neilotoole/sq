@@ -35,6 +35,9 @@ func TestColumnTypesDDL(t *testing.T) {
 	typetest.CheckDDL(t, "testdata/coltypes.ddl", "Oracle 23ai", typetest.DDLTable{Name: "coltypes", Config: oraConfig})
 }
 
+// TestOraLiteral checks the SQL literals oraLiteral renders for a time in the
+// generated DDL file: a TIMESTAMP literal, with an explicit UTC offset for a
+// time zone type and none for a plain TIMESTAMP. It needs no database.
 func TestOraLiteral(t *testing.T) {
 	ts := time.Date(2017, 7, 7, 7, 7, 7, 0, time.UTC)
 	got, ok := oraLiteral(typetest.Column{Case: &typetest.Case{Decl: "TIMESTAMP(3) WITH LOCAL TIME ZONE"}}, ts)

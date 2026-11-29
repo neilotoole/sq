@@ -42,6 +42,10 @@ func TestColumnTypesDDL(t *testing.T) {
 		typetest.DDLTable{Name: "coltypes", Config: msConfig})
 }
 
+// TestMSLiteral checks the SQL literals msLiteral renders for the generated
+// DDL file: N'...' strings, the BIGINT cast of an integer for a SQL_VARIANT
+// column and none for any other, and ISO 8601 times, with an explicit offset
+// only for DATETIMEOFFSET. It needs no database.
 func TestMSLiteral(t *testing.T) {
 	col := func(decl string) typetest.Column { return typetest.Column{Case: &typetest.Case{Decl: decl}} }
 	ts := time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)

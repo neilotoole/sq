@@ -53,6 +53,10 @@ func TestSL3DefaultExpr(t *testing.T) {
 	}
 }
 
+// TestSL3Literal checks the SQL literals sl3Literal renders for a time in the
+// generated DDL file: the text the sqlite3 driver stores for a bound
+// time.Time, in UTC whatever the value's zone, with the time of day kept at
+// midnight. It needs no database.
 func TestSL3Literal(t *testing.T) {
 	col := typetest.Column{Case: &typetest.Case{Decl: "DATETIME"}}
 
