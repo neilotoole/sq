@@ -1,6 +1,7 @@
 package typetest_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -260,6 +261,26 @@ func TestResolve_Errors(t *testing.T) {
 			require.Contains(t, err.Error(), "bad")
 		})
 	}
+}
+
+func TestResolve_FlagsLayer(t *testing.T) {
+	c := intCase("int").WithWant(typetest.Want{Generated: typetest.Is(true)}).
+		WithVersionOverrides(typetest.Override{Before: "v8.0.0", Want: typetest.Want{Generated: typetest.Is(false)}}).
+		WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{Collation: typetest.Is("C")}})
+
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+	require.NoError(t, err)
+	require.True(t, cols[0].Generated)
+	require.True(t, cols[1].Generated)
+	require.False(t, cols[0].Collation.Set, "Collation only on the nullable column")
+	require.Equal(t, typetest.Is("C"), cols[1].Collation)
+	require.False(t, cols[0].Identity)
+	require.False(t, cols[0].AutoIncrement)
+	require.Empty(t, cols[0].GeneratedExpr)
+
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.False(t, cols[0].Generated, "the override applies on the old server")
 }
 
 func TestResolve_InvalidServerVer(t *testing.T) {
@@ -533,4 +554,261 @@ func TestResolve_MatcherInput(t *testing.T) {
 			require.ErrorContains(t, err, "input")
 		})
 	}
+}
+
+// genCase returns a generated case with every expectation it needs.
+func genCase() typetest.Case {
+	return typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+		[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(row_id * 2)")})
+}
+
+func TestResolve_Generated(t *testing.T) {
+	cols := mustResolve(t, genCase())
+	require.Len(t, cols, 1)
+	col := cols[0]
+	require.Equal(t, "col_gen_int_g", col.Name)
+	require.Equal(t, typetest.Generated, col.Variant)
+	rows := [3]any{int64(2), int64(4), int64(6)}
+	require.Equal(t, rows, col.Want)
+	require.Equal(t, rows, col.LiteralWant)
+	require.Equal(t, [3]any{}, col.In)
+	require.True(t, col.Nullable)
+	require.True(t, col.Generated)
+	require.Equal(t, "(row_id * 2)", col.GeneratedExpr)
+	require.Equal(t, "GENERATED ALWAYS AS (row_id * 2) STORED", col.GenClause)
+	require.False(t, col.Inserted())
+}
+
+func TestResolve_RowsOnlyNewVariants(t *testing.T) {
+	rows := typetest.Is([3]any{int64(1), int64(2), int64(3)})
+	testCases := []struct {
+		name      string
+		c         typetest.Case
+		serverVer string
+	}{
+		{name: "want", c: intCase("int").WithWant(typetest.Want{Rows: rows}), serverVer: "v9.1.0"},
+		{
+			name:      "per_variant",
+			c:         intCase("int").WithPerVariant(typetest.PerVariant{NotNull: typetest.Want{Rows: rows}}),
+			serverVer: "v9.1.0",
+		},
+		{
+			name: "override",
+			c: intCase("int").WithVersionOverrides(typetest.Override{
+				Before: "v8.0.0", Want: typetest.Want{Rows: rows},
+			}),
+			serverVer: "v7.0.0",
+		},
+		{
+			name: "override_per_variant",
+			c: intCase("int").WithVariants(typetest.NotNull, typetest.Defaulted).WithWantDefault("7").
+				WithVersionOverrides(typetest.Override{
+					Before:     "v8.0.0",
+					PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Rows: rows}},
+				}),
+			serverVer: "v7.0.0",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, tc.serverVer)
+			require.ErrorContains(t, err, "Want.Rows is only for a Generated or Identity column")
+		})
+	}
+}
+
+func TestResolve_GeneratedErrors(t *testing.T) {
+	noClause := genCase()
+	noClause.GenClause = ""
+	noExpr := typetest.NewGeneratedCase("gen_int", "INTEGER", "AS (row_id * 2)",
+		[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int)
+	clauseElsewhere := intCase("int").WithVariants(typetest.NotNull)
+	clauseElsewhere.GenClause = "AS (row_id * 2)"
+	withInput := genCase()
+	withInput.Zero = int64(0)
+
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		wantErr string
+	}{
+		{name: "no_clause", c: noClause, wantErr: "needs GenClause"},
+		{name: "no_expr", c: noExpr, wantErr: "expectation GeneratedExpr is not set"},
+		{name: "clause_elsewhere", c: clauseElsewhere, wantErr: "GenClause is only for the Generated variant"},
+		{
+			name:    "other_variants",
+			c:       genCase().WithVariants(typetest.Generated, typetest.NotNull),
+			wantErr: "a Generated case can't list other variants",
+		},
+		{name: "input", c: withInput, wantErr: "has no inputs"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, "v9.1.0")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestResolve_Identity(t *testing.T) {
+	c := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int).
+		WithWant(typetest.Want{Identity: typetest.Is(true)})
+	cols := mustResolve(t, intCase("a"), c)
+	require.Len(t, cols, 3)
+	col := cols[2]
+	require.Equal(t, "col_ident_int_i", col.Name)
+	require.Equal(t, typetest.Identity, col.Variant)
+	require.Equal(t, [3]any{int64(1), int64(2), int64(3)}, col.Want)
+	require.Equal(t, col.Want, col.LiteralWant)
+	require.False(t, col.Nullable)
+	require.True(t, col.Identity)
+	require.False(t, col.Inserted())
+
+	rows := [3]any{"1", "2", "3"}
+	cols = mustResolve(t, c.WithWant(typetest.Want{Rows: typetest.Is(rows)}))
+	require.Equal(t, rows, cols[0].Want)
+}
+
+func TestResolve_IdentityErrors(t *testing.T) {
+	setupElsewhere := intCase("int")
+	setupElsewhere.Setup = []string{"CREATE SEQUENCE s"}
+	teardownElsewhere := intCase("int")
+	teardownElsewhere.Teardown = []string{"DROP SEQUENCE s"}
+	withInput := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+	withInput.Val = int64(7)
+
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		wantErr string
+	}{
+		{name: "setup", c: setupElsewhere, wantErr: "Setup and Teardown are only for an Identity case"},
+		{name: "teardown", c: teardownElsewhere, wantErr: "Setup and Teardown are only for an Identity case"},
+		{
+			name: "other_variants",
+			c: typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int).
+				WithVariants(typetest.Identity, typetest.Nullable),
+			wantErr: "an Identity case can't list other variants",
+		},
+		{name: "input", c: withInput, wantErr: "has no inputs"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, "v9.1.0")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+// TestResolve_NewVariantsFixed checks that a Generated or Identity case
+// can't switch to other variants on some versions: its column is declared
+// and checked unlike any other, so a switch would fail in the database
+// rather than in Resolve.
+func TestResolve_NewVariantsFixed(t *testing.T) {
+	ident := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		wantErr string
+	}{
+		{
+			name: "generated_to_notnull",
+			c: genCase().WithVersionOverrides(
+				typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.NotNull}},
+			),
+			wantErr: "a Generated case can't switch variants in VersionOverrides",
+		},
+		{
+			name: "identity_to_generated",
+			c: ident.WithVersionOverrides(
+				typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.Generated}},
+			),
+			wantErr: "an Identity case can't switch variants in VersionOverrides",
+		},
+		{
+			name: "default_to_identity",
+			c: intCase("int").WithVersionOverrides(
+				typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.Identity}},
+			),
+			wantErr: "an Identity case can't switch variants in VersionOverrides",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, "v9.1.0")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+
+	// An override that restates the variant, or leaves Variants unset, is fine.
+	mustResolve(t, ident.WithVersionOverrides(
+		typetest.Override{Before: "v8.0.0", Variants: []typetest.Variant{typetest.Identity}},
+	))
+	mustResolve(t, ident.WithVersionOverrides(
+		typetest.Override{Before: "v8.0.0", Want: typetest.Want{Identity: typetest.Is(true)}},
+	))
+}
+
+// TestResolve_NewVariantsRejectValueWants checks that Zero, Val, LiteralZero
+// and LiteralVal, which a Generated or Identity column doesn't use, are an
+// error in any layer rather than silently ignored.
+func TestResolve_NewVariantsRejectValueWants(t *testing.T) {
+	ident := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+	wants := map[string]typetest.Want{
+		"zero":         {Zero: typetest.Is[any](int64(0))},
+		"val":          {Val: typetest.Is[any](int64(7))},
+		"literal_zero": {LiteralZero: typetest.Is[any](int64(0))},
+		"literal_val":  {LiteralVal: typetest.Is[any](int64(7))},
+	}
+	for name, w := range wants {
+		t.Run(name, func(t *testing.T) {
+			for _, c := range []typetest.Case{
+				genCase().WithWant(w),
+				ident.WithWant(w),
+				ident.WithPerVariant(typetest.PerVariant{Identity: w}),
+				genCase().WithVersionOverrides(typetest.Override{Before: "v10.0.0", Want: w}),
+			} {
+				_, err := typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+				require.ErrorContains(t, err, "Zero, Val, LiteralZero and LiteralVal don't apply")
+			}
+		})
+	}
+}
+
+// TestResolve_GeneratedFlagFallback checks that a Generated column expects
+// the generated flag by default, however its case was built.
+func TestResolve_GeneratedFlagFallback(t *testing.T) {
+	c := typetest.Case{
+		Name:      "gen_int",
+		Decl:      "INTEGER",
+		Variants:  []typetest.Variant{typetest.Generated},
+		GenClause: "GENERATED ALWAYS AS (row_id * 2) STORED",
+		Want: typetest.Want{
+			BaseType: typetest.Is("integer"), ColumnType: typetest.Is("integer"), Kind: typetest.Is(kind.Int),
+			GeneratedExpr: typetest.Is("(row_id * 2)"), Rows: typetest.Is([3]any{int64(2), int64(4), int64(6)}),
+		},
+	}
+	cols := mustResolve(t, c)
+	require.True(t, cols[0].Generated)
+
+	cols = mustResolve(t, c.WithWant(typetest.Want{Generated: typetest.Is(false)}))
+	require.False(t, cols[0].Generated, "a case can record a driver that doesn't flag it")
+}
+
+// TestResolve_IdentityNameLength checks the limit on an Identity case's
+// name, which its table's name, and a sequence named after the table, are
+// built from.
+func TestResolve_IdentityNameLength(t *testing.T) {
+	mustResolve(t, typetest.NewIdentityCase(strings.Repeat("i", 20), "INT IDENTITY(1,1)", "int", "int", kind.Int))
+
+	_, err := typetest.Resolve([]typetest.Case{
+		typetest.NewIdentityCase(strings.Repeat("i", 21), "INT IDENTITY(1,1)", "int", "int", kind.Int),
+	}, "v9.1.0")
+	require.ErrorContains(t, err, "an Identity case's name can't exceed 20 characters")
+
+	gen := genCase()
+	gen.Name = strings.Repeat("g", 21)
+	mustResolve(t, gen)
 }

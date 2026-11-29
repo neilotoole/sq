@@ -147,7 +147,14 @@ CREATE TABLE coltypes (
   col_expr_uuid_d CHAR(36) DEFAULT (UUID()) NOT NULL,
   col_expr_rand_d DOUBLE DEFAULT (RAND()) NOT NULL,
   col_expr_seven_d INT DEFAULT (1 + 6) NOT NULL,
-  col_expr_lower_d VARCHAR(20) DEFAULT (LOWER('SEVEN')) NOT NULL
+  col_expr_lower_d VARCHAR(20) DEFAULT (LOWER('SEVEN')) NOT NULL,
+  col_gen_int_v_g INT GENERATED ALWAYS AS (row_id * 2) VIRTUAL,
+  col_gen_int_s_g INT GENERATED ALWAYS AS (row_id * 2) STORED,
+  col_gen_text_g VARCHAR(16) GENERATED ALWAYS AS (CONCAT('g', row_id)) VIRTUAL,
+  col_gen_coll_g VARCHAR(16) COLLATE utf8mb4_bin GENERATED ALWAYS AS (CONCAT('g', row_id)) VIRTUAL,
+  col_coll_bin VARCHAR(16) COLLATE utf8mb4_bin NOT NULL,
+  col_coll_bin_n VARCHAR(16) COLLATE utf8mb4_bin NULL,
+  col_coll_bin_d VARCHAR(16) COLLATE utf8mb4_bin DEFAULT 'seven' NOT NULL
 );
 
 INSERT INTO coltypes (
@@ -235,7 +242,9 @@ INSERT INTO coltypes (
   col_geometry,
   col_geometry_n,
   col_point,
-  col_point_n
+  col_point_n,
+  col_coll_bin,
+  col_coll_bin_n
 ) VALUES (
   -- row_id
   1,
@@ -406,7 +415,11 @@ INSERT INTO coltypes (
   -- col_point
   ST_GeomFromText('POINT(1 1)'),
   -- col_point_n
-  ST_GeomFromText('POINT(1 1)')
+  ST_GeomFromText('POINT(1 1)'),
+  -- col_coll_bin
+  '',
+  -- col_coll_bin_n
+  ''
 );
 
 INSERT INTO coltypes (
@@ -494,7 +507,9 @@ INSERT INTO coltypes (
   col_geometry,
   col_geometry_n,
   col_point,
-  col_point_n
+  col_point_n,
+  col_coll_bin,
+  col_coll_bin_n
 ) VALUES (
   -- row_id
   2,
@@ -665,7 +680,11 @@ INSERT INTO coltypes (
   -- col_point
   ST_GeomFromText('POINT(2 2)'),
   -- col_point_n
-  ST_GeomFromText('POINT(2 2)')
+  ST_GeomFromText('POINT(2 2)'),
+  -- col_coll_bin
+  'seven',
+  -- col_coll_bin_n
+  'seven'
 );
 
 INSERT INTO coltypes (
@@ -753,7 +772,9 @@ INSERT INTO coltypes (
   col_geometry,
   col_geometry_n,
   col_point,
-  col_point_n
+  col_point_n,
+  col_coll_bin,
+  col_coll_bin_n
 ) VALUES (
   -- row_id
   3,
@@ -924,7 +945,89 @@ INSERT INTO coltypes (
   -- col_point
   ST_GeomFromText('POINT(2 2)'),
   -- col_point_n
+  NULL,
+  -- col_coll_bin
+  'seven',
+  -- col_coll_bin_n
   NULL
+);
+
+CREATE TABLE coltypes_ident_tinyint (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_tinyint_i TINYINT AUTO_INCREMENT UNIQUE NOT NULL
+);
+
+INSERT INTO coltypes_ident_tinyint (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_tinyint (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_tinyint (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE TABLE coltypes_ident_int (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_int_i INT AUTO_INCREMENT UNIQUE NOT NULL
+);
+
+INSERT INTO coltypes_ident_int (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_int (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_int (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE TABLE coltypes_ident_bigint_u (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_bigint_u_i BIGINT UNSIGNED AUTO_INCREMENT UNIQUE NOT NULL
+);
+
+INSERT INTO coltypes_ident_bigint_u (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_bigint_u (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_bigint_u (
+  row_id
+) VALUES (
+  -- row_id
+  3
 );
 
 SET time_zone = '+00:00';

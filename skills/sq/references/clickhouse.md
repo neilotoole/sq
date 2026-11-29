@@ -1,6 +1,6 @@
 # ClickHouse (`clickhouse` driver)
 
-[ClickHouse](https://clickhouse.com/) columnar database. Requires **ClickHouse v25+**.
+[ClickHouse](https://clickhouse.com/) columnar database. Requires **ClickHouse 25.8+**.
 
 **Canonical docs:** [ClickHouse driver](https://sq.io/docs/drivers/clickhouse/)
 
