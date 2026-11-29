@@ -53,7 +53,7 @@ func TestDo_FirstTrySuccess(t *testing.T) {
 }
 
 func TestDo_EventualSuccess(t *testing.T) {
-	// Exercises the fibonacci backoff path (newFibonacci) with a real retry.
+	// Exercises the fibonacci backoff path with a real retry.
 	var calls int
 	err := retry.Do(context.Background(), time.Second*10, func() error {
 		calls++
@@ -149,7 +149,7 @@ func TestDoConstant_FirstTrySuccess(t *testing.T) {
 }
 
 func TestDoConstant_NonPositiveIntervalPanics(t *testing.T) {
-	// The underlying goretry.NewConstant panics on a non-positive interval.
+	// DoConstant panics on a non-positive interval, before calling fn.
 	for _, interval := range []time.Duration{0, -time.Millisecond} {
 		require.Panics(t, func() {
 			_ = retry.DoConstant(context.Background(), interval, time.Second, func() error {
