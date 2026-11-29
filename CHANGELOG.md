@@ -92,7 +92,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   that release has no `startsWithCaseInsensitive` or `endsWithCaseInsensitive` function.
 - [#1392]: A JSON, JSONL or JSONA file containing an integer too large for 64 bits, such as
   `12345678901234567890`, no longer makes every query of the source fail with a scan error. The
-  column is now read as a float.
+  column is now read as a float. A source already ingested by an earlier version of `sq` keeps
+  failing, because the ingest cache still holds the old result. Run
+  [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear) to ingest it again.
 
 ## [v0.55.0] - 2026-09-09
 
