@@ -3,12 +3,9 @@ package retry
 
 import (
 	"context"
-	"errors"
-	"math/rand"
+	rand "math/rand/v2"
 	"strings"
 	"time"
-
-	goretry "github.com/sethvargo/go-retry"
 )
 
 // Do implements retry using fibonacci backoff, up to a total
@@ -20,107 +17,141 @@ import (
 // supplied, retry is performed only if the error returned by fn is
 // matched by one of the MatchFunc args.
 //
+// When maxDuration is reached, Do returns the last error from fn. When ctx
+// is done, Do returns context.Cause(ctx). An error from fn that isn't
+// retried is returned as-is.
+//
 // For simple string matching, use retry.Match("value") for convenience.
 //
 //	err = retry.Do(ctx, time.Second*10, dbConnect, retry.Match("connection refused"))
 func Do(ctx context.Context, maxDuration time.Duration, fn func() error, matches ...MatchFunc) error {
-	b := newFibonacci(time.Millisecond * 100)
-	b = goretry.WithJitterPercent(10, b)
-
-	if maxDuration != 0 {
-		b = withMaxDuration(maxDuration, b)
-	}
-
-	return do(ctx, fn, b, matches...)
+	return do(ctx, maxDuration, fibonacci(fibBase, maxFibBackoff), fn, matches)
 }
 
 // DoConstant is similar to Do, but uses a constant backoff instead of fibonacci.
 // The interval must be positive; a non-positive interval panics.
 func DoConstant(ctx context.Context, interval, maxDuration time.Duration, fn func() error, matches ...MatchFunc) error {
-	b := goretry.NewConstant(interval)
-	b = goretry.WithJitterPercent(10, b)
-
-	if maxDuration != 0 {
-		b = withMaxDuration(maxDuration, b)
+	if interval <= 0 {
+		panic("retry: interval must be greater than 0")
 	}
 
-	return do(ctx, fn, b, matches...)
+	return do(ctx, maxDuration, constant(interval), fn, matches)
 }
 
-func do(ctx context.Context, fn func() error, b goretry.Backoff, matches ...MatchFunc) error {
-	err := goretry.Do(ctx, b, func(_ context.Context) error {
-		err := fn()
-		if err == nil {
-			return nil
-		}
+// backoff returns the wait before the next attempt, given the number of
+// retries made so far, starting at 0.
+type backoff func(retries int) time.Duration
 
-		if len(matches) == 0 {
-			return goretry.RetryableError(err)
-		}
+const (
+	// fibBase is the base interval of the fibonacci backoff used by Do.
+	fibBase = time.Millisecond * 100
 
-		for _, matchFn := range matches {
-			if matchFn(err) {
-				return goretry.RetryableError(err)
+	// maxFibBackoff caps each interval of the fibonacci backoff used by Do.
+	maxFibBackoff = time.Second * 5
+
+	// jitterPercent is the jitter applied to each wait, as a percentage of
+	// the wait, in either direction.
+	jitterPercent = 10
+)
+
+// fibonacci returns a backoff that waits base twice, then the sum of the
+// previous two waits (1, 1, 2, 3, 5, 8... times base). No interval exceeds
+// limit.
+func fibonacci(base, limit time.Duration) backoff {
+	return func(retries int) time.Duration {
+		cur, next := base, base
+		for range retries {
+			if cur >= limit {
+				break
 			}
+			cur, next = next, cur+next
 		}
-
-		return err
-	})
-
-	return bareCtxErr(ctx, err)
+		return min(cur, limit)
+	}
 }
 
-// bareCtxErr returns the bare ctx error if err is goretry.Do reporting that
-// ctx is done, which go-retry v0.7.0 does by joining the ctx error with the
-// last error from fn. Callers expect the bare ctx error (cli/error.go renders
-// it as "timeout" or "canceled"), as go-retry v0.5.0 returned. Any other err,
-// including an error from fn that itself wraps a ctx error, is returned as-is.
-func bareCtxErr(ctx context.Context, err error) error {
-	cause := context.Cause(ctx)
-	if err == nil || cause == nil {
-		return err
+// constant returns a backoff that always waits d.
+func constant(d time.Duration) backoff {
+	return func(int) time.Duration {
+		return d
 	}
-
-	// Only a join at the top level is goretry.Do's own; a joined error
-	// returned by fn would be deeper in the chain.
-	joined, ok := err.(interface{ Unwrap() []error })
-	if !ok {
-		return err
-	}
-
-	if errs := joined.Unwrap(); len(errs) > 0 && errors.Is(errs[0], cause) {
-		return cause
-	}
-
-	return err
 }
 
-// withMaxDuration stops b once maxDuration has elapsed since withMaxDuration
-// was called, and shortens the last wait to the time remaining, so fn gets a
-// final attempt at the deadline. When b stops, goretry.Do returns the last
-// error from fn, which is what callers expect when the retry budget is
-// exhausted.
-//
-// This is a port of go-retry v0.5.0's WithMaxDuration, which v0.7.0 removed
-// in favor of a ctx deadline. A ctx deadline would change the error returned
-// when time runs out to a ctx error joined with fn's error, and its benefit
-// (canceling an in-flight call) doesn't apply here, because fn takes no ctx.
-// The returned Backoff holds the start time, so create one per retry loop.
-func withMaxDuration(maxDuration time.Duration, b goretry.Backoff) goretry.Backoff {
-	start := time.Now()
-	return func(attempt uint64) (time.Duration, bool) {
-		remaining := maxDuration - time.Since(start)
-		if remaining <= 0 {
-			return 0, true
-		}
+// withJitter returns d scaled by a random factor in
+// [1-jitterPercent/100, 1+jitterPercent/100).
+func withJitter(d time.Duration) time.Duration {
+	factor := 1 + (rand.Float64()*2-1)*jitterPercent/100 //nolint:gosec // Jitter needn't be secure.
+	return time.Duration(float64(d) * factor)
+}
 
-		next, stop := b(attempt)
-		if stop {
-			return 0, true
-		}
-
-		return min(next, remaining), false
+// do calls fn until it succeeds, returns an error that isn't retried, ctx
+// is done, or maxDuration (if non-zero) has elapsed since do was called.
+// Between attempts, it waits for the next interval from b, with jitter. If
+// that wait would overshoot maxDuration, it's shortened to the time
+// remaining, so that fn gets a final attempt at the deadline.
+func do(ctx context.Context, maxDuration time.Duration, b backoff, fn func() error, matches []MatchFunc) error {
+	var deadline time.Time
+	if maxDuration != 0 {
+		deadline = time.Now().Add(maxDuration)
 	}
+
+	// Created on the first wait, so a call that succeeds on the first try
+	// doesn't allocate a timer.
+	var t *time.Timer
+	defer func() {
+		if t != nil {
+			t.Stop()
+		}
+	}()
+
+	for retries := 0; ; retries++ {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+
+		err := fn()
+		if err == nil || !isRetryable(err, matches) {
+			return err
+		}
+
+		wait := withJitter(b(retries))
+		if maxDuration != 0 {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return err
+			}
+			wait = min(wait, remaining)
+		}
+
+		if t == nil {
+			t = time.NewTimer(wait)
+		} else {
+			t.Reset(wait)
+		}
+
+		// If ctx is done during the wait, the check at the top of the loop
+		// returns.
+		select {
+		case <-ctx.Done():
+		case <-t.C:
+		}
+	}
+}
+
+// isRetryable returns true if matches is empty, or if any of matches
+// matches err.
+func isRetryable(err error, matches []MatchFunc) bool {
+	if len(matches) == 0 {
+		return true
+	}
+
+	for _, matchFn := range matches {
+		if matchFn(err) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // MatchFunc returns true if err matches a condition for retry.
@@ -138,19 +169,9 @@ func Match(s string) MatchFunc {
 	}
 }
 
-const maxFibBackoff = time.Second * 5
-
-// newFibonacci returns a fibonacci backoff that clamps each interval to
-// maxFibBackoff. The cap applies per-interval: later attempts keep advancing
-// through the sequence, but no returned interval exceeds maxFibBackoff. The
-// backoff never signals stop on its own.
-func newFibonacci(d time.Duration) goretry.Backoff {
-	return goretry.WithCappedDuration(maxFibBackoff, goretry.NewFibonacci(d))
-}
-
 // Jitter returns some amount of jitter between 5ms and 25ms.
 func Jitter() time.Duration {
-	r := rand.Intn(21) //nolint:gosec
+	r := rand.IntN(21) //nolint:gosec
 	j := time.Millisecond*5 + time.Millisecond*time.Duration(r)
 	return j
 }

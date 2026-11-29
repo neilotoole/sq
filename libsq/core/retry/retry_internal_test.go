@@ -7,92 +7,177 @@ import (
 	"testing"
 	"time"
 
-	goretry "github.com/sethvargo/go-retry"
 	"github.com/stretchr/testify/require"
 )
 
-// TestFibonacci verifies that newFibonacci caps the backoff interval at
-// maxFibBackoff (5s), while leaving smaller intervals untouched.
+// TestFibonacci verifies the fibonacci sequence (1, 1, 2, 3, 5... times
+// base) and that each interval is capped at the limit.
 func TestFibonacci(t *testing.T) {
-	// Base of 1s so the sequence (1s, 2s, 3s, 5s, 8s, ...) crosses the
-	// 5s cap quickly, exercising both the capped and uncapped branches.
-	b := newFibonacci(time.Second)
+	b := fibonacci(time.Second, time.Second*10)
 
-	var (
-		sawUncapped bool
-		maxSeen     time.Duration
-	)
-	for attempt := range uint64(10) {
-		d, stop := b(attempt)
-		// A bare fibonacci backoff never signals stop on its own.
-		require.False(t, stop)
-		require.LessOrEqual(t, d, maxFibBackoff, "interval must never exceed the cap")
-		if d < maxFibBackoff {
-			sawUncapped = true
+	want := []int64{1, 1, 2, 3, 5, 8, 10, 10, 10, 10}
+	for retries, w := range want {
+		require.Equal(t, time.Duration(w)*time.Second, b(retries), "retries=%d", retries)
+	}
+
+	// Far past the cap, the interval stays at the limit without overflow.
+	require.Equal(t, time.Second*10, b(1000))
+}
+
+// TestFibonacci_Do verifies the backoff that Do uses: a 100ms base, capped
+// at maxFibBackoff (5s).
+func TestFibonacci_Do(t *testing.T) {
+	b := fibonacci(fibBase, maxFibBackoff)
+
+	want := []int64{100, 100, 200, 300, 500, 800, 1300, 2100, 3400, 5000, 5000}
+	for retries, w := range want {
+		require.Equal(t, time.Duration(w)*time.Millisecond, b(retries), "retries=%d", retries)
+	}
+}
+
+func TestConstant(t *testing.T) {
+	b := constant(time.Millisecond * 7)
+	for retries := range 10 {
+		require.Equal(t, time.Millisecond*7, b(retries))
+	}
+}
+
+// TestWithJitter verifies that jitter stays within jitterPercent of the wait,
+// in both directions, and that it actually varies the wait.
+func TestWithJitter(t *testing.T) {
+	const d = time.Second
+	lo := d - d*jitterPercent/100
+	hi := d + d*jitterPercent/100
+
+	var sawBelow, sawAbove bool
+	for range 1000 {
+		got := withJitter(d)
+		require.GreaterOrEqual(t, got, lo)
+		require.Less(t, got, hi)
+		if got < d {
+			sawBelow = true
 		}
-		if d > maxSeen {
-			maxSeen = d
+		if got > d {
+			sawAbove = true
 		}
 	}
 
-	require.True(t, sawUncapped, "early intervals should be below the cap")
-	require.Equal(t, maxFibBackoff, maxSeen, "later intervals should be clamped to the cap")
+	require.True(t, sawBelow, "jitter should sometimes shorten the wait")
+	require.True(t, sawAbove, "jitter should sometimes lengthen the wait")
+	require.Zero(t, withJitter(0))
 }
 
-// TestWithMaxDuration verifies that withMaxDuration clips a wait to the time
-// remaining, and stops once maxDuration has elapsed.
-func TestWithMaxDuration(t *testing.T) {
+// TestDo_RetriesCount verifies that do passes the number of retries made so
+// far to the backoff, starting at 0.
+func TestDo_RetriesCount(t *testing.T) {
+	var got []int
+	b := func(retries int) time.Duration {
+		got = append(got, retries)
+		return time.Microsecond
+	}
+
+	var calls int
+	err := do(context.Background(), 0, b, func() error {
+		calls++
+		if calls < 4 {
+			return errors.New("transient")
+		}
+		return nil
+	}, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, 4, calls)
+	require.Equal(t, []int{0, 1, 2}, got, "no backoff after the successful attempt")
+}
+
+// TestDo_CtxCanceledMidWait verifies that canceling ctx during a wait ends
+// the wait right away, returns the bare ctx error, and makes no further
+// attempt.
+func TestDo_CtxCanceledMidWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var calls int
+	start := time.Now()
+	err := do(ctx, 0, constant(time.Hour), func() error {
+		calls++
+		time.AfterFunc(time.Millisecond*20, cancel)
+		return errors.New("persistent")
+	}, nil)
+
+	require.Equal(t, 1, calls)
+	require.Equal(t, context.Canceled, err)
+	require.Less(t, time.Since(start), time.Minute, "the wait must end when ctx is canceled")
+}
+
+// TestDo_CtxCause verifies that when ctx is done, do returns
+// context.Cause(ctx), which may differ from ctx.Err().
+func TestDo_CtxCause(t *testing.T) {
+	cause := errors.New("shutting down")
+	ctx, cancel := context.WithCancelCause(context.Background())
+
+	var calls int
+	err := do(ctx, 0, constant(time.Millisecond), func() error {
+		calls++
+		cancel(cause)
+		return errors.New("persistent")
+	}, nil)
+
+	require.Equal(t, 1, calls)
+	require.Same(t, cause, err)
+}
+
+// TestDo_NotRetriedErrorAsIs verifies that an error that isn't retried is
+// returned as-is, even when it wraps a ctx error and ctx is done.
+func TestDo_NotRetriedErrorAsIs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	fnErr := fmt.Errorf("query: %w", context.Canceled)
+	var calls int
+	err := do(ctx, time.Hour, constant(time.Millisecond), func() error {
+		calls++
+		cancel()
+		return fnErr
+	}, []MatchFunc{Match("no such text")})
+
+	require.Equal(t, 1, calls)
+	require.Same(t, fnErr, err)
+}
+
+// TestDo_MaxDurationClipsWait verifies that a wait that would overshoot
+// maxDuration is shortened to the time remaining, followed by a final
+// attempt, and that do then returns the last error from fn.
+func TestDo_MaxDurationClipsWait(t *testing.T) {
 	const maxDuration = time.Millisecond * 50
-	b := withMaxDuration(maxDuration, goretry.NewConstant(time.Hour))
 
-	d, stop := b(0)
-	require.False(t, stop)
-	require.Positive(t, d)
-	require.LessOrEqual(t, d, maxDuration, "wait must be clipped to the time remaining")
+	var (
+		calls   int
+		lastErr error
+	)
+	start := time.Now()
+	err := do(context.Background(), maxDuration, constant(time.Hour), func() error {
+		calls++
+		lastErr = fmt.Errorf("attempt %d failed", calls)
+		return lastErr
+	}, nil)
 
-	time.Sleep(maxDuration)
-	d, stop = b(1)
-	require.True(t, stop, "backoff must stop once maxDuration has elapsed")
-	require.Zero(t, d)
+	require.Equal(t, 2, calls, "fn must get a final attempt at the deadline")
+	require.Same(t, lastErr, err)
+	require.GreaterOrEqual(t, time.Since(start), maxDuration)
+	require.Less(t, time.Since(start), time.Minute, "the wait must be clipped to maxDuration")
 }
 
-// TestWithMaxDuration_InnerStop verifies that withMaxDuration passes through
-// a stop from the wrapped backoff.
-func TestWithMaxDuration_InnerStop(t *testing.T) {
-	b := withMaxDuration(time.Hour, goretry.WithMaxRetries(1, goretry.NewConstant(time.Millisecond)))
+// TestDo_NegativeMaxDuration verifies that a negative maxDuration, which is
+// already exhausted, allows a single attempt.
+func TestDo_NegativeMaxDuration(t *testing.T) {
+	fnErr := errors.New("persistent")
+	var calls int
+	err := do(context.Background(), -time.Second, constant(time.Hour), func() error {
+		calls++
+		return fnErr
+	}, nil)
 
-	_, stop := b(0)
-	require.False(t, stop)
-	_, stop = b(1)
-	require.True(t, stop)
-}
-
-// TestBareCtxErr verifies that bareCtxErr unwraps only goretry.Do's own
-// report that ctx is done.
-func TestBareCtxErr(t *testing.T) {
-	fnErr := errors.New("fn failed")
-
-	live := context.Background()
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	require.NoError(t, bareCtxErr(canceled, nil))
-	require.Same(t, fnErr, bareCtxErr(live, fnErr), "ctx not done: err returned as-is")
-
-	joined := errors.Join(context.Canceled, fnErr)
-	require.Same(t, joined, bareCtxErr(live, joined), "ctx not done: err returned as-is")
-	require.Equal(t, context.Canceled, bareCtxErr(canceled, joined))
-
-	onlyCtx := errors.Join(context.Canceled, nil)
-	require.Equal(t, context.Canceled, bareCtxErr(canceled, onlyCtx),
-		"ctx done before any attempt: goretry.Do joins the ctx error with nil")
-
-	// An error from fn that wraps the ctx error is fn's own and keeps its
-	// context.
-	wrapped := fmt.Errorf("query: %w", context.Canceled)
-	require.Same(t, wrapped, bareCtxErr(canceled, wrapped))
-
-	// A join that doesn't lead with the ctx error isn't goretry.Do's.
-	other := errors.Join(fnErr, context.Canceled)
-	require.Same(t, other, bareCtxErr(canceled, other))
+	require.Equal(t, 1, calls)
+	require.Same(t, fnErr, err)
 }
