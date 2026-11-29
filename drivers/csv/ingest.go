@@ -105,8 +105,20 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		return err
 	}
 
-	kinds, mungers, err := detectColKinds(recs)
-	if err != nil {
+	var (
+		kinds   []kind.Kind
+		mungers []kind.MungeFunc
+	)
+	if len(recs) == 0 {
+		// The source holds only a header row, so there are no values to
+		// detect kinds from. Ingest an empty table of text columns, as the
+		// xlsx driver does for a header-only sheet.
+		kinds = make([]kind.Kind, len(header))
+		for i := range kinds {
+			kinds[i] = kind.Text
+		}
+		mungers = make([]kind.MungeFunc, len(header))
+	} else if kinds, mungers, err = detectColKinds(recs); err != nil {
 		return err
 	}
 

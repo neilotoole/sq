@@ -3,6 +3,7 @@ package csv_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -295,6 +297,48 @@ func TestIngest_Empty(t *testing.T) {
 			err := tr.Exec("--csv", ".data")
 			require.Error(t, err)
 			require.True(t, errz.Has[driver.EmptyDataError](err), "got: %v", err)
+		})
+	}
+}
+
+// TestIngest_HeaderOnly verifies that a CSV or TSV source holding only a
+// header row, with --ingest.header set, ingests as an empty table whose
+// columns are named from the header and have kind text. See #1414.
+func TestIngest_HeaderOnly(t *testing.T) {
+	testCases := []struct {
+		name    string
+		file    string
+		content string
+	}{
+		{"csv", "header_only.csv", "a,b\n"},
+		{"csv_no_trailing_newline", "header_only_nonl.csv", "a,b"},
+		{"csv_crlf", "header_only_crlf.csv", "a,b\r\n"},
+		{"tsv", "header_only.tsv", "a\tb\n"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), tc.file)
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil)
+			require.NoError(t, tr.Exec("add", fp, "--handle", "@hdr", "--ingest.header"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("inspect", "--json", "@hdr.data"))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, int64(0), tblMeta.RowCount)
+			require.Len(t, tblMeta.Columns, 2)
+			for i, wantName := range []string{"a", "b"} {
+				require.Equal(t, wantName, tblMeta.Columns[i].Name)
+				require.Equal(t, kind.Text, tblMeta.Columns[i].Kind)
+			}
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--json", ".data"))
+			require.Empty(t, tr.BindSliceMap())
 		})
 	}
 }

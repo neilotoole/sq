@@ -86,6 +86,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1386]: Querying or inspecting an empty CSV or TSV source, or one containing only a newline,
   panicked with `index out of range`. It now fails with the error
   `csv: source {@handle} has no data`.
+- [#1414]: A CSV or TSV source holding only a header row, added with `--ingest.header`, failed
+  with the error `no records`. It now ingests as an empty table, with a `text` column for each
+  header field.
 - [#1409]: On [ClickHouse](https://sq.io/docs/drivers/clickhouse), `sq inspect` missed a `CHECK`
   constraint whose expression ClickHouse stores without enclosing parentheses, such as
   `CHECK length(name) < 10`, and reported only the first part of one such as
@@ -1849,6 +1852,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1375]: https://github.com/neilotoole/sq/pull/1375
 [#1386]: https://github.com/neilotoole/sq/issues/1386
 [#1409]: https://github.com/neilotoole/sq/pull/1409
+[#1414]: https://github.com/neilotoole/sq/issues/1414
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4
