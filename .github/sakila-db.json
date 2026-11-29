@@ -21,7 +21,7 @@
     "port": 9000,
     "env": "SQ_TEST_SRC__SAKILA_CH",
     "dsn": "clickhouse://sakila:p_ssW0rd@localhost:9000?database=sakila",
-    "tags": ["26.11", "26.8", "26.3", "25.8", "25.3"]
+    "tags": ["26.11", "26.8", "26.3", "25.8"]
   },
   "oracle": {
     "port": 1521,

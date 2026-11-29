@@ -301,8 +301,7 @@ var chTypeCases = []typetest.Case{
 		}).
 		WithWantDefault("tuple(7, 'seven')").
 		// Before 26.3, the default is reported without the function name.
-		// Tested on 25.3 and 25.8; the change is somewhere between 25.8 and
-		// 26.3.
+		// The change is somewhere after 25.8.
 		WithVersionOverrides(typetest.Override{
 			Before:     "v26.3.0",
 			PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("(7, 'seven')")}},

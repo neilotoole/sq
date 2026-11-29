@@ -271,14 +271,14 @@ Dedup is best-effort: if a digest cannot be resolved the entry is kept.
 | Scenario     | Trigger                                        | Selection                   | Legs           |
 | ------------ | ---------------------------------------------- | --------------------------- | -------------- |
 | Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 11             |
-| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 24             |
-| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 24             |
+| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 23             |
+| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 23             |
 | Driver PR    | paths `drivers/<engine>/**`                    | `{"<engine>":["bookends"]}` | 1-2 per engine |
 | Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 11             |
 | Ad hoc       | dispatch                                       | as given                    |                |
 
 Eleven bookend legs, not twelve, because rqlite has one tag. Legs run
-in parallel with `fail-fast` off, so the wall clock of an eleven-leg or twenty-four-leg run is the
+in parallel with `fail-fast` off, so the wall clock of an eleven-leg or twenty-three-leg run is the
 slowest leg plus queueing: about 6 to 8 minutes per leg in practice, most of it setup rather
 than tests. The disk cleanup alone costs 55 to 108 seconds, and the largest images (Oracle, SQL
 Server) add a multi-minute pull before the first test runs.

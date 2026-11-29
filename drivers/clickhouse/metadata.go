@@ -390,12 +390,13 @@ func tableTypeFromEngine(engine string) string {
 //   - double-quoted:    "my ident"
 //   - unquoted ASCII:   plain_name
 //
-// The match ends immediately after the opening parenthesis of the CHECK
-// expression; the caller walks forward from that position to extract the
-// balanced-paren clause. \s* before the opening paren (rather than \s+)
-// handles the rare CHECK(...) form with no space.
+// The match ends at the start of the CHECK expression; the caller scans
+// forward from there to its end. The expression needn't start with a
+// parenthesis: ClickHouse stores it as it formats it, so CHECK (price > 0)
+// can read back as CHECK price > 0, and CHECK length(name) < 10 never had
+// one.
 var checkConstraintRe = regexp.MustCompile(
-	"CONSTRAINT\\s+(`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|\\w+)\\s+CHECK\\s*\\(",
+	"CONSTRAINT\\s+(`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|\\w+)\\s+CHECK\\b\\s*",
 )
 
 // unquoteCHIdent strips surrounding backtick or double-quote delimiters from a
@@ -453,16 +454,18 @@ func getClickHouseCheckConstraints(
 }
 
 // extractClickHouseCheckConstraints parses a ClickHouse CREATE TABLE DDL
-// string and extracts any CONSTRAINT <name> CHECK (<expr>) declarations. The
+// string and extracts any CONSTRAINT <name> CHECK <expr> declarations. The
 // returned constraints have their Table field set to tblName.
 //
 // The extractor uses a two-step approach: a regexp locates each CONSTRAINT ...
-// CHECK ( header and captures the constraint name; a parenthesis-depth walk
-// then extracts the balanced-paren expression. This avoids trying to match
-// nested parens with a single regex.
+// CHECK header and captures the constraint name; a quote-aware scan then finds
+// the end of the expression, the first comma or closing parenthesis at the
+// column list's own level. Parentheses that wrap the whole expression are
+// dropped, so that CHECK (price > 0) and CHECK price > 0 both give
+// "price > 0".
 //
-// Graceful: unbalanced parentheses (malformed DDL) yield an empty clause; the
-// constraint is still appended so the name is surfaced.
+// Graceful: an expression with no end (malformed DDL) yields an empty clause;
+// the constraint is still appended so the name is surfaced.
 func extractClickHouseCheckConstraints(ddl, tblName string) []*metadata.CheckConstraint {
 	matches := checkConstraintRe.FindAllStringSubmatchIndex(ddl, -1)
 	if len(matches) == 0 {
@@ -472,99 +475,98 @@ func extractClickHouseCheckConstraints(ddl, tblName string) []*metadata.CheckCon
 	for _, m := range matches {
 		// m[2]:m[3] is the name capture group (may be backtick/double-quoted).
 		name := unquoteCHIdent(ddl[m[2]:m[3]])
-		// m[1] is the byte position just after the opening '(' of the CHECK
-		// expression, i.e. ddl[m[1]-1] == '('. Walk forward to find the
-		// matching closing paren.
-		openPos := m[1] - 1
+		// m[1] is the byte position where the CHECK expression starts.
+		var clause string
+		if end := chExprEnd(ddl, m[1], true); end >= 0 {
+			clause = unwrapParens(strings.TrimSpace(ddl[m[1]:end]))
+		}
 		checks = append(checks, &metadata.CheckConstraint{
 			Table:  tblName,
 			Name:   name,
-			Clause: balancedParenContents(ddl, openPos),
+			Clause: clause,
 		})
 	}
 	return checks
 }
 
+// unwrapParens returns expr without the parentheses that wrap it whole, if
+// any: "(a > 0)" gives "a > 0", but "(a >= 0) AND (a <= 9)" is returned as
+// is, since its first parenthesis closes before its end.
+func unwrapParens(expr string) string {
+	if !strings.HasPrefix(expr, "(") {
+		return expr
+	}
+	if inner := balancedParenContents(expr, 0); len(inner) == len(expr)-2 {
+		return strings.TrimSpace(inner)
+	}
+	return expr
+}
+
 // balancedParenContents returns the text between the opening paren at position
 // start and its matching closing paren, exclusive of both parens. Returns an
 // empty string if start is out of range, ddl[start] != '(', or the parens are
-// unbalanced.
-//
-// The scanner is string-literal- and identifier-quote-aware: parentheses inside
-// single-quoted strings ('...'), backtick-quoted identifiers (`...`), and
-// double-quoted identifiers ("...") are not counted toward the depth. Both
-// SQL-standard doubled-quote escapes and backslash-escaped quotes are handled
-// inside single-quoted strings; doubled backticks and "" (plus backslash
-// escapes) are handled inside their respective identifier forms.
+// unbalanced. Quotes are handled as chExprEnd handles them.
 func balancedParenContents(ddl string, start int) string {
 	if start < 0 || start >= len(ddl) || ddl[start] != '(' {
 		return ""
 	}
+	end := chExprEnd(ddl, start+1, false)
+	if end < 0 {
+		return "" // unbalanced / malformed DDL
+	}
+	return ddl[start+1 : end]
+}
+
+// chExprEnd returns the position of the first closing paren in ddl, from
+// start, that isn't matched by an opening paren after start, or, if
+// stopAtComma is true, of the first comma outside any paren opened after
+// start, whichever comes first. It returns -1 if there's neither.
+//
+// The scanner is string-literal- and identifier-quote-aware: parentheses and
+// commas inside single-quoted strings ('...'), backtick-quoted identifiers
+// (`...`), and double-quoted identifiers ("...") are ignored. Both
+// SQL-standard doubled-quote escapes and backslash-escaped quotes are handled
+// inside single-quoted strings; doubled backticks and "" (plus backslash
+// escapes) are handled inside their respective identifier forms.
+func chExprEnd(ddl string, start int, stopAtComma bool) int {
+	if start < 0 {
+		return -1
+	}
 	depth := 0
-	inSingleQuote := false
-	inBacktick := false
-	inDoubleQuote := false
+	var quote byte // the open quote character, or 0 outside quotes
 	for i := start; i < len(ddl); i++ {
 		ch := ddl[i]
-		if inSingleQuote {
+		if quote != 0 {
 			switch ch {
 			case '\\':
 				i++ // skip backslash-escaped char (e.g. \')
-			case '\'':
-				// SQL-standard '' escape: two consecutive quotes stay inside string.
-				if i+1 < len(ddl) && ddl[i+1] == '\'' {
-					i++ // skip second quote; remain inside string
+			case quote:
+				// A doubled quote ('', ``, "") stays inside the quotes.
+				if i+1 < len(ddl) && ddl[i+1] == quote {
+					i++
 				} else {
-					inSingleQuote = false
-				}
-			}
-			continue
-		}
-		if inBacktick {
-			switch ch {
-			case '\\':
-				i++ // skip backslash-escaped char (e.g. \`)
-			case '`':
-				// `` doubled-quote escape: two consecutive backticks stay inside.
-				if i+1 < len(ddl) && ddl[i+1] == '`' {
-					i++ // skip second backtick; remain inside identifier
-				} else {
-					inBacktick = false
-				}
-			}
-			continue
-		}
-		if inDoubleQuote {
-			switch ch {
-			case '\\':
-				i++ // skip backslash-escaped char (e.g. \")
-			case '"':
-				// "" doubled-quote escape: two consecutive double-quotes stay inside.
-				if i+1 < len(ddl) && ddl[i+1] == '"' {
-					i++ // skip second double-quote; remain inside identifier
-				} else {
-					inDoubleQuote = false
+					quote = 0
 				}
 			}
 			continue
 		}
 		switch ch {
-		case '\'':
-			inSingleQuote = true
-		case '`':
-			inBacktick = true
-		case '"':
-			inDoubleQuote = true
+		case '\'', '`', '"':
+			quote = ch
 		case '(':
 			depth++
 		case ')':
-			depth--
 			if depth == 0 {
-				return ddl[start+1 : i]
+				return i
+			}
+			depth--
+		case ',':
+			if stopAtComma && depth == 0 {
+				return i
 			}
 		}
 	}
-	return "" // unbalanced / malformed DDL
+	return -1
 }
 
 // getClickHouseViewDefinitions returns a map of view name -> defining SELECT

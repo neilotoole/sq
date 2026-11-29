@@ -211,6 +211,62 @@ func TestExtractClickHouseCheckConstraints(t *testing.T) {
 				{"c", "\"a\\\")b\" > 0"},
 			},
 		},
+		{
+			// ClickHouse stores the CHECK expression as it formats it, without
+			// parentheses of its own: on 26.3 and earlier even a
+			// parenthesized declaration such as CHECK (price > 0) reads back as
+			// below.
+			name: "unparenthesized expression",
+			ddl: "CREATE TABLE sakila.chk_t (`id` Int64, `price` Decimal(10, 2), CONSTRAINT chk_price_pos" +
+				" CHECK price > 0) ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			tblName: "chk_t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"chk_price_pos", "price > 0"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 both report it. An expression that starts with
+			// a parenthesis but doesn't end with its match is not a wrapped
+			// one: the clause is the whole expression, not "age >= 0". One
+			// that starts with a function call has no CHECK ( at all.
+			name: "unparenthesized expressions, several",
+			ddl: "CREATE TABLE sakila.chk_t (`id` Int64, `age` Int32, `name` String," +
+				" CONSTRAINT chk_age CHECK (age >= 0) AND (age <= 150)," +
+				" CONSTRAINT `chk name` CHECK name != ',)'," +
+				" CONSTRAINT c3 CHECK length(name) < 10) ENGINE = MergeTree ORDER BY id" +
+				" SETTINGS index_granularity = 8192",
+			tblName: "chk_t",
+			wantLen: 3,
+			wantCons: []wantConstraint{
+				{"chk_age", "(age >= 0) AND (age <= 150)"},
+				{"chk name", "name != ',)'"},
+				{"c3", "length(name) < 10"},
+			},
+		},
+		{
+			// A comma inside a function call's arguments doesn't end the
+			// expression; only one at the column list's own level does.
+			name: "comma inside function arguments",
+			ddl: "CREATE TABLE t (`id` Int64, `name` String," +
+				" CONSTRAINT c CHECK position(name, 'x') = 0, `other` Int32) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", "position(name, 'x') = 0"},
+			},
+		},
+		{
+			// Malformed DDL with no end to the expression: the name is still
+			// surfaced, with an empty clause.
+			name:    "unterminated expression",
+			ddl:     "CREATE TABLE t (`id` Int64, CONSTRAINT c CHECK id > (0",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", ""},
+			},
+		},
 	}
 
 	for _, tc := range testCases {

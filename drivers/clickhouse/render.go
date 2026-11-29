@@ -302,14 +302,13 @@ func renderFuncIContains(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	return "positionCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ") > 0", nil
 }
 
-// renderFuncIStartsWith uses startsWithCaseInsensitive. ClickHouse
-// returns FALSE for startsWithCaseInsensitive(col, empty-string) on
-// any non-NULL column (unlike positionCaseInsensitive(col, empty-string)
-// > 0, which returns TRUE). To preserve the cross-driver invariant that
-// an empty pattern matches every non-NULL row, and to keep NULL
-// propagation symmetric across the matchers under negation, emit
-// length(col) >= 0 as a NULL-propagating always-true expression
-// when the literal is empty.
+// renderFuncIStartsWith uses startsWith over lower() of both arguments,
+// which lowercases ASCII, as positionCaseInsensitive does for icontains.
+// ClickHouse's startsWithCaseInsensitive came after 25.8, the oldest
+// supported release. For an empty literal it emits length(col) >= 0, an
+// always-true expression that propagates NULL, so that an empty pattern
+// matches every non-NULL row, as on the other drivers, and NULL behaves the
+// same across the matchers under negation.
 func renderFuncIStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	colSQL, lit, err := render.ParseLikeArgs(rc, fn)
 	if err != nil {
@@ -318,17 +317,11 @@ func renderFuncIStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error)
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "startsWithCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "startsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
 }
 
-// renderFuncIEndsWith uses endsWithCaseInsensitive. ClickHouse
-// returns FALSE for endsWithCaseInsensitive(col, empty-string) on
-// any non-NULL column (unlike positionCaseInsensitive(col, empty-string)
-// > 0, which returns TRUE). To preserve the cross-driver invariant that
-// an empty pattern matches every non-NULL row, and to keep NULL
-// propagation symmetric across the matchers under negation, emit
-// length(col) >= 0 as a NULL-propagating always-true expression
-// when the literal is empty.
+// renderFuncIEndsWith uses endsWith over lower() of both arguments, with
+// the same empty-literal case, for the reasons renderFuncIStartsWith gives.
 func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	colSQL, lit, err := render.ParseLikeArgs(rc, fn)
 	if err != nil {
@@ -337,7 +330,7 @@ func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "endsWithCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "endsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
 }
 
 // renderFuncILike uses ClickHouse's native ILIKE rather than the
