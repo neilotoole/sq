@@ -209,20 +209,22 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 	var cells []string
 
 	i := -1
+	headerSkipped := false
 LOOP:
 	for iter.Next() {
 		i++
-		if hasHeader && i == 0 {
-			continue
-		}
-
 		if cells, err = iter.Columns(); err != nil {
 			close(bi.RecordCh)
 			return err
 		}
 
 		if langz.IsSliceZeroed(cells) {
-			// Skip empty row
+			// Skip empty row.
+			continue
+		}
+
+		if hasHeader && !headerSkipped {
+			headerSkipped = true
 			continue
 		}
 
