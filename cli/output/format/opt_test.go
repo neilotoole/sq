@@ -1,6 +1,7 @@
 package format_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,4 +30,21 @@ func TestOptGetRawValue(t *testing.T) {
 
 	require.Equal(t, format.Text, opt.Get(options.Options{"f": "not-a-format"}),
 		"an unconvertible value still yields the default")
+}
+
+// TestOptGetValidFn verifies that Opt.Get returns the default for a value
+// that is a recognized format but that the Opt's validator rejects. A
+// config's options are loaded without rejecting invalid values, so Get can
+// see one that Process would refuse.
+func TestOptGetValidFn(t *testing.T) {
+	opt := format.NewOpt("f", nil, format.Text, func(f format.Format) error {
+		if f == format.Text || f == format.JSON {
+			return nil
+		}
+		return errors.New("only text or json")
+	}, "", "")
+
+	require.Equal(t, format.Text, opt.Get(options.Options{"f": "csv"}))
+	require.Equal(t, format.Text, opt.Get(options.Options{"f": format.CSV}))
+	require.Equal(t, format.JSON, opt.Get(options.Options{"f": "json"}))
 }

@@ -28,6 +28,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Changed
 
+- [#1416]: An option in the config file with an invalid value, such as `conn.open-timeout: 10x`,
+  no longer stops every `sq` command from running. The value is ignored, a warning is logged, and
+  the option's default is used. A command that saves the config still fails until the value is
+  corrected, for example with [`sq config set`](https://sq.io/docs/cmd/config-set). This already
+  applied to an option set on a source.
 - [#1013]: Querying a remote source now makes one fewer server round-trip per `sq` invocation. The
   server version, needed for version-aware SQL rendering, is read during the connectivity check when
   the source is opened, instead of in a separate query.
@@ -86,6 +91,21 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1386]: Querying or inspecting an empty CSV or TSV source, or one containing only a newline,
   panicked with `index out of range`. It now fails with the error
   `csv: source {@handle} has no data`.
+- [#1414]: A CSV or TSV source holding only a header row, added with `--ingest.header`, failed
+  with the error `no records`. It now ingests as an empty table, with a `text` column for each
+  header field.
+- [#1416]: With [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) set to 1
+  and `--ingest.header`, an Excel source had every column typed as text, and a CSV or TSV source
+  failed with `no records`, because the sample held only the header row. An explicit header row
+  no longer counts toward the sample.
+- [#1416]: `ingest.sample-size` accepted 0 or a negative value. With 0, a CSV or TSV source that
+  had data failed with `has no data`, and an Excel source had no tables; a negative value made
+  CSV ingest panic. `sq config set` now rejects a value below 1. An invalid value already in the
+  config file is ignored, and the default is used. Setting the largest possible value, such as
+  9223372036854775807, also made CSV ingest panic; it now samples the whole file.
+- [#1416]: Blank rows in an Excel sheet counted toward `ingest.sample-size`, so a sheet with
+  blank rows had fewer data rows sampled for type detection than the setting asked for. Blank
+  rows are now skipped.
 - [#1409]: On [ClickHouse](https://sq.io/docs/drivers/clickhouse), `sq inspect` missed a `CHECK`
   constraint whose expression ClickHouse stores without enclosing parentheses, such as
   `CHECK length(name) < 10`, and reported only the first part of one such as
@@ -1855,6 +1875,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1386]: https://github.com/neilotoole/sq/issues/1386
 [#1409]: https://github.com/neilotoole/sq/pull/1409
 [#1392]: https://github.com/neilotoole/sq/pull/1392
+[#1414]: https://github.com/neilotoole/sq/issues/1414
+[#1416]: https://github.com/neilotoole/sq/pull/1416
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4
