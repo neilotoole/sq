@@ -13,13 +13,14 @@ set -uo pipefail
 
 # Keep in sync with sakila-start-local.sh.
 declare -A cname=(
-  [postgres]=sakiladb-pg [mysql]=sakiladb-my [sqlserver]=sakiladb-ms
-  [clickhouse]=sakiladb-ch [oracle]=sakiladb-or [rqlite]=sakiladb-rq
+  [postgres]=sakiladb-pg [mysql]=sakiladb-my [mariadb]=sakiladb-maria
+  [sqlserver]=sakiladb-ms [clickhouse]=sakiladb-ch [oracle]=sakiladb-or
+  [rqlite]=sakiladb-rq
 )
 
 engines=("$@")
 if [ ${#engines[@]} -eq 0 ]; then
-  engines=(postgres mysql sqlserver clickhouse oracle rqlite)
+  engines=(postgres mysql mariadb sqlserver clickhouse oracle rqlite)
 fi
 
 for engine in "${engines[@]}"; do

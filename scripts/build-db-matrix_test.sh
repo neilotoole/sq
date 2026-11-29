@@ -16,6 +16,7 @@ echo "$out" | jq -e 'length == 1' >/dev/null
 echo "$out" | jq -e '.[0].engine == "postgres"' >/dev/null
 echo "$out" | jq -e '.[0].tag == "12"' >/dev/null
 echo "$out" | jq -e '.[0].port == 5432' >/dev/null
+echo "$out" | jq -e '.[0].container_port == 5432' >/dev/null
 echo "$out" | jq -e '.[0].env == "SQ_TEST_SRC__SAKILA_PG"' >/dev/null
 
 # the image ref defaults to GHCR and is stamped once here for downstream reuse
@@ -27,6 +28,14 @@ echo "$out" | jq -e 'all(has("packages") | not)' >/dev/null
 # the DSN must NOT travel through the matrix: GitHub masks the credential and
 # drops a job output containing it, which silently empties the matrix.
 echo "$out" | jq -e 'all(has("dsn") | not)' >/dev/null
+
+# mariadb is served by the mysql driver and has its own handle and envar. Its
+# host port differs from the image's port, so it can run alongside mysql.
+out=$(build '{"mariadb":["bookends"]}')
+echo "$out" | jq -e '[.[].tag] == ["12","10"]' >/dev/null
+echo "$out" | jq -e 'all(.port == 3307 and .container_port == 3306)' >/dev/null
+echo "$out" | jq -e 'all(.env == "SQ_TEST_SRC__SAKILA_MARIA")' >/dev/null
+echo "$out" | jq -e '.[0].image == "ghcr.io/sakiladb/mariadb:12"' >/dev/null
 
 # explicit tags pass through in the order given
 out=$(build '{"mysql":["8","9"]}')
@@ -110,6 +119,12 @@ for sel in newest oldest bookends all; do
     exit 1
   fi
 done
+
+# contract: no two engines share a host port or an envar, so any subset can run
+# side by side locally (sakila-start-local.sh), and each engine's handle is
+# configured independently.
+jq -e '[.[].port] | length == (unique | length)' "$config" >/dev/null
+jq -e '[.[].env] | length == (unique | length)' "$config" >/dev/null
 
 # contract: every engine's tags list is non-empty and newest-first.
 # newest/oldest/bookends depend on it. Compared numerically per dotted component so

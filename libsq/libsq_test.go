@@ -60,6 +60,10 @@ func TestQuerySQL_Smoke(t *testing.T) {
 			fieldTypes: wantActorFieldTypes,
 		},
 		{
+			handle:     sakila.Maria,
+			fieldTypes: wantActorFieldTypes,
+		},
+		{
 			handle:     sakila.Pg,
 			fieldTypes: wantActorFieldTypes,
 		},
@@ -292,6 +296,10 @@ func TestDBExecContext_DDL_CREATE(t *testing.T) {
 			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 		},
 		{
+			handle:    sakila.Maria,
+			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+		},
+		{
 			handle:    sakila.MS,
 			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name NVARCHAR(MAX))`,
 		},
@@ -387,6 +395,11 @@ func TestDBExecContext_DML_INSERT(t *testing.T) {
 		},
 		{
 			handle:           sakila.My,
+			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+			wantAffectedRows: 2,
+		},
+		{
+			handle:           sakila.Maria,
 			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 			wantAffectedRows: 2,
 		},
@@ -500,6 +513,11 @@ func TestDBExecContext_DML_UPDATE(t *testing.T) {
 		},
 		{
 			handle:           sakila.My,
+			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+			wantAffectedRows: 2,
+		},
+		{
+			handle:           sakila.Maria,
 			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 			wantAffectedRows: 2,
 		},
@@ -623,6 +641,10 @@ func TestExecSQL_DDL_DML(t *testing.T) {
 		},
 		{
 			handle:    sakila.My,
+			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+		},
+		{
+			handle:    sakila.Maria,
 			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 		},
 		{

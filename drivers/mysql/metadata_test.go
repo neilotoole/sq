@@ -74,35 +74,55 @@ func TestKindFromDBTypeName(t *testing.T) {
 func TestDatabase_SourceMetadata_MySQL(t *testing.T) {
 	t.Parallel()
 
-	th, _, _, grip, _ := testh.NewWith(t, sakila.My)
-	md, err := grip.SourceMetadata(th.Context, false)
-	require.NoError(t, err)
-	require.Equal(t, "sakila", md.Name)
-	require.Equal(t, sakila.My, md.Handle)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
 
-	tblActor := md.Tables[0]
-	require.Equal(t, sakila.TblActor, tblActor.Name)
-	require.Equal(t, int64(sakila.TblActorCount), tblActor.RowCount)
-	require.Equal(t, len(sakila.TblActorCols()), len(tblActor.Columns))
+			th, _, _, grip, _ := testh.NewWith(t, handle)
+			md, err := grip.SourceMetadata(th.Context, false)
+			require.NoError(t, err)
+			require.Equal(t, "sakila", md.Name)
+			require.Equal(t, handle, md.Handle)
+
+			tblActor := md.Tables[0]
+			require.Equal(t, sakila.TblActor, tblActor.Name)
+			require.Equal(t, int64(sakila.TblActorCount), tblActor.RowCount)
+			require.Equal(t, len(sakila.TblActorCols()), len(tblActor.Columns))
+		})
+	}
 }
 
 func TestDatabase_TableMetadata(t *testing.T) {
 	t.Parallel()
 
-	th, _, _, grip, _ := testh.NewWith(t, sakila.My)
-	md, err := grip.TableMetadata(th.Context, sakila.TblActor)
-	require.NoError(t, err)
-	require.Equal(t, sakila.TblActor, md.Name)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th, _, _, grip, _ := testh.NewWith(t, handle)
+			md, err := grip.TableMetadata(th.Context, sakila.TblActor)
+			require.NoError(t, err)
+			require.Equal(t, sakila.TblActor, md.Name)
+		})
+	}
 }
 
 func TestGetTableRowCounts(t *testing.T) {
-	th, _, _, _, db := testh.NewWith(t, sakila.My)
+	t.Parallel()
 
-	counts, err := mysql.GetTableRowCountsBatch(th.Context, db, []string{sakila.TblActor, sakila.TblFilm})
-	require.NoError(t, err)
-	require.Len(t, counts, 2)
-	require.Equal(t, int64(sakila.TblActorCount), counts[sakila.TblActor])
-	require.Equal(t, int64(sakila.TblFilmCount), counts[sakila.TblFilm])
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th, _, _, _, db := testh.NewWith(t, handle)
+
+			counts, err := mysql.GetTableRowCountsBatch(th.Context, db, []string{sakila.TblActor, sakila.TblFilm})
+			require.NoError(t, err)
+			require.Len(t, counts, 2)
+			require.Equal(t, int64(sakila.TblActorCount), counts[sakila.TblActor])
+			require.Equal(t, int64(sakila.TblFilmCount), counts[sakila.TblFilm])
+		})
+	}
 }
 
 // TestIndexes_ExpressionArity_MySQL verifies that MySQL 8 functional
@@ -112,41 +132,50 @@ func TestIndexes_ExpressionArity_MySQL(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
-	th := testh.New(t)
-	// TestIndexes_ExpressionArity_MySQL: expression indexes require MySQL 8.0.13+.
-	if !th.DBSemverAtLeast(sakila.My, "v8.0.13") {
-		t.Skip("expression indexes require MySQL >= 8.0.13")
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			if handle == sakila.Maria {
+				t.Skip("MariaDB has no functional (expression) indexes")
+			}
+			th := testh.New(t)
+			// TestIndexes_ExpressionArity_MySQL: expression indexes require MySQL 8.0.13+.
+			if !th.DBSemverAtLeast(handle, "v8.0.13") {
+				t.Skip("expression indexes require MySQL >= 8.0.13")
+			}
+			src := th.Source(handle)
+			db := th.OpenDB(src)
+
+			tbl := stringz.UniqTableName("idx_arity")
+			_, err := db.ExecContext(th.Context,
+				"CREATE TABLE "+tbl+" (a INT, b VARCHAR(64), c INT)")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+			_, err = db.ExecContext(th.Context,
+				"CREATE INDEX ix_mixed ON "+tbl+" (a, (LOWER(b)), c)")
+			require.NoError(t, err)
+			_, err = db.ExecContext(th.Context,
+				"CREATE INDEX ix_allexpr ON "+tbl+" ((LOWER(b)))")
+			require.NoError(t, err)
+
+			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			require.NoError(t, err)
+
+			var mixed *metadata.Index
+			for _, idx := range md.Indexes {
+				require.NotEqual(t, "ix_allexpr", idx.Name,
+					"an all-expression index must be omitted")
+				if idx.Name == "ix_mixed" {
+					mixed = idx
+				}
+			}
+			require.NotNil(t, mixed, "ix_mixed should be reported")
+			require.Equal(t, []string{"a", "", "c"}, mixed.Columns,
+				"the (LOWER(b)) key position must be the empty-string sentinel")
+		})
 	}
-	src := th.Source(sakila.My) // sakila.My == MySQL 8 (functional indexes)
-	db := th.OpenDB(src)
-
-	tbl := stringz.UniqTableName("idx_arity")
-	_, err := db.ExecContext(th.Context,
-		"CREATE TABLE "+tbl+" (a INT, b VARCHAR(64), c INT)")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-
-	_, err = db.ExecContext(th.Context,
-		"CREATE INDEX ix_mixed ON "+tbl+" (a, (LOWER(b)), c)")
-	require.NoError(t, err)
-	_, err = db.ExecContext(th.Context,
-		"CREATE INDEX ix_allexpr ON "+tbl+" ((LOWER(b)))")
-	require.NoError(t, err)
-
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
-	require.NoError(t, err)
-
-	var mixed *metadata.Index
-	for _, idx := range md.Indexes {
-		require.NotEqual(t, "ix_allexpr", idx.Name,
-			"an all-expression index must be omitted")
-		if idx.Name == "ix_mixed" {
-			mixed = idx
-		}
-	}
-	require.NotNil(t, mixed, "ix_mixed should be reported")
-	require.Equal(t, []string{"a", "", "c"}, mixed.Columns,
-		"the (LOWER(b)) key position must be the empty-string sentinel")
 }
 
 // TestForeignKey_CompositeOrdering_MySQL verifies that a composite FK
@@ -163,30 +192,36 @@ func TestForeignKey_CompositeOrdering_MySQL(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
-	th := testh.New(t)
-	src := th.Source(sakila.My)
-	db := th.OpenDB(src)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
 
-	parent := stringz.UniqTableName("fk_comp_parent")
-	child := stringz.UniqTableName("fk_comp_child")
-	_, err := db.ExecContext(th.Context,
-		"CREATE TABLE "+parent+" (a INT, b INT, PRIMARY KEY (b, a)) ENGINE=InnoDB")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
-	_, err = db.ExecContext(th.Context,
-		"CREATE TABLE "+child+" (x INT, y INT, FOREIGN KEY (x, y) REFERENCES "+parent+
-			" (b, a)) ENGINE=InnoDB")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
-	require.NoError(t, err)
-	require.NotNil(t, md.FK)
-	require.Len(t, md.FK.Outgoing, 1)
-	fk := md.FK.Outgoing[0]
-	require.Equal(t, parent, fk.RefTable)
-	require.Equal(t, []string{"x", "y"}, fk.Columns)
-	require.Equal(t, []string{"b", "a"}, fk.RefColumns)
+			parent := stringz.UniqTableName("fk_comp_parent")
+			child := stringz.UniqTableName("fk_comp_child")
+			_, err := db.ExecContext(th.Context,
+				"CREATE TABLE "+parent+" (a INT, b INT, PRIMARY KEY (b, a)) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+			_, err = db.ExecContext(th.Context,
+				"CREATE TABLE "+child+" (x INT, y INT, FOREIGN KEY (x, y) REFERENCES "+parent+
+					" (b, a)) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+
+			md, err := th.Open(src).TableMetadata(th.Context, child)
+			require.NoError(t, err)
+			require.NotNil(t, md.FK)
+			require.Len(t, md.FK.Outgoing, 1)
+			fk := md.FK.Outgoing[0]
+			require.Equal(t, parent, fk.RefTable)
+			require.Equal(t, []string{"x", "y"}, fk.Columns)
+			require.Equal(t, []string{"b", "a"}, fk.RefColumns)
+		})
+	}
 }
 
 // TestMySQL_CheckConstraints verifies that named CHECK constraints are
@@ -195,58 +230,64 @@ func TestMySQL_CheckConstraints(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
-	th := testh.New(t)
-	// TestMySQL_CheckConstraints: CHECK constraints require MySQL 8.0.16+.
-	if !th.DBSemverAtLeast(sakila.My, "v8.0.16") {
-		t.Skip("CHECK constraints require MySQL >= 8.0.16")
-	}
-	src := th.Source(sakila.My)
-	db := th.OpenDB(src)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
 
-	tbl := stringz.UniqTableName("chk_constr")
-	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (
+			th := testh.New(t)
+			// TestMySQL_CheckConstraints: CHECK constraints require MySQL 8.0.16+.
+			if !th.DBSemverAtLeast(handle, "v8.0.16") {
+				t.Skip("CHECK constraints require MySQL >= 8.0.16")
+			}
+			src := th.Source(handle)
+			db := th.OpenDB(src)
+
+			tbl := stringz.UniqTableName("chk_constr")
+			_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (
   id    INT PRIMARY KEY,
   score INT NOT NULL,
   CONSTRAINT chk_score_positive CHECK (score > 0)
 ) ENGINE=InnoDB`)
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
-	require.NoError(t, err)
-	require.NotEmpty(t, md.CheckConstraints, "expected at least one CHECK constraint")
+			// Per-table path.
+			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			require.NoError(t, err)
+			require.NotEmpty(t, md.CheckConstraints, "expected at least one CHECK constraint")
 
-	var found *metadata.CheckConstraint
-	for _, cc := range md.CheckConstraints {
-		if cc.Name == "chk_score_positive" {
-			found = cc
-			break
-		}
-	}
-	require.NotNil(t, found, "chk_score_positive should be present")
-	require.Equal(t, tbl, found.Table)
-	require.NotEmpty(t, found.Clause)
+			var found *metadata.CheckConstraint
+			for _, cc := range md.CheckConstraints {
+				if cc.Name == "chk_score_positive" {
+					found = cc
+					break
+				}
+			}
+			require.NotNil(t, found, "chk_score_positive should be present")
+			require.Equal(t, tbl, found.Table)
+			require.NotEmpty(t, found.Clause)
 
-	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
-	require.NoError(t, err)
-	var srcTbl *metadata.Table
-	for _, t2 := range srcMd.Tables {
-		if t2.Name == tbl {
-			srcTbl = t2
-			break
-		}
+			// Source-wide path.
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			require.NoError(t, err)
+			var srcTbl *metadata.Table
+			for _, t2 := range srcMd.Tables {
+				if t2.Name == tbl {
+					srcTbl = t2
+					break
+				}
+			}
+			require.NotNil(t, srcTbl)
+			var found2 *metadata.CheckConstraint
+			for _, cc := range srcTbl.CheckConstraints {
+				if cc.Name == "chk_score_positive" {
+					found2 = cc
+					break
+				}
+			}
+			require.NotNil(t, found2, "chk_score_positive should appear in source-wide metadata")
+		})
 	}
-	require.NotNil(t, srcTbl)
-	var found2 *metadata.CheckConstraint
-	for _, cc := range srcTbl.CheckConstraints {
-		if cc.Name == "chk_score_positive" {
-			found2 = cc
-			break
-		}
-	}
-	require.NotNil(t, found2, "chk_score_positive should appear in source-wide metadata")
 }
 
 // TestMySQL_Triggers verifies that trigger metadata (Timing, Events,
@@ -256,46 +297,52 @@ func TestMySQL_Triggers(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
-	th := testh.New(t)
-	src := th.Source(sakila.My)
-	db := th.OpenDB(src)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
 
-	tbl := stringz.UniqTableName("trig_tbl")
-	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
+
+			tbl := stringz.UniqTableName("trig_tbl")
+			_, err := db.ExecContext(th.Context, `CREATE TABLE `+tbl+` (
   id   INT AUTO_INCREMENT PRIMARY KEY,
   val  INT NOT NULL DEFAULT 0
 ) ENGINE=InnoDB`)
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	_, err = db.ExecContext(th.Context,
-		`CREATE TRIGGER trg_`+tbl+` BEFORE INSERT ON `+tbl+` FOR EACH ROW SET NEW.val = ABS(NEW.val)`)
-	require.NoError(t, err)
+			_, err = db.ExecContext(th.Context,
+				`CREATE TRIGGER trg_`+tbl+` BEFORE INSERT ON `+tbl+` FOR EACH ROW SET NEW.val = ABS(NEW.val)`)
+			require.NoError(t, err)
 
-	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
-	require.NoError(t, err)
-	require.NotEmpty(t, md.Triggers, "expected at least one trigger")
+			// Per-table path.
+			md, err := th.Open(src).TableMetadata(th.Context, tbl)
+			require.NoError(t, err)
+			require.NotEmpty(t, md.Triggers, "expected at least one trigger")
 
-	trig := md.Triggers[0]
-	require.Equal(t, "BEFORE", trig.Timing)
-	require.Equal(t, []string{"INSERT"}, trig.Events)
-	require.NotEmpty(t, trig.Definition)
-	require.Nil(t, trig.Enabled, "MySQL has no per-trigger enabled state; Enabled must be nil")
+			trig := md.Triggers[0]
+			require.Equal(t, "BEFORE", trig.Timing)
+			require.Equal(t, []string{"INSERT"}, trig.Events)
+			require.NotEmpty(t, trig.Definition)
+			require.Nil(t, trig.Enabled, "MySQL has no per-trigger enabled state; Enabled must be nil")
 
-	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
-	require.NoError(t, err)
-	var srcTbl *metadata.Table
-	for _, t2 := range srcMd.Tables {
-		if t2.Name == tbl {
-			srcTbl = t2
-			break
-		}
+			// Source-wide path.
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			require.NoError(t, err)
+			var srcTbl *metadata.Table
+			for _, t2 := range srcMd.Tables {
+				if t2.Name == tbl {
+					srcTbl = t2
+					break
+				}
+			}
+			require.NotNil(t, srcTbl)
+			require.NotEmpty(t, srcTbl.Triggers)
+			require.Nil(t, srcTbl.Triggers[0].Enabled)
+		})
 	}
-	require.NotNil(t, srcTbl)
-	require.NotEmpty(t, srcTbl.Triggers)
-	require.Nil(t, srcTbl.Triggers[0].Enabled)
 }
 
 // TestMySQL_ViewDefinition verifies that view definition SQL is populated
@@ -304,46 +351,52 @@ func TestMySQL_ViewDefinition(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
-	th := testh.New(t)
-	src := th.Source(sakila.My)
-	db := th.OpenDB(src)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
 
-	tbl := stringz.UniqTableName("vdef_base")
-	view := stringz.UniqTableName("vdef_view")
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
 
-	_, err := db.ExecContext(th.Context,
-		`CREATE TABLE `+tbl+` (id INT PRIMARY KEY, label VARCHAR(50)) ENGINE=InnoDB`)
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			tbl := stringz.UniqTableName("vdef_base")
+			view := stringz.UniqTableName("vdef_view")
 
-	_, err = db.ExecContext(th.Context,
-		`CREATE VIEW `+view+` AS SELECT id, label FROM `+tbl+` WHERE id > 0`)
-	require.NoError(t, err)
-	// Use DROP VIEW (not th.DropTable, which issues DROP TABLE and does
-	// NOT drop a MySQL view). Registered after the base-table cleanup so
-	// LIFO ordering drops the view first, leaving no dangling view that
-	// would break a concurrent SourceMetadata's getTableRowCounts.
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(th.Context, "DROP VIEW IF EXISTS "+view)
-	})
+			_, err := db.ExecContext(th.Context,
+				`CREATE TABLE `+tbl+` (id INT PRIMARY KEY, label VARCHAR(50)) ENGINE=InnoDB`)
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	// Per-table path.
-	md, err := th.Open(src).TableMetadata(th.Context, view)
-	require.NoError(t, err)
-	require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must be set for a view")
+			_, err = db.ExecContext(th.Context,
+				`CREATE VIEW `+view+` AS SELECT id, label FROM `+tbl+` WHERE id > 0`)
+			require.NoError(t, err)
+			// Use DROP VIEW (not th.DropTable, which issues DROP TABLE and does
+			// NOT drop a MySQL view). Registered after the base-table cleanup so
+			// LIFO ordering drops the view first, leaving no dangling view that
+			// would break a concurrent SourceMetadata's getTableRowCounts.
+			t.Cleanup(func() {
+				_, _ = db.ExecContext(th.Context, "DROP VIEW IF EXISTS "+view)
+			})
 
-	// Source-wide path.
-	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
-	require.NoError(t, err)
-	var srcView *metadata.Table
-	for _, t2 := range srcMd.Tables {
-		if t2.Name == view {
-			srcView = t2
-			break
-		}
+			// Per-table path.
+			md, err := th.Open(src).TableMetadata(th.Context, view)
+			require.NoError(t, err)
+			require.NotEmpty(t, md.ViewDefinition, "ViewDefinition must be set for a view")
+
+			// Source-wide path.
+			srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
+			require.NoError(t, err)
+			var srcView *metadata.Table
+			for _, t2 := range srcMd.Tables {
+				if t2.Name == view {
+					srcView = t2
+					break
+				}
+			}
+			require.NotNil(t, srcView)
+			require.NotEmpty(t, srcView.ViewDefinition, "ViewDefinition must be set in source-wide metadata")
+		})
 	}
-	require.NotNil(t, srcView)
-	require.NotEmpty(t, srcView.ViewDefinition, "ViewDefinition must be set in source-wide metadata")
 }
 
 // TestForeignKey_OnDeleteOnUpdate_MySQL pins that the loader populates
@@ -358,28 +411,34 @@ func TestForeignKey_OnDeleteOnUpdate_MySQL(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
-	th := testh.New(t)
-	src := th.Source(sakila.My)
-	db := th.OpenDB(src)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
 
-	parent := stringz.UniqTableName("fk_act_parent")
-	child := stringz.UniqTableName("fk_act_child")
-	_, err := db.ExecContext(th.Context,
-		"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
-	_, err = db.ExecContext(th.Context,
-		"CREATE TABLE "+child+" (parent_id INT, FOREIGN KEY (parent_id) REFERENCES "+parent+
-			" (id) ON DELETE CASCADE ON UPDATE SET NULL) ENGINE=InnoDB")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
 
-	md, err := th.Open(src).TableMetadata(th.Context, child)
-	require.NoError(t, err)
-	require.Len(t, md.FK.Outgoing, 1)
-	fk := md.FK.Outgoing[0]
-	require.Equal(t, "CASCADE", fk.OnDelete)
-	require.Equal(t, "SET NULL", fk.OnUpdate)
+			parent := stringz.UniqTableName("fk_act_parent")
+			child := stringz.UniqTableName("fk_act_child")
+			_, err := db.ExecContext(th.Context,
+				"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+			_, err = db.ExecContext(th.Context,
+				"CREATE TABLE "+child+" (parent_id INT, FOREIGN KEY (parent_id) REFERENCES "+parent+
+					" (id) ON DELETE CASCADE ON UPDATE SET NULL) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+
+			md, err := th.Open(src).TableMetadata(th.Context, child)
+			require.NoError(t, err)
+			require.Len(t, md.FK.Outgoing, 1)
+			fk := md.FK.Outgoing[0]
+			require.Equal(t, "CASCADE", fk.OnDelete)
+			require.Equal(t, "SET NULL", fk.OnUpdate)
+		})
+	}
 }
 
 // TestForeignKey_UnnamedPerTable_MySQL is a regression test for gh #1422.
@@ -395,65 +454,71 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
-	th := testh.New(t)
-	src := th.Source(sakila.My)
-	db := th.OpenDB(src)
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
 
-	parent := stringz.UniqTableName("fk_unnamed_parent")
-	child1 := stringz.UniqTableName("fk_unnamed_child1")
-	child2 := stringz.UniqTableName("fk_unnamed_child2")
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
 
-	_, err := db.ExecContext(th.Context,
-		"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+			parent := stringz.UniqTableName("fk_unnamed_parent")
+			child1 := stringz.UniqTableName("fk_unnamed_child1")
+			child2 := stringz.UniqTableName("fk_unnamed_child2")
 
-	_, err = db.ExecContext(th.Context,
-		"CREATE TABLE "+child1+" (c1 INT, FOREIGN KEY (c1) REFERENCES "+parent+
-			" (id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child1)) })
+			_, err := db.ExecContext(th.Context,
+				"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
 
-	_, err = db.ExecContext(th.Context,
-		"CREATE TABLE "+child2+" (c2 INT, FOREIGN KEY (c2) REFERENCES "+parent+
-			" (id) ON DELETE SET NULL ON UPDATE RESTRICT) ENGINE=InnoDB")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(child2)) })
+			_, err = db.ExecContext(th.Context,
+				"CREATE TABLE "+child1+" (c1 INT, FOREIGN KEY (c1) REFERENCES "+parent+
+					" (id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(child1)) })
 
-	grip := th.Open(src)
+			_, err = db.ExecContext(th.Context,
+				"CREATE TABLE "+child2+" (c2 INT, FOREIGN KEY (c2) REFERENCES "+parent+
+					" (id) ON DELETE SET NULL ON UPDATE RESTRICT) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(child2)) })
 
-	wantOutgoing := map[string]struct {
-		col, onDelete, onUpdate string
-	}{
-		child1: {col: "c1", onDelete: "CASCADE", onUpdate: "CASCADE"},
-		child2: {col: "c2", onDelete: "SET NULL", onUpdate: "RESTRICT"},
-	}
+			grip := th.Open(src)
 
-	for tbl, want := range wantOutgoing {
-		md, err := grip.TableMetadata(th.Context, tbl)
-		require.NoError(t, err)
-		require.NotNil(t, md.FK)
-		require.Len(t, md.FK.Outgoing, 1, tbl)
-		fk := md.FK.Outgoing[0]
-		require.Equal(t, tbl, fk.Table)
-		require.Equal(t, parent, fk.RefTable)
-		require.Equal(t, []string{want.col}, fk.Columns, tbl)
-		require.Equal(t, []string{"id"}, fk.RefColumns, tbl)
-		require.Equal(t, want.onDelete, fk.OnDelete, tbl)
-		require.Equal(t, want.onUpdate, fk.OnUpdate, tbl)
-	}
+			wantOutgoing := map[string]struct {
+				col, onDelete, onUpdate string
+			}{
+				child1: {col: "c1", onDelete: "CASCADE", onUpdate: "CASCADE"},
+				child2: {col: "c2", onDelete: "SET NULL", onUpdate: "RESTRICT"},
+			}
 
-	// The incoming path (getMySQLIncomingFKs) has the same join.
-	md, err := grip.TableMetadata(th.Context, parent)
-	require.NoError(t, err)
-	require.NotNil(t, md.FK)
-	require.Len(t, md.FK.Incoming, 2)
-	for _, fk := range md.FK.Incoming {
-		want, ok := wantOutgoing[fk.Table]
-		require.True(t, ok, "unexpected incoming FK from %s", fk.Table)
-		require.Equal(t, []string{want.col}, fk.Columns, fk.Table)
-		require.Equal(t, []string{"id"}, fk.RefColumns, fk.Table)
-		require.Equal(t, want.onDelete, fk.OnDelete, fk.Table)
-		require.Equal(t, want.onUpdate, fk.OnUpdate, fk.Table)
+			for tbl, want := range wantOutgoing {
+				md, err := grip.TableMetadata(th.Context, tbl)
+				require.NoError(t, err)
+				require.NotNil(t, md.FK)
+				require.Len(t, md.FK.Outgoing, 1, tbl)
+				fk := md.FK.Outgoing[0]
+				require.Equal(t, tbl, fk.Table)
+				require.Equal(t, parent, fk.RefTable)
+				require.Equal(t, []string{want.col}, fk.Columns, tbl)
+				require.Equal(t, []string{"id"}, fk.RefColumns, tbl)
+				require.Equal(t, want.onDelete, fk.OnDelete, tbl)
+				require.Equal(t, want.onUpdate, fk.OnUpdate, tbl)
+			}
+
+			// The incoming path (getMySQLIncomingFKs) has the same join.
+			md, err := grip.TableMetadata(th.Context, parent)
+			require.NoError(t, err)
+			require.NotNil(t, md.FK)
+			require.Len(t, md.FK.Incoming, 2)
+			for _, fk := range md.FK.Incoming {
+				want, ok := wantOutgoing[fk.Table]
+				require.True(t, ok, "unexpected incoming FK from %s", fk.Table)
+				require.Equal(t, []string{want.col}, fk.Columns, fk.Table)
+				require.Equal(t, []string{"id"}, fk.RefColumns, fk.Table)
+				require.Equal(t, want.onDelete, fk.OnDelete, fk.Table)
+				require.Equal(t, want.onUpdate, fk.OnUpdate, fk.Table)
+			}
+		})
 	}
 }

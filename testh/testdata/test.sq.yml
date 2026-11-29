@@ -19,6 +19,9 @@ collection:
     - handle: '@sakila_my'
       driver: mysql
       location: ${env:SQ_TEST_SRC__SAKILA_MY}
+    - handle: '@sakila_maria'
+      driver: mysql
+      location: ${env:SQ_TEST_SRC__SAKILA_MARIA}
     - handle: '@sakila_ms'
       driver: sqlserver
       location: ${env:SQ_TEST_SRC__SAKILA_MS}
