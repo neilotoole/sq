@@ -274,11 +274,22 @@ func processOptionsLenient(ctx context.Context, reg *options.Registry, o options
 
 // Save writes config to disk. It implements Store.
 func (fs *Store) Save(ctx context.Context, cfg *config.Config) error {
+	return fs.save(ctx, cfg, true)
+}
+
+// save writes cfg to disk. If strictOpts is true, cfg's options are
+// validated and an invalid value is an error; unregistered keys are
+// dropped. If false, the options are written as they are: doUpgrade uses
+// this, because a config being upgraded may hold a value that was valid
+// when it was saved but that this version rejects, and the upgrade
+// shouldn't fail on it. Load keeps such a value too. See
+// processOptionsLenient.
+func (fs *Store) save(ctx context.Context, cfg *config.Config, strictOpts bool) error {
 	if fs == nil {
 		return errz.New("config file store is nil")
 	}
 
-	if err := canonicalizeConfig(fs.OptionsRegistry, cfg); err != nil {
+	if err := canonicalizeConfig(fs.OptionsRegistry, cfg, strictOpts); err != nil {
 		return err
 	}
 
@@ -453,17 +464,23 @@ func (fs *Store) acquireLock(ctx context.Context) (unlock func(), err error) {
 }
 
 // canonicalizeConfig checks cfg's validity, and patches cfg to the canonical
-// form,cfg's validity. For example, an unknown or nil value in an
-// options.Options is deleted.
-func canonicalizeConfig(optsReg *options.Registry, cfg *config.Config) error {
+// form. For example, an unknown or nil value in an options.Options is
+// deleted, and an invalid option value is an error.
+//
+// If strictOpts is false, the options are not processed: an invalid value
+// or an unknown key is kept, and isn't an error. Nil values are still
+// deleted.
+func canonicalizeConfig(optsReg *options.Registry, cfg *config.Config, strictOpts bool) error {
 	var err error
 	if err = config.Valid(cfg); err != nil {
 		return err
 	}
 
-	cfg.Options, err = optsReg.Process(cfg.Options)
-	if err != nil {
-		return errz.Wrapf(err, "processing 'config.options'")
+	if strictOpts {
+		cfg.Options, err = optsReg.Process(cfg.Options)
+		if err != nil {
+			return errz.Wrapf(err, "processing 'config.options'")
+		}
 	}
 
 	cfg.Options = options.DeleteNil(cfg.Options)
@@ -472,8 +489,10 @@ func canonicalizeConfig(optsReg *options.Registry, cfg *config.Config) error {
 	}
 
 	if err = cfg.Collection.Visit(func(src *source.Source) error {
-		if src.Options, err = optsReg.Process(src.Options); err != nil {
-			return errz.Wrapf(err, "processing source options for %s", src.Handle)
+		if strictOpts {
+			if src.Options, err = optsReg.Process(src.Options); err != nil {
+				return errz.Wrapf(err, "processing source options for %s", src.Handle)
+			}
 		}
 
 		src.Options = options.DeleteNil(src.Options)

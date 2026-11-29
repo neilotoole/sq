@@ -1346,3 +1346,66 @@ collection:
 	require.Contains(t, warnings[1], "conn.max-idle-time")
 	require.Contains(t, warnings[1], "@src")
 }
+
+// Test_Store_Load_UpgradeKeepsInvalidOption verifies that a config upgrade
+// succeeds on the first load when the config holds an option value that
+// fails validation, in base config or on a source. The upgrade's final save
+// must keep the value verbatim, as load does, rather than reject it: a
+// value such as ingest.sample-size 0 may have been valid when it was saved.
+func Test_Store_Load_UpgradeKeepsInvalidOption(t *testing.T) {
+	setBuildVersion(t, "v0.55.0")
+
+	optSample := options.NewInt("ingest.sample-size", nil, 256, func(i int) error {
+		if i < 1 {
+			return errors.New("must be at least 1")
+		}
+		return nil
+	}, "", "")
+	optIdle := options.NewDuration("conn.max-idle-time", nil, 2*time.Second, "", "")
+	reg := &options.Registry{}
+	reg.Add(optSample, optIdle)
+
+	const cfgContent = `config.version: v0.48.0
+options:
+  ingest.sample-size: 0
+collection:
+  active.source: '@src'
+  sources:
+    - handle: '@src'
+      driver: sqlite3
+      location: 'sqlite3://test.db'
+      options:
+        conn.max-idle-time: 5 minutes
+`
+	_, cfgPath := writeTestConfig(t, cfgContent)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	store := &Store{
+		Path:            cfgPath,
+		OptionsRegistry: reg,
+		UpgradeRegistry: UpgradeRegistry{
+			"v0.54.0": func(_ context.Context, before []byte) ([]byte, error) {
+				return before, nil
+			},
+		},
+	}
+
+	cfg, err := store.Load(ctx)
+	require.NoError(t, err, "the upgrade must not fail on an invalid option value")
+	require.Equal(t, "v0.54.0", cfg.Version)
+	require.EqualValues(t, 0, cfg.Options[optSample.Key()], "the invalid value is kept verbatim")
+	require.Equal(t, 256, optSample.Get(cfg.Options))
+
+	src, err := cfg.Collection.Get("@src")
+	require.NoError(t, err)
+	require.Equal(t, "5 minutes", src.Options[optIdle.Key()], "the invalid value is kept verbatim")
+
+	gotVers, err := LoadVersionFromFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, "v0.54.0", gotVers, "the upgraded config is saved with its new version")
+
+	data, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "ingest.sample-size: 0", "the saved config keeps the value")
+	require.Contains(t, string(data), "conn.max-idle-time: 5 minutes", "the saved config keeps the value")
+}
