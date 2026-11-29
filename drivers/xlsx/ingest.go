@@ -328,6 +328,12 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	log := lg.FromContext(ctx)
 
 	sampleSize := driver.OptIngestSampleSize.Get(options.FromContext(ctx))
+	if srcIngestHeader != nil && *srcIngestHeader {
+		// An explicit header row doesn't count toward the sample. Otherwise,
+		// with a sample size of 1, the sample would hold only the header, and
+		// every column would be typed as text.
+		sampleSize++
+	}
 	if err := sheet.loadSampleRows(ctx, sampleSize); err != nil {
 		return nil, err
 	}

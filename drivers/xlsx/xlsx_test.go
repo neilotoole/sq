@@ -2,6 +2,7 @@ package xlsx_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
@@ -538,4 +540,31 @@ func TestDatetime(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestIngestSampleSizeOne verifies that with ingest.sample-size set to 1 and
+// --ingest.header, the header row does not use up the sample, so column kinds
+// are still detected from the data.
+func TestIngestSampleSizeOne(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec(
+		"add",
+		"--handle", "@actor_s1",
+		"--ingest.header=true",
+		filepath.Join("testdata", "actor_header.xlsx"),
+	))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", "@actor_s1",
+		driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@actor_s1.actor"))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	actorID := tblMeta.Column("actor_id")
+	require.NotNil(t, actorID)
+	require.Equal(t, kind.Int, actorID.Kind)
 }

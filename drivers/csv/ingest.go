@@ -72,7 +72,15 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 
 	cr := newCSVReader(rc, delim)
 
-	recs, err := readRecords(cr, driver.OptIngestSampleSize.Get(src.Options))
+	sampleSize := driver.OptIngestSampleSize.Get(src.Options)
+	if driver.OptIngestHeader.Get(src.Options) {
+		// An explicit header row doesn't count toward the sample. Otherwise,
+		// with a sample size of 1, the sample would hold only the header, and
+		// every column would be typed as text.
+		sampleSize++
+	}
+
+	recs, err := readRecords(cr, sampleSize)
 	if err != nil {
 		return err
 	}
@@ -110,9 +118,10 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		mungers []kind.MungeFunc
 	)
 	if len(recs) == 0 {
-		// The source holds only a header row, so there are no values to
-		// detect kinds from. Ingest an empty table of text columns, as the
-		// xlsx driver does for a header-only sheet.
+		// The source holds only a header row: the sample would otherwise
+		// include at least one data row. There are no values to detect kinds
+		// from, so ingest an empty table of text columns, as the xlsx driver
+		// does for a header-only sheet.
 		kinds = make([]kind.Kind, len(header))
 		for i := range kinds {
 			kinds[i] = kind.Text

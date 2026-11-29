@@ -1,6 +1,7 @@
 package options_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -38,13 +39,13 @@ func TestOptGetRawValue(t *testing.T) {
 		},
 		{
 			name: "int from string",
-			opt:  options.NewInt("i", nil, 7, "", ""),
+			opt:  options.NewInt("i", nil, 7, nil, "", ""),
 			raw:  "42",
 			want: 42,
 		},
 		{
 			name: "int from float64",
-			opt:  options.NewInt("i", nil, 7, "", ""),
+			opt:  options.NewInt("i", nil, 7, nil, "", ""),
 			raw:  float64(42),
 			want: 42,
 		},
@@ -93,9 +94,51 @@ func TestOptGetUnconvertibleValue(t *testing.T) {
 	optDur := options.NewDuration("d", nil, 2*time.Second, "", "")
 	require.Equal(t, 2*time.Second, optDur.Get(options.Options{"d": "not-a-duration"}))
 
-	optInt := options.NewInt("i", nil, 7, "", "")
+	optInt := options.NewInt("i", nil, 7, nil, "", "")
 	require.Equal(t, 7, optInt.Get(options.Options{"i": "not-an-int"}))
 
 	optBool := options.NewBool("b", nil, false, "", "")
 	require.Equal(t, false, optBool.Get(options.Options{"b": "not-a-bool"}))
+}
+
+// TestIntValidFn verifies that Int.Process invokes the Int's validator on the
+// value, whatever form the value arrives in.
+func TestIntValidFn(t *testing.T) {
+	errInvalid := errors.New("must be at least 1")
+	opt := options.NewInt("i", nil, 7, func(i int) error {
+		if i < 1 {
+			return errInvalid
+		}
+		return nil
+	}, "", "")
+
+	for _, raw := range []any{0, -1, "0", "-1", float64(0)} {
+		_, err := opt.Process(options.Options{"i": raw})
+		require.Error(t, err, "raw value %#v", raw)
+		require.ErrorIs(t, err, errInvalid, "raw value %#v", raw)
+	}
+
+	for _, raw := range []any{1, "5", float64(256)} {
+		_, err := opt.Process(options.Options{"i": raw})
+		require.NoError(t, err, "raw value %#v", raw)
+	}
+}
+
+// TestIntValidFnGet verifies that Int.Get returns the default for a value that
+// the Int's validator rejects, as it does for a value that can't be converted.
+// A source's options are loaded without rejecting invalid values, so Get can
+// see one that Process would refuse.
+func TestIntValidFnGet(t *testing.T) {
+	opt := options.NewInt("i", nil, 7, func(i int) error {
+		if i < 1 {
+			return errors.New("must be at least 1")
+		}
+		return nil
+	}, "", "")
+
+	for _, raw := range []any{0, -1, "0"} {
+		require.Equal(t, 7, opt.Get(options.Options{"i": raw}), "raw value %#v", raw)
+	}
+	require.Equal(t, 3, opt.Get(options.Options{"i": 3}))
+	require.Equal(t, 3, opt.Get(options.Options{"i": "3"}))
 }

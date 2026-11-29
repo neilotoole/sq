@@ -343,6 +343,48 @@ func TestIngest_HeaderOnly(t *testing.T) {
 	}
 }
 
+// TestIngest_SampleSizeOne verifies that with ingest.sample-size set to 1 and
+// --ingest.header, the header row does not use up the sample: column kinds
+// are still detected from the data, and a header-only source still ingests as
+// an empty table.
+func TestIngest_SampleSizeOne(t *testing.T) {
+	testCases := []struct {
+		name      string
+		file      string
+		content   string
+		wantKinds []kind.Kind
+		wantRows  int64
+	}{
+		{"csv", "data.csv", "a,b\n1,x\n10,y\n9,z\n", []kind.Kind{kind.Int, kind.Text}, 3},
+		{"tsv", "data.tsv", "a\tb\n1\tx\n10\ty\n9\tz\n", []kind.Kind{kind.Int, kind.Text}, 3},
+		{"csv_header_only", "header_only.csv", "a,b\n", []kind.Kind{kind.Text, kind.Text}, 0},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), tc.file)
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil)
+			require.NoError(t, tr.Exec("add", fp, "--handle", "@s1", "--ingest.header"))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src", "@s1",
+				driver.OptIngestSampleSize.Key(), "1"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("inspect", "--json", "@s1.data"))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, tc.wantRows, tblMeta.RowCount)
+			require.Len(t, tblMeta.Columns, len(tc.wantKinds))
+			for i, wantKind := range tc.wantKinds {
+				require.Equal(t, wantKind, tblMeta.Columns[i].Kind, "column %s", tblMeta.Columns[i].Name)
+			}
+		})
+	}
+}
+
 // TestIngest_BOM_ExcelExport ingests a genuine Excel "CSV UTF-8 (Comma
 // delimited)" export of the sakila actor table. Excel writes a leading UTF-8
 // BOM and CRLF line endings, which must not leak into the column names or data.
