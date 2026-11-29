@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       # Each engine input is a comma-separated list of selectors: explicit tags
-      # (18, 5.7), latest, oldest, bookends (latest + oldest) or all. Default ""
+      # (18, 5.7), latest, newest, oldest, bookends (newest + oldest) or all. Default ""
       # so a blank engine is skipped (see the select(.value != "") filter
       # below). "Every engine" is db-scheduled.yml's job: dispatch that with
       # mode=bookends or mode=all. A dispatch here names the engines it wants.
@@ -94,9 +94,8 @@ jobs:
               | from_entries')
           fi
           # dedup-db-matrix.sh collapses tags that resolve to the same image
-          # (e.g. a dispatch naming both "latest" and "18" for postgres, or
-          # "bookends" on a single-tag engine) so the image is tested once, not
-          # twice. It's best-effort: an unresolvable digest leaves the entry in
+          # (e.g. a dispatch naming both "latest" and "18" for postgres) so the
+          # image is tested once, not twice. It's best-effort: an unresolvable digest leaves the entry in
           # place rather than dropping coverage.
           inc=$(scripts/build-db-matrix.sh "$sel" | scripts/dedup-db-matrix.sh)
           matrix="{\"include\":$inc}"

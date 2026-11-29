@@ -10,16 +10,21 @@
 #              even if absent from the engine's tags list, so a new image can
 #              be tried before it is added to .github/sakila-db.json.
 #   latest     the floating :latest image
-#   oldest     the last entry in the engine's tags (tags are newest-first)
-#   bookends   latest + oldest
+#   newest     the first entry in the engine's tags (tags are newest-first)
+#   oldest     the last entry in the engine's tags
+#   bookends   newest + oldest
 #   all        every entry in the engine's tags
+# Only latest names the floating image. The others are pinned tags, so a
+# scheduled or PR run doesn't change when sakiladb publishes a new release;
+# a new release is tested once it's added to sakila-db.json (or dispatched
+# by name or as latest).
 # Any other word is an error. The engine key "*" expands to every engine in
 # sakila-db.json; explicit engine keys alongside "*" append to that engine.
 #
 # Keywords resolve to tag strings here, and exact-string duplicates are dropped
-# (first occurrence wins). Same-image duplicates such as latest and 18 are
-# dedup-db-matrix.sh's job, which is what lets "bookends" on a single-tag engine
-# collapse to one leg downstream.
+# (first occurrence wins), which is what makes "bookends" on a single-tag
+# engine one leg. Same-image duplicates such as latest and 18 are
+# dedup-db-matrix.sh's job.
 #
 # The `image` field is the fully-qualified pull ref, built once here so both the
 # test job's service container and dedup-db-matrix.sh consume the same string;
@@ -55,8 +60,9 @@ jq -cn \
       | ($c[$engine] // error("unknown engine: \($engine)")) as $e
       | [ .value[]
           | if . == "latest" then "latest"
+            elif . == "newest" then ($e.tags[0] // error("engine \($engine) has no tags; newest needs one"))
             elif . == "oldest" then ($e.tags[-1] // error("engine \($engine) has no tags; oldest needs one"))
-            elif . == "bookends" then ("latest", ($e.tags[-1] // error("engine \($engine) has no tags; bookends needs one")))
+            elif . == "bookends" then (($e.tags[0], $e.tags[-1]) // error("engine \($engine) has no tags; bookends needs one"))
             elif . == "all" then (if ($e.tags | length) == 0 then error("engine \($engine) has no tags; all needs one") else $e.tags[] end)
             elif test("^[0-9]+(\\.[0-9]+)*$") then .
             else error("unknown selector \"\(.)\" for engine \($engine)")
