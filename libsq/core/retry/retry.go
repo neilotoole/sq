@@ -10,7 +10,8 @@ import (
 
 // Do implements retry using fibonacci backoff, up to a total
 // execution time of maxDuration (use zero to indicate no max). The
-// maximum interval between retries is 5 seconds.
+// interval between retries grows to at most 5 seconds, before jitter of up
+// to 10% either way.
 //
 // If len(matches) is zero, retry will be attempted until ctx is canceled
 // or times out, or maxDuration is reached. If one or more MatchFuncs are
@@ -54,9 +55,9 @@ const (
 	jitterPercent = 10
 )
 
-// fibonacci returns a backoff that waits base twice, then the sum of the
-// previous two waits (1, 1, 2, 3, 5, 8... times base). No interval exceeds
-// limit.
+// fibonacci returns a backoff whose intervals are the fibonacci numbers
+// scaled by base: base, base, 2*base, 3*base, 5*base, and so on. Each
+// interval is capped at limit.
 func fibonacci(base, limit time.Duration) backoff {
 	return func(retries int) time.Duration {
 		cur, next := base, base
@@ -77,11 +78,12 @@ func constant(d time.Duration) backoff {
 	}
 }
 
-// withJitter returns d scaled by a random factor in
-// [1-jitterPercent/100, 1+jitterPercent/100).
+// withJitter returns d plus a random offset in [-spread, spread), where
+// spread is jitterPercent of d.
 func withJitter(d time.Duration) time.Duration {
-	factor := 1 + (rand.Float64()*2-1)*jitterPercent/100 //nolint:gosec // Jitter needn't be secure.
-	return time.Duration(float64(d) * factor)
+	spread := float64(d) * jitterPercent / 100
+	offset := spread * (2*rand.Float64() - 1) //nolint:gosec // Jitter needn't be secure.
+	return d + time.Duration(offset)
 }
 
 // do calls fn until it succeeds, returns an error that isn't retried, ctx
@@ -95,8 +97,8 @@ func do(ctx context.Context, maxDuration time.Duration, b backoff, fn func() err
 		deadline = time.Now().Add(maxDuration)
 	}
 
-	// Created on the first wait, so a call that succeeds on the first try
-	// doesn't allocate a timer.
+	// Allocated lazily: most calls succeed on the first attempt and never
+	// need to wait.
 	var t *time.Timer
 	defer func() {
 		if t != nil {
@@ -129,8 +131,8 @@ func do(ctx context.Context, maxDuration time.Duration, b backoff, fn func() err
 			t.Reset(wait)
 		}
 
-		// If ctx is done during the wait, the check at the top of the loop
-		// returns.
+		// A done ctx cuts the wait short. Loop around so that the ctx check
+		// returns its cause.
 		select {
 		case <-ctx.Done():
 		case <-t.C:
