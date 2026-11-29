@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -45,9 +46,10 @@ type xSheet struct {
 	sampleRowsMaxWidth int
 }
 
-// loadSampleRows loads up to sampleSize rows, storing them to xSheet.sampleRows.
-// Note that the row count may be less than sampleSize, if there aren't
-// that many rows, or some rows are empty.
+// loadSampleRows loads up to sampleSize non-empty rows, storing them to
+// xSheet.sampleRows. Empty rows are skipped, and don't count toward
+// sampleSize. The row count may be less than sampleSize, if the sheet
+// doesn't have that many non-empty rows.
 func (xs *xSheet) loadSampleRows(ctx context.Context, sampleSize int) error {
 	iter, err := xs.file.Rows(xs.name)
 	if err != nil {
@@ -56,24 +58,20 @@ func (xs *xSheet) loadSampleRows(ctx context.Context, sampleSize int) error {
 
 	defer lg.WarnIfCloseError(lg.FromContext(ctx), msgCloseRowIter, iter)
 
-	var count int
-	for iter.Next() {
-		if count >= sampleSize {
-			break
-		}
+	for len(xs.sampleRows) < sampleSize && iter.Next() {
 		var cells []string
 		if cells, err = iter.Columns(); err != nil {
 			return err
 		}
 
-		if !langz.IsSliceZeroed(cells) {
-			xs.sampleRows = append(xs.sampleRows, cells)
-			if len(cells) > xs.sampleRowsMaxWidth {
-				xs.sampleRowsMaxWidth = len(cells)
-			}
+		if langz.IsSliceZeroed(cells) {
+			continue
 		}
 
-		count++
+		xs.sampleRows = append(xs.sampleRows, cells)
+		if len(cells) > xs.sampleRowsMaxWidth {
+			xs.sampleRowsMaxWidth = len(cells)
+		}
 	}
 
 	langz.AlignMatrixWidth(xs.sampleRows, "")
@@ -328,6 +326,12 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	log := lg.FromContext(ctx)
 
 	sampleSize := driver.OptIngestSampleSize.Get(options.FromContext(ctx))
+	if srcIngestHeader != nil && *srcIngestHeader && sampleSize < math.MaxInt {
+		// An explicit header row doesn't count toward the sample. Otherwise,
+		// with a sample size of 1, the sample would hold only the header, and
+		// every column would be typed as text.
+		sampleSize++
+	}
 	if err := sheet.loadSampleRows(ctx, sampleSize); err != nil {
 		return nil, err
 	}

@@ -19,7 +19,7 @@
 # The `image` ref (registry included) is chosen once by build-db-matrix.sh; this
 # script never reconstructs it. Because that registry is GHCR by default, digest
 # resolution isn't subject to Docker Hub's anonymous pull rate limits. A tag
-# missing on the registry (e.g. sqlserver:2017 on GHCR) simply fails open.
+# missing on the registry simply fails open.
 #
 # When two tags collapse, the earlier-listed entry wins (input order preserved),
 # so callers control which tag label survives by ordering their tags.
