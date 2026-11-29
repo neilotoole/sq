@@ -247,7 +247,8 @@ func (op String) Default() string {
 }
 
 // Get returns op's value in o. If o is nil, or no value
-// is set, op's default value is returned.
+// is set, op's default value is returned. The default is also returned if
+// the value can't be converted to string, or if op's validator rejects it.
 func (op String) Get(o Options) string {
 	if o == nil {
 		return op.defaultVal
@@ -260,6 +261,10 @@ func (op String) Get(o Options) string {
 
 	s, err := op.convert(v)
 	if err != nil {
+		return op.defaultVal
+	}
+
+	if op.validFn != nil && op.validFn(s) != nil {
 		return op.defaultVal
 	}
 

@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"io"
+	"math"
 	"time"
 	"unicode/utf8"
 
@@ -73,7 +74,7 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	cr := newCSVReader(rc, delim)
 
 	sampleSize := driver.OptIngestSampleSize.Get(src.Options)
-	if driver.OptIngestHeader.Get(src.Options) {
+	if driver.OptIngestHeader.Get(src.Options) && sampleSize < math.MaxInt {
 		// An explicit header row doesn't count toward the sample. Otherwise,
 		// with a sample size of 1, the sample would hold only the header, and
 		// every column would be typed as text.
@@ -347,7 +348,9 @@ func (r *crFilterReader) Read(p []byte) (n int, err error) {
 
 // readRecords reads a maximum of n records from cr.
 func readRecords(cr *csv.Reader, n int) ([][]string, error) {
-	recs := make([][]string, 0, n)
+	// Don't preallocate from n: it's user-configured, and may be far larger
+	// than the input, or too large to allocate at all.
+	recs := make([][]string, 0, min(n, 1024))
 
 	for range n {
 		rec, err := cr.Read()

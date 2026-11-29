@@ -101,7 +101,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1416]: `ingest.sample-size` accepted 0 or a negative value. With 0, a CSV or TSV source that
   had data failed with `has no data`, and an Excel source had no tables; a negative value made
   CSV ingest panic. `sq config set` now rejects a value below 1. An invalid value already in the
-  config file is ignored, and the default is used.
+  config file is ignored, and the default is used. Setting the largest possible value, such as
+  9223372036854775807, also made CSV ingest panic; it now samples the whole file.
+- [#1416]: Blank rows in an Excel sheet counted toward `ingest.sample-size`, so a sheet with
+  blank rows had fewer data rows sampled for type detection than the setting asked for. Blank
+  rows are now skipped.
 - [#1409]: On [ClickHouse](https://sq.io/docs/drivers/clickhouse), `sq inspect` missed a `CHECK`
   constraint whose expression ClickHouse stores without enclosing parentheses, such as
   `CHECK length(name) < 10`, and reported only the first part of one such as

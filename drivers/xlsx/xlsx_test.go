@@ -3,8 +3,10 @@ package xlsx_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	excelize "github.com/xuri/excelize/v2"
 	"golang.org/x/exp/maps"
 
 	"github.com/neilotoole/sq/cli/testrun"
@@ -561,6 +564,66 @@ func TestIngestSampleSizeOne(t *testing.T) {
 
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("inspect", "--json", "@actor_s1.actor"))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	actorID := tblMeta.Column("actor_id")
+	require.NotNil(t, actorID)
+	require.Equal(t, kind.Int, actorID.Kind)
+}
+
+// TestIngestSampleSkipsBlankRows verifies that a blank row doesn't use up the
+// type-detection sample. Here the sample is a single data row, and a blank
+// row sits between the header and the data, so the sample must skip the
+// blank row to see the data and detect the column as int.
+func TestIngestSampleSkipsBlankRows(t *testing.T) {
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	const sheet = "Sheet1"
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"num"}))
+	// Row 2 is left blank.
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{1}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A4", &[]any{10}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A5", &[]any{9}))
+	fp := filepath.Join(t.TempDir(), "blank_row.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@blank", "--ingest.header=true", fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", "@blank",
+		driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@blank."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("num")
+	require.NotNil(t, col)
+	require.Equal(t, kind.Int, col.Kind)
+}
+
+// TestIngestSampleSizeMax verifies that the largest accepted
+// ingest.sample-size works with an explicit header: the header adjustment
+// must not overflow and leave the sample empty.
+func TestIngestSampleSizeMax(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec(
+		"add",
+		"--handle", "@actor_max",
+		"--ingest.header=true",
+		filepath.Join("testdata", "actor_header.xlsx"),
+	))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", "@actor_max",
+		driver.OptIngestSampleSize.Key(), strconv.Itoa(math.MaxInt)))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@actor_max.actor"))
 	tblMeta := &metadata.Table{}
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
 	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)

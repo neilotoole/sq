@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -381,6 +383,45 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 			for i, wantKind := range tc.wantKinds {
 				require.Equal(t, wantKind, tblMeta.Columns[i].Kind, "column %s", tblMeta.Columns[i].Name)
 			}
+		})
+	}
+}
+
+// TestIngest_SampleSizeMax verifies that the largest accepted
+// ingest.sample-size works, with or without an explicit header: the header
+// adjustment must not overflow, and the sample buffer must not be
+// preallocated from the configured size.
+func TestIngest_SampleSizeMax(t *testing.T) {
+	testCases := []struct {
+		name     string
+		args     []string
+		content  string
+		wantRows int64
+	}{
+		{"header", []string{"--ingest.header"}, "a,b\n1,x\n10,y\n", 2},
+		{"no_header", []string{"--ingest.header=false"}, "1,x\n10,y\n", 2},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), "data.csv")
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil)
+			require.NoError(t, tr.Exec(append([]string{"add", fp, "--handle", "@max"}, tc.args...)...))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src", "@max",
+				driver.OptIngestSampleSize.Key(), strconv.Itoa(math.MaxInt)))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("inspect", "--json", "@max.data"))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, tc.wantRows, tblMeta.RowCount)
+			require.Len(t, tblMeta.Columns, 2)
+			require.Equal(t, kind.Int, tblMeta.Columns[0].Kind)
+			require.Equal(t, kind.Text, tblMeta.Columns[1].Kind)
 		})
 	}
 }

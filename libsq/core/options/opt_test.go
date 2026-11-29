@@ -142,3 +142,21 @@ func TestIntValidFnGet(t *testing.T) {
 	require.Equal(t, 3, opt.Get(options.Options{"i": 3}))
 	require.Equal(t, 3, opt.Get(options.Options{"i": "3"}))
 }
+
+// TestStringValidFnGet verifies that String.Get returns the default for a
+// value that the String's validator rejects, as Int.Get does. A config's
+// options are loaded without rejecting invalid values, so Get can see one
+// that Process would refuse.
+func TestStringValidFnGet(t *testing.T) {
+	opt := options.NewString("s", nil, "fallback", func(s string) error {
+		if s == "bad" {
+			return errors.New("invalid")
+		}
+		return nil
+	}, "", "")
+
+	require.Equal(t, "fallback", opt.Get(options.Options{"s": "bad"}))
+	require.Equal(t, "good", opt.Get(options.Options{"s": "good"}))
+	require.Equal(t, "123", opt.Get(options.Options{"s": 123}),
+		"a value converted from another type is still validated, and accepted")
+}
