@@ -206,13 +206,15 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 
 	var cells []string
 
+	// headerSkipped is set once the header row has been skipped. The header
+	// is the first non-empty row, as in loadSampleRows, not the first
+	// physical row: the sheet may have blank rows above it. See #1420.
+	headerSkipped := !hasHeader
+
 	i := -1
 LOOP:
 	for iter.Next() {
 		i++
-		if hasHeader && i == 0 {
-			continue
-		}
 
 		if cells, err = iter.Columns(); err != nil {
 			close(bi.RecordCh)
@@ -221,6 +223,11 @@ LOOP:
 
 		if langz.IsSliceZeroed(cells) {
 			// Skip empty row
+			continue
+		}
+
+		if !headerSkipped {
+			headerSkipped = true
 			continue
 		}
 
