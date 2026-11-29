@@ -93,6 +93,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   way. It also reported text in a column comment that looked like a constraint as one.
 - [#1409]: On ClickHouse 25.8, the `istartswith` and `iendswith` query functions failed, because
   that release has no `startsWithCaseInsensitive` or `endsWithCaseInsensitive` function.
+- [#1392]: A JSON, JSONL or JSONA file containing an integer too large for 64 bits, such as
+  `12345678901234567890`, no longer makes every query of the source fail with a scan error. The
+  column is now read as a float. A source already ingested by an earlier version of `sq` keeps
+  failing, because the ingest cache still holds the old result. Run
+  [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear) to ingest it again.
 
 ## [v0.55.0] - 2026-09-09
 
@@ -1849,6 +1854,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1375]: https://github.com/neilotoole/sq/pull/1375
 [#1386]: https://github.com/neilotoole/sq/issues/1386
 [#1409]: https://github.com/neilotoole/sq/pull/1409
+[#1392]: https://github.com/neilotoole/sq/pull/1392
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4
