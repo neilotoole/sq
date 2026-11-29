@@ -87,7 +87,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   constraint whose expression ClickHouse stores without enclosing parentheses, such as
   `CHECK length(name) < 10`, and reported only the first part of one such as
   `CHECK (a >= 0) AND (a <= 9)`. ClickHouse 26.3 and earlier store every `CHECK` expression that
-  way.
+  way. It also reported text in a column comment that looked like a constraint as one.
 - [#1409]: On ClickHouse 25.8, the `istartswith` and `iendswith` query functions failed, because
   that release has no `startsWithCaseInsensitive` or `endsWithCaseInsensitive` function.
 

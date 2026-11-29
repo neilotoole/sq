@@ -257,6 +257,57 @@ func TestExtractClickHouseCheckConstraints(t *testing.T) {
 			},
 		},
 		{
+			// As 25.8 and 26.11 report it. A comma inside an array literal
+			// doesn't end the expression.
+			name: "comma inside array literal",
+			ddl: "CREATE TABLE sakila.chk_arr (`id` Int64, `tags` Array(String)," +
+				" CONSTRAINT c_arr CHECK tags != ['x', 'y'], CONSTRAINT c_next CHECK id > 0)" +
+				" ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			tblName: "chk_arr",
+			wantLen: 2,
+			wantCons: []wantConstraint{
+				{"c_arr", "tags != ['x', 'y']"},
+				{"c_next", "id > 0"},
+			},
+		},
+		{
+			// A comma inside a map literal doesn't end the expression either.
+			name: "comma inside map literal",
+			ddl: "CREATE TABLE t (`id` Int64, `m` Map(String, Int32)," +
+				" CONSTRAINT c CHECK m != {'a': 1, 'b': 2}, `n` Int32) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", "m != {'a': 1, 'b': 2}"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 report it. Text in a comment that looks like a
+			// constraint, with or without parentheses, isn't one.
+			name: "constraint-like text in a column comment",
+			ddl: "CREATE TABLE sakila.chk_cmt (`id` Int64 COMMENT 'CONSTRAINT fake CHECK id > 0'," +
+				" `price` Int32 COMMENT 'CONSTRAINT fake2 CHECK (price > 0)'," +
+				" CONSTRAINT real_chk CHECK price > 0) ENGINE = MergeTree ORDER BY id" +
+				" SETTINGS index_granularity = 8192",
+			tblName: "chk_cmt",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"real_chk", "price > 0"},
+			},
+		},
+		{
+			// A quoted constraint name that looks like a header is still the
+			// one constraint.
+			name: "constraint-like quoted constraint name",
+			ddl: "CREATE TABLE t (`id` Int64," +
+				" CONSTRAINT `CONSTRAINT x CHECK y` CHECK id > 0) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"CONSTRAINT x CHECK y", "id > 0"},
+			},
+		},
+		{
 			// Malformed DDL with no end to the expression: the name is still
 			// surfaced, with an empty clause.
 			name:    "unterminated expression",

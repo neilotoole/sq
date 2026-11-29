@@ -458,9 +458,10 @@ func getClickHouseCheckConstraints(
 // returned constraints have their Table field set to tblName.
 //
 // The extractor uses a two-step approach: a regexp locates each CONSTRAINT ...
-// CHECK header and captures the constraint name; a quote-aware scan then finds
+// CHECK header and captures the constraint name, skipping a match that starts
+// inside quotes, such as in a column comment; a quote-aware scan then finds
 // the end of the expression, the first comma or closing parenthesis at the
-// column list's own level. Parentheses that wrap the whole expression are
+// column list's own level, outside any bracket the expression opens. Parentheses that wrap the whole expression are
 // dropped, so that CHECK (price > 0) and CHECK price > 0 both give
 // "price > 0".
 //
@@ -471,8 +472,14 @@ func extractClickHouseCheckConstraints(ddl, tblName string) []*metadata.CheckCon
 	if len(matches) == 0 {
 		return nil
 	}
+	quoted := chQuotedMask(ddl)
 	checks := make([]*metadata.CheckConstraint, 0, len(matches))
 	for _, m := range matches {
+		if quoted[m[0]] {
+			// Text in a string literal, such as a column comment, that only
+			// looks like a constraint.
+			continue
+		}
 		// m[2]:m[3] is the name capture group (may be backtick/double-quoted).
 		name := unquoteCHIdent(ddl[m[2]:m[3]])
 		// m[1] is the byte position where the CHECK expression starts.
@@ -505,34 +512,73 @@ func unwrapParens(expr string) string {
 // balancedParenContents returns the text between the opening paren at position
 // start and its matching closing paren, exclusive of both parens. Returns an
 // empty string if start is out of range, ddl[start] != '(', or the parens are
-// unbalanced. Quotes are handled as chExprEnd handles them.
+// unbalanced. Quotes and brackets are handled as chExprEnd handles them.
 func balancedParenContents(ddl string, start int) string {
 	if start < 0 || start >= len(ddl) || ddl[start] != '(' {
 		return ""
 	}
 	end := chExprEnd(ddl, start+1, false)
-	if end < 0 {
+	if end < 0 || ddl[end] != ')' {
 		return "" // unbalanced / malformed DDL
 	}
 	return ddl[start+1 : end]
 }
 
-// chExprEnd returns the position of the first closing paren in ddl, from
-// start, that isn't matched by an opening paren after start, or, if
-// stopAtComma is true, of the first comma outside any paren opened after
-// start, whichever comes first. It returns -1 if there's neither.
-//
-// The scanner is string-literal- and identifier-quote-aware: parentheses and
-// commas inside single-quoted strings ('...'), backtick-quoted identifiers
-// (`...`), and double-quoted identifiers ("...") are ignored. Both
-// SQL-standard doubled-quote escapes and backslash-escaped quotes are handled
-// inside single-quoted strings; doubled backticks and "" (plus backslash
-// escapes) are handled inside their respective identifier forms.
+// chExprEnd returns the position of the first closing bracket in ddl, from
+// start, that isn't matched by an opening bracket after start, or, if
+// stopAtComma is true, of the first comma outside any bracket opened after
+// start, whichever comes first. Parentheses, square brackets (an array
+// literal) and braces (a map literal) all count. It returns -1 if there's
+// neither. Quotes are skipped as chScan skips them.
 func chExprEnd(ddl string, start int, stopAtComma bool) int {
-	if start < 0 {
-		return -1
-	}
+	end := -1
 	depth := 0
+	chScan(ddl, start, func(i int, ch byte) bool {
+		switch ch {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				end = i
+				return false
+			}
+			depth--
+		case ',':
+			if stopAtComma && depth == 0 {
+				end = i
+				return false
+			}
+		}
+		return true
+	})
+	return end
+}
+
+// chQuotedMask returns, for each byte of ddl, whether it's inside quotes, as
+// chScan determines them from the start of ddl. A quote character itself
+// counts as inside.
+func chQuotedMask(ddl string) []bool {
+	quoted := make([]bool, len(ddl))
+	for i := range quoted {
+		quoted[i] = true
+	}
+	chScan(ddl, 0, func(i int, _ byte) bool {
+		quoted[i] = false
+		return true
+	})
+	return quoted
+}
+
+// chScan calls fn with each byte of ddl from start that's outside quotes,
+// and its position, until fn returns false. It's string-literal- and
+// identifier-quote-aware: single-quoted strings ('...'), backtick-quoted
+// identifiers (`...`) and double-quoted identifiers ("..."), quote characters
+// included, are skipped. Both SQL-standard doubled-quote escapes (”, “, "")
+// and backslash-escaped characters are handled inside quotes.
+func chScan(ddl string, start int, fn func(i int, ch byte) bool) {
+	if start < 0 {
+		return
+	}
 	var quote byte // the open quote character, or 0 outside quotes
 	for i := start; i < len(ddl); i++ {
 		ch := ddl[i]
@@ -550,23 +596,14 @@ func chExprEnd(ddl string, start int, stopAtComma bool) int {
 			}
 			continue
 		}
-		switch ch {
-		case '\'', '`', '"':
+		if ch == '\'' || ch == '`' || ch == '"' {
 			quote = ch
-		case '(':
-			depth++
-		case ')':
-			if depth == 0 {
-				return i
-			}
-			depth--
-		case ',':
-			if stopAtComma && depth == 0 {
-				return i
-			}
+			continue
+		}
+		if !fn(i, ch) {
+			return
 		}
 	}
-	return -1
 }
 
 // getClickHouseViewDefinitions returns a map of view name -> defining SELECT
