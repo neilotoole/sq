@@ -1,4 +1,7 @@
 // Package retry implements retry functionality.
+//
+// Earlier versions of this package were built on
+// github.com/sethvargo/go-retry.
 package retry
 
 import (
