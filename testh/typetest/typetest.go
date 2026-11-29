@@ -12,6 +12,9 @@
 // Case.Issue, so that fixing the issue shows up as a reviewed change to the
 // expected value. See https://github.com/neilotoole/sq/issues/1368.
 //
+// README.md in this package's directory says what the tests prove and don't,
+// and how to write a driver's cases.
+//
 // # Rows
 //
 // Each case is declared as one column per variant: by default a NOT NULL
