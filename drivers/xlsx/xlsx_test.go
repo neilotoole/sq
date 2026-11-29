@@ -631,3 +631,63 @@ func TestIngestSampleSizeMax(t *testing.T) {
 	require.NotNil(t, actorID)
 	require.Equal(t, kind.Int, actorID.Kind)
 }
+
+// TestIngestLeadingBlankRows verifies that blank rows above the header row
+// are skipped, and that the header row is not inserted as data, whether the
+// header is set with --ingest.header or detected. See #1420.
+func TestIngestLeadingBlankRows(t *testing.T) {
+	testCases := []struct {
+		name       string
+		blankRows  int
+		headerArgs []string
+		// sampleSize, if non-zero, sets ingest.sample-size on the source.
+		sampleSize int
+	}{
+		{"one_blank_header_set", 1, []string{"--ingest.header=true"}, 0},
+		{"three_blank_header_set", 3, []string{"--ingest.header=true"}, 0},
+		{"one_blank_header_set_sample_1", 1, []string{"--ingest.header=true"}, 1},
+		{"one_blank_header_detected", 1, nil, 0},
+		{"three_blank_header_detected", 3, nil, 0},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			const sheet = "Sheet1"
+			// Rows 1 to tc.blankRows are left blank.
+			rows := [][]any{{"name", "age"}, {"alice", 30}, {"bob", 40}}
+			for i, row := range rows {
+				cell, err := excelize.CoordinatesToCellName(1, tc.blankRows+1+i)
+				require.NoError(t, err)
+				require.NoError(t, xf.SetSheetRow(sheet, cell, &row))
+			}
+			fp := filepath.Join(t.TempDir(), "leading_blank.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			args := append([]string{"add", "--handle", "@lead"}, tc.headerArgs...)
+			require.NoError(t, tr.Exec(append(args, fp)...))
+
+			if tc.sampleSize > 0 {
+				tr = testrun.New(ctx, t, tr)
+				require.NoError(t, tr.Exec("config", "set", "--src", "@lead",
+					driver.OptIngestSampleSize.Key(), strconv.Itoa(tc.sampleSize)))
+			}
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("inspect", "--json", "@lead."+sheet))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, int64(2), tblMeta.RowCount)
+			age := tblMeta.Column("age")
+			require.NotNil(t, age)
+			require.Equal(t, kind.Int, age.Kind)
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("--csv", "@lead."+sheet))
+			require.Equal(t, [][]string{{"name", "age"}, {"alice", "30"}, {"bob", "40"}}, tr.BindCSV())
+		})
+	}
+}
