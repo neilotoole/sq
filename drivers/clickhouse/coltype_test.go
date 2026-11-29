@@ -299,7 +299,13 @@ var chTypeCases = []typetest.Case{
 			Zero:     typetest.WantNull(),
 			Val:      typetest.WantNull(),
 		}).
-		WithWantDefault("tuple(7, 'seven')"),
+		WithWantDefault("tuple(7, 'seven')").
+		// Before 26.3, the default is reported without the function name.
+		// The change is somewhere after 25.8.
+		WithVersionOverrides(typetest.Override{
+			Before:     "v26.3.0",
+			PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("(7, 'seven')")}},
+		}),
 
 	// Expression defaults.
 	// A value that changes every row is checked only as a non-NULL value of
@@ -317,9 +323,8 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("generateUUIDv4()"),
 	typetest.NewExprCase("expr_rand", "UInt32", "rand()", typetest.NotNullOf[int64](), "UInt32", "UInt32", kind.Int).
 		WithWantDefault("rand()"),
-	// ClickHouse evaluates a default without a user, so currentUser() is
-	// empty, in its own client too.
-	typetest.NewExprCase("expr_current_user", "String", "currentUser()", "", "String", "String", kind.Text).
+	// currentUser() is the connecting user.
+	typetest.NewExprCase("expr_current_user", "String", "currentUser()", "sakila", "String", "String", kind.Text).
 		WithWantDefault("currentUser()"),
 	typetest.NewExprCase("expr_seven", "Int32", "1 + 6", int64(7), "Int32", "Int32", kind.Int).
 		WithWantDefault("1 + 6"),

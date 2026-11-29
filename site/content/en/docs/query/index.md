@@ -1171,7 +1171,7 @@ $ sq '.actor | where(istartswith(.last_name, "mc"))'
 ```
 
 Per-driver implementation mirrors [`icontains`](#icontains); on
-ClickHouse, `startsWithCaseInsensitive()` is used. An empty pattern
+ClickHouse, `startsWith()` over `lower()` of both arguments is used. An empty pattern
 matches every non-NULL row.
 
 #### `endswith`
@@ -1200,7 +1200,7 @@ $ sq '.actor | where(iendswith(.last_name, "son"))'
 ```
 
 Per-driver implementation mirrors [`icontains`](#icontains); on
-ClickHouse, `endsWithCaseInsensitive()` is used. An empty pattern
+ClickHouse, `endsWith()` over `lower()` of both arguments is used. An empty pattern
 matches every non-NULL row.
 
 #### `like`

@@ -227,7 +227,7 @@ the next: Main Pipeline cancels in-progress runs on non-`master` branches.
 Main Pipeline dispatch only proves failures in Main Pipeline. Two others need a different run:
 
 - **A DB matrix leg** (`run / test <engine>:<tag>`). Dispatch DB integration with the failing
-  engine and tag. Each engine input takes tags or `latest`, `oldest`, `bookends` or `all`. For a
+  engine and tag. Each engine input takes tags or `latest`, `newest`, `oldest`, `bookends` or `all`. For a
   change that could affect every engine, dispatch `db-scheduled.yml` with `-f mode=bookends`.
 
   ```bash

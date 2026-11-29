@@ -246,8 +246,9 @@ A selection is `{engine: [selector, ...]}`. Selectors:
 | ------------------------------------- | ------------------------------------------ |
 | an explicit tag (`18`, `5.7`, `2019`) | that tag, even if not yet listed in `tags` |
 | `latest`                              | the floating `:latest` image               |
+| `newest`                              | the first entry in `tags`                  |
 | `oldest`                              | the last entry in `tags`                   |
-| `bookends`                            | `latest` + `oldest`                        |
+| `bookends`                            | `newest` + `oldest`                        |
 | `all`                                 | every entry in `tags`                      |
 
 The engine key `*` means every engine; explicit keys alongside it append to that engine, so
@@ -255,24 +256,29 @@ The engine key `*` means every engine; explicit keys alongside it append to that
 `["latest"]`. Any other word fails the `setup` job with
 `unknown selector "<word>" for engine <engine>`. Resolution is in
 [`scripts/build-db-matrix.sh`](../scripts/build-db-matrix.sh), which also drops exact-string
-duplicate tags (first occurrence wins); then
-[`scripts/dedup-db-matrix.sh`](../scripts/dedup-db-matrix.sh) drops entries whose image digest
-matches an earlier one, which is why `bookends` on a single-tag engine is one leg, not two.
+duplicate tags (first occurrence wins), which is why `bookends` on a single-tag engine is one
+leg, not two; then [`scripts/dedup-db-matrix.sh`](../scripts/dedup-db-matrix.sh) drops entries
+whose image digest matches an earlier one.
+
+Only `latest` names a floating image, and no scheduled or PR selection uses it. Every other
+selector resolves to a tag listed in `sakila-db.json`, so a run doesn't change when sakiladb
+publishes a new release under `:latest`. A new release is tested once its tag is added to
+`tags`, or by dispatching it by name or as `latest` beforehand.
 Dedup is best-effort: if a digest cannot be resolved the entry is kept.
 
 ### Scenarios
 
 | Scenario     | Trigger                                        | Selection                   | Legs           |
 | ------------ | ---------------------------------------------- | --------------------------- | -------------- |
-| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 10             |
-| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 20             |
-| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 20             |
+| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 11             |
+| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 23             |
+| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 23             |
 | Driver PR    | paths `drivers/<engine>/**`                    | `{"<engine>":["bookends"]}` | 1-2 per engine |
-| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 10             |
+| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 11             |
 | Ad hoc       | dispatch                                       | as given                    |                |
 
-Ten bookend legs, not twelve, because clickhouse and rqlite have one tag each. Legs run
-in parallel with `fail-fast` off, so the wall clock of a ten-leg or twenty-leg run is the
+Eleven bookend legs, not twelve, because rqlite has one tag. Legs run
+in parallel with `fail-fast` off, so the wall clock of an eleven-leg or twenty-three-leg run is the
 slowest leg plus queueing: about 6 to 8 minutes per leg in practice, most of it setup rather
 than tests. The disk cleanup alone costs 55 to 108 seconds, and the largest images (Oracle, SQL
 Server) add a multi-minute pull before the first test runs.
@@ -398,8 +404,8 @@ never a gate and never runs on PRs: the Codecov checks are informational.
 ### What the figure does not see
 
 - **Version-specific code between the bookends.** The nightly `db-scheduled.yml` legs test each
-  engine's oldest and latest tag only. A single "added in version X" check is still covered on
-  both sides, because the oldest tag is below X and latest is above it (see
+  engine's oldest and newest tag only. A single "added in version X" check is still covered on
+  both sides, because the oldest tag is below X and the newest is above it (see
   `supportsCastAsDouble` in `drivers/mysql/metadata.go`). Code taken only by a middle version is
   measured by the Monday all-versions run, then drops out again when the next nightly DB run
   uploads its `db-<engine>` flags to a newer commit, because carryforward only fills in flags a
