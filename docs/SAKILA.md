@@ -90,7 +90,7 @@ scripts, so they never drift.
 | ---------- | ------------------------ | ---- | --------------------------------------------- |
 | postgres   | `SQ_TEST_SRC__SAKILA_PG` | 5432 | latest, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9 |
 | mysql      | `SQ_TEST_SRC__SAKILA_MY` | 3306 | latest, 9, 8, 5.7, 5.6                        |
-| sqlserver  | `SQ_TEST_SRC__SAKILA_MS` | 1433 | latest, 2022, 2019                            |
+| sqlserver  | `SQ_TEST_SRC__SAKILA_MS` | 1433 | latest, 2022, 2019, 2017                      |
 | clickhouse | `SQ_TEST_SRC__SAKILA_CH` | 9000 | latest, 26.11, 26.8, 26.3, 25.8               |
 | oracle     | `SQ_TEST_SRC__SAKILA_OR` | 1521 | latest, 23, 21                                |
 | rqlite     | `SQ_TEST_SRC__SAKILA_RQ` | 4001 | latest, 10                                    |
