@@ -57,8 +57,8 @@ echo "$out" | jq -e '[.[].tag] == ["latest","9"]' >/dev/null
 
 # bookends on a single-tag engine yields latest and that tag; collapsing the
 # pair to one leg is dedup-db-matrix.sh's job (see dedup-db-matrix_test.sh)
-out=$(build '{"clickhouse":["bookends"]}')
-echo "$out" | jq -e '[.[].tag] == ["latest","25"]' >/dev/null
+out=$(build '{"rqlite":["bookends"]}')
+echo "$out" | jq -e '[.[].tag] == ["latest","10"]' >/dev/null
 
 # all: every entry in the engine's tags, in list order
 out=$(build '{"mysql":["all"]}')
