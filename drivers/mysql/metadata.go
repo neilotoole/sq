@@ -419,7 +419,9 @@ func getMySQLForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 
 	// KEY_COLUMN_USAGE conveniently carries the referenced side already
 	// (REFERENCED_TABLE_*), so we only need one join to pick up DELETE/UPDATE
-	// rules from REFERENTIAL_CONSTRAINTS. NULLIF clears RefSchema when
+	// rules from REFERENTIAL_CONSTRAINTS. The join includes TABLE_NAME because
+	// constraint names are not unique within a schema on every engine:
+	// MariaDB 12 names unnamed FKs "1", "2", ... per table (gh #1422). NULLIF clears RefSchema when
 	// the reference is in the current database — same normalization
 	// that metadata.LinkForeignKeys applies at the source level, so
 	// the per-table inspect path produces matching output.
@@ -437,6 +439,7 @@ FROM information_schema.REFERENTIAL_CONSTRAINTS AS rc
 JOIN information_schema.KEY_COLUMN_USAGE         AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = rc.CONSTRAINT_NAME
+  AND kcu.TABLE_NAME        = rc.TABLE_NAME
 WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
 `
 	var args []any
@@ -517,6 +520,7 @@ FROM information_schema.REFERENTIAL_CONSTRAINTS AS rc
 JOIN information_schema.KEY_COLUMN_USAGE         AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = rc.CONSTRAINT_NAME
+  AND kcu.TABLE_NAME        = rc.TABLE_NAME
 WHERE rc.CONSTRAINT_SCHEMA           = DATABASE()
   AND kcu.REFERENCED_TABLE_SCHEMA    = DATABASE()
   AND kcu.REFERENCED_TABLE_NAME      = ?

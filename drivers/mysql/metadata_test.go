@@ -381,3 +381,79 @@ func TestForeignKey_OnDeleteOnUpdate_MySQL(t *testing.T) {
 	require.Equal(t, "CASCADE", fk.OnDelete)
 	require.Equal(t, "SET NULL", fk.OnUpdate)
 }
+
+// TestForeignKey_UnnamedPerTable_MySQL is a regression test for gh #1422.
+// MariaDB 12 auto-names an unnamed foreign key "1", "2", ... per table, so
+// two tables that each declare an unnamed FK share the constraint name "1".
+// The FK loaders must therefore join REFERENTIAL_CONSTRAINTS to
+// KEY_COLUMN_USAGE on the table name as well as the constraint name;
+// otherwise each table's FK picks up the other's rows, which shows up as
+// duplicated columns and the wrong ON DELETE / ON UPDATE rule. MySQL names
+// unnamed FKs <table>_ibfk_N, so the test passes there with or without the
+// fix, but it must keep passing.
+func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.My)
+	db := th.OpenDB(src)
+
+	parent := stringz.UniqTableName("fk_unnamed_parent")
+	child1 := stringz.UniqTableName("fk_unnamed_child1")
+	child2 := stringz.UniqTableName("fk_unnamed_child2")
+
+	_, err := db.ExecContext(th.Context,
+		"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+
+	_, err = db.ExecContext(th.Context,
+		"CREATE TABLE "+child1+" (c1 INT, FOREIGN KEY (c1) REFERENCES "+parent+
+			" (id) ON DELETE CASCADE ON UPDATE CASCADE) ENGINE=InnoDB")
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(child1)) })
+
+	_, err = db.ExecContext(th.Context,
+		"CREATE TABLE "+child2+" (c2 INT, FOREIGN KEY (c2) REFERENCES "+parent+
+			" (id) ON DELETE SET NULL ON UPDATE RESTRICT) ENGINE=InnoDB")
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(child2)) })
+
+	grip := th.Open(src)
+
+	wantOutgoing := map[string]struct {
+		col, onDelete, onUpdate string
+	}{
+		child1: {col: "c1", onDelete: "CASCADE", onUpdate: "CASCADE"},
+		child2: {col: "c2", onDelete: "SET NULL", onUpdate: "RESTRICT"},
+	}
+
+	for tbl, want := range wantOutgoing {
+		md, err := grip.TableMetadata(th.Context, tbl)
+		require.NoError(t, err)
+		require.NotNil(t, md.FK)
+		require.Len(t, md.FK.Outgoing, 1, tbl)
+		fk := md.FK.Outgoing[0]
+		require.Equal(t, tbl, fk.Table)
+		require.Equal(t, parent, fk.RefTable)
+		require.Equal(t, []string{want.col}, fk.Columns, tbl)
+		require.Equal(t, []string{"id"}, fk.RefColumns, tbl)
+		require.Equal(t, want.onDelete, fk.OnDelete, tbl)
+		require.Equal(t, want.onUpdate, fk.OnUpdate, tbl)
+	}
+
+	// The incoming path (getMySQLIncomingFKs) has the same join.
+	md, err := grip.TableMetadata(th.Context, parent)
+	require.NoError(t, err)
+	require.NotNil(t, md.FK)
+	require.Len(t, md.FK.Incoming, 2)
+	for _, fk := range md.FK.Incoming {
+		want, ok := wantOutgoing[fk.Table]
+		require.True(t, ok, "unexpected incoming FK from %s", fk.Table)
+		require.Equal(t, []string{want.col}, fk.Columns, fk.Table)
+		require.Equal(t, []string{"id"}, fk.RefColumns, fk.Table)
+		require.Equal(t, want.onDelete, fk.OnDelete, fk.Table)
+		require.Equal(t, want.onUpdate, fk.OnUpdate, fk.Table)
+	}
+}
