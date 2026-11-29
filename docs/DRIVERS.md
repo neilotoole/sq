@@ -267,6 +267,19 @@ the database supports. It's built on the shared harness in
 complete example, and [#1368](https://github.com/neilotoole/sq/issues/1368) for
 the background.
 
+Every driver's `coltype_test.go` uses the same layout, so that a reader who
+knows one knows them all. Keep to it when adding a driver or a hook:
+
+1. A comment introducing the file and this layout.
+2. `TestColumnTypes` and `TestColumnTypesDDL`, the entry points.
+3. The `typetest.Config` (`pgConfig`, `mysqlConfig`, ...), which names every
+   other element in the file.
+4. The case table (`pgTypeCases`, ...), then the values and helpers its cases
+   use.
+5. Any `TestColumnTypes_<TYPE>` test, with its own config and case.
+6. The `Config` hooks (`Literal`, `DefaultExpr`, `CheckSettings`, ...), each
+   followed by its test.
+
 The driver declares a table of cases, one per type declaration (`VARCHAR(16)`,
 `DECIMAL(5,2)`, ...), and passes it to `typetest.Run` in a `typetest.Config`.
 Build each case with `typetest.NewCase`, which takes the inputs and the inspect
@@ -278,9 +291,12 @@ It inserts three rows (a zero value, a non-zero or edge value, and NULL for the
 nullable column), leaving the defaulted column out so it takes its default, and
 checks:
 
-- `base_type`, `column_type`, `kind`, `nullable` and `default_value`, from both
-  `TableMetadata` and `SourceMetadata` (the paths behind `sq inspect @src.tbl`
-  and `sq inspect @src`);
+- `base_type`, `column_type`, `kind`, `nullable`, `default_value`, the
+  `identity`, `auto_increment` and `generated` flags and `generated_expr` (false
+  or empty unless a case says otherwise), and `collation` where a case sets it
+  with `WithWantCollation`, from both `TableMetadata` and `SourceMetadata` (the
+  paths behind `sq inspect @src.tbl` and `sq inspect @src`), and that the test
+  table reports no view definition, triggers or check constraints;
 - the kind of the query result column;
 - the values read back through `sq`'s query pipeline, one query per column, and
   then all columns in one query.
@@ -391,6 +407,34 @@ typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time
 
 Expression cases go at the end of the driver's case table, after an `// Expression defaults.`
 comment, and their names start with `expr_`.
+
+A generated column is a case of its own too, built by `typetest.NewGeneratedCase`: a `Generated`
+column only (`col_<name>_g`), declared with its generation clause and never inserted. The
+expression computes from `row_id`, so each row's value is known: `row_id * 2` reads back 2, 4
+and 6. The case states the `generated_expr` the driver reports, with `WithWant`. A driver with
+its own `Config.ColumnDecl` declares the `Generated` variant as the type followed by the clause.
+
+An identity, auto-increment or sequence-default column is built by `typetest.NewIdentityCase`:
+an `Identity` column only (`col_<name>_i`), never inserted, whose rows read back 1, 2 and 3. Most
+databases allow one such column per table, so each identity case gets a table of its own, with
+the same checks, in a subtest named after the case. `Config.IdentityRowIDDecl` declares that
+table's `row_id` where the identity column must be the primary key itself (SQLite's
+`INTEGER PRIMARY KEY AUTOINCREMENT`). A sequence the column uses is created by the case's
+`Setup` statements and dropped by its `Teardown` statements (`WithSetup` and `WithTeardown`),
+with `typetest.TableToken` for the table's name. This is Postgres's:
+
+```go
+typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "int4", "integer", kind.Int).
+	WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq'::regclass)")}).
+	WithSetup("CREATE SEQUENCE {table}_seq").
+	WithTeardown("DROP SEQUENCE {table}_seq"),
+```
+
+These cases go at the end of the case table, after an
+`// Identity, sequences and generated columns.` comment. Their names start with `ident_`,
+`seq_` or `gen_`, and a collation case's with `coll_`. An identity case's name is at most 20
+characters, so that its table's name and a sequence named after it fit every database's
+identifier limit; `Resolve` rejects a longer one.
 
 #### Database-specific quirks
 

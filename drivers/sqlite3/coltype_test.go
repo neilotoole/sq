@@ -15,6 +15,20 @@ import (
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
+// This file is the SQLite entry in the column-type test suite. Every SQL
+// driver has a coltype_test.go that declares one case per column type and
+// hands the cases to the shared harness in testh/typetest. The files share a
+// layout:
+//
+//   - TestColumnTypes and TestColumnTypesDDL, the entry points.
+//   - sl3Config, the typetest.Config that ties the rest of the file together.
+//   - sl3TypeCases, the case table, then the values and helpers its cases use.
+//   - The Config hooks (sl3DefaultExpr, sl3Literal), each followed by its
+//     test, if it has one.
+//
+// See the typetest package doc for what a case is and what the harness checks,
+// and the column-type tests section of docs/DRIVERS.md for how to write one.
+
 // TestColumnTypes checks what sq reports for each SQLite column type: the
 // inspect fields, the query result kind, and the values read back. The
 // expectations record current behavior, including values known to be wrong,
@@ -36,77 +50,21 @@ func TestColumnTypesDDL(t *testing.T) {
 	typetest.CheckDDL(t, "testdata/coltypes.ddl", "SQLite 3", typetest.DDLTable{Name: "coltypes", Config: sl3Config})
 }
 
-func TestSL3DefaultExpr(t *testing.T) {
-	col := typetest.Column{Case: &typetest.Case{Decl: "INTEGER"}}
-	for lit, want := range map[string]string{
-		"7":                   "7",
-		"-7":                  "-7",
-		"7.7":                 "7.7",
-		"'seven'":             "'seven'",
-		"'it''s'":             "'it''s'",
-		"X'7365'":             "X'7365'",
-		"TRUE":                "TRUE",
-		"'a' || 'b'":          "('a' || 'b')",
-		"json_object('a', 1)": "(json_object('a', 1))",
-	} {
-		require.Equal(t, want, sl3DefaultExpr(col, lit), lit)
-	}
-}
-
-func TestSL3Literal(t *testing.T) {
-	col := typetest.Column{Case: &typetest.Case{Decl: "DATETIME"}}
-
-	// The same text the sqlite3 driver stores for a bound time.Time.
-	got, ok := sl3Literal(col, time.Date(2017, 7, 7, 0, 0, 0, 0, time.UTC))
-	require.True(t, ok)
-	require.Equal(t, "'2017-07-07 00:00:00+00:00'", got)
-	got, ok = sl3Literal(col, time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.FixedZone("", 3600)))
-	require.True(t, ok)
-	require.Equal(t, "'2017-07-07 06:07:07.123+00:00'", got)
-}
-
 // sl3Config is the typetest configuration for SQLite.
 var sl3Config = typetest.Config{
-	Handle:      sakila.SL3,
-	RowIDDecl:   "INTEGER NOT NULL PRIMARY KEY",
-	Cases:       sl3TypeCases,
-	Literal:     sl3Literal,
-	DefaultExpr: sl3DefaultExpr,
+	Handle:    sakila.SL3,
+	RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
+	// An identity case's column is its table's INTEGER PRIMARY KEY, so
+	// row_id there isn't a key.
+	IdentityRowIDDecl: "INTEGER NOT NULL",
+	Cases:             sl3TypeCases,
+	Literal:           sl3Literal,
+	DefaultExpr:       sl3DefaultExpr,
 }
 
-// sl3DefaultExpr writes lit as the default expression of a Defaulted column:
-// as is if it's a plain literal (a number, a quoted string, a blob, TRUE or
-// FALSE), and otherwise in parentheses, since SQLite accepts an expression as
-// a default only in parentheses.
-func sl3DefaultExpr(_ typetest.Column, lit string) string {
-	if sl3PlainLiteralRx.MatchString(lit) {
-		return lit
-	}
-	return "(" + lit + ")"
-}
-
-// sl3PlainLiteralRx matches a SQLite literal that's valid as a default
-// without parentheses.
-var sl3PlainLiteralRx = regexp.MustCompile(
-	`^(-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?|'([^']|'')*'|X'[0-9a-fA-F]*'|TRUE|FALSE)$`,
-)
-
-// sl3Literal renders the inputs SQLite writes differently from
-// typetest.DefaultLiteral: bytes, as a blob literal (X'7365'), and a time as
-// the same text the sqlite3 driver stores for a bound time.Time
-// ('2017-07-07 07:07:07.123+00:00').
-func sl3Literal(_ typetest.Column, v any) (string, bool) {
-	switch v := v.(type) {
-	case []byte:
-		if v != nil {
-			return "X'" + hex.EncodeToString(v) + "'", true
-		}
-	case time.Time:
-		return "'" + v.UTC().Format("2006-01-02 15:04:05.999999999-07:00") + "'", true
-	}
-	return "", false
-}
-
+// sl3TypeCases are the SQLite column-type cases, one per type declaration.
+// TestColumnTypes runs them, and TestColumnTypesDDL checks
+// testdata/coltypes.ddl against them.
 var sl3TypeCases = []typetest.Case{
 	typetest.NewCase("integer", "INTEGER", fixt.IntZ, int64(math.MaxInt64), "INTEGER", "INTEGER", kind.Int).
 		WithWantDefault("9223372036854775807"),
@@ -219,4 +177,93 @@ var sl3TypeCases = []typetest.Case{
 		WithWantDefault("1 + 6"),
 	typetest.NewExprCase("expr_lower", "TEXT", "(lower('SEVEN'))", "seven", "TEXT", "TEXT", kind.Text).
 		WithWantDefault("lower('SEVEN')"),
+
+	// Identity, sequences and generated columns.
+	// An INTEGER PRIMARY KEY is an alias for the rowid, numbered by SQLite
+	// with or without AUTOINCREMENT. Each gets a table of its own.
+	typetest.NewIdentityCase("ident_autoinc", "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{AutoIncrement: typetest.Is(true)}),
+	// candidate issue (#1388): a rowid alias without AUTOINCREMENT is numbered
+	// by SQLite too, but isn't flagged AutoIncrement or Identity.
+	typetest.NewIdentityCase("ident_rowid", "INTEGER PRIMARY KEY", "INTEGER", "INTEGER", kind.Int),
+	typetest.NewGeneratedCase("gen_int_v", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) VIRTUAL",
+		[3]any{int64(2), int64(4), int64(6)}, "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("row_id * 2")}),
+	typetest.NewGeneratedCase("gen_int_s", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+		[3]any{int64(2), int64(4), int64(6)}, "INTEGER", "INTEGER", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("row_id * 2")}),
+	typetest.NewGeneratedCase("gen_text", "TEXT", "GENERATED ALWAYS AS ('g' || row_id) VIRTUAL",
+		[3]any{"g1", "g2", "g3"}, "TEXT", "TEXT", kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("'g' || row_id")}),
+	// candidate issue (#1388): the driver reports no collation.
+	typetest.NewCase("coll_nocase", "TEXT COLLATE NOCASE", "", "alfa", "TEXT", "TEXT", kind.Text).
+		WithWantDefault("'alfa'").WithWantCollation(""),
+}
+
+// sl3DefaultExpr writes lit as the default expression of a Defaulted column:
+// as is if it's a plain literal (a number, a quoted string, a blob, TRUE or
+// FALSE), and otherwise in parentheses, since SQLite accepts an expression as
+// a default only in parentheses.
+func sl3DefaultExpr(_ typetest.Column, lit string) string {
+	if sl3PlainLiteralRx.MatchString(lit) {
+		return lit
+	}
+	return "(" + lit + ")"
+}
+
+// sl3PlainLiteralRx matches a SQLite literal that's valid as a default
+// without parentheses.
+var sl3PlainLiteralRx = regexp.MustCompile(
+	`^(-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?|'([^']|'')*'|X'[0-9a-fA-F]*'|TRUE|FALSE)$`,
+)
+
+// TestSL3DefaultExpr checks that sl3DefaultExpr leaves a plain literal as is
+// and puts any other expression in parentheses. It needs no database.
+func TestSL3DefaultExpr(t *testing.T) {
+	col := typetest.Column{Case: &typetest.Case{Decl: "INTEGER"}}
+	for lit, want := range map[string]string{
+		"7":                   "7",
+		"-7":                  "-7",
+		"7.7":                 "7.7",
+		"'seven'":             "'seven'",
+		"'it''s'":             "'it''s'",
+		"X'7365'":             "X'7365'",
+		"TRUE":                "TRUE",
+		"'a' || 'b'":          "('a' || 'b')",
+		"json_object('a', 1)": "(json_object('a', 1))",
+	} {
+		require.Equal(t, want, sl3DefaultExpr(col, lit), lit)
+	}
+}
+
+// sl3Literal renders the inputs SQLite writes differently from
+// typetest.DefaultLiteral: bytes, as a blob literal (X'7365'), and a time as
+// the same text the sqlite3 driver stores for a bound time.Time
+// ('2017-07-07 07:07:07.123+00:00').
+func sl3Literal(_ typetest.Column, v any) (string, bool) {
+	switch v := v.(type) {
+	case []byte:
+		if v != nil {
+			return "X'" + hex.EncodeToString(v) + "'", true
+		}
+	case time.Time:
+		return "'" + v.UTC().Format("2006-01-02 15:04:05.999999999-07:00") + "'", true
+	}
+	return "", false
+}
+
+// TestSL3Literal checks the SQL literals sl3Literal renders for a time in the
+// generated DDL file: the text the sqlite3 driver stores for a bound
+// time.Time, in UTC whatever the value's zone, with the time of day kept at
+// midnight. It needs no database.
+func TestSL3Literal(t *testing.T) {
+	col := typetest.Column{Case: &typetest.Case{Decl: "DATETIME"}}
+
+	// The same text the sqlite3 driver stores for a bound time.Time.
+	got, ok := sl3Literal(col, time.Date(2017, 7, 7, 0, 0, 0, 0, time.UTC))
+	require.True(t, ok)
+	require.Equal(t, "'2017-07-07 00:00:00+00:00'", got)
+	got, ok = sl3Literal(col, time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.FixedZone("", 3600)))
+	require.True(t, ok)
+	require.Equal(t, "'2017-07-07 06:07:07.123+00:00'", got)
 }

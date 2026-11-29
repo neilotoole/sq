@@ -5,6 +5,8 @@ import (
 
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func TestDiffValue(t *testing.T) {
@@ -40,5 +42,22 @@ func TestDiffValue(t *testing.T) {
 			}
 			require.ErrorContains(t, err, tc.wantErr)
 		})
+	}
+}
+
+func TestDiffTable(t *testing.T) {
+	require.Empty(t, diffTable("TableMetadata", &metadata.Table{Name: "t1"}))
+
+	msgs := diffTable("SourceMetadata", &metadata.Table{
+		Name:             "t1",
+		ViewDefinition:   "x",
+		Triggers:         []*metadata.Trigger{{Name: "trg"}},
+		CheckConstraints: []*metadata.CheckConstraint{{Clause: "a > 0"}},
+	})
+	require.Len(t, msgs, 3)
+	for i, field := range []string{"view_definition", "triggers", "check_constraints"} {
+		require.Contains(t, msgs[i], field)
+		require.Contains(t, msgs[i], "SourceMetadata")
+		require.Contains(t, msgs[i], "t1")
 	}
 }

@@ -88,7 +88,13 @@ CREATE TABLE coltypes (
   col_expr_random_d INTEGER DEFAULT (random()) NOT NULL,
   col_expr_randomblob_d BLOB DEFAULT (randomblob(4)) NOT NULL,
   col_expr_seven_d INTEGER DEFAULT (1 + 6) NOT NULL,
-  col_expr_lower_d TEXT DEFAULT (lower('SEVEN')) NOT NULL
+  col_expr_lower_d TEXT DEFAULT (lower('SEVEN')) NOT NULL,
+  col_gen_int_v_g INTEGER GENERATED ALWAYS AS (row_id * 2) VIRTUAL,
+  col_gen_int_s_g INTEGER GENERATED ALWAYS AS (row_id * 2) STORED,
+  col_gen_text_g TEXT GENERATED ALWAYS AS ('g' || row_id) VIRTUAL,
+  col_coll_nocase TEXT COLLATE NOCASE NOT NULL,
+  col_coll_nocase_n TEXT COLLATE NOCASE NULL,
+  col_coll_nocase_d TEXT COLLATE NOCASE DEFAULT 'alfa' NOT NULL
 );
 
 INSERT INTO coltypes (
@@ -138,7 +144,9 @@ INSERT INTO coltypes (
   col_widget,
   col_widget_n,
   col_integer_affinity,
-  col_integer_affinity_n
+  col_integer_affinity_n,
+  col_coll_nocase,
+  col_coll_nocase_n
 ) VALUES (
   -- row_id
   1,
@@ -233,7 +241,11 @@ INSERT INTO coltypes (
   -- col_integer_affinity
   0,
   -- col_integer_affinity_n
-  0
+  0,
+  -- col_coll_nocase
+  '',
+  -- col_coll_nocase_n
+  ''
 );
 
 INSERT INTO coltypes (
@@ -283,7 +295,9 @@ INSERT INTO coltypes (
   col_widget,
   col_widget_n,
   col_integer_affinity,
-  col_integer_affinity_n
+  col_integer_affinity_n,
+  col_coll_nocase,
+  col_coll_nocase_n
 ) VALUES (
   -- row_id
   2,
@@ -378,7 +392,11 @@ INSERT INTO coltypes (
   -- col_integer_affinity
   'seven',
   -- col_integer_affinity_n
-  'seven'
+  'seven',
+  -- col_coll_nocase
+  'alfa',
+  -- col_coll_nocase_n
+  'alfa'
 );
 
 INSERT INTO coltypes (
@@ -428,7 +446,9 @@ INSERT INTO coltypes (
   col_widget,
   col_widget_n,
   col_integer_affinity,
-  col_integer_affinity_n
+  col_integer_affinity_n,
+  col_coll_nocase,
+  col_coll_nocase_n
 ) VALUES (
   -- row_id
   3,
@@ -523,5 +543,61 @@ INSERT INTO coltypes (
   -- col_integer_affinity
   'seven',
   -- col_integer_affinity_n
+  NULL,
+  -- col_coll_nocase
+  'alfa',
+  -- col_coll_nocase_n
   NULL
+);
+
+CREATE TABLE coltypes_ident_autoinc (
+  row_id INTEGER NOT NULL,
+  col_ident_autoinc_i INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL
+);
+
+INSERT INTO coltypes_ident_autoinc (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_autoinc (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_autoinc (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE TABLE coltypes_ident_rowid (
+  row_id INTEGER NOT NULL,
+  col_ident_rowid_i INTEGER PRIMARY KEY NOT NULL
+);
+
+INSERT INTO coltypes_ident_rowid (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_rowid (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_rowid (
+  row_id
+) VALUES (
+  -- row_id
+  3
 );

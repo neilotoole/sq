@@ -23,6 +23,22 @@ import (
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
+// This file is the MySQL entry in the column-type test suite. Every SQL driver
+// has a coltype_test.go that declares one case per column type and hands the
+// cases to the shared harness in testh/typetest. The files share a layout:
+//
+//   - TestColumnTypes and TestColumnTypesDDL, the entry points.
+//   - mysqlConfig, the typetest.Config that ties the rest of the file
+//     together.
+//   - mysqlTypeCases, the case table, then the values and helpers its cases
+//     use.
+//   - TestColumnTypes_TIMESTAMP6, for a type that needs a table of its own.
+//   - The Config hooks (mysqlDefaultExpr, mysqlLiteral, checkMySQLSettings),
+//     each followed by its test, if it has one.
+//
+// See the typetest package doc for what a case is and what the harness checks,
+// and the column-type tests section of docs/DRIVERS.md for how to write one.
+
 // TestColumnTypes checks what sq reports for each MySQL column type: the
 // inspect fields, the query result kind, and the values read back. The
 // expectations record current behavior, including values known to be wrong,
@@ -42,70 +58,6 @@ func TestColumnTypesDDL(t *testing.T) {
 		typetest.DDLTable{Name: "coltypes_timestamp6", Config: mysqlTimestamp6Config})
 }
 
-func TestMySQLDefaultExpr(t *testing.T) {
-	col := func(decl string, val any) typetest.Column {
-		return typetest.Column{Case: &typetest.Case{Decl: decl, Val: val}}
-	}
-	require.Equal(t, "7", mysqlDefaultExpr(col("INT", int64(7)), "7"))
-	require.Equal(t, "'seven'", mysqlDefaultExpr(col("VARCHAR(16)", "seven"), "'seven'"))
-	// MySQL 8.0.13+ takes a default for these types only as an expression.
-	require.Equal(t, "('seven')", mysqlDefaultExpr(col("TEXT", "seven"), "'seven'"))
-	require.Equal(t, "('seven')", mysqlDefaultExpr(col("LONGTEXT", "seven"), "'seven'"))
-	require.Equal(t, "(X'7365')", mysqlDefaultExpr(col("BLOB", []byte("se")), "X'7365'"))
-	require.Equal(t, `('{"val": 7}')`, mysqlDefaultExpr(col("JSON", `{"val": 7}`), `'{"val": 7}'`))
-	// A SQL input is an expression, whatever the type.
-	require.Equal(t, "(ST_GeomFromText('POINT(2 2)'))",
-		mysqlDefaultExpr(col("POINT", point22), "ST_GeomFromText('POINT(2 2)')"))
-}
-
-// TestCheckMySQLSettings_TimeZone checks that checkMySQLSettings rejects a
-// session whose time zone isn't UTC: MySQL reads a TIMESTAMP default literal
-// in the session's time zone when it creates the table.
-func TestCheckMySQLSettings_TimeZone(t *testing.T) {
-	tu.SkipShort(t, true)
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.My) {
-		t.Skipf("source %s not configured", sakila.My)
-	}
-	src := th.Source(sakila.My)
-	serverVer, err := th.Open(src).DBSemver(th.Context)
-	require.NoError(t, err)
-
-	conn, err := th.OpenDB(src).Conn(th.Context)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		// Discard the connection, so its session time zone doesn't leak
-		// into the pool.
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		_ = conn.Close()
-	})
-
-	// Europe/London is at UTC+0 in winter, but reads the July 2017 literals
-	// at +01:00: the check is of the zone, not of today's offset.
-	for _, tz := range []string{"+05:45", "Europe/London"} {
-		_, err = conn.ExecContext(th.Context, "SET time_zone = '"+tz+"'")
-		require.NoError(t, err)
-		err = checkMySQLSettings(th.Context, conn, serverVer)
-		require.Error(t, err, tz)
-		require.Contains(t, err.Error(), "time zone", tz)
-	}
-
-	_, err = conn.ExecContext(th.Context, "SET time_zone = 'SYSTEM'")
-	require.NoError(t, err)
-	require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer), "the images' system time zone is UTC")
-
-	_, err = conn.ExecContext(th.Context, "SET time_zone = '+00:00'")
-	require.NoError(t, err)
-	require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer))
-}
-
-func TestMySQLLiteral(t *testing.T) {
-	// MySQL reads a backslash in a string literal as an escape.
-	got, ok := mysqlLiteral(typetest.Column{Case: &typetest.Case{Decl: "TEXT"}}, `a\nb'c`)
-	require.True(t, ok)
-	require.Equal(t, `'a\\nb''c'`, got)
-}
-
 // mysqlConfig is the typetest configuration for TestColumnTypes.
 var mysqlConfig = typetest.Config{
 	Handle:          sakila.My,
@@ -118,140 +70,10 @@ var mysqlConfig = typetest.Config{
 	DDLCheckSession: []string{mysqlCheckSession},
 }
 
-// mysqlDDLPrelude starts the generated DDL file: MySQL reads a TIMESTAMP
-// literal in the session's time zone, and the literals are UTC.
-const mysqlDDLPrelude = "SET time_zone = '+00:00'"
-
-// binaryDefaultBefore8 returns the override for a BINARY or VARBINARY
-// column's default_value on 5.x servers, which report the default's raw
-// bytes, a BINARY column's NUL padding included, where 8.4 reports it in hex
-// (0x736576656E). The exact version of the change is unknown: the images are
-// 5.7.44 and 8.4.10.
-//
-// candidate issue (#1388): on 5.x, default_value holds raw bytes, NULs and all.
-func binaryDefaultBefore8(def string) typetest.Override {
-	return typetest.Override{
-		Before:     "v8.0.0",
-		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is(def)}},
-	}
-}
-
-// mysqlNoDefaultBefore8013 drops the Defaulted column on servers before
-// 8.0.13, which reject any default on a BLOB, TEXT, JSON or spatial column
-// (see mysqlNeedsExprDefault).
-var mysqlNoDefaultBefore8013 = typetest.Override{
-	Before:   "v8.0.13",
-	Variants: []typetest.Variant{typetest.NotNull, typetest.Nullable},
-}
-
-// mysqlDefaultExpr writes lit as the default expression of a Defaulted
-// column. MySQL 8.0.13+ accepts a default on a BLOB, TEXT, JSON or spatial
-// column only as an expression, in parentheses, and needs parentheses around
-// any expression default, such as a SQL input. Other literals are used as is.
-func mysqlDefaultExpr(col typetest.Column, lit string) string {
-	if _, ok := col.Case.Val.(typetest.SQL); ok || mysqlNeedsExprDefault(col.Case.Decl) {
-		return "(" + lit + ")"
-	}
-	return lit
-}
-
-// mysqlNeedsExprDefault reports whether a column declared decl can take a
-// default only as an expression: a BLOB, TEXT, JSON or spatial column. Before
-// 8.0.13, MySQL rejects any default on those types.
-func mysqlNeedsExprDefault(decl string) bool {
-	switch base, _, _ := strings.Cut(strings.ToUpper(decl), "("); base {
-	case "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB",
-		"TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT",
-		"JSON",
-		"GEOMETRY", "POINT", "LINESTRING", "POLYGON",
-		"MULTIPOINT", "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION":
-		return true
-	default:
-		return false
-	}
-}
-
-// mysqlCheckSession sets the ddl subtest's session to an odd time zone (see
-// typetest.Config.DDLCheckSession), as an offset, which works on any server,
-// with or without its time zone tables loaded.
-const mysqlCheckSession = "SET time_zone = '" + typetest.CheckTimeZoneOffset + "'"
-
-// mysqlLiteral renders the inputs MySQL writes differently from
-// typetest.DefaultLiteral: bytes, as a hex literal (X'7365'), and strings with
-// backslashes escaped, since MySQL reads a backslash in a string literal as an
-// escape.
-func mysqlLiteral(_ typetest.Column, v any) (string, bool) {
-	switch v := v.(type) {
-	case []byte:
-		if v != nil {
-			return "X'" + hex.EncodeToString(v) + "'", true
-		}
-	case string:
-		return "'" + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), "'", "''") + "'", true
-	}
-	return "", false
-}
-
-// TestColumnTypes_TIMESTAMP6 is TestColumnTypes for a single case,
-// TIMESTAMP(6), which runs in a table of its own. It's the same harness and
-// the same checks as TestColumnTypes; only the table differs.
-//
-// The reason is MySQL's handling of TIMESTAMP columns on the 5.x images,
-// where explicit_defaults_for_timestamp is off (checkMySQLSettings pins
-// this). With that setting off, MySQL gives TIMESTAMP columns implicit
-// defaults, by position in the table:
-//
-//   - the first TIMESTAMP column in the table, unless it's declared NULL or
-//     declares a DEFAULT or ON UPDATE, gets
-//     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;
-//   - every later TIMESTAMP column, unless it's declared NULL or declares a
-//     DEFAULT, gets DEFAULT '0000-00-00 00:00:00'.
-//
-// Only the first TIMESTAMP column can get CURRENT_TIMESTAMP: if it's declared
-// NULL, no column does. TestColumnTypes's first TIMESTAMP column is
-// col_timestamp, declared NOT NULL, so a TIMESTAMP(6) NOT NULL column in that
-// table would be a later one, and get the zero-date default. The 5.7 image's strict sql_mode
-// (NO_ZERO_DATE) rejects that, so CREATE TABLE fails for the whole table:
-// "Error 1067 (42000): Invalid default value for 'col_timestamp_6'". In a
-// table of its own, col_timestamp_6 is the first TIMESTAMP column, gets the
-// CURRENT_TIMESTAMP default instead, and the table can be created on
-// every version. The nullable column, declared NULL explicitly, gets no
-// implicit default on any version.
-//
-// MySQL 8.0 turned explicit_defaults_for_timestamp on by default, so on 8 and
-// 9 neither column gets an implicit default, and TIMESTAMP(6) could share the
-// main table. Keeping it here on every version keeps it one case, with one set
-// of expectations.
-func TestColumnTypes_TIMESTAMP6(t *testing.T) {
-	t.Parallel()
-
-	typetest.Run(t, mysqlTimestamp6Config)
-}
-
-// mysqlTimestamp6Config is the typetest configuration for
+// mysqlTypeCases are the MySQL column-type cases, one per type declaration.
+// TestColumnTypes runs them, and TestColumnTypesDDL checks
+// testdata/coltypes.ddl against them. TIMESTAMP(6) isn't here: see
 // TestColumnTypes_TIMESTAMP6.
-var mysqlTimestamp6Config = typetest.Config{
-	Handle:          sakila.My,
-	RowIDDecl:       "INT NOT NULL PRIMARY KEY",
-	Cases:           []typetest.Case{mysqlTimestamp6Case},
-	CheckSettings:   checkMySQLSettings,
-	Literal:         mysqlLiteral,
-	DefaultExpr:     mysqlDefaultExpr,
-	DDLPrelude:      []string{mysqlDDLPrelude},
-	DDLCheckSession: []string{mysqlCheckSession},
-}
-
-// mysqlTimestamp6Case is the TIMESTAMP(6) case for TestColumnTypes_TIMESTAMP6.
-// On the 5.x images its NOT NULL column, the first TIMESTAMP column in its
-// table, gets the implicit default MySQL gives that column.
-var mysqlTimestamp6Case = typetest.NewCase("timestamp_6", "TIMESTAMP(6)", fixt.DatetimeZ, datetimeMicros,
-	"timestamp", "timestamp(6)", kind.Datetime).
-	WithVersionOverrides(typetest.Override{
-		Before:     "v8.0.0",
-		PerVariant: typetest.PerVariant{NotNull: typetest.Want{Default: typetest.Is("CURRENT_TIMESTAMP(6)")}},
-	}).
-	WithWantDefault("2017-07-07 07:07:07.123456")
-
 var mysqlTypeCases = []typetest.Case{
 	typetest.NewCase("tinyint", "TINYINT", fixt.IntZ, int64(127), "tinyint", "tinyint", kind.Int).
 		WithVersionOverrides(displayWidthBefore8019("tinyint(4)")).
@@ -492,6 +314,265 @@ var mysqlTypeCases = []typetest.Case{
 		kind.Text).
 		WithMinVer("v8.0.13").
 		WithWantDefault("lower(_utf8mb4\\'SEVEN\\')"),
+
+	// Identity, sequences and generated columns.
+	// An AUTO_INCREMENT column must be a key. Each gets a table of its own.
+	typetest.NewIdentityCase("ident_tinyint", "TINYINT AUTO_INCREMENT UNIQUE", "tinyint", "tinyint", kind.Int).
+		WithWant(mysqlAutoIncrement).
+		WithVersionOverrides(displayWidthBefore8019("tinyint(4)")),
+	typetest.NewIdentityCase("ident_int", "INT AUTO_INCREMENT UNIQUE", "int", "int", kind.Int).
+		WithWant(mysqlAutoIncrement).
+		WithVersionOverrides(displayWidthBefore8019("int(11)")),
+	typetest.NewIdentityCase("ident_bigint_u", "BIGINT UNSIGNED AUTO_INCREMENT UNIQUE", "bigint", "bigint unsigned",
+		kind.Int).
+		WithWant(mysqlAutoIncrement).
+		WithVersionOverrides(displayWidthBefore8019("bigint(20) unsigned")),
+	// Generated columns arrived in MySQL 5.7.6.
+	typetest.NewGeneratedCase("gen_int_v", "INT", "GENERATED ALWAYS AS (row_id * 2) VIRTUAL",
+		[3]any{int64(2), int64(4), int64(6)}, "int", "int", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(`row_id` * 2)")}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(displayWidthBefore8019("int(11)")),
+	typetest.NewGeneratedCase("gen_int_s", "INT", "GENERATED ALWAYS AS (row_id * 2) STORED",
+		[3]any{int64(2), int64(4), int64(6)}, "int", "int", kind.Int).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(`row_id` * 2)")}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(displayWidthBefore8019("int(11)")),
+	typetest.NewGeneratedCase("gen_text", "VARCHAR(16)", "GENERATED ALWAYS AS (CONCAT('g', row_id)) VIRTUAL",
+		[3]any{"g1", "g2", "g3"}, "varchar", "varchar(16)", kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is(mysqlGenConcat)}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(mysqlGenConcatBefore8),
+	typetest.NewGeneratedCase("gen_coll", "VARCHAR(16) COLLATE utf8mb4_bin",
+		"GENERATED ALWAYS AS (CONCAT('g', row_id)) VIRTUAL", [3]any{"g1", "g2", "g3"}, "varchar", "varchar(16)",
+		kind.Text).
+		WithWant(typetest.Want{GeneratedExpr: typetest.Is(mysqlGenConcat)}).
+		WithMinVer("v5.7.6").
+		WithVersionOverrides(mysqlGenConcatBefore8).
+		WithWantCollation("utf8mb4_bin"),
+	typetest.NewCase("coll_bin", "VARCHAR(16) COLLATE utf8mb4_bin", fixt.TextZ, fixt.Text, "varchar",
+		"varchar(16)", kind.Text).
+		WithWantDefault("seven").
+		WithWantCollation("utf8mb4_bin"),
+}
+
+// These are inputs for the cases that declare a precision: a time with
+// fractional seconds, and the largest value a decimal type of that precision
+// holds.
+var (
+	datetimeMicros = time.Date(2017, 7, 7, 7, 7, 7, 123456000, time.UTC)
+	decimal5_2Max  = decimal.RequireFromString("999.99")
+	decimal10Max   = decimal.RequireFromString("9999999999")
+)
+
+// point11 and point22 are the SQL inputs for the spatial columns: POINT(1 1)
+// and POINT(2 2).
+const (
+	point11 = typetest.SQL("ST_GeomFromText('POINT(1 1)')")
+	point22 = typetest.SQL("ST_GeomFromText('POINT(2 2)')")
+)
+
+// A spatial column reads back today as a string of MySQL's internal format:
+// a 4-byte SRID (srid0), then the little-endian WKB of the value
+// (point11WKB, point22WKB).
+const (
+	srid0      = "\x00\x00\x00\x00"
+	point11WKB = "\x01\x01\x00\x00\x00" + // little-endian, type 1 (point)
+		"\x00\x00\x00\x00\x00\x00\xf0?" + // x = 1.0
+		"\x00\x00\x00\x00\x00\x00\xf0?" // y = 1.0
+	point22WKB = "\x01\x01\x00\x00\x00" + // little-endian, type 1 (point)
+		"\x00\x00\x00\x00\x00\x00\x00@" + // x = 2.0
+		"\x00\x00\x00\x00\x00\x00\x00@" // y = 2.0
+)
+
+// mysqlAutoIncrement is what an AUTO_INCREMENT column expects beyond its
+// type.
+var mysqlAutoIncrement = typetest.Want{AutoIncrement: typetest.Is(true)}
+
+// mysqlGenConcat is the generation expression MySQL reports for
+// CONCAT('g', row_id).
+const mysqlGenConcat = "concat(_utf8mb4\\'g\\',`row_id`)"
+
+// mysqlGenConcatBefore8 is the override for mysqlGenConcat on MySQL 5.7,
+// which writes the string literal without its character set introducer. The
+// change is somewhere in the 8.0 series: 8.4 is the oldest 8.x the tests run.
+var mysqlGenConcatBefore8 = typetest.Override{
+	Before: "v8.0.0",
+	Want:   typetest.Want{GeneratedExpr: typetest.Is("concat('g',`row_id`)")},
+}
+
+// displayWidthBefore8019 returns the override for an integer or YEAR column
+// type on servers before 8.0.19, which still report the display width
+// (int(11), year(4)). 8.0.19 stopped reporting it, except for TINYINT(1) and
+// ZEROFILL columns (no case here covers ZEROFILL).
+func displayWidthBefore8019(colType string) typetest.Override {
+	return typetest.Override{
+		Before: "v8.0.19",
+		Want:   typetest.Want{ColumnType: typetest.Is(colType)},
+	}
+}
+
+// binaryDefaultBefore8 returns the override for a BINARY or VARBINARY
+// column's default_value on 5.x servers, which report the default's raw
+// bytes, a BINARY column's NUL padding included, where 8.4 reports it in hex
+// (0x736576656E). The exact version of the change is unknown: the images are
+// 5.7.44 and 8.4.10.
+//
+// candidate issue (#1388): on 5.x, default_value holds raw bytes, NULs and all.
+func binaryDefaultBefore8(def string) typetest.Override {
+	return typetest.Override{
+		Before:     "v8.0.0",
+		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is(def)}},
+	}
+}
+
+// mysqlNoDefaultBefore8013 drops the Defaulted column on servers before
+// 8.0.13, which reject any default on a BLOB, TEXT, JSON or spatial column
+// (see mysqlNeedsExprDefault).
+var mysqlNoDefaultBefore8013 = typetest.Override{
+	Before:   "v8.0.13",
+	Variants: []typetest.Variant{typetest.NotNull, typetest.Nullable},
+}
+
+// TestColumnTypes_TIMESTAMP6 is TestColumnTypes for a single case,
+// TIMESTAMP(6), which runs in a table of its own. It's the same harness and
+// the same checks as TestColumnTypes; only the table differs.
+//
+// The reason is MySQL's handling of TIMESTAMP columns on the 5.x images,
+// where explicit_defaults_for_timestamp is off (checkMySQLSettings pins
+// this). With that setting off, MySQL gives TIMESTAMP columns implicit
+// defaults, by position in the table:
+//
+//   - the first TIMESTAMP column in the table, unless it's declared NULL or
+//     declares a DEFAULT or ON UPDATE, gets
+//     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;
+//   - every later TIMESTAMP column, unless it's declared NULL or declares a
+//     DEFAULT, gets DEFAULT '0000-00-00 00:00:00'.
+//
+// Only the first TIMESTAMP column can get CURRENT_TIMESTAMP: if it's declared
+// NULL, no column does. TestColumnTypes's first TIMESTAMP column is
+// col_timestamp, declared NOT NULL, so a TIMESTAMP(6) NOT NULL column in that
+// table would be a later one, and get the zero-date default. The 5.7 image's strict sql_mode
+// (NO_ZERO_DATE) rejects that, so CREATE TABLE fails for the whole table:
+// "Error 1067 (42000): Invalid default value for 'col_timestamp_6'". In a
+// table of its own, col_timestamp_6 is the first TIMESTAMP column, gets the
+// CURRENT_TIMESTAMP default instead, and the table can be created on
+// every version. The nullable column, declared NULL explicitly, gets no
+// implicit default on any version.
+//
+// MySQL 8.0 turned explicit_defaults_for_timestamp on by default, so on 8 and
+// 9 neither column gets an implicit default, and TIMESTAMP(6) could share the
+// main table. Keeping it here on every version keeps it one case, with one set
+// of expectations.
+func TestColumnTypes_TIMESTAMP6(t *testing.T) {
+	t.Parallel()
+
+	typetest.Run(t, mysqlTimestamp6Config)
+}
+
+// mysqlTimestamp6Config is the typetest configuration for
+// TestColumnTypes_TIMESTAMP6.
+var mysqlTimestamp6Config = typetest.Config{
+	Handle:          sakila.My,
+	RowIDDecl:       "INT NOT NULL PRIMARY KEY",
+	Cases:           []typetest.Case{mysqlTimestamp6Case},
+	CheckSettings:   checkMySQLSettings,
+	Literal:         mysqlLiteral,
+	DefaultExpr:     mysqlDefaultExpr,
+	DDLPrelude:      []string{mysqlDDLPrelude},
+	DDLCheckSession: []string{mysqlCheckSession},
+}
+
+// mysqlTimestamp6Case is the TIMESTAMP(6) case for TestColumnTypes_TIMESTAMP6.
+// On the 5.x images its NOT NULL column, the first TIMESTAMP column in its
+// table, gets the implicit default MySQL gives that column.
+var mysqlTimestamp6Case = typetest.NewCase("timestamp_6", "TIMESTAMP(6)", fixt.DatetimeZ, datetimeMicros,
+	"timestamp", "timestamp(6)", kind.Datetime).
+	WithVersionOverrides(typetest.Override{
+		Before:     "v8.0.0",
+		PerVariant: typetest.PerVariant{NotNull: typetest.Want{Default: typetest.Is("CURRENT_TIMESTAMP(6)")}},
+	}).
+	WithWantDefault("2017-07-07 07:07:07.123456")
+
+// mysqlDDLPrelude starts the generated DDL file: MySQL reads a TIMESTAMP
+// literal in the session's time zone, and the literals are UTC.
+const mysqlDDLPrelude = "SET time_zone = '+00:00'"
+
+// mysqlCheckSession sets the ddl subtest's session to an odd time zone (see
+// typetest.Config.DDLCheckSession), as an offset, which works on any server,
+// with or without its time zone tables loaded.
+const mysqlCheckSession = "SET time_zone = '" + typetest.CheckTimeZoneOffset + "'"
+
+// mysqlDefaultExpr writes lit as the default expression of a Defaulted
+// column. MySQL 8.0.13+ accepts a default on a BLOB, TEXT, JSON or spatial
+// column only as an expression, in parentheses, and needs parentheses around
+// any expression default, such as a SQL input. Other literals are used as is.
+func mysqlDefaultExpr(col typetest.Column, lit string) string {
+	if _, ok := col.Case.Val.(typetest.SQL); ok || mysqlNeedsExprDefault(col.Case.Decl) {
+		return "(" + lit + ")"
+	}
+	return lit
+}
+
+// mysqlNeedsExprDefault reports whether a column declared decl can take a
+// default only as an expression: a BLOB, TEXT, JSON or spatial column. Before
+// 8.0.13, MySQL rejects any default on those types.
+func mysqlNeedsExprDefault(decl string) bool {
+	switch base, _, _ := strings.Cut(strings.ToUpper(decl), "("); base {
+	case "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB",
+		"TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT",
+		"JSON",
+		"GEOMETRY", "POINT", "LINESTRING", "POLYGON",
+		"MULTIPOINT", "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION":
+		return true
+	default:
+		return false
+	}
+}
+
+// TestMySQLDefaultExpr checks which default literals mysqlDefaultExpr puts in
+// parentheses: one for a BLOB, TEXT, JSON or spatial column, and any SQL
+// input. It needs no database.
+func TestMySQLDefaultExpr(t *testing.T) {
+	col := func(decl string, val any) typetest.Column {
+		return typetest.Column{Case: &typetest.Case{Decl: decl, Val: val}}
+	}
+	require.Equal(t, "7", mysqlDefaultExpr(col("INT", int64(7)), "7"))
+	require.Equal(t, "'seven'", mysqlDefaultExpr(col("VARCHAR(16)", "seven"), "'seven'"))
+	// MySQL 8.0.13+ takes a default for these types only as an expression.
+	require.Equal(t, "('seven')", mysqlDefaultExpr(col("TEXT", "seven"), "'seven'"))
+	require.Equal(t, "('seven')", mysqlDefaultExpr(col("LONGTEXT", "seven"), "'seven'"))
+	require.Equal(t, "(X'7365')", mysqlDefaultExpr(col("BLOB", []byte("se")), "X'7365'"))
+	require.Equal(t, `('{"val": 7}')`, mysqlDefaultExpr(col("JSON", `{"val": 7}`), `'{"val": 7}'`))
+	// A SQL input is an expression, whatever the type.
+	require.Equal(t, "(ST_GeomFromText('POINT(2 2)'))",
+		mysqlDefaultExpr(col("POINT", point22), "ST_GeomFromText('POINT(2 2)')"))
+}
+
+// mysqlLiteral renders the inputs MySQL writes differently from
+// typetest.DefaultLiteral: bytes, as a hex literal (X'7365'), and strings with
+// backslashes escaped, since MySQL reads a backslash in a string literal as an
+// escape.
+func mysqlLiteral(_ typetest.Column, v any) (string, bool) {
+	switch v := v.(type) {
+	case []byte:
+		if v != nil {
+			return "X'" + hex.EncodeToString(v) + "'", true
+		}
+	case string:
+		return "'" + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), "'", "''") + "'", true
+	}
+	return "", false
+}
+
+// TestMySQLLiteral checks the SQL literal mysqlLiteral renders for a string
+// in the generated DDL file: backslashes escaped and single quotes doubled.
+// It needs no database.
+func TestMySQLLiteral(t *testing.T) {
+	// MySQL reads a backslash in a string literal as an escape.
+	got, ok := mysqlLiteral(typetest.Column{Case: &typetest.Case{Decl: "TEXT"}}, `a\nb'c`)
+	require.True(t, ok)
+	require.Equal(t, `'a\\nb''c'`, got)
 }
 
 // mysqlSettings are the server settings the expectations in mysqlTypeCases
@@ -578,39 +659,43 @@ func checkMySQLSettings(ctx context.Context, db sqlz.DB, serverVer string) error
 	return nil
 }
 
-var (
-	datetimeMicros = time.Date(2017, 7, 7, 7, 7, 7, 123456000, time.UTC)
-	decimal5_2Max  = decimal.RequireFromString("999.99")
-	decimal10Max   = decimal.RequireFromString("9999999999")
-)
-
-// point11 and point22 are the SQL inputs for the spatial columns: POINT(1 1)
-// and POINT(2 2).
-const (
-	point11 = typetest.SQL("ST_GeomFromText('POINT(1 1)')")
-	point22 = typetest.SQL("ST_GeomFromText('POINT(2 2)')")
-)
-
-// A spatial column reads back today as a string of MySQL's internal format:
-// a 4-byte SRID (srid0), then the little-endian WKB of the value
-// (point11WKB, point22WKB).
-const (
-	srid0      = "\x00\x00\x00\x00"
-	point11WKB = "\x01\x01\x00\x00\x00" + // little-endian, type 1 (point)
-		"\x00\x00\x00\x00\x00\x00\xf0?" + // x = 1.0
-		"\x00\x00\x00\x00\x00\x00\xf0?" // y = 1.0
-	point22WKB = "\x01\x01\x00\x00\x00" + // little-endian, type 1 (point)
-		"\x00\x00\x00\x00\x00\x00\x00@" + // x = 2.0
-		"\x00\x00\x00\x00\x00\x00\x00@" // y = 2.0
-)
-
-// displayWidthBefore8019 returns the override for an integer or YEAR column
-// type on servers before 8.0.19, which still report the display width
-// (int(11), year(4)). 8.0.19 stopped reporting it, except for TINYINT(1) and
-// ZEROFILL columns (no case here covers ZEROFILL).
-func displayWidthBefore8019(colType string) typetest.Override {
-	return typetest.Override{
-		Before: "v8.0.19",
-		Want:   typetest.Want{ColumnType: typetest.Is(colType)},
+// TestCheckMySQLSettings_TimeZone checks that checkMySQLSettings rejects a
+// session whose time zone isn't UTC: MySQL reads a TIMESTAMP default literal
+// in the session's time zone when it creates the table.
+func TestCheckMySQLSettings_TimeZone(t *testing.T) {
+	tu.SkipShort(t, true)
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.My) {
+		t.Skipf("source %s not configured", sakila.My)
 	}
+	src := th.Source(sakila.My)
+	serverVer, err := th.Open(src).DBSemver(th.Context)
+	require.NoError(t, err)
+
+	conn, err := th.OpenDB(src).Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		// Discard the connection, so its session time zone doesn't leak
+		// into the pool.
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Close()
+	})
+
+	// Europe/London is at UTC+0 in winter, but reads the July 2017 literals
+	// at +01:00: the check is of the zone, not of today's offset.
+	for _, tz := range []string{"+05:45", "Europe/London"} {
+		_, err = conn.ExecContext(th.Context, "SET time_zone = '"+tz+"'")
+		require.NoError(t, err)
+		err = checkMySQLSettings(th.Context, conn, serverVer)
+		require.Error(t, err, tz)
+		require.Contains(t, err.Error(), "time zone", tz)
+	}
+
+	_, err = conn.ExecContext(th.Context, "SET time_zone = 'SYSTEM'")
+	require.NoError(t, err)
+	require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer), "the images' system time zone is UTC")
+
+	_, err = conn.ExecContext(th.Context, "SET time_zone = '+00:00'")
+	require.NoError(t, err)
+	require.NoError(t, checkMySQLSettings(th.Context, conn, serverVer))
 }
