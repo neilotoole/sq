@@ -141,7 +141,13 @@ CREATE TABLE coltypes (
   col_expr_rand_d FLOAT DEFAULT RAND() NOT NULL,
   col_expr_suser_sname_d NVARCHAR(128) DEFAULT SUSER_SNAME() NOT NULL,
   col_expr_seven_d INT DEFAULT (1 + 6) NOT NULL,
-  col_expr_lower_d NVARCHAR(20) DEFAULT LOWER(N'SEVEN') NOT NULL
+  col_expr_lower_d NVARCHAR(20) DEFAULT LOWER(N'SEVEN') NOT NULL,
+  col_gen_int_g AS (row_id * 2),
+  col_gen_int_p_g AS (row_id * 2) PERSISTED,
+  col_gen_text_g AS (CONCAT('g', row_id)),
+  col_coll_bin NVARCHAR(16) COLLATE Latin1_General_BIN NOT NULL,
+  col_coll_bin_n NVARCHAR(16) COLLATE Latin1_General_BIN NULL,
+  col_coll_bin_d NVARCHAR(16) COLLATE Latin1_General_BIN DEFAULT N'seven' NOT NULL
 );
 
 INSERT INTO coltypes (
@@ -225,7 +231,9 @@ INSERT INTO coltypes (
   col_geometry,
   col_geometry_n,
   col_geography,
-  col_geography_n
+  col_geography_n,
+  col_coll_bin,
+  col_coll_bin_n
 ) VALUES (
   -- row_id
   1,
@@ -388,7 +396,11 @@ INSERT INTO coltypes (
   -- col_geography
   geography::STGeomFromText('POINT(1 1)', 4326),
   -- col_geography_n
-  geography::STGeomFromText('POINT(1 1)', 4326)
+  geography::STGeomFromText('POINT(1 1)', 4326),
+  -- col_coll_bin
+  N'',
+  -- col_coll_bin_n
+  N''
 );
 
 INSERT INTO coltypes (
@@ -472,7 +484,9 @@ INSERT INTO coltypes (
   col_geometry,
   col_geometry_n,
   col_geography,
-  col_geography_n
+  col_geography_n,
+  col_coll_bin,
+  col_coll_bin_n
 ) VALUES (
   -- row_id
   2,
@@ -635,7 +649,11 @@ INSERT INTO coltypes (
   -- col_geography
   geography::STGeomFromText('POINT(2 2)', 4326),
   -- col_geography_n
-  geography::STGeomFromText('POINT(2 2)', 4326)
+  geography::STGeomFromText('POINT(2 2)', 4326),
+  -- col_coll_bin
+  N'seven',
+  -- col_coll_bin_n
+  N'seven'
 );
 
 INSERT INTO coltypes (
@@ -719,7 +737,9 @@ INSERT INTO coltypes (
   col_geometry,
   col_geometry_n,
   col_geography,
-  col_geography_n
+  col_geography_n,
+  col_coll_bin,
+  col_coll_bin_n
 ) VALUES (
   -- row_id
   3,
@@ -882,5 +902,167 @@ INSERT INTO coltypes (
   -- col_geography
   geography::STGeomFromText('POINT(2 2)', 4326),
   -- col_geography_n
+  NULL,
+  -- col_coll_bin
+  N'seven',
+  -- col_coll_bin_n
   NULL
+);
+
+CREATE TABLE coltypes_ident_tinyint (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_tinyint_i TINYINT IDENTITY(1,1) NOT NULL
+);
+
+INSERT INTO coltypes_ident_tinyint (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_tinyint (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_tinyint (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE TABLE coltypes_ident_smallint (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_smallint_i SMALLINT IDENTITY(1,1) NOT NULL
+);
+
+INSERT INTO coltypes_ident_smallint (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_smallint (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_smallint (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE TABLE coltypes_ident_int (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_int_i INT IDENTITY(1,1) NOT NULL
+);
+
+INSERT INTO coltypes_ident_int (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_int (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_int (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE TABLE coltypes_ident_bigint (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_bigint_i BIGINT IDENTITY(1,1) NOT NULL
+);
+
+INSERT INTO coltypes_ident_bigint (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_bigint (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_bigint (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE TABLE coltypes_ident_decimal (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_ident_decimal_i DECIMAL(10,0) IDENTITY(1,1) NOT NULL
+);
+
+INSERT INTO coltypes_ident_decimal (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_ident_decimal (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_ident_decimal (
+  row_id
+) VALUES (
+  -- row_id
+  3
+);
+
+CREATE SEQUENCE coltypes_seq_int_seq AS INT START WITH 1;
+
+CREATE TABLE coltypes_seq_int (
+  row_id INT NOT NULL PRIMARY KEY,
+  col_seq_int_i INT DEFAULT NEXT VALUE FOR coltypes_seq_int_seq NOT NULL
+);
+
+INSERT INTO coltypes_seq_int (
+  row_id
+) VALUES (
+  -- row_id
+  1
+);
+
+INSERT INTO coltypes_seq_int (
+  row_id
+) VALUES (
+  -- row_id
+  2
+);
+
+INSERT INTO coltypes_seq_int (
+  row_id
+) VALUES (
+  -- row_id
+  3
 );

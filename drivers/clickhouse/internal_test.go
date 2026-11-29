@@ -211,6 +211,113 @@ func TestExtractClickHouseCheckConstraints(t *testing.T) {
 				{"c", "\"a\\\")b\" > 0"},
 			},
 		},
+		{
+			// ClickHouse stores the CHECK expression as it formats it, without
+			// parentheses of its own: on 26.3 and earlier even a
+			// parenthesized declaration such as CHECK (price > 0) reads back as
+			// below.
+			name: "unparenthesized expression",
+			ddl: "CREATE TABLE sakila.chk_t (`id` Int64, `price` Decimal(10, 2), CONSTRAINT chk_price_pos" +
+				" CHECK price > 0) ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			tblName: "chk_t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"chk_price_pos", "price > 0"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 both report it. An expression that starts with
+			// a parenthesis but doesn't end with its match is not a wrapped
+			// one: the clause is the whole expression, not "age >= 0". One
+			// that starts with a function call has no CHECK ( at all.
+			name: "unparenthesized expressions, several",
+			ddl: "CREATE TABLE sakila.chk_t (`id` Int64, `age` Int32, `name` String," +
+				" CONSTRAINT chk_age CHECK (age >= 0) AND (age <= 150)," +
+				" CONSTRAINT `chk name` CHECK name != ',)'," +
+				" CONSTRAINT c3 CHECK length(name) < 10) ENGINE = MergeTree ORDER BY id" +
+				" SETTINGS index_granularity = 8192",
+			tblName: "chk_t",
+			wantLen: 3,
+			wantCons: []wantConstraint{
+				{"chk_age", "(age >= 0) AND (age <= 150)"},
+				{"chk name", "name != ',)'"},
+				{"c3", "length(name) < 10"},
+			},
+		},
+		{
+			// A comma inside a function call's arguments doesn't end the
+			// expression; only one at the column list's own level does.
+			name: "comma inside function arguments",
+			ddl: "CREATE TABLE t (`id` Int64, `name` String," +
+				" CONSTRAINT c CHECK position(name, 'x') = 0, `other` Int32) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", "position(name, 'x') = 0"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 report it. A comma inside an array literal
+			// doesn't end the expression.
+			name: "comma inside array literal",
+			ddl: "CREATE TABLE sakila.chk_arr (`id` Int64, `tags` Array(String)," +
+				" CONSTRAINT c_arr CHECK tags != ['x', 'y'], CONSTRAINT c_next CHECK id > 0)" +
+				" ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			tblName: "chk_arr",
+			wantLen: 2,
+			wantCons: []wantConstraint{
+				{"c_arr", "tags != ['x', 'y']"},
+				{"c_next", "id > 0"},
+			},
+		},
+		{
+			// A comma inside a map literal doesn't end the expression either.
+			name: "comma inside map literal",
+			ddl: "CREATE TABLE t (`id` Int64, `m` Map(String, Int32)," +
+				" CONSTRAINT c CHECK m != {'a': 1, 'b': 2}, `n` Int32) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", "m != {'a': 1, 'b': 2}"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 report it. Text in a comment that looks like a
+			// constraint, with or without parentheses, isn't one.
+			name: "constraint-like text in a column comment",
+			ddl: "CREATE TABLE sakila.chk_cmt (`id` Int64 COMMENT 'CONSTRAINT fake CHECK id > 0'," +
+				" `price` Int32 COMMENT 'CONSTRAINT fake2 CHECK (price > 0)'," +
+				" CONSTRAINT real_chk CHECK price > 0) ENGINE = MergeTree ORDER BY id" +
+				" SETTINGS index_granularity = 8192",
+			tblName: "chk_cmt",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"real_chk", "price > 0"},
+			},
+		},
+		{
+			// A quoted constraint name that looks like a header is still the
+			// one constraint.
+			name: "constraint-like quoted constraint name",
+			ddl: "CREATE TABLE t (`id` Int64," +
+				" CONSTRAINT `CONSTRAINT x CHECK y` CHECK id > 0) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"CONSTRAINT x CHECK y", "id > 0"},
+			},
+		},
+		{
+			// Malformed DDL with no end to the expression: the name is still
+			// surfaced, with an empty clause.
+			name:    "unterminated expression",
+			ddl:     "CREATE TABLE t (`id` Int64, CONSTRAINT c CHECK id > (0",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", ""},
+			},
+		},
 	}
 
 	for _, tc := range testCases {

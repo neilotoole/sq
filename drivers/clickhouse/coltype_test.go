@@ -19,6 +19,20 @@ import (
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
+// This file is the ClickHouse entry in the column-type test suite. Every SQL
+// driver has a coltype_test.go that declares one case per column type and
+// hands the cases to the shared harness in testh/typetest. The files share a
+// layout:
+//
+//   - TestColumnTypes and TestColumnTypesDDL, the entry points.
+//   - chConfig, the typetest.Config that ties the rest of the file together.
+//   - chTypeCases, the case table, then the values and helpers its cases use.
+//   - The Config hooks (chColumnDecl, chLiteral, checkCHSettings), each
+//     followed by its test, if it has one.
+//
+// See the typetest package doc for what a case is and what the harness checks,
+// and testh/typetest/README.md for how to write one.
+
 // TestColumnTypes checks what sq reports for each ClickHouse column type: the
 // inspect fields, the query result kind, and the values read back. The
 // expectations record current behavior, including values known to be wrong,
@@ -38,13 +52,6 @@ func TestColumnTypesDDL(t *testing.T) {
 	typetest.CheckDDL(t, "testdata/coltypes.ddl", "ClickHouse 26", typetest.DDLTable{Name: "coltypes", Config: chConfig})
 }
 
-func TestCHLiteral(t *testing.T) {
-	// ClickHouse reads a backslash in a string literal as an escape.
-	got, ok := chLiteral(typetest.Column{Case: &typetest.Case{Decl: "String"}}, `a\nb'c`)
-	require.True(t, ok)
-	require.Equal(t, `'a\\nb''c'`, got)
-}
-
 // chConfig is the typetest configuration for ClickHouse.
 var chConfig = typetest.Config{
 	Handle:        sakila.CH,
@@ -62,92 +69,9 @@ var chConfig = typetest.Config{
 	DDLCheckSession: []string{"SET session_timezone = '" + typetest.CheckTimeZone + "'"},
 }
 
-// chLiteral renders the inputs ClickHouse writes differently from
-// typetest.DefaultLiteral: a DateTime or DateTime64 value as a full date and
-// time, which ClickHouse requires for those types even at midnight; and
-// decimals and floats as quoted strings. ClickHouse parses a quoted number
-// exactly as the column's type. Unquoted, 9999999.99 is read as a float and
-// overflows Decimal(9, 2), and once a comment in the VALUES list sends
-// ClickHouse to its expression parser, 7.7 reads back from a Nullable(Float32)
-// column as NULL. Strings have backslashes escaped, since ClickHouse reads a
-// backslash in a string literal as an escape.
-func chLiteral(col typetest.Column, v any) (string, bool) {
-	switch v := v.(type) {
-	case time.Time:
-		if strings.HasPrefix(col.Case.Decl, "DateTime") {
-			return "'" + v.UTC().Format("2006-01-02 15:04:05.999999999") + "'", true
-		}
-	case decimal.Decimal:
-		return "'" + v.String() + "'", true
-	case float64:
-		return "'" + strconv.FormatFloat(v, 'g', -1, 64) + "'", true
-	case string:
-		return "'" + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), "'", "''") + "'", true
-	}
-	return "", false
-}
-
-// checkCHSettings verifies that the server's time zone is UTC, as the
-// expectations assume: clickhouse-go returns a DateTime column declared
-// without a time zone in the server's time zone, and the comparison is
-// sensitive to the time.Time's location.
-func checkCHSettings(ctx context.Context, db sqlz.DB, serverVer string) error {
-	var tz string
-	if err := db.QueryRowContext(ctx, "SELECT timezone()").Scan(&tz); err != nil {
-		return errz.Err(err)
-	}
-	if tz != "UTC" {
-		return errz.Errorf("ClickHouse %s: server time zone is {%s}, expected {UTC}", serverVer, tz)
-	}
-	return nil
-}
-
-// chColumnDecl declares a column the ClickHouse way: columns are NOT NULL by
-// default, and a nullable column wraps its type in Nullable(T). For
-// LowCardinality(T), which can't be wrapped, the nullable form wraps the inner
-// type instead: LowCardinality(Nullable(T)).
-func chColumnDecl(decl string, v typetest.Variant, defaultExpr string) string {
-	switch v {
-	case typetest.Defaulted:
-		return decl + " DEFAULT " + defaultExpr
-	case typetest.Nullable:
-		if inner, ok := strings.CutPrefix(decl, "LowCardinality("); ok {
-			return "LowCardinality(Nullable(" + inner + ")"
-		}
-		return "Nullable(" + decl + ")"
-	case typetest.NotNull:
-		return decl
-	default:
-		return decl
-	}
-}
-
-// withNullableColumnTypes returns cases with the expected column_type of each
-// nullable column set to Nullable(T), T being the case's column_type, which is
-// how ClickHouse reports a nullable column. A case that sets its nullable
-// column_type itself is left alone.
-func withNullableColumnTypes(cases []typetest.Case) []typetest.Case {
-	out := make([]typetest.Case, len(cases))
-	for i, c := range cases {
-		out[i] = c
-		if c.PerVariant.Nullable.ColumnType.Set || !c.Creates(typetest.Nullable) {
-			continue
-		}
-		out[i] = c.WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{
-			ColumnType: typetest.Is("Nullable(" + c.Want.ColumnType.Val + ")"),
-		}})
-	}
-	return out
-}
-
-// chNetIPScanErr is the error from querying an IPv4 or IPv6 column.
-const chNetIPScanErr = "unsupported Scan, storing driver.Value type net.IP into type *string"
-
-var (
-	chDatetimeMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
-	chDecimal9_2Max  = decimal.RequireFromString("9999999.99")
-)
-
+// chTypeCases are the ClickHouse column-type cases, one per type declaration.
+// TestColumnTypes runs them, and TestColumnTypesDDL checks
+// testdata/coltypes.ddl against them.
 var chTypeCases = []typetest.Case{
 	typetest.NewCase("int8", "Int8", fixt.IntZ, int64(math.MaxInt8), "Int8", "Int8", kind.Int).
 		WithWantDefault("127"),
@@ -299,7 +223,13 @@ var chTypeCases = []typetest.Case{
 			Zero:     typetest.WantNull(),
 			Val:      typetest.WantNull(),
 		}).
-		WithWantDefault("tuple(7, 'seven')"),
+		WithWantDefault("tuple(7, 'seven')").
+		// Before 26.3, the default is reported without the function name.
+		// The change is somewhere after 25.8.
+		WithVersionOverrides(typetest.Override{
+			Before:     "v26.3.0",
+			PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("(7, 'seven')")}},
+		}),
 
 	// Expression defaults.
 	// A value that changes every row is checked only as a non-NULL value of
@@ -317,12 +247,143 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("generateUUIDv4()"),
 	typetest.NewExprCase("expr_rand", "UInt32", "rand()", typetest.NotNullOf[int64](), "UInt32", "UInt32", kind.Int).
 		WithWantDefault("rand()"),
-	// ClickHouse evaluates a default without a user, so currentUser() is
-	// empty, in its own client too.
-	typetest.NewExprCase("expr_current_user", "String", "currentUser()", "", "String", "String", kind.Text).
+	// currentUser() is the connecting user.
+	typetest.NewExprCase("expr_current_user", "String", "currentUser()", "sakila", "String", "String", kind.Text).
 		WithWantDefault("currentUser()"),
 	typetest.NewExprCase("expr_seven", "Int32", "1 + 6", int64(7), "Int32", "Int32", kind.Int).
 		WithWantDefault("1 + 6"),
 	typetest.NewExprCase("expr_lower", "String", "lower('SEVEN')", "seven", "String", "String", kind.Text).
 		WithWantDefault("lower('SEVEN')"),
+
+	// Identity, sequences and generated columns.
+	// ClickHouse has no identity or auto-increment columns. Its generated
+	// columns are MATERIALIZED (computed on insert and stored) and ALIAS
+	// (computed on read).
+	//
+	// candidate issue (#1388): MATERIALIZED and ALIAS columns aren't flagged
+	// Generated: their expression is reported as default_value, and
+	// generated_expr is empty.
+	typetest.NewGeneratedCase("gen_mat", "Int64", "MATERIALIZED row_id * 2", [3]any{int64(2), int64(4), int64(6)},
+		"Int64", "Int64", kind.Int).
+		WithWant(chGenerated("row_id * 2")),
+	typetest.NewGeneratedCase("gen_alias", "Int64", "ALIAS row_id * 2", [3]any{int64(2), int64(4), int64(6)},
+		"Int64", "Int64", kind.Int).
+		WithWant(chGenerated("row_id * 2")),
+	typetest.NewGeneratedCase("gen_text", "String", "MATERIALIZED concat('g', toString(row_id))",
+		[3]any{"g1", "g2", "g3"}, "String", "String", kind.Text).
+		WithWant(chGenerated("concat('g', toString(row_id))")),
+}
+
+// These are inputs for the cases that declare a precision: a time with
+// fractional seconds, and the largest value a decimal type of that precision
+// holds.
+var (
+	chDatetimeMillis = time.Date(2017, 7, 7, 7, 7, 7, 123000000, time.UTC)
+	chDecimal9_2Max  = decimal.RequireFromString("9999999.99")
+)
+
+// chNetIPScanErr is the error from querying an IPv4 or IPv6 column.
+const chNetIPScanErr = "unsupported Scan, storing driver.Value type net.IP into type *string"
+
+// chGenerated returns what a MATERIALIZED or ALIAS column of expression expr
+// expects today: not flagged Generated, expr as its default_value, and NOT
+// NULL, as ClickHouse columns are unless declared Nullable(T).
+func chGenerated(expr string) typetest.Want {
+	return typetest.Want{
+		Generated:     typetest.Is(false),
+		GeneratedExpr: typetest.Is(""),
+		Default:       typetest.Is(expr),
+		Nullable:      typetest.Is(false),
+	}
+}
+
+// withNullableColumnTypes returns cases with the expected column_type of each
+// nullable column set to Nullable(T), T being the case's column_type, which is
+// how ClickHouse reports a nullable column. A case that sets its nullable
+// column_type itself is left alone.
+func withNullableColumnTypes(cases []typetest.Case) []typetest.Case {
+	out := make([]typetest.Case, len(cases))
+	for i, c := range cases {
+		out[i] = c
+		if c.PerVariant.Nullable.ColumnType.Set || !c.Creates(typetest.Nullable) {
+			continue
+		}
+		out[i] = c.WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{
+			ColumnType: typetest.Is("Nullable(" + c.Want.ColumnType.Val + ")"),
+		}})
+	}
+	return out
+}
+
+// chColumnDecl declares a column the ClickHouse way: columns are NOT NULL by
+// default, and a nullable column wraps its type in Nullable(T). For
+// LowCardinality(T), which can't be wrapped, the nullable form wraps the inner
+// type instead: LowCardinality(Nullable(T)). A generated column is decl
+// followed by its clause, such as MATERIALIZED row_id * 2.
+func chColumnDecl(decl string, v typetest.Variant, expr string) string {
+	switch v {
+	case typetest.Defaulted:
+		return decl + " DEFAULT " + expr
+	case typetest.Generated:
+		return decl + " " + expr
+	case typetest.Nullable:
+		if inner, ok := strings.CutPrefix(decl, "LowCardinality("); ok {
+			return "LowCardinality(Nullable(" + inner + ")"
+		}
+		return "Nullable(" + decl + ")"
+	case typetest.NotNull, typetest.Identity:
+		return decl
+	default:
+		return decl
+	}
+}
+
+// chLiteral renders the inputs ClickHouse writes differently from
+// typetest.DefaultLiteral: a DateTime or DateTime64 value as a full date and
+// time, which ClickHouse requires for those types even at midnight; and
+// decimals and floats as quoted strings. ClickHouse parses a quoted number
+// exactly as the column's type. Unquoted, 9999999.99 is read as a float and
+// overflows Decimal(9, 2), and once a comment in the VALUES list sends
+// ClickHouse to its expression parser, 7.7 reads back from a Nullable(Float32)
+// column as NULL. Strings have backslashes escaped, since ClickHouse reads a
+// backslash in a string literal as an escape.
+func chLiteral(col typetest.Column, v any) (string, bool) {
+	switch v := v.(type) {
+	case time.Time:
+		if strings.HasPrefix(col.Case.Decl, "DateTime") {
+			return "'" + v.UTC().Format("2006-01-02 15:04:05.999999999") + "'", true
+		}
+	case decimal.Decimal:
+		return "'" + v.String() + "'", true
+	case float64:
+		return "'" + strconv.FormatFloat(v, 'g', -1, 64) + "'", true
+	case string:
+		return "'" + strings.ReplaceAll(strings.ReplaceAll(v, `\`, `\\`), "'", "''") + "'", true
+	}
+	return "", false
+}
+
+// TestCHLiteral checks the SQL literal chLiteral renders for a string in the
+// generated DDL file: backslashes escaped and single quotes doubled. It needs
+// no database.
+func TestCHLiteral(t *testing.T) {
+	// ClickHouse reads a backslash in a string literal as an escape.
+	got, ok := chLiteral(typetest.Column{Case: &typetest.Case{Decl: "String"}}, `a\nb'c`)
+	require.True(t, ok)
+	require.Equal(t, `'a\\nb''c'`, got)
+}
+
+// checkCHSettings verifies that the server's time zone is UTC, as the
+// expectations assume: clickhouse-go returns a DateTime column declared
+// without a time zone in the server's time zone, and the comparison is
+// sensitive to the time.Time's location.
+func checkCHSettings(ctx context.Context, db sqlz.DB, serverVer string) error {
+	var tz string
+	if err := db.QueryRowContext(ctx, "SELECT timezone()").Scan(&tz); err != nil {
+		return errz.Err(err)
+	}
+	if tz != "UTC" {
+		return errz.Errorf("ClickHouse %s: server time zone is {%s}, expected {UTC}", serverVer, tz)
+	}
+	return nil
 }

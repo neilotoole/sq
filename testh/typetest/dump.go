@@ -81,7 +81,9 @@ func dumpQuery(th *testh.Helper, src *source.Source, query string) (kind.Kind, [
 
 // formatActual formats what col actually reports: its inspect metadata md,
 // its query result kind, and its values in row order as Go literals, or
-// queryErr if the query failed. In default_value, tbl, the table name as the
+// queryErr if the query failed. Besides the type fields, it prints the
+// identity, auto_increment and generated flags, generated_expr and
+// collation. In default_value and generated_expr, tbl, the table name as the
 // database reports it, is replaced by TableToken, so that the output can be
 // pasted as an expectation.
 func formatActual(col Column, md *metadata.Column, tbl string, queryKind kind.Kind, vals []any,
@@ -100,9 +102,11 @@ func formatActual(col Column, md *metadata.Column, tbl string, queryKind kind.Ki
 	}
 
 	return fmt.Sprintf("%s (%s, %s): base_type %q, column_type %q, kind %s, nullable %t, "+
-		"default_value %q, query kind %s, values %s",
+		"default_value %q, identity %t, auto_increment %t, generated %t, generated_expr %q, collation %q, "+
+		"query kind %s, values %s",
 		col.Name, col.Case.Decl, col.Variant, md.BaseType, md.ColumnType, md.Kind, md.Nullable,
-		defaultWithToken(md.DefaultValue, tbl), queryKind, valStr)
+		defaultWithToken(md.DefaultValue, tbl), md.Identity, md.AutoIncrement, md.Generated,
+		defaultWithToken(md.GeneratedExpr, tbl), md.Collation, queryKind, valStr)
 }
 
 // fmtGoValue formats a record value as the dump and the value checks show
@@ -168,6 +172,9 @@ func withDumpPlaceholderDefaults(cases []Case) []Case {
 		c := &out[i]
 		if !c.Want.Default.Set && !c.PerVariant.Defaulted.Default.Set {
 			c.PerVariant.Defaulted.Default = Is(dumpPlaceholderDefault)
+		}
+		if c.Creates(Generated) && !c.Want.GeneratedExpr.Set && !c.PerVariant.Generated.GeneratedExpr.Set {
+			c.PerVariant.Generated.GeneratedExpr = Is(dumpPlaceholderDefault)
 		}
 	}
 	return out

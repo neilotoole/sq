@@ -1,6 +1,7 @@
 package typetest_test
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -335,5 +336,48 @@ func TestRenderStatements_ExprCase(t *testing.T) {
 	require.Len(t, stmts, 4, "CREATE TABLE and three INSERTs")
 	for _, stmt := range stmts[1:] {
 		require.NotContains(t, stmt, "col_expr_seven_d")
+	}
+}
+
+func TestRenderStatements_Generated(t *testing.T) {
+	cfg := typetest.Config{
+		RowIDDecl: "INT",
+		Cases: []typetest.Case{
+			intCase("a").WithVariants(typetest.NotNull),
+			typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+				[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int).
+				WithWant(typetest.Want{GeneratedExpr: typetest.Is("(row_id * 2)")}),
+		},
+	}
+	stmts, err := typetest.RenderStatements(cfg, "t1", "v9.1.0")
+	require.NoError(t, err)
+	require.Contains(t, stmts[0], "  col_gen_int_g INTEGER GENERATED ALWAYS AS (row_id * 2) STORED\n")
+	require.Len(t, stmts, 4, "CREATE TABLE and three INSERTs")
+	for _, stmt := range stmts[1:] {
+		require.NotContains(t, stmt, "col_gen_int_g")
+	}
+}
+
+func TestRenderStatements_Identity(t *testing.T) {
+	seq := typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "INTEGER", "INTEGER",
+		kind.Int)
+	seq.Setup = []string{"CREATE SEQUENCE {table}_seq"}
+	seq.Teardown = []string{"DROP SEQUENCE {table}_seq"}
+	cfg := typetest.Config{
+		RowIDDecl:         "INTEGER NOT NULL PRIMARY KEY",
+		IdentityRowIDDecl: "INTEGER NOT NULL",
+		Cases:             []typetest.Case{intCase("int").WithVariants(typetest.NotNull), seq},
+	}
+	stmts, err := typetest.RenderStatements(cfg, "coltypes", "v9.1.0")
+	require.NoError(t, err)
+	require.Len(t, stmts, 9)
+	require.Equal(t, "CREATE TABLE coltypes (\n  row_id INTEGER NOT NULL PRIMARY KEY,\n  col_int INT NOT NULL\n)",
+		stmts[0])
+	require.Equal(t, "CREATE SEQUENCE coltypes_seq_int_seq", stmts[4])
+	require.Equal(t, "CREATE TABLE coltypes_seq_int (\n  row_id INTEGER NOT NULL,\n  "+
+		"col_seq_int_i INTEGER DEFAULT nextval('coltypes_seq_int_seq') NOT NULL\n)", stmts[5])
+	for i, stmt := range stmts[6:] {
+		require.Equal(t, fmt.Sprintf("INSERT INTO coltypes_seq_int (\n  row_id\n) VALUES (\n  -- row_id\n  %d\n)", i+1),
+			stmt)
 	}
 }

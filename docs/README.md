@@ -39,5 +39,8 @@
 - [`../AGENTS.md`](../AGENTS.md): conventions for AI coding assistants.
 - [`../drivers/README.md`](../drivers/README.md): the `drivers/` directory
   orientation stub.
+- [`../testh/typetest/README.md`](../testh/typetest/README.md): the
+  column-type test harness behind each SQL driver's `TestColumnTypes` (what it
+  proves, and how to write cases).
 - [`../site/README.md`](../site/README.md): the [sq.io](https://sq.io) website
   source (`site/`): Hugo/Bun tooling, local dev, and Netlify CI/publish.

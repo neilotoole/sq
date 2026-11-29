@@ -26,7 +26,8 @@ func TestFormatActual(t *testing.T) {
 	got := formatActual(col, md, "", kind.Decimal, []any{int64(0), "7", nil}, nil)
 	require.Equal(t,
 		`col_int_n (INT, nullable): base_type "int4", column_type "integer", kind int, nullable true, `+
-			`default_value "", query kind decimal, values [int64(0) "7" <nil>]`,
+			`default_value "", identity false, auto_increment false, generated false, generated_expr "", `+
+			`collation "", query kind decimal, values [int64(0) "7" <nil>]`,
 		got)
 
 	got = formatActual(col, md, "", kind.Unknown, nil, nil)
@@ -120,6 +121,18 @@ func TestDumpConfig(t *testing.T) {
 	_, err = RenderStatements(dumpConfig(cfg), "t1", "v9.1.0")
 	require.NoError(t, err)
 	require.False(t, cfg.Cases[0].PerVariant.Defaulted.Default.Set, "the input is not modified")
+}
+
+func TestWithDumpPlaceholderDefaults_Generated(t *testing.T) {
+	// A driver's first dump of its generated cases runs before any of them
+	// has an expected generated_expr.
+	c := NewGeneratedCase("gen_int", "INTEGER", "AS (row_id * 2)", [3]any{int64(2), int64(4), int64(6)},
+		"integer", "integer", kind.Int)
+
+	cols, err := Resolve(withDumpPlaceholderDefaults([]Case{c}), "v9.1.0")
+	require.NoError(t, err)
+	require.Len(t, cols, 1)
+	require.Equal(t, dumpPlaceholderDefault, cols[0].GeneratedExpr)
 }
 
 func TestWithDumpPlaceholderDefaults_ExprCase(t *testing.T) {

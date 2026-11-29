@@ -10,7 +10,7 @@ url: /docs/drivers/clickhouse
 
 The `sq` ClickHouse driver implements connectivity for
 [ClickHouse](https://clickhouse.com), an open-source columnar database focused on
-real-time analytics. The driver requires ClickHouse v25+.
+real-time analytics. The driver requires ClickHouse 25.8 or later, and is tested against 25.8, 26.3, 26.8 and 26.11.
 The driver implements all optional driver features.
 
 {{< alert icon="🐥" >}}

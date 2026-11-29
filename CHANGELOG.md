@@ -22,6 +22,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1369]: The [Oracle](https://sq.io/docs/drivers/oracle) driver is now tested against Oracle
   21c, as well as 26ai. Earlier versions, including 19c, are not tested. See
   [supported versions](https://sq.io/docs/drivers/oracle#supported-versions).
+- [#1409]: The [ClickHouse](https://sq.io/docs/drivers/clickhouse) driver is now tested against
+  ClickHouse 25.8, 26.3, 26.8 and 26.11, and requires 25.8 or later. It was documented as
+  supporting v25+, but 25.3 and earlier lack the `UPDATE` statement the driver uses.
 
 ### Changed
 
@@ -80,7 +83,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   selecting that column by name silently returned the column name as text. Such a file is now also
   detected when it has a quoted header and no file extension (e.g. on stdin), and a file without a
   header row no longer has its first data row mistaken for the header.
-- [#1392]: A JSON or JSONL file containing an integer too large for 64 bits, such as
+- [#1409]: On [ClickHouse](https://sq.io/docs/drivers/clickhouse), `sq inspect` missed a `CHECK`
+  constraint whose expression ClickHouse stores without enclosing parentheses, such as
+  `CHECK length(name) < 10`, and reported only the first part of one such as
+  `CHECK (a >= 0) AND (a <= 9)`. ClickHouse 26.3 and earlier store every `CHECK` expression that
+  way. It also reported text in a column comment that looked like a constraint as one.
+- [#1409]: On ClickHouse 25.8, the `istartswith` and `iendswith` query functions failed, because
+  that release has no `startsWithCaseInsensitive` or `endsWithCaseInsensitive` function.
+- [#1392]: A JSON, JSONL or JSONA file containing an integer too large for 64 bits, such as
   `12345678901234567890`, no longer makes every query of the source fail with a scan error. The
   column is now read as a float.
 
@@ -1837,6 +1847,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1369]: https://github.com/neilotoole/sq/issues/1369
 [#1300]: https://github.com/neilotoole/sq/issues/1300
 [#1375]: https://github.com/neilotoole/sq/pull/1375
+[#1409]: https://github.com/neilotoole/sq/pull/1409
 [#1392]: https://github.com/neilotoole/sq/pull/1392
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3

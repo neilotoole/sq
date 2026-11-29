@@ -10,7 +10,9 @@ import (
 )
 
 // DiffMeta compares the inspect metadata got with want's expected
-// base_type, column_type, kind, nullable and default_value. path names the
+// base_type, column_type, kind, nullable, default_value, identity,
+// auto_increment, generated and generated_expr, and its collation if
+// want.Collation is set. path names the
 // inspect path that produced got, e.g. "TableMetadata" or "SourceMetadata".
 // It returns one message per mismatched field, or nil if all match. Each
 // message names path, the column, its declaration, serverVer and the field.
@@ -29,6 +31,13 @@ func DiffMeta(path, serverVer string, got *metadata.Column, want Column) []strin
 	diff("kind", want.Kind, got.Kind)
 	diff("nullable", want.Nullable, got.Nullable)
 	diff("default_value", want.Default, got.DefaultValue)
+	diff("identity", want.Identity, got.Identity)
+	diff("auto_increment", want.AutoIncrement, got.AutoIncrement)
+	diff("generated", want.Generated, got.Generated)
+	diff("generated_expr", want.GeneratedExpr, got.GeneratedExpr)
+	if want.Collation.Set {
+		diff("collation", want.Collation.Val, got.Collation)
+	}
 	return msgs
 }
 
