@@ -49,6 +49,10 @@ func DiffMeta(path, serverVer string, got *metadata.Column, want Column) []strin
 // from sending the query with the query itself, which names the column. The
 // name matches regardless of case, since some databases (Oracle) report names
 // in upper case.
+//
+// If col.QueryErrUnnamed is true, the column name isn't required, but the
+// text must then appear outside the query text, so that an unrelated error
+// wrapped with a query that happens to contain the text doesn't match.
 func MatchQueryErr(err error, col Column, query string) error {
 	if err == nil {
 		return errz.Errorf("column %s (%s): want query error containing {%s}, got no error",
@@ -56,8 +60,17 @@ func MatchQueryErr(err error, col Column, query string) error {
 	}
 
 	msg := err.Error()
-	withoutQuery := strings.ToLower(strings.ReplaceAll(msg, query, ""))
-	if !strings.Contains(withoutQuery, strings.ToLower(col.Name)) || !strings.Contains(msg, col.QueryErr.Val) {
+	withoutQuery := strings.ReplaceAll(msg, query, "")
+	if col.QueryErrUnnamed {
+		if !strings.Contains(withoutQuery, col.QueryErr.Val) {
+			return errz.Errorf("column %s (%s): want query error containing {%s} outside the query, got: %s",
+				col.Name, col.Case.Decl, col.QueryErr.Val, msg)
+		}
+		return nil
+	}
+
+	if !strings.Contains(strings.ToLower(withoutQuery), strings.ToLower(col.Name)) ||
+		!strings.Contains(msg, col.QueryErr.Val) {
 		return errz.Errorf("column %s (%s): want query error containing {%s} and the column name, got: %s",
 			col.Name, col.Case.Decl, col.QueryErr.Val, msg)
 	}
