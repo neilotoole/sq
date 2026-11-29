@@ -105,7 +105,9 @@ shows up as a reviewed change to the expected value. Where no issue exists yet,
 a `candidate issue (#1388):` comment on the case says what looks wrong, and
 [#1388](https://github.com/neilotoole/sq/issues/1388) lists it. A case is never
 skipped because it fails. If querying a column fails today, `QueryErr` records
-the error.
+the error, which must contain both the expected text and the column name. Where
+the driver misparses the column metadata and its error can't name the column,
+`UnnamedQueryErr` checks the text only. Say why on the case.
 
 ### Server versions and settings
 

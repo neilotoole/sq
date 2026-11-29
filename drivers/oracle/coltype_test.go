@@ -208,19 +208,31 @@ var oraTypeCases = []typetest.Case{
 		WithIssue("#1366").
 		WithWantDefault(""),
 
-	// Querying a VECTOR column fails: go-ora returns []float32, which sq
-	// can't scan. There's no Defaulted column: Oracle rejects a default on a
-	// VECTOR column (ORA-51851).
+	// Querying a VECTOR column fails. From 23.26.4, the server's column
+	// describe sends a VECTOR column's scale as a multi-byte int, which
+	// go-ora reads as one byte, misparsing everything after it, including
+	// the column name, so the error doesn't name the column (#1424). Its
+	// numeric suffix depends on where the misread lands: 12 for NOT NULL, 14
+	// for NULL. Before 23.26.4, go-ora returns []float32, which sq can't scan
+	// (#1303).
+	// There's no Defaulted column: Oracle rejects a default on a VECTOR
+	// column (ORA-51851).
 	typetest.NewCase("vector_3", "VECTOR(3, FLOAT32)", typetest.SQL("TO_VECTOR('[0,0,0]')"),
 		typetest.SQL("TO_VECTOR('[1,2,3]')"), "VECTOR", "VECTOR(3,FLOAT32,DENSE)", kind.Unknown).
 		WithMinVer("v23.4.0").
 		WithVariants(typetest.NotNull, typetest.Nullable).
 		WithWant(typetest.Want{
-			QueryErr: typetest.Is("unsupported Scan, storing driver.Value type []float32"),
+			QueryErr: typetest.UnnamedQueryErr("invalid size for GetInt64"),
 			Zero:     typetest.WantNull(),
 			Val:      typetest.WantNull(),
 		}).
-		WithIssue("#1303"),
+		WithVersionOverrides(typetest.Override{
+			Before: "v23.26.4",
+			Want: typetest.Want{
+				QueryErr: typetest.Is("unsupported Scan, storing driver.Value type []float32"),
+			},
+		}).
+		WithIssue("#1424"),
 
 	// Expression defaults.
 	// A value that changes every row is checked only as a non-NULL value of

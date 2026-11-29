@@ -141,3 +141,52 @@ func TestMatchQueryErr(t *testing.T) {
 	wrapped := errors.New("SQL query against @sakila_my failed: " + query + ": unknown type db(*sql.Null[uint64])")
 	require.Error(t, typetest.MatchQueryErr(wrapped, col, query), "query-send error naming the column only via the query")
 }
+
+func TestMatchQueryErr_Unnamed(t *testing.T) {
+	c := intCase("x")
+	c.PerVariant = typetest.PerVariant{
+		Nullable: typetest.Want{QueryErr: typetest.UnnamedQueryErr("invalid size for GetInt64")},
+	}
+	col := mustResolve(t, c)[1]
+	require.Equal(t, "col_x_n", col.Name)
+
+	query := typetest.SelectColumn("t1", col)
+
+	require.NoError(t, typetest.MatchQueryErr(errors.New("invalid size for GetInt64: 12"), col, query),
+		"the text matches without the column name")
+	require.NoError(t, typetest.MatchQueryErr(
+		errors.New("SQL query against @sakila_or failed: "+query+": invalid size for GetInt64: 14"), col, query,
+	), "the column name appearing only via the query text doesn't matter")
+	require.Error(t, typetest.MatchQueryErr(nil, col, query), "no error at all")
+	require.Error(t, typetest.MatchQueryErr(
+		errors.New("unsupported Scan, storing driver.Value type []float32"), col, query,
+	), "a different error")
+}
+
+func TestResolve_UnnamedQueryErrEmpty(t *testing.T) {
+	c := intCase("x")
+	c.Want.QueryErr = typetest.UnnamedQueryErr("")
+	_, err := typetest.Resolve([]typetest.Case{c}, "v1.0.0")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "QueryErr is set but empty")
+}
+
+func TestResolve_OverrideRestoresColumnNameCheck(t *testing.T) {
+	c := intCase("x").
+		WithWant(typetest.Want{QueryErr: typetest.UnnamedQueryErr("invalid size")}).
+		WithVersionOverrides(typetest.Override{
+			Before: "v2.0.0",
+			Want:   typetest.Want{QueryErr: typetest.Is("invalid size")},
+		})
+
+	newerCols, err := typetest.Resolve([]typetest.Case{c}, "v2.0.0")
+	require.NoError(t, err)
+	olderCols, err := typetest.Resolve([]typetest.Case{c}, "v1.0.0")
+	require.NoError(t, err)
+	newer, older := newerCols[0], olderCols[0]
+	unnamedErr := errors.New("invalid size for GetInt64: 12")
+
+	require.NoError(t, typetest.MatchQueryErr(unnamedErr, newer, typetest.SelectColumn("t1", newer)))
+	require.Error(t, typetest.MatchQueryErr(unnamedErr, older, typetest.SelectColumn("t1", older)),
+		"an override set with Is requires the column name again")
+}

@@ -299,7 +299,7 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	col.GeneratedExpr = w.GeneratedExpr.Val
 	col.Collation = w.Collation
 
-	if w.QueryErr.Set && w.QueryErr.Val == "" {
+	if text, _ := splitQueryErr(w.QueryErr.Val); w.QueryErr.Set && text == "" {
 		return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: QueryErr is set but empty",
 			c.Name, v)
 	}
