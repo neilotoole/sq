@@ -27,7 +27,7 @@ import (
 //     test, if it has one.
 //
 // See the typetest package doc for what a case is and what the harness checks,
-// and the column-type tests section of docs/DRIVERS.md for how to write one.
+// and testh/typetest/README.md for how to write one.
 
 // TestColumnTypes checks what sq reports for each SQLite column type: the
 // inspect fields, the query result kind, and the values read back. The
