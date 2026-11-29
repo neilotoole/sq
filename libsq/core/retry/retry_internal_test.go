@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -65,6 +66,40 @@ func TestWithJitter(t *testing.T) {
 	require.True(t, sawBelow, "jitter should sometimes shorten the wait")
 	require.True(t, sawAbove, "jitter should sometimes lengthen the wait")
 	require.Zero(t, withJitter(0))
+}
+
+// TestJitter_Saturates verifies that jitter on a wait near math.MaxInt64
+// saturates at math.MaxInt64 instead of wrapping to a negative duration.
+func TestJitter_Saturates(t *testing.T) {
+	const maxDur = time.Duration(math.MaxInt64)
+	top := math.Nextafter(1, 0) // The largest value rand.Float64 returns.
+
+	require.Equal(t, maxDur, jitter(maxDur, top))
+	require.Equal(t, maxDur, jitter(maxDur-time.Second, top))
+
+	// The lower edge shortens the wait by the full spread, without overflow.
+	got := jitter(maxDur, 0)
+	require.Positive(t, got)
+	require.Less(t, got, maxDur)
+	require.InDelta(t, float64(maxDur)*0.9, float64(got), float64(time.Second))
+}
+
+// TestDoConstant_HugeIntervalClipped verifies that an interval near
+// math.MaxInt64 is still clipped to maxDuration. If jitter wrapped the wait
+// to a negative duration, the timer would fire at once and fn would be
+// called many times before the deadline.
+func TestDoConstant_HugeIntervalClipped(t *testing.T) {
+	const maxDuration = time.Millisecond * 50
+
+	for range 20 {
+		var calls int
+		err := DoConstant(context.Background(), time.Duration(math.MaxInt64), maxDuration, func() error {
+			calls++
+			return errors.New("persistent")
+		})
+		require.Error(t, err)
+		require.Equal(t, 2, calls, "fn must get one retry, at the deadline")
+	}
 }
 
 // TestDo_RetriesCount verifies that do passes the number of retries made so

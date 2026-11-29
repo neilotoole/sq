@@ -3,6 +3,7 @@ package retry
 
 import (
 	"context"
+	"math"
 	rand "math/rand/v2"
 	"strings"
 	"time"
@@ -81,9 +82,21 @@ func constant(d time.Duration) backoff {
 // withJitter returns d plus a random offset in [-spread, spread), where
 // spread is jitterPercent of d.
 func withJitter(d time.Duration) time.Duration {
+	return jitter(d, rand.Float64()) //nolint:gosec // Jitter needn't be secure.
+}
+
+// jitter returns d plus an offset in [-spread, spread), where spread is
+// jitterPercent of d, and u, in [0, 1), picks the point in that range. The
+// result saturates at math.MaxInt64 rather than wrapping to a negative
+// duration, which would make the timer fire at once and escape the clip to
+// maxDuration.
+func jitter(d time.Duration, u float64) time.Duration {
 	spread := float64(d) * jitterPercent / 100
-	offset := spread * (2*rand.Float64() - 1) //nolint:gosec // Jitter needn't be secure.
-	return d + time.Duration(offset)
+	offset := time.Duration(spread * (2*u - 1))
+	if offset > 0 && d > math.MaxInt64-offset {
+		return math.MaxInt64
+	}
+	return d + offset
 }
 
 // do calls fn until it succeeds, returns an error that isn't retried, ctx
