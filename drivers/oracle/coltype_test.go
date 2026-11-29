@@ -210,11 +210,12 @@ var oraTypeCases = []typetest.Case{
 
 	// Querying a VECTOR column fails. From 23.26.4, the server's column
 	// describe sends a VECTOR column's scale as a multi-byte int, which
-	// go-ora reads as one byte, misparsing everything after it, including
-	// the column name, so the error doesn't name the column (#1424). Its
-	// numeric suffix depends on where the misread lands: 12 for NOT NULL, 14
-	// for NULL. Before 23.26.4, go-ora returns []float32, which sq can't scan
-	// (#1303).
+	// go-ora reads as one byte, misparsing everything after it (#1424). The
+	// query then fails inside QueryContext, before database/sql scans a row,
+	// so no Scan error adds the column name. The error's numeric suffix
+	// depends on where the misread lands: 12 for NOT NULL, 14 for nullable.
+	// Before 23.26.4, the query succeeds and go-ora returns []float32, which
+	// sq can't scan (#1303).
 	// There's no Defaulted column: Oracle rejects a default on a VECTOR
 	// column (ORA-51851).
 	typetest.NewCase("vector_3", "VECTOR(3, FLOAT32)", typetest.SQL("TO_VECTOR('[0,0,0]')"),

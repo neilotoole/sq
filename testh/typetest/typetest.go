@@ -207,10 +207,11 @@ func Is[T any](v T) Opt[T] {
 const unnamedQueryErrPrefix = "\x00unnamed:"
 
 // UnnamedQueryErr returns a Want.QueryErr for a query error that contains
-// text but doesn't name the column, as happens when the driver misparses the
-// result set's column metadata. MatchQueryErr then checks the text only.
-// Say why on the case. Otherwise use Is, which also requires the column
-// name.
+// text but doesn't name the column. MatchQueryErr then checks the text only.
+// Use it where the driver fails while executing the query, before any row is
+// scanned: the column name in other query errors comes from database/sql's
+// Scan error, which such a failure never reaches. Say why on the case.
+// Otherwise use Is, which also requires the column name.
 //
 // The mark is carried in the text, rather than in a separate Want field, so
 // that a layer that sets QueryErr with Is, such as an Override for older
@@ -278,8 +279,8 @@ type Want struct {
 	Collation Opt[string]
 
 	// QueryErr, if set, records that querying the column fails today. The
-	// error must contain both the column name and this text, or only the
-	// text if set by UnnamedQueryErr.
+	// error must contain both the column name and this text, outside the
+	// query text, or only this text if set by UnnamedQueryErr.
 	QueryErr Opt[string]
 
 	// Kind is the expected inspect kind. Required after resolution.
@@ -489,6 +490,10 @@ type Column struct {
 	Identity      bool
 	AutoIncrement bool
 	Generated     bool
+
+	// QueryErrUnnamed is true if Want.QueryErr was set by UnnamedQueryErr:
+	// the query error isn't expected to name the column.
+	QueryErrUnnamed bool
 }
 
 // Inserted reports whether c is given a value by the INSERT statements: every

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"golang.org/x/mod/semver"
 
@@ -265,7 +266,6 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 		Variant:  v,
 		Name:     "col_" + c.Name + v.suffix(),
 		Nullable: v == Nullable || v == Generated,
-		QueryErr: w.QueryErr,
 	}
 
 	switch {
@@ -299,9 +299,14 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	col.GeneratedExpr = w.GeneratedExpr.Val
 	col.Collation = w.Collation
 
-	if text, _ := splitQueryErr(w.QueryErr.Val); w.QueryErr.Set && text == "" {
-		return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: QueryErr is set but empty",
-			c.Name, v)
+	if w.QueryErr.Set {
+		text, unnamed := strings.CutPrefix(w.QueryErr.Val, unnamedQueryErrPrefix)
+		if text == "" {
+			return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: QueryErr is set but empty",
+				c.Name, v)
+		}
+		col.QueryErr = Is(text)
+		col.QueryErrUnnamed = unnamed
 	}
 
 	if (v == Generated || v == Identity) && (w.Zero.Set || w.Val.Set || w.LiteralZero.Set || w.LiteralVal.Set) {

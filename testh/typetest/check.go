@@ -48,36 +48,33 @@ func DiffMeta(path, serverVer string, got *metadata.Column, want Column) []strin
 // column inside the query text doesn't count: libsq.QuerySQL wraps an error
 // from sending the query with the query itself, which names the column. The
 // name matches regardless of case, since some databases (Oracle) report names
-// in upper case. If col.QueryErr was set by UnnamedQueryErr, only the text is
-// required.
+// in upper case.
+//
+// If col.QueryErrUnnamed is true, the column name isn't required, but the
+// text must then appear outside the query text, so that an unrelated error
+// wrapped with a query that happens to contain the text doesn't match.
 func MatchQueryErr(err error, col Column, query string) error {
-	text, unnamed := splitQueryErr(col.QueryErr.Val)
 	if err == nil {
 		return errz.Errorf("column %s (%s): want query error containing {%s}, got no error",
-			col.Name, col.Case.Decl, text)
+			col.Name, col.Case.Decl, col.QueryErr.Val)
 	}
 
 	msg := err.Error()
-	if unnamed {
-		if !strings.Contains(msg, text) {
-			return errz.Errorf("column %s (%s): want query error containing {%s}, got: %s",
-				col.Name, col.Case.Decl, text, msg)
+	withoutQuery := strings.ReplaceAll(msg, query, "")
+	if col.QueryErrUnnamed {
+		if !strings.Contains(withoutQuery, col.QueryErr.Val) {
+			return errz.Errorf("column %s (%s): want query error containing {%s} outside the query, got: %s",
+				col.Name, col.Case.Decl, col.QueryErr.Val, msg)
 		}
 		return nil
 	}
 
-	withoutQuery := strings.ToLower(strings.ReplaceAll(msg, query, ""))
-	if !strings.Contains(withoutQuery, strings.ToLower(col.Name)) || !strings.Contains(msg, text) {
+	if !strings.Contains(strings.ToLower(withoutQuery), strings.ToLower(col.Name)) ||
+		!strings.Contains(msg, col.QueryErr.Val) {
 		return errz.Errorf("column %s (%s): want query error containing {%s} and the column name, got: %s",
-			col.Name, col.Case.Decl, text, msg)
+			col.Name, col.Case.Decl, col.QueryErr.Val, msg)
 	}
 	return nil
-}
-
-// splitQueryErr returns the expected text of a Want.QueryErr value, and
-// whether it was set by UnnamedQueryErr.
-func splitQueryErr(val string) (text string, unnamed bool) {
-	return strings.CutPrefix(val, unnamedQueryErrPrefix)
 }
 
 // fmtVal formats v for a failure message: strings quoted, so that an empty

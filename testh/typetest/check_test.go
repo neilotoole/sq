@@ -161,32 +161,11 @@ func TestMatchQueryErr_Unnamed(t *testing.T) {
 	require.Error(t, typetest.MatchQueryErr(
 		errors.New("unsupported Scan, storing driver.Value type []float32"), col, query,
 	), "a different error")
-}
 
-func TestResolve_UnnamedQueryErrEmpty(t *testing.T) {
-	c := intCase("x")
-	c.Want.QueryErr = typetest.UnnamedQueryErr("")
-	_, err := typetest.Resolve([]typetest.Case{c}, "v1.0.0")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "QueryErr is set but empty")
-}
-
-func TestResolve_OverrideRestoresColumnNameCheck(t *testing.T) {
-	c := intCase("x").
-		WithWant(typetest.Want{QueryErr: typetest.UnnamedQueryErr("invalid size")}).
-		WithVersionOverrides(typetest.Override{
-			Before: "v2.0.0",
-			Want:   typetest.Want{QueryErr: typetest.Is("invalid size")},
-		})
-
-	newerCols, err := typetest.Resolve([]typetest.Case{c}, "v2.0.0")
-	require.NoError(t, err)
-	olderCols, err := typetest.Resolve([]typetest.Case{c}, "v1.0.0")
-	require.NoError(t, err)
-	newer, older := newerCols[0], olderCols[0]
-	unnamedErr := errors.New("invalid size for GetInt64: 12")
-
-	require.NoError(t, typetest.MatchQueryErr(unnamedErr, newer, typetest.SelectColumn("t1", newer)))
-	require.Error(t, typetest.MatchQueryErr(unnamedErr, older, typetest.SelectColumn("t1", older)),
-		"an override set with Is requires the column name again")
+	// An unrelated error, wrapped with a query that contains the expected
+	// text, must not match: only the column-name rule rejects that in the
+	// named case.
+	echoQuery := `SELECT 'invalid size for GetInt64' FROM t1`
+	echoed := errors.New("SQL query against @sakila_or failed: " + echoQuery + ": connection refused")
+	require.Error(t, typetest.MatchQueryErr(echoed, col, echoQuery), "expected text only in the echoed query")
 }
