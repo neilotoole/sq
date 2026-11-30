@@ -176,9 +176,9 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 }
 
 // getTableMetadata gets the metadata for a single table. It is the
-// implementation of Grip.TableMetadata. serverVer is the server's canonical
-// semver, or empty if unknown.
-func getTableMetadata(ctx context.Context, db sqlz.DB, serverVer, tblName string) (*metadata.Table, error) {
+// implementation of Grip.TableMetadata. srv is the server's version, or the
+// zero value if unknown.
+func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tblName string) (*metadata.Table, error) {
 	query := `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, (DATA_LENGTH + INDEX_LENGTH) AS table_size,
 (SELECT COUNT(*) FROM ` + stringz.BacktickQuote(tblName) + `) AS row_count
 FROM information_schema.TABLES
@@ -203,7 +203,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		tblMeta.Size = &tblSize.Int64
 	}
 
-	tblMeta.Columns, err = getColumnMetadata(ctx, db, serverVer, tblMeta.Name)
+	tblMeta.Columns, err = getColumnMetadata(ctx, db, srv, tblMeta.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +240,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		return nil, err
 	}
 
-	tblMeta.CheckConstraints, err = getMySQLCheckConstraints(ctx, db, serverVer, tblName)
+	tblMeta.CheckConstraints, err = getMySQLCheckConstraints(ctx, db, srv, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -575,9 +575,10 @@ ORDER BY kcu.TABLE_NAME, rc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION`
 	return fks, errw(rows.Err())
 }
 
-// getColumnMetadata returns column metadata for tblName. serverVer is the
-// server's canonical semver, or empty if unknown.
-func getColumnMetadata(ctx context.Context, db sqlz.DB, serverVer, tblName string) ([]*metadata.Column, error) {
+// getColumnMetadata returns column metadata for tblName. srv is the server's
+// version, or the zero value if unknown.
+func getColumnMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tblName string,
+) ([]*metadata.Column, error) {
 	log := lg.FromContext(ctx)
 
 	// generation_expression was added to information_schema.columns in MySQL 5.7.6.
@@ -644,7 +645,7 @@ ORDER BY cols.ordinal_position ASC`
 			col.PrimaryKey = true
 		}
 
-		col.DefaultValue = columnDefault(*defVal, serverVer)
+		col.DefaultValue = columnDefault(*defVal, srv)
 		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType)
 
 		if strings.Contains(strings.ToLower(extra), "auto_increment") {
@@ -681,7 +682,7 @@ ORDER BY cols.ordinal_position ASC`
 // reasonable results by spinning off a goroutine (via errgroup) for
 // each SELECT COUNT(*) query. That said, the testing/benchmarking was
 // far from exhaustive, and this entire thing has a bit of a code smell.
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, serverVer string,
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv serverVersion,
 	noSchema bool,
 ) (*metadata.Source, error) {
 	ctx = options.NewContext(ctx, src.Options)
@@ -714,7 +715,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, serv
 		g.Go(func() error {
 			return doRetry(gCtx, func() error {
 				var err error
-				md.Tables, err = getAllTblMetas(gCtx, db, serverVer)
+				md.Tables, err = getAllTblMetas(gCtx, db, srv)
 				return err
 			})
 		})
@@ -741,7 +742,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, serv
 		}
 		metadata.AssignUniqueConstraints(log, md.Tables, allUCs)
 
-		allChecks, err := getMySQLCheckConstraints(ctx, db, serverVer, "")
+		allChecks, err := getMySQLCheckConstraints(ctx, db, srv, "")
 		if err != nil {
 			return nil, err
 		}
@@ -807,11 +808,11 @@ func setSourceSummaryMeta(ctx context.Context, db sqlz.DB, md *metadata.Source) 
 		md.Size = &size.Int64
 	}
 	md.DBVersion = version
-	if v, semverErr := parseSemver(md.DBVersion); semverErr != nil {
+	if srv, semverErr := parseServerVersion(md.DBVersion); semverErr != nil {
 		lg.FromContext(ctx).Warn("Cannot derive db_semver from db_version",
 			lga.Err, semverErr, lga.Version, md.DBVersion)
 	} else {
-		md.DBSemver = v
+		md.DBSemver = srv.semver
 	}
 	md.DBProduct = fmt.Sprintf("%s %s / %s (%s)", versionComment, version, versionOS, versionArch)
 	return nil
@@ -862,9 +863,9 @@ func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 	return m, nil
 }
 
-// getAllTblMetas returns Table for each table/view in db. serverVer is the
-// server's canonical semver, or empty if unknown.
-func getAllTblMetas(ctx context.Context, db sqlz.DB, serverVer string) ([]*metadata.Table, error) {
+// getAllTblMetas returns Table for each table/view in db. srv is the server's
+// version, or the zero value if unknown.
+func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// GENERATION_EXPRESSION was added to information_schema.COLUMNS in MySQL 5.7.6.
@@ -992,7 +993,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 			Position:     colPosition.Int64,
 			BaseType:     colBaseType.String,
 			ColumnType:   colColumnType.String,
-			DefaultValue: columnDefault(colDefault, serverVer),
+			DefaultValue: columnDefault(colDefault, srv),
 			Comment:      colComment.String,
 		}
 
@@ -1275,9 +1276,8 @@ func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 // after the column. On MariaDB, the join must therefore match on the table
 // name too, or each table picks up the other's same-named constraints.
 // MySQL's CHECK_CONSTRAINTS has no TABLE_NAME column, so the predicate is
-// MariaDB-only. serverVer is the server's canonical semver, or empty if
-// unknown.
-func getMySQLCheckConstraints(ctx context.Context, db sqlz.DB, serverVer, tblName string,
+// MariaDB-only. srv is the server's version, or the zero value if unknown.
+func getMySQLCheckConstraints(ctx context.Context, db sqlz.DB, srv serverVersion, tblName string,
 ) ([]*metadata.CheckConstraint, error) {
 	log := lg.FromContext(ctx)
 
@@ -1286,7 +1286,7 @@ FROM information_schema.CHECK_CONSTRAINTS cc
 JOIN information_schema.TABLE_CONSTRAINTS tc
   ON  tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA
   AND tc.CONSTRAINT_NAME   = cc.CONSTRAINT_NAME`
-	if isMariaDB(serverVer) {
+	if srv.mariaDB {
 		query += `
   AND tc.TABLE_NAME        = cc.TABLE_NAME`
 	}
@@ -1428,8 +1428,29 @@ func canonicalTableType(dbType string) string {
 // e.g. the "8.0.36" in MySQL's "8.0.36-0ubuntu0.22.04.1".
 var semverRx = regexp.MustCompile(`^v?(\d+(?:\.\d+){0,2})`)
 
-// parseSemver normalizes a MySQL or MariaDB @@version string to a canonical
-// semver value (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver.
+// serverVersion is a MySQL or MariaDB server's version, parsed from its
+// @@version string by parseServerVersion.
+type serverVersion struct {
+	// semver is the canonical semver, such as "v8.0.36".
+	semver string
+
+	// mariaDB is true if the server is MariaDB. See IsMariaDB.
+	mariaDB bool
+}
+
+// IsMariaDB reports whether version, a server's @@version string, is a
+// MariaDB server's. MariaDB's version string names it, as in
+// "12.3.4-MariaDB-ubu2404"; MySQL's doesn't.
+//
+// The version string, not the version number, tells the engines apart.
+// MariaDB's version numbers start at 10, a range MySQL hasn't used yet, but
+// MySQL could reach 10 too.
+func IsMariaDB(version string) bool {
+	return strings.Contains(version, "MariaDB")
+}
+
+// parseServerVersion parses a MySQL or MariaDB @@version string. The semver
+// is canonical (e.g. "v8.0.36"), comparable via golang.org/x/mod/semver.
 //
 // Vanilla MySQL: "8.0.36-0ubuntu0.22.04.1" -> "v8.0.36".
 // MariaDB:       "5.5.5-10.6.4-MariaDB"    -> "v10.6.4". The leading "5.5.5-" is
@@ -1437,82 +1458,87 @@ var semverRx = regexp.MustCompile(`^v?(\d+(?:\.\d+){0,2})`)
 // for MariaDB. Modern MariaDB ("10.11.2-MariaDB-...") has no sentinel and parses
 // directly. Vanilla MySQL can genuinely be version 5.5.5 (e.g. "5.5.5-log"), so
 // the sentinel must not be stripped for non-MariaDB versions.
-func parseSemver(raw string) (string, error) {
+func parseServerVersion(raw string) (serverVersion, error) {
 	s := strings.TrimSpace(raw)
+	mariaDB := IsMariaDB(s)
 	// MariaDB prepends a "5.5.5-" replication-protocol sentinel to @@version
 	// (e.g. "5.5.5-10.6.4-MariaDB"); strip it only for MariaDB, since "5.5.5"
 	// is itself a valid MySQL version that must not be trimmed.
-	if strings.Contains(s, "MariaDB") {
+	if mariaDB {
 		s = strings.TrimPrefix(s, "5.5.5-")
 	}
 	m := semverRx.FindStringSubmatch(s)
 	if m == nil {
-		return "", errz.Errorf("no semver in mysql version string: %q", raw)
+		return serverVersion{}, errz.Errorf("no semver in mysql version string: %q", raw)
 	}
 	v := semver.Canonical("v" + m[1])
 	if !semver.IsValid(v) {
-		return "", errz.Errorf("invalid mysql semver %q from %q", v, raw)
+		return serverVersion{}, errz.Errorf("invalid mysql semver %q from %q", v, raw)
 	}
-	return v, nil
+	return serverVersion{semver: v, mariaDB: mariaDB}, nil
+}
+
+// serverVersion returns the server's version.
+func (d *driveri) serverVersion(ctx context.Context, db sqlz.DB) (serverVersion, error) {
+	var raw string
+	if err := db.QueryRowContext(ctx, "SELECT @@GLOBAL.version").Scan(&raw); err != nil {
+		return serverVersion{}, errw(err)
+	}
+	return parseServerVersion(raw)
 }
 
 // DBSemver implements driver.SQLDriver.
 func (d *driveri) DBSemver(ctx context.Context, db sqlz.DB) (string, error) {
-	var raw string
-	if err := db.QueryRowContext(ctx, "SELECT @@GLOBAL.version").Scan(&raw); err != nil {
-		return "", errw(err)
+	srv, err := d.serverVersion(ctx, db)
+	if err != nil {
+		return "", err
 	}
-	return parseSemver(raw)
+	return srv.semver, nil
 }
 
-// This driver serves both MySQL and MariaDB, whose feature-version numbers
-// diverge: MariaDB reports 10.x/11.x versions (a range MySQL has never used, so
-// a canonical semver >= v10.0.0 identifies MariaDB) and gained several features
-// at different points than MySQL. The supportsXxx helpers below encapsulate that
-// split so callers gate on capability rather than a raw MySQL-numbered compare
-// (which would misjudge MariaDB). An empty or otherwise invalid v (version
-// undeterminable) compares below every threshold via semver.Compare, so each
+// This driver serves both MySQL and MariaDB, which gained several features
+// at different versions. The supportsXxx helpers below encapsulate that split
+// so callers gate on capability rather than a raw MySQL-numbered compare
+// (which would misjudge MariaDB). An empty or otherwise invalid version
+// (undeterminable) compares below every threshold via semver.Compare, so each
 // helper returns false and callers fall back to the form valid on all versions.
 // See issue #973.
 
-// isMariaDB reports whether v, a canonical semver from parseSemver, is a
-// MariaDB server's version. MariaDB reports 10.x and later, a range MySQL has
-// never used. An empty or invalid v is not MariaDB.
-func isMariaDB(v string) bool {
-	return semver.Compare(v, "v10.0.0") >= 0
-}
-
 // columnDefault returns the default_value sq reports for a column whose
-// information_schema COLUMN_DEFAULT is def, on a server at serverVer. Since
-// 10.2.7, MariaDB reports a default as an SQL expression, and reports a
-// nullable column with no declared default as having the default NULL. sq
-// reports that as no default, as it does on MySQL, where COLUMN_DEFAULT is
-// itself NULL. A string default of 'NULL' isn't mistaken for it: MariaDB
-// reports a string default quoted. Other defaults are reported as the server
-// reports them.
-func columnDefault(def sql.NullString, serverVer string) string {
-	if isMariaDB(serverVer) && def.String == "NULL" {
+// information_schema COLUMN_DEFAULT is def, on server srv. Since 10.2.7,
+// MariaDB reports a default as an SQL expression, and reports a nullable
+// column with no declared default as having the default NULL. sq reports that
+// as no default, as it does on MySQL, where COLUMN_DEFAULT is itself NULL. A
+// string default of 'NULL' isn't mistaken for it: MariaDB reports a string
+// default quoted. Other defaults are reported as the server reports them.
+func columnDefault(def sql.NullString, srv serverVersion) string {
+	if srv.mariaDB && def.String == "NULL" {
 		return ""
 	}
 	return def.String
 }
 
-// supportsCastAsDouble reports whether the server supports CAST(... AS DOUBLE),
-// added to CAST()/CONVERT() in MySQL 8.0.17 and MariaDB 10.4.0. Below that, a
-// query must promote to DOUBLE another way (e.g. "expr + 0e0").
+// supportsCastAsDouble reports whether the server at v, a canonical semver,
+// supports CAST(... AS DOUBLE), added to CAST()/CONVERT() in MySQL 8.0.17 and
+// MariaDB 10.4.0. Below that, a query must promote to DOUBLE another way (e.g.
+// "expr + 0e0").
+//
+// v comes from the render context, which holds only the semver, so a version
+// of 10.x or later is taken to be MariaDB's. On a MySQL 10.0 to 10.3 server,
+// that would only pick the fallback, which works on every version.
 func supportsCastAsDouble(v string) bool {
-	if isMariaDB(v) {
+	if semver.Compare(v, "v10.0.0") >= 0 { // MariaDB
 		return semver.Compare(v, "v10.4.0") >= 0
 	}
 	return semver.Compare(v, "v8.0.17") >= 0 // MySQL
 }
 
-// supportsRenameColumn reports whether the server supports
+// supportsRenameColumn reports whether server srv supports
 // ALTER TABLE ... RENAME COLUMN, added in MySQL 8.0.0 and MariaDB 10.5.2. Below
 // that, a rename must go through CHANGE COLUMN (restating the column definition).
-func supportsRenameColumn(v string) bool {
-	if isMariaDB(v) {
-		return semver.Compare(v, "v10.5.2") >= 0
+func supportsRenameColumn(srv serverVersion) bool {
+	if srv.mariaDB {
+		return semver.Compare(srv.semver, "v10.5.2") >= 0
 	}
-	return semver.Compare(v, "v8.0.0") >= 0 // MySQL
+	return semver.Compare(srv.semver, "v8.0.0") >= 0 // MySQL
 }

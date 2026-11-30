@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/mod/semver"
 
+	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -596,9 +597,10 @@ type mysqlSettings struct {
 	sqlMode                      string
 }
 
-// wantMySQLSettings returns the settings expected on a server at serverVer.
-func wantMySQLSettings(serverVer string) mysqlSettings {
-	if isMariaDBVersion(serverVer) {
+// wantMySQLSettings returns the settings expected on a server at serverVer,
+// which is MariaDB if mariaDB is true, and otherwise MySQL.
+func wantMySQLSettings(serverVer string, mariaDB bool) mysqlSettings {
+	if mariaDB {
 		// The sakiladb/mariadb images: MariaDB's default sql_mode, which
 		// is strict but allows zero dates.
 		return mysqlSettings{
@@ -655,10 +657,11 @@ func mysqlUTCZone(timeZone, systemTimeZone string) bool {
 // read.
 func checkMySQLSettings(ctx context.Context, db sqlz.DB, serverVer string) error {
 	var got mysqlSettings
-	var timeZone, systemTimeZone string
+	var version, timeZone, systemTimeZone string
 	err := db.QueryRowContext(ctx,
-		"SELECT @@explicit_defaults_for_timestamp, @@sql_mode, @@session.time_zone, @@system_time_zone").
-		Scan(&got.explicitDefaultsForTimestamp, &got.sqlMode, &timeZone, &systemTimeZone)
+		"SELECT @@GLOBAL.version, @@explicit_defaults_for_timestamp, @@sql_mode, @@session.time_zone, "+
+			"@@system_time_zone").
+		Scan(&version, &got.explicitDefaultsForTimestamp, &got.sqlMode, &timeZone, &systemTimeZone)
 	if err != nil {
 		return errz.Err(err)
 	}
@@ -667,8 +670,9 @@ func checkMySQLSettings(ctx context.Context, db sqlz.DB, serverVer string) error
 	// them, in the session's time zone, and the literals are UTC. Check the
 	// zone itself, not today's offset: a zone like Europe/London is at UTC+0
 	// in winter, but reads the July literals at +01:00.
+	mariaDB := mysql.IsMariaDB(version)
 	server := "MySQL " + serverVer
-	if isMariaDBVersion(serverVer) {
+	if mariaDB {
 		server = "MariaDB " + serverVer
 	}
 	if !mysqlUTCZone(timeZone, systemTimeZone) {
@@ -676,7 +680,7 @@ func checkMySQLSettings(ctx context.Context, db sqlz.DB, serverVer string) error
 			server, timeZone, systemTimeZone)
 	}
 
-	want := wantMySQLSettings(serverVer)
+	want := wantMySQLSettings(serverVer, mariaDB)
 	if got.explicitDefaultsForTimestamp != want.explicitDefaultsForTimestamp {
 		return errz.Errorf("%s: explicit_defaults_for_timestamp is {%s}, expected {%s}",
 			server, got.explicitDefaultsForTimestamp, want.explicitDefaultsForTimestamp)

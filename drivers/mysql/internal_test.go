@@ -3,6 +3,7 @@ package mysql
 
 import (
 	"database/sql"
+	"fmt"
 	"testing"
 
 	"github.com/go-sql-driver/mysql"
@@ -127,33 +128,39 @@ func TestDSNFromLocation(t *testing.T) {
 	}
 }
 
-func TestParseSemver(t *testing.T) {
+func TestParseServerVersion(t *testing.T) {
 	testCases := []struct {
-		raw     string
-		want    string
-		wantErr bool
+		raw         string
+		want        string
+		wantMariaDB bool
+		wantErr     bool
 	}{
 		{raw: "8.0.36-0ubuntu0.22.04.1", want: "v8.0.36"},
 		{raw: "5.7.44", want: "v5.7.44"},
 		{raw: "5.7", want: "v5.7.0"},
 		{raw: "8.4.0", want: "v8.4.0"},
-		{raw: "5.5.5-10.6.4-MariaDB", want: "v10.6.4"},                     // MariaDB replication sentinel
-		{raw: "10.11.2-MariaDB-1:10.11.2+maria~ubu2204", want: "v10.11.2"}, // modern MariaDB, no sentinel
-		{raw: "5.5.5-0ubuntu0.14.04.1", want: "v5.5.5"},                    // real MySQL 5.5.5 — sentinel NOT stripped (no "MariaDB")
-		{raw: "5.5.5-log", want: "v5.5.5"},                                 // real MySQL 5.5.5 with suffix
+		{raw: "9.7.1", want: "v9.7.1"},
+		{raw: "5.5.5-10.6.4-MariaDB", want: "v10.6.4", wantMariaDB: true},                     // MariaDB replication sentinel
+		{raw: "10.11.2-MariaDB-1:10.11.2+maria~ubu2204", want: "v10.11.2", wantMariaDB: true}, // modern MariaDB, no sentinel
+		{raw: "12.3.4-MariaDB-ubu2404", want: "v12.3.4", wantMariaDB: true},
+		{raw: "5.5.5-0ubuntu0.14.04.1", want: "v5.5.5"}, // real MySQL 5.5.5: sentinel NOT stripped (no "MariaDB")
+		{raw: "5.5.5-log", want: "v5.5.5"},              // real MySQL 5.5.5 with suffix
+		{raw: "10.0.0", want: "v10.0.0"},                // a future MySQL 10: not MariaDB
+		{raw: "12.1.0-log", want: "v12.1.0"},            // a future MySQL 12: not MariaDB
 		{raw: "not-a-version", wantErr: true},
 		{raw: "", wantErr: true},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.raw, func(t *testing.T) {
-			got, err := parseSemver(tc.raw)
+			require.Equal(t, tc.wantMariaDB, IsMariaDB(tc.raw))
+			got, err := parseServerVersion(tc.raw)
 			if tc.wantErr {
 				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
+			require.Equal(t, serverVersion{semver: tc.want, mariaDB: tc.wantMariaDB}, got)
 		})
 	}
 }
@@ -185,55 +192,66 @@ func TestSupportsCastAsDouble(t *testing.T) {
 }
 
 func TestSupportsRenameColumn(t *testing.T) {
+	my := func(v string) serverVersion { return serverVersion{semver: v} }
+	maria := func(v string) serverVersion { return serverVersion{semver: v, mariaDB: true} }
 	testCases := []struct {
-		v    string
+		srv  serverVersion
 		want bool
 	}{
-		{v: "", want: false},         // version unknown -> safe fallback
-		{v: "bogus", want: false},    // invalid -> safe fallback
-		{v: "v5.6.51", want: false},  // MySQL, pre-8.0.0
-		{v: "v5.7.44", want: false},  // MySQL, pre-8.0.0
-		{v: "v8.0.0", want: true},    // MySQL, at threshold
-		{v: "v8.0.36", want: true},   // MySQL
-		{v: "v9.0.0", want: true},    // MySQL
-		{v: "v10.3.39", want: false}, // MariaDB, pre-10.5.2
-		{v: "v10.5.1", want: false},  // MariaDB, just below threshold
-		{v: "v10.5.2", want: true},   // MariaDB, at threshold
-		{v: "v10.6.4", want: true},   // MariaDB
-		{v: "v11.2.2", want: true},   // MariaDB
+		{srv: serverVersion{}, want: false}, // version unknown -> safe fallback
+		{srv: my("bogus"), want: false},     // invalid -> safe fallback
+		{srv: my("v5.6.51"), want: false},
+		{srv: my("v5.7.44"), want: false},
+		{srv: my("v8.0.0"), want: true}, // MySQL, at threshold
+		{srv: my("v8.0.36"), want: true},
+		{srv: my("v9.0.0"), want: true},
+		{srv: my("v10.3.0"), want: true}, // a future MySQL 10, not MariaDB
+		{srv: maria(""), want: false},    // MariaDB, version unknown
+		{srv: maria("v10.3.39"), want: false},
+		{srv: maria("v10.5.1"), want: false}, // MariaDB, just below threshold
+		{srv: maria("v10.5.2"), want: true},  // MariaDB, at threshold
+		{srv: maria("v10.6.4"), want: true},
+		{srv: maria("v11.2.2"), want: true},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.v, func(t *testing.T) {
-			require.Equal(t, tc.want, supportsRenameColumn(tc.v))
+		t.Run(fmt.Sprintf("%s_mariadb=%v", tc.srv.semver, tc.srv.mariaDB), func(t *testing.T) {
+			require.Equal(t, tc.want, supportsRenameColumn(tc.srv))
 		})
 	}
 }
 
 func TestColumnDefault(t *testing.T) {
 	str := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+	my := serverVersion{semver: "v9.7.1"}
+	maria := serverVersion{semver: "v12.3.4", mariaDB: true}
 	testCases := []struct {
-		name      string
-		def       sql.NullString
-		serverVer string
-		want      string
+		name string
+		def  sql.NullString
+		srv  serverVersion
+		want string
 	}{
-		{name: "mysql_no_default", def: sql.NullString{}, serverVer: "v9.7.1", want: ""},
+		{name: "mysql_no_default", def: sql.NullString{}, srv: my, want: ""},
 		// On MySQL, a string default of 'NULL' is reported unquoted.
-		{name: "mysql_string_NULL", def: str("NULL"), serverVer: "v9.7.1", want: "NULL"},
-		{name: "mysql_literal", def: str("7"), serverVer: "v9.7.1", want: "7"},
-		{name: "mariadb_no_default_not_null", def: sql.NullString{}, serverVer: "v12.3.4", want: ""},
-		{name: "mariadb_no_default_nullable", def: str("NULL"), serverVer: "v12.3.4", want: ""},
-		{name: "mariadb_10_no_default_nullable", def: str("NULL"), serverVer: "v10.11.20", want: ""},
-		{name: "mariadb_string_NULL", def: str("'NULL'"), serverVer: "v12.3.4", want: "'NULL'"},
-		{name: "mariadb_literal", def: str("7"), serverVer: "v12.3.4", want: "7"},
-		{name: "mariadb_expr", def: str("current_timestamp()"), serverVer: "v12.3.4", want: "current_timestamp()"},
-		{name: "unknown_version", def: str("NULL"), serverVer: "", want: "NULL"},
+		{name: "mysql_string_NULL", def: str("NULL"), srv: my, want: "NULL"},
+		{name: "mysql_literal", def: str("7"), srv: my, want: "7"},
+		// A future MySQL 10 is still MySQL: its version string doesn't name MariaDB.
+		{name: "mysql_10_string_NULL", def: str("NULL"), srv: serverVersion{semver: "v10.0.0"}, want: "NULL"},
+		{name: "mariadb_no_default_not_null", def: sql.NullString{}, srv: maria, want: ""},
+		{name: "mariadb_no_default_nullable", def: str("NULL"), srv: maria, want: ""},
+		{
+			name: "mariadb_10_no_default_nullable", def: str("NULL"),
+			srv: serverVersion{semver: "v10.11.20", mariaDB: true}, want: "",
+		},
+		{name: "mariadb_string_NULL", def: str("'NULL'"), srv: maria, want: "'NULL'"},
+		{name: "mariadb_literal", def: str("7"), srv: maria, want: "7"},
+		{name: "mariadb_expr", def: str("current_timestamp()"), srv: maria, want: "current_timestamp()"},
+		{name: "unknown_version", def: str("NULL"), srv: serverVersion{}, want: "NULL"},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, columnDefault(tc.def, tc.serverVer))
+			require.Equal(t, tc.want, columnDefault(tc.def, tc.srv))
 		})
 	}
 }

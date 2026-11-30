@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/typetest"
@@ -19,13 +18,6 @@ import (
 // mariadbCases for what MariaDB reports differently. Running the MySQL cases
 // against MariaDB found no difference in any kind or value read back: every
 // rewrite is to an inspect field.
-
-// isMariaDBVersion reports whether serverVer, a canonical semver from
-// DBSemver, is a MariaDB server's: MariaDB reports 10.x and later, a range
-// MySQL has never used.
-func isMariaDBVersion(serverVer string) bool {
-	return semver.Compare(serverVer, "v10.0.0") >= 0
-}
 
 // mariadbConfig is the typetest configuration for TestColumnTypes on MariaDB.
 var mariadbConfig = func() typetest.Config {

@@ -21,8 +21,10 @@ type grip struct {
 	db        *sql.DB
 	src       *source.Source
 	drvr      *driveri
-	semver    driver.SemverCache
+	srv       serverVersion
 	closeOnce sync.Once
+	srvMu     sync.Mutex
+	srvOK     bool
 }
 
 // DB implements driver.Grip.
@@ -46,7 +48,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, g.db, g.semverForMetadata(ctx), tblName)
+	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), tblName)
 }
 
 // SourceMetadata implements driver.Grip.
@@ -55,25 +57,58 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, g.semverForMetadata(ctx), noSchema)
+	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), noSchema)
 }
 
-// semverForMetadata returns the server's semver for the metadata loaders,
-// which use it to tell MariaDB from MySQL. The version is normally cached when
-// the grip is opened. If it can't be determined, the loaders treat the server
-// as MySQL, so the error is logged rather than returned.
-func (g *grip) semverForMetadata(ctx context.Context) string {
-	v, err := g.DBSemver(ctx)
+// serverVersionForMetadata returns the server's version for the metadata
+// loaders, which use it to tell MariaDB from MySQL. The version is normally
+// cached when the grip is opened. If it can't be determined, the loaders treat
+// the server as MySQL, so the error is logged rather than returned.
+func (g *grip) serverVersionForMetadata(ctx context.Context) serverVersion {
+	srv, err := g.serverVersion(ctx)
 	if err != nil {
 		g.log.Warn("Cannot determine server version for metadata", lga.Handle, g.src.Handle, lga.Err, err)
-		return ""
+		return serverVersion{}
 	}
-	return v
+	return srv
+}
+
+// serverVersion returns the server's version. Like [driver.SemverCache], it
+// caches only on success: the version is immutable for the grip's lifetime,
+// and a failed (e.g. context-canceled) fetch doesn't poison later calls.
+func (g *grip) serverVersion(ctx context.Context) (serverVersion, error) {
+	g.srvMu.Lock()
+	defer g.srvMu.Unlock()
+	if g.srvOK {
+		return g.srv, nil
+	}
+	srv, err := g.drvr.serverVersion(ctx, g.db)
+	if err != nil {
+		return serverVersion{}, err
+	}
+	g.srv, g.srvOK = srv, true
+	return srv, nil
+}
+
+// primeServerVersion seeds the cache behind serverVersion with srv, the
+// version read by the opening ping. A zero srv (the version select failed) is
+// ignored, so that serverVersion fetches as normal.
+func (g *grip) primeServerVersion(srv serverVersion) {
+	if srv.semver == "" {
+		return
+	}
+	g.srvMu.Lock()
+	defer g.srvMu.Unlock()
+	g.srv, g.srvOK = srv, true
 }
 
 // DBSemver implements driver.Grip.
 func (g *grip) DBSemver(ctx context.Context) (string, error) {
-	return g.semver.Get(func() (string, error) { return g.drvr.DBSemver(ctx, g.db) })
+	srv, err := g.serverVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	return srv.semver, nil
 }
 
 // Close implements driver.Grip.
