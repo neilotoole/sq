@@ -1112,10 +1112,18 @@ func buildSQLiteTrigger(ctx context.Context, name, tblName, ddl string) *metadat
 // round-trip and returns them grouped by table name. It is the bulk
 // counterpart of getTableTriggers; per-trigger construction is shared
 // via buildSQLiteTrigger.
+//
+// A trigger's tbl_name holds the table name as spelled in its ON clause,
+// which may differ in case from the table's own name (gh1311). The join
+// back to sqlite_master resolves it to the table's stored spelling, so the
+// map is keyed by the same name as the table metadata.
 func getAllTableTriggers(ctx context.Context, db sqlz.DB) (map[string][]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
-	const q = `SELECT name, tbl_name, COALESCE(sql, '') FROM sqlite_master
-WHERE type = 'trigger' ORDER BY tbl_name, name`
+	const q = `SELECT trg.name, COALESCE(tbl.name, trg.tbl_name), COALESCE(trg.sql, '')
+FROM sqlite_master AS trg
+LEFT JOIN sqlite_master AS tbl
+ ON tbl.name = trg.tbl_name COLLATE NOCASE AND tbl.type IN ('table','view')
+WHERE trg.type = 'trigger' ORDER BY 2, trg.name`
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, errw(err)
@@ -1146,10 +1154,14 @@ WHERE type = 'trigger' ORDER BY tbl_name, name`
 // Trigger.Enabled stays nil; SQLite has no enabled/disabled concept.
 // This per-table function is used by the single-table path (getTableMetadata);
 // the bulk path (getAllTableMetadata) uses getAllTableTriggers instead.
+//
+// The tbl_name match is case-insensitive because tbl_name holds the table
+// name as spelled in the trigger's ON clause, which may differ in case
+// from tblName (gh1311).
 func getTableTriggers(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
 	const q = `SELECT name, COALESCE(sql, '') FROM sqlite_master
-WHERE type = 'trigger' AND tbl_name = ? ORDER BY name`
+WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE ORDER BY name`
 	rows, err := db.QueryContext(ctx, q, tblName)
 	if err != nil {
 		return nil, errw(err)
