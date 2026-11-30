@@ -246,7 +246,18 @@ func TestColumnDefault(t *testing.T) {
 		{name: "mariadb_string_NULL", def: str("'NULL'"), srv: maria, want: "'NULL'"},
 		{name: "mariadb_literal", def: str("7"), srv: maria, want: "7"},
 		{name: "mariadb_expr", def: str("current_timestamp()"), srv: maria, want: "current_timestamp()"},
+		// Before 10.2.7, MariaDB reports a string default unquoted, so NULL
+		// is the string default 'NULL'.
+		{
+			name: "mariadb_10_2_6_string_NULL", def: str("NULL"),
+			srv: serverVersion{semver: "v10.2.6", mariaDB: true}, want: "NULL",
+		},
+		{
+			name: "mariadb_10_2_7_no_default_nullable", def: str("NULL"),
+			srv: serverVersion{semver: "v10.2.7", mariaDB: true}, want: "",
+		},
 		{name: "unknown_version", def: str("NULL"), srv: serverVersion{}, want: "NULL"},
+		{name: "mariadb_unknown_version", def: str("NULL"), srv: serverVersion{mariaDB: true}, want: "NULL"},
 	}
 
 	for _, tc := range testCases {

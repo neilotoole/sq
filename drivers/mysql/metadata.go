@@ -263,6 +263,10 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 // every table are returned; otherwise only constraints on tblName are
 // returned. Composite constraints are collapsed into a single
 // UniqueConstraint with Columns ordered by ORDINAL_POSITION.
+//
+// The join excludes KEY_COLUMN_USAGE rows that reference a table: a FK can
+// have the same name as the UNIQUE key on the same table, and its rows would
+// otherwise repeat the UNIQUE key's columns.
 func getMySQLUniqueConstraints(ctx context.Context, db sqlz.DB, tblName string,
 ) ([]*metadata.UniqueConstraint, error) {
 	log := lg.FromContext(ctx)
@@ -277,6 +281,7 @@ JOIN information_schema.KEY_COLUMN_USAGE  AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = tc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = tc.TABLE_NAME
+  AND kcu.REFERENCED_TABLE_NAME IS NULL
 WHERE tc.CONSTRAINT_TYPE = 'UNIQUE'
   AND tc.CONSTRAINT_SCHEMA = DATABASE()
 `
@@ -422,10 +427,14 @@ func getMySQLForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// (REFERENCED_TABLE_*), so we only need one join to pick up DELETE/UPDATE
 	// rules from REFERENTIAL_CONSTRAINTS. The join includes TABLE_NAME because
 	// constraint names are not unique within a schema on every engine:
-	// MariaDB 12 names unnamed FKs "1", "2", ... per table (gh #1422). NULLIF clears RefSchema when
-	// the reference is in the current database — same normalization
-	// that metadata.LinkForeignKeys applies at the source level, so
-	// the per-table inspect path produces matching output.
+	// MariaDB 12 names unnamed FKs "1", "2", ... per table (gh #1422). It also
+	// requires REFERENCED_TABLE_NAME, because a table's UNIQUE key can have
+	// the same name as one of its FKs (UNIQUE KEY fk_a ..., CONSTRAINT fk_a
+	// FOREIGN KEY ...), and KEY_COLUMN_USAGE then has a row for each, the
+	// UNIQUE key's with no referenced table. NULLIF clears RefSchema when the
+	// reference is in the current database: the same normalization that
+	// metadata.LinkForeignKeys applies at the source level, so the per-table
+	// inspect path produces matching output.
 	query := `SELECT
   rc.CONSTRAINT_NAME,
   kcu.TABLE_NAME                                       AS fk_table,
@@ -441,6 +450,7 @@ JOIN information_schema.KEY_COLUMN_USAGE         AS kcu
   ON  kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
   AND kcu.CONSTRAINT_NAME   = rc.CONSTRAINT_NAME
   AND kcu.TABLE_NAME        = rc.TABLE_NAME
+  AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
 WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
 `
 	var args []any
@@ -1263,7 +1273,8 @@ func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 
 // getMySQLCheckConstraints returns the CHECK constraints declared on tables in
 // the current database. If tblName is empty, constraints for every table are
-// returned; otherwise only constraints on tblName are returned.
+// returned; otherwise only constraints on tblName are returned. srv is the
+// server's version, or the zero value if unknown.
 //
 // Graceful degradation: information_schema.CHECK_CONSTRAINTS was added in
 // MySQL 8.0.16. On older MySQL or some MariaDB variants the table is absent
@@ -1271,36 +1282,51 @@ func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 // (no error) so that inspect degrades silently rather than failing.
 //
 // MySQL requires a CHECK constraint's name to be unique within its schema,
-// but MariaDB requires it only within its table: two tables can each have a
-// constraint c1, and a JSON column's implicit json_valid constraint is named
-// after the column. On MariaDB, the join must therefore match on the table
-// name too, or each table picks up the other's same-named constraints.
-// MySQL's CHECK_CONSTRAINTS has no TABLE_NAME column, so the predicate is
-// MariaDB-only. srv is the server's version, or the zero value if unknown.
+// and its CHECK_CONSTRAINTS has no TABLE_NAME column, so the table comes from
+// a join to TABLE_CONSTRAINTS on the name. MariaDB requires the name to be
+// unique only within its table: two tables can each have a constraint c1,
+// and a JSON column's implicit json_valid constraint is named after the
+// column. Some MariaDB releases, 11.8.8 among them, also let a column
+// constraint and a table constraint on one table share a name. No join on the
+// name is right for those, but MariaDB's CHECK_CONSTRAINTS has TABLE_NAME
+// itself, so on MariaDB it's read on its own. If that query finds no
+// TABLE_NAME column, the server is taken to be MySQL after all, and the join
+// is used.
 func getMySQLCheckConstraints(ctx context.Context, db sqlz.DB, srv serverVersion, tblName string,
 ) ([]*metadata.CheckConstraint, error) {
 	log := lg.FromContext(ctx)
 
-	query := `SELECT tc.TABLE_NAME, cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+	const queryMariaDB = `SELECT cc.TABLE_NAME, cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+FROM information_schema.CHECK_CONSTRAINTS cc
+WHERE cc.CONSTRAINT_SCHEMA = DATABASE()`
+	const queryMySQL = `SELECT tc.TABLE_NAME, cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
 FROM information_schema.CHECK_CONSTRAINTS cc
 JOIN information_schema.TABLE_CONSTRAINTS tc
   ON  tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA
-  AND tc.CONSTRAINT_NAME   = cc.CONSTRAINT_NAME`
-	if srv.mariaDB {
-		query += `
-  AND tc.TABLE_NAME        = cc.TABLE_NAME`
-	}
-	query += `
+  AND tc.CONSTRAINT_NAME   = cc.CONSTRAINT_NAME
 WHERE tc.CONSTRAINT_TYPE = 'CHECK'
   AND cc.CONSTRAINT_SCHEMA = DATABASE()`
-	var args []any
-	if tblName != "" {
-		query += ` AND tc.TABLE_NAME = ?`
-		args = append(args, tblName)
-	}
-	query += ` ORDER BY tc.TABLE_NAME, cc.CONSTRAINT_NAME`
 
-	rows, err := db.QueryContext(ctx, query, args...)
+	query := func(base, tblCol string) (string, []any) {
+		var args []any
+		if tblName != "" {
+			base += ` AND ` + tblCol + ` = ?`
+			args = append(args, tblName)
+		}
+		// CHECK_CLAUSE breaks a tie between two constraints of one name.
+		return base + ` ORDER BY ` + tblCol + `, cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE`, args
+	}
+
+	var rows *sql.Rows
+	var err error
+	if srv.mariaDB {
+		q, args := query(queryMariaDB, "cc.TABLE_NAME")
+		rows, err = db.QueryContext(ctx, q, args...)
+	}
+	if !srv.mariaDB || hasErrCode(err, errNumUnknownColumn) {
+		q, args := query(queryMySQL, "tc.TABLE_NAME")
+		rows, err = db.QueryContext(ctx, q, args...)
+	}
 	if err != nil {
 		// CHECK_CONSTRAINTS is absent in MySQL < 8.0.16 and some MariaDB
 		// variants. Return empty slice rather than failing the inspect.
@@ -1510,9 +1536,11 @@ func (d *driveri) DBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 // column with no declared default as having the default NULL. sq reports that
 // as no default, as it does on MySQL, where COLUMN_DEFAULT is itself NULL. A
 // string default of 'NULL' isn't mistaken for it: MariaDB reports a string
-// default quoted. Other defaults are reported as the server reports them.
+// default quoted. Before 10.2.7, MariaDB reports a string default unquoted,
+// as MySQL does, so there NULL is the string default 'NULL'. Other defaults
+// are reported as the server reports them.
 func columnDefault(def sql.NullString, srv serverVersion) string {
-	if srv.mariaDB && def.String == "NULL" {
+	if srv.mariaDB && semver.Compare(srv.semver, "v10.2.7") >= 0 && def.String == "NULL" {
 		return ""
 	}
 	return def.String

@@ -2,8 +2,10 @@ package mysql_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/mysql"
@@ -523,6 +525,123 @@ func TestForeignKey_UnnamedPerTable_MySQL(t *testing.T) {
 	}
 }
 
+// TestForeignKey_SameNameAsUniqueKey_MySQL verifies the FK and unique
+// constraint loaders when a table's UNIQUE key and FK have the same name, as
+// in UNIQUE KEY fk_a (a), CONSTRAINT fk_a FOREIGN KEY (a) ..., a common way
+// to declare a one-to-one relationship. KEY_COLUMN_USAGE then has a row for
+// each constraint, and only the FK's references a table. A loader that joins
+// on the name alone gets both rows: the FK loader failed scanning the UNIQUE
+// key's NULL referenced table, which failed inspect of the whole source, and
+// the unique constraint loader repeated the key's column.
+func TestForeignKey_SameNameAsUniqueKey_MySQL(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	for _, handle := range handles() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			db := th.OpenDB(src)
+
+			parent := stringz.UniqTableName("fk_uk_parent")
+			child := stringz.UniqTableName("fk_uk_child")
+			name := stringz.UniqTableName("fk_uk")
+
+			_, err := db.ExecContext(th.Context,
+				"CREATE TABLE "+parent+" (id INT PRIMARY KEY) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(parent)) })
+
+			_, err = db.ExecContext(th.Context, "CREATE TABLE "+child+
+				" (id INT PRIMARY KEY, a INT, UNIQUE KEY "+name+" (a), CONSTRAINT "+name+
+				" FOREIGN KEY (a) REFERENCES "+parent+" (id)) ENGINE=InnoDB")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(child)) })
+
+			check := func(path string, tblMeta *metadata.Table) {
+				require.NotNil(t, tblMeta, path)
+				require.NotNil(t, tblMeta.FK, path)
+				require.Len(t, tblMeta.FK.Outgoing, 1, path)
+				fk := tblMeta.FK.Outgoing[0]
+				require.Equal(t, name, fk.Name, path)
+				require.Equal(t, parent, fk.RefTable, path)
+				require.Equal(t, []string{"a"}, fk.Columns, path)
+				require.Equal(t, []string{"id"}, fk.RefColumns, path)
+
+				require.Len(t, tblMeta.UniqueConstraints, 1, path)
+				uc := tblMeta.UniqueConstraints[0]
+				require.Equal(t, name, uc.Name, path)
+				require.Equal(t, []string{"a"}, uc.Columns, path)
+			}
+
+			grip := th.Open(src)
+			md, err := grip.TableMetadata(th.Context, child)
+			require.NoError(t, err)
+			check("TableMetadata", md)
+
+			srcMd, err := grip.SourceMetadata(th.Context, false)
+			require.NoError(t, err)
+			check("SourceMetadata", srcMd.Table(child))
+
+			md, err = grip.TableMetadata(th.Context, parent)
+			require.NoError(t, err)
+			require.NotNil(t, md.FK)
+			require.Len(t, md.FK.Incoming, 1)
+			require.Equal(t, child, md.FK.Incoming[0].Table)
+		})
+	}
+}
+
+// TestCheckConstraints_ColumnAndTableSameName_MariaDB verifies the CHECK
+// constraint loader when a column constraint and a table constraint on one
+// table have the same name, which some MariaDB releases (11.8.8 among them)
+// allow. CHECK_CONSTRAINTS then has two rows of that name, and a loader that
+// joins them to TABLE_CONSTRAINTS on the name gets each twice. A server that
+// rejects the table, as MariaDB 10.11.20 and 12.3.4 do, can't have the
+// problem, so the test skips there.
+func TestCheckConstraints_ColumnAndTableSameName_MariaDB(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.Maria)
+	db := th.OpenDB(src)
+
+	tbl := stringz.UniqTableName("chk_col_tbl")
+	_, err := db.ExecContext(th.Context, "CREATE TABLE "+tbl+
+		" (a INT CHECK (a > 2), CONSTRAINT a CHECK (a < 5)) ENGINE=InnoDB")
+	// ER_DUP_CONSTRAINT_NAME: "Duplicate CHECK constraint name 'a'".
+	const errNumDupConstraintName = 1826
+	if myErr := (*gomysql.MySQLError)(nil); errors.As(err, &myErr) && myErr.Number == errNumDupConstraintName {
+		t.Skipf("server rejects a column and a table CHECK of one name: %v", err)
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+	check := func(path string, tblMeta *metadata.Table) {
+		require.NotNil(t, tblMeta, path)
+		require.Len(t, tblMeta.CheckConstraints, 2, path)
+		var clauses []string
+		for _, cc := range tblMeta.CheckConstraints {
+			require.Equal(t, "a", cc.Name, path)
+			require.Equal(t, tbl, cc.Table, path)
+			clauses = append(clauses, cc.Clause)
+		}
+		require.ElementsMatch(t, []string{"`a` > 2", "`a` < 5"}, clauses, path)
+	}
+
+	grip := th.Open(src)
+	md, err := grip.TableMetadata(th.Context, tbl)
+	require.NoError(t, err)
+	check("TableMetadata", md)
+
+	srcMd, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	check("SourceMetadata", srcMd.Table(tbl))
+}
+
 // TestCheckConstraints_SameNamePerTable_MySQL verifies that each table gets
 // only its own CHECK constraints when another table has a constraint of the
 // same name. MariaDB scopes a CHECK constraint's name to its table, so two
@@ -552,15 +671,15 @@ func TestCheckConstraints_SameNamePerTable_MySQL(t *testing.T) {
 			if handle == sakila.My {
 				name1, name2 = tbl1+"_chk", tbl2+"_chk"
 			}
-			for _, stmt := range []string{
-				"CREATE TABLE " + tbl1 + " (n INT, CONSTRAINT " + name1 + " CHECK (n > 1)) ENGINE=InnoDB",
-				"CREATE TABLE " + tbl2 + " (n INT, CONSTRAINT " + name2 + " CHECK (n > 2)) ENGINE=InnoDB",
+			for _, tc := range []struct{ tbl, name, clause string }{
+				{tbl: tbl1, name: name1, clause: "n > 1"},
+				{tbl: tbl2, name: name2, clause: "n > 2"},
 			} {
-				_, err := db.ExecContext(th.Context, stmt)
+				_, err := db.ExecContext(th.Context, "CREATE TABLE "+tc.tbl+
+					" (n INT, CONSTRAINT "+tc.name+" CHECK ("+tc.clause+")) ENGINE=InnoDB")
 				require.NoError(t, err)
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tc.tbl)) })
 			}
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl1)) })
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl2)) })
 
 			want := map[string]struct{ name, clause string }{
 				tbl1: {name: name1, clause: "> 1"},
