@@ -109,6 +109,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1416]: Blank rows in an Excel sheet counted toward `ingest.sample-size`, so a sheet with
   blank rows had fewer data rows sampled for type detection than the setting asked for. Blank
   rows are now skipped.
+- [#1420]: An Excel sheet with blank rows above its header row ingested the header row as data.
+  If a column was typed as anything other than text, every query of the sheet failed with a scan
+  error. A sheet already ingested by an earlier version of `sq` keeps the old result, because the
+  ingest cache still holds it. Run [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear)
+  to ingest it again.
 - [#1409]: On [ClickHouse](https://sq.io/docs/drivers/clickhouse), `sq inspect` missed a `CHECK`
   constraint whose expression ClickHouse stores without enclosing parentheses, such as
   `CHECK length(name) < 10`, and reported only the first part of one such as
@@ -1889,6 +1894,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1392]: https://github.com/neilotoole/sq/pull/1392
 [#1414]: https://github.com/neilotoole/sq/issues/1414
 [#1416]: https://github.com/neilotoole/sq/pull/1416
+[#1420]: https://github.com/neilotoole/sq/issues/1420
 [#1422]: https://github.com/neilotoole/sq/issues/1422
 [#1423]: https://github.com/neilotoole/sq/issues/1423
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

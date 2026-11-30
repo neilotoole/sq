@@ -3,6 +3,7 @@ package xlsx_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"path/filepath"
 	"slices"
@@ -630,4 +631,104 @@ func TestIngestSampleSizeMax(t *testing.T) {
 	actorID := tblMeta.Column("actor_id")
 	require.NotNil(t, actorID)
 	require.Equal(t, kind.Int, actorID.Kind)
+}
+
+// TestIngestLeadingBlankRows verifies that blank rows above the header row
+// are skipped, and that the header row is not inserted as data, whether the
+// header is set with --ingest.header or detected. See #1420.
+//
+// A blank row can be absent from the sheet XML, which is how excelize writes
+// a row that was never set, or it can be present with formatting but no
+// values, as Excel writes a styled empty row. The formatted cases cover the
+// latter.
+func TestIngestLeadingBlankRows(t *testing.T) {
+	headerSet := []string{"--ingest.header=true"}
+
+	testCases := []struct {
+		name       string
+		headerArgs []string
+		blankRows  int
+		// formatted gives each blank row a fill, a border and a custom height,
+		// with no cell values.
+		formatted bool
+		// sampleSize, if non-zero, sets ingest.sample-size on the source.
+		sampleSize int
+	}{
+		{name: "one_blank_header_set", headerArgs: headerSet, blankRows: 1},
+		{name: "three_blank_header_set", headerArgs: headerSet, blankRows: 3},
+		{name: "one_blank_header_set_sample_1", headerArgs: headerSet, blankRows: 1, sampleSize: 1},
+		{name: "one_blank_header_detected", blankRows: 1},
+		{name: "three_blank_header_detected", blankRows: 3},
+		{name: "one_formatted_header_set", headerArgs: headerSet, blankRows: 1, formatted: true},
+		{name: "three_formatted_header_set", headerArgs: headerSet, blankRows: 3, formatted: true},
+		{name: "one_formatted_header_detected", blankRows: 1, formatted: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			const sheet = "Sheet1"
+
+			if tc.formatted {
+				style, err := xf.NewStyle(&excelize.Style{
+					Fill:   excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"FFFF00"}},
+					Border: []excelize.Border{{Type: "bottom", Color: "000000", Style: 1}},
+				})
+				require.NoError(t, err)
+				for r := 1; r <= tc.blankRows; r++ {
+					require.NoError(t, xf.SetCellStyle(sheet, fmt.Sprintf("A%d", r), fmt.Sprintf("B%d", r), style))
+					require.NoError(t, xf.SetRowHeight(sheet, r, 30))
+				}
+			}
+
+			// Rows 1 to tc.blankRows have no values.
+			rows := [][]any{{"name", "age"}, {"alice", 30}, {"bob", 40}}
+			for i, row := range rows {
+				cell, err := excelize.CoordinatesToCellName(1, tc.blankRows+1+i)
+				require.NoError(t, err)
+				require.NoError(t, xf.SetSheetRow(sheet, cell, &row))
+			}
+			fp := filepath.Join(t.TempDir(), "leading_blank.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			if tc.formatted {
+				// Confirm the saved file holds the styled empty cell, so that
+				// the case tests what it claims to.
+				saved, err := excelize.OpenFile(fp)
+				require.NoError(t, err)
+				styleID, err := saved.GetCellStyle(sheet, "A1")
+				require.NoError(t, err)
+				require.NotZero(t, styleID, "A1 must carry a style")
+				val, err := saved.GetCellValue(sheet, "A1")
+				require.NoError(t, err)
+				require.Empty(t, val, "A1 must have no value")
+				require.NoError(t, saved.Close())
+			}
+
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			args := append([]string{"add", "--handle", "@lead"}, tc.headerArgs...)
+			require.NoError(t, tr.Exec(append(args, fp)...))
+
+			if tc.sampleSize > 0 {
+				tr = testrun.New(ctx, t, tr)
+				require.NoError(t, tr.Exec("config", "set", "--src", "@lead",
+					driver.OptIngestSampleSize.Key(), strconv.Itoa(tc.sampleSize)))
+			}
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("inspect", "--json", "@lead."+sheet))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, int64(2), tblMeta.RowCount)
+			age := tblMeta.Column("age")
+			require.NotNil(t, age)
+			require.Equal(t, kind.Int, age.Kind)
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("--csv", "@lead."+sheet))
+			require.Equal(t, [][]string{{"name", "age"}, {"alice", "30"}, {"bob", "40"}}, tr.BindCSV())
+		})
+	}
 }

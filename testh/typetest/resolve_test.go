@@ -1,6 +1,7 @@
 package typetest_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -811,4 +812,36 @@ func TestResolve_IdentityNameLength(t *testing.T) {
 	gen := genCase()
 	gen.Name = strings.Repeat("g", 21)
 	mustResolve(t, gen)
+}
+
+func TestResolve_UnnamedQueryErrEmpty(t *testing.T) {
+	c := intCase("x")
+	c.Want.QueryErr = typetest.UnnamedQueryErr("")
+	_, err := typetest.Resolve([]typetest.Case{c}, "v1.0.0")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "QueryErr is set but empty")
+}
+
+func TestResolve_OverrideRestoresColumnNameCheck(t *testing.T) {
+	c := intCase("x").
+		WithWant(typetest.Want{QueryErr: typetest.UnnamedQueryErr("invalid size")}).
+		WithVersionOverrides(typetest.Override{
+			Before: "v2.0.0",
+			Want:   typetest.Want{QueryErr: typetest.Is("invalid size")},
+		})
+
+	newerCols, err := typetest.Resolve([]typetest.Case{c}, "v2.0.0")
+	require.NoError(t, err)
+	olderCols, err := typetest.Resolve([]typetest.Case{c}, "v1.0.0")
+	require.NoError(t, err)
+	newer, older := newerCols[0], olderCols[0]
+	require.True(t, newer.QueryErrUnnamed)
+	require.Equal(t, "invalid size", newer.QueryErr.Val, "the resolved column holds the plain text")
+	require.False(t, older.QueryErrUnnamed)
+	require.Equal(t, "invalid size", older.QueryErr.Val)
+	unnamedErr := errors.New("invalid size for GetInt64: 12")
+
+	require.NoError(t, typetest.MatchQueryErr(unnamedErr, newer, typetest.SelectColumn("t1", newer)))
+	require.Error(t, typetest.MatchQueryErr(unnamedErr, older, typetest.SelectColumn("t1", older)),
+		"an override set with Is requires the column name again")
 }
