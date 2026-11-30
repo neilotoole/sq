@@ -333,13 +333,13 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	// However, this does not keep the type information as desired. Thus
 	// we need to do something more complicated.
 
-	// First we get the original CREATE TABLE statement.
+	// First we get the original CREATE TABLE statement. The name is
+	// matched case-insensitively, as SQLite resolves identifiers (gh1311).
 	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT sql FROM %s WHERE type='table' AND name=%s",
-		masterTbl.Render(stringz.DoubleQuote),
-		stringz.SingleQuote(fromTbl.Table))
+	q := fmt.Sprintf("SELECT sql FROM %s WHERE type='table' AND name = ? COLLATE NOCASE",
+		masterTbl.Render(stringz.DoubleQuote))
 	var ogTblCreateStmt string
-	err := db.QueryRowContext(ctx, q).Scan(&ogTblCreateStmt)
+	err := db.QueryRowContext(ctx, q, fromTbl.Table).Scan(&ogTblCreateStmt)
 	if err != nil {
 		return 0, errw(err)
 	}
@@ -437,11 +437,15 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 // rewritten to the destination; references to other tables are left
 // untouched. See sqlparser.RewriteCreateIndexStmt and
 // sqlparser.RewriteCreateTriggerStmt.
+//
+// The tbl_name match is case-insensitive: a trigger's tbl_name holds the
+// table name as spelled in its ON clause, which may differ in case from
+// fromTbl (gh1311).
 func copyTableCompanionDDL(ctx context.Context, db sqlz.DB,
 	fromTbl, toTbl tablefq.T,
 ) ([]string, error) {
 	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT name, type, sql FROM %s WHERE tbl_name = ? "+
+	q := fmt.Sprintf("SELECT name, type, sql FROM %s WHERE tbl_name = ? COLLATE NOCASE "+
 		"AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name",
 		masterTbl.Render(stringz.DoubleQuote))
 	rows, err := db.QueryContext(ctx, q, fromTbl.Table)
@@ -973,9 +977,10 @@ func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
 	return nil, errz.New("sqlite3: catalog mechanism not supported")
 }
 
-// TableExists implements driver.SQLDriver.
+// TableExists implements driver.SQLDriver. The name is matched
+// case-insensitively, as SQLite resolves identifiers (gh1311).
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT COUNT(*) FROM sqlite_master WHERE name = ? AND type='table'`
+	const query = `SELECT COUNT(*) FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type='table'`
 
 	var count int64
 	err := db.QueryRowContext(ctx, query, tbl).Scan(&count)

@@ -11,6 +11,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/drivers/rqlite"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/schema"
@@ -180,6 +181,161 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	require.Equal(t, sqlz.TableTypeView, viewMd.TableType)
 	require.NotEmpty(t, viewMd.ViewDefinition)
 	require.Contains(t, viewMd.ViewDefinition, "SELECT")
+}
+
+// TestTableMetadata_CaseInsensitiveName verifies that the per-table
+// metadata path resolves the table name case-insensitively, as SQLite
+// resolves identifiers, and reports the name as the catalog stores it.
+// Inspecting a table under a different case failed with a scan error,
+// because the sqlite_master lookup matched the name case-sensitively and
+// produced NULL (gh1311).
+func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	suffix := stringz.Uniq8()
+	tblName := "tblcase_" + suffix
+	viewName := "tblcase_view_" + suffix
+	vtName := "tblcase_vt_" + suffix
+
+	stmts := []string{
+		fmt.Sprintf(`CREATE TABLE %q (id INTEGER)`, tblName),
+		fmt.Sprintf(`INSERT INTO %q VALUES (1)`, tblName),
+		fmt.Sprintf(`CREATE VIEW %q AS SELECT id FROM %q`, viewName, tblName),
+		fmt.Sprintf(`CREATE VIRTUAL TABLE %q USING fts5(body)`, vtName),
+	}
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %q", viewName))
+		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", vtName))
+		_ = grip.SQLDriver().DropTable(ctx, db, tablefq.T{Table: tblName}, true)
+	})
+
+	md, err := grip.TableMetadata(ctx, strings.ToUpper(tblName))
+	require.NoError(t, err)
+	require.Equal(t, tblName, md.Name)
+	require.True(t, strings.HasSuffix(md.FQName, "."+tblName), md.FQName)
+	require.Equal(t, sqlz.TableTypeTable, md.TableType)
+	require.Equal(t, int64(1), md.RowCount)
+	require.Len(t, md.Columns, 1)
+	require.Equal(t, "id", md.Columns[0].Name)
+
+	md, err = grip.TableMetadata(ctx, strings.ToUpper(viewName))
+	require.NoError(t, err)
+	require.Equal(t, viewName, md.Name)
+	require.Equal(t, sqlz.TableTypeView, md.TableType)
+	require.NotEmpty(t, md.ViewDefinition)
+
+	md, err = grip.TableMetadata(ctx, strings.ToUpper(vtName))
+	require.NoError(t, err)
+	require.Equal(t, vtName, md.Name)
+	require.Equal(t, sqlz.TableTypeVirtual, md.TableType)
+
+	md, err = grip.TableMetadata(ctx, tblName)
+	require.NoError(t, err)
+	require.Equal(t, tblName, md.Name)
+	require.Equal(t, int64(1), md.RowCount)
+
+	_, err = grip.TableMetadata(ctx, "missing_"+suffix)
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err))
+}
+
+// TestTableTriggers_CaseInsensitiveTableName verifies that a trigger whose
+// ON clause names its table in a different case is still attached to that
+// table. SQLite stores the ON clause's spelling in sqlite_master.tbl_name,
+// so a trigger declared "ON WIDGET_x" has tbl_name "WIDGET_x" even though
+// the table is "widget_x" (gh1311).
+func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	suffix := stringz.Uniq8()
+	tblName := "trgcase_" + suffix
+	trgAI := "trgcase_ai_" + suffix
+	trgBD := "trgcase_bd_" + suffix
+
+	stmts := []string{
+		fmt.Sprintf(`CREATE TABLE %q (id INTEGER)`, tblName),
+		fmt.Sprintf(`CREATE TRIGGER %q AFTER INSERT ON %q BEGIN SELECT 1; END`,
+			trgAI, strings.ToUpper(tblName)),
+		fmt.Sprintf(`CREATE TRIGGER %q BEFORE DELETE ON %q BEGIN SELECT 1; END`,
+			trgBD, strings.ToUpper(tblName[:1])+tblName[1:]),
+	}
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER IF EXISTS %q", trgAI))
+		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER IF EXISTS %q", trgBD))
+		_ = grip.SQLDriver().DropTable(ctx, db, tablefq.T{Table: tblName}, true)
+	})
+
+	assertTriggers := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		require.NotNil(t, md)
+		require.Len(t, md.Triggers, 2)
+		require.Equal(t, trgAI, md.Triggers[0].Name)
+		require.Equal(t, trgBD, md.Triggers[1].Name)
+		for _, trg := range md.Triggers {
+			require.Equal(t, tblName, trg.Table)
+		}
+	}
+
+	for _, name := range []string{tblName, strings.ToUpper(tblName)} {
+		md, err := grip.TableMetadata(ctx, name)
+		require.NoError(t, err)
+		assertTriggers(t, md)
+	}
+
+	srcMd, err := grip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	assertTriggers(t, srcMd.Table(tblName))
+}
+
+// TestTableExists_CaseInsensitive verifies that TableExists matches the
+// table name case-insensitively, as SQLite resolves identifiers. When it
+// didn't, inserting into "@src.ACTOR" for an existing table "actor" failed:
+// the insert path saw no such table, and its CREATE TABLE then collided
+// with the existing one (gh1311).
+func TestTableExists_CaseInsensitive(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	for _, name := range []string{sakila.TblActor, strings.ToUpper(sakila.TblActor)} {
+		exists, err := drvr.TableExists(th.Context, db, name)
+		require.NoError(t, err)
+		require.True(t, exists, name)
+	}
+
+	exists, err := drvr.TableExists(th.Context, db, "no_such_table_"+stringz.Uniq8())
+	require.NoError(t, err)
+	require.False(t, exists)
 }
 
 // TestTableMetadata_Actor verifies the per-table metadata path:
@@ -527,6 +683,75 @@ func TestCopyTable_WithData(t *testing.T) {
 	md, err := grip.TableMetadata(th.Context, dstName)
 	require.NoError(t, err)
 	require.Equal(t, int64(sakila.TblActorCount), md.RowCount)
+}
+
+// TestCopyTable_CaseInsensitiveName verifies that CopyTable resolves the
+// source table name case-insensitively, as SQLite resolves identifiers,
+// and that it copies companions whose DDL names the table in a different
+// case. A source named in a different case failed to read its DDL, and a
+// trigger declared "ON WIDGET_x" for table "widget_x" was silently left
+// out of the copy, because its tbl_name holds the ON clause's spelling
+// (gh1311).
+func TestCopyTable_CaseInsensitiveName(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	suffix := stringz.Uniq8()
+	tblName := "cpcase_" + suffix
+	idxName := "cpcase_ix_" + suffix
+	trgName := "cpcase_ai_" + suffix
+	dstExact := "cpcase_dst_exact_" + suffix
+	dstUpper := "cpcase_dst_upper_" + suffix
+
+	t.Cleanup(func() {
+		for _, name := range []string{dstExact, dstUpper, tblName} {
+			_ = drvr.DropTable(ctx, db, tablefq.T{Table: name}, true)
+		}
+	})
+
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %q (id INTEGER)`, tblName),
+		fmt.Sprintf(`CREATE INDEX %q ON %q (id)`, idxName, strings.ToUpper(tblName[:1])+tblName[1:]),
+		fmt.Sprintf(`CREATE TRIGGER %q AFTER INSERT ON %q BEGIN SELECT 1; END`,
+			trgName, strings.ToUpper(tblName)),
+		fmt.Sprintf(`INSERT INTO %q VALUES (1)`, tblName),
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	testCases := []struct {
+		from string
+		to   string
+	}{
+		{from: tblName, to: dstExact},
+		{from: strings.ToUpper(tblName), to: dstUpper},
+	}
+
+	for _, tc := range testCases {
+		copied, err := drvr.CopyTable(ctx, db,
+			tablefq.T{Table: tc.from}, tablefq.T{Table: tc.to}, true)
+		require.NoError(t, err, tc.from)
+		require.Equal(t, int64(1), copied, tc.from)
+
+		var idxCount, trgCount int64
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name=?
+				AND name=?`, tc.to, idxName+"_"+tc.to).Scan(&idxCount))
+		require.Equal(t, int64(1), idxCount, "index not copied from %s", tc.from)
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=?
+				AND name=?`, tc.to, trgName+"_"+tc.to).Scan(&trgCount))
+		require.Equal(t, int64(1), trgCount, "trigger not copied from %s", tc.from)
+	}
 }
 
 func TestAlterTableColumnKinds(t *testing.T) {

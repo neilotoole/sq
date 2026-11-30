@@ -75,10 +75,16 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   dropped and the query running unordered.
 - [#1300]: [`sq inspect`](https://sq.io/docs/inspect) now counts virtual tables, such as SQLite FTS5
   tables, in a source's table count. They were listed but not counted.
-- [#1311]: `sq inspect` on a SQLite table now resolves the table name case-insensitively, as a query
-  does. A name whose case differed from the table's definition, such as `@db.Actor` for table
-  `actor`, failed with an internal scan error. A trigger whose `ON` clause names its table in a
-  different case is now listed with that table, where it was previously omitted.
+- [#1311]: On SQLite and [rqlite](https://sq.io/docs/drivers/rqlite), `sq` now resolves a table
+  name case-insensitively, as a query does:
+  - `sq inspect` of a table named in a different case from its definition, such as `@db.Actor` for
+    table `actor`, failed with an internal scan error.
+  - [`--insert`](https://sq.io/docs/output#insert) into an existing table named in a different case
+    failed with `table "ACTOR" already exists`.
+  - [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) of a table named in a different case failed
+    with `sql: no rows in result set`.
+  - A trigger whose `ON` clause names its table in a different case is now listed with that table
+    by `sq inspect`, and copied by `sq tbl copy`. It was previously omitted from both.
 - [#1286]: On [Oracle](https://sq.io/docs/drivers/oracle), `sq inspect` reported some column types
   with their storage size appended, such as `TIMESTAMP(6)(11)`, `NUMBER(22)` and `BLOB(4000)`, and
   reported a character-semantics column such as `VARCHAR2(10 CHAR)` by its length in bytes, as

@@ -1591,3 +1591,95 @@ func TestDBSemver(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
 }
+
+// TestDriveri_TableExists_CaseInsensitive verifies that TableExists matches
+// the table name case-insensitively, as SQLite resolves identifiers. When it
+// didn't, inserting into "@src.ACTOR" for an existing table "actor" failed:
+// the insert path saw no such table, and its CREATE TABLE then collided with
+// the existing one (gh1311).
+func TestDriveri_TableExists_CaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@tblexists_case",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "tblexists_case.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	_, err = db.ExecContext(th.Context, `CREATE TABLE actor (id INTEGER)`)
+	require.NoError(t, err)
+
+	for _, name := range []string{"actor", "ACTOR", "Actor"} {
+		exists, err := drvr.TableExists(th.Context, db, name)
+		require.NoError(t, err)
+		require.True(t, exists, name)
+	}
+
+	exists, err := drvr.TableExists(th.Context, db, "actor2")
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
+// TestDriveri_CopyTable_CaseInsensitiveName verifies that CopyTable
+// resolves the source table name case-insensitively, as SQLite resolves
+// identifiers, and that it copies companions whose DDL names the table in
+// a different case. A source named in a different case failed to read its
+// DDL, and a trigger declared "ON WIDGET" for table "widget" was silently
+// left out of the copy, because its tbl_name holds the ON clause's spelling
+// (gh1311).
+func TestDriveri_CopyTable_CaseInsensitiveName(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_case",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_case.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER)`,
+		`CREATE INDEX widget_ix ON Widget (id)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON WIDGET BEGIN SELECT 1; END`,
+		`INSERT INTO widget VALUES (1)`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	testCases := []struct {
+		from string
+		to   string
+	}{
+		{from: "widget", to: "dst_exact"},
+		{from: "WIDGET", to: "dst_upper"},
+	}
+
+	for _, tc := range testCases {
+		copied, err := drvr.CopyTable(th.Context, db,
+			tablefq.From(tc.from), tablefq.From(tc.to), true)
+		require.NoError(t, err, tc.from)
+		require.Equal(t, int64(1), copied, tc.from)
+
+		var idxCount, trgCount int64
+		require.NoError(t, db.QueryRowContext(th.Context,
+			`SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name=?
+				AND name=?`, tc.to, "widget_ix_"+tc.to).Scan(&idxCount))
+		require.Equal(t, int64(1), idxCount, "index not copied from %s", tc.from)
+		require.NoError(t, db.QueryRowContext(th.Context,
+			`SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=?
+				AND name=?`, tc.to, "widget_ai_"+tc.to).Scan(&trgCount))
+		require.Equal(t, int64(1), trgCount, "trigger not copied from %s", tc.from)
+	}
+}
