@@ -601,10 +601,11 @@ func TestForeignKey_SameNameAsUniqueKey_MySQL(t *testing.T) {
 // joins them to TABLE_CONSTRAINTS on the name gets each twice. A server that
 // rejects the table can't have the problem, so the test skips there.
 //
-// Every image CI tests rejects it (MariaDB 10.11.20, 11.8.10 and 12.3.4, with
-// error 1826), and sakiladb/mariadb publishes no older patch releases, so in
-// CI the test always skips. It runs only against a release that allows the
-// table, such as 11.8.8, which is where the fix was verified.
+// When this test was written, every image CI tests rejected it with error
+// 1826 (MariaDB 10.11.20, 11.8.10 and 12.3.4). The images are floating major
+// tags, and sakiladb/mariadb publishes no older patch releases, so the test
+// can be expected to skip in CI. It runs only against a release that allows
+// the table, such as 11.8.8, which is where the fix was verified.
 func TestCheckConstraints_ColumnAndTableSameName_MariaDB(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
