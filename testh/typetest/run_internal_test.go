@@ -46,18 +46,32 @@ func TestDiffValue(t *testing.T) {
 }
 
 func TestDiffTable(t *testing.T) {
-	require.Empty(t, diffTable("TableMetadata", &metadata.Table{Name: "t1"}))
+	require.Empty(t, diffTable("TableMetadata", &metadata.Table{Name: "t1"}, nil))
 
 	msgs := diffTable("SourceMetadata", &metadata.Table{
 		Name:             "t1",
 		ViewDefinition:   "x",
 		Triggers:         []*metadata.Trigger{{Name: "trg"}},
 		CheckConstraints: []*metadata.CheckConstraint{{Clause: "a > 0"}},
-	})
+	}, nil)
 	require.Len(t, msgs, 3)
 	for i, field := range []string{"view_definition", "triggers", "check_constraints"} {
 		require.Contains(t, msgs[i], field)
 		require.Contains(t, msgs[i], "SourceMetadata")
 		require.Contains(t, msgs[i], "t1")
 	}
+
+	// Expected CHECK constraints match in any order.
+	tbl := &metadata.Table{Name: "t1", CheckConstraints: []*metadata.CheckConstraint{
+		{Clause: "json_valid(`b`)"}, {Clause: "json_valid(`a`)"},
+	}}
+	require.Empty(t, diffTable("TableMetadata", tbl, []string{"json_valid(`a`)", "json_valid(`b`)"}))
+
+	// A missing or extra one is reported.
+	msgs = diffTable("TableMetadata", tbl, []string{"json_valid(`a`)"})
+	require.Len(t, msgs, 1)
+	require.Contains(t, msgs[0], "check_constraints")
+	msgs = diffTable("TableMetadata", &metadata.Table{Name: "t1"}, []string{"json_valid(`a`)"})
+	require.Len(t, msgs, 1)
+	require.Contains(t, msgs[0], "check_constraints")
 }

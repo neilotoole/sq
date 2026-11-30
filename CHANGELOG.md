@@ -22,6 +22,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1369]: The [Oracle](https://sq.io/docs/drivers/oracle) driver is now tested against Oracle
   21c, as well as 26ai. Earlier versions, including 19c, are not tested. See
   [supported versions](https://sq.io/docs/drivers/oracle#supported-versions).
+- [#1423]: The [MySQL](https://sq.io/docs/drivers/mysql) driver is now tested against MariaDB
+  10.11, 11.8 and 12, as well as MySQL. MariaDB versions before 10.11 are not tested. See
+  [supported versions](https://sq.io/docs/drivers/mysql#supported-versions).
 - [#1409]: The [ClickHouse](https://sq.io/docs/drivers/clickhouse) driver is now tested against
   ClickHouse 25.8, 26.3, 26.8 and 26.11, and requires 25.8 or later. It was documented as
   supporting v25+, but 25.3 and earlier lack the `UPDATE` statement the driver uses.
@@ -123,6 +126,21 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   column is now read as a float. A source already ingested by an earlier version of `sq` keeps
   failing, because the ingest cache still holds the old result. Run
   [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear) to ingest it again.
+- [#1422]: On MariaDB 12, `sq inspect` could report the wrong foreign keys for a table: the same
+  column listed twice, such as `[x x]`, or another table's `ON DELETE` / `ON UPDATE` rule. This
+  happened when two or more tables in the database had a foreign key declared without a name.
+- [#1423]: On MariaDB, `sq inspect` reported `NULL` as the default value of every nullable column
+  that has no declared default. Such a column now has no default value, as on MySQL.
+- [#1423]: On MariaDB, `sq inspect` could report another table's `CHECK` constraints for a table,
+  or report a constraint twice, when two tables had a `CHECK` constraint of the same name. MariaDB
+  also gives each `JSON` column a `CHECK` constraint named after the column, so this happened when
+  two tables had a `JSON` column of the same name. On MariaDB releases that let a column `CHECK`
+  and a table `CHECK` on one table share a name, both were also reported twice.
+- [#1428]: On [MySQL](https://sq.io/docs/drivers/mysql) and MariaDB, `sq inspect` failed with
+  `converting NULL to string is unsupported` when a table had a `UNIQUE` key and a foreign key of
+  the same name, as in `UNIQUE KEY fk_a (a), CONSTRAINT fk_a FOREIGN KEY (a) ...`. One such table
+  failed inspect of the whole source. The unique constraint is also no longer reported with its
+  column listed twice.
 
 ## [v0.55.0] - 2026-09-09
 
@@ -1883,6 +1901,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1414]: https://github.com/neilotoole/sq/issues/1414
 [#1416]: https://github.com/neilotoole/sq/pull/1416
 [#1420]: https://github.com/neilotoole/sq/issues/1420
+[#1422]: https://github.com/neilotoole/sq/issues/1422
+[#1423]: https://github.com/neilotoole/sq/issues/1423
+[#1428]: https://github.com/neilotoole/sq/pull/1428
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4

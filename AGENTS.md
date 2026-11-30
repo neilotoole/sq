@@ -76,8 +76,8 @@ repo's git hooks (`.githooks`), including a `pre-commit` hook that runs
 of failing the `Format` CI job. Bypass the hook for one commit with
 `git commit --no-verify`.
 
-Driver integration tests for the six client/server engines (Postgres, MySQL,
-SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
+Driver integration tests for the seven client/server engines (Postgres, MySQL,
+MariaDB, SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
 images to be reachable. Use `make test-short` or `go test -short ./...` to skip
 them. The embedded engines, SQLite and DuckDB, use in-repo fixtures and always
 run.

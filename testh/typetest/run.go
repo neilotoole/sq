@@ -51,6 +51,13 @@ type Config struct {
 	// ddl subtest). MySQL's check, for example, requires a UTC time_zone.
 	CheckSettings func(ctx context.Context, db sqlz.DB, serverVer string) error
 
+	// ImplicitChecks, if set, returns the clauses of the CHECK constraints
+	// that the database adds on its own for column col, as the database
+	// reports them: MariaDB's json_valid(`col_json`) for a JSON column, for
+	// example. The test tables declare no CHECK constraints, so with
+	// ImplicitChecks nil, any that's reported is wrong.
+	ImplicitChecks func(col Column) []string
+
 	// Handle is the source handle, e.g. sakila.My.
 	Handle string
 
@@ -95,6 +102,27 @@ type Config struct {
 	Cases []Case
 }
 
+// foldName returns cfg.FoldName, or the identity function if it's nil.
+func foldName(cfg Config) func(string) string {
+	if cfg.FoldName == nil {
+		return func(s string) string { return s }
+	}
+	return cfg.FoldName
+}
+
+// wantChecks returns the clauses of the CHECK constraints expected on a table
+// of cols: those cfg.ImplicitChecks returns for each column.
+func wantChecks(cfg Config, cols []Column) []string {
+	if cfg.ImplicitChecks == nil {
+		return nil
+	}
+	var clauses []string
+	for _, col := range cols {
+		clauses = append(clauses, cfg.ImplicitChecks(col)...)
+	}
+	return clauses
+}
+
 // Run creates a table with a column for each case and variant, inserts
 // three rows, and checks what sq reports: the inspect metadata from both
 // TableMetadata and SourceMetadata, and, for each column, the query result
@@ -132,10 +160,7 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 	require.NoError(t, err)
 	require.NotEmpty(t, cols)
 
-	fold := cfg.FoldName
-	if fold == nil {
-		fold = func(s string) string { return s }
-	}
+	fold := foldName(cfg)
 
 	mainCols, identCols := splitTables(cols)
 	tbl := stringz.UniqTableName("type_test")
@@ -158,10 +183,10 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 		}
 	}
 
-	checkTable(t, th, src, fold, serverVer, tbl, mainCols)
+	checkTable(t, th, src, cfg, serverVer, tbl, mainCols)
 	for _, it := range identTbls {
 		t.Run(it.Cols[0].Case.Name, func(t *testing.T) {
-			checkTable(t, th, src, fold, serverVer, it.Name, it.Cols)
+			checkTable(t, th, src, cfg, serverVer, it.Name, it.Cols)
 		})
 	}
 
@@ -173,15 +198,17 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 // checkTable runs the checks on table tbl of cols, each in a subtest: the
 // inspect metadata from TableMetadata and SourceMetadata, each column's
 // query, and the query over all columns together.
-func checkTable(t *testing.T, th *testh.Helper, src *source.Source, fold func(string) string, serverVer,
-	tbl string, cols []Column,
+func checkTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, serverVer, tbl string,
+	cols []Column,
 ) {
 	t.Helper()
+	fold := foldName(cfg)
+	checks := wantChecks(cfg, cols)
 
 	t.Run("TableMetadata", func(t *testing.T) {
 		tblMeta, err := th.TableMetadata(src, fold(tbl))
 		require.NoError(t, err)
-		checkMeta(t, "TableMetadata", fold, serverVer, tblMeta, cols)
+		checkMeta(t, "TableMetadata", fold, serverVer, tblMeta, cols, checks)
 	})
 
 	t.Run("SourceMetadata", func(t *testing.T) {
@@ -189,7 +216,7 @@ func checkTable(t *testing.T, th *testh.Helper, src *source.Source, fold func(st
 		require.NoError(t, err)
 		tblMeta := srcMeta.Table(fold(tbl))
 		require.NotNil(t, tblMeta, "SourceMetadata: table %s not found", fold(tbl))
-		checkMeta(t, "SourceMetadata", fold, serverVer, tblMeta, cols)
+		checkMeta(t, "SourceMetadata", fold, serverVer, tblMeta, cols, checks)
 	})
 
 	for _, col := range cols {
@@ -379,9 +406,10 @@ func setupTable(th *testh.Helper, src *source.Source, cfg Config, serverVer stri
 }
 
 // checkMeta checks tblMeta, from the inspect path named by path, against
-// cols: the column names in order, then each column's fields.
+// cols: the column names in order, the table-level fields (see diffTable),
+// then each column's fields.
 func checkMeta(t *testing.T, path string, fold func(string) string, serverVer string, tblMeta *metadata.Table,
-	cols []Column,
+	cols []Column, checks []string,
 ) {
 	t.Helper()
 
@@ -394,7 +422,7 @@ func checkMeta(t *testing.T, path string, fold func(string) string, serverVer st
 		gotNames[i] = c.Name
 	}
 	require.Equal(t, wantNames, gotNames, "%s: server %s: column names", path, serverVer)
-	if msgs := diffTable(path, tblMeta); len(msgs) > 0 {
+	if msgs := diffTable(path, tblMeta, checks); len(msgs) > 0 {
 		t.Error(strings.Join(msgs, "\n"))
 	}
 
@@ -408,9 +436,11 @@ func checkMeta(t *testing.T, path string, fold func(string) string, serverVer st
 }
 
 // diffTable returns one message for each table-level field of tblMeta, from
-// the inspect path named by path, that isn't empty: the test tables have no
-// view definition, triggers or check constraints, so any reported is wrong.
-func diffTable(path string, tblMeta *metadata.Table) []string {
+// the inspect path named by path, that's wrong. The test tables have no view
+// definition or triggers, so any reported is wrong. Their CHECK constraints
+// are those the database adds on its own: checks holds their clauses, in any
+// order, and is empty for most databases.
+func diffTable(path string, tblMeta *metadata.Table, checks []string) []string {
 	var msgs []string
 	add := func(field string, n int) {
 		if n > 0 {
@@ -419,7 +449,18 @@ func diffTable(path string, tblMeta *metadata.Table) []string {
 	}
 	add("view_definition", len(tblMeta.ViewDefinition))
 	add("triggers", len(tblMeta.Triggers))
-	add("check_constraints", len(tblMeta.CheckConstraints))
+
+	gotChecks := make([]string, len(tblMeta.CheckConstraints))
+	for i, cc := range tblMeta.CheckConstraints {
+		gotChecks[i] = cc.Clause
+	}
+	wantChecks := slices.Clone(checks)
+	slices.Sort(gotChecks)
+	slices.Sort(wantChecks)
+	if !slices.Equal(gotChecks, wantChecks) {
+		msgs = append(msgs, fmt.Sprintf("%s: table %s: check_constraints: want %q, got %q",
+			path, tblMeta.Name, wantChecks, gotChecks))
+	}
 	return msgs
 }
 

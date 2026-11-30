@@ -37,7 +37,9 @@ The SQL drivers divide again, by how the engine is reached:
 For each client/server SQL driver, it is expected that there exists a
 `sakiladb/DRIVER_NAME` docker image, where `DRIVER_NAME` matches the driver
 type string (e.g., `sakiladb/postgres`, `sakiladb/mysql`,
-`sakiladb/clickhouse`). See the
+`sakiladb/clickhouse`). An engine served by another engine's driver has its
+own image, named for the engine: `sakiladb/mariadb` is served by the `mysql`
+driver. See the
 [sakiladb images](https://hub.docker.com/u/sakiladb). These images contain the
 Sakila dataset, enabling uniform integration tests across SQL drivers. The
 engines, versions and DSNs are declared in
@@ -177,6 +179,10 @@ const (
     CH = "@sakila_ch"
 )
 ```
+
+A handle names an engine, not a driver. If your driver serves more than one engine, give each its
+own handle, as the `mysql` driver's MySQL and MariaDB have `sakila.My` and `sakila.Maria`, and run
+the driver's tests as a subtest per handle.
 
 Integration tests that require a running database should use [`tu.SkipShort(t, true)`](../testh/tu/skip.go)
 to skip when running in short mode (`go test -short`):
