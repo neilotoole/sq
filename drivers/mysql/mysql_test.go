@@ -16,6 +16,7 @@ import (
 )
 
 func TestSmoke(t *testing.T) {
+	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for _, handle := range handles() {
@@ -32,6 +33,7 @@ func TestSmoke(t *testing.T) {
 }
 
 func TestDriver_CreateTable_NotNullDefault(t *testing.T) {
+	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for _, handle := range handles() {
@@ -78,6 +80,7 @@ func TestDriver_CreateTable_NotNullDefault(t *testing.T) {
 // TestBug252_ShowCollation_uint64 tests the
 // bug https://github.com/neilotoole/sq/issues/252.
 func TestBug252_ShowCollation_uint64(t *testing.T) {
+	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for _, handle := range handles() {
@@ -101,6 +104,7 @@ func TestBug252_ShowCollation_uint64(t *testing.T) {
 // Note: In MySQL, "schema" and "database" are interchangeable.
 // Creating a schema with a numeric name requires backtick quoting.
 func TestNumericSchema(t *testing.T) {
+	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for _, handle := range handles() {
