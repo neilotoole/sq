@@ -234,65 +234,6 @@ func TestPostgres_CheckConstraints(t *testing.T) {
 	require.True(t, found, "CHECK constraint %q not found in CheckConstraints", conName)
 }
 
-// TestPostgres_ColumnFlags verifies that identity, generated, and collation
-// column metadata fields are correctly populated from the Postgres catalog.
-func TestPostgres_ColumnFlags(t *testing.T) {
-	tu.SkipShort(t, true)
-	t.Parallel()
-
-	th := testh.New(t)
-	src := th.Source(sakila.Pg)
-	db := th.OpenDB(src)
-
-	// Column flags are version-gated: identity columns arrived in Postgres 10,
-	// stored generated columns in Postgres 12. Collation applies on every
-	// supported version, so the base table always exercises it.
-	hasIdentity := th.DBSemverAtLeast(sakila.Pg, "v10.0.0")
-	hasGenerated := th.DBSemverAtLeast(sakila.Pg, "v12.0.0")
-
-	tbl := stringz.UniqTableName("col_flags")
-	_, err := db.ExecContext(th.Context,
-		`CREATE TABLE `+tbl+` (
-			first_name text,
-			last_name  text,
-			country    text COLLATE "C"
-		)`)
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-
-	if hasIdentity {
-		_, err = db.ExecContext(th.Context,
-			`ALTER TABLE `+tbl+` ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY`)
-		require.NoError(t, err)
-	}
-	if hasGenerated {
-		_, err = db.ExecContext(th.Context,
-			`ALTER TABLE `+tbl+` ADD COLUMN full_name text `+
-				`GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED`)
-		require.NoError(t, err)
-	}
-
-	md, err := th.Open(src).TableMetadata(th.Context, tbl)
-	require.NoError(t, err)
-
-	countryCol := md.Column("country")
-	require.NotNil(t, countryCol)
-	require.Equal(t, "C", countryCol.Collation, "country: Collation should be 'C'")
-
-	if hasIdentity {
-		idCol := md.Column("id")
-		require.NotNil(t, idCol)
-		require.True(t, idCol.Identity, "id: Identity should be true")
-	}
-	if hasGenerated {
-		fullNameCol := md.Column("full_name")
-		require.NotNil(t, fullNameCol)
-		require.True(t, fullNameCol.Generated, "full_name: Generated should be true")
-		require.Contains(t, fullNameCol.GeneratedExpr, "first_name",
-			"full_name: GeneratedExpr should contain 'first_name'")
-	}
-}
-
 // TestPostgres_QuotedTableName_Metadata pins that table metadata loads for a
 // table whose name contains a double-quote. getTableMetadata must resolve the
 // OID via a pg_class JOIN on the bound name and use an escaped identifier in the

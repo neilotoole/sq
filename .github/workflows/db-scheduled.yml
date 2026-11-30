@@ -1,7 +1,7 @@
 name: DB integration (scheduled)
 
 # Drives db-integration.yml on a schedule (gh #1133):
-#   nightly: every engine at bookends (latest + oldest supported version)
+#   nightly: every engine at bookends (newest + oldest supported version)
 #   weekly:  every engine at every supported version
 # The two modes differ only in tag selection; both run go test ./... per leg.
 # Manual dispatch picks a mode. To run specific engines, dispatch
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "bookends (every engine at latest + oldest) or all (every published tag)"
+        description: "bookends (every engine at newest + oldest) or all (every listed tag)"
         type: choice
         options: [bookends, all]
         default: bookends

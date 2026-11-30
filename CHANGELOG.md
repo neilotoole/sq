@@ -19,9 +19,23 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq), alongside the existing
   `ghcr.io/neilotoole/sq`. Both registries carry the same image. The image also now ships with SLSA
   build provenance and an SPDX SBOM, in addition to the existing cosign signature.
+- [#1369]: The [Oracle](https://sq.io/docs/drivers/oracle) driver is now tested against Oracle
+  21c, as well as 26ai. Earlier versions, including 19c, are not tested. See
+  [supported versions](https://sq.io/docs/drivers/oracle#supported-versions).
+- [#1423]: The [MySQL](https://sq.io/docs/drivers/mysql) driver is now tested against MariaDB
+  10.11, 11.8 and 12, as well as MySQL. MariaDB versions before 10.11 are not tested. See
+  [supported versions](https://sq.io/docs/drivers/mysql#supported-versions).
+- [#1409]: The [ClickHouse](https://sq.io/docs/drivers/clickhouse) driver is now tested against
+  ClickHouse 25.8, 26.3, 26.8 and 26.11, and requires 25.8 or later. It was documented as
+  supporting v25+, but 25.3 and earlier lack the `UPDATE` statement the driver uses.
 
 ### Changed
 
+- [#1416]: An option in the config file with an invalid value, such as `conn.open-timeout: 10x`,
+  no longer stops every `sq` command from running. The value is ignored, a warning is logged, and
+  the option's default is used. A command that saves the config still fails until the value is
+  corrected, for example with [`sq config set`](https://sq.io/docs/cmd/config-set). This already
+  applied to an option set on a source.
 - [#1013]: Querying a remote source now makes one fewer server round-trip per `sq` invocation. The
   server version, needed for version-aware SQL rendering, is read during the connectivity check when
   the source is opened, instead of in a separate query.
@@ -65,6 +79,72 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   does. A name whose case differed from the table's definition, such as `@db.Actor` for table
   `actor`, failed with an internal scan error. A trigger whose `ON` clause names its table in a
   different case is now listed with that table, where it was previously omitted.
+- [#1286]: On [Oracle](https://sq.io/docs/drivers/oracle), `sq inspect` reported some column types
+  with their storage size appended, such as `TIMESTAMP(6)(11)`, `NUMBER(22)` and `BLOB(4000)`, and
+  reported a character-semantics column such as `VARCHAR2(10 CHAR)` by its length in bytes, as
+  `VARCHAR2(40)`. Column types now match the declaration: `TIMESTAMP(6)`, `NUMBER`,
+  `VARCHAR2(10 CHAR)`, `NUMBER(*,0)` for `INTEGER`, and `VECTOR(3,FLOAT32,DENSE)`.
+- [#1287]: On [Oracle](https://sq.io/docs/drivers/oracle), `sq inspect` now reports each column's
+  `base_type`, the type name without length, precision or scale, such as `VARCHAR2` or
+  `TIMESTAMP WITH TIME ZONE`. It was always empty.
+- [#1369]: On [Oracle](https://sq.io/docs/drivers/oracle) versions before 23ai,
+  [`--insert`](https://sq.io/docs/output#insert) of more than one row failed with
+  `ORA-00933: SQL command not properly ended`. This is fixed, and tested on 21c.
+- [#1375]: A CSV or TSV file that starts with a UTF-8 byte order mark, as written by Excel's
+  "CSV UTF-8" export, no longer has the mark prepended to the first column name. Previously,
+  selecting that column by name silently returned the column name as text. Such a file is now also
+  detected when it has a quoted header and no file extension (e.g. on stdin), and a file without a
+  header row no longer has its first data row mistaken for the header.
+- [#1386]: Querying or inspecting an empty CSV or TSV source, or one containing only a newline,
+  panicked with `index out of range`. It now fails with the error
+  `csv: source {@handle} has no data`.
+- [#1414]: A CSV or TSV source holding only a header row, added with `--ingest.header`, failed
+  with the error `no records`. It now ingests as an empty table, with a `text` column for each
+  header field.
+- [#1416]: With [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) set to 1
+  and `--ingest.header`, an Excel source had every column typed as text, and a CSV or TSV source
+  failed with `no records`, because the sample held only the header row. An explicit header row
+  no longer counts toward the sample.
+- [#1416]: `ingest.sample-size` accepted 0 or a negative value. With 0, a CSV or TSV source that
+  had data failed with `has no data`, and an Excel source had no tables; a negative value made
+  CSV ingest panic. `sq config set` now rejects a value below 1. An invalid value already in the
+  config file is ignored, and the default is used. Setting the largest possible value, such as
+  9223372036854775807, also made CSV ingest panic; it now samples the whole file.
+- [#1416]: Blank rows in an Excel sheet counted toward `ingest.sample-size`, so a sheet with
+  blank rows had fewer data rows sampled for type detection than the setting asked for. Blank
+  rows are now skipped.
+- [#1420]: An Excel sheet with blank rows above its header row ingested the header row as data.
+  If a column was typed as anything other than text, every query of the sheet failed with a scan
+  error. A sheet already ingested by an earlier version of `sq` keeps the old result, because the
+  ingest cache still holds it. Run [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear)
+  to ingest it again.
+- [#1409]: On [ClickHouse](https://sq.io/docs/drivers/clickhouse), `sq inspect` missed a `CHECK`
+  constraint whose expression ClickHouse stores without enclosing parentheses, such as
+  `CHECK length(name) < 10`, and reported only the first part of one such as
+  `CHECK (a >= 0) AND (a <= 9)`. ClickHouse 26.3 and earlier store every `CHECK` expression that
+  way. It also reported text in a column comment that looked like a constraint as one.
+- [#1409]: On ClickHouse 25.8, the `istartswith` and `iendswith` query functions failed, because
+  that release has no `startsWithCaseInsensitive` or `endsWithCaseInsensitive` function.
+- [#1392]: A JSON, JSONL or JSONA file containing an integer too large for 64 bits, such as
+  `12345678901234567890`, no longer makes every query of the source fail with a scan error. The
+  column is now read as a float. A source already ingested by an earlier version of `sq` keeps
+  failing, because the ingest cache still holds the old result. Run
+  [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear) to ingest it again.
+- [#1422]: On MariaDB 12, `sq inspect` could report the wrong foreign keys for a table: the same
+  column listed twice, such as `[x x]`, or another table's `ON DELETE` / `ON UPDATE` rule. This
+  happened when two or more tables in the database had a foreign key declared without a name.
+- [#1423]: On MariaDB, `sq inspect` reported `NULL` as the default value of every nullable column
+  that has no declared default. Such a column now has no default value, as on MySQL.
+- [#1423]: On MariaDB, `sq inspect` could report another table's `CHECK` constraints for a table,
+  or report a constraint twice, when two tables had a `CHECK` constraint of the same name. MariaDB
+  also gives each `JSON` column a `CHECK` constraint named after the column, so this happened when
+  two tables had a `JSON` column of the same name. On MariaDB releases that let a column `CHECK`
+  and a table `CHECK` on one table share a name, both were also reported twice.
+- [#1428]: On [MySQL](https://sq.io/docs/drivers/mysql) and MariaDB, `sq inspect` failed with
+  `converting NULL to string is unsupported` when a table had a `UNIQUE` key and a foreign key of
+  the same name, as in `UNIQUE KEY fk_a (a), CONSTRAINT fk_a FOREIGN KEY (a) ...`. One such table
+  failed inspect of the whole source. The unique constraint is also no longer reported with its
+  column listed twice.
 
 ## [v0.55.0] - 2026-09-09
 
@@ -1814,8 +1894,21 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1225]: https://github.com/neilotoole/sq/issues/1225
 [#1220]: https://github.com/neilotoole/sq/issues/1220
 [#1285]: https://github.com/neilotoole/sq/issues/1285
+[#1286]: https://github.com/neilotoole/sq/issues/1286
+[#1287]: https://github.com/neilotoole/sq/issues/1287
+[#1369]: https://github.com/neilotoole/sq/issues/1369
 [#1300]: https://github.com/neilotoole/sq/issues/1300
 [#1311]: https://github.com/neilotoole/sq/issues/1311
+[#1375]: https://github.com/neilotoole/sq/pull/1375
+[#1386]: https://github.com/neilotoole/sq/issues/1386
+[#1409]: https://github.com/neilotoole/sq/pull/1409
+[#1392]: https://github.com/neilotoole/sq/pull/1392
+[#1414]: https://github.com/neilotoole/sq/issues/1414
+[#1416]: https://github.com/neilotoole/sq/pull/1416
+[#1420]: https://github.com/neilotoole/sq/issues/1420
+[#1422]: https://github.com/neilotoole/sq/issues/1422
+[#1423]: https://github.com/neilotoole/sq/issues/1423
+[#1428]: https://github.com/neilotoole/sq/pull/1428
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4

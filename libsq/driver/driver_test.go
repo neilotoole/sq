@@ -107,6 +107,7 @@ func TestDriver_TableExists_MultipleSchemas(t *testing.T) {
 		{sakila.Duck, "main"},
 		{sakila.Pg, "public"},
 		{sakila.My, "sakila"},
+		{sakila.Maria, "sakila"},
 		{sakila.MS, "dbo"},
 		{sakila.CH, "sakila"},
 	}
@@ -429,7 +430,7 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 	testCases := sakila.SQLAll()
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
-			tu.SkipShort(t, handle == sakila.XLSX)
+			tu.SkipShort(t, !sakila.IsSQLEmbedded(handle))
 			t.Parallel()
 
 			th, src, drvr, _, db := testh.NewWith(t, handle)
@@ -480,15 +481,8 @@ func TestSQLDriver_PrepareUpdateStmt(t *testing.T) { //nolint:tparallel
 	testCases := sakila.SQLAll()
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
-			tu.SkipShort(t, handle == sakila.XLSX)
+			tu.SkipShort(t, !sakila.IsSQLEmbedded(handle))
 			t.Parallel()
-
-			if handle == sakila.RQ {
-				// rqlite reports integer columns (e.g. actor_id) as decimal,
-				// so it returns decimal.Decimal where this test expects int64.
-				// Pre-existing rqlite type-mapping quirk; tracked in #938.
-				t.Skipf("Skip %s: rqlite returns integer columns as decimal, not int64 (#938)", handle)
-			}
 
 			th, src, drvr, _, db := testh.NewWith(t, handle)
 
@@ -835,6 +829,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 		{handle: sakila.MS, schema: "dbo", wantTables: 16, wantViews: 7},
 		{handle: sakila.SL3, schema: "main", wantTables: 16, wantViews: 7},
 		{handle: sakila.My, schema: "sakila", wantTables: 16, wantViews: 7},
+		{handle: sakila.Maria, schema: "sakila", wantTables: 16, wantViews: 7},
 		// Oracle schemas are users; schema lookup is owner-scoped and case-insensitive.
 		// The SAKILA Oracle image is now at the full 16 tables + 7 views (film_text
 		// included as a plain table); see sakiladb/oracle schema notes.
@@ -1054,6 +1049,7 @@ func TestSQLDriver_CurrentSchemaCatalog(t *testing.T) {
 		{sakila.SL3, "main", "default"},
 		{sakila.Pg, "public", "sakila"},
 		{sakila.My, "sakila", "def"},
+		{sakila.Maria, "sakila", "def"},
 		{sakila.MS, "dbo", "sakila"},
 		{sakila.CH, "sakila", "sakila"},
 		// Oracle: schema is the connected user; the catalog is DB_NAME
@@ -1125,6 +1121,7 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		{handle: sakila.SL3, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.Pg, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.My, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.Maria, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.MS, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.CH, wantUser: true, wantSize: true, wantProps: true, wantFKs: false, wantPKIndex: false},
 		{handle: sakila.Ora, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
@@ -1288,6 +1285,9 @@ func TestSQLDriver_SchemaExists(t *testing.T) {
 		{handle: sakila.My, schema: "sakila", wantOK: true},
 		{handle: sakila.My, schema: "", wantOK: false},
 		{handle: sakila.My, schema: "not_exist", wantOK: false},
+		{handle: sakila.Maria, schema: "sakila", wantOK: true},
+		{handle: sakila.Maria, schema: "", wantOK: false},
+		{handle: sakila.Maria, schema: "not_exist", wantOK: false},
 		{handle: sakila.MS, schema: "dbo", wantOK: true},
 		{handle: sakila.MS, schema: "sys", wantOK: true},
 		{handle: sakila.MS, schema: "INFORMATION_SCHEMA", wantOK: true},
@@ -1332,6 +1332,9 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		{handle: sakila.My, catalog: "def", wantOK: true},
 		{handle: sakila.My, catalog: "not_exist", wantOK: false},
 		{handle: sakila.My, catalog: "", wantOK: false},
+		{handle: sakila.Maria, catalog: "def", wantOK: true},
+		{handle: sakila.Maria, catalog: "not_exist", wantOK: false},
+		{handle: sakila.Maria, catalog: "", wantOK: false},
 		{handle: sakila.MS, catalog: "sakila", wantOK: true},
 		{handle: sakila.MS, catalog: "model", wantOK: true},
 		{handle: sakila.MS, catalog: "not_exist", wantOK: false},
@@ -1370,6 +1373,7 @@ func TestDriverCreateDropSchema(t *testing.T) {
 		{sakila.SL3, "main"},
 		{sakila.Pg, "public"},
 		{sakila.My, "sakila"},
+		{sakila.Maria, "sakila"},
 		{sakila.MS, "dbo"},
 		// Note: ClickHouse is tested separately in
 		// drivers/clickhouse because CopyTable returns
@@ -1463,6 +1467,7 @@ func TestDriverCreateDropSchema_Numeric(t *testing.T) {
 	}{
 		{sakila.Pg, "public"},
 		{sakila.My, "sakila"},
+		{sakila.Maria, "sakila"},
 		{sakila.MS, "dbo"},
 		// Note: SQLite doesn't support CREATE SCHEMA in the traditional sense.
 	}

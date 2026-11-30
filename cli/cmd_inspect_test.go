@@ -164,6 +164,7 @@ func TestCmdInspect_FKMetadata_JSON(t *testing.T) {
 		sakila.Duck,
 		sakila.Pg,
 		sakila.My,
+		sakila.Maria,
 		sakila.MS,
 		sakila.Ora,
 	}
@@ -238,6 +239,7 @@ func TestCmdInspect_json_yaml(t *testing.T) { //nolint:tparallel
 		{sakila.RQ, sakila.AllTbls()},
 		{sakila.Pg, sakila.AllTbls()},
 		{sakila.My, sakila.AllTbls()},
+		{sakila.Maria, sakila.AllTbls()},
 		{sakila.MS, sakila.AllTbls()},
 	}
 
@@ -359,6 +361,7 @@ func TestCmdInspect_text(t *testing.T) { //nolint:tparallel
 		{sakila.Duck, sakila.AllTbls()},
 		{sakila.Pg, sakila.AllTbls()},
 		{sakila.My, sakila.AllTbls()},
+		{sakila.Maria, sakila.AllTbls()},
 		{sakila.MS, sakila.AllTbls()},
 	}
 
@@ -907,6 +910,15 @@ func TestCmdInspect_mode_schemata(t *testing.T) {
 				{Name: "sys", Catalog: "def", Owner: ""},
 			},
 		},
+		{
+			handle: sakila.Maria,
+			wantSchemata: []schema{
+				{Name: "information_schema", Catalog: "def", Owner: ""},
+				{Name: "mysql", Catalog: "def", Owner: ""},
+				{Name: "sakila", Catalog: "def", Owner: "", Active: active},
+				{Name: "sys", Catalog: "def", Owner: ""},
+			},
+		},
 	}
 
 	for _, fm := range []format.Format{format.JSON, format.YAML, format.Text} {
@@ -977,6 +989,12 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 		},
 		{
 			handle: sakila.My,
+			wantCatalogs: []catalog{
+				{Catalog: "def", Active: active},
+			},
+		},
+		{
+			handle: sakila.Maria,
 			wantCatalogs: []catalog{
 				{Catalog: "def", Active: active},
 			},

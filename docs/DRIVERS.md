@@ -37,7 +37,9 @@ The SQL drivers divide again, by how the engine is reached:
 For each client/server SQL driver, it is expected that there exists a
 `sakiladb/DRIVER_NAME` docker image, where `DRIVER_NAME` matches the driver
 type string (e.g., `sakiladb/postgres`, `sakiladb/mysql`,
-`sakiladb/clickhouse`). See the
+`sakiladb/clickhouse`). An engine served by another engine's driver has its
+own image, named for the engine: `sakiladb/mariadb` is served by the `mysql`
+driver. See the
 [sakiladb images](https://hub.docker.com/u/sakiladb). These images contain the
 Sakila dataset, enabling uniform integration tests across SQL drivers. The
 engines, versions and DSNs are declared in
@@ -73,7 +75,8 @@ documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
    `TestType_Coverage` fails until you add it.
 3. **Tests**: integration tests; for SQL drivers, a `sakiladb/{driver}` image
    and handle in [`testh/sakila/sakila.go`](../testh/sakila/sakila.go) when
-   applicable.
+   applicable, and a `TestColumnTypes` using `testh/typetest` (see
+   [Column-type tests](#column-type-tests)).
 4. **sq.io docs**: new page
    `site/content/en/docs/drivers/{driver}.md` (follow an existing driver page;
    link from [`site/content/en/docs/drivers/_index.md`](../site/content/en/docs/drivers/_index.md)).
@@ -177,6 +180,10 @@ const (
 )
 ```
 
+A handle names an engine, not a driver. If your driver serves more than one engine, give each its
+own handle, as the `mysql` driver's MySQL and MariaDB have `sakila.My` and `sakila.Maria`, and run
+the driver's tests as a subtest per handle.
+
 Integration tests that require a running database should use [`tu.SkipShort(t, true)`](../testh/tu/skip.go)
 to skip when running in short mode (`go test -short`):
 
@@ -256,6 +263,16 @@ func kindFromDBTypeName(dbType string) kind.Kind {
     }
 }
 ```
+
+#### Column-type tests
+
+Every SQL driver has a `TestColumnTypes`, in `coltype_test.go`, that checks what
+`sq` reports for every column type the database supports: the inspect fields,
+the query result kind, and the values read back. It's built on the shared
+harness in [`testh/typetest`](../testh/typetest). A new SQL driver needs one
+(see the [driver ship checklist](#driver-ship-checklist)). See
+[`testh/typetest/README.md`](../testh/typetest/README.md) for what the tests
+prove and how to write them.
 
 #### Database-specific quirks
 
