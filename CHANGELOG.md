@@ -134,7 +134,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1423]: On MariaDB, `sq inspect` could report another table's `CHECK` constraints for a table,
   or report a constraint twice, when two tables had a `CHECK` constraint of the same name. MariaDB
   also gives each `JSON` column a `CHECK` constraint named after the column, so this happened when
-  two tables had a `JSON` column of the same name.
+  two tables had a `JSON` column of the same name. On MariaDB releases that let a column `CHECK`
+  and a table `CHECK` on one table share a name, both were also reported twice.
+- [#1428]: On [MySQL](https://sq.io/docs/drivers/mysql) and MariaDB, `sq inspect` failed with
+  `converting NULL to string is unsupported` when a table had a `UNIQUE` key and a foreign key of
+  the same name, as in `UNIQUE KEY fk_a (a), CONSTRAINT fk_a FOREIGN KEY (a) ...`. One such table
+  failed inspect of the whole source. The unique constraint is also no longer reported with its
+  column listed twice.
 
 ## [v0.55.0] - 2026-09-09
 
@@ -1897,6 +1903,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1420]: https://github.com/neilotoole/sq/issues/1420
 [#1422]: https://github.com/neilotoole/sq/issues/1422
 [#1423]: https://github.com/neilotoole/sq/issues/1423
+[#1428]: https://github.com/neilotoole/sq/pull/1428
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4

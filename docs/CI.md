@@ -76,8 +76,8 @@ a pull request.
 [DB integration](#db-integration)) rather than from a hand-maintained path list: the engine names
 come from the keys of `.github/sakila-db.json`, which are the `drivers/<engine>/` directory
 names, except where an entry's `driver` field names another driver's directory (`mariadb` has
-`"driver": "mysql"`, so a `drivers/mysql/` change selects both `mysql` and `mariadb`). A PR touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**`
-trigger, selects no external engine, and then skips the run job, which is why an embedded-only
+`"driver": "mysql"`, so a `drivers/mysql/` change selects both `mysql` and `mariadb`). A PR
+touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**` trigger, selects no external engine, and then skips the run job, which is why an embedded-only
 change shows the workflow as green with nothing under it. Selection is computed over the PR's
 whole diff against its base, the same set GitHub's `paths:` filter uses, so every push to a PR
 that touches a driver re-runs that driver's legs; `cancel-in-progress` keeps only the newest run
@@ -232,13 +232,14 @@ first. The engine keys are the `drivers/<engine>/` directory names, and `db-pr.y
 that. An engine served by another engine's driver names that driver's directory in a `driver`
 field: `mariadb` is served by `drivers/mysql/`. `port` is the host port the DSN uses. An entry
 whose image listens on another port sets it as `container_port`: `mariadb` publishes its 3306 on
-3307, so that it can run alongside `mysql` locally. No two engines share a port or an envar, and
-`scripts/build-db-matrix_test.sh` checks that. `latest` is a floating tag and is never listed. The hermetic test
-`scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first.
+3307, so that it can run alongside `mysql` locally. `latest` is a floating tag and is never
+listed. The hermetic test `scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first,
+if two engines share a port or an envar, or if an entry's driver directory doesn't exist.
 
-To add a version: add the tag to `tags` in the right position. To add an engine: add an entry,
-publish a `sakiladb/<engine>` image with a `HEALTHCHECK`, and name the driver directory
-`drivers/<engine>/`. The scheduled, PR and release paths pick the new engine up automatically
+To add a version: add the tag to `tags` in the right position. To add an engine: add an entry
+and publish a `sakiladb/<engine>` image with a `HEALTHCHECK`. Name the driver directory
+`drivers/<engine>/`, or, for an engine served by an existing driver, set `driver` to that
+driver's directory name. The scheduled, PR and release paths pick the new engine up automatically
 through the `*` expansion; to be able to dispatch it on its own, also add a matching per-engine
 `workflow_dispatch` input (and its `INPUT_*` wiring in the `setup` step) to
 `db-integration.yml`.
@@ -282,7 +283,9 @@ Dedup is best-effort: if a digest cannot be resolved the entry is kept.
 | Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 13             |
 | Ad hoc       | dispatch                                       | as given                    |                |
 
-Thirteen bookend legs, not fourteen, because rqlite has one tag. Legs run
+A driver PR selects every engine that the driver serves: a `drivers/mysql/` change selects
+`{"mariadb":["bookends"],"mysql":["bookends"]}`, four legs. Thirteen bookend legs, not
+fourteen, because rqlite has one tag. Legs run
 in parallel with `fail-fast` off, so the wall clock of a thirteen-leg or twenty-seven-leg run is the
 slowest leg plus queueing: about 6 to 8 minutes per leg in practice, most of it setup rather
 than tests. The disk cleanup alone costs 55 to 108 seconds, and the largest images (Oracle, SQL
@@ -415,9 +418,6 @@ never a gate and never runs on PRs: the Codecov checks are informational.
   measured by the Monday all-versions run, then drops out again when the next nightly DB run
   uploads its `db-<engine>` flags to a newer commit, because carryforward only fills in flags a
   commit did not receive.
-- **Engine versions older than any image in `sakila-db.json`.** The oldest MariaDB tested is
-  10.11, so the branches of the `supportsXxx` helpers in `drivers/mysql/metadata.go` for MariaDB
-  before 10.4 and 10.5.2 never run.
 - **Which way a condition went.** Go coverage counts statements, so
   `return semver.Compare(v, "v8.0.17") >= 0` is covered whichever way it evaluates, and version
   differences in what the server returns do not show up at all. Cross-version correctness comes

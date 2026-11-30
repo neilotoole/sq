@@ -56,7 +56,7 @@ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 | `row_count` | live `` SELECT COUNT(*) FROM `tbl` ``                           |
 | `size`      | `(DATA_LENGTH + INDEX_LENGTH)` from `information_schema.TABLES` |
 
-### MariaDB
+## MariaDB
 
 On MariaDB, some column fields read differently from MySQL, because `sq inspect` reports them as
 MariaDB does:

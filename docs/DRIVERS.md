@@ -37,7 +37,9 @@ The SQL drivers divide again, by how the engine is reached:
 For each client/server SQL driver, it is expected that there exists a
 `sakiladb/DRIVER_NAME` docker image, where `DRIVER_NAME` matches the driver
 type string (e.g., `sakiladb/postgres`, `sakiladb/mysql`,
-`sakiladb/clickhouse`). See the
+`sakiladb/clickhouse`). An engine served by another engine's driver has its
+own image, named for the engine: `sakiladb/mariadb` is served by the `mysql`
+driver. See the
 [sakiladb images](https://hub.docker.com/u/sakiladb). These images contain the
 Sakila dataset, enabling uniform integration tests across SQL drivers. The
 engines, versions and DSNs are declared in
