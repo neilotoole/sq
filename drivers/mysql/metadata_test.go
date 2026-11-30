@@ -74,6 +74,7 @@ func TestKindFromDBTypeName(t *testing.T) {
 }
 
 func TestDatabase_SourceMetadata_MySQL(t *testing.T) {
+	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for _, handle := range handles() {
@@ -95,6 +96,7 @@ func TestDatabase_SourceMetadata_MySQL(t *testing.T) {
 }
 
 func TestDatabase_TableMetadata(t *testing.T) {
+	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for _, handle := range handles() {
@@ -110,6 +112,7 @@ func TestDatabase_TableMetadata(t *testing.T) {
 }
 
 func TestGetTableRowCounts(t *testing.T) {
+	tu.SkipShort(t, true)
 	t.Parallel()
 
 	for _, handle := range handles() {
