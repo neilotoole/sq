@@ -11,12 +11,20 @@
 
 set -uo pipefail
 
-# Keep in sync with sakila-start-local.sh.
-declare -A cname=(
-  [postgres]=sakiladb-pg [mysql]=sakiladb-my [mariadb]=sakiladb-maria
-  [sqlserver]=sakiladb-ms [clickhouse]=sakiladb-ch [oracle]=sakiladb-or
-  [rqlite]=sakiladb-rq
-)
+# cname prints the container name for engine $1, or nothing for an unknown
+# engine. Works with the macOS system bash (3.2), which has no associative
+# arrays. Keep in sync with sakila-start-local.sh.
+cname() {
+  case "$1" in
+    postgres) echo sakiladb-pg ;;
+    mysql) echo sakiladb-my ;;
+    mariadb) echo sakiladb-maria ;;
+    sqlserver) echo sakiladb-ms ;;
+    clickhouse) echo sakiladb-ch ;;
+    oracle) echo sakiladb-or ;;
+    rqlite) echo sakiladb-rq ;;
+  esac
+}
 
 engines=("$@")
 if [ ${#engines[@]} -eq 0 ]; then
@@ -24,12 +32,12 @@ if [ ${#engines[@]} -eq 0 ]; then
 fi
 
 for engine in "${engines[@]}"; do
-  if [ -z "${cname[$engine]:-}" ]; then
+  if [ -z "$(cname "$engine")" ]; then
     echo "unknown engine: $engine" >&2
     exit 2
   fi
 done
 
 for engine in "${engines[@]}"; do
-  docker rm -f "${cname[$engine]}"
+  docker rm -f "$(cname "$engine")"
 done

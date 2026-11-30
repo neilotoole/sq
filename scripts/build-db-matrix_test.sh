@@ -126,6 +126,16 @@ done
 jq -e '[.[].port] | length == (unique | length)' "$config" >/dev/null
 jq -e '[.[].env] | length == (unique | length)' "$config" >/dev/null
 
+# contract: every engine's driver directory exists. db-pr.yml selects an engine
+# when its driver directory changes, so a misspelled driver field would
+# silently stop driver PRs from testing that engine.
+while IFS=$'\t' read -r engine driver; do
+  if [ ! -d "$here/../drivers/$driver" ]; then
+    echo "build-db-matrix_test: FAIL ($engine: no driver directory drivers/$driver)" >&2
+    exit 1
+  fi
+done < <(jq -r 'to_entries[] | [.key, (.value.driver // .key)] | @tsv' "$config")
+
 # contract: every engine's tags list is non-empty and newest-first.
 # newest/oldest/bookends depend on it. Compared numerically per dotted component so
 # 5.7 sorts below 9.
