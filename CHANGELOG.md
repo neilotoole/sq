@@ -75,6 +75,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   dropped and the query running unordered.
 - [#1300]: [`sq inspect`](https://sq.io/docs/inspect) now counts virtual tables, such as SQLite FTS5
   tables, in a source's table count. They were listed but not counted.
+- [#1311]: `sq inspect` on a SQLite table now resolves the table name case-insensitively, as a query
+  does. A name whose case differed from the table's definition, such as `@db.Actor` for table
+  `actor`, failed with an internal scan error. A trigger whose `ON` clause names its table in a
+  different case is now listed with that table, where it was previously omitted.
 - [#1286]: On [Oracle](https://sq.io/docs/drivers/oracle), `sq inspect` reported some column types
   with their storage size appended, such as `TIMESTAMP(6)(11)`, `NUMBER(22)` and `BLOB(4000)`, and
   reported a character-semantics column such as `VARCHAR2(10 CHAR)` by its length in bytes, as
@@ -1894,6 +1898,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1287]: https://github.com/neilotoole/sq/issues/1287
 [#1369]: https://github.com/neilotoole/sq/issues/1369
 [#1300]: https://github.com/neilotoole/sq/issues/1300
+[#1311]: https://github.com/neilotoole/sq/issues/1311
 [#1375]: https://github.com/neilotoole/sq/pull/1375
 [#1386]: https://github.com/neilotoole/sq/issues/1386
 [#1409]: https://github.com/neilotoole/sq/pull/1409
