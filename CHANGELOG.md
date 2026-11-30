@@ -85,6 +85,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     with `sql: no rows in result set`.
   - A trigger whose `ON` clause names its table in a different case is now listed with that table
     by `sq inspect`, and copied by `sq tbl copy`. It was previously omitted from both.
+  - A foreign key whose `REFERENCES` clause names its parent table in a different case is now
+    listed as an incoming foreign key of that table by `sq inspect`, and reports the parent's own
+    name as `ref_table`.
+  - `sq tbl copy` now compares table names as SQLite does, ignoring case only for ASCII letters. A
+    trigger or foreign key that referenced a different table whose name matched the source's only
+    under Unicode case folding, such as `widget_K` (with a Kelvin sign) for `widget_k`, was
+    retargeted at the copy.
 - [#1286]: On [Oracle](https://sq.io/docs/drivers/oracle), `sq inspect` reported some column types
   with their storage size appended, such as `TIMESTAMP(6)(11)`, `NUMBER(22)` and `BLOB(4000)`, and
   reported a character-semantics column such as `VARCHAR2(10 CHAR)` by its length in bytes, as

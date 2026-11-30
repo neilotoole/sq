@@ -211,15 +211,17 @@ func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 		fmt.Sprintf(`CREATE VIEW %q AS SELECT id FROM %q`, viewName, tblName),
 		fmt.Sprintf(`CREATE VIRTUAL TABLE %q USING fts5(body)`, vtName),
 	}
-	for _, stmt := range stmts {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err)
-	}
+	// Cleanup is registered before setup, so a failed setup statement
+	// doesn't leave earlier objects in the shared database.
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %q", viewName))
 		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", vtName))
 		_ = grip.SQLDriver().DropTable(ctx, db, tablefq.T{Table: tblName}, true)
 	})
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
 
 	md, err := grip.TableMetadata(ctx, strings.ToUpper(tblName))
 	require.NoError(t, err)
@@ -279,15 +281,17 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 		fmt.Sprintf(`CREATE TRIGGER %q BEFORE DELETE ON %q BEGIN SELECT 1; END`,
 			trgBD, strings.ToUpper(tblName[:1])+tblName[1:]),
 	}
-	for _, stmt := range stmts {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err)
-	}
+	// Cleanup is registered before setup, so a failed setup statement
+	// doesn't leave earlier objects in the shared database.
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER IF EXISTS %q", trgAI))
 		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER IF EXISTS %q", trgBD))
 		_ = grip.SQLDriver().DropTable(ctx, db, tablefq.T{Table: tblName}, true)
 	})
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
 
 	assertTriggers := func(t *testing.T, md *metadata.Table) {
 		t.Helper()
@@ -309,6 +313,49 @@ func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
 	srcMd, err := grip.SourceMetadata(ctx, false)
 	require.NoError(t, err)
 	assertTriggers(t, srcMd.Table(tblName))
+}
+
+// TestTableMetadata_ForeignKeys_CaseInsensitive verifies that a table's
+// foreign keys report the table and its parent as the catalog stores them.
+// Inspecting a table under a different case reported each foreign key's
+// table in the caller's spelling, and pragma_foreign_key_list reports the
+// parent as spelled in the REFERENCES clause (gh1311).
+func TestTableMetadata_ForeignKeys_CaseInsensitive(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	suffix := stringz.Uniq8()
+	parentName := "fkcase_parent_" + suffix
+	childName := "fkcase_child_" + suffix
+
+	t.Cleanup(func() {
+		_ = grip.SQLDriver().DropTable(ctx, db, tablefq.T{Table: childName}, true)
+		_ = grip.SQLDriver().DropTable(ctx, db, tablefq.T{Table: parentName}, true)
+	})
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %q (id INTEGER PRIMARY KEY)`, parentName),
+		fmt.Sprintf(`CREATE TABLE %q (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES %q (id))`,
+			childName, strings.ToUpper(parentName)),
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	for _, name := range []string{childName, strings.ToUpper(childName)} {
+		md, err := grip.TableMetadata(ctx, name)
+		require.NoError(t, err)
+		require.NotNil(t, md.FK)
+		require.Len(t, md.FK.Outgoing, 1)
+		require.Equal(t, childName, md.FK.Outgoing[0].Table, name)
+		require.Equal(t, parentName, md.FK.Outgoing[0].RefTable, name)
+	}
 }
 
 // TestTableExists_CaseInsensitive verifies that TableExists matches the
@@ -752,6 +799,70 @@ func TestCopyTable_CaseInsensitiveName(t *testing.T) {
 				AND name=?`, tc.to, trgName+"_"+tc.to).Scan(&trgCount))
 		require.Equal(t, int64(1), trgCount, "trigger not copied from %s", tc.from)
 	}
+}
+
+// TestCopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable compares
+// table names the way SQLite does, folding only ASCII case. A Kelvin sign
+// (U+212A) folds to "k" under Unicode rules but not in SQLite, so a table
+// named with one is distinct from its ASCII lookalike. With Unicode
+// folding, a reference to it in a copied trigger body or FOREIGN KEY was
+// mistaken for a self-reference and retargeted at the copy (gh1311).
+func TestCopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	suffix := stringz.Uniq8()
+	tblName := "kvcase_" + suffix + "_k"
+	kelvinTbl := "kvcase_" + suffix + "_K"
+	trgName := "kvcase_ai_" + suffix
+	dstName := "kvcase_dst_" + suffix
+
+	t.Cleanup(func() {
+		for _, name := range []string{dstName, tblName, kelvinTbl} {
+			_ = drvr.DropTable(ctx, db, tablefq.T{Table: name}, true)
+		}
+	})
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER PRIMARY KEY)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`INSERT INTO %s VALUES (100)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER PRIMARY KEY, kid INTEGER REFERENCES %s (id))`,
+			stringz.DoubleQuote(tblName), stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TRIGGER %s AFTER INSERT ON %s BEGIN UPDATE %s SET id = id + 1; END`,
+			stringz.DoubleQuote(trgName), stringz.DoubleQuote(tblName), stringz.DoubleQuote(kelvinTbl)),
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(ctx, db, tablefq.T{Table: tblName}, tablefq.T{Table: dstName}, true)
+	require.NoError(t, err)
+
+	// The copy's FK still references the Kelvin table, not the copy itself.
+	md, err := grip.TableMetadata(ctx, dstName)
+	require.NoError(t, err)
+	require.NotNil(t, md.FK)
+	require.Len(t, md.FK.Outgoing, 1)
+	require.Equal(t, kelvinTbl, md.FK.Outgoing[0].RefTable)
+
+	// Firing the copied trigger updates the Kelvin table, not the copy.
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s (id) VALUES (1)`, stringz.DoubleQuote(dstName)))
+	require.NoError(t, err)
+
+	var dstID, kelvinID int64
+	require.NoError(t, db.QueryRowContext(ctx,
+		"SELECT id FROM "+stringz.DoubleQuote(dstName)).Scan(&dstID))
+	require.Equal(t, int64(1), dstID, "copied trigger must not update the copy")
+	require.NoError(t, db.QueryRowContext(ctx,
+		"SELECT id FROM "+stringz.DoubleQuote(kelvinTbl)).Scan(&kelvinID))
+	require.Equal(t, int64(101), kelvinID, "copied trigger must update the Kelvin table")
 }
 
 func TestAlterTableColumnKinds(t *testing.T) {

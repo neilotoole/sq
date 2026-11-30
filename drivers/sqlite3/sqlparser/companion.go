@@ -1,8 +1,6 @@
 package sqlparser
 
 import (
-	"strings"
-
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser/sqlite"
@@ -169,7 +167,7 @@ func RewriteCreateTriggerStmt(stmt, newTriggerIdent, newTableIdent string) (stri
 
 // collectMatchingTableNameEdits descends node depth-first, appending one
 // Edit per Table_nameContext whose unquoted text equals match
-// (case-insensitively, consistent with SQLite's identifier resolution).
+// (case-insensitively, folding only ASCII as SQLite does; see EqualIdent).
 // The walk does not descend into a matched Table_nameContext: its only
 // child is the name's any_name, and re-entering would risk a
 // double-record.
@@ -178,7 +176,7 @@ func collectMatchingTableNameEdits(node antlr.Tree, tokx *antlrz.TokenExtractor,
 ) {
 	if tn, ok := node.(*sqlite.Table_nameContext); ok {
 		raw := tokx.Extract(tn)
-		if strings.EqualFold(trimIdentQuotes(raw), match) {
+		if EqualIdent(trimIdentQuotes(raw), match) {
 			offset, _ := tokx.Offset(tn)
 			*edits = append(*edits, Edit{
 				Start:       offset,

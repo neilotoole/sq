@@ -1683,3 +1683,61 @@ func TestDriveri_CopyTable_CaseInsensitiveName(t *testing.T) {
 		require.Equal(t, int64(1), trgCount, "trigger not copied from %s", tc.from)
 	}
 }
+
+// TestDriveri_CopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable
+// compares table names the way SQLite does, folding only ASCII case. A
+// Kelvin sign (U+212A) folds to "k" under Unicode rules but not in SQLite,
+// so "widget_K" (Kelvin) is a different table from widget_k. With Unicode
+// folding, a reference to it in a copied trigger body or FOREIGN KEY was
+// mistaken for a self-reference and retargeted at the copy, so the copied
+// trigger updated the copy instead of the other table (gh1311).
+func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
+	t.Parallel()
+
+	const kelvinTbl = "widget_K"
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_kelvin",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_kelvin.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER PRIMARY KEY)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`INSERT INTO %s VALUES (100)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TABLE widget_k (id INTEGER PRIMARY KEY, kid INTEGER REFERENCES %s (id))`,
+			stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TRIGGER widget_k_ai AFTER INSERT ON widget_k BEGIN
+			UPDATE %s SET id = id + 1; END`, stringz.DoubleQuote(kelvinTbl)),
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget_k"), tablefq.From("dst"), true)
+	require.NoError(t, err)
+
+	// The copy's FK still references the Kelvin table, not the copy itself.
+	md, err := grip.TableMetadata(th.Context, "dst")
+	require.NoError(t, err)
+	require.NotNil(t, md.FK)
+	require.Len(t, md.FK.Outgoing, 1)
+	require.Equal(t, kelvinTbl, md.FK.Outgoing[0].RefTable)
+
+	// Firing the copied trigger updates the Kelvin table, not the copy.
+	_, err = db.ExecContext(th.Context, `INSERT INTO dst (id) VALUES (1)`)
+	require.NoError(t, err)
+
+	var dstID, kelvinID int64
+	require.NoError(t, db.QueryRowContext(th.Context, `SELECT id FROM dst`).Scan(&dstID))
+	require.Equal(t, int64(1), dstID, "copied trigger must not update the copy")
+	require.NoError(t, db.QueryRowContext(th.Context,
+		"SELECT id FROM "+stringz.DoubleQuote(kelvinTbl)).Scan(&kelvinID))
+	require.Equal(t, int64(101), kelvinID, "copied trigger must update the Kelvin table")
+}

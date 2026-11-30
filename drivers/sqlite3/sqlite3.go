@@ -378,7 +378,7 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 		return 0, errz.Wrap(err, "sqlite3: copy table")
 	}
 	for _, r := range fkRefs {
-		if !strings.EqualFold(r.Table, ogIdent.Table) {
+		if !sqlparser.EqualIdent(r.Table, ogIdent.Table) {
 			continue
 		}
 		edits = append(edits, sqlparser.Edit{

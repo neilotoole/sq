@@ -833,3 +833,68 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 		})
 	}
 }
+
+// TestTableMetadata_ForeignKeys_CaseInsensitiveRefTable verifies that a
+// foreign key whose REFERENCES clause names its parent table in a different
+// case is linked to that table. pragma_foreign_key_list reports the parent
+// as spelled in the REFERENCES clause, so "REFERENCES PARENT" on table
+// "parent" was reported with ref_table PARENT, and inspect of parent
+// listed no incoming foreign key (gh1311).
+func TestTableMetadata_ForeignKeys_CaseInsensitiveRefTable(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@fkcase_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "fkcase.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, `
+CREATE TABLE parent (id INTEGER PRIMARY KEY);
+CREATE TABLE child (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES PARENT (id));`)
+	require.NoError(t, err)
+
+	assertChildOutgoing := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		require.NotNil(t, md)
+		require.NotNil(t, md.FK)
+		require.Len(t, md.FK.Outgoing, 1)
+		require.Equal(t, "child", md.FK.Outgoing[0].Table)
+		require.Equal(t, "parent", md.FK.Outgoing[0].RefTable)
+	}
+	assertParentIncoming := func(t *testing.T, md *metadata.Table) {
+		t.Helper()
+		require.NotNil(t, md)
+		require.NotNil(t, md.FK, "parent should have an incoming foreign key")
+		require.Len(t, md.FK.Incoming, 1)
+		require.Equal(t, "child", md.FK.Incoming[0].Table)
+		require.Equal(t, "parent", md.FK.Incoming[0].RefTable)
+	}
+
+	t.Run("table_via_TableMetadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.TableMetadata(ctx, "child")
+		require.NoError(t, err)
+		assertChildOutgoing(t, md)
+
+		for _, name := range []string{"parent", "PARENT"} {
+			md, err = grip.TableMetadata(ctx, name)
+			require.NoError(t, err)
+			assertParentIncoming(t, md)
+		}
+	})
+
+	t.Run("source_metadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.SourceMetadata(ctx, false)
+		require.NoError(t, err)
+		assertChildOutgoing(t, md.Table("child"))
+		assertParentIncoming(t, md.Table("parent"))
+	})
+}

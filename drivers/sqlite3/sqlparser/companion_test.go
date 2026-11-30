@@ -133,6 +133,19 @@ func TestRewriteCreateTriggerStmt(t *testing.T) {
 				`DELETE FROM "actor2" WHERE id = OLD.id; END`,
 		},
 		{
+			// SQLite folds only ASCII case in identifiers, so "widget_K"
+			// with a Kelvin sign (U+212A) is a different table from
+			// widget_k. Unicode case folding would treat them as equal and
+			// retarget the body's UPDATE at the copy (gh1311).
+			name: "body_non_ascii_fold_untouched",
+			in: `CREATE TRIGGER trg AFTER INSERT ON WIDGET_K BEGIN ` +
+				`UPDATE "widget_` + "K" + `" SET id = id + 1; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"dst"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "dst" BEGIN ` +
+				`UPDATE "widget_` + "K" + `" SET id = id + 1; END`,
+		},
+		{
 			name: "qualified_column_ref_in_body_rewritten",
 			in: `CREATE TRIGGER trg AFTER INSERT ON actor BEGIN ` +
 				`INSERT INTO log (n) SELECT count(*) FROM actor WHERE actor.id > 0; END`,
@@ -195,6 +208,31 @@ func TestRewriteCreateTriggerStmt(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestEqualIdent(t *testing.T) {
+	testCases := []struct {
+		a, b string
+		want bool
+	}{
+		{a: "actor", b: "actor", want: true},
+		{a: "actor", b: "ACTOR", want: true},
+		{a: "Actor", b: "aCTOR", want: true},
+		{a: "actor", b: "actors", want: false},
+		{a: "", b: "", want: true},
+		// SQLite folds only ASCII case: a Kelvin sign (U+212A) is not k,
+		// and É is not é (gh1311).
+		{a: "widget_k", b: "widget_K", want: false},
+		{a: "École", b: "école", want: false},
+		{a: "école", b: "éCOLE", want: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.a+"_"+tc.b, func(t *testing.T) {
+			require.Equal(t, tc.want, sqlparser.EqualIdent(tc.a, tc.b))
+			require.Equal(t, tc.want, sqlparser.EqualIdent(tc.b, tc.a))
 		})
 	}
 }
