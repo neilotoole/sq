@@ -61,6 +61,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # The release binaries' minimum macOS version is pinned in
+      # .goreleaser-darwin.yml and must equal Go's own minimum. The release
+      # job checks the built binaries; this checks the pin on every PR, so a
+      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      - name: Check minimum macOS version pin
+        if: runner.os == 'macOS'
+        run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
+
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
       # depend on extensions.duckdb.org being reachable. The key carries the
@@ -218,7 +226,7 @@ jobs:
 
       - name: shellcheck
         run: |
-          shellcheck ./install.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh
+          shellcheck ./install.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH).
           bash scripts/build-db-matrix_test.sh
@@ -279,6 +287,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+
+      # Fails if the binaries' declared minimum macOS version (minos) differs
+      # from Go's, so a runner image bump can't silently change it (#1435).
+      - name: Check minimum macOS version
+        run: |
+          bins=(dist-darwin/*/sq)
+          if [ "${#bins[@]}" -ne 2 ] || [ ! -f "${bins[0]}" ]; then
+            echo "::error::expected 2 darwin binaries in dist-darwin, found: ${bins[*]}"
+            exit 1
+          fi
+          scripts/check-darwin-minos.sh "${bins[@]}"
 
       - name: Upload assets (darwin)
         uses: actions/upload-artifact@v7

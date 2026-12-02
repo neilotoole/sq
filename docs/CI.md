@@ -167,7 +167,8 @@ it against a release tag; against a branch it starts and skips every job.
   marked with `tu.SkipShort` (large-fixture ingest and other slow tests). Tests against the
   external engines are gated separately: `testh.Helper.Source` skips them whenever the engine's
   `SQ_TEST_SRC__*` envar is unset, regardless of `-short`.
-  Output goes through `tparse` for a sorted summary.
+  Output goes through `tparse` for a sorted summary. The `macos-15` leg also checks the minimum
+  macOS version pin (see [Minimum macOS version](#minimum-macos-version)).
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP test fixtures are otherwise served from
     a local test server (`testh/fixtsrv`), so the suite makes no external fixture fetches. The one
     test that deliberately uses a real remote host, `TestDownloader_liveNetwork`, skips via
@@ -180,13 +181,15 @@ it against a release tag; against a branch it starts and skips every job.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch. It gates
   `publish`.
 - `lint`: actionlint over the workflow files, shellcheck over `install.sh`,
-  `scripts/fmt-go-imports.sh` and the four DB-matrix scripts, the two hermetic DB-matrix test
-  scripts, the Go import-grouping check (`scripts/fmt-go-imports.sh`, changed files only on a
-  PR, the whole module otherwise), and golangci-lint. Import grouping is enforced here because
-  build, vet and golangci-lint do not catch it; run `make fmt` before pushing.
+  `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh` and the four DB-matrix scripts,
+  the two hermetic DB-matrix test scripts, the Go import-grouping check
+  (`scripts/fmt-go-imports.sh`, changed files only on a PR, the whole module otherwise), and
+  golangci-lint. Import grouping is enforced here because build, vet and golangci-lint do not
+  catch it; run `make fmt` before pushing.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags, each with its own config
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
-  artifacts.
+  artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
+  [Minimum macOS version](#minimum-macos-version)).
 - `db-release`, `publish`, `docker-publish`, `test-install`: see [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of the file (`GORELEASER_VERSION`,
@@ -327,6 +330,27 @@ archives, checksums, packages and channel pushes. `docker-publish` runs
 `.goreleaser-docker.yml` against the two linux artifact sets. GoReleaser Pro is used
 (`GORELEASER_KEY`). `make goreleaser-verify-config` validates the umbrella config, the four
 per-platform configs and the docker config locally.
+
+### Minimum macOS version
+
+The darwin binaries are built with cgo, so clang does the final link, and clang records the build
+machine's macOS version as the binary's minimum (`minos` in `otool -l`) unless told otherwise.
+`.goreleaser-darwin.yml` pins it to Go's own minimum (13.0 as of Go 1.27) with
+`-mmacosx-version-min` in `CGO_CFLAGS` and `CGO_LDFLAGS`. It uses those rather than the
+`MACOSX_DEPLOYMENT_TARGET` envar because the cgo flags are part of the Go build cache key: with
+the envar, a warm cache reuses C objects compiled for the runner's version.
+
+`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary (Go's own linker
+writes it) and checks against it in two places:
+
+- On every run, the `macos-15` leg of `test-nix` runs it with `--config .goreleaser-darwin.yml`,
+  which checks the pins without building `sq`. A Go upgrade that raises Go's minimum fails its own
+  PR until the pins are raised to match.
+- On a release tag, `binaries-darwin` runs it on the built binaries, so a runner image bump or a
+  config change can't alter the declared minimum silently.
+
+GitHub-hosted runners only go back to `macos-15`, so CI checks the declared minimum but does not
+run `sq` on older macOS versions.
 
 GoReleaser's own changelog generation is disabled (`changelog: disable: true`);
 [`CHANGELOG.md`](../CHANGELOG.md) is written by hand before the tag, per
