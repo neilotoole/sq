@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
@@ -37,7 +38,7 @@ func TestSendRecords(t *testing.T) {
 			got <- n
 		}()
 
-		rt := runWithRecordingTB(func(rt *recordingTB) {
+		rt := runWithRecordingTB(t, func(rt *recordingTB) {
 			sendRecords(context.Background(), rt, bi, records)
 		})
 		require.False(t, rt.failed, rt.errs)
@@ -54,7 +55,7 @@ func TestSendRecords(t *testing.T) {
 		close(errCh)
 		bi := newTestBatchInsert(recCh, errCh)
 
-		rt := runWithRecordingTB(func(rt *recordingTB) {
+		rt := runWithRecordingTB(t, func(rt *recordingTB) {
 			sendRecords(context.Background(), rt, bi, records)
 		})
 		require.True(t, rt.failed, "sendRecords should fail the test")
@@ -68,7 +69,7 @@ func TestSendRecords(t *testing.T) {
 		errCh <- errz.New("insert exploded")
 		bi := newTestBatchInsert(recCh, errCh)
 
-		rt := runWithRecordingTB(func(rt *recordingTB) {
+		rt := runWithRecordingTB(t, func(rt *recordingTB) {
 			sendRecords(context.Background(), rt, bi, records)
 		})
 		require.True(t, rt.failed, "sendRecords should fail the test")
@@ -82,7 +83,7 @@ func TestSendRecords(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		rt := runWithRecordingTB(func(rt *recordingTB) {
+		rt := runWithRecordingTB(t, func(rt *recordingTB) {
 			sendRecords(ctx, rt, bi, records)
 		})
 		require.True(t, rt.failed, "sendRecords should fail the test")
@@ -138,16 +139,30 @@ func (r *recordingTB) FailNow() {
 	runtime.Goexit()
 }
 
+// runWithRecordingTBTimeout bounds runWithRecordingTB's wait for fn. Every fn
+// in this file either returns or fails at once, so hitting it means fn is
+// blocked, e.g. sendRecords stopped watching a channel it should select on.
+const runWithRecordingTBTimeout = 5 * time.Second
+
 // runWithRecordingTB runs fn on a new goroutine with a recordingTB, waits for
-// fn to return or call FailNow, and returns the recordingTB.
-func runWithRecordingTB(fn func(rt *recordingTB)) *recordingTB {
+// fn to return or call FailNow, and returns the recordingTB. It fails t if fn
+// is still running after runWithRecordingTBTimeout, leaking fn's goroutine,
+// so that a blocked fn fails its subtest instead of hanging the package.
+func runWithRecordingTB(t *testing.T, fn func(rt *recordingTB)) *recordingTB {
+	t.Helper()
+
 	rt := &recordingTB{}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		fn(rt)
 	}()
-	<-done
+
+	select {
+	case <-done:
+	case <-time.After(runWithRecordingTBTimeout):
+		require.FailNow(t, "fn blocked", "still running after %s", runWithRecordingTBTimeout)
+	}
 
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
