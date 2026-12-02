@@ -15,6 +15,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Changed
 
+- [#1457]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is no
+  longer published under per-architecture tags (`:vX.Y.Z-amd64` and `:vX.Y.Z-arm64`). Pull
+  `:vX.Y.Z` or `:latest`, which are multi-arch and select the platform automatically. `:latest`
+  now moves only after the image's signature and attestations verify, and never to an older
+  release.
+
 - [#1459]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is now
   built on Alpine Linux 3.24, up from 3.19, which no longer receives security fixes. The database
   client tools in the image are newer as a result: `psql` 16.11 to 18.7, the MariaDB `mysql`
@@ -1871,6 +1877,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1457]: https://github.com/neilotoole/sq/issues/1457
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

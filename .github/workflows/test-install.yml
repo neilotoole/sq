@@ -3,7 +3,7 @@ name: Test Install
 on:
   workflow_call:
     inputs:
-      # Which install checks to run. main.yml calls this workflow three times,
+      # Which install checks to run. main.yml calls this workflow four times,
       # so a Docker failure can't skip the package checks (#1439):
       #   packages: every job except docker, after publish.
       #   docker:   only the docker job, once per registry, each after that

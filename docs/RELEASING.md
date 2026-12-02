@@ -100,10 +100,34 @@ Pushing the tag triggers the release path of the **Main Pipeline**
 tested at every supported version (`db-release`), then
 per-platform [GoReleaser](https://goreleaser.com) builds
 (`.goreleaser-*.yml`) produce the binaries, `publish` cuts the GitHub release,
-`docker-publish` pushes the `ghcr.io` and Docker Hub images, and `test-install` and
-`test-install-docker` smoke-test the published artifacts as a post-publish canary. When the
+`docker-publish` builds the image and pushes it to `ghcr.io`, then `docker-publish-hub`
+copies that exact image to Docker Hub, and `test-install`, `test-install-docker-ghcr` and
+`test-install-docker-hub` smoke-test the published artifacts as a post-publish canary. When the
 GitHub release is published,
 [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) auto-deploys [sq.io](https://sq.io).
 
 For the job-by-job detail of that pipeline (fast loop vs. full suites, what
 gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).
+
+### Docker images
+
+The image is built once, for `linux/amd64` and `linux/arm64`, and pushed to `ghcr.io/neilotoole/sq`
+as `:vX.Y.Z`. After it is signed, attested and verified there, `latest` moves, and the same image
+is copied by digest to Docker Hub, which gets the same verification and `latest` step. Only the
+multi-arch tags exist: there are no per-architecture tags. `latest` moves only for the highest
+release tag, so releasing or rerunning an older version never rolls it back.
+
+If a release fails:
+
+- **Rerun the failed jobs** for a transient failure (a registry timeout, a rate limit). A rerun
+  resumes from where the job stopped. It never rebuilds or overwrites a version tag that already
+  exists: it checks that the existing image is this release's and reuses it. A Docker Hub failure
+  reruns `docker-publish-hub` alone, without touching the ghcr.io image.
+- **Cut a patch release** if the failure persists, or if the image under a version tag is wrong.
+  A published version tag is never repaired in place.
+
+A rerun uses the workflow as it was at the tag, so rerunning a tag cut before this flow was
+introduced runs that tag's old workflow, which rebuilds the image and can move tags.
+
+The `latest` tag on ghcr.io and Docker Hub can briefly differ, for example after a Docker Hub
+failure. Only the version tags are guaranteed to match.
