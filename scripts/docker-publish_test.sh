@@ -784,6 +784,254 @@ test_copy_rejects_bad_input() {
   assert_eq 0 "$(call_count regctl)" "copy usage: regctl calls"
 }
 
+# Latest guard tests. "latest_args TAG" builds the promote-latest argv for the tag,
+# reading release tags from $tmp/tags (see set_tags).
+set_tags() {
+  printf '%s\n' "$@" >"$tmp/tags"
+}
+
+latest_args() {
+  echo promote-latest --image "$src" --tag "$1" --digest "$aaa" --tags-file "$tmp/tags"
+}
+
+# run_latest TAG: runs promote-latest for TAG with the tags file.
+run_latest() {
+  # shellcheck disable=SC2046
+  run_script $(latest_args "$1")
+}
+
+latest_ref="$src:latest"
+
+# latest_label_read VERSION: queues the regctl response to a labels read.
+latest_label_read() {
+  queue_text regctl 0 "0123abcd $1"
+}
+
+test_latest_newest_promotes() {
+  reset
+  set_tags v0.55.0 v0.56.0 v0.57.0
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.56.0
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_latest v0.57.0
+  assert_eq 0 "$rc" "latest newest: exit"
+  assert_eq promoted "$(cat "$tmp/out")" "latest newest: stdout"
+  assert_eq 4 "$(call_count regctl)" "latest newest: regctl calls"
+  assert_eq 1 "$(copy_count)" "latest newest: writes"
+  grep -q "^image copy $src@$aaa $latest_ref ENV" "$tmp/calls.regctl" ||
+    fail "latest newest: argv: $(cat "$tmp/calls.regctl")"
+  grep -q "^image config .* $src@$bbb" "$tmp/calls.regctl" ||
+    fail "latest newest: labels not read by digest: $(cat "$tmp/calls.regctl")"
+  assert_eq 0 "$(call_count git)" "latest newest: git calls"
+}
+
+test_latest_missing_created() {
+  reset
+  set_tags v0.57.0
+  queue_text regctl 1 "$miss"
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_latest v0.57.0
+  assert_eq 0 "$rc" "latest missing: exit"
+  assert_eq promoted "$(cat "$tmp/out")" "latest missing: stdout"
+  assert_eq 3 "$(call_count regctl)" "latest missing: regctl calls"
+  assert_eq 1 "$(copy_count)" "latest missing: writes"
+}
+
+test_latest_older_tag_skipped() {
+  reset
+  set_tags v0.56.0 v0.57.0
+  run_latest v0.56.0
+  assert_eq 0 "$rc" "latest older: exit"
+  assert_eq "skipped: not newest" "$(cat "$tmp/out")" "latest older: stdout"
+  assert_eq 0 "$(call_count regctl)" "latest older: regctl calls"
+}
+
+test_latest_dev_tag_skipped() {
+  reset
+  set_tags v0.22.4-dev v0.57.0
+  run_latest v0.22.4-dev
+  assert_eq 0 "$rc" "latest dev: exit"
+  assert_eq "skipped: not a release tag" "$(cat "$tmp/out")" "latest dev: stdout"
+  assert_eq 0 "$(call_count regctl)" "latest dev: regctl calls"
+  assert_eq 0 "$(call_count git)" "latest dev: git calls"
+}
+
+test_latest_registry_newer_skipped() {
+  reset
+  set_tags v0.56.0
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.58.0
+  run_latest v0.56.0
+  assert_eq 0 "$rc" "latest registry newer: exit"
+  assert_eq "skipped: registry latest is newer" "$(cat "$tmp/out")" "latest registry newer: stdout"
+  assert_eq 0 "$(copy_count)" "latest registry newer: writes"
+  assert_eq 2 "$(call_count regctl)" "latest registry newer: regctl calls"
+}
+
+test_latest_unparsable_label_fails() {
+  reset
+  set_tags v0.56.0
+  queue_text regctl 0 "$bbb"
+  latest_label_read latest
+  run_latest v0.56.0
+  assert_eq 1 "$rc" "latest unparsable: exit"
+  assert_eq "" "$(cat "$tmp/out")" "latest unparsable: stdout"
+  assert_eq 0 "$(copy_count)" "latest unparsable: writes"
+  assert_eq 0 "$(call_count sleep)" "latest unparsable: sleeps"
+}
+
+test_latest_lookup_errors_exhausted() {
+  reset
+  set_tags v0.56.0
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue_text sleep 0 ""
+  queue_text sleep 0 ""
+  DOCKER_PUBLISH_ATTEMPTS=3 run_latest v0.56.0
+  assert_eq 1 "$rc" "latest exhausted: exit"
+  assert_eq 3 "$(call_count regctl)" "latest exhausted: regctl calls"
+  assert_eq 0 "$(copy_count)" "latest exhausted: writes"
+  assert_eq 2 "$(call_count sleep)" "latest exhausted: sleeps"
+}
+
+test_latest_same_version_rerun() {
+  reset
+  set_tags v0.57.0
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.57.0
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_latest v0.57.0
+  assert_eq 0 "$rc" "latest same version: exit"
+  assert_eq promoted "$(cat "$tmp/out")" "latest same version: stdout"
+  assert_eq 1 "$(copy_count)" "latest same version: writes"
+}
+
+test_latest_already_promoted() {
+  reset
+  set_tags v0.57.0
+  queue_text regctl 0 "$aaa"
+  run_latest v0.57.0
+  assert_eq 0 "$rc" "latest already: exit"
+  assert_eq promoted "$(cat "$tmp/out")" "latest already: stdout"
+  assert_eq 1 "$(call_count regctl)" "latest already: regctl calls"
+  assert_eq 0 "$(copy_count)" "latest already: writes"
+}
+
+test_latest_semver_width() {
+  reset
+  set_tags v0.9.0 v0.10.0
+  run_latest v0.9.0
+  assert_eq 0 "$rc" "latest width: exit"
+  assert_eq "skipped: not newest" "$(cat "$tmp/out")" "latest width: stdout"
+  reset
+  set_tags v0.9.0 v0.10.0
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.9.0
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_latest v0.10.0
+  assert_eq promoted "$(cat "$tmp/out")" "latest width: v0.10.0 vs 0.9.0"
+  reset
+  set_tags v0.9.0
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.10.0
+  run_latest v0.9.0
+  assert_eq "skipped: registry latest is newer" "$(cat "$tmp/out")" "latest width: label 0.10.0"
+}
+
+test_latest_ls_remote_parsing() {
+  reset
+  queue_text git 0 "1111111111111111111111111111111111111111	refs/tags/v0.55.0
+2222222222222222222222222222222222222222	refs/tags/v0.56.0
+3333333333333333333333333333333333333333	refs/tags/v0.56.0^{}
+4444444444444444444444444444444444444444	refs/tags/v0.22.4-dev
+5555555555555555555555555555555555555555	refs/tags/not-a-version"
+  queue_text regctl 1 "$miss"
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_script promote-latest --image "$src" --tag v0.56.0 --digest "$aaa"
+  assert_eq 0 "$rc" "latest ls-remote: exit"
+  assert_eq promoted "$(cat "$tmp/out")" "latest ls-remote: stdout"
+  assert_eq 1 "$(call_count git)" "latest ls-remote: git calls"
+  case "$(cat "$tmp/calls.git")" in
+    "ls-remote --tags origin ENV"*) ;;
+    *) fail "latest ls-remote: argv: $(cat "$tmp/calls.git")" ;;
+  esac
+  # The same listing with a newer release tag makes v0.56.0 not newest.
+  reset
+  queue_text git 0 "2222222222222222222222222222222222222222	refs/tags/v0.56.0
+2222222222222222222222222222222222222222	refs/tags/v0.57.0
+3333333333333333333333333333333333333333	refs/tags/v0.57.0^{}"
+  run_script promote-latest --image "$src" --tag v0.56.0 --digest "$aaa"
+  assert_eq "skipped: not newest" "$(cat "$tmp/out")" "latest ls-remote: newer"
+}
+
+test_latest_ls_remote_failure_is_error() {
+  reset
+  queue_text git 128 "fatal: unable to access origin"
+  queue_text git 128 "fatal: unable to access origin"
+  queue_text sleep 0 ""
+  DOCKER_PUBLISH_ATTEMPTS=2 run_script promote-latest --image "$src" --tag v0.56.0 --digest "$aaa"
+  assert_eq 1 "$rc" "latest ls-remote failure: exit"
+  assert_eq "" "$(cat "$tmp/out")" "latest ls-remote failure: stdout"
+  assert_eq 2 "$(call_count git)" "latest ls-remote failure: git calls"
+  assert_eq 1 "$(call_count sleep)" "latest ls-remote failure: sleeps"
+  assert_eq 0 "$(call_count regctl)" "latest ls-remote failure: regctl calls"
+}
+
+test_latest_retag_fails_then_succeeds() {
+  reset
+  # Attempt 1: latest is the previous release, the write fails.
+  queue_text git 0 "2222222222222222222222222222222222222222	refs/tags/v0.57.0"
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.56.0
+  queue_text regctl 1 "copy failed: connection reset"
+  queue_text sleep 0 ""
+  # Attempt 2: fresh listing and resolve, the write succeeds.
+  queue_text git 0 "2222222222222222222222222222222222222222	refs/tags/v0.57.0"
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.56.0
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_script promote-latest --image "$src" --tag v0.57.0 --digest "$aaa"
+  assert_eq 0 "$rc" "latest retag: exit"
+  assert_eq promoted "$(cat "$tmp/out")" "latest retag: stdout"
+  assert_eq 2 "$(call_count git)" "latest retag: git calls"
+  assert_eq 2 "$(copy_count)" "latest retag: writes"
+  assert_eq 1 "$(call_count sleep)" "latest retag: sleeps"
+  assert_eq 7 "$(call_count regctl)" "latest retag: regctl calls"
+}
+
+test_latest_newer_tag_appears_between_attempts() {
+  reset
+  queue_text git 0 "2222222222222222222222222222222222222222	refs/tags/v0.57.0"
+  queue_text regctl 0 "$bbb"
+  latest_label_read 0.56.0
+  queue_text regctl 1 "copy failed: connection reset"
+  queue_text sleep 0 ""
+  queue_text git 0 "2222222222222222222222222222222222222222	refs/tags/v0.57.0
+3333333333333333333333333333333333333333	refs/tags/v0.58.0"
+  run_script promote-latest --image "$src" --tag v0.57.0 --digest "$aaa"
+  assert_eq 0 "$rc" "latest newer appears: exit"
+  assert_eq "skipped: not newest" "$(cat "$tmp/out")" "latest newer appears: stdout"
+  assert_eq 2 "$(call_count git)" "latest newer appears: git calls"
+  assert_eq 1 "$(copy_count)" "latest newer appears: writes"
+}
+
+test_latest_rejects_bad_input() {
+  reset
+  run_script promote-latest --image "$src" --tag v0.57.0 --digest sha256:abc --tags-file "$tmp/tags"
+  assert_eq 1 "$rc" "latest bad digest: exit"
+  run_script promote-latest --image "$src" --tag v0.57.0
+  assert_eq 2 "$rc" "latest missing digest: exit"
+  assert_eq 0 "$(call_count regctl)" "latest bad input: regctl calls"
+  assert_eq 0 "$(call_count git)" "latest bad input: git calls"
+}
+
 tests=(
   test_resolve_found
   test_resolve_missing_ghcr
@@ -832,6 +1080,21 @@ tests=(
   test_copy_confirm_conflict
   test_copy_failures_exhausted
   test_copy_rejects_bad_input
+  test_latest_newest_promotes
+  test_latest_missing_created
+  test_latest_older_tag_skipped
+  test_latest_dev_tag_skipped
+  test_latest_registry_newer_skipped
+  test_latest_unparsable_label_fails
+  test_latest_lookup_errors_exhausted
+  test_latest_same_version_rerun
+  test_latest_already_promoted
+  test_latest_semver_width
+  test_latest_ls_remote_parsing
+  test_latest_ls_remote_failure_is_error
+  test_latest_retag_fails_then_succeeds
+  test_latest_newer_tag_appears_between_attempts
+  test_latest_rejects_bad_input
 )
 for t in "${tests[@]}"; do
   "$t"

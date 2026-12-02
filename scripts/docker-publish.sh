@@ -18,6 +18,11 @@
 #   copy          --src-image REPO --dst-image REPO --tag TAG --digest D
 #                 Ensure DST:TAG is the image SRC@D and print D. Fails if DST:TAG
 #                 already resolves to another digest.
+#   promote-latest --image REPO --tag TAG --digest D [--tags-file FILE]
+#                 Move REPO:latest to REPO@D if TAG is a release tag, is the
+#                 highest release tag, and the registry's latest isn't newer.
+#                 Prints "promoted" or "skipped: <reason>" (both exit 0).
+#                 --tags-file (one tag per line) replaces git ls-remote.
 #
 # Lookups have three outcomes: found, confirmed missing, and error. Only
 # confirmed missing permits a write, so anything that isn't positively one of
@@ -48,6 +53,7 @@ commands:
   publish       --image REPO --tag TAG --commit SHA --signer-workflow PATH [--source-ref REF]
   reuse-check   --image REPO --tag TAG --digest D --commit SHA --signer-workflow PATH [--source-ref REF]
   copy          --src-image REPO --dst-image REPO --tag TAG --digest D
+  promote-latest --image REPO --tag TAG --digest D [--tags-file FILE]
 USAGE
   exit 2
 }
@@ -131,11 +137,11 @@ read_labels() {
 }
 
 # parse_flags FLAG...: sets F_IMAGE, F_TAG, F_COMMIT, F_SIGNER, F_SOURCE_REF,
-# F_DIGEST, F_SRC and F_DST from the --image, --tag, --commit,
-# --signer-workflow, --source-ref, --digest, --src-image and --dst-image flags. Unknown flags and missing values are usage
-# errors. F_SOURCE_REF defaults to refs/tags/<tag>.
+# F_DIGEST, F_SRC, F_DST and F_TAGS_FILE from the --image, --tag, --commit,
+# --signer-workflow, --source-ref, --digest, --src-image, --dst-image and
+# --tags-file flags. Unknown flags and missing values are usage errors. F_SOURCE_REF defaults to refs/tags/<tag>.
 parse_flags() {
-  F_IMAGE="" F_TAG="" F_COMMIT="" F_SIGNER="" F_SOURCE_REF="" F_DIGEST="" F_SRC="" F_DST=""
+  F_IMAGE="" F_TAG="" F_COMMIT="" F_SIGNER="" F_SOURCE_REF="" F_DIGEST="" F_SRC="" F_DST="" F_TAGS_FILE=""
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
@@ -147,6 +153,7 @@ parse_flags() {
       --digest) F_DIGEST="$2" ;;
       --src-image) F_SRC="$2" ;;
       --dst-image) F_DST="$2" ;;
+      --tags-file) F_TAGS_FILE="$2" ;;
       *) usage ;;
     esac
     shift 2
@@ -326,6 +333,91 @@ cmd_copy() {
   return 1
 }
 
+# release_tags TAGS_FILE: prints the release tags (vX.Y.Z), one per line. With
+# a TAGS_FILE it reads that, otherwise "git ls-remote --tags origin", whose
+# lines are "<sha><TAB>refs/tags/<name>" plus "refs/tags/<name>^{}" peeled
+# duplicates for annotated tags. Returns 1 if the lookup fails.
+release_tags() {
+  local file="$1" raw
+  if [ -n "$file" ]; then
+    raw="$(cat "$file")" || return 1
+  else
+    raw="$("$GIT" ls-remote --tags origin)" || return 1
+    raw="$(awk -F'\t' '{print $2}' <<<"$raw" | sed 's|^refs/tags/||')"
+  fi
+  { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$raw" || true; } | sort -u
+}
+
+# promote_once IMAGE TAG DIGEST TAGS_FILE ATTEMPTS_LEFT: one full evaluation of
+# the latest guard. Prints "promoted" or "skipped: <reason>" and returns 0;
+# returns 1 on a fatal condition (no retry helps); returns 2 on a transient
+# failure (lookup or write error) that a fresh evaluation may get past.
+promote_once() {
+  local image="$1" tag="$2" digest="$3" tags_file="$4" left="$5"
+  local tags top res cur labels version ref="$1:latest"
+  if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "skipped: not a release tag"
+    return 0
+  fi
+  tags="$(release_tags "$tags_file")" || {
+    log "listing release tags failed"
+    return 2
+  }
+  top="$({
+    echo "$tag"
+    echo "$tags"
+  } | sed '/^$/d' | sort -V | tail -n 1)"
+  if [ "$top" != "$tag" ]; then
+    echo "skipped: not newest"
+    return 0
+  fi
+  res="$(resolve_once "$ref")" || return 2
+  if [ "$res" = "found $digest" ]; then
+    echo promoted
+    return 0
+  fi
+  if [ "$res" != missing ]; then
+    cur="${res#found }"
+    labels="$(read_labels "$image@$cur")" || return 2
+    version="$(sed -n 's/^version=//p' <<<"$labels")"
+    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      log "$image@$cur has version label [$version], not X.Y.Z"
+      return 1
+    fi
+    if [ "$(printf '%s\n%s\n' "$version" "${tag#v}" | sort -V | tail -n 1)" != "${tag#v}" ]; then
+      echo "skipped: registry latest is newer"
+      return 0
+    fi
+  fi
+  if ! "$REGCTL" image copy "$image@$digest" "$ref" >&2; then
+    log "write of $ref failed"
+    return 2
+  fi
+  confirm_digest "$ref" "$digest" "$left" || return 1
+  echo promoted
+}
+
+cmd_promote_latest() {
+  parse_flags "$@"
+  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] || usage
+  check_digest_flag || return 1
+  local attempts="$DOCKER_PUBLISH_ATTEMPTS" n rc out
+  for ((n = 1; n <= attempts; n++)); do
+    rc=0
+    out="$(promote_once "$F_IMAGE" "$F_TAG" "$F_DIGEST" "$F_TAGS_FILE" $((attempts - n)))" || rc=$?
+    case "$rc" in
+      0)
+        echo "$out"
+        return 0
+        ;;
+      1) return 1 ;;
+    esac
+    [ "$n" -lt "$attempts" ] && backoff "$n"
+  done
+  log "giving up on $F_IMAGE:latest after $attempts attempt(s)"
+  return 1
+}
+
 cmd_resolve() {
   [ $# -eq 1 ] || usage
   resolve_once "$1"
@@ -340,6 +432,7 @@ main() {
     publish) cmd_publish "$@" ;;
     reuse-check) cmd_reuse_check "$@" ;;
     copy) cmd_copy "$@" ;;
+    promote-latest) cmd_promote_latest "$@" ;;
     -h | --help) usage ;;
     *) usage ;;
   esac
