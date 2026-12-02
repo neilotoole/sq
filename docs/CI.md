@@ -34,7 +34,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                       |
 | CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                       |
 | CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                       |
-| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on nine platforms                      | nothing (post-publish canary) |
+| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on seven platforms (ten legs)          | nothing (post-publish canary) |
 | Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                        | Lint and build the site (`make ci`)                                   | nothing                       |
 | Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                     | Manual production publish                                             | n/a                           |
 | Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                           |
@@ -125,7 +125,8 @@ flowchart LR
   tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr --> publish
   lint & tnix & twin & bamd & barm & dbr --> docker[docker-publish]
-  publish & docker --> ti[test-install]
+  publish --> ti[test-install]
+  docker --> tid[test-install-docker]
   publish -. GitHub release published .-> sp["Site Publish (release)"]
   tag --> cq[CodeQL]
 ```
@@ -139,8 +140,13 @@ checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
 release rather than being withheld by an unrelated install-test failure. It shares most of
 `publish`'s gates, minus the darwin and windows binary builds, which it does not consume.
 
-`test-install` runs after both and gates nothing: by then every channel is live, so a failure
-means users are already affected. Treat a red `test-install` as an incident to fix forward, not
+`test-install` runs after `publish`, and `test-install-docker` after `docker-publish`, so each
+runs once the artifacts it checks are published, whether or not the other publish job has
+finished. Neither gates anything: what it checks is already live, so a failure means users are
+already affected.
+They are two calls of the same `test-install.yml`, split so that a Docker failure can't skip the
+package checks ([#1439](https://github.com/neilotoole/sq/issues/1439)).
+Treat a red `test-install` or `test-install-docker` as an incident to fix forward, not
 as a release that can be held back.
 
 The site auto-publishes on the `release: published` event, but only for stable releases: the job
@@ -199,7 +205,8 @@ it against a release tag; against a branch it starts and skips every job.
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
   artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
   [Minimum macOS version](#minimum-macos-version)).
-- `db-release`, `publish`, `docker-publish`, `test-install`: see [Release](#release).
+- `db-release`, `publish`, `docker-publish`, `test-install`, `test-install-docker`: see
+  [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of the file (`GORELEASER_VERSION`,
 `GOLANGCI_LINT_VERSION`, `TPARSE_VERSION`) and `BUILD_TAGS` is the SQLite feature set every job
@@ -415,16 +422,19 @@ release fails if an attestation was uploaded but is not actually verifiable.
 ### `test-install`, the post-publish canary
 
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
-on seven platforms (Docker image, `install.sh` on Linux, Alpine, Arch via pacman and via yay,
-Void Linux, Windows Scoop) and checks `sq version` reports the tag. The `install.sh` job is itself
-a three-container matrix (Ubuntu, Fedora, Rocky 9), so the seven jobs expand to nine legs.
-Homebrew is not tested: `sq` is a homebrew-core formula, which Homebrew's maintainers bump some
-time after the release. Void Linux is the one exception to the version check: its
+on seven platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
+Arch via pacman and via yay, Void Linux, Windows Scoop) and checks `sq version` reports the tag.
+The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+Docker job has one leg per registry, so the seven jobs expand to ten legs. The Docker legs also
+check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
+which Homebrew's maintainers bump some time after the release. Void Linux is the one exception to the version check: its
 package is updated by hand, so that leg only asserts that `sq` runs. The Scoop job retries for
 up to 20 minutes, because the bucket manifest is bumped by `publish` in the same pipeline.
 
-It runs after `publish` and `docker-publish` and gates nothing. A failure here is a live
-incident, not a blocked release.
+`main.yml` calls it twice, with the `channels` input: `test-install` (`packages`, every job
+but the Docker one) after `publish`, and `test-install-docker` (`docker`) after
+`docker-publish`. So a Docker failure skips only the image check. Neither gates anything. A
+failure here is a live incident, not a blocked release. A manual dispatch runs every job.
 
 ## Quality, security, supply chain
 
@@ -563,8 +573,8 @@ a check that never runs.
 
 The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
 run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` all succeed. `test-install` and the site publish are downstream of `publish` and
-gate nothing.
+`db-release` all succeed. `test-install`, `test-install-docker` and the site publish are
+downstream of `publish` or `docker-publish` and gate nothing.
 
 ## Troubleshooting
 

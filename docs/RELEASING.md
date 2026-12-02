@@ -100,10 +100,10 @@ Pushing the tag triggers the release path of the **Main Pipeline**
 tested at every supported version (`db-release`), then
 per-platform [GoReleaser](https://goreleaser.com) builds
 (`.goreleaser-*.yml`) produce the binaries, `publish` cuts the GitHub release,
-`docker-publish` pushes the `ghcr.io` and Docker Hub images, and `test-install` smoke-tests the
-published artifacts as a post-publish canary. When the GitHub release is
-published, [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml)
-auto-deploys [sq.io](https://sq.io).
+`docker-publish` pushes the `ghcr.io` and Docker Hub images, and `test-install` and
+`test-install-docker` smoke-test the published artifacts as a post-publish canary. When the
+GitHub release is published,
+[`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) auto-deploys [sq.io](https://sq.io).
 
 For the job-by-job detail of that pipeline (fast loop vs. full suites, what
 gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).
