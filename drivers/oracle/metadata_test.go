@@ -480,7 +480,7 @@ func TestInspectViewDefinition_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	vw := strings.ToUpper(tbl) + "_V"
+	vw := strings.ToUpper(stringz.UniqTableName("vdef_view"))
 	_, err = db.ExecContext(th.Context,
 		"CREATE VIEW "+vw+" AS SELECT id, name FROM "+tbl+" WHERE id > 0")
 	require.NoError(t, err)
@@ -516,7 +516,7 @@ func TestInspectMaterializedViewType_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	mv := strings.ToUpper(tbl) + "_MV"
+	mv := strings.ToUpper(stringz.UniqTableName("mv_view"))
 	_, err = db.ExecContext(th.Context,
 		"CREATE MATERIALIZED VIEW "+mv+" AS SELECT id, name FROM "+tbl)
 	require.NoError(t, err)
@@ -549,15 +549,40 @@ func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
 	require.NotNil(t, md)
 
 	// The SAKILA Oracle image now carries all 7 views: actor_info and
-	// nicer_but_slower_film_list are ported via LISTAGG. See sakiladb/oracle schema notes.
-	require.Equal(t, int64(7), md.ViewCount)
+	// nicer_but_slower_film_list are ported via LISTAGG. See sakiladb/oracle
+	// schema notes. Oracle stores unquoted identifiers as upper, so look up by
+	// uppercase.
+	wantViews := make([]string, 0, len(sakila.AllViews()))
+	for _, name := range sakila.AllViews() {
+		name = strings.ToUpper(name)
+		wantViews = append(wantViews, name)
 
-	// Oracle stores unquoted identifiers as upper, so look up by uppercase.
-	view := md.Table(strings.ToUpper(sakila.ViewFilmList))
-	require.NotNil(t, view, "film_list view should appear in SourceMetadata.Tables")
-	require.Equal(t, sqlz.TableTypeView, view.TableType)
-	require.Equal(t, "VIEW", view.DBTableType)
+		view := md.Table(name)
+		require.NotNil(t, view, "view %s should appear in SourceMetadata.Tables", name)
+		require.Equal(t, sqlz.TableTypeView, view.TableType, name)
+		require.Equal(t, "VIEW", view.DBTableType, name)
+	}
 
+	// Other tests in this package create transient views and materialized
+	// views in the shared SAKILA schema, named by stringz.UniqTableName, and
+	// they run in parallel with this one. md.ViewCount is a scalar that can
+	// include them, so it isn't asserted exactly (gh1452). Instead, the
+	// view-typed entries in md.Tables, less the transient ones, must be
+	// exactly the Sakila views: a missing or extra permanent view still fails.
+	var gotViews []string
+	for _, tbl := range md.Tables {
+		switch tbl.TableType {
+		case sqlz.TableTypeView, sqlz.TableTypeMaterializedView:
+			if !stringz.HasUniqTableNameSuffix(tbl.Name) {
+				gotViews = append(gotViews, tbl.Name)
+			}
+		}
+	}
+	require.ElementsMatch(t, wantViews, gotViews)
+	require.GreaterOrEqual(t, md.ViewCount, int64(len(wantViews)))
+
+	// The counts are computed from md.Tables, so this holds whatever else
+	// exists in the schema.
 	require.Equal(t, md.TableCount+md.ViewCount, int64(len(md.Tables)))
 }
 

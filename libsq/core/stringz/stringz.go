@@ -293,23 +293,22 @@ func UniqTableName(tbl string) string {
 // a double underscore followed by a [Uniq8] value, i.e. a lower-case letter
 // and seven lower-case alphanumerics. Keep in sync with [UniqTableName].
 //
-// Two derived forms also match, because the Oracle metadata tests produce
-// them from a [UniqTableName] value in shared schemas. The match is
-// case-insensitive, since Oracle upper-cases unquoted identifiers and those
-// tests pass the name through strings.ToUpper. And a trailing "_V" is
-// allowed, since a view over such a table is named by appending "_V" after
-// the unique token.
-var uniqTableNameSuffixRegex = regexp.MustCompile(`(?i)__[a-z][a-z0-9]{7}(_v)?$`)
+// The match is case-insensitive, because Oracle upper-cases unquoted
+// identifiers, and its tests pass [UniqTableName] values through
+// strings.ToUpper.
+var uniqTableNameSuffixRegex = regexp.MustCompile(`(?i)__[a-z][a-z0-9]{7}$`)
 
 // HasUniqTableNameSuffix reports whether s ends with the unique suffix
-// appended by [UniqTableName], in any letter case, optionally followed by
-// "_V" (see uniqTableNameSuffixRegex for why).
+// appended by [UniqTableName], in any letter case.
 //
 // It exists for tests that count objects in a shared database: test binaries
 // for different packages run concurrently, so a test that asserts an exact
 // count can observe another package's transient table or view before its
 // cleanup runs. Filtering with this func keeps the exact-count assertion,
-// rather than weakening it to a lower bound.
+// rather than weakening it to a lower bound. A test that derives an object
+// name from a [UniqTableName] value must keep the unique token last (for
+// example, UniqTableName("foo_view") rather than UniqTableName("foo")+"_v"),
+// or this func won't match it.
 //
 // Note that it matches on shape alone: a real table whose name happens to end
 // in that pattern would also match.

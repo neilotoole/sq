@@ -218,6 +218,14 @@ func AllTbls() []string {
 	}
 }
 
+// AllViews returns all view names (7 views), sorted by name.
+func AllViews() []string {
+	return []string{
+		"actor_info", "customer_list", "film_list", "nicer_but_slower_film_list",
+		"sales_by_film_category", "sales_by_store", "staff_list",
+	}
+}
+
 // AllTblsViews returns all table AND view names (16 tables + 7 views),
 // sorted by name.
 func AllTblsViews() []string {
