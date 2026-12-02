@@ -331,6 +331,11 @@ archives, checksums, packages and channel pushes. `docker-publish` runs
 (`GORELEASER_KEY`). `make goreleaser-verify-config` validates the umbrella config, the four
 per-platform configs and the docker config locally.
 
+GoReleaser's own changelog generation is disabled (`changelog: disable: true`);
+[`CHANGELOG.md`](../CHANGELOG.md) is written by hand before the tag, per
+[`RELEASING.md`](./RELEASING.md). The release itself is `draft: false`, `prerelease: auto`, so a
+tag such as `v0.50.0-rc.1` publishes as a prerelease and does not trigger the site publish.
+
 ### Minimum macOS version
 
 The darwin binaries are built with cgo, so clang does the final link, and clang records the build
@@ -352,19 +357,15 @@ writes it) and checks against it in two places:
 
 - On every run, the `macos-15` leg of `test-nix` ends by running it with
   `--config .goreleaser-darwin.yml`, which checks the config without building `sq`: each of the
-  three envars must carry the pin on an uncommented line (a flag in a comment doesn't count), and
-  `CGO_LDFLAGS` must carry `-Wl,-fatal_warnings`. A Go upgrade that raises Go's minimum fails its
-  own PR until the pins are raised to match.
+  three envars must be assigned exactly once in the file, as a plain env list entry carrying the
+  pin (a flag in a comment doesn't count, and a second assignment such as a top-level `env` plus a
+  build-level override fails), and `CGO_LDFLAGS` must carry `-Wl,-fatal_warnings`. A Go upgrade
+  that raises Go's minimum fails its own PR until the pins are raised to match.
 - On a release tag, `binaries-darwin` runs it on the built binaries (every architecture slice), so
   a runner image bump or a config change can't alter the declared minimum silently.
 
 GitHub-hosted runners only go back to `macos-15`, so CI checks the declared minimum but does not
 run `sq` on older macOS versions.
-
-GoReleaser's own changelog generation is disabled (`changelog: disable: true`);
-[`CHANGELOG.md`](../CHANGELOG.md) is written by hand before the tag, per
-[`RELEASING.md`](./RELEASING.md). The release itself is `draft: false`, `prerelease: auto`, so a
-tag such as `v0.50.0-rc.1` publishes as a prerelease and does not trigger the site publish.
 
 ### Channels
 

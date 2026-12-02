@@ -9,9 +9,12 @@
 #       binaries-darwin release job on the GoReleaser output.
 #   check-darwin-minos.sh --config <goreleaser-config>
 #       Check the pins in the config without building sq: CGO_CFLAGS,
-#       CGO_CXXFLAGS and CGO_LDFLAGS must each be set on an uncommented env
-#       line with -mmacosx-version-min equal to Go's minimum, and CGO_LDFLAGS
-#       must carry -Wl,-fatal_warnings. Flags in inline comments don't count.
+#       CGO_CXXFLAGS and CGO_LDFLAGS must each be assigned exactly once in the
+#       file, as a plain env list entry ("- CGO_CFLAGS=..."), with
+#       -mmacosx-version-min equal to Go's minimum, and CGO_LDFLAGS must carry
+#       -Wl,-fatal_warnings. Flags in comments don't count. A second
+#       assignment anywhere (e.g. a top-level env plus a build-level override,
+#       or a quoted entry) fails, since GoReleaser may use either.
 #       Cheap enough to run on every PR, so a Go upgrade that raises Go's
 #       minimum fails its own PR instead of the next release.
 #
@@ -42,6 +45,10 @@ if [ "$1" = "--config" ]; then
     usage
   fi
   config="$2"
+  if [ ! -r "$config" ] || [ ! -f "$config" ]; then
+    echo "::error::$config: not a readable file"
+    exit 1
+  fi
 fi
 
 # archs prints the architectures in the Mach-O binary at $1, one per line.
@@ -66,8 +73,10 @@ minos() {
 }
 
 # Build the probe with the toolchain this repo selects (go.mod), which may
-# differ from the one GOTOOLCHAIN=auto would pick in the temp dir.
-goversion="$(go env GOVERSION)"
+# differ from the one GOTOOLCHAIN=auto would pick in the temp dir: resolve it
+# here, then run that toolchain's go binary directly with GOTOOLCHAIN=local.
+gobin="$(go env GOROOT)/bin/go"
+goversion="$("$gobin" env GOVERSION)"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -77,8 +86,8 @@ package main
 
 func main() {}
 EOF
-if ! out="$(cd "$tmp" && go mod init minos-probe 2>&1 \
-  && GOTOOLCHAIN="$goversion" CGO_ENABLED=0 GOOS=darwin go build -o probe . 2>&1)"; then
+if ! out="$(cd "$tmp" && GOTOOLCHAIN=local "$gobin" mod init minos-probe 2>&1 \
+  && GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=darwin "$gobin" build -o probe . 2>&1)"; then
   echo "error: failed to build pure Go probe binary:" >&2
   echo "$out" >&2
   exit 1
@@ -94,18 +103,31 @@ echo "Go $goversion minimum macOS version: $want"
 fail=0
 
 if [ -n "$config" ]; then
+  # The config with comments removed: whole-line comments, then inline
+  # " # ..." comments. A flag that only appears in a comment doesn't count.
+  stripped="$(sed -E '/^[[:space:]]*#/d; s/[[:space:]]#.*$//' "$config")"
   for envar in CGO_CFLAGS CGO_CXXFLAGS CGO_LDFLAGS; do
-    # Only uncommented YAML list items, e.g. "      - CGO_CFLAGS=...".
-    lines="$(grep -E "^[[:space:]]*-[[:space:]]*${envar}=" "$config" || true)"
+    # Every assignment of the envar, in any form: "- X=...", '- "X=..."',
+    # or a "X: ..." mapping. There must be exactly one.
+    re="(^|[^A-Za-z0-9_])${envar}[\"']?[[:space:]]*[=:]"
+    all="$(printf '%s\n' "$stripped" | grep -E "$re" || true)"
+    count=0
+    [ -z "$all" ] || count="$(printf '%s\n' "$all" | wc -l | tr -d ' ')"
+    if [ "$count" -ne 1 ]; then
+      echo "::error::$config: ${envar} is assigned ${count} times, want exactly 1"
+      fail=1
+      continue
+    fi
+    # And it must be a plain list entry, e.g. "      - CGO_CFLAGS=...".
+    lines="$(printf '%s\n' "$all" | grep -E "^[[:space:]]*-[[:space:]]*${envar}=" || true)"
     if [ -z "$lines" ]; then
-      echo "::error::$config: no uncommented ${envar}= env entry found"
+      echo "::error::$config: ${envar} must be a plain env list entry (- ${envar}=...), got: $(printf '%s' "$all" | sed -E 's/^[[:space:]]+//')"
       fail=1
       continue
     fi
     while IFS= read -r line; do
-      # Drop an inline YAML comment (" # ..."), then compare whole
-      # whitespace-separated flags, so a flag inside a comment doesn't count.
-      value="$(printf '%s\n' "$line" | sed -E 's/[[:space:]]#.*$//; s/^[^=]*=//')"
+      # Compare whole whitespace-separated flags (comments already removed).
+      value="${line#*=}"
       read -r -a flags <<< "$value"
       pin=""
       fatal=false
