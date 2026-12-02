@@ -531,3 +531,56 @@ func TestInspectMaterializedViewType_Oracle(t *testing.T) {
 	require.Equal(t, "MATERIALIZED VIEW", md.DBTableType)
 	require.NotEmpty(t, md.ViewDefinition, "USER_MVIEWS.QUERY (LONG) should be readable")
 }
+
+// TestGrip_SourceMetadata_OracleViewsAndCounts verifies that SourceMetadata
+// counts the Sakila views and lists them in Tables with the view table type.
+func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	src := th.Source(sakila.Ora)
+
+	md, err := th.Open(src).SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	require.NotNil(t, md)
+
+	// The SAKILA Oracle image now carries all 7 views: actor_info and
+	// nicer_but_slower_film_list are ported via LISTAGG. See sakiladb/oracle schema notes.
+	require.Equal(t, int64(7), md.ViewCount)
+
+	// Oracle stores unquoted identifiers as upper, so look up by uppercase.
+	view := md.Table(strings.ToUpper(sakila.ViewFilmList))
+	require.NotNil(t, view, "film_list view should appear in SourceMetadata.Tables")
+	require.Equal(t, sqlz.TableTypeView, view.TableType)
+	require.Equal(t, "VIEW", view.DBTableType)
+
+	require.Equal(t, md.TableCount+md.ViewCount, int64(len(md.Tables)))
+}
+
+// TestSQLDriver_Oracle_TableExists_Objects verifies that TableExists reports
+// true for a view name and false for a name that doesn't exist.
+func TestSQLDriver_Oracle_TableExists_Objects(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	grip := th.Open(th.Source(sakila.Ora))
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	ok, err := drvr.TableExists(th.Context, db, sakila.ViewFilmList)
+	require.NoError(t, err)
+	require.True(t, ok, "TableExists should be true for a view name")
+
+	ok, err = drvr.TableExists(th.Context, db, "not_a_real_table_name_xyz999")
+	require.NoError(t, err)
+	require.False(t, ok)
+}
