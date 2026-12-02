@@ -352,9 +352,9 @@ writes it) and checks against it in two places:
 
 - On every run, the `macos-15` leg of `test-nix` ends by running it with
   `--config .goreleaser-darwin.yml`, which checks the config without building `sq`: each of the
-  three envars must be set on an uncommented line with the pin, and `CGO_LDFLAGS` must carry
-  `-Wl,-fatal_warnings`. A Go upgrade that raises Go's minimum fails its own PR until the pins are
-  raised to match.
+  three envars must carry the pin on an uncommented line (a flag in a comment doesn't count), and
+  `CGO_LDFLAGS` must carry `-Wl,-fatal_warnings`. A Go upgrade that raises Go's minimum fails its
+  own PR until the pins are raised to match.
 - On a release tag, `binaries-darwin` runs it on the built binaries (every architecture slice), so
   a runner image bump or a config change can't alter the declared minimum silently.
 

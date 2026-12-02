@@ -4,16 +4,16 @@
 #
 # Usage:
 #   check-darwin-minos.sh <binary>...
-#       Check that each built binary's minos equals Go's minimum, for every
-#       architecture in the binary. Run by the binaries-darwin release job on
-#       the GoReleaser output.
+#       Check that each built binary's minimum macOS version equals Go's
+#       minimum, for every architecture slice in the binary. Run by the
+#       binaries-darwin release job on the GoReleaser output.
 #   check-darwin-minos.sh --config <goreleaser-config>
 #       Check the pins in the config without building sq: CGO_CFLAGS,
 #       CGO_CXXFLAGS and CGO_LDFLAGS must each be set on an uncommented env
 #       line with -mmacosx-version-min equal to Go's minimum, and CGO_LDFLAGS
-#       must carry -Wl,-fatal_warnings. Cheap enough to run on every PR, so a
-#       Go upgrade that raises Go's minimum fails its own PR instead of the
-#       next release.
+#       must carry -Wl,-fatal_warnings. Flags in inline comments don't count.
+#       Cheap enough to run on every PR, so a Go upgrade that raises Go's
+#       minimum fails its own PR instead of the next release.
 #
 # sq is a cgo binary, so its final link is done by clang, which records the
 # build machine's OS version as minos unless told otherwise. That silently
@@ -24,7 +24,7 @@
 # built with the current toolchain: Go's own linker writes Go's minimum macOS
 # version into that binary.
 #
-# Must run on macOS (needs otool and a Go toolchain).
+# Must run on macOS (needs otool, lipo and a Go toolchain).
 set -euo pipefail
 
 usage() {
@@ -44,10 +44,25 @@ if [ "$1" = "--config" ]; then
   config="$2"
 fi
 
-# minos prints the minos value of each architecture in the binary at $1, one
-# per line. A universal binary has one LC_BUILD_VERSION per architecture.
+# archs prints the architectures in the Mach-O binary at $1, one per line.
+archs() {
+  lipo -archs "$1" | tr ' ' '\n' | grep -v '^$'
+}
+
+# minos prints the minimum macOS version of the $2 architecture slice of the
+# binary at $1, or nothing if the slice declares none. Current toolchains
+# record it as "minos" in LC_BUILD_VERSION; older ones as "version" in
+# LC_VERSION_MIN_MACOSX. awk reads all of otool's output rather than exiting
+# early, which could kill otool with SIGPIPE and fail the pipeline.
 minos() {
-  otool -arch all -l "$1" | awk '/cmd LC_BUILD_VERSION/ {found=1} found && $1 == "minos" {print $2; found=0}'
+  otool -arch "$2" -l "$1" | awk '
+    /^ *cmd / { mode = "" }
+    /^ *cmd LC_BUILD_VERSION$/ { mode = "build" }
+    /^ *cmd LC_VERSION_MIN_MACOSX$/ { mode = "legacy" }
+    v == "" && mode == "build" && $1 == "minos" { v = $2 }
+    v == "" && mode == "legacy" && $1 == "version" { v = $2 }
+    END { if (v != "") print v }
+  '
 }
 
 # Build the probe with the toolchain this repo selects (go.mod), which may
@@ -69,7 +84,7 @@ if ! out="$(cd "$tmp" && go mod init minos-probe 2>&1 \
   exit 1
 fi
 
-want="$(minos "$tmp/probe" | head -n 1)"
+want="$(minos "$tmp/probe" "$(archs "$tmp/probe" | head -n 1)")"
 if [ -z "$want" ]; then
   echo "error: could not read minos from pure Go probe binary" >&2
   exit 1
@@ -88,13 +103,24 @@ if [ -n "$config" ]; then
       continue
     fi
     while IFS= read -r line; do
-      pin="$(printf '%s\n' "$line" | grep -o -- '-mmacosx-version-min=[0-9.]*' | cut -d= -f2 || true)"
+      # Drop an inline YAML comment (" # ..."), then compare whole
+      # whitespace-separated flags, so a flag inside a comment doesn't count.
+      value="$(printf '%s\n' "$line" | sed -E 's/[[:space:]]#.*$//; s/^[^=]*=//')"
+      read -r -a flags <<< "$value"
+      pin=""
+      fatal=false
+      for flag in ${flags[@]+"${flags[@]}"}; do
+        case "$flag" in
+          -mmacosx-version-min=*) pin="${flag#*=}" ;;
+          -Wl,-fatal_warnings) fatal=true ;;
+        esac
+      done
       if [ "$pin" != "$want" ]; then
         echo "::error::$config: ${envar} has -mmacosx-version-min='${pin}', want '${want}' (Go's minimum macOS version, written exactly)"
         fail=1
         continue
       fi
-      if [ "$envar" = "CGO_LDFLAGS" ] && [[ "$line" != *"-Wl,-fatal_warnings"* ]]; then
+      if [ "$envar" = "CGO_LDFLAGS" ] && [ "$fatal" != true ]; then
         echo "::error::$config: CGO_LDFLAGS lacks -Wl,-fatal_warnings"
         fail=1
         continue
@@ -106,19 +132,21 @@ if [ -n "$config" ]; then
 fi
 
 for bin in "$@"; do
-  if ! got="$(minos "$bin")" || [ -z "$got" ]; then
-    echo "::error::$bin: could not read minos"
+  if ! bin_archs="$(archs "$bin" 2> /dev/null)" || [ -z "$bin_archs" ]; then
+    echo "::error::$bin: not a readable Mach-O binary"
     fail=1
     continue
   fi
-  while IFS= read -r v; do
+  # Every architecture slice must declare a minimum, and it must match.
+  while IFS= read -r arch; do
+    v="$(minos "$bin" "$arch" || true)"
     if [ "$v" = "$want" ]; then
-      echo "ok: $bin: minos $v"
+      echo "ok: $bin ($arch): minos $v"
     else
-      echo "::error::$bin: minos is '${v}', want '${want}' (see .goreleaser-darwin.yml)"
+      echo "::error::$bin ($arch): minimum macOS version is '${v}', want '${want}' (see .goreleaser-darwin.yml)"
       fail=1
     fi
-  done <<< "$got"
+  done <<< "$bin_archs"
 done
 
 exit "$fail"
