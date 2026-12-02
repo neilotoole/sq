@@ -565,8 +565,9 @@ func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
 
 	// Other tests in this package create transient views and materialized
 	// views in the shared SAKILA schema, named by stringz.UniqTableName, and
-	// they run in parallel with this one. md.ViewCount is a scalar that can
-	// include them, so it isn't asserted exactly (gh1452). Instead, the
+	// they run in parallel with this one. md.ViewCount includes whichever of
+	// them existed when the metadata was read, so it varies from run to run,
+	// and can't be compared with a fixed number (gh1452). Instead, the
 	// view-typed entries in md.Tables, less the transient ones, must be
 	// exactly the Sakila views: a missing or extra permanent view still fails.
 	var gotViews []string
