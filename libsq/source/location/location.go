@@ -127,10 +127,23 @@ func WithPassword(loc, passw string) (string, error) {
 // verbatim — they aren't filesystem paths or URLs and must not be run
 // through filepath.Base/dburl.Parse (which would, for example, slice
 // ${file:/abs/path/pg.dsn} down to "pg.dsn}").
+//
+// A placeholder elsewhere in the location (for example in the password,
+// host or port position) gets the same treatment as Redact: it is
+// swapped for a digit-only sentinel, which every URL parser accepts, and
+// restored afterwards. A placeholder in the password position is dropped
+// along with the password (gh1478).
 func Short(loc string) string {
 	if strings.HasPrefix(loc, "${") {
 		return loc
 	}
+	return withPlaceholdersPreserved(loc, func(s string, _ []string) string {
+		return short(s)
+	})
+}
+
+// short implements Short for a location with no placeholders.
+func short(loc string) string {
 	if !IsSQL(loc) {
 		// NOT a SQL location, must be a document (local filepath or URL).
 
@@ -629,22 +642,34 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 // verbatim; a mixed literal/placeholder value is masked like any
 // literal secret.
 func Redact(loc string) string {
+	return withPlaceholdersPreserved(loc, redactRaw)
+}
+
+// withPlaceholdersPreserved applies fn to loc with each ${scheme:path}
+// placeholder swapped for a digit-only sentinel, then swaps the
+// sentinels that survive fn back to their placeholders. A sentinel that
+// fn drops (for example because it sat in the password position) is
+// not restored, so its placeholder text is dropped too. fn receives the
+// sentinels, or nil when loc has no placeholders.
+//
+// If loc has no parseable placeholders, or no non-colliding sentinels
+// can be found, fn runs on loc unchanged with nil sentinels. For the
+// callers here that is safe: placeholders are then treated like any
+// literal text, and no credential leaks.
+func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string) string) string {
 	if !strings.Contains(loc, "${") {
-		return redactRaw(loc, nil)
+		return fn(loc, nil)
 	}
 	refs, err := secret.ExtractRefs(loc)
 	if err != nil || len(refs) == 0 {
-		return redactRaw(loc, nil)
+		return fn(loc, nil)
 	}
 
 	sentinels, ok := pickSentinels(loc, len(refs))
 	if !ok {
 		// Couldn't find non-colliding sentinels in the salt-search
-		// budget. Fall back to redactRaw without placeholder
-		// preservation: placeholders get masked along with the
-		// password, which is correct (no credentials leak) but loses
-		// the placeholder text. Astronomically unlikely path.
-		return redactRaw(loc, nil)
+		// budget. Astronomically unlikely path.
+		return fn(loc, nil)
 	}
 	placeholders := make([]string, len(refs))
 	sentinelled := loc
@@ -652,14 +677,11 @@ func Redact(loc string) string {
 		placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
 		sentinelled = strings.Replace(sentinelled, placeholders[i], sentinels[i], 1)
 	}
-	redacted := redactRaw(sentinelled, sentinels)
-	// Restore surviving sentinels. Sentinels that got eaten by redaction
-	// (because they were in the password position) are not restored —
-	// the placeholder text is consumed by the password mask.
+	out := fn(sentinelled, sentinels)
 	for i := range refs {
-		redacted = strings.Replace(redacted, sentinels[i], placeholders[i], 1)
+		out = strings.Replace(out, sentinels[i], placeholders[i], 1)
 	}
-	return redacted
+	return out
 }
 
 // pickSentinels chooses n digit-only sentinel strings, none of which
