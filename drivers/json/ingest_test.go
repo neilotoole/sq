@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -286,6 +287,11 @@ func TestIngestJSON_Flat(t *testing.T) {
 // a round number outside the int64 range is ingested as a float (instead of
 // overflowing an int64 column), and that numbers inside the range still
 // ingest as int.
+//
+// JSON and JSONL also run each case with a sample size of 1, so that every
+// row after the first arrives after the schema has been created. A value that
+// doesn't fit the column's kind must then change the column's kind. JSONA is
+// not run that way: it fixes its column kinds from the sample.
 func TestIngest_IntOverflow(t *testing.T) {
 	t.Parallel()
 
@@ -366,6 +372,13 @@ func TestIngest_IntOverflow(t *testing.T) {
 			wantVals: []any{1.0, 1.5},
 		},
 		{
+			// A round float such as 2.0 is an int, as it is in the sample.
+			name:     "int_then_round_float",
+			nums:     []string{"1", "2.0"},
+			wantKind: kind.Int,
+			wantVals: []any{int64(1), int64(2)},
+		},
+		{
 			name:     "exponent_overflow",
 			nums:     []string{"1e19", "-1e300"},
 			wantKind: kind.Float,
@@ -377,10 +390,14 @@ func TestIngest_IntOverflow(t *testing.T) {
 		name     string
 		ingestFn func(context.Context, *json.IngestJob) error
 		inputFn  func(nums []string) string
+		// sampleSizes are the sample sizes to run each case with. A sample
+		// size of 0 means the default.
+		sampleSizes []int
 	}{
 		{
-			name:     "json",
-			ingestFn: json.IngestJSON,
+			name:        "json",
+			sampleSizes: []int{0, 1},
+			ingestFn:    json.IngestJSON,
 			inputFn: func(nums []string) string {
 				objs := make([]string, len(nums))
 				for i, n := range nums {
@@ -390,8 +407,9 @@ func TestIngest_IntOverflow(t *testing.T) {
 			},
 		},
 		{
-			name:     "jsonl",
-			ingestFn: json.IngestJSONL,
+			name:        "jsonl",
+			sampleSizes: []int{0, 1},
+			ingestFn:    json.IngestJSONL,
 			inputFn: func(nums []string) string {
 				lines := make([]string, len(nums))
 				for i, n := range nums {
@@ -401,8 +419,9 @@ func TestIngest_IntOverflow(t *testing.T) {
 			},
 		},
 		{
-			name:     "jsona",
-			ingestFn: json.IngestJSONA,
+			name:        "jsona",
+			sampleSizes: []int{0},
+			ingestFn:    json.IngestJSONA,
 			inputFn: func(nums []string) string {
 				lines := make([]string, len(nums))
 				for i, n := range nums {
@@ -414,31 +433,38 @@ func TestIngest_IntOverflow(t *testing.T) {
 	}
 
 	for _, format := range formats {
-		for _, tc := range testCases {
-			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				input := format.inputFn(tc.nums)
-				newRdrFn := func(context.Context) (io.ReadCloser, error) {
-					return io.NopCloser(strings.NewReader(input)), nil
+		for _, sampleSize := range format.sampleSizes {
+			for _, tc := range testCases {
+				name := format.name + "/" + tc.name
+				if sampleSize != 0 {
+					name = format.name + "/sample_" + strconv.Itoa(sampleSize) + "/" + tc.name
 				}
 
-				th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
-				job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
-				require.NoError(t, format.ingestFn(th.Context, job))
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
 
-				sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
-				require.NoError(t, err)
-				require.Equal(t, []string{"a"}, sink.RecMeta.Names())
-				require.Equal(t, []kind.Kind{tc.wantKind}, sink.RecMeta.Kinds())
+					input := format.inputFn(tc.nums)
+					newRdrFn := func(context.Context) (io.ReadCloser, error) {
+						return io.NopCloser(strings.NewReader(input)), nil
+					}
 
-				gotVals := make([]any, len(sink.Recs))
-				for i, rec := range sink.Recs {
-					require.Len(t, rec, 1)
-					gotVals[i] = rec[0]
-				}
-				require.Equal(t, tc.wantVals, gotVals)
-			})
+					th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+					job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
+					require.NoError(t, format.ingestFn(th.Context, job))
+
+					sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
+					require.NoError(t, err)
+					require.Equal(t, []string{"a"}, sink.RecMeta.Names())
+					require.Equal(t, []kind.Kind{tc.wantKind}, sink.RecMeta.Kinds())
+
+					gotVals := make([]any, len(sink.Recs))
+					for i, rec := range sink.Recs {
+						require.Len(t, rec, 1)
+						gotVals[i] = rec[0]
+					}
+					require.Equal(t, tc.wantVals, gotVals)
+				})
+			}
 		}
 	}
 }

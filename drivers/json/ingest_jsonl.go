@@ -144,7 +144,6 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 		hasMore        bool
 		schemaModified bool
 		line           []byte
-		curSchema      *ingestSchema
 		insertions     []*insertion
 	)
 
@@ -161,7 +160,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 		if schemaModified {
 			if !hasMore || scan.validLineCount >= job.sampleSize {
 				log.Debug("Time to (re)build the schema", lga.Line, scan.totalLineCount)
-				if curSchema == nil {
+				if proc.curSchema == nil {
 					log.Debug("First time building the schema")
 				}
 
@@ -170,7 +169,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 					return err
 				}
 
-				if err = execSchemaDelta(ctx, drvr, tx, curSchema, newSchema); err != nil {
+				if err = execSchemaDelta(ctx, drvr, tx, proc.curSchema, newSchema); err != nil {
 					return err
 				}
 
@@ -178,10 +177,12 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 				// so we mark it as clean.
 				proc.markSchemaClean()
 
-				curSchema = newSchema
+				// The processor needs the schema too: it checks each later value
+				// against its column's kind, and dirties the schema if it doesn't fit.
+				proc.curSchema = newSchema
 				newSchema = nil //nolint:wastedassign
 
-				if insertions, err = proc.buildInsertionsFlat(curSchema); err != nil {
+				if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
 					return err
 				}
 
@@ -207,12 +208,9 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 			}
 			return errz.Err(err)
 		}
-		var normalized any
-		normalized, err = normalizeNumbers(m)
-		if err != nil {
-			return errz.Err(err)
+		if err = normalizeObject(m); err != nil {
+			return err
 		}
-		m = normalized.(map[string]any)
 
 		schemaModified, err = proc.processObject(m, line)
 		if err != nil {
@@ -221,7 +219,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 
 		// Initial schema has not been created: we're still in
 		// the sampling phase. So we loop.
-		if curSchema == nil {
+		if proc.curSchema == nil {
 			continue
 		}
 
@@ -234,7 +232,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 
 		// The schema exists in the DB, and the current JSON chunk hasn't
 		// dirtied the schema, so it's safe to insert the recent rows.
-		if insertions, err = proc.buildInsertionsFlat(curSchema); err != nil {
+		if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
 			return err
 		}
 

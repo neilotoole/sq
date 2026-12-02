@@ -391,11 +391,9 @@ func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err er
 	if err != nil {
 		return nil, nil, errz.Err(err)
 	}
-	normalized, err := normalizeNumbers(obj)
-	if err != nil {
+	if err = normalizeObject(obj); err != nil {
 		return nil, nil, err
 	}
-	obj = normalized.(map[string]any)
 
 	s.curDecPos = int(s.dec.InputOffset())
 	s.decBuf, err = io.ReadAll(s.dec.Buffered())

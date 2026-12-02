@@ -1,12 +1,9 @@
 package json
 
 import (
-	"bytes"
 	"context"
 	stdj "encoding/json"
-	"errors"
 	"io"
-	"math"
 	"time"
 
 	"github.com/neilotoole/sq/libsq"
@@ -227,9 +224,8 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 
 		// If the line is JSONA, it should marshal into []any
 		var rec []any
-		err = unmarshalNumbers(line, &rec)
-		if err != nil {
-			return errz.Err(err)
+		if err = unmarshalNumbers(line, &rec); err != nil {
+			return err
 		}
 
 		for i := 0; i < len(rec); i++ {
@@ -307,9 +303,8 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 
 		// If the line is JSONA, it should marshall into []any
 		var vals []any
-		err = unmarshalNumbers(line, &vals)
-		if err != nil {
-			return nil, nil, errz.Err(err)
+		if err = unmarshalNumbers(line, &vals); err != nil {
+			return nil, nil, err
 		}
 
 		if len(vals) == 0 {
@@ -351,92 +346,4 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 	}
 
 	return kinds, mungeFns, nil
-}
-
-// maybeFloatToInt returns an int64 if val is a float64 with a
-// round integer value. If val is not a float64, it is returned
-// unchanged.
-//
-// The JSON decoder decodes numbers into float64.
-// We don't want that if the number is really an integer
-// (especially important for id columns).
-// So, if the float64 has zero after the decimal point '.' (that
-// is to say, it's a round float like 1.0), we return the int64 value.
-// A round float that doesn't fit in an int64 (for example 1e19) is
-// returned as a float64: converting it would overflow.
-func maybeFloatToInt(val any) any {
-	if f64, ok := val.(float64); ok {
-		floor := math.Floor(f64)
-		if f64-floor == 0 && f64 > -(1<<63) && f64 < 1<<63 {
-			return int64(floor)
-		}
-	}
-
-	return val
-}
-
-// unmarshalNumbers is like json.Unmarshal, but numbers are decoded without
-// first being rounded to a float64. See normalizeNumbers.
-func unmarshalNumbers(data []byte, v *[]any) error {
-	dec := stdj.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-
-	// Like json.Unmarshal, reject anything after the first JSON value.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errz.New("invalid character after top-level value")
-	}
-
-	for i, val := range *v {
-		normalized, err := normalizeNumbers(val)
-		if err != nil {
-			return err
-		}
-		(*v)[i] = normalized
-	}
-
-	return nil
-}
-
-// normalizeNumbers walks val, which was decoded by a json.Decoder that has
-// UseNumber set, and replaces each json.Number with an int64 if the number is
-// an integer that fits in an int64, or else with a float64. Integers beyond
-// 2^53 are thus preserved exactly, instead of being rounded by a float64
-// decode. A number that is out of range for a float64, such as 1e400, is an
-// error, as it was when decoding directly into a float64. Other values are
-// returned unchanged.
-func normalizeNumbers(val any) (any, error) {
-	switch val := val.(type) {
-	case stdj.Number:
-		if i64, err := val.Int64(); err == nil {
-			return i64, nil
-		}
-		f64, err := val.Float64()
-		if err != nil {
-			return nil, errz.Err(err)
-		}
-		return f64, nil
-	case map[string]any:
-		for k, v := range val {
-			normalized, err := normalizeNumbers(v)
-			if err != nil {
-				return nil, err
-			}
-			val[k] = normalized
-		}
-		return val, nil
-	case []any:
-		for i, v := range val {
-			normalized, err := normalizeNumbers(v)
-			if err != nil {
-				return nil, err
-			}
-			val[i] = normalized
-		}
-		return val, nil
-	default:
-		return val, nil
-	}
 }
