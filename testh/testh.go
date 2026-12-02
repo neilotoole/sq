@@ -63,6 +63,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/libsq/source/metadata"
+	"github.com/neilotoole/sq/testh/diffdb"
 	"github.com/neilotoole/sq/testh/fixtsrv"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -115,7 +116,8 @@ type Helper struct {
 
 	// createdTbls maps source handle to the names of tables created on
 	// that source via this Helper (Helper.CreateTable, Helper.CopyTable).
-	// DiffDB uses it to verify that the test dropped its own tables.
+	// DiffDB uses it to verify that the test dropped its own tables (see
+	// diffdb.Config.Created).
 	createdTbls map[string][]string
 
 	cancelFn context.CancelFunc
@@ -307,13 +309,7 @@ func (h *Helper) Add(src *source.Source) *source.Source {
 	require.NoError(h.T, h.coll.Add(src))
 	h.srcCache[src.Handle] = src
 
-	// envDiffDB is the name of the envar that controls whether the testing
-	// diffdb mechanism is executed automatically by Helper.Source.
-	const envDiffDB = "SQ_TEST_DIFFDB"
-
-	if proj.BoolEnvar(envDiffDB) {
-		h.DiffDB(src)
-	}
+	h.maybeDiffDB(src)
 
 	return src
 }
@@ -338,8 +334,8 @@ func (h *Helper) Add(src *source.Source) *source.Source {
 // like oracle://sakila:p_ssW0rd@localhost:1521/SAKILA.
 // If the envar is not set, the test calling this method will be skipped.
 //
-// If envar SQ_TEST_DIFFDB is true, DiffDB is run on every SQL source
-// returned by Source.
+// If envar SQ_TEST_DIFFDB is true, DiffDB is run on each shared
+// container-backed source returned by Source (see externalHandles).
 func (h *Helper) Source(handle string) *source.Source {
 	src, cached := h.loadSource(handle)
 
@@ -362,13 +358,7 @@ func (h *Helper) Source(handle string) *source.Source {
 		return src
 	}
 
-	// envDiffDB is the name of the envar that controls whether the testing
-	// diffdb mechanism is executed automatically by Helper.Source.
-	const envDiffDB = "SQ_TEST_DIFFDB"
-
-	if proj.BoolEnvar(envDiffDB) {
-		h.DiffDB(src)
-	}
+	h.maybeDiffDB(src)
 
 	return src
 }
@@ -489,6 +479,22 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 // test sources: the sakila SQL sources plus ClickHouse.
 func externalHandles() []string {
 	return append(sakila.SQLAllExternal(), "@clickhouse_test")
+}
+
+// envDiffDB is the envar that, if true, makes Helper.Source run DiffDB on
+// each shared container-backed test source (see externalHandles).
+const envDiffDB = "SQ_TEST_DIFFDB"
+
+// maybeDiffDB runs DiffDB on src if envDiffDB is true and src is one of the
+// shared container-backed test sources. Other sources, such as the per-test
+// copies of SQLite and DuckDB fixtures, are discarded after the test, so
+// tables a test leaves in them don't outlive it. Call Helper.DiffDB directly
+// to check one of those.
+func (h *Helper) maybeDiffDB(src *source.Source) {
+	if !proj.BoolEnvar(envDiffDB) || !stringz.InSlice(externalHandles(), src.Handle) {
+		return
+	}
+	h.DiffDB(src)
 }
 
 // SourceConfigured returns true if the source is configured. Note
@@ -993,97 +999,81 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 	return grip.TableMetadata(h.Context, tbl)
 }
 
-// DiffDB fails the test if src's metadata is substantially different
-// when t.Cleanup runs vs when DiffDB is invoked. Effectively DiffDB
-// takes before and after snapshots of src's metadata, and compares
-// various elements such as the set of tables and table row counts.
-// DiffDB is useful for verifying that tests are leaving the database
-// as they found it.
+// DiffDB fails the test if it leaves src's tables different from how it
+// found them. It takes a snapshot of src's tables now, and registers a
+// cleanup that checks them again after the test's own tables have been
+// dropped. The checks are performed by package diffdb (see
+// testh/diffdb/README.md):
+//
+//  1. Tables whose name doesn't match the test-generated scratch-table
+//     pattern (see isScratchTableName), such as the sakila tables and
+//     views, must be identical before and after, by name and row count.
+//     Other tests' scratch tables are ignored.
+//  2. Tables created via this Helper (Helper.CreateTable, Helper.CopyTable)
+//     must be gone.
 //
 // The sakila test databases are shared by every test package, and
-// "go test ./..." runs those packages in parallel, so other tests create
-// and drop their own scratch tables on the same database mid-run. Thus
-// DiffDB does not assert equality of the entire table set; instead it
-// scopes the comparison to tables this test can reason about:
+// "go test ./..." runs those packages in parallel. Ignoring scratch tables
+// absorbs other tests' table churn, but a concurrently running test that
+// changes a sakila table, or creates a table with a fixed name, still fails
+// the first check. Enable DiffDB only for a serial run
+// (go test -p 1 -parallel 1).
 //
-//  1. Stable tables, i.e. those whose name does not match the
-//     test-generated scratch-table pattern (see isScratchTableName), must
-//     be identical before and after, by name and row count: the test must
-//     not disturb the shared sakila data.
-//  2. Tables created via this Helper (Helper.CreateTable, Helper.CopyTable)
-//     must be gone: the test must clean up its own scratch tables.
-//     Scratch-named tables owned by other tests are ignored.
+// DiffDB is a no-op for non-SQL sources. It adds considerable overhead to
+// test runtime.
 //
-// The scoping only ignores other tests' scratch tables. A concurrently
-// running test that changes a stable table (for example, by writing rows
-// to a sakila table, or by creating, renaming, or truncating a table with
-// a fixed name) still fails the stable-table check. Enable DiffDB only for
-// a serial run against a database that no other test is using.
-//
-// Note that DiffDB adds considerable overhead to test runtime.
-//
-// If envar SQ_TEST_DIFFDB is true, DiffDB is run on every SQL source
-// returned by Helper.Source.
+// If envar SQ_TEST_DIFFDB is true, Helper.Source runs DiffDB on each shared
+// container-backed test source (see externalHandles).
 func (h *Helper) DiffDB(src *source.Source) {
 	if !h.DriverFor(src).DriverMetadata().IsSQL {
-		// SkipDiffDB for non-SQL driver types
 		return
 	}
 
 	h.T.Logf("Executing DiffDB for %s", src.Handle)
 
-	beforeDB := h.openNew(src)
-	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, beforeDB)
-
-	beforeMeta, err := beforeDB.SourceMetadata(h.Context, false)
+	// Snapshot a clone: a test may change the source in place (for example,
+	// setting Schema or Catalog), and the "after" snapshot must read the
+	// same schema as the "before" one.
+	snapSrc := src.Clone()
+	checker, err := diffdb.New(h.Context, diffdb.Config{
+		Name:     src.Handle,
+		Snapshot: func(ctx context.Context) ([]diffdb.Table, error) { return h.diffDBSnapshot(ctx, snapSrc) },
+		Ignore:   isScratchTableName,
+		Created:  func() []string { return h.createdTblsFor(src) },
+	})
 	require.NoError(h.T, err)
 
-	h.Cleanup.Add(func() {
-		afterDB := h.openNew(src)
-		defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, afterDB)
+	// Registered on h.Cleanup now, before the test registers the drops for
+	// its own tables, so that (LIFO) it runs after them. Verify never calls
+	// FailNow, so a failure doesn't abort the rest of the cleanup chain.
+	h.Cleanup.Add(func() { checker.Verify(h.Context, h.T) })
+}
 
-		// Use assert (not require) throughout this callback: require's
-		// FailNow would abort the remaining Cleanup chain, leaving
-		// tables, grips, and files unclosed on shared containers.
-		afterMeta, err := afterDB.SourceMetadata(h.Context, false)
-		if !assert.NoError(h.T, err) {
-			return
-		}
+// diffDBSnapshot returns src's tables and their row counts, for DiffDB. It
+// returns errors rather than failing the test, because it runs from the
+// cleanup chain, where FailNow would skip the remaining cleanups.
+func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diffdb.Table, error) {
+	drvr, err := h.Registry().DriverFor(src.Type)
+	if err != nil {
+		return nil, err
+	}
 
-		beforeCounts := stableTableRowCounts(beforeMeta)
-		afterCounts := stableTableRowCounts(afterMeta)
+	grip, err := drvr.Open(ctx, src, driver.ModeReadWrite)
+	if err != nil {
+		return nil, err
+	}
+	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
-		beforeNames := lo.Keys(beforeCounts)
-		slices.Sort(beforeNames)
-		afterNames := lo.Keys(afterCounts)
-		slices.Sort(afterNames)
-		if !assert.Equal(h.T, beforeNames, afterNames,
-			"diffdb: %s: should have the same set of stable tables before and after (scratch-named tables are ignored)",
-			src.Handle) {
-			return
-		}
+	md, err := grip.SourceMetadata(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 
-		for _, name := range beforeNames {
-			assert.Equal(h.T, beforeCounts[name], afterCounts[name],
-				"diffdb: %s: row count for {%s} is expected to be %d but got %d",
-				src.Handle, name, beforeCounts[name], afterCounts[name])
-		}
-
-		// Ownership check: every table created via this Helper must have
-		// been dropped by the time cleanup completes. Comparison is
-		// case-insensitive because some backends (e.g. Oracle) store
-		// unquoted identifiers upper-case.
-		afterAll := map[string]struct{}{}
-		for _, name := range afterMeta.TableNames() {
-			afterAll[strings.ToLower(name)] = struct{}{}
-		}
-		for _, tbl := range h.createdTblsFor(src) {
-			_, exists := afterAll[strings.ToLower(tbl)]
-			assert.False(h.T, exists,
-				"diffdb: %s: table {%s} was created by this test but still exists after cleanup",
-				src.Handle, tbl)
-		}
-	})
+	tbls := make([]diffdb.Table, 0, len(md.Tables))
+	for _, tbl := range md.Tables {
+		tbls = append(tbls, diffdb.Table{Name: tbl.Name, RowCount: tbl.RowCount})
+	}
+	return tbls, nil
 }
 
 // recordTblCreated records that tbl was created on src via this Helper.
@@ -1130,20 +1120,6 @@ func uniqSuffixPattern(sep string) string {
 // scratch table name. See scratchTableNameRe.
 func isScratchTableName(name string) bool {
 	return scratchTableNameRe.MatchString(name)
-}
-
-// stableTableRowCounts returns a map of table name to row count for the
-// tables of md whose name does not match the test-generated scratch-table
-// pattern.
-func stableTableRowCounts(md *metadata.Source) map[string]int64 {
-	m := map[string]int64{}
-	for _, tbl := range md.Tables {
-		if isScratchTableName(tbl.Name) {
-			continue
-		}
-		m[tbl.Name] = tbl.RowCount
-	}
-	return m
 }
 
 // envScratchSweep is the envar that controls the stale scratch-table
