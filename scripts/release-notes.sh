@@ -21,7 +21,10 @@
 #     them GitHub shows "[#1409]" with its brackets.
 #
 # Exits non-zero, printing nothing to stdout, if the section is missing or
-# has nothing but subheadings, or if it references an issue ("[#N]") that has no link definition.
+# has nothing but subheadings, or if an issue reference ("[#N]") or a full
+# reference's label ("[text][label]") has no link definition. Fenced code is
+# ignored throughout: a "## " or "[#N]: url" line in a sample is neither a
+# heading nor a definition.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
