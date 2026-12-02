@@ -32,6 +32,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
   It previously failed with `Plugin caching_sha2_password could not be loaded`.
+- [#1444]: [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` when it finds
+  Nix. It previously ran `nix-shell -p sq`, which opens a temporary shell with `sq` on its `PATH`
+  and installs nothing, so `sq` was gone once that shell exited. It now uses `nix-env`, or
+  `nix profile` when your profile is managed by `nix profile` or no `nixpkgs` channel is set up.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -1871,6 +1875,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1444]: https://github.com/neilotoole/sq/issues/1444
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

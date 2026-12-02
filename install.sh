@@ -184,11 +184,35 @@ if command_exists brew; then
 fi
 
 # nix
-if command_exists nix-shell; then
+if command_exists nix; then
   set -e
   printf "Using nix to install sq...\n\n"
 
-  nix-shell -p sq
+  # A Nix profile is managed either by nix-env (manifest.nix) or by
+  # "nix profile" (manifest.json). "nix profile install" converts a nix-env
+  # profile, after which nix-env refuses to use it, so match the command to
+  # the profile. With no profile yet, use nix-env if a nixpkgs channel is
+  # available (classic installs, NixOS), else "nix profile" (flake-only
+  # installs, such as Determinate Nix).
+  if [ -e "$HOME/.nix-profile/manifest.json" ]; then
+    use_nix_profile=true
+  elif [ -e "$HOME/.nix-profile/manifest.nix" ]; then
+    use_nix_profile=false
+  elif nix-instantiate --find-file nixpkgs > /dev/null 2>&1; then
+    use_nix_profile=false
+  else
+    use_nix_profile=true
+  fi
+
+  if [ "$use_nix_profile" = true ]; then
+    nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#sq
+  else
+    nix-env -f '<nixpkgs>' -iA sq
+  fi
+
+  printf "\n"
+  sq version
+  printf "\n"
   exit
 fi
 

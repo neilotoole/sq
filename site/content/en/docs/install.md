@@ -32,7 +32,7 @@ The following have been tested:
 | `xbps`          | Void Linux                           | `arm64` `amd64` |
 | `brew`          | macOS                                | `arm64` `amd64` |
 | `brew`          | Linux                                | `arm64`         |
-| `nix`           | Arch Linux                           | `arm64` `amd64` |
+| `nix`           | Linux with Nix installed             | `arm64` `amd64` |
 
 You can view the source for `install.sh` on [GitHub](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
 
@@ -99,6 +99,28 @@ Generally you can use `install.sh`.
 
 If you need more control over the install,
 consult the [install.sh source code](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
+
+## Nix
+
+`sq` is in [nixpkgs](https://search.nixos.org/packages?query=sq). With a `nixpkgs` channel:
+
+```shell
+nix-env -f '<nixpkgs>' -iA sq
+```
+
+If your profile is managed by `nix profile` (or you use flakes and have no channels):
+
+```shell
+nix profile install nixpkgs#sq
+```
+
+Don't run `nix profile install` on a profile that `nix-env` manages: it converts the profile, and
+`nix-env` can't use it after that. `install.sh` checks which kind of profile you have and runs the
+matching command, but only if it doesn't find `xbps`, `apt`, `yum`, `apk`, `pacman` or `brew`
+first.
+
+nixpkgs packages a new `sq` release some time after it ships, and stable channels such as
+`nixos-26.05` stay on older versions, so the version you get depends on your channel.
 
 ## Docker
 
