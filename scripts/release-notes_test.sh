@@ -26,7 +26,8 @@ for v in v0.56.0 v0.55.0; do
 done
 
 # 2. Markdown structure. The last section is followed directly by the link
-# definitions, which must not leak into its body.
+# definitions, which must not leak into its body. Inside a fence, a "## "
+# line doesn't end the section, and a "[#N]: url" line isn't a definition.
 cat >"$tmp/edge.md" <<'MD'
 # CHANGELOG
 
@@ -51,6 +52,15 @@ cat >"$tmp/edge.md" <<'MD'
 > [!NOTE]
 > A quoted note wrapped
 > over lines.
+> - Quoted item one.
+> - Quoted item two.
+
+````markdown
+## Example heading
+
+[#42]: https://example.com/example
+```
+````
 
 1. Ordered item
    wrapped.
@@ -84,6 +94,15 @@ cat >"$tmp/want-unreleased.md" <<'MD'
 
 > [!NOTE]
 > A quoted note wrapped over lines.
+> - Quoted item one.
+> - Quoted item two.
+
+````markdown
+## Example heading
+
+[#42]: https://example.com/example
+```
+````
 
 1. Ordered item wrapped.
 2. Second item.
@@ -120,6 +139,18 @@ expect_fail "missing section" "$tmp/edge.md" v9.9.9 "has no section for v9.9.9"
 expect_fail "prefix version" "$tmp/edge.md" v0.0 "has no section for v0.0"
 
 cat >"$tmp/bad.md" <<'MD'
+## [v0.0.5] - 2020-01-05
+
+- The [legacy tap][legacy-tap] target is undefined.
+
+## [v0.0.4] - 2020-01-04
+
+- [#42]: Defined only inside a code sample.
+
+```markdown
+[#42]: https://example.com/example
+```
+
 ## [v0.0.3] - 2020-01-03
 
 ### Added
@@ -132,5 +163,7 @@ cat >"$tmp/bad.md" <<'MD'
 MD
 expect_fail "empty section" "$tmp/bad.md" v0.0.3 "section v0.0.3 is empty"
 expect_fail "undefined ref" "$tmp/bad.md" v0.0.2 "references undefined: [#2] [#3]"
+expect_fail "ref defined in code" "$tmp/bad.md" v0.0.4 "references undefined: [#42]"
+expect_fail "undefined label" "$tmp/bad.md" v0.0.5 "references undefined: [legacy-tap]"
 
 echo "release-notes_test: PASS"
