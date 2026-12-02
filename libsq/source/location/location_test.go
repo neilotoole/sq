@@ -251,6 +251,86 @@ func TestShort(t *testing.T) {
 	}
 }
 
+// TestShort_Placeholders verifies that Short gives a location with a
+// ${scheme:path} placeholder the same short form as a literal value:
+// a placeholder in the password position is dropped like a password,
+// and a placeholder anywhere else is kept intact (gh1478).
+func TestShort_Placeholders(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{
+			loc:  "postgres://alice:${env:PGPW}@localhost:5999/sakila",
+			want: "alice@localhost:5999/sakila",
+		},
+		{
+			loc:  "postgres://alice:${keyring:my_db_pw}@db/sakila",
+			want: "alice@db/sakila",
+		},
+		{
+			loc:  "mysql://alice:${file:/run/secrets/db_pw}@db:3306/sakila",
+			want: "alice@db:3306/sakila",
+		},
+		{
+			loc:  "postgres://alice:hunter2@${env:DB_HOST}/sakila",
+			want: "alice@${env:DB_HOST}/sakila",
+		},
+		{
+			loc:  "postgres://${env:USR}:hunter2@db/sakila",
+			want: "${env:USR}@db/sakila",
+		},
+		{
+			loc:  "postgres://alice:hunter2@db:${env:PORT}/sakila",
+			want: "alice@db:${env:PORT}/sakila",
+		},
+		{
+			loc:  "postgres://alice:hunter2@db/${env:DB}",
+			want: "alice@db/${env:DB}",
+		},
+		{
+			loc:  "sqlserver://sq:${env:PW}@localhost?database=sakila",
+			want: "sq@localhost/sakila",
+		},
+		{
+			loc:  "clickhouse://sakila:${env:PW}@localhost:9000?database=${env:DB}",
+			want: "sakila@localhost:9000/${env:DB}",
+		},
+		{
+			loc:  "rqlite://alice:${env:RQ_PW}@localhost:4001",
+			want: "alice@localhost:4001",
+		},
+		{
+			loc:  "sqlite3:///path/to/app.db?_auth_pass=${keyring:app_pw}",
+			want: "app.db",
+		},
+		{
+			loc:  "/data/${env:REGION}/sales.csv",
+			want: "sales.csv",
+		},
+		// A $$-escaped copy of a placeholder is literal text, not a
+		// reference: only the real reference after it is swapped out.
+		{
+			loc:  "https://example.com/$${file:/tmp/name.csv}?unused=${file:/tmp/name.csv}",
+			want: "name.csv}",
+		},
+		// Literal text that only matches a sentinel once URL-decoded
+		// ("%30" is "0") must not be restored as a placeholder.
+		{
+			loc:  "postgres://alice:hunter2@db/9999%300000000009999?application_name=${env:APP}",
+			want: "alice@db/999900000000009999",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			got := location.Short(tc.loc)
+			require.NotContains(t, got, "hunter2", "Short must not echo passwords")
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestParseUnknownSchemeRedaction(t *testing.T) {
 	// Parse must not echo inline passwords in error messages for
 	// unknown schemes. rqlites:// is used as a representative case
