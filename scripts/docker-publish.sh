@@ -345,7 +345,7 @@ release_tags() {
     raw="$("$GIT" ls-remote --tags origin)" || return 1
     raw="$(awk -F'\t' '{print $2}' <<<"$raw" | sed 's|^refs/tags/||')"
   fi
-  { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$raw" || true; } | sort -u
+  { tr -d '\r' <<<"$raw" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -u
 }
 
 # promote_once IMAGE TAG DIGEST TAGS_FILE ATTEMPTS_LEFT: one full evaluation of
@@ -363,10 +363,12 @@ promote_once() {
     log "listing release tags failed"
     return 2
   }
-  top="$({
-    echo "$tag"
-    echo "$tags"
-  } | sed '/^$/d' | sort -V | tail -n 1)"
+  # The tag push triggered this run, so a fresh listing without it is a bad read.
+  if ! grep -qxF "$tag" <<<"$tags"; then
+    log "release tag listing lacks $tag"
+    return 2
+  fi
+  top="$(sort -V <<<"$tags" | tail -n 1)"
   if [ "$top" != "$tag" ]; then
     echo "skipped: not newest"
     return 0

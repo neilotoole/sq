@@ -1022,6 +1022,38 @@ test_latest_newer_tag_appears_between_attempts() {
   assert_eq 1 "$(copy_count)" "latest newer appears: writes"
 }
 
+test_latest_listing_lacks_tag() {
+  local what
+  for what in empty lacks; do
+    reset
+    local i
+    for i in 1 2 3; do
+      if [ "$what" = empty ]; then
+        queue_text git 0 ""
+      else
+        queue_text git 0 "2222222222222222222222222222222222222222	refs/tags/v0.56.0"
+      fi
+    done
+    queue_text sleep 0 ""
+    queue_text sleep 0 ""
+    DOCKER_PUBLISH_ATTEMPTS=3 run_script promote-latest --image "$src" --tag v0.57.0 --digest "$aaa"
+    assert_eq 1 "$rc" "latest $what listing: exit"
+    assert_eq "" "$(cat "$tmp/out")" "latest $what listing: stdout"
+    assert_eq 3 "$(call_count git)" "latest $what listing: git calls"
+    assert_eq 0 "$(call_count regctl)" "latest $what listing: regctl calls"
+    assert_eq 2 "$(call_count sleep)" "latest $what listing: sleeps"
+  done
+}
+
+test_latest_crlf_tags_file() {
+  reset
+  printf 'v0.10.0\r\nv0.58.0\r\n' >"$tmp/tags"
+  run_latest v0.10.0
+  assert_eq 0 "$rc" "latest crlf: exit"
+  assert_eq "skipped: not newest" "$(cat "$tmp/out")" "latest crlf: stdout"
+  assert_eq 0 "$(call_count regctl)" "latest crlf: regctl calls"
+}
+
 test_latest_rejects_bad_input() {
   reset
   run_script promote-latest --image "$src" --tag v0.57.0 --digest sha256:abc --tags-file "$tmp/tags"
@@ -1094,6 +1126,8 @@ tests=(
   test_latest_ls_remote_failure_is_error
   test_latest_retag_fails_then_succeeds
   test_latest_newer_tag_appears_between_attempts
+  test_latest_listing_lacks_tag
+  test_latest_crlf_tags_file
   test_latest_rejects_bad_input
 )
 for t in "${tests[@]}"; do
