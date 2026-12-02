@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Debug a failed Netlify deploy-preview check for a site Dependabot PR.
+# Debug a failed Netlify deploy-preview check for a PR that touches site/.
 # Usage (repo root): debug-netlify-pr.sh <pr-number>
 # Requires: gh auth, site/.env (NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID), bun x netlify-cli
 set -euo pipefail
@@ -13,9 +13,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 SITE_DIR="${REPO_ROOT}/site"
 
-echo "==> PR #${PR} — GitHub checks"
+echo "==> PR #${PR} - GitHub checks"
 if ! gh pr checks "${PR}" 2>&1; then
-	echo "(some checks failed — expected when debugging)" >&2
+	echo "(some checks failed - expected when debugging)" >&2
 fi
 
 HEAD_OID=$(gh pr view "${PR}" --json headRefOid --jq '.headRefOid')
@@ -24,7 +24,7 @@ echo "headRefOid=${HEAD_OID}"
 
 echo ""
 echo "==> Netlify-related check lines"
-gh pr checks "${PR}" 2>&1 | /usr/bin/grep -iE 'netlify|sq-web|Header rules|Redirect|Pages changed' || true
+gh pr checks "${PR}" 2>&1 | grep -iE 'netlify|sq-web|Header rules|Redirect|Pages changed' || true
 
 CHECKS_OUT=$(mktemp)
 DEPLOY_JSON=""
@@ -36,7 +36,7 @@ cleanup() {
 }
 trap cleanup EXIT
 gh pr checks "${PR}" >"${CHECKS_OUT}" 2>&1 || true
-DEPLOY_ID=$(/usr/bin/grep -oE 'deploys/[a-f0-9]{24}' "${CHECKS_OUT}" | head -1 | /usr/bin/cut -d/ -f2 || true)
+DEPLOY_ID=$(grep -oE 'deploys/[a-f0-9]{24}' "${CHECKS_OUT}" | head -1 | cut -d/ -f2 || true)
 
 if [ -z "${DEPLOY_ID}" ]; then
 	echo "Could not parse deploy_id from gh pr checks URLs; open the Netlify check link manually." >&2
@@ -47,7 +47,7 @@ echo ""
 echo "deploy_id=${DEPLOY_ID}"
 
 if [ ! -f "${SITE_DIR}/.env" ]; then
-	echo "Missing ${SITE_DIR}/.env — copy from .env.example for API calls." >&2
+	echo "Missing ${SITE_DIR}/.env - copy from .env.example for API calls." >&2
 	exit 1
 fi
 
@@ -82,13 +82,14 @@ else
 fi
 
 echo ""
-echo "==> Deploy log (UI)"
-echo "  Open the Netlify check URL above → Deploy log (install errors are often"
-echo "  only visible here, e.g. netlify-cli postinstall / execa ESM vs CJS)."
+echo "==> Deploy log"
+echo "  The full deploy log is not available via the Netlify CLI or API (404)."
+echo "  Ask the maintainer to paste it from the Netlify UI: open the check URL"
+echo "  above, then Deploy log. Install errors are often only visible there."
 echo ""
 echo "==> Local reproduction (optional; Node version may differ from Netlify)"
 echo "  gh pr checkout ${PR}"
 echo "  cd site && bun install    # mirrors Netlify 'Install dependencies'"
 echo "  cd site && make ci        # if install succeeds"
 echo ""
-echo "See references/netlify-build-debug.md for interpretation."
+echo "See references/site-netlify-build-debug.md for interpretation."

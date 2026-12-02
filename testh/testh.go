@@ -709,27 +709,7 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 	)
 	require.NoError(h.T, err)
 
-	for _, rec := range records {
-		require.NoError(h.T, bi.Munge(rec))
-
-		select {
-		case <-h.Context.Done():
-			// Should not happen
-			close(bi.RecordCh)
-			require.NoError(h.T, h.Context.Err())
-
-		case err = <-bi.ErrCh:
-			// Should not happen
-			if err != nil {
-				close(bi.RecordCh)
-				require.NoError(h.T, err)
-			} else {
-				break
-			}
-
-		case bi.RecordCh <- rec:
-		}
-	}
+	sendRecords(h.Context, h.T, bi, records)
 
 	close(bi.RecordCh) // Indicate that we're finished writing records
 
@@ -738,6 +718,34 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 
 	h.T.Logf("Inserted %d rows to %s.%s", bi.Written(), src.Handle, tbl)
 	return bi.Written()
+}
+
+// sendRecords munges each record and sends it on bi.RecordCh. It fails tb if
+// ctx is done or bi stops before every record is sent, closing bi.RecordCh
+// first. On success, the caller still owns bi.RecordCh and must close it.
+func sendRecords(ctx context.Context, tb testing.TB, bi *driver.BatchInsert, records [][]any) {
+	tb.Helper()
+
+	for _, rec := range records {
+		require.NoError(tb, bi.Munge(rec))
+
+		select {
+		case <-ctx.Done():
+			// Should not happen
+			close(bi.RecordCh)
+			require.NoError(tb, ctx.Err())
+
+		case err := <-bi.ErrCh:
+			// Should not happen: the inserter only finishes cleanly after
+			// RecordCh is closed, so it has stopped and cannot write the
+			// remaining records.
+			close(bi.RecordCh)
+			require.NoError(tb, err)
+			require.FailNow(tb, "batch insert finished before all records were sent")
+
+		case bi.RecordCh <- rec:
+		}
+	}
 }
 
 // CopyTable copies fromTable into a new table toTable. If

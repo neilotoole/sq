@@ -198,6 +198,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 
 		var m map[string]any
 		dec := stdj.NewDecoder(bytes.NewReader(line))
+		dec.UseNumber()
 
 		err = dec.Decode(&m)
 		if err != nil {
@@ -206,6 +207,12 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 			}
 			return errz.Err(err)
 		}
+		var normalized any
+		normalized, err = normalizeNumbers(m)
+		if err != nil {
+			return errz.Err(err)
+		}
+		m = normalized.(map[string]any)
 
 		schemaModified, err = proc.processObject(m, line)
 		if err != nil {

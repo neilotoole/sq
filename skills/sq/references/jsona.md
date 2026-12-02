@@ -2,7 +2,7 @@
 
 Newline-delimited lines where each line is a **JSON array** (JSON Array / `jsona`).
 
-**Canonical docs:** [JSON drivers — JSON Array](https://sq.io/docs/drivers/json/) (section “JSON Array”)
+**Canonical docs:** [JSON Array](https://sq.io/docs/drivers/json/#json-array)
 
 ## Add a source
 
@@ -18,5 +18,5 @@ Use **`@handle.data`**. Same flattening behavior as other JSON drivers where app
 
 ## Also see
 
-- [JSON drivers](https://sq.io/docs/drivers/json/) — full variant comparison
+- [JSON drivers](https://sq.io/docs/drivers/json/): full variant comparison
 - JSON object files (`json`) and JSON Lines (`jsonl`) on the same documentation page

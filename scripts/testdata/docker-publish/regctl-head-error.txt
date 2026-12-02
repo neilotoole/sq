@@ -1,0 +1,2 @@
+exit=1
+failed to request manifest head localhost:1/x:y: Head "https://localhost:1/v2/x/manifests/y": dial tcp [::1]:1: connect: connection refused

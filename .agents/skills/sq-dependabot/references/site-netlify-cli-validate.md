@@ -6,11 +6,11 @@ This catches failures that `make ci` and stale GitHub checks miss.
 
 ## When to run
 
-| Mode     | Layer B                                       |
-| -------- | --------------------------------------------- |
-| Audit    | No                                            |
-| Validate | Yes, when user asks for full local validation |
-| Full     | **Required** before `gh pr review --approve`  |
+| Situation                        | Layer B                   |
+| -------------------------------- | ------------------------- |
+| Audit                            | No                        |
+| T0 or T1 bump, Layer A green     | Optional                  |
+| T2 and above, or Layer A unclear | **Required** before merge |
 
 ## Prerequisites
 
@@ -18,8 +18,8 @@ This catches failures that `make ci` and stale GitHub checks miss.
    working tree (uncommitted `site/` changes validate the wrong tree).
 2. `cd site && make ci` already passed (recommended).
 3. `site/.env` filled from `.env.example` (see
-   [tool-bootstrap.md](./tool-bootstrap.md)).
-4. Phase 0: `check-tools.sh --netlify` or `make check-netlify`
+   [tool-bootstrap.md](site-tool-bootstrap.md)).
+4. `bash .agents/skills/sq-dependabot/scripts/check-tools.sh --netlify` or `make check-netlify`
 
 ## Command
 
@@ -34,7 +34,7 @@ Implementation: [`site/scripts/netlify-deploy-validate.sh`](../../../../site/scr
 
 ## Behavior
 
-1. `bun x netlify-cli deploy --build --context deploy-preview --message "…" --json`
+1. `bun x netlify-cli deploy --build --context deploy-preview --message "..." --json`
 2. Parse `deploy_id` from JSON (CLI exit code alone is not trusted).
 3. Poll `https://api.netlify.com/api/v1/sites/{SITE_ID}/deploys/{deploy_id}` until
    `state` is `ready`, or fail on `error` / `rejected` / timeout (~2.5 min).
@@ -43,10 +43,9 @@ Stdout includes `Deploy ID`, `Deploy URL`, and final `state=ready`.
 
 ## Degraded path (no `site/.env`)
 
-Without a filled `site/.env`, **do not** run Full-mode merge automation.
-You may still:
+Without a filled `site/.env`, do not run `merge-next.sh`. You may still:
 
-- Rely on Layer A (Netlify Git deploy preview green on current `headRefOid`)
+- Rely on Layer A (the deploy preview green on the current `headRefOid`)
 - Run `make ci` locally
 
 Document in the verdict that Layer B was skipped and merge is manual.
@@ -54,7 +53,7 @@ Document in the verdict that Layer B was skipped and merge is manual.
 ## Not in Site CI
 
 - `site-netlify-validate` is **not** wired into `site-ci.yml` (secrets + duplicate
-  build cost). Skill + Makefile only.
+  build cost). Skill and Makefile only.
 
 Production publish (deploy-preview vs `--prod`) shares poll logic via
 [`netlify-deploy-poll.sh`](../../../../site/scripts/netlify-deploy-poll.sh);
