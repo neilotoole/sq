@@ -142,6 +142,15 @@ func Short(loc string) string {
 	})
 }
 
+// ShortLiteral is like Short, but for a location that holds literal text
+// rather than a placeholder template, such as a location whose
+// placeholders have already been resolved. Text shaped like a
+// ${scheme:path} placeholder is treated as literal text, so credentials
+// in it are masked like any others.
+func ShortLiteral(loc string) string {
+	return short(loc)
+}
+
 // short implements Short for a location with no placeholders.
 func short(loc string) string {
 	if !IsSQL(loc) {
@@ -645,6 +654,15 @@ func Redact(loc string) string {
 	return withPlaceholdersPreserved(loc, redactRaw)
 }
 
+// RedactLiteral is like Redact, but for a location that holds literal
+// text rather than a placeholder template, such as a location whose
+// placeholders have already been resolved. Text shaped like a
+// ${scheme:path} placeholder is treated as literal text, so credentials
+// in it are masked like any others.
+func RedactLiteral(loc string) string {
+	return redactRaw(loc, nil)
+}
+
 // withPlaceholdersPreserved applies fn to loc with each ${scheme:path}
 // placeholder swapped for a digit-only sentinel, then swaps the
 // sentinels that survive fn back to their placeholders. A sentinel that
@@ -672,10 +690,16 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 		return fn(loc, nil)
 	}
 	placeholders := make([]string, len(refs))
-	sentinelled := loc
 	for i, ref := range refs {
 		placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
-		sentinelled = strings.Replace(sentinelled, placeholders[i], sentinels[i], 1)
+	}
+	// Swap at each reference's parsed position, so a $$-escaped copy of
+	// a placeholder (literal text) is left alone.
+	sentinelled, err := secret.ReplaceRefs(loc, func(i int, _ secret.Ref) string {
+		return sentinels[i]
+	})
+	if err != nil {
+		return fn(loc, nil)
 	}
 	out := fn(sentinelled, sentinels)
 	for i := range refs {
@@ -685,7 +709,9 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 }
 
 // pickSentinels chooses n digit-only sentinel strings, none of which
-// appears as a substring of loc. Digit-only so the sentinels are valid
+// appears as a substring of loc, or of loc URL-decoded: the shortening
+// and redaction code decodes percent-escapes, so a literal like "%30"
+// could otherwise turn into sentinel text. Digit-only so the sentinels are valid
 // in every URL position (RFC 3986 §3.2.3 limits port to DIGIT). The
 // search bumps a salt prefix until no candidate collides with loc —
 // guarding against the rare case where loc legitimately contains the
@@ -696,13 +722,25 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 // candidate set), but bounding the loop is the right hygiene.
 func pickSentinels(loc string, n int) ([]string, bool) {
 	const maxSaltAttempts = 1000
+	forms := []string{loc}
+	if s, err := url.PathUnescape(loc); err == nil && s != loc {
+		forms = append(forms, s)
+	}
+	if s, err := url.QueryUnescape(loc); err == nil && s != loc {
+		forms = append(forms, s)
+	}
 	for salt := range maxSaltAttempts {
 		candidates := make([]string, n)
 		clash := false
 		for i := range candidates {
 			candidates[i] = fmt.Sprintf("9999%03d%07d9999", salt, i)
-			if strings.Contains(loc, candidates[i]) {
-				clash = true
+			for _, form := range forms {
+				if strings.Contains(form, candidates[i]) {
+					clash = true
+					break
+				}
+			}
+			if clash {
 				break
 			}
 		}

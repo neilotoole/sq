@@ -308,6 +308,18 @@ func TestShort_Placeholders(t *testing.T) {
 			loc:  "/data/${env:REGION}/sales.csv",
 			want: "sales.csv",
 		},
+		// A $$-escaped copy of a placeholder is literal text, not a
+		// reference: only the real reference after it is swapped out.
+		{
+			loc:  "https://example.com/$${file:/tmp/name.csv}?unused=${file:/tmp/name.csv}",
+			want: "name.csv}",
+		},
+		// Literal text that only matches a sentinel once URL-decoded
+		// ("%30" is "0") must not be restored as a placeholder.
+		{
+			loc:  "postgres://alice:hunter2@db/9999%300000000009999?application_name=${env:APP}",
+			want: "alice@db/999900000000009999",
+		},
 	}
 
 	for _, tc := range testCases {
