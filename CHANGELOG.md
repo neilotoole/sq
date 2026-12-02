@@ -22,6 +22,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   deprecates the `mysql` command name in favor of `mariadb`: `mysql` still works, but prints a
   warning.
 
+  👉 The MariaDB client now requires TLS and verifies the server's certificate by default. A
+  connection to a server without TLS fails with `SSL is required, but the server does not support
+  it`, and one to a server with a self-signed certificate, such as MySQL's auto-generated one,
+  fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
+  TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
+
+### Fixed
+
+- [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
+  It previously failed with `Plugin caching_sha2_password could not be loaded`.
+
 ## [v0.56.0] - 2026-12-02
 
 ### Added
