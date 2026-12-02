@@ -108,19 +108,33 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		return nil, nil, err
 	}
 
-	// The tx is begun with a non-cancelable ctx so that the goroutine below is
+	// The tx must end, and its connection be back in the pool, before Wait
+	// returns: a caller may close the DB and delete its file next, which on
+	// Windows fails while the file is still open (gh1463).
+	//
+	// So the tx is begun with a non-cancelable ctx, and the goroutine below is
 	// the only thing that ends it. With a cancelable ctx, database/sql's own
 	// Tx.awaitDone goroutine also rolls back the tx when ctx is canceled,
 	// racing our rollback. When it wins, our tx.Rollback returns ErrTxDone at
-	// once and Wait returns while that goroutine still holds the connection,
-	// so a caller that then closes the DB and deletes its file (as the join DB
-	// cleanup does) can hit a Windows sharing violation (gh1463). Cancellation
-	// is still honored: the goroutine below watches ctx and rolls back, and
-	// the inserts themselves execute with ctx.
+	// once, while that goroutine still holds (and then closes) the connection.
 	//
-	// REVISIT: tx could potentially be passed to NewDBWriter?
-	tx, err := db.BeginTx(context.WithoutCancel(ctx), nil)
+	// Cancellation is still honored. The connection is acquired with ctx, so
+	// waiting for a pooled connection can be canceled. After that, the
+	// goroutine below watches ctx and rolls back, it checks ctx again before
+	// committing, and the inserts execute with ctx. The one step that ctx
+	// cannot interrupt is the driver's BEGIN itself.
+	//
+	// The tx runs on a dedicated conn so that the goroutine can close the
+	// conn, returning it to the pool, before it signals Wait.
+	conn, err := db.Conn(ctx)
 	if err != nil {
+		return nil, nil, errz.Wrapf(err, "failed to get connection for %s.%s", w.destGrip.Source().Handle, w.destTbl)
+	}
+
+	// REVISIT: tx could potentially be passed to NewDBWriter?
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 		return nil, nil, errz.Wrapf(err, "failed to open tx for %s.%s", w.destGrip.Source().Handle, w.destTbl)
 	}
 
@@ -128,6 +142,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		err = hook(ctx, recMeta, w.destGrip, tx)
 		if err != nil {
 			w.rollback(ctx, tx, err)
+			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 			return nil, nil, err
 		}
 	}
@@ -142,15 +157,19 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	)
 	if err != nil {
 		w.rollback(ctx, tx, err)
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 		return nil, nil, err
 	}
 
 	w.wg.Add(1)
 	go func() {
 		defer func() {
-			// When the inserter goroutine finishes:
+			// When the inserter goroutine finishes, the tx has been committed
+			// or rolled back. Then:
+			// - we return conn to the pool
 			// - we close errCh (indicates that the DBWriter is done)
 			// - and mark wg as done, which the Wait method depends upon.
+			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 			close(w.errCh)
 			w.wg.Done()
 		}()
@@ -190,6 +209,15 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 						lg.FromContext(ctx).Error(err.Error())
 						w.addErrs(err)
 						w.rollback(ctx, tx, err)
+						return
+					}
+
+					// The tx ctx can't be canceled (see above), so tx.Commit
+					// won't refuse on ctx's behalf. Check ctx here so that a
+					// cancel that arrived while the final batch was written
+					// still rolls back.
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						w.rollback(ctx, tx, ctxErr)
 						return
 					}
 
