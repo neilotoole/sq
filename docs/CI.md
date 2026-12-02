@@ -11,6 +11,8 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
   Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
+- Touch `drivers/` or `libsq/files/` and the PR also runs the full Windows suite, about eight
+  minutes. File handling is where Windows-only bugs have slipped past the smoke suite.
 - Every night the full suite runs against every SQL engine at both version bookends; every
   week against every supported version.
 - A `v*` tag runs everything, including every engine at every version, and only then publishes
@@ -23,7 +25,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Workflow                   | File                        | Trigger                                                     | Purpose                                                               | Gates                         |
 | -------------------------- | --------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------- |
 | Main Pipeline              | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch    | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish`   |
-| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types | `dprint check` and Biome                                              | nothing (advisory)            |
+| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)            |
 | Dev Container              | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                       |
 | Dependency Review          | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`            | Flags risky dependency changes                                        | nothing (advisory)            |
 | DB integration             | `db-integration.yml`        | `workflow_call`, dispatch                                   | One job per engine:version, `go test ./...` against a live container  | callers decide                |
@@ -32,7 +34,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                       |
 | CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                       |
 | CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                       |
-| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on nine platforms                      | nothing (post-publish canary) |
+| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on seven platforms (ten legs)          | nothing (post-publish canary) |
 | Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                        | Lint and build the site (`make ci`)                                   | nothing                       |
 | Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                     | Manual production publish                                             | n/a                           |
 | Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                           |
@@ -51,6 +53,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 ```mermaid
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
+  PR -->|"drivers/** or libsq/files/**"| twf["Main Pipeline<br/>test-windows-full"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
@@ -75,8 +78,9 @@ a pull request.
 `db-pr.yml` computes its selection from the PR's changed files (see
 [DB integration](#db-integration)) rather than from a hand-maintained path list: the engine names
 come from the keys of `.github/sakila-db.json`, which are the `drivers/<engine>/` directory
-names. A PR touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**`
-trigger, selects no external engine, and then skips the run job, which is why an embedded-only
+names, except where an entry's `driver` field names another driver's directory (`mariadb` has
+`"driver": "mysql"`, so a `drivers/mysql/` change selects both `mysql` and `mariadb`). A PR
+touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**` trigger, selects no external engine, and then skips the run job, which is why an embedded-only
 change shows the workflow as green with nothing under it. Selection is computed over the PR's
 whole diff against its base, the same set GitHub's `paths:` filter uses, so every push to a PR
 that touches a driver re-runs that driver's legs; `cancel-in-progress` keeps only the newest run
@@ -121,12 +125,14 @@ flowchart LR
   tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr --> publish
   lint & tnix & twin & bamd & barm & dbr --> docker[docker-publish]
-  publish & docker --> ti[test-install]
+  publish --> ti[test-install]
+  docker --> tid[test-install-docker]
   publish -. GitHub release published .-> sp["Site Publish (release)"]
   tag --> cq[CodeQL]
 ```
 
-`publish` cuts the GitHub release with GoReleaser and pushes to every channel: archives and
+`publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
+pushes to every channel: archives and
 checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
 [Release](#release)).
 
@@ -134,8 +140,13 @@ checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
 release rather than being withheld by an unrelated install-test failure. It shares most of
 `publish`'s gates, minus the darwin and windows binary builds, which it does not consume.
 
-`test-install` runs after both and gates nothing: by then every channel is live, so a failure
-means users are already affected. Treat a red `test-install` as an incident to fix forward, not
+`test-install` runs after `publish`, and `test-install-docker` after `docker-publish`, so each
+runs once the artifacts it checks are published, whether or not the other publish job has
+finished. Neither gates anything: what it checks is already live, so a failure means users are
+already affected.
+They are two calls of the same `test-install.yml`, split so that a Docker failure can't skip the
+package checks ([#1439](https://github.com/neilotoole/sq/issues/1439)).
+Treat a red `test-install` or `test-install-docker` as an incident to fix forward, not
 as a release that can be held back.
 
 The site auto-publishes on the `release: published` event, but only for stable releases: the job
@@ -166,7 +177,8 @@ it against a release tag; against a branch it starts and skips every job.
   marked with `tu.SkipShort` (large-fixture ingest and other slow tests). Tests against the
   external engines are gated separately: `testh.Helper.Source` skips them whenever the engine's
   `SQ_TEST_SRC__*` envar is unset, regardless of `-short`.
-  Output goes through `tparse` for a sorted summary.
+  Output goes through `tparse` for a sorted summary. The `macos-15` leg also checks the minimum
+  macOS version pin (see [Minimum macOS version](#minimum-macos-version)).
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP test fixtures are otherwise served from
     a local test server (`testh/fixtsrv`), so the suite makes no external fixture fetches. The one
     test that deliberately uses a real remote host, `TestDownloader_liveNetwork`, skips via
@@ -177,16 +189,24 @@ it against a release tag; against a branch it starts and skips every job.
   breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch. It gates
-  `publish`.
+  `publish`. It also runs on a PR that touches `drivers/`, `libsq/files/` or `main.yml` itself,
+  without `-short`, which on Windows saves only about 5% of the test time. The smoke suite missed a Windows-only bug in file type detection (#1434),
+  caught only by the nightly. The `changes` job makes that call. It runs on every event, because
+  a skipped job anywhere in `publish`'s needs chain would skip `publish` too.
 - `lint`: actionlint over the workflow files, shellcheck over `install.sh`,
-  `scripts/fmt-go-imports.sh` and the four DB-matrix scripts, the two hermetic DB-matrix test
-  scripts, the Go import-grouping check (`scripts/fmt-go-imports.sh`, changed files only on a
-  PR, the whole module otherwise), and golangci-lint. Import grouping is enforced here because
-  build, vet and golangci-lint do not catch it; run `make fmt` before pushing.
+  `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh`, the four DB-matrix scripts and
+  the two release notes scripts, the hermetic tests of those scripts, the Go import-grouping check
+  (`scripts/fmt-go-imports.sh`, changed files only on a PR, the whole module otherwise), and
+  golangci-lint. Import grouping is enforced here because build, vet and golangci-lint do not
+  catch it; run `make fmt` before pushing. On a `v*` tag, `lint` first generates the release
+  notes (see [Release notes](#release-notes)), so a bad CHANGELOG section fails within seconds,
+  before `db-release` starts.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags, each with its own config
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
-  artifacts.
-- `db-release`, `publish`, `docker-publish`, `test-install`: see [Release](#release).
+  artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
+  [Minimum macOS version](#minimum-macos-version)).
+- `db-release`, `publish`, `docker-publish`, `test-install`, `test-install-docker`: see
+  [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of the file (`GORELEASER_VERSION`,
 `GOLANGCI_LINT_VERSION`, `TPARSE_VERSION`) and `BUILD_TAGS` is the SQLite feature set every job
@@ -206,7 +226,7 @@ how cross-source coverage works: each leg runs {embedded} × {engine} in both di
 to need that were rewritten onto embedded handles (#964, #1143).
 
 Why not all engines in one job: a single leg already deletes about 20 GB of preinstalled
-toolchains to avoid running out of disk, one runner cannot host six servers plus a parallel
+toolchains to avoid running out of disk, one runner cannot host seven servers plus a parallel
 `go test ./...`, and a shared job loses the ability to name which engine failed. The price is
 that the engine-independent part of the suite runs once per leg, which on the runs measured so
 far works out at roughly 4x the aggregate compute of one shared job. Wall clock, not aggregate
@@ -227,13 +247,18 @@ flowchart LR
 
 [`.github/sakila-db.json`](../.github/sakila-db.json) maps each engine to its port, the
 `SQ_TEST_SRC__*` envar the test harness reads, the DSN, and the supported `tags`, newest
-first. The engine keys are exactly the `drivers/<engine>/` directory names; `db-pr.yml`
-depends on that. `latest` is a floating tag and is never listed. The hermetic test
-`scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first.
+first. The engine keys are the `drivers/<engine>/` directory names, and `db-pr.yml` depends on
+that. An engine served by another engine's driver names that driver's directory in a `driver`
+field: `mariadb` is served by `drivers/mysql/`. `port` is the host port the DSN uses. An entry
+whose image listens on another port sets it as `container_port`: `mariadb` publishes its 3306 on
+3307, so that it can run alongside `mysql` locally. `latest` is a floating tag and is never
+listed. The hermetic test `scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first,
+if two engines share a port or an envar, or if an entry's driver directory doesn't exist.
 
-To add a version: add the tag to `tags` in the right position. To add an engine: add an entry,
-publish a `sakiladb/<engine>` image with a `HEALTHCHECK`, and name the driver directory
-`drivers/<engine>/`. The scheduled, PR and release paths pick the new engine up automatically
+To add a version: add the tag to `tags` in the right position. To add an engine: add an entry
+and publish a `sakiladb/<engine>` image with a `HEALTHCHECK`. Name the driver directory
+`drivers/<engine>/`, or, for an engine served by an existing driver, set `driver` to that
+driver's directory name. The scheduled, PR and release paths pick the new engine up automatically
 through the `*` expansion; to be able to dispatch it on its own, also add a matching per-engine
 `workflow_dispatch` input (and its `INPUT_*` wiring in the `setup` step) to
 `db-integration.yml`.
@@ -246,8 +271,9 @@ A selection is `{engine: [selector, ...]}`. Selectors:
 | ------------------------------------- | ------------------------------------------ |
 | an explicit tag (`18`, `5.7`, `2019`) | that tag, even if not yet listed in `tags` |
 | `latest`                              | the floating `:latest` image               |
+| `newest`                              | the first entry in `tags`                  |
 | `oldest`                              | the last entry in `tags`                   |
-| `bookends`                            | `latest` + `oldest`                        |
+| `bookends`                            | `newest` + `oldest`                        |
 | `all`                                 | every entry in `tags`                      |
 
 The engine key `*` means every engine; explicit keys alongside it append to that engine, so
@@ -255,24 +281,31 @@ The engine key `*` means every engine; explicit keys alongside it append to that
 `["latest"]`. Any other word fails the `setup` job with
 `unknown selector "<word>" for engine <engine>`. Resolution is in
 [`scripts/build-db-matrix.sh`](../scripts/build-db-matrix.sh), which also drops exact-string
-duplicate tags (first occurrence wins); then
-[`scripts/dedup-db-matrix.sh`](../scripts/dedup-db-matrix.sh) drops entries whose image digest
-matches an earlier one, which is why `bookends` on a single-tag engine is one leg, not two.
+duplicate tags (first occurrence wins), which is why `bookends` on a single-tag engine is one
+leg, not two; then [`scripts/dedup-db-matrix.sh`](../scripts/dedup-db-matrix.sh) drops entries
+whose image digest matches an earlier one.
+
+Only `latest` names a floating image, and no scheduled or PR selection uses it. Every other
+selector resolves to a tag listed in `sakila-db.json`, so a run doesn't change when sakiladb
+publishes a new release under `:latest`. A new release is tested once its tag is added to
+`tags`, or by dispatching it by name or as `latest` beforehand.
 Dedup is best-effort: if a digest cannot be resolved the entry is kept.
 
 ### Scenarios
 
 | Scenario     | Trigger                                        | Selection                   | Legs           |
 | ------------ | ---------------------------------------------- | --------------------------- | -------------- |
-| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 9              |
-| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 19             |
-| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 19             |
+| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 13             |
+| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 27             |
+| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 27             |
 | Driver PR    | paths `drivers/<engine>/**`                    | `{"<engine>":["bookends"]}` | 1-2 per engine |
-| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 9              |
+| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 13             |
 | Ad hoc       | dispatch                                       | as given                    |                |
 
-Nine bookend legs, not twelve, because clickhouse, oracle and rqlite have one tag each. Legs run
-in parallel with `fail-fast` off, so the wall clock of a nine-leg or nineteen-leg run is the
+A driver PR selects every engine that the driver serves: a `drivers/mysql/` change selects
+`{"mariadb":["bookends"],"mysql":["bookends"]}`, four legs. Thirteen bookend legs, not
+fourteen, because rqlite has one tag. Legs run
+in parallel with `fail-fast` off, so the wall clock of a thirteen-leg or twenty-seven-leg run is the
 slowest leg plus queueing: about 6 to 8 minutes per leg in practice, most of it setup rather
 than tests. The disk cleanup alone costs 55 to 108 seconds, and the largest images (Oracle, SQL
 Server) add a multi-minute pull before the first test runs.
@@ -314,10 +347,55 @@ archives, checksums, packages and channel pushes. `docker-publish` runs
 (`GORELEASER_KEY`). `make goreleaser-verify-config` validates the umbrella config, the four
 per-platform configs and the docker config locally.
 
-GoReleaser's own changelog generation is disabled (`changelog: disable: true`);
+The release itself is `draft: false`, `prerelease: auto`, so a tag such as `v0.50.0-rc.1`
+publishes as a prerelease and does not trigger the site publish.
+
+### Release notes
+
 [`CHANGELOG.md`](../CHANGELOG.md) is written by hand before the tag, per
-[`RELEASING.md`](./RELEASING.md). The release itself is `draft: false`, `prerelease: auto`, so a
-tag such as `v0.50.0-rc.1` publishes as a prerelease and does not trigger the site publish.
+[`RELEASING.md`](./RELEASING.md), and the GitHub release body is generated from it.
+[`scripts/release-notes.sh`](../scripts/release-notes.sh) takes the tag's section without its
+heading, joins each paragraph's wrapped lines (GitHub renders a single newline in a release body
+as a line break), and appends the link definitions the section uses, so `[#N]` references
+resolve. `publish` passes the result to `goreleaser release --release-notes`. GoReleaser's own
+changelog stays unconfigured rather than `disable: true`, which would make it ignore
+`--release-notes` too.
+
+The script fails if the tag has no section (a prerelease tag needs one too) or the section
+references an undefined `[#N]`. It runs in three places: `format.yml` on any Markdown change,
+`lint` on the tag, and `publish`. `scripts/release-notes_test.sh` checks it against the
+published v0.56.0 and v0.55.0 release bodies.
+
+### Minimum macOS version
+
+The darwin binaries are built with cgo, so clang does the final link, and clang records the build
+machine's macOS version as the binary's minimum (`minos` in `otool -l`) unless told otherwise.
+`.goreleaser-darwin.yml` pins it to Go's own minimum (13.0 as of Go 1.27) with
+`-mmacosx-version-min` in `CGO_CFLAGS`, `CGO_CXXFLAGS` and `CGO_LDFLAGS`. It uses those rather
+than the `MACOSX_DEPLOYMENT_TARGET` envar because the cgo flags are part of the Go build cache key:
+with the envar, a warm cache reuses C objects compiled for the runner's version.
+
+The binary's `minos` only reflects the final link, not what each object was compiled for, so
+`CGO_LDFLAGS` also carries `-Wl,-fatal_warnings`. An object compiled for a newer macOS than 13.0
+(a dropped `CGO_CFLAGS` pin, or a prebuilt library such as DuckDB's) makes ld warn, and the
+warning fails the build. `-Wl,-no_warn_duplicate_libraries` silences the one harmless warning the
+build emits today (a duplicate `-lm`). A future Xcode that adds some other linker warning will also
+fail the release build, and the fix is to silence that warning specifically.
+
+`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary (Go's own linker
+writes it) and checks against it in two places:
+
+- On every run, the `macos-15` leg of `test-nix` ends by running it with
+  `--config .goreleaser-darwin.yml`, which checks the config without building `sq`: each of the
+  three envars must be assigned exactly once in the file, as a plain env list entry carrying the
+  pin (a flag in a comment doesn't count, and a second assignment such as a top-level `env` plus a
+  build-level override fails), and `CGO_LDFLAGS` must carry `-Wl,-fatal_warnings`. A Go upgrade
+  that raises Go's minimum fails its own PR until the pins are raised to match.
+- On a release tag, `binaries-darwin` runs it on the built binaries (every architecture slice), so
+  a runner image bump or a config change can't alter the declared minimum silently.
+
+GitHub-hosted runners only go back to `macos-15`, so CI checks the declared minimum but does not
+run `sq` on older macOS versions.
 
 ### Channels
 
@@ -344,23 +422,28 @@ release fails if an attestation was uploaded but is not actually verifiable.
 ### `test-install`, the post-publish canary
 
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
-on seven platforms (Docker image, `install.sh` on Linux, Alpine, Arch via pacman and via yay,
-Void Linux, Windows Scoop) and checks `sq version` reports the tag. The `install.sh` job is itself
-a three-container matrix (Ubuntu, Fedora, Rocky 9), so the seven jobs expand to nine legs.
-Homebrew is not tested: `sq` is a homebrew-core formula, which Homebrew's maintainers bump some
-time after the release. Void Linux is the one exception to the version check: its
+on seven platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
+Arch via pacman and via yay, Void Linux, Windows Scoop) and checks `sq version` reports the tag.
+The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+Docker job has one leg per registry, so the seven jobs expand to ten legs. The Docker legs also
+check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
+which Homebrew's maintainers bump some time after the release. Void Linux is the one exception to the version check: its
 package is updated by hand, so that leg only asserts that `sq` runs. The Scoop job retries for
 up to 20 minutes, because the bucket manifest is bumped by `publish` in the same pipeline.
 
-It runs after `publish` and `docker-publish` and gates nothing. A failure here is a live
-incident, not a blocked release.
+`main.yml` calls it twice, with the `channels` input: `test-install` (`packages`, every job
+but the Docker one) after `publish`, and `test-install-docker` (`docker`) after
+`docker-publish`. So a Docker failure skips only the image check. Neither gates anything. A
+failure here is a live incident, not a blocked release. A manual dispatch runs every job.
 
 ## Quality, security, supply chain
 
 - **Format** (`format.yml`): `dprint check` (Markdown, Go via gofumpt, JSON, YAML, TOML, SCSS,
   CSS, site JS) plus `biome lint` for site JS, on push to `master`/`develop` and on PR whenever
   a formatted file type changes. The `pre-commit` hook activated by `make init` runs
-  `dprint check` on staged files, so this workflow is the backstop.
+  `dprint check` on staged files, so this workflow is the backstop. It also generates the release
+  notes for the newest `CHANGELOG.md` section, so the PR that finalizes a release catches an
+  undefined `[#N]` reference before the tag is pushed (`main.yml` skips Markdown-only PRs).
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): scheduled Go and JavaScript analysis; the Go run
   also fires on release tags. Results land in the repository's Security tab.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
@@ -398,15 +481,12 @@ never a gate and never runs on PRs: the Codecov checks are informational.
 ### What the figure does not see
 
 - **Version-specific code between the bookends.** The nightly `db-scheduled.yml` legs test each
-  engine's oldest and latest tag only. A single "added in version X" check is still covered on
-  both sides, because the oldest tag is below X and latest is above it (see
+  engine's oldest and newest tag only. A single "added in version X" check is still covered on
+  both sides, because the oldest tag is below X and the newest is above it (see
   `supportsCastAsDouble` in `drivers/mysql/metadata.go`). Code taken only by a middle version is
   measured by the Monday all-versions run, then drops out again when the next nightly DB run
   uploads its `db-<engine>` flags to a newer commit, because carryforward only fills in flags a
   commit did not receive.
-- **Engines and forks with no image in `sakila-db.json`.** The MySQL driver also serves MariaDB,
-  but no MariaDB image is tested, so the MariaDB branches of the `supportsXxx` helpers in
-  `drivers/mysql/metadata.go` never run.
 - **Which way a condition went.** Go coverage counts statements, so
   `return semver.Compare(v, "v8.0.17") >= 0` is covered whichever way it evaluates, and version
   differences in what the server returns do not show up at all. Cross-version correctness comes
@@ -493,8 +573,8 @@ a check that never runs.
 
 The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
 run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` all succeed. `test-install` and the site publish are downstream of `publish` and
-gate nothing.
+`db-release` all succeed. `test-install`, `test-install-docker` and the site publish are
+downstream of `publish` or `docker-publish` and gate nothing.
 
 ## Troubleshooting
 

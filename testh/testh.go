@@ -538,7 +538,34 @@ func (h *Helper) Open(src *source.Source) driver.Grip {
 	require.NoError(h.T, err)
 
 	require.NoError(h.T, db.PingContext(ctx))
+	h.requireEngineMatchesHandle(grip, src.Handle)
 	return grip
+}
+
+// requireEngineMatchesHandle fails the test if a mysql-driver handle points at
+// the wrong engine: sakila.My at MariaDB, or sakila.Maria at MySQL. The two
+// engines share the mysql driver, so a misconfigured DSN would otherwise run
+// one engine's expectations against the other and fail confusingly. The
+// engine is told from the server's version string (see mysql.IsMariaDB).
+func (h *Helper) requireEngineMatchesHandle(grip driver.Grip, handle string) {
+	h.T.Helper()
+	if handle != sakila.My && handle != sakila.Maria {
+		return
+	}
+
+	db, err := grip.DB(h.Context)
+	require.NoError(h.T, err)
+	var version string
+	require.NoError(h.T, db.QueryRowContext(h.Context, "SELECT @@GLOBAL.version").Scan(&version))
+	isMariaDB := mysql.IsMariaDB(version)
+	switch {
+	case handle == sakila.My && isMariaDB:
+		require.FailNow(h.T, "MariaDB server behind MySQL handle",
+			"%s points at a MariaDB server, version %s", handle, version)
+	case handle == sakila.Maria && !isMariaDB:
+		require.FailNow(h.T, "MySQL server behind MariaDB handle",
+			"%s points at a MySQL server, version %s", handle, version)
+	}
 }
 
 // DBSemverAtLeast reports whether the source at handle is running a server whose

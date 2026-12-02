@@ -3,6 +3,7 @@ package retry_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestDo_FirstTrySuccess(t *testing.T) {
 }
 
 func TestDo_EventualSuccess(t *testing.T) {
-	// Exercises the fibonacci backoff path (newFibonacci) with a real retry.
+	// Exercises the fibonacci backoff path with a real retry.
 	var calls int
 	err := retry.Do(context.Background(), time.Second*10, func() error {
 		calls++
@@ -132,6 +133,8 @@ func TestDo_MaxDurationZero_StopsOnContext(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, context.Canceled.Error(), err.Error(),
+		"a canceled ctx yields the bare ctx error, not one joined with fn's error")
 	require.Equal(t, 3, calls, "loop must stop once ctx is canceled, with no further attempt")
 }
 
@@ -146,7 +149,7 @@ func TestDoConstant_FirstTrySuccess(t *testing.T) {
 }
 
 func TestDoConstant_NonPositiveIntervalPanics(t *testing.T) {
-	// The underlying goretry.NewConstant panics on a non-positive interval.
+	// DoConstant panics on a non-positive interval, before calling fn.
 	for _, interval := range []time.Duration{0, -time.Millisecond} {
 		require.Panics(t, func() {
 			_ = retry.DoConstant(context.Background(), interval, time.Second, func() error {
@@ -201,5 +204,79 @@ func TestDoConstant_MaxDurationZero_StopsOnContext(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, context.Canceled.Error(), err.Error(),
+		"a canceled ctx yields the bare ctx error, not one joined with fn's error")
 	require.Equal(t, 3, calls, "loop must stop once ctx is canceled, with no further attempt")
+}
+
+func TestDo_MaxDurationReturnsLastError(t *testing.T) {
+	// When maxDuration is exhausted, the caller gets the last error returned
+	// by fn, not a context deadline error. Callers such as the SQL Server
+	// deadlock retry rely on this to surface the underlying driver error, and
+	// cli/error.go would otherwise render it as a timeout.
+	testCases := []struct {
+		name string
+		do   func(fn func() error) error
+	}{
+		{"fibonacci", func(fn func() error) error {
+			return retry.Do(context.Background(), time.Millisecond*300, fn)
+		}},
+		{"constant", func(fn func() error) error {
+			return retry.DoConstant(context.Background(), time.Millisecond, time.Millisecond*50, fn)
+		}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				calls   int
+				lastErr error
+			)
+			err := tc.do(func() error {
+				calls++
+				lastErr = fmt.Errorf("attempt %d failed", calls)
+				return lastErr
+			})
+
+			require.Greater(t, calls, 1, "fn must be retried before maxDuration is reached")
+			require.ErrorIs(t, err, lastErr)
+			require.Equal(t, lastErr.Error(), err.Error())
+			require.NotErrorIs(t, err, context.DeadlineExceeded,
+				"exhausting maxDuration is not a ctx timeout")
+		})
+	}
+}
+
+func TestDo_MaxDurationFinalAttempt(t *testing.T) {
+	// When the next backoff interval would overshoot maxDuration, the wait is
+	// shortened to the remaining time and fn gets one final attempt at the
+	// deadline. Here the 1s interval is clipped to ~100ms: exactly two calls.
+	start := time.Now()
+	var calls int
+	err := retry.DoConstant(context.Background(), time.Second, time.Millisecond*100, func() error {
+		calls++
+		return errors.New("persistent")
+	})
+
+	require.Error(t, err)
+	require.Equal(t, 2, calls, "fn must get a final attempt at the deadline")
+	require.Less(t, time.Since(start), time.Second, "the wait must be clipped to maxDuration")
+}
+
+func TestDo_CallerDeadlineReturnsBareCtxError(t *testing.T) {
+	// When the caller's own ctx deadline passes mid-retry, the error is the
+	// bare ctx error, which cli/error.go renders as "timeout".
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*50)
+	defer cancel()
+
+	var calls int
+	err := retry.DoConstant(ctx, time.Millisecond, 0, func() error {
+		calls++
+		return errors.New("persistent")
+	})
+
+	require.Greater(t, calls, 1)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Equal(t, context.DeadlineExceeded.Error(), err.Error(),
+		"a ctx deadline yields the bare ctx error, not one joined with fn's error")
 }

@@ -2,37 +2,59 @@
 name: Test Install
 on:
   workflow_call:
+    inputs:
+      # Which install checks to run. main.yml calls this workflow twice, so a
+      # docker-publish failure can't skip the package checks (#1439):
+      #   packages: every job except docker, after publish.
+      #   docker:   only the docker job, after docker-publish.
+      # Empty (the default, and always on workflow_dispatch) runs every job.
+      channels:
+        type: string
+        required: false
+        default: ""
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
 jobs:
   docker:
-    # Smoke-test the just-published ghcr.io/neilotoole/sq image. docker-publish
-    # ships the image alongside the rest of the release, so by the time this
-    # runs the image must be pullable and report this exact version. The pull
-    # is anonymous (no docker login) by design: the image is meant to be
-    # public, so a 401/manifest-unknown here also catches an accidental
-    # package-visibility regression — a real failure worth surfacing.
+    # Smoke-test the just-published image on both registries, ghcr.io and
+    # Docker Hub. docker-publish ships the image alongside the rest of the
+    # release, so by the time this runs the image must be pullable and report
+    # this exact version. The pulls are anonymous (no docker login) by design:
+    # the image is meant to be public, so a 401/manifest-unknown here also
+    # catches an accidental visibility regression, a real failure worth
+    # surfacing. One leg per registry, and fail-fast off, so a failure on one
+    # registry still reports the other.
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'packages'
+    strategy:
+      fail-fast: false
+      matrix:
+        registry: [ghcr.io, docker.io]
     steps:
       - name: Test Docker image
         shell: bash
         env:
           REF_NAME: ${{ github.ref_name }}
+          REGISTRY: ${{ matrix.registry }}
         run: |
           set -euo pipefail
-          image="ghcr.io/neilotoole/sq:${REF_NAME}"
+          image="${REGISTRY}/neilotoole/sq:${REF_NAME}"
           # Pull explicitly so a missing/unpullable image fails here clearly.
           docker pull "$image"
           # entrypoint.sh exec's its args, so pass the full `sq version` command.
           got="$(docker run --rm "$image" sq version | awk '{print $2}')"
           if [ "$got" != "$REF_NAME" ]; then
-            echo "Expected sq $REF_NAME but got: $got"
+            echo "Expected sq $REF_NAME from $image but got: $got"
             exit 1
           fi
           echo "OK: Docker image $image reports $got"
+          # The image also ships Microsoft's SQL Server tools, installed by
+          # packages/docker/alpine-mssql-tools-install.sh. Check that sqlcmd
+          # is present and runs. Quote '-?' so the shell doesn't glob it.
+          docker run --rm "$image" sqlcmd '-?' > /dev/null
+          echo "OK: Docker image $image runs sqlcmd"
 
   # Disabling macos-install-sh for now, because install.sh uses the brew core sq
   # formula. The brew core formula is updated by the brew maintainers after the
@@ -58,7 +80,7 @@ jobs:
 
   linux-other:
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     strategy:
       matrix:
         container:
@@ -93,7 +115,7 @@ jobs:
 
   alpine:
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     container: alpine:latest
     steps:
       - name: Test install
@@ -108,7 +130,7 @@ jobs:
 
   archlinux-pacman:
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     container: archlinux:latest
     steps:
       - name: Create non-root user
@@ -141,7 +163,7 @@ jobs:
 
   archlinux-yay:
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     container: archlinux:latest
     steps:
       - name: Create non-root user
@@ -181,7 +203,7 @@ jobs:
 
   void-linux:
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     container: ghcr.io/void-linux/void-glibc:latest
     steps:
       - name: Test install
@@ -199,7 +221,7 @@ jobs:
 
   windows-scoop:
     runs-on: windows-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     steps:
       - name: Test install (scoop)
         run: |

@@ -66,9 +66,10 @@ func TestCmdSLQ_Insert_Create(t *testing.T) {
 //
 // This drives the full --insert path (the hook -> TableExists -> CreateTable),
 // which the unit test TestDriver_TableExists_MultipleSchemas does not exercise.
-// Only MySQL and Postgres were affected, so only those are tested here.
+// Only MySQL and Postgres were affected, so only those are tested here, MySQL
+// on both MySQL and MariaDB.
 func TestCmdSLQ_Insert_MultipleSchemas(t *testing.T) {
-	for _, dest := range []string{sakila.Pg, sakila.My} {
+	for _, dest := range []string{sakila.Pg, sakila.My, sakila.Maria} {
 		t.Run(dest, func(t *testing.T) {
 			th, destSrc, drvr, _, db := testh.NewWith(t, dest)
 			ctx := th.Context
@@ -439,6 +440,13 @@ func TestCmdSLQ_FlagActiveSchema(t *testing.T) {
 		},
 		{
 			handle:                sakila.My,
+			defaultCatalog:        "def",
+			defaultSchema:         "sakila",
+			altCatalog:            "model",
+			expectSchemaFuncValue: "information_schema",
+		},
+		{
+			handle:                sakila.Maria,
 			defaultCatalog:        "def",
 			defaultSchema:         "sakila",
 			altCatalog:            "model",

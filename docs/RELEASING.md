@@ -20,17 +20,17 @@ release-note line tied to the `sq` product.
 ### Unreleased section
 
 Work-in-progress accumulates under an `## Unreleased` section at the top of the
-file, with `Fixed` / `Changed` / `Added` subsections in that order (omit the
+file, with `Added` / `Changed` / `Fixed` subsections in that order (omit the
 ones you don't use):
 
 ```markdown
 ## Unreleased
 
-### Fixed
+### Added
 
 ### Changed
 
-### Added
+### Fixed
 
 ## [v0.48.5] - 2025-01-19
 ```
@@ -60,6 +60,9 @@ Beyond the Keep a Changelog baseline:
   [#338]: https://github.com/neilotoole/sq/issues/338
   ```
 
+- **Credit contributors** who fixed or reported a change, at the end of the
+  entry's main paragraph (before any nested bullets):
+  `(🫡: [@user](https://github.com/user))`. Separate several with commas.
 - **Link to sq.io docs** for commands, flags, and config options
   (e.g. ``[`config.option`](https://sq.io/docs/config#configoption)``); use
   backticks for bare commands (`` `sq add` ``) and flags (`` `--verbose` ``).
@@ -77,17 +80,30 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 1. **Finalizes the CHANGELOG**: renames `## Unreleased` to
    `## [vX.Y.Z] - YYYY-MM-DD`, drops empty subsections, and adds the version
    comparison link at the bottom (per the conventions above).
-2. **Tags and pushes** `vX.Y.Z` on `master`.
+2. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
+   message is the version:
+
+   ```shell
+   git tag -a vX.Y.Z -m vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+   Push only the tag: `git push --tags` would also push any other local tags.
+
+The GitHub release body is generated from the version's CHANGELOG section by
+[`scripts/release-notes.sh`](../scripts/release-notes.sh). To preview it, run
+`scripts/release-notes.sh vX.Y.Z`. The tag run fails early if the section is missing or uses an
+`[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
 ([`main.yml`](../.github/workflows/main.yml)): the full test suites run, every SQL engine is
 tested at every supported version (`db-release`), then
 per-platform [GoReleaser](https://goreleaser.com) builds
 (`.goreleaser-*.yml`) produce the binaries, `publish` cuts the GitHub release,
-`docker-publish` pushes the `ghcr.io` and Docker Hub images, and `test-install` smoke-tests the
-published artifacts as a post-publish canary. When the GitHub release is
-published, [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml)
-auto-deploys [sq.io](https://sq.io).
+`docker-publish` pushes the `ghcr.io` and Docker Hub images, and `test-install` and
+`test-install-docker` smoke-test the published artifacts as a post-publish canary. When the
+GitHub release is published,
+[`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) auto-deploys [sq.io](https://sq.io).
 
 For the job-by-job detail of that pipeline (fast loop vs. full suites, what
 gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).

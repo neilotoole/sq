@@ -48,13 +48,20 @@ ingested each time.
 )
 
 // OptIngestSampleSize specifies the number of samples that a detector
-// should take to determine ingest data type.
+// should take to determine ingest data type. It must be at least 1.
 var OptIngestSampleSize = options.NewInt(
 	"ingest.sample-size",
 	nil,
 	256,
+	func(i int) error {
+		if i < 1 {
+			return errz.Errorf("invalid value for {ingest.sample-size}: %d: must be at least 1", i)
+		}
+		return nil
+	},
 	"Ingest data sample size for type detection",
-	`Specify the number of samples that a detector should take to determine type.`,
+	`Specify the number of samples that a detector should take to determine type.
+Must be at least 1.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )

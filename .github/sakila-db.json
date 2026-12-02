@@ -11,23 +11,31 @@
     "dsn": "mysql://sakila:p_ssW0rd@localhost:3306/sakila",
     "tags": ["9", "8", "5.7", "5.6"]
   },
+  "mariadb": {
+    "port": 3307,
+    "container_port": 3306,
+    "env": "SQ_TEST_SRC__SAKILA_MARIA",
+    "dsn": "mysql://sakila:p_ssW0rd@localhost:3307/sakila",
+    "driver": "mysql",
+    "tags": ["12", "11", "10"]
+  },
   "sqlserver": {
     "port": 1433,
     "env": "SQ_TEST_SRC__SAKILA_MS",
     "dsn": "sqlserver://sakila:p_ssW0rd@localhost:1433?database=sakila",
-    "tags": ["2022", "2019"]
+    "tags": ["2022", "2019", "2017"]
   },
   "clickhouse": {
     "port": 9000,
     "env": "SQ_TEST_SRC__SAKILA_CH",
     "dsn": "clickhouse://sakila:p_ssW0rd@localhost:9000?database=sakila",
-    "tags": ["25"]
+    "tags": ["26.11", "26.8", "26.3", "25.8"]
   },
   "oracle": {
     "port": 1521,
     "env": "SQ_TEST_SRC__SAKILA_OR",
     "dsn": "oracle://sakila:p_ssW0rd@localhost:1521/SAKILA",
-    "tags": ["23"]
+    "tags": ["23", "21"]
   },
   "rqlite": {
     "port": 4001,

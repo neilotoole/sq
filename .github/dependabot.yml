@@ -9,6 +9,12 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+    ignore:
+      # usql v0.21.6 needs dburl's URL.GoDriver, which dburl removed in
+      # v0.36.0, so a standalone dburl bump breaks the build (#1348). A usql
+      # bump still raises dburl to whatever usql requires. Remove this entry
+      # in the same PR that upgrades usql past v0.21.6.
+      - dependency-name: "github.com/xo/dburl"
 
   # Isolated Go tool modules (see tools/README.md). Dependabot doesn't support
   # the go.mod tool directive yet
@@ -43,11 +49,19 @@ updates:
     schedule:
       interval: "weekly"
 
-  # Contributor dev container image (.devcontainer/Dockerfile): the Go base
-  # image and the oven/bun stage. Keep the bun tag in step with the
-  # bun-version pins in the workflows.
+  # Dockerfiles:
+  # - .devcontainer/Dockerfile: the contributor dev container (Go base image and
+  #   the oven/bun stage). Keep the bun tag in step with the bun-version pins in
+  #   the workflows.
+  # - packages/docker/alpine.Dockerfile: the published sq image. Its Alpine base
+  #   is a minor-version tag (e.g. alpine:3.24), so release builds pick up patch
+  #   releases on their own, and Dependabot proposes the next Alpine branch. A
+  #   base bump changes the client tools shipped in the image; check that
+  #   packages/docker/alpine-mssql-tools-install.sh still installs on it.
   - package-ecosystem: "docker"
-    directory: "/.devcontainer"
+    directories:
+      - "/.devcontainer"
+      - "/packages/docker"
     schedule:
       interval: "weekly"
 

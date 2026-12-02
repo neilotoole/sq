@@ -23,7 +23,7 @@ concurrency:
         && !startsWith(github.ref, 'refs/tags/v') }}
 
 env:
-  GORELEASER_VERSION: 2.20.1
+  GORELEASER_VERSION: 2.20.3
   GOLANGCI_LINT_VERSION: v2.15.0
   TPARSE_VERSION: v0.18.0
   BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
@@ -106,10 +106,20 @@ jobs:
           go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
           tparse -all -sort=elapsed -file gotest.out.json
 
+      # The release binaries' minimum macOS version is pinned in
+      # .goreleaser-darwin.yml and must equal Go's own minimum. The release
+      # job checks the built binaries; this checks the pins on every PR, so a
+      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      # Last, and run even if the tests fail, so neither result hides the other.
+      - name: Check minimum macOS version pin
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
+
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
     # CGO/SQLite breakage) and run only the focused smoke suite. Runs on every
-    # PR and on master merges; the full suite runs nightly and on release tags.
+    # PR and on master merges. The full suite runs nightly, on release tags, and
+    # on a PR that touches paths listed in the changes job.
     if: >-
       github.event_name == 'pull_request'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
@@ -129,15 +139,57 @@ jobs:
       - name: Smoke tests
         run: go test -tags '${{ env.BUILD_TAGS }}' -timeout 10m -v ./test/smoke/...
 
+  changes:
+    # Decides whether a PR runs test-windows-full. It does when the PR touches
+    # code where Windows-only bugs have slipped past the smoke suite, such as
+    # file type detection relying on the Windows registry (#1434). The job runs
+    # on every event, not only PRs: test-windows-full needs it, and a skipped
+    # job in the needs chain would also skip publish and docker-publish, which
+    # need test-windows-full.
+    runs-on: ubuntu-24.04
+    outputs:
+      windows_full: ${{ steps.diff.outputs.windows_full }}
+    steps:
+      # A PR checks out its merge commit, whose first parent is the base
+      # branch tip. Diffing against that parent yields only the PR's changes.
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Diff against base
+        id: diff
+        shell: bash
+        run: |
+          set -eo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          printf '%s\n' "$changed"
+          if grep -qE '^(drivers/|libsq/files/|\.github/workflows/main\.yml$)' <<< "$changed"; then
+            echo "windows_full=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test-windows-full:
     # Full Windows suite. Runs nightly against master, on release tags (it
-    # gates publish), and on manual dispatch — not on PRs or master merges,
-    # which get the fast smoke check above.
+    # gates publish), on manual dispatch, and on a PR that the changes job
+    # flags. Master merges get only the smoke check above.
+    needs: [changes]
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       || github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
+      || needs.changes.outputs.windows_full == 'true'
     runs-on: windows-2022
+    # Every run is the full suite, PRs included. Unlike test-nix, a PR doesn't
+    # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
+    # (measured on #1436).
     steps:
       # Copied from https://github.com/mattn/go-sqlite3/blob/master/.github/workflows/go.yaml#L73
       #    - uses: msys2/setup-msys2@v2
@@ -210,6 +262,17 @@ jobs:
           # base commit (github.event.pull_request.base.sha).
           fetch-depth: 0
 
+      # On a release tag, fail within seconds if CHANGELOG.md has no section
+      # for the version or the section references an undefined [#N]. db-release
+      # and publish wait on lint, so neither starts. The notes go to the run
+      # summary for review.
+      - name: Check release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Lint GH workflow files
         run: |
           # From https://github.com/rhysd/actionlint
@@ -218,11 +281,12 @@ jobs:
 
       - name: shellcheck
         run: |
-          shellcheck ./install.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh
+          shellcheck ./install.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
-          # dedup stubs docker on PATH).
+          # dedup stubs docker on PATH) and the release notes generator.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
+          bash scripts/release-notes_test.sh
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -279,6 +343,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+
+      # Fails if the binaries' declared minimum macOS version (minos) differs
+      # from Go's, so a runner image bump can't silently change it (#1435).
+      - name: Check minimum macOS version
+        run: |
+          bins=(dist-darwin/*/sq)
+          if [ "${#bins[@]}" -ne 2 ] || [ ! -f "${bins[0]}" ]; then
+            echo "::error::expected 2 darwin binaries in dist-darwin, found: ${bins[*]}"
+            exit 1
+          fi
+          scripts/check-darwin-minos.sh "${bins[@]}"
 
       - name: Upload assets (darwin)
         uses: actions/upload-artifact@v7
@@ -445,12 +520,19 @@ jobs:
           name: dist-windows
           path: dist-windows
 
+      # The release body, from the version's CHANGELOG.md section. Written
+      # outside the checkout, as an untracked file would fail GoReleaser's
+      # dirty-tree check.
+      - name: Generate release notes
+        shell: bash
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+
       - name: GoReleaser (publish)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser.yml
+          args: release -f .goreleaser.yml --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
@@ -465,7 +547,8 @@ jobs:
     # unrelated install-test failure on some other platform. GoReleaser builds
     # the image from the linux release binaries (.goreleaser-docker.yml +
     # packages/docker/alpine.Dockerfile), so the image always matches this
-    # exact release. test-install smoke-tests the published image afterward.
+    # exact release. test-install-docker smoke-tests the published image
+    # afterward.
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
@@ -507,7 +590,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Log into registry ghcr.io
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -579,11 +662,16 @@ jobs:
         # fit either way; it is set for correctness and headroom.
         env:
           SYFT_FILE_METADATA_SELECTION: none
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ghcr.io/neilotoole/sq@${{ steps.digest.outputs.digest }}
           format: spdx-json
           output-file: sbom.spdx.json
+          # The action defaults to attaching the SBOM to the GitHub release on
+          # a tag, which needs contents: write. This job has contents: read,
+          # so that upload failed the v0.56.0 run (#1439). The SBOM is attested
+          # to the image below instead.
+          upload-release-assets: false
 
       # Uses the unified actions/attest; actions/attest-sbom is deprecated, and
       # its bundle did not verify as an OCI referrer.
@@ -652,13 +740,26 @@ jobs:
           readme-filepath: ./packages/docker/README.md
 
   test-install:
-    # Verify that install mechanisms work across the supported platforms,
-    # including the Docker image. Runs *after* both publish and docker-publish,
-    # so every release channel is already live by the time it runs — it gates
-    # nothing. A failure here means users are already hitting the problem, so
-    # fix it ASAP; this is a post-publish canary, not a pre-publish guard.
+    # Verify that install mechanisms work across the supported platforms. Runs
+    # *after* publish, so every package channel is already live by the time it
+    # runs: it gates nothing. A failure here means users are already hitting the
+    # problem, so fix it ASAP; this is a post-publish canary, not a pre-publish
+    # guard. It doesn't wait for docker-publish, so a Docker failure can't skip
+    # the package checks (#1439); the image is checked by test-install-docker.
     needs:
       - publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: packages
+
+  test-install-docker:
+    # The Docker image half of test-install: pulls the published image from
+    # ghcr.io and Docker Hub and checks its version. Same post-publish canary,
+    # gated on docker-publish only.
+    needs:
       - docker-publish
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker

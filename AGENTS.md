@@ -76,8 +76,8 @@ repo's git hooks (`.githooks`), including a `pre-commit` hook that runs
 of failing the `Format` CI job. Bypass the hook for one commit with
 `git commit --no-verify`.
 
-Driver integration tests for the six client/server engines (Postgres, MySQL,
-SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
+Driver integration tests for the seven client/server engines (Postgres, MySQL,
+MariaDB, SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
 images to be reachable. Use `make test-short` or `go test -short ./...` to skip
 them. The embedded engines, SQLite and DuckDB, use in-repo fixtures and always
 run.
@@ -278,7 +278,7 @@ JSON) file you touch before committing.
 
 See [`docs/RELEASING.md`](./docs/RELEASING.md) for the full format.
 In short: work-in-progress goes under an `## Unreleased` section at the top
-with `Fixed` / `Changed` / `Added` subsections, and the first reference to
+with `Added` / `Changed` / `Fixed` subsections, and the first reference to
 an `sq` command in a release section links to its `sq.io` documentation.
 **Site-only** changes under `site/` do not require CHANGELOG entries.
 

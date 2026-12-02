@@ -108,8 +108,8 @@ func TestLockfile_Lock_withTimeout_busy(t *testing.T) {
 	require.NoError(t, err)
 
 	// A busy lock under a timeout must retry and then fail with the "locked by
-	// other process" error. No wall-clock assertion: go-retry's max-duration may
-	// stop before the full timeout, and timing is scheduler-dependent.
+	// other process" error. No wall-clock assertion: timing is
+	// scheduler-dependent.
 	err = lf.Lock(context.Background(), 250*time.Millisecond)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "locked by other process")

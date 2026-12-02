@@ -11,56 +11,106 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 > Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
 > typically means that there was some CI/tooling mishap. Ignore those gaps.
 
-## [Unreleased]
-
-### Added
-
-- [#1007]: The `sq` container image is now published to Docker Hub as
-  [`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq), alongside the existing
-  `ghcr.io/neilotoole/sq`. Both registries carry the same image. The image also now ships with SLSA
-  build provenance and an SPDX SBOM, in addition to the existing cosign signature.
+## Unreleased
 
 ### Changed
 
-- [#1013]: Querying a remote source now makes one fewer server round-trip per `sq` invocation. The
-  server version, needed for version-aware SQL rendering, is read during the connectivity check when
-  the source is opened, instead of in a separate query.
-- [#1151]: DuckDB extensions that are not built into `sq` now load on first use instead of on every
-  open. DuckDB does not autoload `excel` for `COPY ... TO 'file.xlsx'`, so that statement no longer
-  works via [`sq sql`](https://sq.io/docs/cmd/sql); use `sq`'s
-  [`--xlsx`](https://sq.io/docs/output#xlsx) output to write Excel files. See the
-  [driver docs](https://sq.io/docs/drivers/duckdb#extensions).
-- ☢️ `sq` is now built with Go 1.27, which requires macOS 13 Ventura or later. macOS 12 Monterey is
-  no longer supported.
-- [#1165]: A duration option set on a source is now displayed in its canonical form. A source
-  configured with `conn.max-idle-time: 100s` shows as `1m40s` in
-  [`sq ls`](https://sq.io/docs/cmd/ls) `-v` and `sq config ls --src`.
-- [#1285]: The `neilotoole/sq` Homebrew tap is retired, and releases are no longer published to it.
-  Install with `brew install sq`, the homebrew-core formula. An existing tap install switches to the
-  core formula on the next `brew update`. Homebrew no longer builds bottles for Intel Macs, so
-  `brew install sq` builds from source there. Intel Mac users can instead download the `macos-amd64`
-  binary from [GitHub releases](https://github.com/neilotoole/sq/releases).
-- [`sq version -v`](https://sq.io/docs/cmd/version) makes a newer release stand out, showing it in
-  bold on a yellow background. If the Homebrew lookup is slow or unreachable, `sq version` falls
-  back to the last successful result, if it is less than 24 hours old.
+- [#1459]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is now
+  built on Alpine Linux 3.24, up from 3.19, which no longer receives security fixes. The database
+  client tools in the image are newer as a result: `psql` 16.11 to 18.7, the MariaDB `mysql`
+  client 10.11 to 11.8, `sqlite3` 3.44 to 3.53, and `sqlcmd` and `bcp` 18.3 to 18.7. MariaDB 11.8
+  deprecates the `mysql` command name in favor of `mariadb`: `mysql` still works, but prints a
+  warning.
+
+  👉 The MariaDB client now requires TLS and verifies the server's certificate by default. A
+  connection to a server without TLS fails with `SSL is required, but the server does not support
+  it`, and one to a server with a self-signed certificate, such as MySQL's auto-generated one,
+  fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
+  TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
 
 ### Fixed
 
-- [#1151]: Opening a DuckDB source is much faster, and no longer needs network access on a machine
-  with an empty extension cache.
-- [#1165]: A source-level option was ignored once `sq` reloaded its config, silently falling back to
-  the option's default. This affected the duration options that can be set per source, such as
-  `conn.max-idle-time`, `conn.max-lifetime` and `http.request.timeout`.
-- [#1209]: Reading an option now accepts the value in the form the config file stores it, instead of
-  silently falling back to the option's default when the value had not been normalized first. As
-  part of this, `log.level` set to an integer works, where previously it was rejected.
-- [#1220]: A source location's inline password could be written to the debug log in cleartext. This
-  affected ClickHouse sources whose location omitted the port, and SQLite and DuckDB sources
-  carrying an `_auth_pass` query param when added via [`sq add`](https://sq.io/docs/cmd/add).
+- [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
+  It previously failed with `Plugin caching_sha2_password could not be loaded`.
+- [#1463]: On Windows, when reading a source failed partway through a cross-source join, `sq` could
+  fail to delete the join's temporary database file, because the file was still open.
+
+## [v0.56.0] - 2026-12-02
+
+### Added
+
+- [#1369], [#1409], [#1421], [#1423]: More engine versions are tested:
+  [Oracle](https://sq.io/docs/drivers/oracle#supported-versions) 21c as well as 26ai; MariaDB 10.11,
+  11.8 and 12, via the [MySQL](https://sq.io/docs/drivers/mysql#supported-versions) driver;
+  [SQL Server](https://sq.io/docs/drivers/sqlserver) 2017 as well as 2019 and 2022; and
+  [ClickHouse](https://sq.io/docs/drivers/clickhouse) 25.8, 26.3, 26.8 and 26.11.
+- [#1007]: The `sq` container image is now also published to Docker Hub as
+  [`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq), alongside
+  [`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq). The image now ships
+  with SLSA build provenance and an SPDX SBOM.
+
+### Changed
+
+- ☢️ [#1409]: The ClickHouse driver now requires ClickHouse 25.8 or later. It was documented as
+  supporting v25+, but 25.3 and earlier lack the `UPDATE` statement the driver uses.
+- [#1151]: Opening a [DuckDB](https://sq.io/docs/drivers/duckdb#extensions) source is much faster
+  and no longer needs network access, because extensions not built into `sq` now load on first
+  use.
+- [#1416]: An invalid option value in the config file, such as `conn.open-timeout: 10x`, no longer
+  stops every `sq` command from running. The value is ignored, a warning is logged, and the
+  option's default is used. A command that saves the config, such as
+  [`sq add`](https://sq.io/docs/cmd/add), still fails until the value is corrected, for example
+  with [`sq config set`](https://sq.io/docs/cmd/config-set).
+- [#1285]: The legacy `neilotoole/sq` Homebrew tap is retired. Anyone who installed `sq` from that
+  tap is moved to the [homebrew-core formula](https://formulae.brew.sh/formula/sq)
+  (`brew install sq`) on their next `brew update`. Homebrew no longer builds bottles for Intel Macs,
+  so `brew install sq` builds from source there. To skip the build, download the `macos-amd64`
+  binary from [GitHub releases](https://github.com/neilotoole/sq/releases).
+- ☢️ [#1435]: `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in
+  the Go standard library. Go 1.27 only officially supports macOS 13 Ventura and later. `sq` might
+  keep working on older macOS versions, but no promises.
+- [#1235]: [`sq version -v`](https://sq.io/docs/cmd/version) makes a newer release stand out, if one
+  is available. (🫡: [@drluckyspin](https://github.com/drluckyspin))
+
+### Fixed
+
+- ☢️ [#1422], [#1423], [#1428]: [`sq inspect`](https://sq.io/docs/inspect) output for MariaDB has
+  changed, so anything that relies on the old output may need updating. A nullable column with no
+  declared default now has no default value, as on MySQL. It was reported with a default of `NULL`.
+  - Foreign keys and `CHECK` constraints could also be wrong or duplicated.
+  - On MySQL too, inspect of a whole source failed if a table had a `UNIQUE` key and a foreign key
+    of the same name.
+- ☢️ [#1286], [#1287], [#1369]: `sq inspect` output for Oracle has changed, so anything that relies
+  on the old output may need updating. Column types now match the declaration (`TIMESTAMP(6)`, not
+  `TIMESTAMP(6)(11)`), and `base_type` is populated, where it was always empty.
+  (🫡: [@mvanhorn](https://github.com/mvanhorn))
+  - Multi-row [`--insert`](https://sq.io/docs/output#insert) no longer fails with `ORA-00933` on
+    versions before 23ai.
+- [#1409]: ClickHouse fixes. `sq inspect` missed or truncated some `CHECK` constraints, and the
+  `istartswith` and `iendswith` functions failed on 25.8.
+- [#1300], [#1311]: SQLite fixes. `sq inspect` resolves a table name case-insensitively, as a query
+  does, and includes virtual tables such as FTS5 in the table count.
+  (🫡: [@mvanhorn](https://github.com/mvanhorn))
+- [#1392], [#1420]: Two ingest bugs could make every query of a source fail with a scan error: an
+  Excel sheet with blank rows above its header row, and a JSON file containing an integer too large
+  for 64 bits. (🫡: [@dmitriybabichev](https://github.com/dmitriybabichev))
+  - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
+    is cleared with [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear).
+- [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by
+  Excel's "CSV UTF-8" export, no longer corrupts the first column name. An empty file reports
+  `has no data` instead of panicking. A header-only file ingests as an empty table. On Windows and
+  in the `sq` container image, `sq add` of a small TSV file no longer fails with
+  `unable to determine driver type`. (🫡: [@dmitriybabichev](https://github.com/dmitriybabichev),
+  [@56steve](https://github.com/56steve))
+- [#1220]: A source location's inline password could be written to the debug log in cleartext, for
+  some ClickHouse, SQLite and DuckDB sources.
+- [#1416]: Edge cases of [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) no
+  longer cause mistyped columns, `no records` errors or panics. A header row and blank Excel rows
+  no longer count toward the sample, and `sq config set` rejects a value below 1.
 - [#1225]: A malformed selector inside `order_by()` is now reported, instead of being silently
-  dropped and the query running unordered.
-- [#1300]: [`sq inspect`](https://sq.io/docs/inspect) now counts virtual tables, such as SQLite FTS5
-  tables, in a source's table count. They were listed but not counted.
+  dropped and the query running unordered. (🫡: [@no-hup](https://github.com/no-hup))
+- [#1165], [#1209]: A duration option set on a source, such as `conn.max-idle-time`, was silently
+  ignored once `sq` reloaded its config. (🫡: [@no-hup](https://github.com/no-hup))
 
 ## [v0.55.0] - 2026-09-09
 
@@ -343,9 +393,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     for additional info.
   - Kudos to [@drluckyspin](https://github.com/drluckyspin) for the ClickHouse work.
 
-[#503]: https://github.com/neilotoole/sq/pull/503
-[v0.50.0]: https://github.com/neilotoole/sq/compare/v0.49.0...v0.50.0
-
 ## [v0.49.0] - 2026-02-14
 
 ### Changed
@@ -389,9 +436,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     out). There's future work to be done to improve how `sq` stamps the config schema version in
     `sq.yml` (currently it uses the build version rather than tracking actual config schema
     changes).
-
-[homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
-[legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 
 ## [v0.48.11] - 2026-01-18
 
@@ -1405,7 +1449,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
   $ sq --arg first TOM '.actor | .first_name == $first'
   ```
 
-### Changes
+### Changed
 
 - Use `--md` instead of `--markdown` for outputting Markdown.
 
@@ -1712,6 +1756,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#499]: https://github.com/neilotoole/sq/issues/499
 [#501]: https://github.com/neilotoole/sq/pull/501
 [#502]: https://github.com/neilotoole/sq/pull/502
+[#503]: https://github.com/neilotoole/sq/pull/503
 [#504]: https://github.com/neilotoole/sq/issues/504
 [#506]: https://github.com/neilotoole/sq/issues/506
 [#520]: https://github.com/neilotoole/sq/issues/520
@@ -1801,7 +1846,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#986]: https://github.com/neilotoole/sq/issues/986
 [#994]: https://github.com/neilotoole/sq/pull/994
 [#1007]: https://github.com/neilotoole/sq/issues/1007
-[#1013]: https://github.com/neilotoole/sq/issues/1013
 [#1017]: https://github.com/neilotoole/sq/issues/1017
 [#1136]: https://github.com/neilotoole/sq/issues/1136
 [#1151]: https://github.com/neilotoole/sq/issues/1151
@@ -1809,8 +1853,30 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1209]: https://github.com/neilotoole/sq/issues/1209
 [#1225]: https://github.com/neilotoole/sq/issues/1225
 [#1220]: https://github.com/neilotoole/sq/issues/1220
+[#1235]: https://github.com/neilotoole/sq/pull/1235
 [#1285]: https://github.com/neilotoole/sq/issues/1285
+[#1286]: https://github.com/neilotoole/sq/issues/1286
+[#1287]: https://github.com/neilotoole/sq/issues/1287
+[#1369]: https://github.com/neilotoole/sq/issues/1369
 [#1300]: https://github.com/neilotoole/sq/issues/1300
+[#1311]: https://github.com/neilotoole/sq/issues/1311
+[#1375]: https://github.com/neilotoole/sq/pull/1375
+[#1386]: https://github.com/neilotoole/sq/issues/1386
+[#1409]: https://github.com/neilotoole/sq/pull/1409
+[#1392]: https://github.com/neilotoole/sq/pull/1392
+[#1414]: https://github.com/neilotoole/sq/issues/1414
+[#1416]: https://github.com/neilotoole/sq/pull/1416
+[#1420]: https://github.com/neilotoole/sq/issues/1420
+[#1421]: https://github.com/neilotoole/sq/pull/1421
+[#1422]: https://github.com/neilotoole/sq/issues/1422
+[#1423]: https://github.com/neilotoole/sq/issues/1423
+[#1428]: https://github.com/neilotoole/sq/pull/1428
+[#1434]: https://github.com/neilotoole/sq/pull/1434
+[#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1459]: https://github.com/neilotoole/sq/issues/1459
+[#1463]: https://github.com/neilotoole/sq/issues/1463
+[homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
+[legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4
@@ -1884,3 +1950,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.54.0]: https://github.com/neilotoole/sq/compare/v0.53.0...v0.54.0
 [v0.54.1]: https://github.com/neilotoole/sq/compare/v0.54.0...v0.54.1
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
+[v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0

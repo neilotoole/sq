@@ -94,7 +94,8 @@ func (op Opt) DefaultAny() any {
 }
 
 // Get returns op's value in o. If o is nil, or no value
-// is set, op's default value is returned.
+// is set, op's default value is returned. The default is also returned if
+// the value isn't a valid Format, or if op's validator rejects it.
 func (op Opt) Get(o options.Options) Format {
 	if o == nil {
 		return op.defaultVal
@@ -107,6 +108,10 @@ func (op Opt) Get(o options.Options) Format {
 
 	f, err := op.convert(v)
 	if err != nil {
+		return op.defaultVal
+	}
+
+	if op.validFn != nil && op.validFn(f) != nil {
 		return op.defaultVal
 	}
 

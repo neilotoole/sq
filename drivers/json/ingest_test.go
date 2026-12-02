@@ -201,6 +201,32 @@ func TestIngestJSONL_Flat(t *testing.T) {
 			wantCols:  []string{"a", "b"},
 			wantKinds: []kind.Kind{kind.Float, kind.Int},
 		},
+		{
+			// A round number too large for an int64 used to be converted to
+			// int64 (overflowing), so the column was int but held a float
+			// and the query failed with a scan error.
+			name:      "int_overflow",
+			input:     `{"a": 12345678901234567890}`,
+			wantRows:  1,
+			wantCols:  []string{"a"},
+			wantKinds: []kind.Kind{kind.Float},
+		},
+		{
+			name: "int_overflow_later_row",
+			input: `{"a": 1}
+{"a": 12345678901234567890}`,
+			wantRows:  2,
+			wantCols:  []string{"a"},
+			wantKinds: []kind.Kind{kind.Float},
+		},
+		{
+			name: "int_max_float",
+			input: `{"a": 9223372036854775807}
+{"a": -9223372036854775808}`,
+			wantRows:  2,
+			wantCols:  []string{"a"},
+			wantKinds: []kind.Kind{kind.Float},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -253,6 +279,153 @@ func TestIngestJSON_Flat(t *testing.T) {
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCount, len(sink.Recs))
+}
+
+// TestIngest_IntOverflow verifies that, for each of JSON, JSONL and JSONA,
+// a round number outside the int64 range is ingested as a float (instead of
+// overflowing an int64 column), and that numbers inside the range still
+// ingest as int.
+func TestIngest_IntOverflow(t *testing.T) {
+	t.Parallel()
+
+	// Each test case is a single column "a", one row per element of nums.
+	testCases := []struct {
+		name     string
+		nums     []string
+		wantKind kind.Kind
+		wantVals []any
+	}{
+		{
+			name:     "fits",
+			nums:     []string{"1", "9223372036854774784"},
+			wantKind: kind.Int,
+			wantVals: []any{int64(1), int64(9223372036854774784)},
+		},
+		{
+			name:     "fits_negative",
+			nums:     []string{"-1", "-9223372036854774784"},
+			wantKind: kind.Int,
+			wantVals: []any{int64(-1), int64(-9223372036854774784)},
+		},
+		{
+			name:     "round_exponent_fits",
+			nums:     []string{"1e18"},
+			wantKind: kind.Int,
+			wantVals: []any{int64(1e18)},
+		},
+		{
+			name:     "overflow",
+			nums:     []string{"12345678901234567890"},
+			wantKind: kind.Float,
+			wantVals: []any{12345678901234567890.0},
+		},
+		{
+			name:     "overflow_negative",
+			nums:     []string{"-12345678901234567890"},
+			wantKind: kind.Float,
+			wantVals: []any{-12345678901234567890.0},
+		},
+		{
+			name:     "overflow_first_row",
+			nums:     []string{"12345678901234567890", "1"},
+			wantKind: kind.Float,
+			wantVals: []any{12345678901234567890.0, 1.0},
+		},
+		{
+			name:     "overflow_later_row",
+			nums:     []string{"1", "12345678901234567890"},
+			wantKind: kind.Float,
+			wantVals: []any{1.0, 12345678901234567890.0},
+		},
+		{
+			// 9223372036854775807 rounds up to 2^63 as a float64.
+			name:     "int64_max",
+			nums:     []string{"9223372036854775807"},
+			wantKind: kind.Float,
+			wantVals: []any{float64(1 << 63)},
+		},
+		{
+			name:     "int64_min",
+			nums:     []string{"-9223372036854775808"},
+			wantKind: kind.Float,
+			wantVals: []any{float64(-(1 << 63))},
+		},
+		{
+			name:     "exponent_overflow",
+			nums:     []string{"1e19", "-1e300"},
+			wantKind: kind.Float,
+			wantVals: []any{1e19, -1e300},
+		},
+	}
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		inputFn  func(nums []string) string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			inputFn: func(nums []string) string {
+				objs := make([]string, len(nums))
+				for i, n := range nums {
+					objs[i] = `{"a": ` + n + `}`
+				}
+				return "[" + strings.Join(objs, ",\n") + "]"
+			},
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			inputFn: func(nums []string) string {
+				lines := make([]string, len(nums))
+				for i, n := range nums {
+					lines[i] = `{"a": ` + n + `}`
+				}
+				return strings.Join(lines, "\n")
+			},
+		},
+		{
+			name:     "jsona",
+			ingestFn: json.IngestJSONA,
+			inputFn: func(nums []string) string {
+				lines := make([]string, len(nums))
+				for i, n := range nums {
+					lines[i] = "[" + n + "]"
+				}
+				return strings.Join(lines, "\n")
+			},
+		},
+	}
+
+	for _, format := range formats {
+		for _, tc := range testCases {
+			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				input := format.inputFn(tc.nums)
+				newRdrFn := func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(input)), nil
+				}
+
+				th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+				job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
+				require.NoError(t, format.ingestFn(th.Context, job))
+
+				sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
+				require.NoError(t, err)
+				require.Equal(t, []string{"a"}, sink.RecMeta.Names())
+				require.Equal(t, []kind.Kind{tc.wantKind}, sink.RecMeta.Kinds())
+
+				gotVals := make([]any, len(sink.Recs))
+				for i, rec := range sink.Recs {
+					require.Len(t, rec, 1)
+					gotVals[i] = rec[0]
+				}
+				require.Equal(t, tc.wantVals, gotVals)
+			})
+		}
+	}
 }
 
 func TestScanObjectsInArray(t *testing.T) {

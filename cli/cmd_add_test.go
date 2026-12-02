@@ -240,6 +240,11 @@ func TestCmdAdd(t *testing.T) {
 			wantType:      drivertype.MySQL,
 		},
 		{
+			locFromHandle: sakila.Maria,
+			wantHandle:    "@sakila",
+			wantType:      drivertype.MySQL,
+		},
+		{
 			loc:        proj.Abs(sakila.PathCSVActor),
 			handle:     source.StdinHandle, // reserved handle
 			wantAddErr: true,
