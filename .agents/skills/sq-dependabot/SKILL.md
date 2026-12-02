@@ -147,7 +147,7 @@ Rolls up the N open Dependabot PRs into one change.
 | Package | From | To | Supersedes |
 | ------- | ---- | -- | ---------- |
 
-`bun.lock` was regenerated with Bun 1.4.4 (the `netlify.toml` pin).
+`bun.lock` was regenerated with the pinned Bun (`BUN_VERSION` in `netlify.toml`).
 
 ## Not included
 
