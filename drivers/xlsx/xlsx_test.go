@@ -606,6 +606,78 @@ func TestIngestSampleSkipsBlankRows(t *testing.T) {
 	require.Equal(t, kind.Int, col.Kind)
 }
 
+// TestIngestLateValue verifies that a cell value after the sample that doesn't
+// fit its column's detected kind changes the column's kind, instead of being
+// stored in a column it doesn't fit, which made every query of the sheet fail
+// with a scan error. Each case is ingested with ingest.sample-size set to 1, so
+// that only the first data row is sampled, and must produce the same kinds and
+// data as when every row is sampled.
+func TestIngestLateValue(t *testing.T) {
+	testCases := []struct {
+		name     string
+		vals     []any
+		wantKind kind.Kind
+	}{
+		{"int_then_decimal", []any{1, 2, 1.5}, kind.Decimal},
+		{"int_then_text", []any{1, 2, "abc"}, kind.Text},
+		{"bool_then_text", []any{true, false, "abc"}, kind.Text},
+		{"int_fits", []any{1, 2, 3}, kind.Int},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			const sheet = "Sheet1"
+			require.NoError(t, xf.SetCellValue(sheet, "A1", "a"))
+			for i, v := range tc.vals {
+				require.NoError(t, xf.SetCellValue(sheet, fmt.Sprintf("A%d", i+2), v))
+			}
+			fp := filepath.Join(t.TempDir(), "late.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			wantKinds, wantData := ingestXLSXKindsData(t, fp, sheet, 0)
+			require.Equal(t, []kind.Kind{tc.wantKind}, wantKinds)
+
+			gotKinds, gotData := ingestXLSXKindsData(t, fp, sheet, 1)
+			require.Equal(t, wantKinds, gotKinds)
+			require.Equal(t, wantData, gotData)
+		})
+	}
+}
+
+// ingestXLSXKindsData ingests the file at fp, which has a header row, and
+// returns the kinds of sheet's columns, and its data as CSV records. If
+// sampleSize is non-zero, it sets ingest.sample-size on the source.
+func ingestXLSXKindsData(t *testing.T, fp, sheet string, sampleSize int) ([]kind.Kind, [][]string) {
+	t.Helper()
+	ctx := context.Background()
+	// A distinct handle per ingest keeps one ingest from reusing another's
+	// cached result.
+	handle := "@late_" + strconv.Itoa(sampleSize)
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, "--ingest.header=true", fp))
+	if sampleSize != 0 {
+		tr = testrun.New(ctx, t, tr)
+		require.NoError(t, tr.Exec("config", "set", "--src", handle,
+			driver.OptIngestSampleSize.Key(), strconv.Itoa(sampleSize)))
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	kinds := make([]kind.Kind, len(tblMeta.Columns))
+	for i, col := range tblMeta.Columns {
+		kinds[i] = col.Kind
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", "--header=false", handle+"."+sheet))
+	return kinds, tr.BindCSV()
+}
+
 // TestIngestSampleSizeMax verifies that the largest accepted
 // ingest.sample-size works with an explicit header: the header adjustment
 // must not overflow and leave the sample empty.

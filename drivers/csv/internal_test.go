@@ -85,7 +85,7 @@ func Test_detectColKinds(t *testing.T) {
 
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.name), func(t *testing.T) {
-			gotKinds, _, gotErr := detectColKinds(tc.recs)
+			gotKinds, _, _, gotErr := detectColKinds(tc.recs)
 			if tc.wantErr {
 				require.Error(t, gotErr)
 				return

@@ -343,5 +343,11 @@ Key considerations:
   [`csv/ingest.go`](../drivers/csv/ingest.go) for an example.
 - **Type detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
+  Types are detected from a sample of the data (`ingest.sample-size` rows), so
+  pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from
+  the sample's detectors, and call `driver.WidenIngestColKinds` after the insert.
+  Otherwise a later value that doesn't fit its column, such as `1.5` in an int
+  column, is stored anyway and every query of the source fails with a scan
+  error.
 - **Header detection**: For tabular formats, detect whether the first row
   contains headers. See [`csv/detect_header.go`](../drivers/csv/detect_header.go).

@@ -34,7 +34,11 @@ type sheetTable struct {
 	sheet             *xSheet
 	def               *schema.Table
 	colIngestMungeFns []kind.MungeFunc
-	hasHeaderRow      bool
+	// colDetectors holds the kind detector for each column, which holds the
+	// sample that the column's kind was detected from. It is nil if the sheet
+	// has no data rows.
+	colDetectors []*kind.Detector
+	hasHeaderRow bool
 }
 
 // xSheet encapsulates access to a worksheet.
@@ -205,6 +209,7 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 	defer lg.WarnIfCloseError(log, msgCloseRowIter, iter)
 
 	var cells []string
+	widener := kind.NewWidener(destColKinds, sheetTbl.colDetectors)
 
 	// headerSkipped is set once the header row has been skipped. The header
 	// is the first non-empty row, as in loadSampleRows, not the first
@@ -231,6 +236,7 @@ LOOP:
 			continue
 		}
 
+		widener.CheckStrings(cells)
 		rec := rowToRecord(ctx, destColKinds, sheetTbl.colIngestMungeFns, sheet.name, i, cells)
 		if err = bi.Munge(rec); err != nil {
 			close(bi.RecordCh)
@@ -262,6 +268,10 @@ LOOP:
 
 	if err = iter.Error(); err != nil {
 		return errz.Wrap(err, "excel: sheet iterator")
+	}
+
+	if err = driver.WidenIngestColKinds(ctx, drvr, conn, tblDef.Name, tblDef.ColNames(), widener); err != nil {
+		return err
 	}
 
 	log.Debug("Inserted rows from sheet into table",
@@ -372,6 +382,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	colNames := make([]string, maxCols)
 	colKinds := make([]kind.Kind, maxCols)
 	colIngestMungeFns := make([]kind.MungeFunc, maxCols)
+	var colDetectors []*kind.Detector
 
 	firstDataRow := 0
 
@@ -397,7 +408,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	} else {
 		// we have at least one data row, let's get the column types
 		var err error
-		colKinds, colIngestMungeFns, err = detectSheetColumnKinds(sheet, firstDataRow)
+		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(sheet, firstDataRow)
 		if err != nil {
 			return nil, err
 		}
@@ -425,6 +436,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 		def:               tblDef,
 		hasHeaderRow:      hasHeader,
 		colIngestMungeFns: colIngestMungeFns,
+		colDetectors:      colDetectors,
 	}, nil
 }
 

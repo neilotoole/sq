@@ -17,9 +17,10 @@ import (
 )
 
 // execInsert inserts the CSV records in readAheadRecs (followed by records
-// from the csv.Reader) via recw. The caller should wait on recw to complete.
+// from the csv.Reader) via recw. Each record is also checked by widener, before
+// it is munged. The caller should wait on recw to complete.
 func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta,
-	mungers []kind.MungeFunc, readAheadRecs [][]string, r *csv.Reader,
+	mungers []kind.MungeFunc, widener *kind.Widener, readAheadRecs [][]string, r *csv.Reader,
 ) error {
 	ctx, cancelFn := context.WithCancel(ctx)
 	// We don't do "defer cancelFn" here. The cancelFn is passed
@@ -34,6 +35,8 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 	// Before we continue reading from CSV, we first write out
 	// any CSV records we read earlier.
 	for i := range readAheadRecs {
+		widener.CheckStrings(readAheadRecs[i])
+
 		var rec []any
 		if rec, err = mungeCSV2InsertRecord(ctx, mungers, readAheadRecs[i]); err != nil {
 			return err
@@ -61,6 +64,8 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 			cancelFn()
 			return errz.Wrap(err, "read from CSV data source")
 		}
+
+		widener.CheckStrings(csvRecord)
 
 		var rec []any
 		if rec, err = mungeCSV2InsertRecord(ctx, mungers, csvRecord); err != nil {

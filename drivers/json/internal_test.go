@@ -71,7 +71,7 @@ func TestDetectColKindsJSONA(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, f.Close()) })
 
-			kinds, _, err := detectColKindsJSONA(context.Background(), f, 1000)
+			kinds, _, _, err := detectColKindsJSONA(context.Background(), f, 1000)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantKinds, kinds)
 		})

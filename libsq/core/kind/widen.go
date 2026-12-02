@@ -1,0 +1,263 @@
+package kind
+
+import (
+	stdj "encoding/json"
+	"math/big"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/neilotoole/sq/libsq/core/stringz"
+)
+
+// Widener checks the values of columns whose kinds were detected from a
+// sample, such as the first rows of a file, against those kinds. A value that
+// doesn't fit its column's kind, such as 1.5 in an Int column, means the column
+// must widen to a kind that fits every value. Widener reports those columns,
+// and the kind that each should become: the kind that would have been
+// detected had every value been in the sample.
+//
+// Columns of kind Text, Null or Unknown never widen. Nor do columns of the time
+// kinds: a value of one of those kinds is parsed by its column's MungeFunc,
+// which reports a value that doesn't fit.
+//
+// A Widener is not safe for concurrent use.
+type Widener struct {
+	kinds     []Kind
+	detectors []*Detector
+
+	// cands caches each detector's candidate kinds, so that checking a value
+	// needn't look them up. An element is invalid after its detector samples
+	// a value.
+	cands []candidates
+
+	// dirty is true for each column whose detector has sampled a value
+	// passed to Check.
+	dirty []bool
+}
+
+// NewWidener returns a Widener for columns whose kinds were detected by
+// detectors. The kinds may differ from what the detectors report, for example
+// where the caller has replaced Null with Text. Each detector must still hold
+// the samples its kind was detected from: the Widener passes it each later
+// value that would change it. The caller must not otherwise use the detectors
+// after this call.
+func NewWidener(kinds []Kind, detectors []*Detector) *Widener {
+	return &Widener{
+		kinds:     kinds,
+		detectors: detectors,
+		cands:     make([]candidates, len(kinds)),
+		dirty:     make([]bool, len(kinds)),
+	}
+}
+
+// Check checks each value of rec against the column at the same index. It
+// must be passed each value the same way the column's detector was, for
+// example after the same conversion. A value beyond the last column is
+// ignored.
+func (w *Widener) Check(rec []any) {
+	for i, v := range rec {
+		if i >= len(w.kinds) || i >= len(w.detectors) {
+			return
+		}
+
+		if w.widens(i) && !w.candidates(i).keeps(v) {
+			w.sample(i, v)
+		}
+	}
+}
+
+// CheckStrings is Check for a record of string values, such as a CSV record.
+func (w *Widener) CheckStrings(rec []string) {
+	for i, s := range rec {
+		if i >= len(w.kinds) || i >= len(w.detectors) {
+			return
+		}
+
+		if w.widens(i) && !w.candidates(i).keepsStr(s) {
+			w.sample(i, s)
+		}
+	}
+}
+
+// widens returns true if column i is of a kind that can widen.
+func (w *Widener) widens(i int) bool {
+	switch w.kinds[i] { //nolint:exhaustive
+	case Text, Null, Unknown, Time, Date, Datetime:
+		return false
+	default:
+		return true
+	}
+}
+
+// candidates returns the candidate kinds of column i's detector.
+func (w *Widener) candidates(i int) *candidates {
+	c := &w.cands[i]
+	if !c.valid {
+		*c = w.detectors[i].candidates()
+	}
+	return c
+}
+
+// sample samples v with column i's detector.
+func (w *Widener) sample(i int, v any) {
+	w.detectors[i].Sample(v)
+	w.cands[i].valid = false
+	w.dirty[i] = true
+}
+
+// Widened returns the index of each column that must widen to fit a value
+// passed to Check, and the kind that each of those columns should become.
+func (w *Widener) Widened() (cols []int, kinds []Kind, err error) {
+	for i, dirty := range w.dirty {
+		if !dirty {
+			continue
+		}
+
+		var k Kind
+		if k, _, err = w.detectors[i].Detect(); err != nil {
+			return nil, nil, err
+		}
+
+		if k == Null || k == Unknown {
+			k = Text
+		}
+
+		if k != w.kinds[i] {
+			cols = append(cols, i)
+			kinds = append(kinds, k)
+		}
+	}
+
+	return cols, kinds, nil
+}
+
+// candidates is a snapshot of a Detector's state: the kinds it still
+// considers, and the flags that affect what it detects.
+type candidates struct {
+	valid       bool
+	dirty       bool
+	foundString bool
+
+	isInt, isDecimal, isFloat, isBool bool
+
+	// isTime is true if any of the time kinds is a candidate.
+	isTime bool
+
+	// n is the count of candidate kinds.
+	n int
+}
+
+// candidates returns a snapshot of d's candidate kinds.
+func (d *Detector) candidates() candidates {
+	return candidates{
+		valid:       true,
+		dirty:       d.dirty,
+		foundString: d.foundString,
+		isInt:       d.has(Int),
+		isDecimal:   d.has(Decimal),
+		isFloat:     d.has(Float),
+		isBool:      d.has(Bool),
+		isTime:      d.has(Time) || d.has(Date) || d.has(Datetime),
+		n:           len(d.kinds),
+	}
+}
+
+// keeps returns true if sampling v would leave the detector unchanged, so that
+// it need not sample v. Sampling only ever rules out candidate kinds, so a
+// value that rules out none of them can be skipped without changing what the
+// detector detects, now or after later samples. It is a cheaper check than
+// Sample, so that every value of a large source can be checked. It may return
+// false for a value that would leave the detector unchanged, in which case the
+// caller samples the value.
+func (c *candidates) keeps(v any) bool {
+	if v == nil {
+		return true
+	}
+
+	if !c.dirty {
+		// Any non-nil value marks the detector as dirty, which changes what
+		// it detects.
+		return false
+	}
+
+	// For a non-string value, Sample retains only the kinds that the value's
+	// type can be, so the value keeps the detector unchanged if the detector
+	// has no other candidates.
+	switch v := v.(type) {
+	case string:
+		return c.keepsStr(v)
+	case int, int8, int16, int32, int64:
+		return !c.isBool && !c.isTime
+	case float32, float64:
+		return !c.isInt && !c.isBool && !c.isTime
+	case decimal.Decimal:
+		return !c.isInt && !c.isFloat && !c.isBool && !c.isTime
+	case bool:
+		return !c.isInt && !c.isDecimal && !c.isFloat && !c.isTime
+	case time.Time:
+		return !c.isInt && !c.isDecimal && !c.isFloat && !c.isBool
+	case stdj.Number:
+		return c.foundString && !c.isInt && !c.isFloat && !c.isBool && !c.isTime
+	default:
+		return c.n == 0
+	}
+}
+
+// keepsStr is keeps for a string value. It checks s against each candidate
+// kind, as Detector.doSampleString does.
+func (c *candidates) keepsStr(s string) bool {
+	if !c.dirty || !c.foundString {
+		// Sampling s would mark the detector as dirty, or note that it found
+		// a string, either of which changes what it detects.
+		return false
+	}
+
+	if s == "" {
+		// Sample ignores an empty string, apart from noting that it was a
+		// string.
+		return true
+	}
+
+	if c.isTime {
+		// Checking a time kind costs as much as sampling.
+		return false
+	}
+
+	// An integer literal is also a valid decimal and float literal, so for the
+	// common case, a column of integers, one parse covers three kinds.
+	isInt := false
+	if c.isInt || c.isDecimal || c.isFloat {
+		_, err := strconv.ParseInt(s, 10, 64)
+		isInt = err == nil
+	}
+
+	if c.isInt && !isInt {
+		return false
+	}
+
+	if c.isDecimal && !isInt {
+		if strings.ContainsAny(s, "eE") {
+			return false
+		}
+		if _, _, err := big.ParseFloat(s, 10, 64, 0); err != nil {
+			return false
+		}
+	}
+
+	if c.isFloat && !isInt {
+		if _, err := strconv.ParseFloat(s, 64); err != nil {
+			return false
+		}
+	}
+
+	if c.isBool {
+		if _, err := stringz.ParseBool(s); err != nil {
+			return false
+		}
+	}
+
+	return true
+}

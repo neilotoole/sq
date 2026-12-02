@@ -288,10 +288,9 @@ func TestIngestJSON_Flat(t *testing.T) {
 // overflowing an int64 column), and that numbers inside the range still
 // ingest as int.
 //
-// JSON and JSONL also run each case with a sample size of 1, so that every
-// row after the first arrives after the schema has been created. A value that
-// doesn't fit the column's kind must then change the column's kind. JSONA is
-// not run that way: it fixes its column kinds from the sample.
+// Each case also runs with a sample size of 1, so that every row after the
+// first arrives after the column kinds have been detected. A value that
+// doesn't fit its column's kind must then change the column's kind.
 func TestIngest_IntOverflow(t *testing.T) {
 	t.Parallel()
 
@@ -420,7 +419,7 @@ func TestIngest_IntOverflow(t *testing.T) {
 		},
 		{
 			name:        "jsona",
-			sampleSizes: []int{0},
+			sampleSizes: []int{0, 1},
 			ingestFn:    json.IngestJSONA,
 			inputFn: func(nums []string) string {
 				lines := make([]string, len(nums))

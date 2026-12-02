@@ -4,7 +4,11 @@ import (
 	"context"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/templatez"
 )
 
@@ -61,7 +65,8 @@ var OptIngestSampleSize = options.NewInt(
 	},
 	"Ingest data sample size for type detection",
 	`Specify the number of samples that a detector should take to determine type.
-Must be at least 1.`,
+Must be at least 1. A value after the sample that doesn't fit its column's
+type changes the column to a type that fits, for example from int to decimal.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )
@@ -125,4 +130,40 @@ func MungeIngestColNames(ctx context.Context, ogColNames []string) (colNames []s
 	}
 
 	return doMungeColNames(tpl, ogColNames)
+}
+
+// WidenIngestColKinds alters the kind of each column of table tbl in db that
+// w reports as widened, after the ingest into tbl has finished. The elements
+// of colNames are tbl's column names, in the order of the values that were
+// passed to w.
+//
+// An ingester detects column kinds from a sample of the data, creates the
+// table, and then inserts every row. A value after the sample can then be
+// inserted into a column that it doesn't fit, such as 1.5 into an int column.
+// The ingest cache DB (SQLite) stores such a value, as it accepts any value in
+// any column, but reading it back as the column's kind fails. Altering the
+// column to the kind that fits every value fixes that.
+func WidenIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string, colNames []string,
+	w *kind.Widener,
+) error {
+	cols, kinds, err := w.Widened()
+	if err != nil || len(cols) == 0 {
+		return err
+	}
+
+	names := make([]string, len(cols))
+	for i, col := range cols {
+		if col >= len(colNames) {
+			return errz.Errorf("ingest: widen column kinds: no name for column %d of table {%s}", col, tbl)
+		}
+		names[i] = colNames[col]
+	}
+
+	if err = drvr.AlterTableColumnKinds(ctx, db, tbl, names, kinds); err != nil {
+		return err
+	}
+
+	lg.FromContext(ctx).Debug("Widened column kinds to fit values after the ingest sample",
+		lga.Table, tbl, lga.Col, names, lga.Kind, kinds)
+	return nil
 }

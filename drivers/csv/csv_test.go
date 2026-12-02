@@ -387,6 +387,72 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 	}
 }
 
+// TestIngest_LateValue verifies that a value after the sample that doesn't fit
+// its column's detected kind changes the column's kind, instead of being stored
+// in a column it doesn't fit, which made every query of the source fail with a
+// scan error. Each case is ingested with ingest.sample-size set to 1, so that
+// only the first row is sampled, and must produce the same kinds and data as
+// when every row is sampled.
+func TestIngest_LateValue(t *testing.T) {
+	testCases := []struct {
+		name     string
+		content  string
+		wantKind kind.Kind
+	}{
+		{"int_then_decimal", "a\n1\n2\n1.5\n", kind.Decimal},
+		{"int_then_exponent", "a\n1\n2\n1e3\n", kind.Float},
+		{"int_then_text", "a\n1\n2\nabc\n", kind.Text},
+		{"decimal_then_text", "a\n1.5\n2.5\nabc\n", kind.Text},
+		{"bool_then_text", "a\ntrue\nfalse\nabc\n", kind.Text},
+		{"int_fits", "a\n1\n2\n3\n", kind.Int},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantKinds, wantData := ingestCSVKindsData(t, tc.content, 0)
+			require.Equal(t, []kind.Kind{tc.wantKind}, wantKinds)
+
+			gotKinds, gotData := ingestCSVKindsData(t, tc.content, 1)
+			require.Equal(t, wantKinds, gotKinds)
+			require.Equal(t, wantData, gotData)
+		})
+	}
+}
+
+// ingestCSVKindsData ingests content as a CSV source with a header row, and
+// returns the kinds of its columns, and its data as CSV records. If sampleSize
+// is non-zero, it sets ingest.sample-size on the source.
+func ingestCSVKindsData(t *testing.T, content string, sampleSize int) ([]kind.Kind, [][]string) {
+	t.Helper()
+	ctx := context.Background()
+	// A distinct handle per ingest keeps one ingest from reusing another's
+	// cached result.
+	handle := "@late_" + stringz.Uniq8()
+	fp := filepath.Join(t.TempDir(), "data.csv")
+	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle, "--ingest.header"))
+	if sampleSize != 0 {
+		tr = testrun.New(ctx, t, tr)
+		require.NoError(t, tr.Exec("config", "set", "--src", handle,
+			driver.OptIngestSampleSize.Key(), strconv.Itoa(sampleSize)))
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", "--json", handle+".data"))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	kinds := make([]kind.Kind, len(tblMeta.Columns))
+	for i, col := range tblMeta.Columns {
+		kinds[i] = col.Kind
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", "--header=false", handle+".data"))
+	return kinds, tr.BindCSV()
+}
+
 // TestIngest_SampleSizeMax verifies that the largest accepted
 // ingest.sample-size works, with or without an explicit header: the header
 // adjustment must not overflow, and the sample buffer must not be
