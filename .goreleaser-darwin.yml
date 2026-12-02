@@ -20,13 +20,22 @@ builds:
       # or the built binaries' minos (checked at release) differ from Go's
       # minimum.
       #
-      # The flag goes in CGO_CFLAGS/CGO_LDFLAGS rather than
+      # The flag goes in the CGO_*FLAGS envars rather than
       # MACOSX_DEPLOYMENT_TARGET: the cgo flags are part of the Go build cache
       # key, but MACOSX_DEPLOYMENT_TARGET is not, so with that envar a warm
       # cache reuses C objects compiled for the runner's version. The "-O2 -g"
-      # prefix keeps Go's default cgo flags, which these replace. See #1435.
+      # prefix keeps Go's default cgo flags, which these replace. CGO_CFLAGS
+      # also covers Objective-C and assembly files; CGO_CXXFLAGS covers C++.
+      #
+      # The binary's minos only reflects the final link, not what each object
+      # was compiled for. -fatal_warnings turns ld's "object file was built
+      # for newer 'macOS' version" warning into a link error, so an object
+      # compiled for a newer macOS (a dropped CFLAGS pin, a prebuilt library)
+      # fails the build. -no_warn_duplicate_libraries silences the harmless
+      # duplicate "-lm" warning, which would otherwise be fatal too. See #1435.
       - CGO_CFLAGS=-O2 -g -mmacosx-version-min=13.0
-      - CGO_LDFLAGS=-O2 -g -mmacosx-version-min=13.0
+      - CGO_CXXFLAGS=-O2 -g -mmacosx-version-min=13.0
+      - CGO_LDFLAGS=-O2 -g -mmacosx-version-min=13.0 -Wl,-fatal_warnings -Wl,-no_warn_duplicate_libraries
     goos:
       - darwin
     goarch:

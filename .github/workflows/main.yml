@@ -61,14 +61,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # The release binaries' minimum macOS version is pinned in
-      # .goreleaser-darwin.yml and must equal Go's own minimum. The release
-      # job checks the built binaries; this checks the pin on every PR, so a
-      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
-      - name: Check minimum macOS version pin
-        if: runner.os == 'macOS'
-        run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
-
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
       # depend on extensions.duckdb.org being reachable. The key carries the
@@ -113,6 +105,15 @@ jobs:
           set -e
           go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
           tparse -all -sort=elapsed -file gotest.out.json
+
+      # The release binaries' minimum macOS version is pinned in
+      # .goreleaser-darwin.yml and must equal Go's own minimum. The release
+      # job checks the built binaries; this checks the pins on every PR, so a
+      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      # Last, and run even if the tests fail, so neither result hides the other.
+      - name: Check minimum macOS version pin
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
 
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches

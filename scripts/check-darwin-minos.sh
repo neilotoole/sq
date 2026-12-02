@@ -4,12 +4,15 @@
 #
 # Usage:
 #   check-darwin-minos.sh <binary>...
-#       Check that each built binary's minos equals Go's minimum. Run by the
-#       binaries-darwin release job on the GoReleaser output.
+#       Check that each built binary's minos equals Go's minimum, for every
+#       architecture in the binary. Run by the binaries-darwin release job on
+#       the GoReleaser output.
 #   check-darwin-minos.sh --config <goreleaser-config>
-#       Check that every -mmacosx-version-min=<ver> pin in the config equals
-#       Go's minimum, without building sq. Cheap enough to run on every PR, so
-#       a Go upgrade that raises Go's minimum fails its own PR instead of the
+#       Check the pins in the config without building sq: CGO_CFLAGS,
+#       CGO_CXXFLAGS and CGO_LDFLAGS must each be set on an uncommented env
+#       line with -mmacosx-version-min equal to Go's minimum, and CGO_LDFLAGS
+#       must carry -Wl,-fatal_warnings. Cheap enough to run on every PR, so a
+#       Go upgrade that raises Go's minimum fails its own PR instead of the
 #       next release.
 #
 # sq is a cgo binary, so its final link is done by clang, which records the
@@ -41,10 +44,15 @@ if [ "$1" = "--config" ]; then
   config="$2"
 fi
 
-# minos prints the minos value of the binary at $1.
+# minos prints the minos value of each architecture in the binary at $1, one
+# per line. A universal binary has one LC_BUILD_VERSION per architecture.
 minos() {
-  otool -l "$1" | awk '/cmd LC_BUILD_VERSION/ {found=1} found && $1 == "minos" {print $2; exit}'
+  otool -arch all -l "$1" | awk '/cmd LC_BUILD_VERSION/ {found=1} found && $1 == "minos" {print $2; found=0}'
 }
+
+# Build the probe with the toolchain this repo selects (go.mod), which may
+# differ from the one GOTOOLCHAIN=auto would pick in the temp dir.
+goversion="$(go env GOVERSION)"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -54,42 +62,63 @@ package main
 
 func main() {}
 EOF
-(cd "$tmp" && go mod init minos-probe > /dev/null 2>&1 && CGO_ENABLED=0 GOOS=darwin go build -o probe .)
+if ! out="$(cd "$tmp" && go mod init minos-probe 2>&1 \
+  && GOTOOLCHAIN="$goversion" CGO_ENABLED=0 GOOS=darwin go build -o probe . 2>&1)"; then
+  echo "error: failed to build pure Go probe binary:" >&2
+  echo "$out" >&2
+  exit 1
+fi
 
-want="$(minos "$tmp/probe")"
+want="$(minos "$tmp/probe" | head -n 1)"
 if [ -z "$want" ]; then
   echo "error: could not read minos from pure Go probe binary" >&2
   exit 1
 fi
-echo "Go $(go env GOVERSION) minimum macOS version: $want"
+echo "Go $goversion minimum macOS version: $want"
 
 fail=0
 
 if [ -n "$config" ]; then
-  pins="$(grep -o -- '-mmacosx-version-min=[0-9.]*' "$config" | cut -d= -f2 || true)"
-  if [ -z "$pins" ]; then
-    echo "::error::$config: no -mmacosx-version-min pin found"
-    exit 1
-  fi
-  while IFS= read -r pin; do
-    if [ "$pin" = "$want" ]; then
-      echo "ok: $config: -mmacosx-version-min=$pin"
-    else
-      echo "::error::$config: -mmacosx-version-min=$pin, want $want (Go's minimum macOS version)"
+  for envar in CGO_CFLAGS CGO_CXXFLAGS CGO_LDFLAGS; do
+    # Only uncommented YAML list items, e.g. "      - CGO_CFLAGS=...".
+    lines="$(grep -E "^[[:space:]]*-[[:space:]]*${envar}=" "$config" || true)"
+    if [ -z "$lines" ]; then
+      echo "::error::$config: no uncommented ${envar}= env entry found"
       fail=1
+      continue
     fi
-  done <<< "$pins"
+    while IFS= read -r line; do
+      pin="$(printf '%s\n' "$line" | grep -o -- '-mmacosx-version-min=[0-9.]*' | cut -d= -f2 || true)"
+      if [ "$pin" != "$want" ]; then
+        echo "::error::$config: ${envar} has -mmacosx-version-min='${pin}', want '${want}' (Go's minimum macOS version, written exactly)"
+        fail=1
+        continue
+      fi
+      if [ "$envar" = "CGO_LDFLAGS" ] && [[ "$line" != *"-Wl,-fatal_warnings"* ]]; then
+        echo "::error::$config: CGO_LDFLAGS lacks -Wl,-fatal_warnings"
+        fail=1
+        continue
+      fi
+      echo "ok: $config: ${envar} -mmacosx-version-min=$pin"
+    done <<< "$lines"
+  done
   exit "$fail"
 fi
 
 for bin in "$@"; do
-  got="$(minos "$bin")"
-  if [ "$got" = "$want" ]; then
-    echo "ok: $bin: minos $got"
-  else
-    echo "::error::$bin: minos is '${got}', want '${want}' (see .goreleaser-darwin.yml)"
+  if ! got="$(minos "$bin")" || [ -z "$got" ]; then
+    echo "::error::$bin: could not read minos"
     fail=1
+    continue
   fi
+  while IFS= read -r v; do
+    if [ "$v" = "$want" ]; then
+      echo "ok: $bin: minos $v"
+    else
+      echo "::error::$bin: minos is '${v}', want '${want}' (see .goreleaser-darwin.yml)"
+      fail=1
+    fi
+  done <<< "$got"
 done
 
 exit "$fail"

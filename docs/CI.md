@@ -336,18 +336,27 @@ per-platform configs and the docker config locally.
 The darwin binaries are built with cgo, so clang does the final link, and clang records the build
 machine's macOS version as the binary's minimum (`minos` in `otool -l`) unless told otherwise.
 `.goreleaser-darwin.yml` pins it to Go's own minimum (13.0 as of Go 1.27) with
-`-mmacosx-version-min` in `CGO_CFLAGS` and `CGO_LDFLAGS`. It uses those rather than the
-`MACOSX_DEPLOYMENT_TARGET` envar because the cgo flags are part of the Go build cache key: with
-the envar, a warm cache reuses C objects compiled for the runner's version.
+`-mmacosx-version-min` in `CGO_CFLAGS`, `CGO_CXXFLAGS` and `CGO_LDFLAGS`. It uses those rather
+than the `MACOSX_DEPLOYMENT_TARGET` envar because the cgo flags are part of the Go build cache key:
+with the envar, a warm cache reuses C objects compiled for the runner's version.
+
+The binary's `minos` only reflects the final link, not what each object was compiled for, so
+`CGO_LDFLAGS` also carries `-Wl,-fatal_warnings`. An object compiled for a newer macOS than 13.0
+(a dropped `CGO_CFLAGS` pin, or a prebuilt library such as DuckDB's) makes ld warn, and the
+warning fails the build. `-Wl,-no_warn_duplicate_libraries` silences the one harmless warning the
+build emits today (a duplicate `-lm`). A future Xcode that adds some other linker warning will also
+fail the release build, and the fix is to silence that warning specifically.
 
 `scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary (Go's own linker
 writes it) and checks against it in two places:
 
-- On every run, the `macos-15` leg of `test-nix` runs it with `--config .goreleaser-darwin.yml`,
-  which checks the pins without building `sq`. A Go upgrade that raises Go's minimum fails its own
-  PR until the pins are raised to match.
-- On a release tag, `binaries-darwin` runs it on the built binaries, so a runner image bump or a
-  config change can't alter the declared minimum silently.
+- On every run, the `macos-15` leg of `test-nix` ends by running it with
+  `--config .goreleaser-darwin.yml`, which checks the config without building `sq`: each of the
+  three envars must be set on an uncommented line with the pin, and `CGO_LDFLAGS` must carry
+  `-Wl,-fatal_warnings`. A Go upgrade that raises Go's minimum fails its own PR until the pins are
+  raised to match.
+- On a release tag, `binaries-darwin` runs it on the built binaries (every architecture slice), so
+  a runner image bump or a config change can't alter the declared minimum silently.
 
 GitHub-hosted runners only go back to `macos-15`, so CI checks the declared minimum but does not
 run `sq` on older macOS versions.
