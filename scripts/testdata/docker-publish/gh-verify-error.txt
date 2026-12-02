@@ -1,0 +1,3 @@
+exit=1
+
+Error: HTTP 401: Bad credentials (https://api.github.com/repos/neilotoole/sq/attestations/sha256:717a17e7b310cc179034ff0228ddb9e6990bb9822a57c6eefda13b9dca3d7c6c?per_page=30&predicate_type=https%3A%2F%2Fslsa.dev%2Fprovenance%2Fv1)
