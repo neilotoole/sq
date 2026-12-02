@@ -145,6 +145,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   the same name, as in `UNIQUE KEY fk_a (a), CONSTRAINT fk_a FOREIGN KEY (a) ...`. One such table
   failed inspect of the whole source. The unique constraint is also no longer reported with its
   column listed twice.
+- [#PRNUM]: On Windows, and in the `sq` container image, [`sq add`](https://sq.io/docs/cmd/add)
+  of a small TSV file failed with `unable to determine driver type`. A `.csv`, `.tsv` or `.xlsx`
+  file is now identified by its extension, without relying on the operating system's MIME type
+  table, which on those systems has no entry for `.tsv`.
 
 ## [v0.55.0] - 2026-09-09
 
