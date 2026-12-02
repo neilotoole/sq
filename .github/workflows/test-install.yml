@@ -3,12 +3,19 @@ name: Test Install
 on:
   workflow_call:
     inputs:
-      # Which install checks to run. main.yml calls this workflow twice, so a
-      # docker-publish failure can't skip the package checks (#1439):
+      # Which install checks to run. main.yml calls this workflow three times,
+      # so a Docker failure can't skip the package checks (#1439):
       #   packages: every job except docker, after publish.
-      #   docker:   only the docker job, after docker-publish.
+      #   docker:   only the docker job, once per registry, each after that
+      #             registry's publish job.
       # Empty (the default, and always on workflow_dispatch) runs every job.
       channels:
+        type: string
+        required: false
+        default: ""
+      # Which registry the docker job pulls from: ghcr.io or docker.io. Empty
+      # (the default, and always on workflow_dispatch) checks both.
+      registry:
         type: string
         required: false
         default: ""
@@ -18,20 +25,20 @@ on:
 
 jobs:
   docker:
-    # Smoke-test the just-published image on both registries, ghcr.io and
-    # Docker Hub. docker-publish ships the image alongside the rest of the
-    # release, so by the time this runs the image must be pullable and report
-    # this exact version. The pulls are anonymous (no docker login) by design:
-    # the image is meant to be public, so a 401/manifest-unknown here also
-    # catches an accidental visibility regression, a real failure worth
-    # surfacing. One leg per registry, and fail-fast off, so a failure on one
-    # registry still reports the other.
+    # Smoke-test the just-published image on ghcr.io, Docker Hub, or both
+    # (the registry input). Each registry's publish job ships the image
+    # alongside the rest of the release, so by the time this runs the image
+    # must be pullable and report this exact version. The pulls are anonymous
+    # (no docker login) by design: the image is meant to be public, so a
+    # 401/manifest-unknown here also catches an accidental visibility
+    # regression, a real failure worth surfacing. One leg per registry, and
+    # fail-fast off, so a failure on one registry still reports the other.
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'packages'
     strategy:
       fail-fast: false
       matrix:
-        registry: [ghcr.io, docker.io]
+        registry: ${{ fromJSON(inputs.registry != '' && format('["{0}"]', inputs.registry) || '["ghcr.io","docker.io"]') }}
     steps:
       - name: Test Docker image
         shell: bash
