@@ -7,6 +7,14 @@
 #   resolve REF   Print "found sha256:..." if REF exists, "missing" if the
 #                 registry confirms it doesn't. Exit 1 on any lookup error
 #                 (a single attempt, no retry).
+#   publish       --image REPO --tag TAG --commit SHA --signer-workflow PATH
+#                 [--source-ref REF]
+#                 Ensure REPO:TAG exists and print its digest. Reuses an
+#                 existing image after reuse-check, otherwise runs GoReleaser.
+#   reuse-check   --image REPO --tag TAG --digest D --commit SHA
+#                 --signer-workflow PATH [--source-ref REF]
+#                 Verify an existing image (labels, provenance) and print "ok".
+#                 Requires GH_TOKEN.
 #
 # Lookups have three outcomes: found, confirmed missing, and error. Only
 # confirmed missing permits a write, so anything that isn't positively one of
@@ -34,6 +42,8 @@ usage: docker-publish.sh COMMAND [ARGS]
 
 commands:
   resolve REF   print "found sha256:..." or "missing"
+  publish       --image REPO --tag TAG --commit SHA --signer-workflow PATH [--source-ref REF]
+  reuse-check   --image REPO --tag TAG --digest D --commit SHA --signer-workflow PATH [--source-ref REF]
 USAGE
   exit 2
 }
@@ -56,7 +66,7 @@ backoff() {
   done
   [ "$delay" -le 120 ] || delay=120
   log "sleeping ${delay}s before attempt $((n + 1))"
-  "$SLEEP" "$delay"
+  "$SLEEP" "$delay" >/dev/null
 }
 
 # resolve_once REF: a single lookup of REF's manifest digest. Prints
@@ -116,6 +126,158 @@ read_labels() {
   echo "version=$version"
 }
 
+# parse_flags FLAG...: sets F_IMAGE, F_TAG, F_COMMIT, F_SIGNER, F_SOURCE_REF
+# and F_DIGEST from the --image, --tag, --commit, --signer-workflow,
+# --source-ref and --digest flags. Unknown flags and missing values are usage
+# errors. F_SOURCE_REF defaults to refs/tags/<tag>.
+parse_flags() {
+  F_IMAGE="" F_TAG="" F_COMMIT="" F_SIGNER="" F_SOURCE_REF="" F_DIGEST=""
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case "$1" in
+      --image) F_IMAGE="$2" ;;
+      --tag) F_TAG="$2" ;;
+      --commit) F_COMMIT="$2" ;;
+      --signer-workflow) F_SIGNER="$2" ;;
+      --source-ref) F_SOURCE_REF="$2" ;;
+      --digest) F_DIGEST="$2" ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  [ -z "$F_SOURCE_REF" ] && F_SOURCE_REF="refs/tags/$F_TAG"
+  return 0
+}
+
+# confirm_digest REF EXPECTED ATTEMPTS_LEFT: the post-write confirmation. Reads
+# REF up to ATTEMPTS_LEFT times (minimum 1), retrying lookup errors with
+# backoff between reads (never after the last). Returns 0 if REF resolves to
+# EXPECTED. Returns 1 at once, naming both digests, if REF resolves to another
+# digest or is confirmed missing (EXPECTED is the trusted value from the
+# write, so a different one is a conflict, not something to retry). Returns 1
+# if every read errors.
+confirm_digest() {
+  local ref="$1" expected="$2" left="$3" n res
+  [ "$left" -ge 1 ] || left=1
+  for ((n = 1; n <= left; n++)); do
+    if res="$(resolve_once "$ref")"; then
+      case "$res" in
+        "found $expected")
+          return 0
+          ;;
+        found\ *)
+          log "$ref resolves to ${res#found } but the push reported $expected"
+          return 1
+          ;;
+        *)
+          log "$ref is missing after a push that reported $expected"
+          return 1
+          ;;
+      esac
+    fi
+    [ "$n" -lt "$left" ] && backoff "$n"
+  done
+  log "could not confirm $ref is $expected after $left read(s)"
+  return 1
+}
+
+# run_reuse_check IMAGE TAG DIGEST COMMIT SIGNER SOURCE_REF: verifies an
+# existing image is the one this release would have built. Returns 0 if so.
+#
+# Labels must match (revision is COMMIT, version is TAG without the leading
+# "v"). Then "gh attestation verify" runs with the production policy. Exit 0
+# is a pass. An HTTP 404 on the attestations URL means no provenance exists
+# (the image predates it), which is accepted on the strength of the labels.
+# Anything else (a policy failure, HTTP 401, unrecognized output) is a failure:
+# policy failure and error aren't distinguished since both stop.
+run_reuse_check() {
+  local image="$1" tag="$2" digest="$3" commit="$4" signer="$5" source_ref="$6"
+  local labels revision version out rc=0
+  if [ -z "${GH_TOKEN:-}" ]; then
+    log "reuse-check requires GH_TOKEN"
+    return 1
+  fi
+  labels="$(read_labels "$image:$tag")" || return 1
+  revision="$(sed -n 's/^revision=//p' <<<"$labels")"
+  version="$(sed -n 's/^version=//p' <<<"$labels")"
+  if [ "$revision" != "$commit" ]; then
+    log "$image:$tag has revision label $revision, want $commit"
+    return 1
+  fi
+  if [ "$version" != "${tag#v}" ]; then
+    log "$image:$tag has version label $version, want ${tag#v}"
+    return 1
+  fi
+  out="$("$GH" attestation verify "oci://$image@$digest" \
+    --repo "$GITHUB_REPOSITORY" \
+    --predicate-type https://slsa.dev/provenance/v1 \
+    --signer-workflow "$signer" \
+    --source-ref "$source_ref" \
+    --source-digest "$commit" 2>&1)" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  fi
+  if [[ "$out" == *"HTTP 404: Not Found (https://api.github.com/repos/"* &&
+    "$out" == *"/attestations/sha256:"* ]]; then
+    log "no provenance attestation for $image@$digest; accepting on labels"
+    return 0
+  fi
+  log "provenance check of $image@$digest failed (exit $rc): $out"
+  return 1
+}
+
+cmd_reuse_check() {
+  parse_flags "$@"
+  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] && [ -n "$F_COMMIT" ] &&
+    [ -n "$F_SIGNER" ] || usage
+  run_reuse_check "$F_IMAGE" "$F_TAG" "$F_DIGEST" "$F_COMMIT" "$F_SIGNER" "$F_SOURCE_REF" || return 1
+  echo ok
+}
+
+# artifact_digest: prints the digest of the "sq" Docker Image entry in
+# dist/artifacts.json. Returns 1 if it's missing or empty.
+artifact_digest() {
+  local d
+  d="$(jq -r '[.[] | select(.type == "Docker Image" and .extra.ID == "sq") | .extra.Digest][0] // empty' \
+    dist/artifacts.json 2>/dev/null)" || d=""
+  if [ -z "$d" ]; then
+    log "no Docker Image digest for ID sq in dist/artifacts.json"
+    return 1
+  fi
+  echo "$d"
+}
+
+cmd_publish() {
+  parse_flags "$@"
+  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_COMMIT" ] && [ -n "$F_SIGNER" ] || usage
+  [ -z "$F_DIGEST" ] || usage
+  local ref="$F_IMAGE:$F_TAG" attempts="$DOCKER_PUBLISH_ATTEMPTS" n res digest
+  for ((n = 1; n <= attempts; n++)); do
+    if ! res="$(resolve_once "$ref")"; then
+      [ "$n" -lt "$attempts" ] && backoff "$n"
+      continue
+    fi
+    if [ "$res" != missing ]; then
+      digest="${res#found }"
+      run_reuse_check "$F_IMAGE" "$F_TAG" "$digest" "$F_COMMIT" "$F_SIGNER" "$F_SOURCE_REF" || return 1
+      echo "$digest"
+      return 0
+    fi
+    # Confirmed missing: build and push.
+    if SQ_DOCKER_IMAGE="$F_IMAGE" GORELEASER_CURRENT_TAG="$F_TAG" \
+      "$GORELEASER" release --clean -f .goreleaser-docker.yml >&2; then
+      digest="$(artifact_digest)" || return 1
+      confirm_digest "$ref" "$digest" $((attempts - n)) || return 1
+      echo "$digest"
+      return 0
+    fi
+    log "goreleaser failed (attempt $n of $attempts)"
+    [ "$n" -lt "$attempts" ] && backoff "$n"
+  done
+  log "giving up on $ref after $attempts attempt(s)"
+  return 1
+}
+
 cmd_resolve() {
   [ $# -eq 1 ] || usage
   resolve_once "$1"
@@ -127,6 +289,8 @@ main() {
   shift
   case "$cmd" in
     resolve) cmd_resolve "$@" ;;
+    publish) cmd_publish "$@" ;;
+    reuse-check) cmd_reuse_check "$@" ;;
     -h | --help) usage ;;
     *) usage ;;
   esac

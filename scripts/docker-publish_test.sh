@@ -65,9 +65,49 @@ STUB
   chmod +x "$tmp/bin/$tool"
 }
 
-for t in regctl goreleaser gh git sleep; do
+for t in regctl gh git sleep; do
   make_stub "$t"
 done
+
+# The goreleaser stub logs the call like the others, then runs the snippet
+# $tmp/gr.N for call N (it can write dist/artifacts.json, print, and exit).
+cat >"$tmp/bin/goreleaser" <<STUB
+#!/usr/bin/env bash
+tmp="$tmp"
+echo "\$* ENV SQ_DOCKER_IMAGE=\${SQ_DOCKER_IMAGE-} GORELEASER_CURRENT_TAG=\${GORELEASER_CURRENT_TAG-}" >>"\$tmp/calls.goreleaser"
+n=\$(wc -l <"\$tmp/calls.goreleaser" | tr -d ' ')
+if [ ! -f "\$tmp/gr.\$n" ]; then
+  echo "stub goreleaser: no behavior for call \$n" >&2
+  exit 99
+fi
+source "\$tmp/gr.\$n"
+STUB
+chmod +x "$tmp/bin/goreleaser"
+
+# gr_ok N DIGEST: GoReleaser call N succeeds and writes artifacts.json.
+gr_ok() {
+  cat >"$tmp/gr.$1" <<GR
+mkdir -p dist
+cat >dist/artifacts.json <<'JSON'
+[{"type":"Docker Image","name":"x:amd64","extra":{"ID":"other","Digest":"sha256:ffff"}},
+ {"type":"Docker Manifest","extra":{"ID":"sq","Digest":"sha256:eeee"}},
+ {"type":"Docker Image","name":"x","extra":{"ID":"sq","Digest":"$2"}}]
+JSON
+GR
+}
+
+# gr_fail N: GoReleaser call N leaves a file in dist/ and fails.
+gr_fail() {
+  cat >"$tmp/gr.$1" <<'GR'
+mkdir -p dist
+echo junk >dist/partial
+echo "failed to push ghcr.io/neilotoole/sq:v0.56.0-arm64: exit status 1: unknown blob"
+exit 1
+GR
+}
+
+aaa="sha256:$(printf 'a%.0s' {1..64})"
+bbb="sha256:$(printf 'b%.0s' {1..64})"
 
 call_count() {
   if [ -f "$tmp/calls.$1" ]; then
@@ -98,18 +138,26 @@ queue_text() {
 }
 
 reset() {
-  rm -f "$tmp"/q.* "$tmp"/calls.*
+  rm -f "$tmp"/q.* "$tmp"/calls.* "$tmp"/gr.*
+  rm -rf "$tmp/work"
+  mkdir -p "$tmp/work"
+  workdir="$tmp/work"
 }
 
 # run_script ARGS...: runs the script with the stubs; stdout to $tmp/out,
 # stderr to $tmp/err, exit code in $rc.
 rc=0
+workdir="$tmp/work"
+mkdir -p "$workdir"
 run_script() {
   rc=0
-  REGCTL="$tmp/bin/regctl" GORELEASER="$tmp/bin/goreleaser" GH="$tmp/bin/gh" \
-    GIT="$tmp/bin/git" SLEEP="$tmp/bin/sleep" \
-    DOCKER_PUBLISH_DELAY="${DOCKER_PUBLISH_DELAY-10}" \
-    "$script" "$@" >"$tmp/out" 2>"$tmp/err" || rc=$?
+  (
+    cd "$workdir"
+    REGCTL="$tmp/bin/regctl" GORELEASER="$tmp/bin/goreleaser" GH="$tmp/bin/gh" \
+      GIT="$tmp/bin/git" SLEEP="$tmp/bin/sleep" GH_TOKEN="${GH_TOKEN-test-token}" \
+      DOCKER_PUBLISH_DELAY="${DOCKER_PUBLISH_DELAY-10}" \
+      "$script" "$@" >"$tmp/out" 2>"$tmp/err"
+  ) || rc=$?
 }
 
 digest="sha256:717a17e7"
@@ -123,7 +171,7 @@ test_resolve_found() {
   assert_eq "found $full" "$(cat "$tmp/out")" "found: stdout"
   case "$full" in "$digest"*) ;; *) fail "found: fixture digest unexpected: $full" ;; esac
   assert_eq 1 "$(call_count regctl)" "found: regctl calls"
-  assert_eq "manifest head ghcr.io/neilotoole/sq:v0.56.0 ENV SQ_DOCKER_IMAGE= GORELEASER_CURRENT_TAG= GH_TOKEN=" \
+  assert_eq "manifest head ghcr.io/neilotoole/sq:v0.56.0 ENV SQ_DOCKER_IMAGE= GORELEASER_CURRENT_TAG= GH_TOKEN=test-token" \
     "$(cat "$tmp/calls.regctl")" "found: regctl argv"
 }
 
@@ -267,6 +315,324 @@ test_backoff() {
   assert_eq 1 "$(call_count sleep)" "backoff: one sleep"
 }
 
+img=ghcr.io/neilotoole/sq
+pub_args=(publish --image "$img" --tag v9.9.9 --commit d538255aedd1965497f4e43f84abe6905a79eabb
+  --signer-workflow neilotoole/sq/.github/workflows/main.yml)
+
+test_publish_unknown_blob_then_success() {
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 0 "$aaa"
+  queue_text sleep 0 ""
+  gr_fail 1
+  gr_ok 2 "$aaa"
+  run_script "${pub_args[@]}"
+  assert_eq 0 "$rc" "unknown blob: exit"
+  assert_eq "$aaa" "$(cat "$tmp/out")" "unknown blob: stdout"
+  assert_eq 2 "$(call_count goreleaser)" "unknown blob: goreleaser calls"
+  assert_eq 1 "$(call_count sleep)" "unknown blob: sleeps"
+  local line
+  while read -r line; do
+    case "$line" in
+      "release --clean -f .goreleaser-docker.yml ENV SQ_DOCKER_IMAGE=$img GORELEASER_CURRENT_TAG=v9.9.9") ;;
+      *) fail "unknown blob: goreleaser call: $line" ;;
+    esac
+  done <"$tmp/calls.goreleaser"
+}
+
+test_publish_two_tags_at_head() {
+  reset
+  git -C "$workdir" init -q
+  git -C "$workdir" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+  git -C "$workdir" tag v9.9.8
+  git -C "$workdir" tag v9.9.9
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 0 "$aaa"
+  gr_ok 1 "$aaa"
+  run_script publish --image "$img" --tag v9.9.8 --commit abc \
+    --signer-workflow neilotoole/sq/.github/workflows/main.yml
+  assert_eq 0 "$rc" "two tags: exit"
+  case "$(cat "$tmp/calls.goreleaser")" in
+    *"GORELEASER_CURRENT_TAG=v9.9.8") ;;
+    *) fail "two tags: wrong tag: $(cat "$tmp/calls.goreleaser")" ;;
+  esac
+}
+
+test_publish_success_then_429_then_digest() {
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 1 "request failed: too many requests [http 429]"
+  queue_text regctl 0 "$aaa"
+  queue_text sleep 0 ""
+  gr_ok 1 "$aaa"
+  run_script "${pub_args[@]}"
+  assert_eq 0 "$rc" "429: exit"
+  assert_eq "$aaa" "$(cat "$tmp/out")" "429: stdout"
+  assert_eq 1 "$(call_count goreleaser)" "429: goreleaser calls"
+  assert_eq 3 "$(call_count regctl)" "429: regctl calls"
+}
+
+test_publish_reported_digest_mismatch() {
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 0 "$bbb"
+  gr_ok 1 "$aaa"
+  run_script "${pub_args[@]}"
+  assert_eq 1 "$rc" "mismatch: exit"
+  assert_eq "" "$(cat "$tmp/out")" "mismatch: stdout"
+  grep -q "$aaa" "$tmp/err" || fail "mismatch: stderr lacks reported digest"
+  grep -q "$bbb" "$tmp/err" || fail "mismatch: stderr lacks registry digest"
+}
+
+test_publish_confirm_missing_after_write() {
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 1 "request failed: not found [http 404]"
+  gr_ok 1 "$aaa"
+  run_script "${pub_args[@]}"
+  assert_eq 1 "$rc" "confirm missing: exit"
+  assert_eq 1 "$(call_count goreleaser)" "confirm missing: no second push"
+}
+
+test_publish_no_digest_in_artifacts() {
+  local body
+  for body in '[]' '[{"type":"Docker Image","extra":{"ID":"sq","Digest":""}}]' 'not json'; do
+    reset
+    queue_text regctl 1 "request failed: not found [http 404]"
+    printf 'mkdir -p dist\necho %q >dist/artifacts.json\n' "$body" >"$tmp/gr.1"
+    run_script "${pub_args[@]}"
+    assert_eq 1 "$rc" "no digest [$body]: exit"
+    assert_eq "" "$(cat "$tmp/out")" "no digest [$body]: stdout"
+    assert_eq 1 "$(call_count regctl)" "no digest [$body]: no further regctl calls"
+    assert_eq 1 "$(call_count goreleaser)" "no digest [$body]: goreleaser calls"
+  done
+  # artifacts.json absent altogether.
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  echo "true" >"$tmp/gr.1"
+  run_script "${pub_args[@]}"
+  assert_eq 1 "$rc" "no artifacts file: exit"
+}
+
+test_publish_ambiguous_success() {
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue regctl regctl-head-found.txt
+  queue regctl regctl-labels.txt
+  queue gh gh-verify-pass.txt
+  queue_text sleep 0 ""
+  gr_fail 1
+  run_script publish --image "$img" --tag v0.56.0 \
+    --commit d538255aedd1965497f4e43f84abe6905a79eabb \
+    --signer-workflow neilotoole/sq/.github/workflows/main.yml
+  assert_eq 0 "$rc" "ambiguous: exit"
+  assert_eq "$full" "$(cat "$tmp/out")" "ambiguous: stdout"
+  assert_eq 1 "$(call_count goreleaser)" "ambiguous: goreleaser calls"
+  assert_eq 1 "$(call_count gh)" "ambiguous: reuse-check ran"
+}
+
+test_publish_found_fails_reuse() {
+  reset
+  queue regctl regctl-head-found.txt
+  queue regctl regctl-labels.txt
+  queue gh gh-verify-policy-ref.txt
+  run_script publish --image "$img" --tag v0.56.0 \
+    --commit d538255aedd1965497f4e43f84abe6905a79eabb \
+    --signer-workflow neilotoole/sq/.github/workflows/main.yml
+  assert_eq 1 "$rc" "found, policy fail: exit"
+  assert_eq "" "$(cat "$tmp/out")" "found, policy fail: stdout"
+  assert_eq 0 "$(call_count goreleaser)" "found, policy fail: goreleaser calls"
+}
+
+test_publish_lookup_errors_exhausted() {
+  reset
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue_text sleep 0 ""
+  queue_text sleep 0 ""
+  DOCKER_PUBLISH_ATTEMPTS=3 run_script "${pub_args[@]}"
+  assert_eq 1 "$rc" "exhausted: exit"
+  assert_eq 3 "$(call_count regctl)" "exhausted: regctl calls"
+  assert_eq 0 "$(call_count goreleaser)" "exhausted: goreleaser calls"
+  assert_eq 2 "$(call_count sleep)" "exhausted: sleeps"
+}
+
+test_publish_goreleaser_failures_exhausted() {
+  reset
+  local i
+  for i in 1 2; do
+    queue_text regctl 1 "request failed: not found [http 404]"
+    gr_fail "$i"
+  done
+  queue_text sleep 0 ""
+  DOCKER_PUBLISH_ATTEMPTS=2 run_script "${pub_args[@]}"
+  assert_eq 1 "$rc" "gr exhausted: exit"
+  assert_eq 2 "$(call_count goreleaser)" "gr exhausted: goreleaser calls"
+  assert_eq 1 "$(call_count sleep)" "gr exhausted: sleeps"
+}
+
+test_publish_usage() {
+  reset
+  run_script publish --image "$img"
+  assert_eq 2 "$rc" "publish missing flags: exit"
+  run_script publish --bogus x
+  assert_eq 2 "$rc" "publish bad flag: exit"
+}
+
+# reuse_run [ARGS...]: reuse-check with the fixture image's commit and tag,
+# overridable by trailing flags.
+reuse_run() {
+  run_script reuse-check --image "$img" --tag v0.56.0 --digest "$full" \
+    --commit d538255aedd1965497f4e43f84abe6905a79eabb \
+    --signer-workflow neilotoole/sq/.github/workflows/main.yml "$@"
+}
+
+test_reuse_labels_ok_provenance_absent() {
+  reset
+  queue regctl regctl-labels.txt
+  queue gh gh-verify-absent.txt
+  reuse_run
+  assert_eq 0 "$rc" "absent: exit"
+  assert_eq "ok" "$(cat "$tmp/out")" "absent: stdout"
+}
+
+test_reuse_provenance_pass() {
+  reset
+  queue regctl regctl-labels.txt
+  queue gh gh-verify-pass.txt
+  reuse_run
+  assert_eq 0 "$rc" "pass: exit"
+  assert_eq "ok" "$(cat "$tmp/out")" "pass: stdout"
+  assert_eq "attestation verify oci://$img@$full --repo neilotoole/sq --predicate-type https://slsa.dev/provenance/v1 --signer-workflow neilotoole/sq/.github/workflows/main.yml --source-ref refs/tags/v0.56.0 --source-digest d538255aedd1965497f4e43f84abe6905a79eabb ENV SQ_DOCKER_IMAGE= GORELEASER_CURRENT_TAG= GH_TOKEN=test-token" \
+    "$(cat "$tmp/calls.gh")" "pass: gh argv"
+}
+
+test_reuse_source_ref_flag() {
+  reset
+  queue regctl regctl-labels.txt
+  queue gh gh-verify-pass.txt
+  reuse_run --source-ref refs/heads/x
+  assert_eq 0 "$rc" "source-ref: exit"
+  case "$(cat "$tmp/calls.gh")" in
+    *" --source-ref refs/heads/x "*) ;;
+    *) fail "source-ref: gh argv: $(cat "$tmp/calls.gh")" ;;
+  esac
+}
+
+test_reuse_repo_from_env() {
+  reset
+  queue regctl regctl-labels.txt
+  queue gh gh-verify-pass.txt
+  GITHUB_REPOSITORY=other/repo reuse_run
+  case "$(cat "$tmp/calls.gh")" in
+    *" --repo other/repo "*) ;;
+    *) fail "repo env: gh argv: $(cat "$tmp/calls.gh")" ;;
+  esac
+}
+
+test_reuse_label_revision_mismatch() {
+  reset
+  queue regctl regctl-labels.txt
+  reuse_run --commit 0000000000000000000000000000000000000000
+  assert_eq 1 "$rc" "revision mismatch: exit"
+  assert_eq "" "$(cat "$tmp/out")" "revision mismatch: stdout"
+  assert_eq 0 "$(call_count gh)" "revision mismatch: gh calls"
+}
+
+test_reuse_label_version_mismatch() {
+  reset
+  queue regctl regctl-labels.txt
+  reuse_run --tag v0.57.0
+  assert_eq 1 "$rc" "version mismatch: exit"
+  assert_eq 0 "$(call_count gh)" "version mismatch: gh calls"
+}
+
+test_reuse_policy_failures() {
+  local f
+  for f in gh-verify-policy-ref.txt gh-verify-policy-workflow.txt gh-verify-policy-commit.txt gh-verify-error.txt; do
+    reset
+    queue regctl regctl-labels.txt
+    queue gh "$f"
+    reuse_run
+    assert_eq 1 "$rc" "$f: exit"
+    assert_eq "" "$(cat "$tmp/out")" "$f: stdout"
+  done
+}
+
+test_reuse_policy_ref() { test_reuse_one gh-verify-policy-ref.txt; }
+test_reuse_policy_workflow() { test_reuse_one gh-verify-policy-workflow.txt; }
+test_reuse_policy_commit() { test_reuse_one gh-verify-policy-commit.txt; }
+test_reuse_gh_error() { test_reuse_one gh-verify-error.txt; }
+test_reuse_one() {
+  reset
+  queue regctl regctl-labels.txt
+  queue gh "$1"
+  reuse_run
+  assert_eq 1 "$rc" "$1: exit"
+}
+
+test_reuse_unrecognized_gh_output() {
+  reset
+  queue regctl regctl-labels.txt
+  queue_text gh 1 "something unexpected"
+  reuse_run
+  assert_eq 1 "$rc" "unrecognized gh: exit"
+  # A bare 404 that isn't the attestations lookup is not "absent".
+  reset
+  queue regctl regctl-labels.txt
+  queue_text gh 1 "HTTP 404: Not Found (https://api.github.com/repos/x/y)"
+  reuse_run
+  assert_eq 1 "$rc" "bare 404: exit"
+}
+
+test_reuse_requires_gh_token() {
+  reset
+  GH_TOKEN="" reuse_run
+  assert_eq 1 "$rc" "no token: exit"
+  assert_eq 0 "$(call_count regctl)" "no token: regctl calls"
+}
+
+test_reuse_label_read_error() {
+  reset
+  queue regctl regctl-head-error.txt
+  reuse_run
+  assert_eq 1 "$rc" "label read error: exit"
+}
+
+# confirm_digest REF EXPECTED ATTEMPTS_LEFT.
+test_confirm_digest() {
+  local rc
+  reset
+  queue_text regctl 0 "$aaa"
+  rc=0
+  call_fn confirm_digest r:t "$aaa" 3 2>/dev/null || rc=$?
+  assert_eq 0 "$rc" "confirm equal: exit"
+  reset
+  queue_text regctl 0 "$bbb"
+  rc=0
+  call_fn confirm_digest r:t "$aaa" 3 2>"$tmp/err" || rc=$?
+  assert_eq 1 "$rc" "confirm other: exit"
+  grep -q "$bbb" "$tmp/err" || fail "confirm other: stderr lacks registry digest"
+  grep -q "$aaa" "$tmp/err" || fail "confirm other: stderr lacks expected digest"
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  rc=0
+  call_fn confirm_digest r:t "$aaa" 3 2>/dev/null || rc=$?
+  assert_eq 1 "$rc" "confirm missing: exit"
+  assert_eq 1 "$(call_count regctl)" "confirm missing: no retry"
+  reset
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue_text sleep 0 ""
+  rc=0
+  call_fn confirm_digest r:t "$aaa" 2 2>/dev/null || rc=$?
+  assert_eq 1 "$rc" "confirm errors: exit"
+  assert_eq 2 "$(call_count regctl)" "confirm errors: reads"
+  assert_eq 1 "$(call_count sleep)" "confirm errors: sleeps"
+}
+
 tests=(
   test_resolve_found
   test_resolve_missing_ghcr
@@ -279,6 +645,32 @@ tests=(
   test_read_labels
   test_read_labels_error
   test_backoff
+  test_publish_unknown_blob_then_success
+  test_publish_two_tags_at_head
+  test_publish_success_then_429_then_digest
+  test_publish_reported_digest_mismatch
+  test_publish_confirm_missing_after_write
+  test_publish_no_digest_in_artifacts
+  test_publish_ambiguous_success
+  test_publish_found_fails_reuse
+  test_publish_lookup_errors_exhausted
+  test_publish_goreleaser_failures_exhausted
+  test_publish_usage
+  test_reuse_labels_ok_provenance_absent
+  test_reuse_provenance_pass
+  test_reuse_source_ref_flag
+  test_reuse_repo_from_env
+  test_reuse_label_revision_mismatch
+  test_reuse_label_version_mismatch
+  test_reuse_policy_failures
+  test_reuse_policy_ref
+  test_reuse_policy_workflow
+  test_reuse_policy_commit
+  test_reuse_gh_error
+  test_reuse_unrecognized_gh_output
+  test_reuse_requires_gh_token
+  test_reuse_label_read_error
+  test_confirm_digest
 )
 for t in "${tests[@]}"; do
   "$t"
