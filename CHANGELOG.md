@@ -11,6 +11,28 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 > Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
 > typically means that there was some CI/tooling mishap. Ignore those gaps.
 
+## Unreleased
+
+### Changed
+
+- [#1459]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is now
+  built on Alpine Linux 3.24, up from 3.19, which no longer receives security fixes. The database
+  client tools in the image are newer as a result: `psql` 16.11 to 18.7, the MariaDB `mysql`
+  client 10.11 to 11.8, `sqlite3` 3.44 to 3.53, and `sqlcmd` and `bcp` 18.3 to 18.7. MariaDB 11.8
+  deprecates the `mysql` command name in favor of `mariadb`: `mysql` still works, but prints a
+  warning.
+
+  👉 The MariaDB client now requires TLS and verifies the server's certificate by default. A
+  connection to a server without TLS fails with `SSL is required, but the server does not support
+  it`, and one to a server with a self-signed certificate, such as MySQL's auto-generated one,
+  fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
+  TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
+
+### Fixed
+
+- [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
+  It previously failed with `Plugin caching_sha2_password could not be loaded`.
+
 ## [v0.56.0] - 2026-12-02
 
 ### Added
@@ -1849,6 +1871,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1459]: https://github.com/neilotoole/sq/issues/1459
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

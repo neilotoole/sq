@@ -802,13 +802,25 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 
 			wantTables := tc.wantTables
 			if tc.handle == sakila.Ora {
-				// Oracle's "tables" list includes materialized views (ALL_MVIEWS).
-				var mviewCount int
-				err := db.QueryRowContext(th.Context,
-					`SELECT COUNT(*) FROM all_mviews WHERE owner = :1`,
-					strings.ToUpper(tc.schema)).Scan(&mviewCount)
+				// Oracle's "tables" list includes materialized views
+				// (ALL_MVIEWS). Count only the permanent ones: the Oracle
+				// metadata tests create transient materialized views in this
+				// schema, and one dropped between this query and the
+				// ListTableNames call below would leave len(got) short of
+				// wantTables (gh1452).
+				rows, err := db.QueryContext(th.Context,
+					`SELECT mview_name FROM all_mviews WHERE owner = :1`,
+					strings.ToUpper(tc.schema))
 				require.NoError(t, err)
-				wantTables += mviewCount
+				for rows.Next() {
+					var name string
+					require.NoError(t, rows.Scan(&name))
+					if !stringz.HasUniqTableNameSuffix(name) {
+						wantTables++
+					}
+				}
+				require.NoError(t, rows.Err())
+				require.NoError(t, rows.Close())
 			}
 
 			// The table-inclusive assertions use a lower bound, not an exact
@@ -825,9 +837,8 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 			// Views are counted exactly, but transient views must be excluded
 			// first. TestMySQL_ViewDefinition, and its Postgres and ClickHouse
 			// counterparts, create a view named by stringz.UniqTableName in
-			// these same shared schemas. The Oracle metadata tests create
-			// upper-cased forms of such names, one with a "_V" suffix, which
-			// HasUniqTableNameSuffix matches too. Those tests live in other
+			// these same shared schemas, and the Oracle metadata tests create
+			// upper-cased forms of such names. Those tests live in other
 			// packages, so their binaries run concurrently with this one and
 			// the view can be live when this count runs: an unfiltered count
 			// intermittently saw 8 views instead of 7 (gh1160). Filtering keeps

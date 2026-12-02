@@ -25,7 +25,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Workflow                   | File                        | Trigger                                                     | Purpose                                                               | Gates                         |
 | -------------------------- | --------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------- |
 | Main Pipeline              | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch    | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish`   |
-| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types | `dprint check` and Biome                                              | nothing (advisory)            |
+| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)            |
 | Dev Container              | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                       |
 | Dependency Review          | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`            | Flags risky dependency changes                                        | nothing (advisory)            |
 | DB integration             | `db-integration.yml`        | `workflow_call`, dispatch                                   | One job per engine:version, `go test ./...` against a live container  | callers decide                |
@@ -34,7 +34,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                       |
 | CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                       |
 | CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                       |
-| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on nine platforms                      | nothing (post-publish canary) |
+| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on seven platforms (ten legs)          | nothing (post-publish canary) |
 | Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                        | Lint and build the site (`make ci`)                                   | nothing                       |
 | Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                     | Manual production publish                                             | n/a                           |
 | Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                           |
@@ -131,7 +131,8 @@ flowchart LR
   tag --> cq[CodeQL]
 ```
 
-`publish` cuts the GitHub release with GoReleaser and pushes to every channel: archives and
+`publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
+pushes to every channel: archives and
 checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
 [Release](#release)).
 
@@ -139,8 +140,10 @@ checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
 release rather than being withheld by an unrelated install-test failure. It shares most of
 `publish`'s gates, minus the darwin and windows binary builds, which it does not consume.
 
-`test-install` runs after `publish`, and `test-install-docker` after `docker-publish`. Neither
-gates anything: by then every channel is live, so a failure means users are already affected.
+`test-install` runs after `publish`, and `test-install-docker` after `docker-publish`, so each
+runs once the artifacts it checks are published, whether or not the other publish job has
+finished. Neither gates anything: what it checks is already live, so a failure means users are
+already affected.
 They are two calls of the same `test-install.yml`, split so that a Docker failure can't skip the
 package checks ([#1439](https://github.com/neilotoole/sq/issues/1439)).
 Treat a red `test-install` or `test-install-docker` as an incident to fix forward, not
@@ -191,11 +194,13 @@ it against a release tag; against a branch it starts and skips every job.
   caught only by the nightly. The `changes` job makes that call. It runs on every event, because
   a skipped job anywhere in `publish`'s needs chain would skip `publish` too.
 - `lint`: actionlint over the workflow files, shellcheck over `install.sh`,
-  `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh` and the four DB-matrix scripts,
-  the two hermetic DB-matrix test scripts, the Go import-grouping check
+  `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh`, the four DB-matrix scripts and
+  the two release notes scripts, the hermetic tests of those scripts, the Go import-grouping check
   (`scripts/fmt-go-imports.sh`, changed files only on a PR, the whole module otherwise), and
   golangci-lint. Import grouping is enforced here because build, vet and golangci-lint do not
-  catch it; run `make fmt` before pushing.
+  catch it; run `make fmt` before pushing. On a `v*` tag, `lint` first generates the release
+  notes (see [Release notes](#release-notes)), so a bad CHANGELOG section fails within seconds,
+  before `db-release` starts.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags, each with its own config
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
   artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
@@ -342,10 +347,24 @@ archives, checksums, packages and channel pushes. `docker-publish` runs
 (`GORELEASER_KEY`). `make goreleaser-verify-config` validates the umbrella config, the four
 per-platform configs and the docker config locally.
 
-GoReleaser's own changelog generation is disabled (`changelog: disable: true`);
+The release itself is `draft: false`, `prerelease: auto`, so a tag such as `v0.50.0-rc.1`
+publishes as a prerelease and does not trigger the site publish.
+
+### Release notes
+
 [`CHANGELOG.md`](../CHANGELOG.md) is written by hand before the tag, per
-[`RELEASING.md`](./RELEASING.md). The release itself is `draft: false`, `prerelease: auto`, so a
-tag such as `v0.50.0-rc.1` publishes as a prerelease and does not trigger the site publish.
+[`RELEASING.md`](./RELEASING.md), and the GitHub release body is generated from it.
+[`scripts/release-notes.sh`](../scripts/release-notes.sh) takes the tag's section without its
+heading, joins each paragraph's wrapped lines (GitHub renders a single newline in a release body
+as a line break), and appends the link definitions the section uses, so `[#N]` references
+resolve. `publish` passes the result to `goreleaser release --release-notes`. GoReleaser's own
+changelog stays unconfigured rather than `disable: true`, which would make it ignore
+`--release-notes` too.
+
+The script fails if the tag has no section (a prerelease tag needs one too) or the section
+references an undefined `[#N]`. It runs in three places: `format.yml` on any Markdown change,
+`lint` on the tag, and `publish`. `scripts/release-notes_test.sh` checks it against the
+published v0.56.0 and v0.55.0 release bodies.
 
 ### Minimum macOS version
 
@@ -405,9 +424,10 @@ release fails if an attestation was uploaded but is not actually verifiable.
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
 on seven platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
 Arch via pacman and via yay, Void Linux, Windows Scoop) and checks `sq version` reports the tag.
-The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), so the seven
-jobs expand to nine legs. Homebrew is not tested: `sq` is a homebrew-core formula, which Homebrew's maintainers bump some
-time after the release. Void Linux is the one exception to the version check: its
+The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+Docker job has one leg per registry, so the seven jobs expand to ten legs. The Docker legs also
+check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
+which Homebrew's maintainers bump some time after the release. Void Linux is the one exception to the version check: its
 package is updated by hand, so that leg only asserts that `sq` runs. The Scoop job retries for
 up to 20 minutes, because the bucket manifest is bumped by `publish` in the same pipeline.
 
@@ -421,7 +441,9 @@ failure here is a live incident, not a blocked release. A manual dispatch runs e
 - **Format** (`format.yml`): `dprint check` (Markdown, Go via gofumpt, JSON, YAML, TOML, SCSS,
   CSS, site JS) plus `biome lint` for site JS, on push to `master`/`develop` and on PR whenever
   a formatted file type changes. The `pre-commit` hook activated by `make init` runs
-  `dprint check` on staged files, so this workflow is the backstop.
+  `dprint check` on staged files, so this workflow is the backstop. It also generates the release
+  notes for the newest `CHANGELOG.md` section, so the PR that finalizes a release catches an
+  undefined `[#N]` reference before the tag is pushed (`main.yml` skips Markdown-only PRs).
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): scheduled Go and JavaScript analysis; the Go run
   also fires on release tags. Results land in the repository's Security tab.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
