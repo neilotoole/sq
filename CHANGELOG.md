@@ -75,8 +75,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   dropped and the query running unordered.
 - [#1300]: [`sq inspect`](https://sq.io/docs/inspect) now counts virtual tables, such as SQLite FTS5
   tables, in a source's table count. They were listed but not counted.
-- [#1311]: On SQLite and [rqlite](https://sq.io/docs/drivers/rqlite), `sq` now resolves a table
-  name case-insensitively, as a query does:
+- [#1311]: On SQLite and [rqlite](https://sq.io/docs/drivers/rqlite), `sq` now resolves table names
+  as the engine does:
   - `sq inspect` of a table named in a different case from its definition, such as `@db.Actor` for
     table `actor`, failed with an internal scan error.
   - [`--insert`](https://sq.io/docs/output#insert) into an existing table named in a different case
@@ -85,13 +85,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     with `sql: no rows in result set`.
   - A trigger whose `ON` clause names its table in a different case is now listed with that table
     by `sq inspect`, and copied by `sq tbl copy`. It was previously omitted from both.
-  - A foreign key whose `REFERENCES` clause names its parent table in a different case is now
-    listed as an incoming foreign key of that table by `sq inspect`, and reports the parent's own
-    name as `ref_table`.
-  - `sq tbl copy` now compares table names as SQLite does, ignoring case only for ASCII letters. A
-    trigger or foreign key that referenced a different table whose name matched the source's only
-    under Unicode case folding, such as `widget_K` (with a Kelvin sign) for `widget_k`, was
-    retargeted at the copy.
+  - A foreign key whose `REFERENCES` clause names its parent table in a different case now reports
+    the parent's own name as `ref_table` in `sq inspect`. On SQLite, it is also listed as an
+    incoming foreign key of the parent table.
+  - `sq tbl copy` ignores case only for ASCII letters, as SQLite does. A trigger or foreign key that
+    referenced a different table whose name matched the source's only under Unicode case folding,
+    such as `widget_K` (with a Kelvin sign) for `widget_k`, was retargeted at the copy.
+  - `sq tbl copy` no longer retargets a table alias or CTE in a trigger that shares the source
+    table's name. A copied trigger containing `SELECT widget.id FROM other AS widget` failed with
+    `no such column: widget_copy.id`.
 - [#1286]: On [Oracle](https://sq.io/docs/drivers/oracle), `sq inspect` reported some column types
   with their storage size appended, such as `TIMESTAMP(6)(11)`, `NUMBER(22)` and `BLOB(4000)`, and
   reported a character-semantics column such as `VARCHAR2(10 CHAR)` by its length in bytes, as

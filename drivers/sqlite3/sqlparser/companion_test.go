@@ -133,7 +133,7 @@ func TestRewriteCreateTriggerStmt(t *testing.T) {
 				`DELETE FROM "actor2" WHERE id = OLD.id; END`,
 		},
 		{
-			// SQLite folds only ASCII case in identifiers, so "widget_K"
+			// SQLite folds only ASCII case in identifiers, so "widget_K"
 			// with a Kelvin sign (U+212A) is a different table from
 			// widget_k. Unicode case folding would treat them as equal and
 			// retarget the body's UPDATE at the copy (gh1311).

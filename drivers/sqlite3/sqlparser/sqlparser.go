@@ -13,7 +13,7 @@ import (
 // EqualIdent reports whether identifiers a and b name the same object in
 // SQLite, which compares identifiers case-insensitively but folds only
 // ASCII letters. Unlike strings.EqualFold, which applies Unicode case
-// folding, it treats "widget_K" (with a Kelvin sign, U+212A) and
+// folding, it treats "widget_K" (with a Kelvin sign, U+212A) and
 // "widget_k" as different names, as SQLite does (gh1311). The comparison
 // is byte-wise, which is safe for UTF-8 because ASCII bytes never occur
 // inside a multi-byte sequence.
