@@ -178,10 +178,9 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || needs.changes.outputs.windows_full == 'true'
     runs-on: windows-2022
-    env:
-      # Full run (no -short) nightly, on release tags, and on manual dispatch.
-      # A PR runs -short, as test-nix does.
-      FULL_RUN: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+    # Every run is the full suite, PRs included. Unlike test-nix, a PR doesn't
+    # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
+    # (measured on #1436).
     steps:
       # Copied from https://github.com/mattn/go-sqlite3/blob/master/.github/workflows/go.yaml#L73
       #    - uses: msys2/setup-msys2@v2
@@ -232,16 +231,9 @@ jobs:
         run: |
           # set -e
 
-          test_args=()
-          if [ "${FULL_RUN}" != "true" ]; then
-            # PR: skip long-running tests, as test-nix does.
-            test_args=(-short)
-          fi
-
           # We send the Go test output to a file, so that "tparse" can
           # render pretty output below.
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json \
-            "${test_args[@]}" ./... > gotest.out.json
+          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json ./... > gotest.out.json
 
       - name: "Test output"
         if: always()
