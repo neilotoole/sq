@@ -33,6 +33,11 @@ jobs:
             exit 1
           fi
           echo "OK: Docker image $image reports $got"
+          # The image also ships Microsoft's SQL Server tools, installed by
+          # packages/docker/alpine-mssql-tools-install.sh. Check that sqlcmd
+          # is present and runs. Quote '-?' so the shell doesn't glob it.
+          docker run --rm "$image" sqlcmd '-?' > /dev/null
+          echo "OK: Docker image $image runs sqlcmd"
 
   # Disabling macos-install-sh for now, because install.sh uses the brew core sq
   # formula. The brew core formula is updated by the brew maintainers after the

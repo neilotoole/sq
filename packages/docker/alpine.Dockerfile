@@ -1,4 +1,4 @@
-FROM alpine:3.19
+FROM alpine:3.24
 
 LABEL org.opencontainers.image.source='https://github.com/neilotoole/sq'
 LABEL org.opencontainers.image.description='sq data wrangler, on Alpine Linux'
@@ -6,9 +6,11 @@ LABEL org.opencontainers.image.licenses=MIT
 
 WORKDIR /root
 
+# mysql-client is MariaDB's client. mariadb-connector-c provides its auth
+# plugins, including caching_sha2_password, the default on MySQL 8.0 and later.
 RUN apk add --update --no-cache curl gnupg wget bash bash-completion zsh \
     tzdata git jq coreutils utmps vim nano \
-    sqlite postgresql-client mysql-client
+    sqlite postgresql-client mysql-client mariadb-connector-c
 
 # This Dockerfile is built by GoReleaser (see .goreleaser-docker.yml). GoReleaser
 # assembles a build context containing the freshly-built sq binary at the context
