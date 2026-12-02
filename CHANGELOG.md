@@ -11,17 +11,19 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 > Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
 > typically means that there was some CI/tooling mishap. Ignore those gaps.
 
-## [Unreleased]
+## [v0.56.0] - 2026-12-02
 
 ### Added
 
-- [#1369], [#1409], [#1423]: More engine versions are tested:
+- [#1369], [#1409], [#1421], [#1423]: More engine versions are tested:
   [Oracle](https://sq.io/docs/drivers/oracle#supported-versions) 21c as well as 26ai; MariaDB 10.11,
-  11.8 and 12, via the [MySQL](https://sq.io/docs/drivers/mysql#supported-versions) driver; and
+  11.8 and 12, via the [MySQL](https://sq.io/docs/drivers/mysql#supported-versions) driver;
+  [SQL Server](https://sq.io/docs/drivers/sqlserver) 2017 as well as 2019 and 2022; and
   [ClickHouse](https://sq.io/docs/drivers/clickhouse) 25.8, 26.3, 26.8 and 26.11.
 - [#1007]: The `sq` container image is now also published to Docker Hub as
-  [`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq), alongside `ghcr.io/neilotoole/sq`. The
-  image now ships with SLSA build provenance and an SPDX SBOM.
+  [`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq), alongside
+  [`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq). The image now ships
+  with SLSA build provenance and an SPDX SBOM.
 
 ### Changed
 
@@ -364,9 +366,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     for additional info.
   - Kudos to [@drluckyspin](https://github.com/drluckyspin) for the ClickHouse work.
 
-[#503]: https://github.com/neilotoole/sq/pull/503
-[v0.50.0]: https://github.com/neilotoole/sq/compare/v0.49.0...v0.50.0
-
 ## [v0.49.0] - 2026-02-14
 
 ### Changed
@@ -410,9 +409,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     out). There's future work to be done to improve how `sq` stamps the config schema version in
     `sq.yml` (currently it uses the build version rather than tracking actual config schema
     changes).
-
-[homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
-[legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 
 ## [v0.48.11] - 2026-01-18
 
@@ -1733,6 +1729,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#499]: https://github.com/neilotoole/sq/issues/499
 [#501]: https://github.com/neilotoole/sq/pull/501
 [#502]: https://github.com/neilotoole/sq/pull/502
+[#503]: https://github.com/neilotoole/sq/pull/503
 [#504]: https://github.com/neilotoole/sq/issues/504
 [#506]: https://github.com/neilotoole/sq/issues/506
 [#520]: https://github.com/neilotoole/sq/issues/520
@@ -1842,11 +1839,14 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1414]: https://github.com/neilotoole/sq/issues/1414
 [#1416]: https://github.com/neilotoole/sq/pull/1416
 [#1420]: https://github.com/neilotoole/sq/issues/1420
+[#1421]: https://github.com/neilotoole/sq/pull/1421
 [#1422]: https://github.com/neilotoole/sq/issues/1422
 [#1423]: https://github.com/neilotoole/sq/issues/1423
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
+[legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4
@@ -1920,3 +1920,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.54.0]: https://github.com/neilotoole/sq/compare/v0.53.0...v0.54.0
 [v0.54.1]: https://github.com/neilotoole/sq/compare/v0.54.0...v0.54.1
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
+[v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
