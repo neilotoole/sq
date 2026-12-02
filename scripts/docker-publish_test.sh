@@ -652,6 +652,138 @@ test_confirm_digest() {
   assert_eq 1 "$(call_count sleep)" "confirm errors: sleeps"
 }
 
+# copy_count: number of "image copy" calls regctl has received.
+copy_count() {
+  if [ -f "$tmp/calls.regctl" ]; then
+    grep -c '^image copy ' "$tmp/calls.regctl" || true
+  else
+    echo 0
+  fi
+}
+
+src=ghcr.io/neilotoole/sq
+dst=neilotoole/sq
+copy_args=(copy --src-image "$src" --dst-image "$dst" --tag v9.9.9 --digest "$aaa")
+miss="request failed: not found [http 404]"
+
+test_copy_fresh() {
+  reset
+  queue_text regctl 1 "$miss"
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_script "${copy_args[@]}"
+  assert_eq 0 "$rc" "copy fresh: exit"
+  assert_eq "$aaa" "$(cat "$tmp/out")" "copy fresh: stdout"
+  assert_eq 1 "$(copy_count)" "copy fresh: copy calls"
+  assert_eq 3 "$(call_count regctl)" "copy fresh: regctl calls"
+  assert_eq 0 "$(call_count sleep)" "copy fresh: sleeps"
+  local want="image copy $src@$aaa $dst:v9.9.9"
+  grep -q "^$want ENV" "$tmp/calls.regctl" || fail "copy fresh: argv: $(cat "$tmp/calls.regctl")"
+}
+
+test_copy_already_present() {
+  reset
+  queue_text regctl 0 "$aaa"
+  run_script "${copy_args[@]}"
+  assert_eq 0 "$rc" "copy present: exit"
+  assert_eq "$aaa" "$(cat "$tmp/out")" "copy present: stdout"
+  assert_eq 0 "$(copy_count)" "copy present: copy calls"
+  assert_eq 1 "$(call_count regctl)" "copy present: regctl calls"
+}
+
+test_copy_conflict() {
+  reset
+  queue_text regctl 0 "$bbb"
+  run_script "${copy_args[@]}"
+  assert_eq 1 "$rc" "copy conflict: exit"
+  assert_eq "" "$(cat "$tmp/out")" "copy conflict: stdout"
+  assert_eq 0 "$(copy_count)" "copy conflict: copy calls"
+  assert_eq 1 "$(call_count regctl)" "copy conflict: regctl calls"
+  grep -q "$aaa" "$tmp/err" || fail "copy conflict: stderr lacks wanted digest"
+  grep -q "$bbb" "$tmp/err" || fail "copy conflict: stderr lacks registry digest"
+}
+
+test_copy_failed_but_committed() {
+  reset
+  queue_text regctl 1 "$miss"
+  queue_text regctl 1 "copy failed: connection reset"
+  queue_text regctl 0 "$aaa"
+  queue_text sleep 0 ""
+  run_script "${copy_args[@]}"
+  assert_eq 0 "$rc" "copy committed: exit"
+  assert_eq "$aaa" "$(cat "$tmp/out")" "copy committed: stdout"
+  assert_eq 1 "$(copy_count)" "copy committed: copy calls"
+  assert_eq 3 "$(call_count regctl)" "copy committed: regctl calls"
+  assert_eq 1 "$(call_count sleep)" "copy committed: sleeps"
+}
+
+test_copy_success_then_429_then_digest() {
+  reset
+  queue_text regctl 1 "$miss"
+  queue_text regctl 0 ""
+  queue_text regctl 1 "request failed: too many requests [http 429]"
+  queue_text regctl 0 "$aaa"
+  queue_text sleep 0 ""
+  run_script "${copy_args[@]}"
+  assert_eq 0 "$rc" "copy 429: exit"
+  assert_eq "$aaa" "$(cat "$tmp/out")" "copy 429: stdout"
+  assert_eq 1 "$(copy_count)" "copy 429: copy calls"
+  assert_eq 4 "$(call_count regctl)" "copy 429: regctl calls"
+  assert_eq 1 "$(call_count sleep)" "copy 429: sleeps"
+}
+
+test_copy_lookup_errors_exhausted() {
+  reset
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue_text sleep 0 ""
+  queue_text sleep 0 ""
+  DOCKER_PUBLISH_ATTEMPTS=3 run_script "${copy_args[@]}"
+  assert_eq 1 "$rc" "copy exhausted: exit"
+  assert_eq 3 "$(call_count regctl)" "copy exhausted: regctl calls"
+  assert_eq 0 "$(copy_count)" "copy exhausted: copy calls"
+  assert_eq 2 "$(call_count sleep)" "copy exhausted: sleeps"
+}
+
+test_copy_confirm_conflict() {
+  reset
+  queue_text regctl 1 "$miss"
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$bbb"
+  run_script "${copy_args[@]}"
+  assert_eq 1 "$rc" "copy confirm conflict: exit"
+  assert_eq "" "$(cat "$tmp/out")" "copy confirm conflict: stdout"
+  assert_eq 1 "$(copy_count)" "copy confirm conflict: copy calls"
+  assert_eq 3 "$(call_count regctl)" "copy confirm conflict: regctl calls"
+}
+
+test_copy_failures_exhausted() {
+  reset
+  local i
+  for i in 1 2; do
+    queue_text regctl 1 "$miss"
+    queue_text regctl 1 "copy failed"
+  done
+  queue_text sleep 0 ""
+  DOCKER_PUBLISH_ATTEMPTS=2 run_script "${copy_args[@]}"
+  assert_eq 1 "$rc" "copy failures: exit"
+  assert_eq 2 "$(copy_count)" "copy failures: copy calls"
+  assert_eq 1 "$(call_count sleep)" "copy failures: sleeps"
+}
+
+test_copy_rejects_bad_input() {
+  reset
+  run_script copy --src-image "$src" --dst-image "$dst" --tag v9.9.9 --digest sha256:abc
+  assert_eq 1 "$rc" "copy bad digest: exit"
+  assert_eq 0 "$(call_count regctl)" "copy bad digest: regctl calls"
+  run_script copy --src-image "$src" --dst-image "$dst" --tag v9.9.9
+  assert_eq 2 "$rc" "copy missing digest: exit"
+  run_script copy --src-image "$src" --tag v9.9.9 --digest "$aaa"
+  assert_eq 2 "$rc" "copy missing dst: exit"
+  assert_eq 0 "$(call_count regctl)" "copy usage: regctl calls"
+}
+
 tests=(
   test_resolve_found
   test_resolve_missing_ghcr
@@ -691,6 +823,15 @@ tests=(
   test_reuse_requires_gh_token
   test_reuse_label_read_error
   test_confirm_digest
+  test_copy_fresh
+  test_copy_already_present
+  test_copy_conflict
+  test_copy_failed_but_committed
+  test_copy_success_then_429_then_digest
+  test_copy_lookup_errors_exhausted
+  test_copy_confirm_conflict
+  test_copy_failures_exhausted
+  test_copy_rejects_bad_input
 )
 for t in "${tests[@]}"; do
   "$t"

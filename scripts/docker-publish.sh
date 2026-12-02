@@ -15,6 +15,9 @@
 #                 --signer-workflow PATH [--source-ref REF]
 #                 Verify an existing image (labels, provenance) and print "ok".
 #                 Requires GH_TOKEN.
+#   copy          --src-image REPO --dst-image REPO --tag TAG --digest D
+#                 Ensure DST:TAG is the image SRC@D and print D. Fails if DST:TAG
+#                 already resolves to another digest.
 #
 # Lookups have three outcomes: found, confirmed missing, and error. Only
 # confirmed missing permits a write, so anything that isn't positively one of
@@ -44,6 +47,7 @@ commands:
   resolve REF   print "found sha256:..." or "missing"
   publish       --image REPO --tag TAG --commit SHA --signer-workflow PATH [--source-ref REF]
   reuse-check   --image REPO --tag TAG --digest D --commit SHA --signer-workflow PATH [--source-ref REF]
+  copy          --src-image REPO --dst-image REPO --tag TAG --digest D
 USAGE
   exit 2
 }
@@ -126,12 +130,12 @@ read_labels() {
   echo "version=$version"
 }
 
-# parse_flags FLAG...: sets F_IMAGE, F_TAG, F_COMMIT, F_SIGNER, F_SOURCE_REF
-# and F_DIGEST from the --image, --tag, --commit, --signer-workflow,
-# --source-ref and --digest flags. Unknown flags and missing values are usage
+# parse_flags FLAG...: sets F_IMAGE, F_TAG, F_COMMIT, F_SIGNER, F_SOURCE_REF,
+# F_DIGEST, F_SRC and F_DST from the --image, --tag, --commit,
+# --signer-workflow, --source-ref, --digest, --src-image and --dst-image flags. Unknown flags and missing values are usage
 # errors. F_SOURCE_REF defaults to refs/tags/<tag>.
 parse_flags() {
-  F_IMAGE="" F_TAG="" F_COMMIT="" F_SIGNER="" F_SOURCE_REF="" F_DIGEST=""
+  F_IMAGE="" F_TAG="" F_COMMIT="" F_SIGNER="" F_SOURCE_REF="" F_DIGEST="" F_SRC="" F_DST=""
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
@@ -141,6 +145,8 @@ parse_flags() {
       --signer-workflow) F_SIGNER="$2" ;;
       --source-ref) F_SOURCE_REF="$2" ;;
       --digest) F_DIGEST="$2" ;;
+      --src-image) F_SRC="$2" ;;
+      --dst-image) F_DST="$2" ;;
       *) usage ;;
     esac
     shift 2
@@ -226,14 +232,19 @@ run_reuse_check() {
   return 1
 }
 
-cmd_reuse_check() {
-  parse_flags "$@"
-  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] && [ -n "$F_COMMIT" ] &&
-    [ -n "$F_SIGNER" ] || usage
+# check_digest_flag: returns 1 unless F_DIGEST is a full sha256 digest.
+check_digest_flag() {
   if [[ ! "$F_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     log "invalid --digest: $F_DIGEST"
     return 1
   fi
+}
+
+cmd_reuse_check() {
+  parse_flags "$@"
+  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] && [ -n "$F_COMMIT" ] &&
+    [ -n "$F_SIGNER" ] || usage
+  check_digest_flag || return 1
   run_reuse_check "$F_IMAGE" "$F_TAG" "$F_DIGEST" "$F_COMMIT" "$F_SIGNER" "$F_SOURCE_REF" || return 1
   echo ok
 }
@@ -282,6 +293,39 @@ cmd_publish() {
   return 1
 }
 
+cmd_copy() {
+  parse_flags "$@"
+  [ -n "$F_SRC" ] && [ -n "$F_DST" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] || usage
+  check_digest_flag || return 1
+  local ref="$F_DST:$F_TAG" attempts="$DOCKER_PUBLISH_ATTEMPTS" n res
+  for ((n = 1; n <= attempts; n++)); do
+    if ! res="$(resolve_once "$ref")"; then
+      [ "$n" -lt "$attempts" ] && backoff "$n"
+      continue
+    fi
+    if [ "$res" != missing ]; then
+      # Already there: done if it's the expected digest. A copy that failed
+      # client-side but committed server-side lands here on the next attempt.
+      if [ "${res#found }" = "$F_DIGEST" ]; then
+        echo "$F_DIGEST"
+        return 0
+      fi
+      log "$ref resolves to ${res#found } but $F_SRC@$F_DIGEST was to be copied"
+      return 1
+    fi
+    # Confirmed missing: copy by digest.
+    if "$REGCTL" image copy "$F_SRC@$F_DIGEST" "$ref" >&2; then
+      confirm_digest "$ref" "$F_DIGEST" $((attempts - n)) || return 1
+      echo "$F_DIGEST"
+      return 0
+    fi
+    log "copy to $ref failed (attempt $n of $attempts)"
+    [ "$n" -lt "$attempts" ] && backoff "$n"
+  done
+  log "giving up on $ref after $attempts attempt(s)"
+  return 1
+}
+
 cmd_resolve() {
   [ $# -eq 1 ] || usage
   resolve_once "$1"
@@ -295,6 +339,7 @@ main() {
     resolve) cmd_resolve "$@" ;;
     publish) cmd_publish "$@" ;;
     reuse-check) cmd_reuse_check "$@" ;;
+    copy) cmd_copy "$@" ;;
     -h | --help) usage ;;
     *) usage ;;
   esac
