@@ -1425,7 +1425,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
   $ sq --arg first TOM '.actor | .first_name == $first'
   ```
 
-### Changes
+### Changed
 
 - Use `--md` instead of `--markdown` for outputting Markdown.
 
