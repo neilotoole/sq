@@ -109,7 +109,8 @@ jobs:
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
     # CGO/SQLite breakage) and run only the focused smoke suite. Runs on every
-    # PR and on master merges; the full suite runs nightly and on release tags.
+    # PR and on master merges. The full suite runs nightly, on release tags, and
+    # on a PR that touches paths listed in the changes job.
     if: >-
       github.event_name == 'pull_request'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
@@ -129,15 +130,58 @@ jobs:
       - name: Smoke tests
         run: go test -tags '${{ env.BUILD_TAGS }}' -timeout 10m -v ./test/smoke/...
 
+  changes:
+    # Decides whether a PR runs test-windows-full. It does when the PR touches
+    # code where Windows-only bugs have slipped past the smoke suite, such as
+    # file type detection relying on the Windows registry (#1434). The job runs
+    # on every event, not only PRs: test-windows-full needs it, and a skipped
+    # job in the needs chain would also skip publish and docker-publish, which
+    # need test-windows-full.
+    runs-on: ubuntu-24.04
+    outputs:
+      windows_full: ${{ steps.diff.outputs.windows_full }}
+    steps:
+      # A PR checks out its merge commit, whose first parent is the base
+      # branch tip. Diffing against that parent yields only the PR's changes.
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Diff against base
+        id: diff
+        shell: bash
+        run: |
+          set -eo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          printf '%s\n' "$changed"
+          if grep -qE '^(drivers/|libsq/files/|\.github/workflows/main\.yml$)' <<< "$changed"; then
+            echo "windows_full=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test-windows-full:
     # Full Windows suite. Runs nightly against master, on release tags (it
-    # gates publish), and on manual dispatch — not on PRs or master merges,
-    # which get the fast smoke check above.
+    # gates publish), on manual dispatch, and on a PR that the changes job
+    # flags. Master merges get only the smoke check above.
+    needs: [changes]
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       || github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
+      || needs.changes.outputs.windows_full == 'true'
     runs-on: windows-2022
+    env:
+      # Full run (no -short) nightly, on release tags, and on manual dispatch.
+      # A PR runs -short, as test-nix does.
+      FULL_RUN: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
     steps:
       # Copied from https://github.com/mattn/go-sqlite3/blob/master/.github/workflows/go.yaml#L73
       #    - uses: msys2/setup-msys2@v2
@@ -188,9 +232,16 @@ jobs:
         run: |
           # set -e
 
+          test_args=()
+          if [ "${FULL_RUN}" != "true" ]; then
+            # PR: skip long-running tests, as test-nix does.
+            test_args=(-short)
+          fi
+
           # We send the Go test output to a file, so that "tparse" can
           # render pretty output below.
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json ./... > gotest.out.json
+          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json \
+            "${test_args[@]}" ./... > gotest.out.json
 
       - name: "Test output"
         if: always()
