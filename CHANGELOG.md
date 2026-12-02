@@ -32,6 +32,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
   It previously failed with `Plugin caching_sha2_password could not be loaded`.
+- [#1463]: On Windows, when reading a source failed partway through a cross-source join, `sq` could
+  fail to delete the join's temporary database file, because the file was still open.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -1872,6 +1874,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
 [#1459]: https://github.com/neilotoole/sq/issues/1459
+[#1463]: https://github.com/neilotoole/sq/issues/1463
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

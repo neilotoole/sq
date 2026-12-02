@@ -108,8 +108,18 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		return nil, nil, err
 	}
 
+	// The tx is begun with a non-cancelable ctx so that the goroutine below is
+	// the only thing that ends it. With a cancelable ctx, database/sql's own
+	// Tx.awaitDone goroutine also rolls back the tx when ctx is canceled,
+	// racing our rollback. When it wins, our tx.Rollback returns ErrTxDone at
+	// once and Wait returns while that goroutine still holds the connection,
+	// so a caller that then closes the DB and deletes its file (as the join DB
+	// cleanup does) can hit a Windows sharing violation (gh1463). Cancellation
+	// is still honored: the goroutine below watches ctx and rolls back, and
+	// the inserts themselves execute with ctx.
+	//
 	// REVISIT: tx could potentially be passed to NewDBWriter?
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return nil, nil, errz.Wrapf(err, "failed to open tx for %s.%s", w.destGrip.Source().Handle, w.destTbl)
 	}
