@@ -197,15 +197,15 @@ run_reuse_check() {
     log "reuse-check requires GH_TOKEN"
     return 1
   fi
-  labels="$(read_labels "$image:$tag")" || return 1
+  labels="$(read_labels "$image@$digest")" || return 1
   revision="$(sed -n 's/^revision=//p' <<<"$labels")"
   version="$(sed -n 's/^version=//p' <<<"$labels")"
   if [ "$revision" != "$commit" ]; then
-    log "$image:$tag has revision label $revision, want $commit"
+    log "$image@$digest has revision label $revision, want $commit"
     return 1
   fi
   if [ "$version" != "${tag#v}" ]; then
-    log "$image:$tag has version label $version, want ${tag#v}"
+    log "$image@$digest has version label $version, want ${tag#v}"
     return 1
   fi
   out="$("$GH" attestation verify "oci://$image@$digest" \
@@ -230,6 +230,10 @@ cmd_reuse_check() {
   parse_flags "$@"
   [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] && [ -n "$F_COMMIT" ] &&
     [ -n "$F_SIGNER" ] || usage
+  if [[ ! "$F_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    log "invalid --digest: $F_DIGEST"
+    return 1
+  fi
   run_reuse_check "$F_IMAGE" "$F_TAG" "$F_DIGEST" "$F_COMMIT" "$F_SIGNER" "$F_SOURCE_REF" || return 1
   echo ok
 }

@@ -21,6 +21,8 @@
 # goreleaser, gh, git and sleep; run_script points the script at them through
 # REGCTL, GORELEASER, GH, GIT and SLEEP.
 set -euo pipefail
+# Hermetic: ambient settings must not leak into the script under test.
+unset DOCKER_PUBLISH_ATTEMPTS DOCKER_PUBLISH_DELAY GH_TOKEN GITHUB_REPOSITORY
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/docker-publish.sh"
 testdata="$here/testdata/docker-publish"
@@ -154,7 +156,8 @@ run_script() {
   (
     cd "$workdir"
     REGCTL="$tmp/bin/regctl" GORELEASER="$tmp/bin/goreleaser" GH="$tmp/bin/gh" \
-      GIT="$tmp/bin/git" SLEEP="$tmp/bin/sleep" GH_TOKEN="${GH_TOKEN-test-token}" \
+      GIT="$tmp/bin/git" SLEEP="$tmp/bin/sleep" GH_TOKEN="${TEST_GH_TOKEN-test-token}" \
+      GITHUB_REPOSITORY="${TEST_GITHUB_REPOSITORY-neilotoole/sq}" \
       DOCKER_PUBLISH_DELAY="${DOCKER_PUBLISH_DELAY-10}" \
       "$script" "$@" >"$tmp/out" 2>"$tmp/err"
   ) || rc=$?
@@ -505,6 +508,10 @@ test_reuse_provenance_pass() {
   reuse_run
   assert_eq 0 "$rc" "pass: exit"
   assert_eq "ok" "$(cat "$tmp/out")" "pass: stdout"
+  case "$(head -n 1 "$tmp/calls.regctl")" in
+    "image config --platform linux/amd64 $img@$full --format "*) ;;
+    *) fail "pass: labels not read by digest: $(cat "$tmp/calls.regctl")" ;;
+  esac
   assert_eq "attestation verify oci://$img@$full --repo neilotoole/sq --predicate-type https://slsa.dev/provenance/v1 --signer-workflow neilotoole/sq/.github/workflows/main.yml --source-ref refs/tags/v0.56.0 --source-digest d538255aedd1965497f4e43f84abe6905a79eabb ENV SQ_DOCKER_IMAGE= GORELEASER_CURRENT_TAG= GH_TOKEN=test-token" \
     "$(cat "$tmp/calls.gh")" "pass: gh argv"
 }
@@ -525,11 +532,23 @@ test_reuse_repo_from_env() {
   reset
   queue regctl regctl-labels.txt
   queue gh gh-verify-pass.txt
-  GITHUB_REPOSITORY=other/repo reuse_run
+  TEST_GITHUB_REPOSITORY=other/repo reuse_run
   case "$(cat "$tmp/calls.gh")" in
     *" --repo other/repo "*) ;;
     *) fail "repo env: gh argv: $(cat "$tmp/calls.gh")" ;;
   esac
+}
+
+test_reuse_rejects_malformed_digest() {
+  local d
+  for d in latest sha256:abc "${full}x" ""; do
+    reset
+    run_script reuse-check --image "$img" --tag v0.56.0 --digest "$d" \
+      --commit d538255aedd1965497f4e43f84abe6905a79eabb \
+      --signer-workflow neilotoole/sq/.github/workflows/main.yml
+    case "$rc" in 1 | 2) ;; *) fail "digest [$d]: exit $rc" ;; esac
+    assert_eq 0 "$(call_count regctl)" "digest [$d]: regctl calls"
+  done
 }
 
 test_reuse_label_revision_mismatch() {
@@ -589,7 +608,7 @@ test_reuse_unrecognized_gh_output() {
 
 test_reuse_requires_gh_token() {
   reset
-  GH_TOKEN="" reuse_run
+  TEST_GH_TOKEN="" reuse_run
   assert_eq 1 "$rc" "no token: exit"
   assert_eq 0 "$(call_count regctl)" "no token: regctl calls"
 }
@@ -660,6 +679,7 @@ tests=(
   test_reuse_provenance_pass
   test_reuse_source_ref_flag
   test_reuse_repo_from_env
+  test_reuse_rejects_malformed_digest
   test_reuse_label_revision_mismatch
   test_reuse_label_version_mismatch
   test_reuse_policy_failures
