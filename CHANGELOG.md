@@ -101,6 +101,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   for 64 bits. (🫡: [@dmitriybabichev](https://github.com/dmitriybabichev))
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear).
+- [#1415], [#1481]: Two more ingest bugs stored wrong values or made every query of a source fail.
+  (🫡: [@lee3Q](https://github.com/lee3Q))
+  - A JSON, JSONL or JSONA integer above 2^53, such as `9007199254740993`, was silently rounded,
+    here to `9007199254740992`. It is now stored exactly.
+  - A value after the first [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size)
+    rows that didn't fit its column, such as `1.5` in a column of integers, made every query of a
+    CSV, TSV, JSONL, JSONA or Excel source fail with a scan error. The column's type now changes to
+    fit the value. A JSON file with more objects than the sample also no longer has its integer
+    columns typed as `float`.
+  - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
+    is cleared with `sq cache clear @handle`.
 - [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by
   Excel's "CSV UTF-8" export, no longer corrupts the first column name. An empty file reports
   `has no data` instead of panicking. A header-only file ingests as an empty table. On Windows and
@@ -1870,6 +1881,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1409]: https://github.com/neilotoole/sq/pull/1409
 [#1392]: https://github.com/neilotoole/sq/pull/1392
 [#1414]: https://github.com/neilotoole/sq/issues/1414
+[#1415]: https://github.com/neilotoole/sq/issues/1415
 [#1416]: https://github.com/neilotoole/sq/pull/1416
 [#1420]: https://github.com/neilotoole/sq/issues/1420
 [#1421]: https://github.com/neilotoole/sq/pull/1421
@@ -1881,6 +1893,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
 [#1478]: https://github.com/neilotoole/sq/issues/1478
+[#1481]: https://github.com/neilotoole/sq/pull/1481
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
