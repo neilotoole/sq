@@ -484,6 +484,25 @@ test_publish_usage() {
   assert_eq 2 "$rc" "publish bad flag: exit"
 }
 
+test_publish_final_attempt_confirm_floor() {
+  reset
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 1 "request failed: not found [http 404]"
+  queue_text regctl 1 "request failed: too many requests [http 429]"
+  queue_text regctl 0 "$aaa"
+  queue_text sleep 0 ""
+  queue_text sleep 0 ""
+  queue_text sleep 0 ""
+  gr_fail 1
+  gr_fail 2
+  gr_ok 3 "$aaa"
+  DOCKER_PUBLISH_ATTEMPTS=3 run_script "${pub_args[@]}"
+  assert_eq 0 "$rc" "final attempt confirm: exit"
+  assert_eq "$aaa" "$(cat "$tmp/out")" "final attempt confirm: stdout"
+  assert_eq 3 "$(call_count goreleaser)" "final attempt confirm: goreleaser calls"
+}
+
 # reuse_run [ARGS...]: reuse-check with the fixture image's commit and tag,
 # overridable by trailing flags.
 reuse_run() {
@@ -507,6 +526,8 @@ test_reuse_provenance_pass() {
   queue gh gh-verify-pass.txt
   reuse_run
   assert_eq 0 "$rc" "pass: exit"
+  grep -q "provenance verified for $img@$full; reusing" "$tmp/err" ||
+    fail "pass: stderr lacks the reuse log: $(cat "$tmp/err")"
   assert_eq "ok" "$(cat "$tmp/out")" "pass: stdout"
   case "$(head -n 1 "$tmp/calls.regctl")" in
     "image config --platform linux/amd64 $img@$full --format "*) ;;
@@ -644,12 +665,14 @@ test_confirm_digest() {
   reset
   queue regctl regctl-head-error.txt
   queue regctl regctl-head-error.txt
+  queue regctl regctl-head-error.txt
+  queue_text sleep 0 ""
   queue_text sleep 0 ""
   rc=0
-  call_fn confirm_digest r:t "$aaa" 2 2>/dev/null || rc=$?
+  call_fn confirm_digest r:t "$aaa" 0 2>/dev/null || rc=$?
   assert_eq 1 "$rc" "confirm errors: exit"
-  assert_eq 2 "$(call_count regctl)" "confirm errors: reads"
-  assert_eq 1 "$(call_count sleep)" "confirm errors: sleeps"
+  assert_eq 3 "$(call_count regctl)" "confirm errors: reads (floor of 3)"
+  assert_eq 2 "$(call_count sleep)" "confirm errors: sleeps"
 }
 
 # copy_count: number of "image copy" calls regctl has received.
@@ -1079,6 +1102,7 @@ tests=(
   test_publish_unknown_blob_then_success
   test_publish_two_tags_at_head
   test_publish_success_then_429_then_digest
+  test_publish_final_attempt_confirm_floor
   test_publish_reported_digest_mismatch
   test_publish_confirm_missing_after_write
   test_publish_no_digest_in_artifacts

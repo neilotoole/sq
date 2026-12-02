@@ -448,7 +448,8 @@ All registry reads and writes go through
   the highest in a fresh `git ls-remote`, and only if the registry's current `latest` is not
   newer. So a rerun of an older release cannot roll `latest` back. A failed lookup or an
   unreadable current `latest` leaves it alone and fails the step. The two registries' `latest`
-  can differ briefly, for example after a Docker Hub failure; version tags cannot.
+  can differ, for example after a Docker Hub failure, until the Hub job is rerun; version tags
+  cannot.
 
 The version tag is public as soon as the push completes, before verification, on both registries.
 Someone who pulls `<tag>` in that window gets an image that could still fail verification.

@@ -51,6 +51,8 @@ Default to **Audit** unless the user asks to merge.
 command -v gh >/dev/null && gh auth status
 # Optional local workflow lint (CI already runs actionlint in the `lint` job):
 #   bash <(curl https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+# Pass the same -ignore flag as CI (see the actionlint step in main.yml):
+#   ./actionlint -color -ignore 'unexpected key "queue" for "concurrency" section'
 ```
 
 ## Phase 1 — Discovery
@@ -90,7 +92,9 @@ trusted-publisher status.
 - Required checks green on the current head (`gh pr checks <n>`). The `lint` job
   runs `actionlint` over the workflow files.
 - SHA/tag consistency: the new `# vX` comment matches the tag for the bumped SHA.
-- Optional local lint after installing actionlint: `./actionlint -color`.
+- Optional local lint after installing actionlint:
+  `./actionlint -color -ignore 'unexpected key "queue" for "concurrency" section'`
+  (the same flag CI passes; actionlint doesn't know `concurrency.queue` yet).
 - Stale-head guard: after any `@dependabot rebase`, re-check that the required
   checks passed on the new `headRefOid` before merging.
 

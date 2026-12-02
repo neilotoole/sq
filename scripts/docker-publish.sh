@@ -139,7 +139,8 @@ read_labels() {
 # parse_flags FLAG...: sets F_IMAGE, F_TAG, F_COMMIT, F_SIGNER, F_SOURCE_REF,
 # F_DIGEST, F_SRC, F_DST and F_TAGS_FILE from the --image, --tag, --commit,
 # --signer-workflow, --source-ref, --digest, --src-image, --dst-image and
-# --tags-file flags. Unknown flags and missing values are usage errors. F_SOURCE_REF defaults to refs/tags/<tag>.
+# --tags-file flags. Unknown flags and missing values are usage errors.
+# F_SOURCE_REF defaults to refs/tags/<tag>.
 parse_flags() {
   F_IMAGE="" F_TAG="" F_COMMIT="" F_SIGNER="" F_SOURCE_REF="" F_DIGEST="" F_SRC="" F_DST="" F_TAGS_FILE=""
   while [ $# -gt 0 ]; do
@@ -163,7 +164,7 @@ parse_flags() {
 }
 
 # confirm_digest REF EXPECTED ATTEMPTS_LEFT: the post-write confirmation. Reads
-# REF up to ATTEMPTS_LEFT times (minimum 1), retrying lookup errors with
+# REF up to ATTEMPTS_LEFT times (minimum 3), retrying lookup errors with
 # backoff between reads (never after the last). Returns 0 if REF resolves to
 # EXPECTED. Returns 1 at once, naming both digests, if REF resolves to another
 # digest or is confirmed missing (EXPECTED is the trusted value from the
@@ -171,7 +172,7 @@ parse_flags() {
 # if every read errors.
 confirm_digest() {
   local ref="$1" expected="$2" left="$3" n res
-  [ "$left" -ge 1 ] || left=1
+  [ "$left" -ge 3 ] || left=3
   for ((n = 1; n <= left; n++)); do
     if res="$(resolve_once "$ref")"; then
       case "$res" in
@@ -228,6 +229,7 @@ run_reuse_check() {
     --source-ref "$source_ref" \
     --source-digest "$commit" 2>&1)" || rc=$?
   if [ "$rc" -eq 0 ]; then
+    log "provenance verified for $image@$digest; reusing"
     return 0
   fi
   if [[ "$out" == *"HTTP 404: Not Found (https://api.github.com/repos/"* &&
@@ -249,8 +251,10 @@ check_digest_flag() {
 
 cmd_reuse_check() {
   parse_flags "$@"
-  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] && [ -n "$F_COMMIT" ] &&
-    [ -n "$F_SIGNER" ] || usage
+  if [ -z "$F_IMAGE" ] || [ -z "$F_TAG" ] || [ -z "$F_DIGEST" ] || [ -z "$F_COMMIT" ] ||
+    [ -z "$F_SIGNER" ]; then
+    usage
+  fi
   check_digest_flag || return 1
   run_reuse_check "$F_IMAGE" "$F_TAG" "$F_DIGEST" "$F_COMMIT" "$F_SIGNER" "$F_SOURCE_REF" || return 1
   echo ok
@@ -271,7 +275,9 @@ artifact_digest() {
 
 cmd_publish() {
   parse_flags "$@"
-  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_COMMIT" ] && [ -n "$F_SIGNER" ] || usage
+  if [ -z "$F_IMAGE" ] || [ -z "$F_TAG" ] || [ -z "$F_COMMIT" ] || [ -z "$F_SIGNER" ]; then
+    usage
+  fi
   [ -z "$F_DIGEST" ] || usage
   local ref="$F_IMAGE:$F_TAG" attempts="$DOCKER_PUBLISH_ATTEMPTS" n res digest
   for ((n = 1; n <= attempts; n++)); do
@@ -302,7 +308,9 @@ cmd_publish() {
 
 cmd_copy() {
   parse_flags "$@"
-  [ -n "$F_SRC" ] && [ -n "$F_DST" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] || usage
+  if [ -z "$F_SRC" ] || [ -z "$F_DST" ] || [ -z "$F_TAG" ] || [ -z "$F_DIGEST" ]; then
+    usage
+  fi
   check_digest_flag || return 1
   local ref="$F_DST:$F_TAG" attempts="$DOCKER_PUBLISH_ATTEMPTS" n res
   for ((n = 1; n <= attempts; n++)); do
@@ -401,7 +409,9 @@ promote_once() {
 
 cmd_promote_latest() {
   parse_flags "$@"
-  [ -n "$F_IMAGE" ] && [ -n "$F_TAG" ] && [ -n "$F_DIGEST" ] || usage
+  if [ -z "$F_IMAGE" ] || [ -z "$F_TAG" ] || [ -z "$F_DIGEST" ]; then
+    usage
+  fi
   check_digest_flag || return 1
   local attempts="$DOCKER_PUBLISH_ATTEMPTS" n rc out
   for ((n = 1; n <= attempts; n++)); do

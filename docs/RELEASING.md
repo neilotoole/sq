@@ -129,5 +129,5 @@ If a release fails:
 A rerun uses the workflow as it was at the tag, so rerunning a tag cut before this flow was
 introduced runs that tag's old workflow, which rebuilds the image and can move tags.
 
-The `latest` tag on ghcr.io and Docker Hub can briefly differ, for example after a Docker Hub
-failure. Only the version tags are guaranteed to match.
+The `latest` tag on ghcr.io and Docker Hub can differ, for example after a Docker Hub
+failure, until the Hub job is rerun. Only the version tags are guaranteed to match.

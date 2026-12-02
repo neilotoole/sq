@@ -19,9 +19,8 @@ RUN apk add --update --no-cache curl gnupg wget bash bash-completion zsh \
 # assembles a build context containing the freshly-built sq binary for each
 # platform at <os>/<arch>/sq (for example linux/arm64/sq), plus the helper
 # scripts below (declared as `extra_files`, which preserve their repo-relative
-# path). Building from the just-built binary means the image
-# always matches this exact release; there's no fetch of the "latest" GitHub
-# release at build time.
+# path). Building from the just-built binary means the image always matches this
+# exact release; there's no fetch of the "latest" GitHub release at build time.
 
 # Microsoft SQL Server Tools are slightly trickier to install.
 COPY packages/docker/alpine-mssql-tools-install.sh ./alpine-mssql-tools-install.sh
@@ -33,7 +32,7 @@ ENV PATH=$PATH:/opt/mssql-tools18/bin
 # `sq completion bash` doubles as a liveness check that the copied binary runs.
 # We deliberately avoid `sq version` here: it makes a best-effort (non-fatal)
 # network call to check for updates, which would reintroduce a build-time
-# network dependency — the very thing this approach removes.
+# network dependency, the very thing this approach removes.
 COPY $TARGETPLATFORM/sq /usr/local/bin/sq
 RUN chmod +x /usr/local/bin/sq \
     && mkdir -p /etc/bash_completion.d/ \

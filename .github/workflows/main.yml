@@ -741,8 +741,9 @@ jobs:
         run: |
           set -euo pipefail
           SPDX=https://spdx.dev/Document
-          # Docker Hub's referrers listing has lagged past 45s after a push, so
-          # back off (5s doubling to 30s, about 3.5 minutes over 10 attempts).
+          # A registry's referrers listing can lag after a push (Docker Hub has
+          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
+          # over 10 attempts).
           retry() {
             local n=0 delay=5
             until "$@"; do
@@ -888,8 +889,9 @@ jobs:
         run: |
           set -euo pipefail
           SPDX=https://spdx.dev/Document
-          # Docker Hub's referrers listing has lagged past 45s after a push, so
-          # back off (5s doubling to 30s, about 3.5 minutes over 10 attempts).
+          # A registry's referrers listing can lag after a push (Docker Hub has
+          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
+          # over 10 attempts).
           retry() {
             local n=0 delay=5
             until "$@"; do
