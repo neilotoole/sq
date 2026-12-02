@@ -45,6 +45,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - ☢️ [#1435]: `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in
   the Go standard library. Go 1.27 only officially supports macOS 13 Ventura and later. `sq` might
   keep working on older macOS versions, but no promises.
+- [#1235]: [`sq version -v`](https://sq.io/docs/cmd/version) makes a newer release stand out, if one
+  is available. (🫡: [@drluckyspin](https://github.com/drluckyspin))
 
 ### Fixed
 
@@ -57,31 +59,34 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - ☢️ [#1286], [#1287], [#1369]: `sq inspect` output for Oracle has changed, so anything that relies
   on the old output may need updating. Column types now match the declaration (`TIMESTAMP(6)`, not
   `TIMESTAMP(6)(11)`), and `base_type` is populated, where it was always empty.
+  (🫡: [@mvanhorn](https://github.com/mvanhorn))
   - Multi-row [`--insert`](https://sq.io/docs/output#insert) no longer fails with `ORA-00933` on
     versions before 23ai.
 - [#1409]: ClickHouse fixes. `sq inspect` missed or truncated some `CHECK` constraints, and the
   `istartswith` and `iendswith` functions failed on 25.8.
 - [#1300], [#1311]: SQLite fixes. `sq inspect` resolves a table name case-insensitively, as a query
   does, and includes virtual tables such as FTS5 in the table count.
+  (🫡: [@mvanhorn](https://github.com/mvanhorn))
 - [#1392], [#1420]: Two ingest bugs could make every query of a source fail with a scan error: an
   Excel sheet with blank rows above its header row, and a JSON file containing an integer too large
-  for 64 bits.
+  for 64 bits. (🫡: [@dmitriybabichev](https://github.com/dmitriybabichev))
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear).
 - [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by
   Excel's "CSV UTF-8" export, no longer corrupts the first column name. An empty file reports
   `has no data` instead of panicking. A header-only file ingests as an empty table. On Windows and
   in the `sq` container image, `sq add` of a small TSV file no longer fails with
-  `unable to determine driver type`.
+  `unable to determine driver type`. (🫡: [@dmitriybabichev](https://github.com/dmitriybabichev),
+  [@56steve](https://github.com/56steve))
 - [#1220]: A source location's inline password could be written to the debug log in cleartext, for
   some ClickHouse, SQLite and DuckDB sources.
 - [#1416]: Edge cases of [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) no
   longer cause mistyped columns, `no records` errors or panics. A header row and blank Excel rows
   no longer count toward the sample, and `sq config set` rejects a value below 1.
 - [#1225]: A malformed selector inside `order_by()` is now reported, instead of being silently
-  dropped and the query running unordered.
+  dropped and the query running unordered. (🫡: [@no-hup](https://github.com/no-hup))
 - [#1165], [#1209]: A duration option set on a source, such as `conn.max-idle-time`, was silently
-  ignored once `sq` reloaded its config.
+  ignored once `sq` reloaded its config. (🫡: [@no-hup](https://github.com/no-hup))
 
 ## [v0.55.0] - 2026-09-09
 
@@ -1824,6 +1829,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1209]: https://github.com/neilotoole/sq/issues/1209
 [#1225]: https://github.com/neilotoole/sq/issues/1225
 [#1220]: https://github.com/neilotoole/sq/issues/1220
+[#1235]: https://github.com/neilotoole/sq/pull/1235
 [#1285]: https://github.com/neilotoole/sq/issues/1285
 [#1286]: https://github.com/neilotoole/sq/issues/1286
 [#1287]: https://github.com/neilotoole/sq/issues/1287
