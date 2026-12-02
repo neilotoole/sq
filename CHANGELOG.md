@@ -40,8 +40,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   (`brew install sq`) on their next `brew update`. Homebrew no longer builds bottles for Intel Macs,
   so `brew install sq` builds from source there. To skip the build, download the `macos-amd64`
   binary from [GitHub releases](https://github.com/neilotoole/sq/releases).
-- `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in the Go
-  standard library.
+- ☢️ `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in the Go
+  standard library. Go 1.27 only officially supports macOS 13 Ventura and later. `sq` might keep
+  working on older macOS versions, but no promises.
 
 ### Fixed
 
