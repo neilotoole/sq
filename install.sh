@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# This script attempts to install sq via apt, yum, apk, or brew.
+# This script attempts to install sq via xbps, apt, yum, apk, pacman, brew,
+# or nix.
 # Parts of the script are inspired by the get-docker.sh
 # script at https://get.docker.com
 
@@ -192,31 +193,33 @@ if command_exists nix; then
     nix --extra-experimental-features "nix-command flakes" "$@"
   }
 
-  # The user's profile link, as Nix's getDefaultProfile resolves it. The
-  # deprecated "show-config" goes back to Nix 2.14, which added the setting.
-  if nix_cmd show-config 2> /dev/null | grep -q '^use-xdg-base-directories = true$'; then
-    nix_profile="${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile"
-  else
-    nix_profile="$HOME/.nix-profile"
-  fi
-
-  # A Nix profile is managed either by nix-env (manifest.nix) or by
-  # "nix profile" (manifest.json). "nix profile install" converts a nix-env
-  # profile, after which nix-env refuses to use it, so match the command to
-  # the profile, and never fall back to "nix profile" for a nix-env profile.
-  # With no profile yet, use nix-env if a nixpkgs channel is available
-  # (classic installs, NixOS), else "nix profile" (flake-only installs, such
-  # as Determinate Nix).
-  if [ -e "$nix_profile/manifest.json" ]; then
+  # A Nix profile is managed either by nix-env or by "nix profile". "nix
+  # profile install" converts a nix-env profile, after which nix-env refuses
+  # to use it, so match the command to the profile. Ask nix-env rather than
+  # look for the profile ourselves: Nix resolves its location from
+  # use-xdg-base-directories, XDG_STATE_HOME and NIX_STATE_HOME.
+  #
+  # - nix-env refuses a "nix profile" profile: use "nix profile".
+  # - nix-env lists generations of an existing nix-env profile: use nix-env.
+  #   Without a nixpkgs channel nix-env fails, leaving the profile as it is.
+  # - No profile yet: use nix-env if a nixpkgs channel is available (classic
+  #   installs, NixOS), else "nix profile" (flake-only installs, such as
+  #   Determinate Nix).
+  if nix-env -q 2>&1 | grep -q "incompatible with 'nix-env'"; then
     nix_cmd profile install nixpkgs#sq
-  elif [ -e "$nix_profile/manifest.nix" ] || nix-instantiate --find-file nixpkgs > /dev/null 2>&1; then
+  elif [ -n "$(nix-env --list-generations 2> /dev/null)" ] || nix-instantiate --find-file nixpkgs > /dev/null 2>&1; then
     nix-env -f '<nixpkgs>' -iA sq
   else
     nix_cmd profile install nixpkgs#sq
   fi
 
   printf "\n"
-  sq version
+  # A profile created by this install may not be on PATH until a new shell.
+  if command_exists sq; then
+    sq version
+  else
+    printf "sq is installed, but isn't on PATH in this shell. Open a new shell to use it.\n"
+  fi
   printf "\n"
   exit
 fi

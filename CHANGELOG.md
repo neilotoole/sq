@@ -34,8 +34,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   It previously failed with `Plugin caching_sha2_password could not be loaded`.
 - [#1444]: [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` when it finds
   Nix. It previously ran `nix-shell -p sq`, which opens a temporary shell with `sq` on its `PATH`
-  and installs nothing, so `sq` was gone once that shell exited. It now uses `nix-env`, or
-  `nix profile` when your profile is managed by `nix profile` or no `nixpkgs` channel is set up.
+  and installs nothing, so `sq` was gone once that shell exited. It now installs with whichever of
+  `nix-env` and `nix profile` manages your profile. For a new profile, it uses `nix-env` if a
+  `nixpkgs` channel is set up, and `nix profile` if not.
 
 ## [v0.56.0] - 2026-12-02
 
