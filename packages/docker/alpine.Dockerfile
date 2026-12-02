@@ -1,5 +1,8 @@
 FROM alpine:3.24
 
+# Set by buildx per platform (for example linux/arm64).
+ARG TARGETPLATFORM
+
 LABEL org.opencontainers.image.source='https://github.com/neilotoole/sq'
 LABEL org.opencontainers.image.description='sq data wrangler, on Alpine Linux'
 LABEL org.opencontainers.image.licenses=MIT
@@ -13,9 +16,10 @@ RUN apk add --update --no-cache curl gnupg wget bash bash-completion zsh \
     sqlite postgresql-client mysql-client mariadb-connector-c
 
 # This Dockerfile is built by GoReleaser (see .goreleaser-docker.yml). GoReleaser
-# assembles a build context containing the freshly-built sq binary at the context
-# root, plus the helper scripts below (declared as `extra_files`, which preserve
-# their repo-relative path). Building from the just-built binary means the image
+# assembles a build context containing the freshly-built sq binary for each
+# platform at <os>/<arch>/sq (for example linux/arm64/sq), plus the helper
+# scripts below (declared as `extra_files`, which preserve their repo-relative
+# path). Building from the just-built binary means the image
 # always matches this exact release; there's no fetch of the "latest" GitHub
 # release at build time.
 
@@ -25,12 +29,12 @@ RUN chmod +x ./alpine-mssql-tools-install.sh
 RUN ./alpine-mssql-tools-install.sh
 ENV PATH=$PATH:/opt/mssql-tools18/bin
 
-# Install sq from the binary GoReleaser placed at the build-context root.
+# Install sq from the per-platform binary GoReleaser placed in the build context.
 # `sq completion bash` doubles as a liveness check that the copied binary runs.
 # We deliberately avoid `sq version` here: it makes a best-effort (non-fatal)
 # network call to check for updates, which would reintroduce a build-time
 # network dependency — the very thing this approach removes.
-COPY sq /usr/local/bin/sq
+COPY $TARGETPLATFORM/sq /usr/local/bin/sq
 RUN chmod +x /usr/local/bin/sq \
     && mkdir -p /etc/bash_completion.d/ \
     && sq completion bash > /etc/bash_completion.d/sq \
