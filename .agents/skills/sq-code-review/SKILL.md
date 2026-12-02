@@ -131,6 +131,9 @@ Editing a Sakila fixture also changes documented query output, so check whether
   or mechanics. The first mention of an `sq` command in a release section links
   to its sq.io page. A feature that has never shipped gets no Changed or Fixed
   entry; fold it into its Added bullet.
+- **No prereleases.** sq never cuts prerelease tags (`-rc.1`, `-dev`), and CI is
+  not built for them (see `docs/RELEASING.md`, "No prereleases"). A finding that
+  only triggers on a prerelease tag is not a defect; don't report it.
 - **Markdown.** Wrap at 100 characters where feasible; `dprint` formats it.
 - **Commit messages.** Imperative mood, subject under roughly 70 characters,
   body for the why.

@@ -109,6 +109,15 @@ GitHub release is published,
 For the job-by-job detail of that pipeline (fast loop vs. full suites, what
 gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).
 
+### No prereleases
+
+sq does not cut prerelease tags (`-rc.1`, `-dev` and the like). Every release tag is a plain
+`vX.Y.Z`, and CI is not set up for anything else. For example, the Docker jobs verify the image
+signature against a `vX.Y.Z` tag identity, so a prerelease tag would fail `docker-publish`, and
+the per-platform GoReleaser builds take the version from the tags at `HEAD`, so a prerelease and
+a final tag on the same commit could ship binaries stamped with the wrong version. If sq ever
+starts doing prereleases, rework CI for them first, in its own issue and PR.
+
 ### Docker images
 
 The image is built once, for `linux/amd64` and `linux/arm64`, and pushed to `ghcr.io/neilotoole/sq`

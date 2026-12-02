@@ -353,8 +353,8 @@ archives, checksums, packages and channel pushes. `docker-publish` runs
 (`GORELEASER_KEY`). `make goreleaser-verify-config` validates the umbrella config, the four
 per-platform configs and the docker config locally.
 
-The release itself is `draft: false`, `prerelease: auto`, so a tag such as `v0.50.0-rc.1`
-publishes as a prerelease and does not trigger the site publish.
+The release itself is `draft: false`, `prerelease: auto`. sq doesn't cut prerelease tags, and CI
+is not set up for them (see [No prereleases](./RELEASING.md#no-prereleases)).
 
 ### Release notes
 
@@ -367,7 +367,7 @@ resolve. `publish` passes the result to `goreleaser release --release-notes`. Go
 changelog stays unconfigured rather than `disable: true`, which would make it ignore
 `--release-notes` too.
 
-The script fails if the tag has no section (a prerelease tag needs one too) or the section
+The script fails if the tag has no section or the section
 references an undefined `[#N]`. It runs in three places: `format.yml` on any Markdown change,
 `lint` on the tag, and `publish`. `scripts/release-notes_test.sh` checks it against the
 published v0.56.0 and v0.55.0 release bodies.
