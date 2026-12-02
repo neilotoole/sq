@@ -82,5 +82,17 @@ jobs:
       - name: dprint check
         run: bunx dprint check
 
+      # Checks that release notes can be generated from the newest CHANGELOG.md
+      # section (Unreleased, or the version being released): a missing [#N]
+      # link definition fails here instead of on the release tag. This
+      # workflow is the one that runs on a CHANGELOG-only PR, which main.yml
+      # skips.
+      - name: Check CHANGELOG release notes
+        shell: bash
+        run: |
+          section="$(grep -m1 -oE '^## (\[[^]]+\]|Unreleased)' CHANGELOG.md | sed -E 's/^## \[?//; s/\]$//')"
+          echo "Section: $section"
+          scripts/release-notes.sh "$section" > /dev/null
+
       - name: Biome lint (site JS)
         run: bunx biome lint

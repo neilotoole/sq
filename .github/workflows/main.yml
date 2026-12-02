@@ -262,6 +262,17 @@ jobs:
           # base commit (github.event.pull_request.base.sha).
           fetch-depth: 0
 
+      # On a release tag, fail within seconds if CHANGELOG.md has no section
+      # for the version or the section references an undefined [#N]. db-release
+      # and publish wait on lint, so neither starts. The notes go to the run
+      # summary for review.
+      - name: Check release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Lint GH workflow files
         run: |
           # From https://github.com/rhysd/actionlint
@@ -270,11 +281,12 @@ jobs:
 
       - name: shellcheck
         run: |
-          shellcheck ./install.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh
+          shellcheck ./install.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
-          # dedup stubs docker on PATH).
+          # dedup stubs docker on PATH) and the release notes generator.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
+          bash scripts/release-notes_test.sh
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -508,12 +520,19 @@ jobs:
           name: dist-windows
           path: dist-windows
 
+      # The release body, from the version's CHANGELOG.md section. Written
+      # outside the checkout, as an untracked file would fail GoReleaser's
+      # dirty-tree check.
+      - name: Generate release notes
+        shell: bash
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+
       - name: GoReleaser (publish)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser.yml
+          args: release -f .goreleaser.yml --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}

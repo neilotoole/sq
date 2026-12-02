@@ -89,15 +89,11 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    ```
 
    Push only the tag: `git push --tags` would also push any other local tags.
-3. **Fills in the release notes** once `publish` has created the GitHub
-   release, which GoReleaser leaves empty (`changelog: disable: true` in
-   [`.goreleaser.yml`](../.goreleaser.yml)). Paste the version's CHANGELOG
-   section without its heading, with each entry's wrapped lines joined into
-   one (GitHub renders a single newline as a line break), followed by the link
-   definitions the section uses, copied from the bottom of `CHANGELOG.md`.
-   Without those definitions, `[#N]` references render with their brackets
-   showing. [#1455](https://github.com/neilotoole/sq/issues/1455) tracks
-   automating this step.
+
+The GitHub release body is generated from the version's CHANGELOG section by
+[`scripts/release-notes.sh`](../scripts/release-notes.sh). To preview it, run
+`scripts/release-notes.sh vX.Y.Z`. The tag run fails early if the section is missing or uses an
+`[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
 ([`main.yml`](../.github/workflows/main.yml)): the full test suites run, every SQL engine is
