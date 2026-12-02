@@ -345,9 +345,13 @@ Key considerations:
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
   Types are detected from a sample of the data (`ingest.sample-size` rows), so
   pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from
-  the sample's detectors, and call `driver.WidenIngestColKinds` after the insert.
-  Otherwise a later value that doesn't fit its column, such as `1.5` in an int
-  column, is stored anyway and every query of the source fails with a scan
-  error.
+  the sample's detectors, and a value that a munge func can't parse to
+  `Widener.Misfit`. After the insert, if `Widener.Apply` reports a change,
+  recreate the table with `driver.RecreateIngestTable` and ingest the data again
+  with the new kinds. Otherwise a later value that doesn't fit its column, such
+  as `1.5` in an int column, is stored anyway and every query of the source fails
+  with a scan error. Don't alter the columns instead: values already inserted
+  were converted to the sampled kind, so `"0001"` in an int column would become
+  `"1"`.
 - **Header detection**: For tabular formats, detect whether the first row
   contains headers. See [`csv/detect_header.go`](../drivers/csv/detect_header.go).

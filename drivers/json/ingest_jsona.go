@@ -149,50 +149,27 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 		return errz.Wrapf(err, "import %s: failed to create dest scratch table", drivertype.JSONA)
 	}
 
-	recMeta, err := getRecMeta(ctx, job.destGrip, tblDef)
-	if err != nil {
-		return err
-	}
-
-	r, err := job.newRdrFn(ctx)
-	if err != nil {
-		return errz.Err(err)
-	}
-	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
-
-	insertWriter := libsq.NewDBWriter(
-		libsq.MsgIngestRecords,
-		job.destGrip,
-		tblDef.Name,
-		tuning.OptRecBufSize.Get(job.destGrip.Source().Options),
-	)
-
-	// The insert writer cancels insertCtx when it finishes, so work after the
-	// insert, such as widening column kinds, must use ctx.
-	insertCtx, cancelFn := context.WithCancel(ctx)
-	defer cancelFn()
-
-	recordCh, errCh, err := insertWriter.Open(insertCtx, cancelFn, recMeta)
-	if err != nil {
-		return err
-	}
-
-	// After startInsertJSONA returns, we still need to wait
-	// for the insertWriter to finish.
 	widener := kind.NewWidener(colKinds, detectors)
-	err = startInsertJSONA(insertCtx, recordCh, errCh, r, readMungeFns, widener)
+	inserted, err := insertJSONA(ctx, job, tblDef, readMungeFns, widener)
 	if err != nil {
 		return err
 	}
 
-	inserted, err := insertWriter.Wait()
+	// If a value after the sample didn't fit its column, ingest again, with
+	// column kinds that fit every value.
+	changed, err := widener.Apply(colKinds, readMungeFns)
 	if err != nil {
 		return err
 	}
+	if changed {
+		tblDef = schema.NewTable(source.MonotableName, colNames, colKinds)
+		if err = driver.RecreateIngestTable(ctx, job.destGrip.SQLDriver(), db, tblDef); err != nil {
+			return err
+		}
 
-	err = driver.WidenIngestColKinds(ctx, job.destGrip.SQLDriver(), db, tblDef.Name, colNames, widener)
-	if err != nil {
-		return err
+		if inserted, err = insertJSONA(ctx, job, tblDef, readMungeFns, nil); err != nil {
+			return err
+		}
 	}
 
 	log.Debug(
@@ -203,9 +180,56 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 	return nil
 }
 
-// startInsertJSONA reads JSON records from r and sends
-// them on recordCh. Each record is also checked by widener, before it is
-// munged.
+// insertJSONA inserts each JSONA line of the job's input into the table of
+// tblDef, and returns the count of rows inserted. Each record is checked by
+// widener, which may be nil.
+func insertJSONA(ctx context.Context, job *ingestJob, tblDef *schema.Table, mungeFns []kind.MungeFunc,
+	widener *kind.Widener,
+) (int64, error) {
+	log := lg.FromContext(ctx)
+
+	recMeta, err := getRecMeta(ctx, job.destGrip, tblDef)
+	if err != nil {
+		return 0, err
+	}
+
+	r, err := job.newRdrFn(ctx)
+	if err != nil {
+		return 0, errz.Err(err)
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
+
+	insertWriter := libsq.NewDBWriter(
+		libsq.MsgIngestRecords,
+		job.destGrip,
+		tblDef.Name,
+		tuning.OptRecBufSize.Get(job.destGrip.Source().Options),
+	)
+
+	// The insert writer cancels insertCtx when it finishes, so the caller's
+	// work after the insert must use ctx.
+	insertCtx, cancelFn := context.WithCancel(ctx)
+	defer cancelFn()
+
+	recordCh, errCh, err := insertWriter.Open(insertCtx, cancelFn, recMeta)
+	if err != nil {
+		return 0, err
+	}
+
+	// After startInsertJSONA returns, we still need to wait
+	// for the insertWriter to finish.
+	if err = startInsertJSONA(insertCtx, recordCh, errCh, r, mungeFns, widener); err != nil {
+		return 0, err
+	}
+
+	return insertWriter.Wait()
+}
+
+// startInsertJSONA reads JSON records from r and sends them on recordCh. Each
+// record must have one field per element of mungeFns. Each record is also
+// checked by widener, which may be nil, before it is munged. If a munge func
+// fails, and widener reports that the field's column will change kind as a
+// result, the field is sent as nil: the caller ingests the data again.
 func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
 	mungeFns []kind.MungeFunc, widener *kind.Widener,
 ) error {
@@ -213,8 +237,9 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 
 	sc := scannerz.NewScanner(ctx, r)
 	var (
-		line []byte
-		err  error
+		line    []byte
+		err     error
+		lineNum int
 		// checkVals holds each record's values as detectColKindsJSONA
 		// sampled them, for widener.
 		checkVals []any
@@ -225,6 +250,7 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 			return errz.Err(err)
 		}
 
+		lineNum++
 		line = sc.Bytes()
 		if len(line) == 0 {
 			// Probably want to skip blank lines? Maybe
@@ -242,22 +268,33 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 			return err
 		}
 
+		// detectColKindsJSONA checks the field count of the sampled lines
+		// only.
+		if len(rec) != len(mungeFns) {
+			return errz.Errorf("jsona: inconsistent field count: expected %d but got %d at line %d",
+				len(mungeFns), len(rec), lineNum)
+		}
+
 		checkVals = checkVals[:0]
 		for _, v := range rec {
 			checkVals = append(checkVals, maybeFloatToInt(v))
 		}
 		widener.Check(checkVals)
 
-		for i := 0; i < len(rec); i++ {
+		for i := range rec {
 			fn := mungeFns[i]
-			if fn != nil {
-				var v any
-				v, err = fn(rec[i])
-				if err != nil {
+			if fn == nil {
+				continue
+			}
+
+			var v any
+			if v, err = fn(rec[i]); err != nil {
+				if !widener.Misfit(i, checkVals[i]) {
 					return errz.Err(err)
 				}
-				rec[i] = v
+				v = nil
 			}
+			rec[i] = v
 		}
 
 		select {

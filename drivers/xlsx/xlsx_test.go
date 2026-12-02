@@ -611,17 +611,23 @@ func TestIngestSampleSkipsBlankRows(t *testing.T) {
 // stored in a column it doesn't fit, which made every query of the sheet fail
 // with a scan error. Each case is ingested with ingest.sample-size set to 1, so
 // that only the first data row is sampled, and must produce the same kinds and
-// data as when every row is sampled.
+// data as when every row is sampled. In particular, values ingested before the
+// kind changed must not have been converted to the sampled kind: "0001" must
+// not become "1".
 func TestIngestLateValue(t *testing.T) {
 	testCases := []struct {
-		name     string
-		vals     []any
-		wantKind kind.Kind
+		name      string
+		header    []any
+		rows      [][]any
+		wantKinds []kind.Kind
 	}{
-		{"int_then_decimal", []any{1, 2, 1.5}, kind.Decimal},
-		{"int_then_text", []any{1, 2, "abc"}, kind.Text},
-		{"bool_then_text", []any{true, false, "abc"}, kind.Text},
-		{"int_fits", []any{1, 2, 3}, kind.Int},
+		{"int_then_decimal", []any{"a"}, [][]any{{1}, {2}, {1.5}}, []kind.Kind{kind.Decimal}},
+		{"int_then_text", []any{"a"}, [][]any{{1}, {2}, {"abc"}}, []kind.Kind{kind.Text}},
+		{"leading_zero_then_text", []any{"a"}, [][]any{{"0001"}, {"foo"}}, []kind.Kind{kind.Text}},
+		{"bool_then_text", []any{"a"}, [][]any{{true}, {false}, {"abc"}}, []kind.Kind{kind.Text}},
+		{"date_then_text", []any{"a"}, [][]any{{"2025-01-01"}, {"unknown"}}, []kind.Kind{kind.Text}},
+		{"blank_then_int", []any{"a", "b"}, [][]any{{nil, 1}, {42, 2}}, []kind.Kind{kind.Int, kind.Int}},
+		{"int_fits", []any{"a"}, [][]any{{1}, {2}, {3}}, []kind.Kind{kind.Int}},
 	}
 
 	for _, tc := range testCases {
@@ -629,15 +635,22 @@ func TestIngestLateValue(t *testing.T) {
 			xf := excelize.NewFile()
 			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
 			const sheet = "Sheet1"
-			require.NoError(t, xf.SetCellValue(sheet, "A1", "a"))
-			for i, v := range tc.vals {
-				require.NoError(t, xf.SetCellValue(sheet, fmt.Sprintf("A%d", i+2), v))
+			require.NoError(t, xf.SetSheetRow(sheet, "A1", &tc.header))
+			for i, row := range tc.rows {
+				for j, v := range row {
+					if v == nil {
+						continue
+					}
+					cell, err := excelize.CoordinatesToCellName(j+1, i+2)
+					require.NoError(t, err)
+					require.NoError(t, xf.SetCellValue(sheet, cell, v))
+				}
 			}
 			fp := filepath.Join(t.TempDir(), "late.xlsx")
 			require.NoError(t, xf.SaveAs(fp))
 
 			wantKinds, wantData := ingestXLSXKindsData(t, fp, sheet, 0)
-			require.Equal(t, []kind.Kind{tc.wantKind}, wantKinds)
+			require.Equal(t, tc.wantKinds, wantKinds)
 
 			gotKinds, gotData := ingestXLSXKindsData(t, fp, sheet, 1)
 			require.Equal(t, wantKinds, gotKinds)

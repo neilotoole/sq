@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -392,31 +393,62 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 // in a column it doesn't fit, which made every query of the source fail with a
 // scan error. Each case is ingested with ingest.sample-size set to 1, so that
 // only the first row is sampled, and must produce the same kinds and data as
-// when every row is sampled.
+// when every row is sampled. In particular, values ingested before the kind
+// changed must not have been converted to the sampled kind: "0001" must not
+// become "1".
 func TestIngest_LateValue(t *testing.T) {
 	testCases := []struct {
-		name     string
-		content  string
-		wantKind kind.Kind
+		name      string
+		content   string
+		wantKinds []kind.Kind
 	}{
-		{"int_then_decimal", "a\n1\n2\n1.5\n", kind.Decimal},
-		{"int_then_exponent", "a\n1\n2\n1e3\n", kind.Float},
-		{"int_then_text", "a\n1\n2\nabc\n", kind.Text},
-		{"decimal_then_text", "a\n1.5\n2.5\nabc\n", kind.Text},
-		{"bool_then_text", "a\ntrue\nfalse\nabc\n", kind.Text},
-		{"int_fits", "a\n1\n2\n3\n", kind.Int},
+		{"int_then_decimal", "a\n1\n2\n1.5\n", []kind.Kind{kind.Decimal}},
+		{"int_then_exponent", "a\n1\n2\n1e3\n", []kind.Kind{kind.Float}},
+		{"int_then_text", "a\n1\n2\nabc\n", []kind.Kind{kind.Text}},
+		{"leading_zero_then_text", "a\n0001\nfoo\n", []kind.Kind{kind.Text}},
+		{"decimal_then_text", "a\n1.5\n2.5\nabc\n", []kind.Kind{kind.Text}},
+		{"bool_then_text", "a\ntrue\nfalse\nabc\n", []kind.Kind{kind.Text}},
+		{"date_then_text", "a\n2025-01-01\nunknown\n", []kind.Kind{kind.Text}},
+		{"blank_then_int", "a,b\n,1\n42,2\n", []kind.Kind{kind.Int, kind.Int}},
+		{"int_fits", "a\n1\n2\n3\n", []kind.Kind{kind.Int}},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			wantKinds, wantData := ingestCSVKindsData(t, tc.content, 0)
-			require.Equal(t, []kind.Kind{tc.wantKind}, wantKinds)
+			require.Equal(t, tc.wantKinds, wantKinds)
 
 			gotKinds, gotData := ingestCSVKindsData(t, tc.content, 1)
 			require.Equal(t, wantKinds, gotKinds)
 			require.Equal(t, wantData, gotData)
 		})
 	}
+}
+
+// TestIngest_LateValueStdin verifies that a source piped on stdin can be
+// ingested again when a value after the sample changes a column's kind: the
+// first ingest must not seal the stdin stream, which would forbid the second
+// ingest's reader.
+func TestIngest_LateValueStdin(t *testing.T) {
+	ctx := context.Background()
+
+	var sb strings.Builder
+	sb.WriteString("name,code,n\n")
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&sb, "n%d,%04d,%d\n", i, i, i)
+	}
+	sb.WriteString("n11,foo,11\n")
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr).Hush().PipeStdin(sb.String())
+	require.NoError(t, tr.Exec("--ingest.header", "--csv", "--header=false", ".data | .code"))
+
+	got := tr.BindCSV()
+	require.Len(t, got, 11)
+	require.Equal(t, []string{"0001"}, got[0])
+	require.Equal(t, []string{"foo"}, got[10])
 }
 
 // ingestCSVKindsData ingests content as a CSV source with a header row, and

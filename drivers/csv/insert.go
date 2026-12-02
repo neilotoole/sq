@@ -17,8 +17,8 @@ import (
 )
 
 // execInsert inserts the CSV records in readAheadRecs (followed by records
-// from the csv.Reader) via recw. Each record is also checked by widener, before
-// it is munged. The caller should wait on recw to complete.
+// from the csv.Reader) via recw. Each record is also checked by widener, which
+// may be nil, before it is munged. The caller should wait on recw to complete.
 func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta,
 	mungers []kind.MungeFunc, widener *kind.Widener, readAheadRecs [][]string, r *csv.Reader,
 ) error {
@@ -38,7 +38,7 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 		widener.CheckStrings(readAheadRecs[i])
 
 		var rec []any
-		if rec, err = mungeCSV2InsertRecord(ctx, mungers, readAheadRecs[i]); err != nil {
+		if rec, err = mungeCSV2InsertRecord(ctx, mungers, widener, readAheadRecs[i]); err != nil {
 			return err
 		}
 
@@ -68,7 +68,7 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 		widener.CheckStrings(csvRecord)
 
 		var rec []any
-		if rec, err = mungeCSV2InsertRecord(ctx, mungers, csvRecord); err != nil {
+		if rec, err = mungeCSV2InsertRecord(ctx, mungers, widener, csvRecord); err != nil {
 			return err
 		}
 
@@ -86,7 +86,13 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 
 // mungeCSV2InsertRecord returns a new []any containing
 // the values of the csvRec []string.
-func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, csvRec []string) ([]any, error) {
+//
+// If a munger fails, and widener reports that the field's column will change
+// kind as a result, the field is inserted as nil: the caller ingests the data
+// again once the insert completes. Otherwise the munger's error is returned.
+func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, widener *kind.Widener,
+	csvRec []string,
+) ([]any, error) {
 	var err error
 	a := make([]any, len(csvRec))
 	for i := range csvRec {
@@ -101,7 +107,10 @@ func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, csvRec
 		if mungers[i] != nil {
 			a[i], err = mungers[i](csvRec[i])
 			if err != nil {
-				return nil, err
+				if !widener.Misfit(i, csvRec[i]) {
+					return nil, err
+				}
+				a[i] = nil
 			}
 		} else {
 			a[i] = csvRec[i]

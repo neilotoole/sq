@@ -15,15 +15,24 @@ import (
 // Widener checks the values of columns whose kinds were detected from a
 // sample, such as the first rows of a file, against those kinds. A value that
 // doesn't fit its column's kind, such as 1.5 in an Int column, means the column
-// must widen to a kind that fits every value. Widener reports those columns,
-// and the kind that each should become: the kind that would have been
-// detected had every value been in the sample.
+// must widen to a kind that fits every value. Widener.Apply reports the kind
+// that each column should be: the kind that would have been detected had every
+// value been in the sample.
 //
-// Columns of kind Text, Null or Unknown never widen. Nor do columns of the time
-// kinds: a value of one of those kinds is parsed by its column's MungeFunc,
-// which reports a value that doesn't fit.
+// A column whose sample held only nulls or blanks is created as Text, but its
+// kind is not yet decided: a later value such as 42 makes it an Int column.
 //
-// A Widener is not safe for concurrent use.
+// Check doesn't check the values of a column of a time kind: such a value is
+// parsed by the column's MungeFunc, and the caller passes a value that the
+// MungeFunc can't parse to Widener.Misfit.
+//
+// Values already stored as the sampled kind may have been converted to fit
+// it: a database can store "0001" in an int column as 1. So once Apply reports
+// a change, the caller ingests the data again with the kinds that Apply
+// returns, instead of altering the columns.
+//
+// The methods of a nil Widener do nothing. A Widener is not safe for
+// concurrent use.
 type Widener struct {
 	kinds     []Kind
 	detectors []*Detector
@@ -58,6 +67,10 @@ func NewWidener(kinds []Kind, detectors []*Detector) *Widener {
 // example after the same conversion. A value beyond the last column is
 // ignored.
 func (w *Widener) Check(rec []any) {
+	if w == nil {
+		return
+	}
+
 	for i, v := range rec {
 		if i >= len(w.kinds) || i >= len(w.detectors) {
 			return
@@ -71,6 +84,10 @@ func (w *Widener) Check(rec []any) {
 
 // CheckStrings is Check for a record of string values, such as a CSV record.
 func (w *Widener) CheckStrings(rec []string) {
+	if w == nil {
+		return
+	}
+
 	for i, s := range rec {
 		if i >= len(w.kinds) || i >= len(w.detectors) {
 			return
@@ -82,10 +99,27 @@ func (w *Widener) CheckStrings(rec []string) {
 	}
 }
 
-// widens returns true if column i is of a kind that can widen.
+// Misfit tells w that value v of column i doesn't fit the column's kind,
+// typically because the column's MungeFunc can't parse it. It returns true if
+// the column's kind changes as a result, in which case the caller ingests the
+// data again (see Apply), and can skip v for now. Otherwise, the caller should
+// report the MungeFunc's error. The value must be passed the same way the
+// column's detector was passed values.
+func (w *Widener) Misfit(i int, v any) bool {
+	if w == nil || i >= len(w.kinds) || i >= len(w.detectors) {
+		return false
+	}
+
+	w.sample(i, v)
+	k, _, err := w.detectors[i].Detect()
+	return err == nil && finalKind(k) != w.kinds[i]
+}
+
+// widens returns true if Check checks the values of column i. A column of a
+// time kind is checked by its MungeFunc instead: see Misfit.
 func (w *Widener) widens(i int) bool {
 	switch w.kinds[i] { //nolint:exhaustive
-	case Text, Null, Unknown, Time, Date, Datetime:
+	case Time, Date, Datetime:
 		return false
 	default:
 		return true
@@ -108,30 +142,48 @@ func (w *Widener) sample(i int, v any) {
 	w.dirty[i] = true
 }
 
-// Widened returns the index of each column that must widen to fit a value
-// passed to Check, and the kind that each of those columns should become.
-func (w *Widener) Widened() (cols []int, kinds []Kind, err error) {
+// Apply sets, for each column whose kind must change to fit the values passed
+// to Check and Misfit, the column's element of kinds to the new kind, and its
+// element of mungeFns, if any, to the new kind's MungeFunc. The elements of
+// kinds and mungeFns are in column order; mungeFns may be shorter than kinds.
+// Apply returns true if any kind changed, in which case the caller ingests the
+// data again with the new kinds and MungeFuncs.
+func (w *Widener) Apply(kinds []Kind, mungeFns []MungeFunc) (changed bool, err error) {
+	if w == nil {
+		return false, nil
+	}
+
 	for i, dirty := range w.dirty {
-		if !dirty {
+		if !dirty || i >= len(kinds) {
 			continue
 		}
 
-		var k Kind
-		if k, _, err = w.detectors[i].Detect(); err != nil {
-			return nil, nil, err
+		k, mungeFn, err := w.detectors[i].Detect()
+		if err != nil {
+			return false, err
 		}
 
-		if k == Null || k == Unknown {
-			k = Text
+		if k = finalKind(k); k == w.kinds[i] {
+			continue
 		}
 
-		if k != w.kinds[i] {
-			cols = append(cols, i)
-			kinds = append(kinds, k)
+		kinds[i] = k
+		if i < len(mungeFns) {
+			mungeFns[i] = mungeFn
 		}
+		changed = true
 	}
 
-	return cols, kinds, nil
+	return changed, nil
+}
+
+// finalKind returns k, or Text if k is Null or Unknown: an ingester creates a
+// column of nulls as Text.
+func finalKind(k Kind) Kind {
+	if k == Null || k == Unknown {
+		return Text
+	}
+	return k
 }
 
 // candidates is a snapshot of a Detector's state: the kinds it still

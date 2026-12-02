@@ -99,7 +99,7 @@ func DetectJSONL(sampleSize int) files.TypeDetectFunc {
 	}
 }
 
-func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
+func ingestJSONL(ctx context.Context, job *ingestJob) error {
 	log := lg.FromContext(ctx)
 	defer lg.WarnIfCloseError(log, "Close JSONL ingest job", job)
 	bar := progress.FromContext(ctx).NewUnitCounter("Ingest JSONL", "object")
@@ -144,7 +144,12 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 		hasMore        bool
 		schemaModified bool
 		line           []byte
-		insertions     []*insertion
+
+		// replay is set when a value after the sample changes the kind of
+		// a column that already holds values. From then on, the lines are
+		// only sampled, and once all have been, they are ingested again: see
+		// ingestJob.replayFlat.
+		replay bool
 	)
 
 	for {
@@ -157,58 +162,25 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 			bar.Incr(1)
 		}
 
-		if schemaModified {
-			if !hasMore || scan.validLineCount >= job.sampleSize {
-				log.Debug("Time to (re)build the schema", lga.Line, scan.totalLineCount)
-				if proc.curSchema == nil {
-					log.Debug("First time building the schema")
-				}
-
-				var newSchema *ingestSchema
-				if newSchema, err = proc.buildSchemaFlat(); err != nil {
-					return err
-				}
-
-				if err = execSchemaDelta(ctx, drvr, tx, proc.curSchema, newSchema); err != nil {
-					return err
-				}
-
-				// The DB has been updated with the current schema,
-				// so we mark it as clean.
-				proc.markSchemaClean()
-
-				// The processor needs the schema too: it checks each later value
-				// against its column's kind, and dirties the schema if it doesn't fit.
-				proc.curSchema = newSchema
-				newSchema = nil //nolint:wastedassign
-
-				if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
-					return err
-				}
-
-				if err = job.execInsertions(ctx, drvr, tx, insertions); err != nil {
-					return err
-				}
+		// scan.validLineCount includes line, which hasn't been processed yet.
+		if schemaModified && (!hasMore || scan.validLineCount > job.sampleSize) {
+			log.Debug("Time to (re)build the schema", lga.Line, scan.totalLineCount)
+			if proc.curSchema == nil {
+				log.Debug("First time building the schema")
 			}
 
-			if !hasMore {
-				// We're done
-				break
+			if replay, err = job.flushSchemaFlat(ctx, drvr, tx, proc, replay); err != nil {
+				return err
 			}
+		}
+
+		if !hasMore {
+			// We're done
+			break
 		}
 
 		var m map[string]any
-		dec := stdj.NewDecoder(bytes.NewReader(line))
-		dec.UseNumber()
-
-		err = dec.Decode(&m)
-		if err != nil {
-			if err == io.EOF { //nolint:errorlint
-				break
-			}
-			return errz.Err(err)
-		}
-		if err = normalizeObject(m); err != nil {
+		if m, err = decodeJSONLLine(line); err != nil {
 			return err
 		}
 
@@ -232,17 +204,36 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 
 		// The schema exists in the DB, and the current JSON chunk hasn't
 		// dirtied the schema, so it's safe to insert the recent rows.
-		if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
-			return err
-		}
-
-		if err = job.execInsertions(ctx, drvr, tx, insertions); err != nil {
+		if err = job.insertPendingFlat(ctx, drvr, tx, proc, replay); err != nil {
 			return err
 		}
 	}
 
 	if scan.validLineCount == 0 {
 		return errz.New("empty JSONL input")
+	}
+
+	if replay {
+		var r2 io.ReadCloser
+		if r2, err = job.newRdrFn(ctx); err != nil {
+			return err
+		}
+		defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r2)
+
+		scan2 := newLineScanner(ctx, r2, '{')
+		next := func() (map[string]any, []byte, error) {
+			more, line2, err2 := scan2.next()
+			if err2 != nil || !more {
+				return nil, nil, err2
+			}
+
+			m, err2 := decodeJSONLLine(line2)
+			return m, line2, err2
+		}
+
+		if err = job.replayFlat(ctx, drvr, tx, proc, next); err != nil {
+			return err
+		}
 	}
 
 	// tx.Commit marks the tx as done whether or not it succeeds, so the
@@ -252,6 +243,22 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 		return errz.Err(err)
 	}
 	return nil
+}
+
+// decodeJSONLLine decodes a line of JSONL, which holds one JSON object.
+func decodeJSONLLine(line []byte) (map[string]any, error) {
+	var m map[string]any
+	dec := stdj.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
+	if err := dec.Decode(&m); err != nil {
+		return nil, errz.Err(err)
+	}
+
+	if err := normalizeObject(m); err != nil {
+		return nil, err
+	}
+
+	return m, nil
 }
 
 // lineScanner scans lines of JSON. Empty lines are skipped. Thus

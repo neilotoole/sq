@@ -4,11 +4,12 @@ import (
 	"context"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/templatez"
 )
 
@@ -132,38 +133,26 @@ func MungeIngestColNames(ctx context.Context, ogColNames []string) (colNames []s
 	return doMungeColNames(tpl, ogColNames)
 }
 
-// WidenIngestColKinds alters the kind of each column of table tbl in db that
-// w reports as widened, after the ingest into tbl has finished. The elements
-// of colNames are tbl's column names, in the order of the values that were
-// passed to w.
+// RecreateIngestTable drops table tblDef.Name from db, if it exists, and
+// creates it again from tblDef. An ingester calls it to ingest a table again
+// when a kind.Widener reports that a value after the type-detection sample
+// didn't fit its column: tblDef then holds the column kinds from
+// kind.Widener.Apply.
 //
-// An ingester detects column kinds from a sample of the data, creates the
-// table, and then inserts every row. A value after the sample can then be
-// inserted into a column that it doesn't fit, such as 1.5 into an int column.
-// The ingest cache DB (SQLite) stores such a value, as it accepts any value in
-// any column, but reading it back as the column's kind fails. Altering the
-// column to the kind that fits every value fixes that.
-func WidenIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string, colNames []string,
-	w *kind.Widener,
-) error {
-	cols, kinds, err := w.Widened()
-	if err != nil || len(cols) == 0 {
+// Altering the columns in place would not do. The values already ingested were
+// stored as the sampled kinds, which can convert them: the ingest cache DB
+// (SQLite) stores the text "0001" in an int column as 1, and altering the
+// column to text then gives "1".
+func RecreateIngestTable(ctx context.Context, drvr SQLDriver, db sqlz.DB, tblDef *schema.Table) error {
+	if err := drvr.DropTable(ctx, db, tablefq.New(tblDef.Name), true); err != nil {
 		return err
 	}
 
-	names := make([]string, len(cols))
-	for i, col := range cols {
-		if col >= len(colNames) {
-			return errz.Errorf("ingest: widen column kinds: no name for column %d of table {%s}", col, tbl)
-		}
-		names[i] = colNames[col]
-	}
-
-	if err = drvr.AlterTableColumnKinds(ctx, db, tbl, names, kinds); err != nil {
+	if err := drvr.CreateTable(ctx, db, tblDef); err != nil {
 		return err
 	}
 
-	lg.FromContext(ctx).Debug("Widened column kinds to fit values after the ingest sample",
-		lga.Table, tbl, lga.Col, names, lga.Kind, kinds)
+	lg.FromContext(ctx).Debug("Ingest again with column kinds that fit every value",
+		lga.Table, tblDef.Name, lga.Kind, tblDef.ColKinds())
 	return nil
 }

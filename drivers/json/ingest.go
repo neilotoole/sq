@@ -393,22 +393,26 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 	return nil
 }
 
+// fieldValAllowed samples val with detector, and returns true if the column
+// col keeps its kind. A Text column is sampled too: it may have been created
+// from a sample of only nulls, which decides nothing.
 func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column, val any) bool {
 	if val == nil || col == nil {
 		return true
 	}
 
-	if col.Kind == kind.Null || col.Kind == kind.Unknown || col.Kind == kind.Text {
-		return true
-	}
-
 	detector.Sample(val)
 	k, _, err := detector.Detect()
-	if err != nil || k != col.Kind {
+	if err != nil {
 		return false
 	}
 
-	return true
+	if k == kind.Null || k == kind.Unknown {
+		// buildSchemaFlat creates a column of nulls as Text.
+		k = kind.Text
+	}
+
+	return k == col.Kind
 }
 
 // getColDef returns the schema.Column, or nil if not existing.
@@ -470,6 +474,144 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	p.unwrittenObjVals = p.unwrittenObjVals[:0]
 
 	return insertions, nil
+}
+
+// kindsChanged returns true if a column of curSchema has a different kind in
+// newSchema.
+func kindsChanged(curSchema, newSchema *ingestSchema) bool {
+	if curSchema == nil {
+		return false
+	}
+
+	for _, newTbl := range newSchema.tblDefs {
+		curTbl := curSchema.getTable(newTbl.Name)
+		if curTbl == nil {
+			continue
+		}
+
+		for _, newCol := range newTbl.Cols {
+			if curCol, err := curTbl.FindCol(newCol.Name); err == nil && curCol.Kind != newCol.Kind {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// flushSchemaFlat builds the schema from the objects proc has processed, and
+// inserts the objects not yet written. If a column of proc's current schema
+// changes kind, the values it already holds may have been converted to the
+// previous kind, so flushSchemaFlat returns true, and from then on leaves the
+// DB unchanged: the caller ingests the input again with ingestJob.replayFlat.
+// Arg replay is the value flushSchemaFlat last returned.
+func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB, proc *processor,
+	replay bool,
+) (bool, error) {
+	newSchema, err := proc.buildSchemaFlat()
+	if err != nil {
+		return replay, err
+	}
+
+	if !replay && kindsChanged(proc.curSchema, newSchema) {
+		lg.FromContext(ctx).Debug("Column kind changed after the sample: will ingest again")
+		replay = true
+	}
+
+	if !replay {
+		if err = execSchemaDelta(ctx, drvr, db, proc.curSchema, newSchema); err != nil {
+			return replay, err
+		}
+	}
+
+	// The DB has the current schema (unless replaying, in which case the DB
+	// is no longer updated), so we mark it as clean.
+	proc.markSchemaClean()
+
+	// The processor needs the schema too: it checks each later value against
+	// its column's kind, and dirties the schema if it doesn't fit.
+	proc.curSchema = newSchema
+
+	return replay, jb.insertPendingFlat(ctx, drvr, db, proc, replay)
+}
+
+// insertPendingFlat inserts the objects proc has processed but not yet
+// written, unless replay is true, in which case it discards them.
+func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB, proc *processor,
+	replay bool,
+) error {
+	insertions, err := proc.buildInsertionsFlat(proc.curSchema)
+	if err != nil || replay {
+		return err
+	}
+
+	return jb.execInsertions(ctx, drvr, db, insertions)
+}
+
+// objNextFunc returns the next JSON object of the input, and the JSON text it
+// was decoded from. It returns a nil object at the end of the input.
+type objNextFunc func() (obj map[string]any, raw []byte, err error)
+
+// replayFlat ingests the input again, from next. The ingester calls it when a
+// value after the sample changed the kind of a column that already held
+// values: those values were stored as the column's previous kind, which can
+// convert them. For example, the ingest cache DB (SQLite) stores
+// 9007199254740993 in a float column as 9007199254740992.0.
+//
+// By then, proc's detectors have sampled every value of the input, so
+// replayFlat builds the final schema, recreates the tables, and inserts every
+// object again.
+func (jb *ingestJob) replayFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB, proc *processor,
+	next objNextFunc,
+) error {
+	finalSchema, err := proc.buildSchemaFlat()
+	if err != nil {
+		return err
+	}
+
+	// The cached statements were prepared against the tables being recreated.
+	if err = jb.Close(); err != nil {
+		return err
+	}
+	jb.stmtCache = map[string]*driver.StmtExecer{}
+
+	for _, tblDef := range finalSchema.tblDefs {
+		if err = driver.RecreateIngestTable(ctx, drvr, db, tblDef); err != nil {
+			return err
+		}
+	}
+
+	proc.curSchema = finalSchema
+	proc.markSchemaClean()
+	proc.unwrittenObjVals = proc.unwrittenObjVals[:0]
+
+	for {
+		obj, raw, err := next()
+		if err != nil {
+			return err
+		}
+		if obj == nil {
+			return nil
+		}
+
+		dirty, err := proc.processObject(obj, raw)
+		if err != nil {
+			return err
+		}
+		if dirty {
+			// The detectors have already sampled every value.
+			return errz.New("json: ingest again: schema changed")
+		}
+
+		insertions, err := proc.buildInsertionsFlat(finalSchema)
+		if err != nil {
+			return err
+		}
+
+		if err = jb.execInsertions(ctx, drvr, db, insertions); err != nil {
+			return err
+		}
+	}
 }
 
 // entity models the structure of a JSON entity, either an object or an array.

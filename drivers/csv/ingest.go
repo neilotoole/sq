@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -59,7 +61,10 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	log := lg.FromContext(ctx)
 	startUTC := time.Now().UTC()
 
-	rc, err := d.files.NewReader(ctx, src, true)
+	// Not the final reader: if a value after the sample changes a column's
+	// kind, the data is read again, which a sealed stdin or download stream
+	// would not permit.
+	rc, err := d.files.NewReader(ctx, src, false)
 	if err != nil {
 		return err
 	}
@@ -146,36 +151,73 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		return errz.Wrap(err, "csv: failed to create dest scratch table")
 	}
 
-	recMeta, err := getIngestRecMeta(ctx, destGrip, tblDef)
-	if err != nil {
-		return err
-	}
+	// insertCSV inserts into the table of tblDef the records in
+	// readAheadRecs, followed by the records from cr, and returns the count of
+	// rows inserted. Each record is checked by widener, which may be nil.
+	emptyAsNull := OptEmptyAsNull.Get(src.Options)
+	insertCSV := func(tblDef *schema.Table, mungers []kind.MungeFunc, widener *kind.Widener,
+		readAheadRecs [][]string, cr *csv.Reader,
+	) (int64, error) {
+		recMeta, insErr := getIngestRecMeta(ctx, destGrip, tblDef)
+		if insErr != nil {
+			return 0, insErr
+		}
 
-	if OptEmptyAsNull.Get(src.Options) {
-		configureEmptyNullMunge(mungers, recMeta)
-	}
+		// configureEmptyNullMunge modifies mungers, which a second insert
+		// must not inherit.
+		mungers = slices.Clone(mungers)
+		if emptyAsNull {
+			configureEmptyNullMunge(mungers, recMeta)
+		}
 
-	insertWriter := libsq.NewDBWriter(
-		libsq.MsgIngestRecords,
-		destGrip,
-		tblDef.Name,
-		tuning.OptRecBufSize.Get(destGrip.Source().Options),
-	)
+		insertWriter := libsq.NewDBWriter(
+			libsq.MsgIngestRecords,
+			destGrip,
+			tblDef.Name,
+			tuning.OptRecBufSize.Get(destGrip.Source().Options),
+		)
+
+		if insErr = execInsert(ctx, insertWriter, recMeta, mungers, widener, readAheadRecs, cr); insErr != nil {
+			return 0, insErr
+		}
+
+		return insertWriter.Wait()
+	}
 
 	widener := kind.NewWidener(kinds, detectors)
-	err = execInsert(ctx, insertWriter, recMeta, mungers, widener, recs, cr)
+	inserted, err := insertCSV(tblDef, mungers, widener, recs, cr)
 	if err != nil {
 		return err
 	}
 
-	inserted, err := insertWriter.Wait()
+	// If a value after the sample didn't fit its column, ingest again, with
+	// column kinds that fit every value.
+	changed, err := widener.Apply(kinds, mungers)
 	if err != nil {
 		return err
 	}
+	if changed {
+		tblDef = createTblDef(source.MonotableName, header, kinds)
+		if err = driver.RecreateIngestTable(ctx, destGrip.SQLDriver(), db, tblDef); err != nil {
+			return err
+		}
 
-	err = driver.WidenIngestColKinds(ctx, destGrip.SQLDriver(), db, tblDef.Name, tblDef.ColNames(), widener)
-	if err != nil {
-		return err
+		var rc2 io.ReadCloser
+		if rc2, err = d.files.NewReader(ctx, src, true); err != nil {
+			return err
+		}
+		defer lg.WarnIfCloseError(log, lgm.CloseFileReader, rc2)
+
+		cr2 := newCSVReader(rc2, delim)
+		if headerPresent {
+			if _, err = cr2.Read(); err != nil {
+				return errz.Wrap(err, "csv: read header row")
+			}
+		}
+
+		if inserted, err = insertCSV(tblDef, mungers, nil, nil, cr2); err != nil {
+			return err
+		}
 	}
 
 	log.Info(

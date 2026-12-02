@@ -109,7 +109,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     rows that didn't fit its column, such as `1.5` in a column of integers, made every query of a
     CSV, TSV, JSONL, JSONA or Excel source fail with a scan error. The column's type now changes to
     fit the value. A JSON file with more objects than the sample also no longer has its integer
-    columns typed as `float`.
+    columns typed as `float`, nor loses the leading zeros of a value such as `"06"` in a column that
+    held text after the sample.
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with `sq cache clear @handle`.
 - [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by

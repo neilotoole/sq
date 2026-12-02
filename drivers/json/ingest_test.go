@@ -385,54 +385,8 @@ func TestIngest_IntOverflow(t *testing.T) {
 		},
 	}
 
-	formats := []struct {
-		name     string
-		ingestFn func(context.Context, *json.IngestJob) error
-		inputFn  func(nums []string) string
-		// sampleSizes are the sample sizes to run each case with. A sample
-		// size of 0 means the default.
-		sampleSizes []int
-	}{
-		{
-			name:        "json",
-			sampleSizes: []int{0, 1},
-			ingestFn:    json.IngestJSON,
-			inputFn: func(nums []string) string {
-				objs := make([]string, len(nums))
-				for i, n := range nums {
-					objs[i] = `{"a": ` + n + `}`
-				}
-				return "[" + strings.Join(objs, ",\n") + "]"
-			},
-		},
-		{
-			name:        "jsonl",
-			sampleSizes: []int{0, 1},
-			ingestFn:    json.IngestJSONL,
-			inputFn: func(nums []string) string {
-				lines := make([]string, len(nums))
-				for i, n := range nums {
-					lines[i] = `{"a": ` + n + `}`
-				}
-				return strings.Join(lines, "\n")
-			},
-		},
-		{
-			name:        "jsona",
-			sampleSizes: []int{0, 1},
-			ingestFn:    json.IngestJSONA,
-			inputFn: func(nums []string) string {
-				lines := make([]string, len(nums))
-				for i, n := range nums {
-					lines[i] = "[" + n + "]"
-				}
-				return strings.Join(lines, "\n")
-			},
-		},
-	}
-
-	for _, format := range formats {
-		for _, sampleSize := range format.sampleSizes {
+	for _, format := range singleColFormats {
+		for _, sampleSize := range []int{0, 1} {
 			for _, tc := range testCases {
 				name := format.name + "/" + tc.name
 				if sampleSize != 0 {
@@ -442,30 +396,128 @@ func TestIngest_IntOverflow(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 
-					input := format.inputFn(tc.nums)
-					newRdrFn := func(context.Context) (io.ReadCloser, error) {
-						return io.NopCloser(strings.NewReader(input)), nil
-					}
-
-					th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
-					job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
-					require.NoError(t, format.ingestFn(th.Context, job))
-
-					sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
-					require.NoError(t, err)
-					require.Equal(t, []string{"a"}, sink.RecMeta.Names())
-					require.Equal(t, []kind.Kind{tc.wantKind}, sink.RecMeta.Kinds())
-
-					gotVals := make([]any, len(sink.Recs))
-					for i, rec := range sink.Recs {
-						require.Len(t, rec, 1)
-						gotVals[i] = rec[0]
-					}
+					gotKind, gotVals := ingestSingleCol(t, format, tc.nums, sampleSize)
+					require.Equal(t, tc.wantKind, gotKind)
 					require.Equal(t, tc.wantVals, gotVals)
 				})
 			}
 		}
 	}
+}
+
+// TestIngest_LateValue verifies, for each of JSON, JSONL and JSONA, that a
+// value after the sample that doesn't fit its column's detected kind gives the
+// same kinds and data as when every row is sampled. In particular, values
+// ingested before the kind changed must not have been converted to the sampled
+// kind: "0001" must not become "1", and 9007199254740993 must not be rounded
+// by a float column.
+func TestIngest_LateValue(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		vals     []string
+		wantKind kind.Kind
+	}{
+		{name: "leading_zero_then_text", vals: []string{`"0001"`, `"foo"`}, wantKind: kind.Text},
+		{
+			name:     "float_bigint_text",
+			vals:     []string{`1.5`, `9007199254740993`, `"x"`},
+			wantKind: kind.Text,
+		},
+		{name: "int_then_text", vals: []string{`1`, `2`, `"abc"`}, wantKind: kind.Text},
+		{name: "null_then_int", vals: []string{`null`, `42`}, wantKind: kind.Int},
+		{name: "date_then_text", vals: []string{`"2025-01-01"`, `"unknown"`}, wantKind: kind.Text},
+		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
+	}
+
+	for _, format := range singleColFormats {
+		for _, tc := range testCases {
+			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				wantKind, wantVals := ingestSingleCol(t, format, tc.vals, 0)
+				require.Equal(t, tc.wantKind, wantKind)
+
+				for _, sampleSize := range []int{1, 2} {
+					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
+					require.Equal(t, wantKind, gotKind, "sample size %d", sampleSize)
+					require.Equal(t, wantVals, gotVals, "sample size %d", sampleSize)
+				}
+			})
+		}
+	}
+}
+
+// singleColFormat is a JSON format, with a func that returns input in that
+// format holding one row per element of vals, with vals[i] as the JSON value
+// of the row's column "a".
+type singleColFormat struct {
+	name     string
+	ingestFn func(context.Context, *json.IngestJob) error
+	inputFn  func(vals []string) string
+}
+
+var singleColFormats = []singleColFormat{
+	{
+		name:     "json",
+		ingestFn: json.IngestJSON,
+		inputFn: func(vals []string) string {
+			objs := make([]string, len(vals))
+			for i, v := range vals {
+				objs[i] = `{"a": ` + v + `}`
+			}
+			return "[" + strings.Join(objs, ",\n") + "]"
+		},
+	},
+	{
+		name:     "jsonl",
+		ingestFn: json.IngestJSONL,
+		inputFn: func(vals []string) string {
+			lines := make([]string, len(vals))
+			for i, v := range vals {
+				lines[i] = `{"a": ` + v + `}`
+			}
+			return strings.Join(lines, "\n")
+		},
+	},
+	{
+		name:     "jsona",
+		ingestFn: json.IngestJSONA,
+		inputFn: func(vals []string) string {
+			lines := make([]string, len(vals))
+			for i, v := range vals {
+				lines[i] = "[" + v + "]"
+			}
+			return strings.Join(lines, "\n")
+		},
+	},
+}
+
+// ingestSingleCol ingests vals in format, with the given sample size (0 for
+// the default), and returns the kind and values of column "a".
+func ingestSingleCol(t *testing.T, format singleColFormat, vals []string, sampleSize int) (kind.Kind, []any) {
+	t.Helper()
+
+	input := format.inputFn(vals)
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+
+	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+	job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
+	require.NoError(t, format.ingestFn(th.Context, job))
+
+	sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
+	require.NoError(t, err)
+	require.Equal(t, []string{"a"}, sink.RecMeta.Names())
+
+	gotVals := make([]any, len(sink.Recs))
+	for i, rec := range sink.Recs {
+		require.Len(t, rec, 1)
+		gotVals[i] = rec[0]
+	}
+	return sink.RecMeta.Kinds()[0], gotVals
 }
 
 // TestIngest_InvalidNumbers verifies that malformed input is still rejected
@@ -478,6 +530,8 @@ func TestIngest_InvalidNumbers(t *testing.T) {
 		ingestFn func(context.Context, *json.IngestJob) error
 		input    string
 		wantErr  string
+		// sampleSize is the ingest sample size; 0 means the default.
+		sampleSize int
 	}{
 		{name: "json_out_of_range", ingestFn: json.IngestJSON, input: `[{"a": 1e400}]`, wantErr: "out of range"},
 		{name: "jsonl_out_of_range", ingestFn: json.IngestJSONL, input: `{"a": 1e400}`, wantErr: "out of range"},
@@ -494,6 +548,15 @@ func TestIngest_InvalidNumbers(t *testing.T) {
 			input:    `[1, 2] [3]`,
 			wantErr:  "after top-level value",
 		},
+		{
+			// The second line is after the sample, which detectColKindsJSONA
+			// checks the field count of.
+			name:       "jsona_field_count_after_sample",
+			ingestFn:   json.IngestJSONA,
+			input:      "[1]\n[2, 3]",
+			wantErr:    "jsona: inconsistent field count: expected 1 but got 2 at line 2",
+			sampleSize: 1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -505,7 +568,7 @@ func TestIngest_InvalidNumbers(t *testing.T) {
 			}
 
 			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
-			job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
+			job := json.NewIngestJob(src, newRdrFn, grip, tc.sampleSize, true)
 			require.ErrorContains(t, tc.ingestFn(th.Context, job), tc.wantErr)
 		})
 	}
@@ -680,22 +743,33 @@ func TestJSONData_Cities(t *testing.T) {
 	tu.SkipWindows(t, "Takes too long on Windows CI")
 	tu.SkipShort(t, true)
 
-	const wantCSV = `name,lat,lng,country,admin1,admin2
+	// Every admin1 value of cities.small.json is an integer string, such as
+	// "06", so the column is int. In cities.large.json, admin1 values after
+	// the sample, such as "BRC", make the column text, which keeps "06" as is.
+	const wantCSVInt = `name,lat,lng,country,admin1,admin2
 Sant Julià de Lòria,42.46372,1.49129,AD,6,
 Pas de la Casa,42.54277,1.73361,AD,3,
 Ordino,42.55623,1.53319,AD,5,`
 
+	const wantCSVText = `name,lat,lng,country,admin1,admin2
+Sant Julià de Lòria,42.46372,1.49129,AD,06,
+Pas de la Casa,42.54277,1.73361,AD,03,
+Ordino,42.55623,1.53319,AD,05,`
+
 	testCases := []struct {
 		name         string
 		wantRowCount int
+		wantCSV      string
 	}{
 		{
 			name:         "cities.small.json",
 			wantRowCount: citiesSmallObjCount,
+			wantCSV:      wantCSVInt,
 		},
 		{
 			name:         "cities.large.json",
 			wantRowCount: citiesLargeObjCount,
+			wantCSV:      wantCSVText,
 		},
 	}
 
@@ -712,7 +786,7 @@ Ordino,42.55623,1.53319,AD,5,`
 			tr = tr.Add(*src)
 			err := tr.Exec("--csv", ".data | .[0:3]")
 			require.NoError(t, err)
-			require.Equal(t, wantCSV, tr.OutString())
+			require.Equal(t, tc.wantCSV, tr.OutString())
 
 			// FIXME: test inspect table row count
 		})
