@@ -604,6 +604,11 @@ jobs:
           image: ghcr.io/neilotoole/sq@${{ steps.digest.outputs.digest }}
           format: spdx-json
           output-file: sbom.spdx.json
+          # The action defaults to attaching the SBOM to the GitHub release on
+          # a tag, which needs contents: write. This job has contents: read,
+          # so that upload failed the v0.56.0 run (#1439). The SBOM is attested
+          # to the image below instead.
+          upload-release-assets: false
 
       # Uses the unified actions/attest; actions/attest-sbom is deprecated, and
       # its bundle did not verify as an OCI referrer.
