@@ -5,6 +5,7 @@ import (
 	"context"
 	stdj "encoding/json"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -220,12 +221,12 @@ func TestIngestJSONL_Flat(t *testing.T) {
 			wantKinds: []kind.Kind{kind.Float},
 		},
 		{
-			name: "int_max_float",
+			name: "int_max",
 			input: `{"a": 9223372036854775807}
 {"a": -9223372036854775808}`,
 			wantRows:  2,
 			wantCols:  []string{"a"},
-			wantKinds: []kind.Kind{kind.Float},
+			wantKinds: []kind.Kind{kind.Int},
 		},
 	}
 
@@ -338,17 +339,31 @@ func TestIngest_IntOverflow(t *testing.T) {
 			wantVals: []any{1.0, 12345678901234567890.0},
 		},
 		{
-			// 9223372036854775807 rounds up to 2^63 as a float64.
+			// Integers beyond 2^53 are not rounded by a float64 decode.
 			name:     "int64_max",
 			nums:     []string{"9223372036854775807"},
-			wantKind: kind.Float,
-			wantVals: []any{float64(1 << 63)},
+			wantKind: kind.Int,
+			wantVals: []any{int64(math.MaxInt64)},
 		},
 		{
 			name:     "int64_min",
 			nums:     []string{"-9223372036854775808"},
+			wantKind: kind.Int,
+			wantVals: []any{int64(math.MinInt64)},
+		},
+		{
+			// 2^53+1 is the smallest positive integer that a float64
+			// can't represent exactly.
+			name:     "beyond_2_53",
+			nums:     []string{"9007199254740993", "-9007199254740993"},
+			wantKind: kind.Int,
+			wantVals: []any{int64(9007199254740993), int64(-9007199254740993)},
+		},
+		{
+			name:     "int_and_float",
+			nums:     []string{"1", "1.5"},
 			wantKind: kind.Float,
-			wantVals: []any{float64(-(1 << 63))},
+			wantVals: []any{1.0, 1.5},
 		},
 		{
 			name:     "exponent_overflow",
@@ -428,20 +443,63 @@ func TestIngest_IntOverflow(t *testing.T) {
 	}
 }
 
+// TestIngest_InvalidNumbers verifies that malformed input is still rejected
+// now that numbers are decoded using json.Number.
+func TestIngest_InvalidNumbers(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+		wantErr  string
+	}{
+		{name: "json_out_of_range", ingestFn: json.IngestJSON, input: `[{"a": 1e400}]`, wantErr: "out of range"},
+		{name: "jsonl_out_of_range", ingestFn: json.IngestJSONL, input: `{"a": 1e400}`, wantErr: "out of range"},
+		{name: "jsona_out_of_range", ingestFn: json.IngestJSONA, input: `[1e400]`, wantErr: "out of range"},
+		{
+			name:     "jsona_trailing_garbage",
+			ingestFn: json.IngestJSONA,
+			input:    `[1, 2] garbage`,
+			wantErr:  "after top-level value",
+		},
+		{
+			name:     "jsona_trailing_value",
+			ingestFn: json.IngestJSONA,
+			input:    `[1, 2] [3]`,
+			wantErr:  "after top-level value",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(tc.input)), nil
+			}
+
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
+			require.ErrorContains(t, tc.ingestFn(th.Context, job), tc.wantErr)
+		})
+	}
+}
+
 func TestScanObjectsInArray(t *testing.T) {
 	t.Parallel()
 
 	var (
-		m1 = []map[string]any{{"a": float64(1)}}
-		m2 = []map[string]any{{"a": float64(1)}, {"a": float64(2)}}
-		m3 = []map[string]any{{"a": float64(1)}, {"a": float64(2)}, {"a": float64(3)}}
+		m1 = []map[string]any{{"a": int64(1)}}
+		m2 = []map[string]any{{"a": int64(1)}, {"a": int64(2)}}
+		m3 = []map[string]any{{"a": int64(1)}, {"a": int64(2)}, {"a": int64(3)}}
 		m4 = []map[string]any{
 			{
-				"a": float64(1), "b": []any{float64(1), float64(2), float64(3)}, "c": map[string]any{"c1": float64(1)},
+				"a": int64(1), "b": []any{int64(1), int64(2), int64(3)}, "c": map[string]any{"c1": int64(1)},
 				"d": "d1",
 			},
 			{
-				"a": float64(2), "b": []any{float64(21), float64(22), float64(23)}, "c": map[string]any{"c1": float64(2)},
+				"a": int64(2), "b": []any{int64(21), int64(22), int64(23)}, "c": map[string]any{"c1": int64(2)},
 				"d": "d2",
 			},
 		}

@@ -2170,3 +2170,32 @@ func TestCollection_Unmarshal_errPaths(t *testing.T) {
 		return errors.New("boom")
 	}))
 }
+
+// TestSource_Location_SecretsResolved verifies that a resolved location
+// is displayed as literal text. Once resolved, text shaped like a
+// ${scheme:path} placeholder came from a secret value, so it must be
+// masked like any other literal and not preserved as a template.
+func TestSource_Location_SecretsResolved(t *testing.T) {
+	const pw = "p_ssW0rd"
+
+	t.Run("short", func(t *testing.T) {
+		src := &source.Source{
+			Handle:          "@data",
+			Type:            drivertype.CSV,
+			Location:        "/data/${file:alice:" + pw + "@db}.csv",
+			SecretsResolved: true,
+		}
+		require.Equal(t, "${file:alice:xxxxx@db}.csv", src.ShortLocation())
+	})
+
+	t.Run("redacted", func(t *testing.T) {
+		// The resolved password is literally "${env:p_ssW0rd}".
+		src := &source.Source{
+			Handle:          "@app",
+			Type:            drivertype.SQLite,
+			Location:        "sqlite3:///data/app.db?_auth_pass=${env:" + pw + "}",
+			SecretsResolved: true,
+		}
+		require.Equal(t, "sqlite3:///data/app.db?_auth_pass=xxxxx", src.RedactedLocation())
+	})
+}

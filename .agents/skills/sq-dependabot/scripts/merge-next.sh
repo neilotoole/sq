@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Consent-gated template: merge one site Dependabot PR after validation.
+# Consent-gated template: merge one site/ Dependabot PR after validation.
+# This is the single-PR fallback; the usual path is a roll-up PR (see SKILL.md).
 # Do not run without explicit user approval for the PR number(s) listed.
 #
 # Usage (from repo root):
 #   gh pr checkout <n>
 #   CONFIRM_MERGE=1 PR=<n> MESSAGE="dependabot shx" \
-#     ./.agents/skills/sq-site-dependabot/scripts/merge-next.sh
+#     ./.agents/skills/sq-dependabot/scripts/merge-next.sh
 #
 # Requires: gh auth, NETLIFY_* for Layer B, PR branch checked out at headRefOid,
 # clean working tree (or ALLOW_DIRTY_TREE=1).
@@ -21,7 +22,7 @@ MESSAGE="${MESSAGE:-PR #${PR} dependabot merge}"
 
 if [ -z "${CONFIRM_MERGE:-}" ]; then
 	echo "Refusing to merge: set CONFIRM_MERGE=1 after explicit user consent." >&2
-	echo "Example: CONFIRM_MERGE=1 PR=${PR} MESSAGE='…' $0" >&2
+	echo "Example: CONFIRM_MERGE=1 PR=${PR} MESSAGE='...' $0" >&2
 	exit 1
 fi
 
@@ -70,6 +71,10 @@ cd "${REPO_ROOT}/site"
 echo "==> Local CI (make ci)"
 make ci
 
+# make ci runs bun install, which can rewrite bun.lock if the local Bun differs
+# from the pinned BUN_VERSION. A dirty tree here means Layer B would deploy a
+# tree that differs from the PR.
+verify_clean_tree
 verify_pr_head "after make ci"
 verify_pr_checks "after make ci"
 
@@ -83,6 +88,7 @@ verify_pr_checks "before merge"
 echo "==> Approve and merge PR #${PR}"
 gh pr review "${PR}" --approve \
 	--body "Validated: make ci, Layer A (PR checks on head), Layer B (site-netlify-validate). ${MESSAGE}"
-gh pr merge "${PR}" --squash --delete-branch
+head_oid=$(gh pr view "${PR}" --json headRefOid --jq '.headRefOid')
+gh pr merge "${PR}" --squash --delete-branch --match-head-commit "${head_oid}"
 
 echo "Done. Comment @dependabot rebase on the next PR before continuing the batch."

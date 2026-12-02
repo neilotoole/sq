@@ -23,4 +23,5 @@ JSON is a [document source](https://sq.io/docs/source#document-source): **ingest
 
 ## Variants
 
-**JSON Array** (`jsona`) and **JSON Lines** (`jsonl`) are documented under **Variants** on [JSON drivers](https://sq.io/docs/drivers/json/). The skill lists matching `references/` files in `SKILL.md` for agent-side progressive disclosure.
+For a file of JSON arrays, one per line, see [jsona.md](jsona.md). For JSON Lines (one object
+per line), see [jsonl.md](jsonl.md).

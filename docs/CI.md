@@ -34,7 +34,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                                           |
 | CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                                           |
 | CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                           |
-| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on seven platforms (ten legs)          | nothing (post-publish canary)                     |
+| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on eight platforms (eleven legs)       | nothing (post-publish canary)                     |
 | Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                        | Lint and build the site (`make ci`)                                   | nothing                                           |
 | Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                     | Manual production publish                                             | n/a                                               |
 | Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                                               |
@@ -461,14 +461,17 @@ runs that tag's own, older workflow.
 ### `test-install`, the post-publish canary
 
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
-on seven platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
-Arch via pacman and via yay, Void Linux, Windows Scoop) and checks `sq version` reports the tag.
-The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
-Docker job has one leg per registry, so the seven jobs expand to ten legs. The Docker legs also
+on eight platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
+Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq version` reports the
+tag. The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
 check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
-which Homebrew's maintainers bump some time after the release. Void Linux is the one exception to the version check: its
-package is updated by hand, so that leg only asserts that `sq` runs. The Scoop job retries for
-up to 20 minutes, because the bucket manifest is bumped by `publish` in the same pipeline.
+which Homebrew's maintainers bump some time after the release. Void Linux and Nix are the two
+exceptions to the version check: Void's package is updated by hand, and nixpkgs packages a
+release some time after it ships, so those legs only assert that `sq` runs. The Nix leg runs in
+`nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path. The
+Scoop job retries for up to 20 minutes, because the bucket manifest is bumped by `publish` in the
+same pipeline.
 
 `main.yml` calls it three times, with the `channels` and `registry` inputs: `test-install`
 (`packages`, every job but the Docker one) after `publish`; `test-install-docker-ghcr` (`docker`,
@@ -489,10 +492,9 @@ blocked release. A manual dispatch runs every job.
   also fires on release tags. Results land in the repository's Security tab.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
-- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules, root Bun packages, `site/`
-  Bun packages, and GitHub Actions pins. Triage with the maintainer skills under
-  [`.agents/skills/`](../.agents/skills) (`sq-gomod-dependabot`, `sq-site-dependabot`,
-  `sq-actions-dependabot`).
+- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the sq module and the
+  `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
+  pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.
 - **Release image provenance**: the published image is cosign-signed and carries SLSA build
   provenance and an SPDX SBOM on both registries, verified in the same job that pushes them.
   See [Channels](#channels).
