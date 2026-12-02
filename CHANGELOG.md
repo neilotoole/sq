@@ -28,6 +28,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
   TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
 
+- [#1481]: A JSON source can return different values after upgrading. If a column's values looked
+  like integers in the first [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size)
+  objects, but a later value was text, the values before it were stored as integers and lost their
+  leading zeros. For example, an `admin1` column with `"06"`, then later `"BRC"`, returned `6`. It
+  now returns `06`, as in the source. A source already ingested by an earlier version of `sq` keeps
+  returning `6` until its cached ingest is cleared with `sq cache clear @handle`.
+
 ### Fixed
 
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
@@ -109,8 +116,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     rows that didn't fit its column, such as `1.5` in a column of integers, made every query of a
     CSV, TSV, JSONL, JSONA or Excel source fail with a scan error. The column's type now changes to
     fit the value. A JSON file with more objects than the sample also no longer has its integer
-    columns typed as `float`, nor loses the leading zeros of a value such as `"06"` in a column that
-    held text after the sample.
+    columns typed as `float`.
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with `sq cache clear @handle`.
 - [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by
