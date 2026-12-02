@@ -35,10 +35,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   option's default is used. A command that saves the config, such as
   [`sq add`](https://sq.io/docs/cmd/add), still fails until the value is corrected, for example
   with [`sq config set`](https://sq.io/docs/cmd/config-set).
-- [#1285]: The legacy `neilotoole/sq` Homebrew tap is retired in favor of `brew install sq`, the
-  [homebrew-core formula](https://formulae.brew.sh/formula/sq). An existing tap install switches
-  over on the next `brew update`. On Intel Macs, Homebrew now builds `sq` from source, or download
-  the `macos-amd64` binary from [GitHub releases](https://github.com/neilotoole/sq/releases).
+- [#1285]: The legacy `neilotoole/sq` Homebrew tap is retired. Anyone who installed `sq` from that
+  tap is moved to the [homebrew-core formula](https://formulae.brew.sh/formula/sq)
+  (`brew install sq`) on their next `brew update`. Homebrew no longer builds bottles for Intel Macs,
+  so `brew install sq` builds from source there. To skip the build, download the `macos-amd64`
+  binary from [GitHub releases](https://github.com/neilotoole/sq/releases).
 - `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in the Go
   standard library.
 
