@@ -32,6 +32,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
   It previously failed with `Plugin caching_sha2_password could not be loaded`.
+- [#1444]: [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` when it finds
+  Nix. It previously ran `nix-shell -p sq`, which opens a temporary shell with `sq` on its `PATH`
+  and installs nothing, so `sq` was gone once that shell exited. It now installs with whichever of
+  `nix-env` and `nix profile` manages your profile. For a new profile, it uses `nix-env` if a
+  `nixpkgs` channel is set up, and `nix profile` if not.
 - [#1463]: On Windows, when reading a source failed partway through a cross-source join, `sq` could
   fail to delete the join's temporary database file, because the file was still open.
 - [#1478]: [`sq add`](https://sq.io/docs/cmd/add) and [`sq ls`](https://sq.io/docs/cmd/ls) showed a
@@ -1878,6 +1883,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1444]: https://github.com/neilotoole/sq/issues/1444
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
 [#1478]: https://github.com/neilotoole/sq/issues/1478

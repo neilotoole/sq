@@ -32,7 +32,7 @@ The following have been tested:
 | `xbps`          | Void Linux                           | `arm64` `amd64` |
 | `brew`          | macOS                                | `arm64` `amd64` |
 | `brew`          | Linux                                | `arm64`         |
-| `nix`           | Arch Linux                           | `arm64` `amd64` |
+| `nix`           | Linux with Nix installed             | `arm64` `amd64` |
 
 You can view the source for `install.sh` on [GitHub](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
 
@@ -99,6 +99,35 @@ Generally you can use `install.sh`.
 
 If you need more control over the install,
 consult the [install.sh source code](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
+
+## Nix
+
+`sq` is in [nixpkgs](https://search.nixos.org/packages?query=sq). Install it with the command
+that manages your Nix profile. If `nix-env -q` says your profile is incompatible with `nix-env`,
+it's managed by `nix profile`:
+
+```shell
+nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#sq
+```
+
+Otherwise, use `nix-env`, which needs a `nixpkgs` channel:
+
+```shell
+nix-env -f '<nixpkgs>' -iA sq
+```
+
+On a new Nix install with no `nixpkgs` channel, where you haven't installed anything yet, use the
+`nix profile` command.
+
+Don't run `nix profile install` on a profile that `nix-env` manages: it converts the profile, and
+`nix-env` can't use it after that.
+
+`install.sh` follows the same rule. For a new profile, it uses `nix-env` if a `nixpkgs` channel is
+set up, and `nix profile` if not. It only uses Nix if it doesn't find `xbps`, `apt`, `yum`, `apk`,
+`pacman` or `brew` first.
+
+nixpkgs packages a new `sq` release some time after it ships, and stable channels such as
+`nixos-26.05` stay on older versions, so the version you get depends on your channel.
 
 ## Docker
 

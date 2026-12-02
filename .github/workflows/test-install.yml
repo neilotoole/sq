@@ -219,6 +219,32 @@ jobs:
             exit 1
           fi
 
+  nix:
+    # The nixos/nix image is a classic Nix install: a nixpkgs channel and a
+    # nix-env profile, so install.sh takes the nix-env path.
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
+    container: nixos/nix:latest
+    steps:
+      - name: Test install
+        run: |-
+          set -e
+          # Actions sets HOME to /github/home in a container. The image's
+          # profile, whose bin is on PATH, is root's, so restore root's HOME.
+          export HOME=/root
+          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)" < /dev/null
+          # nixpkgs packages sq some time after a release, so the installed
+          # version won't match this release. Just check that sq runs. The
+          # image has no awk, so match the output with case.
+          got="$(sq version)"
+          case "$got" in
+            "sq v"*) echo "OK: $got" ;;
+            *)
+              echo "FAIL: sq install not working, got: $got"
+              exit 1
+              ;;
+          esac
+
   windows-scoop:
     runs-on: windows-latest
     if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
