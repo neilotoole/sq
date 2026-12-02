@@ -807,6 +807,74 @@ func TestCopyTable_CaseInsensitiveName(t *testing.T) {
 // named with one is distinct from its ASCII lookalike. With Unicode
 // folding, a reference to it in a copied trigger body or FOREIGN KEY was
 // mistaken for a self-reference and retargeted at the copy (gh1311).
+// TestCopyTable_TriggerAliasNamedLikeTable verifies that copying a table
+// leaves alone a trigger body's alias that shares the table's name. The
+// alias names another table, so retargeting it, or a column qualifier bound
+// to it, at the copy breaks the copied trigger (gh1311).
+func TestCopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	suffix := stringz.Uniq8()
+	tblName := "trgalias_" + suffix
+	otherName := "trgalias_other_" + suffix
+	auditName := "trgalias_audit_" + suffix
+	trgName := "trgalias_ai_" + suffix
+	dstName := "trgalias_dst_" + suffix
+
+	tbl := stringz.DoubleQuote(tblName)
+	audit := stringz.DoubleQuote(auditName)
+
+	t.Cleanup(func() {
+		for _, name := range []string{dstName, tblName, otherName, auditName} {
+			_ = drvr.DropTable(ctx, db, tablefq.T{Table: name}, true)
+		}
+	})
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER PRIMARY KEY)`, tbl),
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER PRIMARY KEY)`, stringz.DoubleQuote(otherName)),
+		fmt.Sprintf(`INSERT INTO %s VALUES (500)`, stringz.DoubleQuote(otherName)),
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER)`, audit),
+		fmt.Sprintf(`CREATE TRIGGER %s AFTER INSERT ON %s BEGIN `+
+			`INSERT INTO %s SELECT %s.id FROM %s AS %s; `+
+			`INSERT INTO %s SELECT %s.id + 1000 FROM %s WHERE %s.id = NEW.id; END`,
+			stringz.DoubleQuote(trgName), tbl,
+			audit, tbl, stringz.DoubleQuote(otherName), tbl,
+			audit, tbl, tbl, tbl),
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(ctx, db, tablefq.T{Table: tblName}, tablefq.T{Table: dstName}, true)
+	require.NoError(t, err)
+
+	// The first statement reads the other table through its alias. The
+	// second reads the trigger's own table, which in the copy is dst.
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s (id) VALUES (1)`, stringz.DoubleQuote(dstName)))
+	require.NoError(t, err)
+
+	rows, err := db.QueryContext(ctx, "SELECT id FROM "+audit+" ORDER BY id")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+	var got []int64
+	for rows.Next() {
+		var id int64
+		require.NoError(t, rows.Scan(&id))
+		got = append(got, id)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []int64{500, 1001}, got)
+}
+
 func TestCopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()

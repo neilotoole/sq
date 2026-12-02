@@ -155,6 +155,129 @@ func TestRewriteCreateTriggerStmt(t *testing.T) {
 				`INSERT INTO log (n) SELECT count(*) FROM "actor2" WHERE "actor2".id > 0; END`,
 		},
 		{
+			// An alias that shares the table's name refers to the aliased
+			// table, so neither it nor a qualifier bound to it is the
+			// trigger's table.
+			name: "alias_named_like_table_untouched",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT widget.id FROM other AS widget; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT widget.id FROM other AS widget; END`,
+		},
+		{
+			name: "alias_named_like_table_implicit_as_untouched",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT WIDGET.id FROM other widget; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT WIDGET.id FROM other widget; END`,
+		},
+		{
+			name: "aliased_table_ref_rewritten_alias_kept",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT w.id FROM widget AS w WHERE w.id = NEW.id; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT w.id FROM "widget2" AS w WHERE w.id = NEW.id; END`,
+		},
+		{
+			// A CTE shadows the table of the same name.
+			name: "cte_named_like_table_untouched",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit WITH widget AS (SELECT 42 AS id) SELECT widget.id FROM widget; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit WITH widget AS (SELECT 42 AS id) SELECT widget.id FROM widget; END`,
+		},
+		{
+			name: "cte_body_refers_to_table",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit WITH c AS (SELECT widget.id FROM widget) SELECT c.id FROM c; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit WITH c AS (SELECT "widget2".id FROM "widget2") SELECT c.id FROM c; END`,
+		},
+		{
+			// A subquery's qualifier can bind to the enclosing UPDATE target.
+			name: "correlated_subquery_outer_qualifier_rewritten",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`UPDATE widget SET n = (SELECT count(*) FROM other WHERE other.wid = widget.id) ` +
+				`WHERE widget.id = NEW.id; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`UPDATE "widget2" SET n = (SELECT count(*) FROM other WHERE other.wid = "widget2".id) ` +
+				`WHERE "widget2".id = NEW.id; END`,
+		},
+		{
+			// An alias in a subquery shadows the outer UPDATE target only
+			// within that subquery.
+			name: "subquery_alias_shadows_outer_target",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`UPDATE widget SET n = (SELECT max(widget.n) FROM other AS widget) ` +
+				`WHERE widget.id = NEW.id; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`UPDATE "widget2" SET n = (SELECT max(widget.n) FROM other AS widget) ` +
+				`WHERE "widget2".id = NEW.id; END`,
+		},
+		{
+			name: "join_and_order_by_qualifiers",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT widget.* FROM other JOIN widget ON other.wid = widget.id ` +
+				`ORDER BY widget.id; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT "widget2".* FROM other JOIN "widget2" ON other.wid = "widget2".id ` +
+				`ORDER BY "widget2".id; END`,
+		},
+		{
+			name: "star_qualifier_bound_to_alias_untouched",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT widget.* FROM other AS widget; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT widget.* FROM other AS widget; END`,
+		},
+		{
+			name: "in_table_rewritten",
+			in: `CREATE TRIGGER trg AFTER DELETE ON widget BEGIN ` +
+				`DELETE FROM other WHERE wid NOT IN widget; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER DELETE ON "widget2" BEGIN ` +
+				`DELETE FROM other WHERE wid NOT IN "widget2"; END`,
+		},
+		{
+			name: "upsert_target_qualifier_rewritten",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO widget (id, n) SELECT NEW.id + 1000, 1 WHERE true ` +
+				`ON CONFLICT (id) DO UPDATE SET n = widget.n + 1; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO "widget2" (id, n) SELECT NEW.id + 1000, 1 WHERE true ` +
+				`ON CONFLICT (id) DO UPDATE SET n = "widget2".n + 1; END`,
+		},
+		{
+			name: "delete_target_qualifier_rewritten",
+			in: `CREATE TRIGGER trg AFTER UPDATE ON widget BEGIN ` +
+				`DELETE FROM widget WHERE widget.id = OLD.id; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER UPDATE ON "widget2" BEGIN ` +
+				`DELETE FROM "widget2" WHERE "widget2".id = OLD.id; END`,
+		},
+		{
 			name: "update_of_columns",
 			in: `CREATE TRIGGER trg AFTER UPDATE OF first_name, last_name ON actor BEGIN ` +
 				`INSERT INTO log (msg) VALUES ('x'); END`,
