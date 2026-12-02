@@ -570,19 +570,22 @@ func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
 	// view-typed entries in md.Tables, less the transient ones, must be
 	// exactly the Sakila views: a missing or extra permanent view still fails.
 	var gotViews []string
+	var allViews int64
 	for _, tbl := range md.Tables {
 		switch tbl.TableType {
 		case sqlz.TableTypeView, sqlz.TableTypeMaterializedView:
+			allViews++
 			if !stringz.HasUniqTableNameSuffix(tbl.Name) {
 				gotViews = append(gotViews, tbl.Name)
 			}
 		}
 	}
 	require.ElementsMatch(t, wantViews, gotViews)
-	require.GreaterOrEqual(t, md.ViewCount, int64(len(wantViews)))
 
-	// The counts are computed from md.Tables, so this holds whatever else
-	// exists in the schema.
+	// The counts are computed from md.Tables, so these stay exact whatever
+	// else exists in the schema: ViewCount must match the unfiltered
+	// view-typed entries, and the two counts must cover every entry.
+	require.Equal(t, allViews, md.ViewCount)
 	require.Equal(t, md.TableCount+md.ViewCount, int64(len(md.Tables)))
 }
 
