@@ -1,10 +1,11 @@
 ---
 name: sq
 description: >-
-  Guides use of the sq CLI to query SQL databases and tabular files with SLQ (sq's jq-like query language)
-  or native SQL, manage sources, choose output formats, and run inspect, diff, and table
-  commands. Use when the user mentions sq, SLQ, wrangling CSV/Excel/JSON/DB data, cross-source
-  joins, or command-line data pipelines after installing sq from https://sq.io.
+  Use when the user mentions sq, SLQ, an @handle data source, or wants to
+  query, inspect, convert, diff or copy data in SQL databases (Postgres,
+  MySQL, SQL Server, SQLite, DuckDB, ClickHouse, Oracle, rqlite) or files
+  (CSV, TSV, JSON, Excel) from the command line, including joins across
+  sources and writing query results to another database.
 license: MIT
 compatibility: Requires the sq CLI on PATH; install from https://sq.io/docs/install/
 metadata:
@@ -14,77 +15,145 @@ metadata:
 
 # sq (CLI)
 
-`sq` is a command-line tool for structured data: SQL databases and formats like CSV, TSV, JSON, and Excel. It combines SQL- and `jq`-style querying. Official documentation lives at [sq.io](https://sq.io/).
-
-This skill targets use of an already-installed `sq` binary rather than guidance on building from source. Prefer **`sq help`**, **`sq <command> --help`**, and [sq.io](https://sq.io/) over guessing flags.
-
-## Verify the install
-
-```shell
-sq --version
-sq help
-sq driver ls
-```
-
-`sq driver ls` lists drivers available in this build (e.g. `postgres`, `duckdb`,
-`oracle`, `sqlite3`, `csv`).
+`sq` queries SQL databases and data files with SLQ, a jq-like language, or with
+native SQL, and writes the results as text, JSON, CSV, Excel and more, or into
+another database. Docs: [sq.io](https://sq.io/). This skill is for using an
+installed `sq`; `sq <command> --help` is authoritative for flags.
 
 ## Sources and handles
 
-1. **Add** a data source with [`sq add`](https://sq.io/docs/cmd/add). You get a **handle** (e.g. `@my_pg`).
-2. **List** sources: `sq ls`.
-3. **Active source**: [`sq src`](https://sq.io/docs/cmd/src) shows or sets which source SLQ queries use when you omit an explicit handle.
+Each data source has a **handle** such as `@sakila_pg`. `sq add` creates one:
 
-Use **`@handle`** to target a source in queries (e.g. `@my_pg.actor`). Concepts: [handle](https://sq.io/docs/concepts#handle), [sources](https://sq.io/docs/source).
+```shell
+sq add ./data.csv                                          # handle derived from the name: @data
+sq add 'postgres://alice@db.acme.com/sakila' -p --handle @pg    # prompts for the password
+sq add https://sq.io/testdata/actor.csv                    # remote file, downloaded
+sq ls                                                      # list sources; -j for JSON
+sq src @pg                                                 # set the active source
+sq ping @pg
+sq rm @pg; sq mv @pg @prod/pg                              # remove; rename (groups: @group/name)
+```
 
-## Query modes
+A query without a handle runs against the **active source**. `--src @h`
+overrides it for one command, and `--src.schema` picks a schema (and/or
+catalog) for one command.
 
-| Mode              | When to use                                                                                          |
-| ----------------- | ---------------------------------------------------------------------------------------------------- |
-| **SLQ** (default) | `sq`’s jq-like query language on sources and tables. See [Query language](https://sq.io/docs/query). |
-| **Native SQL**    | Database-specific SQL via [`sq sql`](https://sq.io/docs/cmd/sql/).                                   |
+### Passwords without a prompt
 
-Cross-source joins (e.g. CSV to Postgres): [Cross-source joins](https://sq.io/docs/query#cross-source-joins).
+`-p` prompts, which an agent cannot answer. Use one of these instead:
 
-## Ping and inspect
+```shell
+# A placeholder, resolved at connect time. Schemes: env, file, keyring, op.
+# The config stores only the reference, never the password.
+sq add 'postgres://alice:${env:DB_PASSWORD}@db/sakila'
+sq add 'postgres://alice:${file:/run/secrets/db_pw}@db/sakila'
 
-- **`sq ping @handle`** — connectivity check ([ping](https://sq.io/docs/cmd/ping)).
-- **`sq inspect …`** — schema, columns, sizes ([inspect](https://sq.io/docs/inspect)). Can emit a schema entity-relationship diagram as Markdown/HTML (`--markdown`/`--html`), Mermaid source (`-f mermaid-erd`), or an image file (`-f svg-erd`/`-f png-erd`).
+# -p reads the password from stdin when stdin has input. The password is then
+# stored in the config file, unless you also pass --store keyring.
+sq add 'postgres://alice@db/sakila' -p <<< "$DB_PASSWORD"
+```
 
-## Output formats
+Prefer a placeholder for anything that matters.
 
-Results can be printed as text, JSON, CSV, HTML, Markdown, XML, XLSX, etc. See [Output formats](https://sq.io/docs/output#formats) and [insert](https://sq.io/docs/output#insert) for writing query results into a database.
+Single-quote placeholders so the shell does not expand them. `sq add` resolves
+the placeholder to detect the driver, so the secret must be available then, or
+pass `--driver`. `--store keyring` saves the secret in the OS keyring instead of
+the config file. Output redacts passwords; `--reveal` shows them and `--expand`
+resolves placeholders. See [Secrets](https://sq.io/docs/secrets/).
 
-Common flags: `-j`/`--json`, `-t`/`--text`, `-o FILE`; details in **`sq --help`** and the docs above.
+## Query with SLQ
 
-## Diff and table operations
+A query is a pipeline of segments: a table, then filters, columns, and so on.
 
-- **`sq diff`** — compare metadata or row data between sources or tables ([diff](https://sq.io/docs/diff)).
-- **`sq tbl`** — copy, truncate, drop tables ([tbl copy](https://sq.io/docs/cmd/tbl-copy), [truncate](https://sq.io/docs/cmd/tbl-truncate), [drop](https://sq.io/docs/cmd/tbl-drop)).
+```shell
+sq '@sakila.actor | .first_name, .last_name | .[0:10]'      # columns, first 10 rows
+sq '@sakila.actor | where(.actor_id < 3 && .first_name != "NICK")'  # filter
+sq '@sakila.actor | where(startswith(.last_name, "B"))'      # string match
+sq '@sakila.film | order_by(.length-) | .title, .length'     # sort; trailing - is descending
+sq '@sakila.film | group_by(.rating) | .rating, count'       # group
+sq '@sakila.payment | sum(.amount), avg(.amount), max(.amount)'  # aggregates
+sq '@sakila.actor | count'                                   # row count
+sq '@sakila | .actor | join(.film_actor, .actor_id)'          # join on a shared column
+sq '@csv_people.data, @pg.address | join(.uid)'             # join across sources
+sq --render-sql '@sakila.actor | .[0:2]'                     # show the SQL, don't run it
+```
 
-## Driver-specific help (load on demand)
+File sources expose their rows as the table `.data`; an Excel source has one
+table per sheet. String functions: `contains`, `startswith`, `endswith`, `like`
+(SQL wildcards), each with a case-insensitive `i` form (`icontains`). Aggregates:
+`count`, `count_unique`, `sum`, `avg`, `min`, `max`. Full syntax:
+[Query language](https://sq.io/docs/query/).
 
-When the task involves a **specific driver** (connection strings, options, caveats), open the matching file under `references/`:
+Native SQL goes through `sq sql`, which also runs statements:
 
-| Driver (as in `sq driver ls`) | Reference                                            |
-| ----------------------------- | ---------------------------------------------------- |
-| `sqlite3`                     | [references/sqlite3.md](references/sqlite3.md)       |
-| `rqlite`                      | [references/rqlite.md](references/rqlite.md)         |
-| `duckdb`                      | [references/duckdb.md](references/duckdb.md)         |
-| `postgres`                    | [references/postgres.md](references/postgres.md)     |
-| `sqlserver`                   | [references/sqlserver.md](references/sqlserver.md)   |
-| `mysql`                       | [references/mysql.md](references/mysql.md)           |
-| `clickhouse`                  | [references/clickhouse.md](references/clickhouse.md) |
-| `oracle`                      | [references/oracle.md](references/oracle.md)         |
-| `csv`                         | [references/csv.md](references/csv.md)               |
-| `tsv`                         | [references/tsv.md](references/tsv.md)               |
-| `json`                        | [references/json.md](references/json.md)             |
-| `jsona`                       | [references/jsona.md](references/jsona.md)           |
-| `jsonl`                       | [references/jsonl.md](references/jsonl.md)           |
-| `xlsx`                        | [references/xlsx.md](references/xlsx.md)             |
+```shell
+sq sql --src @pg 'SELECT COUNT(*) AS n FROM film'
+sq sql --src @pg --insert @local.recent 'SELECT * FROM rental WHERE rental_date > now() - interval '"'"'7 days'"'"''
+```
 
-Overview of all drivers: [Drivers](https://sq.io/docs/drivers/).
+## Output
 
-## Online resources
+Default output is a text table. Format flags: `-j` JSON, `-J` JSON Lines, `-A`
+JSON arrays, `-C` CSV, `--tsv`, `-y` YAML, `--xml`, `--markdown`, `--html`,
+`-x` XLSX, `-r` raw; `-H` drops the header row, `-c` compacts, `-o FILE` writes
+to a file. See [Output](https://sq.io/docs/output/).
 
-- [Tutorial](https://sq.io/docs/tutorial/), [Cookbook](https://sq.io/docs/cookbook/), [Concepts](https://sq.io/docs/concepts/)
+```shell
+sq -j '@sakila.actor | .[0:5]'                              # JSON for parsing
+sq -x '@sakila.actor' -o actor.xlsx                          # Excel file
+sq --insert @pg.actor_copy '@sakila.actor'                   # write rows to a table (created if missing)
+```
+
+To write into a new local database, add an empty SQLite file first:
+`sq add --driver=sqlite3 ./out.db --handle @out`, then `--insert @out.tbl`.
+
+For programmatic use, prefer `-j` and `--error.format json`; errors then go to
+stderr as `{"error": "..."}`.
+
+## Piping data in
+
+`sq` reads a file from stdin and queries it as `.data` (or by sheet for Excel).
+Detection can fail on short input; name the driver with `--ingest.driver`:
+
+```shell
+cat people.csv | sq --ingest.driver=csv '.data | .name, .email'
+cat data.xlsx | sq '.sheet1 | .[0:10]'
+```
+
+## Inspect, diff, tables, databases
+
+| Command                             | Purpose                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------ |
+| `sq inspect @h` / `@h.table`        | Schema, columns, row counts. `-j` for JSON. [Docs](https://sq.io/docs/inspect/)      |
+| `sq inspect @h -f mermaid-erd`      | Entity-relationship diagram; also `--markdown`, `--html`, `-f svg-erd`, `-f png-erd` |
+| `sq diff @a @b` (BETA)              | Compare metadata or row data of sources or tables. [Docs](https://sq.io/docs/diff/)  |
+| `sq tbl copy` / `truncate` / `drop` | Table operations. [Copy](https://sq.io/docs/cmd/tbl-copy/)                           |
+| `sq db exec` / `dump` / `restore`   | Run a SQL script; dump or restore a database with the engine's own tools             |
+| `sq driver ls`                      | Drivers in this build                                                                |
+| `sq config ls` / `get` / `set`      | Options. [Config](https://sq.io/docs/config/)                                        |
+| `sq cache clear @h`                 | Drop cached ingest data for a file source (stale results after a file change)        |
+
+## Driver notes (load on demand)
+
+When the task involves a specific driver (connection strings, versions,
+caveats), open its reference file:
+
+| Driver (`sq driver ls`) | Reference                                            |
+| ----------------------- | ---------------------------------------------------- |
+| `sqlite3`               | [references/sqlite3.md](references/sqlite3.md)       |
+| `duckdb`                | [references/duckdb.md](references/duckdb.md)         |
+| `postgres`              | [references/postgres.md](references/postgres.md)     |
+| `mysql`                 | [references/mysql.md](references/mysql.md)           |
+| `sqlserver`             | [references/sqlserver.md](references/sqlserver.md)   |
+| `clickhouse`            | [references/clickhouse.md](references/clickhouse.md) |
+| `oracle`                | [references/oracle.md](references/oracle.md)         |
+| `rqlite`                | [references/rqlite.md](references/rqlite.md)         |
+| `csv`                   | [references/csv.md](references/csv.md)               |
+| `tsv`                   | [references/tsv.md](references/tsv.md)               |
+| `json`                  | [references/json.md](references/json.md)             |
+| `jsona`                 | [references/jsona.md](references/jsona.md)           |
+| `jsonl`                 | [references/jsonl.md](references/jsonl.md)           |
+| `xlsx`                  | [references/xlsx.md](references/xlsx.md)             |
+
+More: [Drivers](https://sq.io/docs/drivers/), [Tutorial](https://sq.io/docs/tutorial/),
+[Cookbook](https://sq.io/docs/cookbook/), [Concepts](https://sq.io/docs/concepts/).

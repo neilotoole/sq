@@ -448,10 +448,9 @@ failure here is a live incident, not a blocked release. A manual dispatch runs e
   also fires on release tags. Results land in the repository's Security tab.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
-- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules, root Bun packages, `site/`
-  Bun packages, and GitHub Actions pins. Triage with the maintainer skills under
-  [`.agents/skills/`](../.agents/skills) (`sq-gomod-dependabot`, `sq-site-dependabot`,
-  `sq-actions-dependabot`).
+- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the sq module and the
+  `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
+  pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.
 - **Release image provenance**: the published image is cosign-signed and carries SLSA build
   provenance and an SPDX SBOM on both registries, verified in the same job that pushes them.
   See [Channels](#channels).
