@@ -30,7 +30,7 @@
     "lint:links:internal": "./check-links.sh internal",
     "lint:ci": "bun run --silent lint:links:internal",
     "lint:full": "bun run --silent lint:links",
-    "server": "exec-bin node_modules/.bin/hugo/hugo server",
+    "server": "exec-bin node_modules/.bin/hugo/hugo server --disableFastRender",
     "hugo:mod-get": "exec-bin node_modules/.bin/hugo/hugo mod get -u --logLevel info cj.rs/gohugo-asciinema",
     "hugo:mod-init": "exec-bin node_modules/.bin/hugo/hugo mod init github.com/neilotoole/sq/site",
     "test:ci": "bun run --silent lint:ci",
