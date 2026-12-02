@@ -11,21 +11,21 @@ Examples:
   $ sq cache tree --size
 
 Flags:
-  -s, --size   Show sizes in cache tree
-      --help   help for tree
+  -s, --size[=true|false]   Show sizes in cache tree
+      --help[=true|false]   help for tree
 
 Global Flags:
-      --config string         Load config from here
-      --debug.pprof string    pprof profiling mode (default "off")
-      --error.format string   Error output format (default "text")
-  -E, --error.stack           Print error stack trace to stderr
-      --expand                Resolve ${scheme:path} placeholders to their underlying values
-      --log                   Enable logging
-      --log.file string       Log file path (default "$HOME/Library/Logs/sq/sq.log")
-      --log.format string     Log output format (text or json) (default "text")
-      --log.level string      Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
-  -M, --monochrome            Don't print color output
-      --no-progress           Don't show progress bar
-      --no-redact             Don't redact passwords in output (deprecated, use --reveal)
-      --reveal                Show secret values in output (don't redact passwords; print keyring values)
-  -v, --verbose               Print verbose output
+      --config string              Load config from here
+      --debug.pprof string         pprof profiling mode (default "off")
+      --error.format string        Error output format (default "text")
+  -E, --error.stack[=true|false]   Print error stack trace to stderr
+      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
+      --log[=true|false]           Enable logging
+      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format string          Log output format (text or json) (default "text")
+      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
+  -M, --monochrome[=true|false]    Don't print color output
+      --no-progress[=true|false]   Don't show progress bar
+      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
+      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+  -v, --verbose[=true|false]       Print verbose output
