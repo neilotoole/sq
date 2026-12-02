@@ -188,26 +188,31 @@ if command_exists nix; then
   set -e
   printf "Using nix to install sq...\n\n"
 
+  nix_cmd() {
+    nix --extra-experimental-features "nix-command flakes" "$@"
+  }
+
+  # The user's profile link, as Nix's getDefaultProfile resolves it. The
+  # deprecated "show-config" goes back to Nix 2.14, which added the setting.
+  if nix_cmd show-config 2> /dev/null | grep -q '^use-xdg-base-directories = true$'; then
+    nix_profile="${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile"
+  else
+    nix_profile="$HOME/.nix-profile"
+  fi
+
   # A Nix profile is managed either by nix-env (manifest.nix) or by
   # "nix profile" (manifest.json). "nix profile install" converts a nix-env
   # profile, after which nix-env refuses to use it, so match the command to
-  # the profile. With no profile yet, use nix-env if a nixpkgs channel is
-  # available (classic installs, NixOS), else "nix profile" (flake-only
-  # installs, such as Determinate Nix).
-  if [ -e "$HOME/.nix-profile/manifest.json" ]; then
-    use_nix_profile=true
-  elif [ -e "$HOME/.nix-profile/manifest.nix" ]; then
-    use_nix_profile=false
-  elif nix-instantiate --find-file nixpkgs > /dev/null 2>&1; then
-    use_nix_profile=false
-  else
-    use_nix_profile=true
-  fi
-
-  if [ "$use_nix_profile" = true ]; then
-    nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#sq
-  else
+  # the profile, and never fall back to "nix profile" for a nix-env profile.
+  # With no profile yet, use nix-env if a nixpkgs channel is available
+  # (classic installs, NixOS), else "nix profile" (flake-only installs, such
+  # as Determinate Nix).
+  if [ -e "$nix_profile/manifest.json" ]; then
+    nix_cmd profile install nixpkgs#sq
+  elif [ -e "$nix_profile/manifest.nix" ] || nix-instantiate --find-file nixpkgs > /dev/null 2>&1; then
     nix-env -f '<nixpkgs>' -iA sq
+  else
+    nix_cmd profile install nixpkgs#sq
   fi
 
   printf "\n"

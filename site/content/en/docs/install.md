@@ -111,7 +111,7 @@ nix-env -f '<nixpkgs>' -iA sq
 If your profile is managed by `nix profile` (or you use flakes and have no channels):
 
 ```shell
-nix profile install nixpkgs#sq
+nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#sq
 ```
 
 Don't run `nix profile install` on a profile that `nix-env` manages: it converts the profile, and
