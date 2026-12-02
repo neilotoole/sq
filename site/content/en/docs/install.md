@@ -103,22 +103,21 @@ consult the [install.sh source code](https://raw.githubusercontent.com/neilotool
 ## Nix
 
 `sq` is in [nixpkgs](https://search.nixos.org/packages?query=sq). Install it with the command
-that manages your Nix profile. To find out which that is, run `nix-env -q`.
-
-If it says your profile is incompatible with `nix-env`, your profile is managed by `nix profile`:
+that manages your Nix profile. If `nix-env -q` says your profile is incompatible with `nix-env`,
+it's managed by `nix profile`:
 
 ```shell
 nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#sq
 ```
 
-If it lists packages, your profile is managed by `nix-env`, which needs a `nixpkgs` channel:
+Otherwise, use `nix-env`, which needs a `nixpkgs` channel:
 
 ```shell
 nix-env -f '<nixpkgs>' -iA sq
 ```
 
-If it lists nothing, you don't have a profile yet. Use the `nix-env` command if you have a
-`nixpkgs` channel, and the `nix profile` command if not.
+On a new Nix install with no `nixpkgs` channel, where you haven't installed anything yet, use the
+`nix profile` command.
 
 Don't run `nix profile install` on a profile that `nix-env` manages: it converts the profile, and
 `nix-env` can't use it after that.
