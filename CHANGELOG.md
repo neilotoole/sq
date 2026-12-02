@@ -40,8 +40,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   (`brew install sq`) on their next `brew update`. Homebrew no longer builds bottles for Intel Macs,
   so `brew install sq` builds from source there. To skip the build, download the `macos-amd64`
   binary from [GitHub releases](https://github.com/neilotoole/sq/releases).
-- `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in the Go
-  standard library.
+- ☢️ `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in the Go
+  standard library. Go 1.27 only officially supports macOS 13 Ventura and later. `sq` might keep
+  working on older macOS versions, but no promises.
 
 ### Fixed
 
@@ -79,6 +80,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   dropped and the query running unordered.
 - [#1165], [#1209]: A duration option set on a source, such as `conn.max-idle-time`, was silently
   ignored once `sq` reloaded its config.
+- [#1435]: The macOS release binaries declared macOS 15 as their minimum version. They now declare
+  macOS 13 Ventura, the minimum for Go 1.27.
 
 ## [v0.55.0] - 2026-09-09
 
@@ -1843,6 +1846,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1423]: https://github.com/neilotoole/sq/issues/1423
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
+[#1435]: https://github.com/neilotoole/sq/issues/1435
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4
