@@ -2,6 +2,11 @@
 
 [ClickHouse](https://clickhouse.com/) columnar database. Requires **ClickHouse 25.8+**.
 
+## Supported versions
+
+25.8, 26.3, 26.8 and 26.11 are tested in CI, using the
+[sakiladb/clickhouse](https://github.com/sakiladb/clickhouse) images.
+
 **Canonical docs:** [ClickHouse driver](https://sq.io/docs/drivers/clickhouse/)
 
 ## Beta
@@ -14,7 +19,7 @@ Location string should start with **`clickhouse://`**. Use [`sq add`](https://sq
 with **`-p`** so the password is prompted rather than embedded in the URL:
 
 ```shell
-sq add -p 'clickhouse://default@localhost:9000/default'
+sq add 'clickhouse://default@localhost:9000/default'   # default user, often no password
 sq add -p 'clickhouse://user@host:9000/database' --handle @ch
 ```
 
@@ -24,8 +29,8 @@ Default ports: native **9000** (non-TLS), **9440** (TLS when `secure=true`). If 
 
 ## Behavior notes (summary)
 
-- **Schema/catalog:** ClickHouse “database” maps to `sq`’s [schema/catalog](https://sq.io/docs/concepts/#schema--catalog); use `--src.schema` when needed.
+- **Schema/catalog:** a ClickHouse "database" maps to `sq`'s [schema/catalog](https://sq.io/docs/concepts/#schema--catalog); use `--src.schema` when needed.
 - **New tables:** `sq` tends to use **MergeTree** with `ORDER BY` on the first column when creating tables (insert/tbl copy).
 - **Mutations:** `sq` maps updates to ClickHouse-style mutations; see docs.
 - **Rows affected:** often reported as unsupported / `-1` for DML.
-- **Types:** rich ClickHouse types may be coarsened to `sq`’s [kind system](https://sq.io/docs/concepts); see the mapping table on [sq.io](https://sq.io/docs/drivers/clickhouse/).
+- **Types:** rich ClickHouse types may be coarsened to `sq`'s [kind system](https://sq.io/docs/concepts); see the mapping table on [sq.io](https://sq.io/docs/drivers/clickhouse/).

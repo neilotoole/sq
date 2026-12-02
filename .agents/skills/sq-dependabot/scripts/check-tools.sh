@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 0 tool bootstrap for sq-site-dependabot.
+# Tool bootstrap for the site/ part of sq-dependabot.
 # Site tools: cd site && make check (or make check-netlify for Layer B).
 # Usage: check-tools.sh [--netlify]
 set -euo pipefail
@@ -13,7 +13,10 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 SITE_DIR="${REPO_ROOT}/site"
 
 echo "==> GitHub CLI"
-command -v gh >/dev/null
+if ! command -v gh >/dev/null; then
+	echo "gh not found on PATH (install: https://cli.github.com)" >&2
+	exit 1
+fi
 gh --version | head -1
 if ! gh api user -q .login >/dev/null 2>&1; then
 	echo "gh is not authenticated for github.com (run: gh auth login)" >&2
@@ -44,7 +47,7 @@ ensure_site_deps() {
 		echo "netlify-cli present in site/node_modules"
 		return 0
 	fi
-	echo "netlify-cli not in node_modules; running bun install (needs network)…"
+	echo "netlify-cli not in node_modules; running bun install (needs network)..."
 	(cd "${SITE_DIR}" && bun install)
 	if ! netlify_cli_in_node_modules; then
 		echo "error: netlify-cli still missing after bun install" >&2

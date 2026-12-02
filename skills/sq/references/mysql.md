@@ -25,19 +25,31 @@ sq add -p 'mysql://user@localhost/dbname'
 
 Quote the URL if it contains special characters.
 
-## Schema
-
-MySQL uses database names as schemas. Use **`--src.schema`** to query a specific schema:
+Without a prompt (an agent cannot answer one), pipe the password to `-p`, or use a
+placeholder:
 
 ```shell
-# Override schema at query time
-sq --src.schema=myschema '.mytable'
-
-# Or embed a default schema in the connection URL at add time
-sq add -p 'mysql://user@localhost/dbname' --src.schema myschema
+sq add 'mysql://user@localhost/dbname' -p <<< "$MYSQL_PASSWORD"
+sq add 'mysql://user:${env:MYSQL_PASSWORD}@localhost/dbname'
 ```
 
-## Auth and SSL
+## Schema
 
-MySQL supports standard username/password auth. For SSL, add TLS parameters to the DSN.
-See the [MySQL driver docs](https://sq.io/docs/drivers/mysql/) for DSN options and auth caveats.
+In MySQL a schema is a database. The database in the URL path is the source's default.
+To query another one for a single command, use **`--src.schema`**:
+
+```shell
+sq --src.schema=otherdb '@my.mytable'
+```
+
+`sq add` has no `--src.schema` flag; to change the default, add the source with a different
+database in the URL.
+
+## TLS
+
+Set `tls` in the URL: `true`, `false`, `skip-verify` (TLS without certificate checks) or
+`preferred` (TLS if the server offers it):
+
+```shell
+sq add -p 'mysql://user@db.acme.com/dbname?tls=true'
+```

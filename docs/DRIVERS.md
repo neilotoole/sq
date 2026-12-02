@@ -88,6 +88,8 @@ documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
      (document).
    - Update the driver table and `sq driver ls` examples in
      [`skills/sq/SKILL.md`](../skills/sq/SKILL.md).
+   - Bump `version` in `.claude-plugin/plugin.json` and
+     `.claude-plugin/marketplace.json`, so Claude Code plugin users get the update.
    - Run `make fmt` to format the markdown (or `make fmt-check` to verify);
      `skills/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
 6. **CHANGELOG**: add an `## Unreleased` / `Added` entry when the driver is
