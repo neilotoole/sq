@@ -62,9 +62,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   for 64 bits.
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear).
-- [#1375], [#1386], [#1414]: CSV and TSV fixes. A UTF-8 byte order mark, as written by Excel's
-  "CSV UTF-8" export, no longer corrupts the first column name. An empty file reports `has no data`
-  instead of panicking. A header-only file ingests as an empty table.
+- [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by
+  Excel's "CSV UTF-8" export, no longer corrupts the first column name. An empty file reports
+  `has no data` instead of panicking. A header-only file ingests as an empty table. On Windows and
+  in the `sq` container image, [`sq add`](https://sq.io/docs/cmd/add) of a small TSV file no longer
+  fails with `unable to determine driver type`.
 - [#1220]: A source location's inline password could be written to the debug log in cleartext, for
   some ClickHouse, SQLite and DuckDB sources.
 - [#1416]: Edge cases of [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) no
@@ -1838,6 +1840,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1422]: https://github.com/neilotoole/sq/issues/1422
 [#1423]: https://github.com/neilotoole/sq/issues/1423
 [#1428]: https://github.com/neilotoole/sq/pull/1428
+[#1434]: https://github.com/neilotoole/sq/pull/1434
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
 [v0.15.3]: https://github.com/neilotoole/sq/compare/v0.15.2...v0.15.3
 [v0.15.4]: https://github.com/neilotoole/sq/compare/v0.15.3...v0.15.4
