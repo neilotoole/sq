@@ -31,12 +31,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   and no longer needs network access, because extensions not built into `sq` now load on first
   use.
 - [#1416]: An invalid option value in the config file, such as `conn.open-timeout: 10x`, no longer
-  stops every `sq` command from running. The value is ignored with a warning, and the option's
-  default is used.
+  stops every `sq` command from running. The value is ignored, a warning is logged, and the
+  option's default is used. A command that saves the config, such as
+  [`sq add`](https://sq.io/docs/cmd/add), still fails until the value is corrected, for example
+  with [`sq config set`](https://sq.io/docs/cmd/config-set).
 - [#1285]: The legacy `neilotoole/sq` Homebrew tap is retired in favor of `brew install sq`, the
-  homebrew-core formula. An existing tap install switches over on the next `brew update`. On Intel
-  Macs, Homebrew now builds `sq` from source, or download the `macos-amd64` binary from
-  [GitHub releases](https://github.com/neilotoole/sq/releases).
+  [homebrew-core formula](https://formulae.brew.sh/formula/sq). An existing tap install switches
+  over on the next `brew update`. On Intel Macs, Homebrew now builds `sq` from source, or download
+  the `macos-amd64` binary from [GitHub releases](https://github.com/neilotoole/sq/releases).
 - `sq` is now built with Go 1.27, which picks up fixes for several vulnerabilities in the Go
   standard library.
 
@@ -65,14 +67,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by
   Excel's "CSV UTF-8" export, no longer corrupts the first column name. An empty file reports
   `has no data` instead of panicking. A header-only file ingests as an empty table. On Windows and
-  in the `sq` container image, [`sq add`](https://sq.io/docs/cmd/add) of a small TSV file no longer
-  fails with `unable to determine driver type`.
+  in the `sq` container image, `sq add` of a small TSV file no longer fails with
+  `unable to determine driver type`.
 - [#1220]: A source location's inline password could be written to the debug log in cleartext, for
   some ClickHouse, SQLite and DuckDB sources.
 - [#1416]: Edge cases of [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) no
   longer cause mistyped columns, `no records` errors or panics. A header row and blank Excel rows
-  no longer count toward the sample, and
-  [`sq config set`](https://sq.io/docs/cmd/config-set) rejects a value below 1.
+  no longer count toward the sample, and `sq config set` rejects a value below 1.
 - [#1225]: A malformed selector inside `order_by()` is now reported, instead of being silently
   dropped and the query running unordered.
 - [#1165], [#1209]: A duration option set on a source, such as `conn.max-idle-time`, was silently
