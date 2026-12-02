@@ -20,17 +20,17 @@ release-note line tied to the `sq` product.
 ### Unreleased section
 
 Work-in-progress accumulates under an `## Unreleased` section at the top of the
-file, with `Fixed` / `Changed` / `Added` subsections in that order (omit the
+file, with `Added` / `Changed` / `Fixed` subsections in that order (omit the
 ones you don't use):
 
 ```markdown
 ## Unreleased
 
-### Fixed
+### Added
 
 ### Changed
 
-### Added
+### Fixed
 
 ## [v0.48.5] - 2025-01-19
 ```
@@ -60,6 +60,9 @@ Beyond the Keep a Changelog baseline:
   [#338]: https://github.com/neilotoole/sq/issues/338
   ```
 
+- **Credit contributors** who fixed or reported a change, at the end of the
+  entry's main paragraph (before any nested bullets):
+  `(🫡: [@user](https://github.com/user))`. Separate several with commas.
 - **Link to sq.io docs** for commands, flags, and config options
   (e.g. ``[`config.option`](https://sq.io/docs/config#configoption)``); use
   backticks for bare commands (`` `sq add` ``) and flags (`` `--verbose` ``).
@@ -77,7 +80,24 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 1. **Finalizes the CHANGELOG**: renames `## Unreleased` to
    `## [vX.Y.Z] - YYYY-MM-DD`, drops empty subsections, and adds the version
    comparison link at the bottom (per the conventions above).
-2. **Tags and pushes** `vX.Y.Z` on `master`.
+2. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
+   message is the version:
+
+   ```shell
+   git tag -a vX.Y.Z -m vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+   Push only the tag: `git push --tags` would also push any other local tags.
+3. **Fills in the release notes** once `publish` has created the GitHub
+   release, which GoReleaser leaves empty (`changelog: disable: true` in
+   [`.goreleaser.yml`](../.goreleaser.yml)). Paste the version's CHANGELOG
+   section without its heading, with each entry's wrapped lines joined into
+   one (GitHub renders a single newline as a line break), followed by the link
+   definitions the section uses, copied from the bottom of `CHANGELOG.md`.
+   Without those definitions, `[#N]` references render with their brackets
+   showing. [#1455](https://github.com/neilotoole/sq/issues/1455) tracks
+   automating this step.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
 ([`main.yml`](../.github/workflows/main.yml)): the full test suites run, every SQL engine is
