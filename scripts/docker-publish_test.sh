@@ -77,15 +77,12 @@ call_count() {
   fi
 }
 
-# Index of the next response to queue for TOOL.
-queued=()
+# Index of the next free response slot for TOOL, derived from the files so it
+# works when called from a command substitution.
 next_slot() {
-  local n=0 q
-  for q in "${queued[@]+"${queued[@]}"}"; do
-    case "$q" in "$1:"*) n=$((n + 1)) ;; esac
-  done
-  queued+=("$1:$n")
-  echo $((n + 1))
+  local n=1
+  while [ -e "$tmp/q.$1.$n" ]; do n=$((n + 1)); done
+  echo "$n"
 }
 
 queue() {
@@ -102,7 +99,6 @@ queue_text() {
 
 reset() {
   rm -f "$tmp"/q.* "$tmp"/calls.*
-  queued=()
 }
 
 # run_script ARGS...: runs the script with the stubs; stdout to $tmp/out,
@@ -187,6 +183,21 @@ test_resolve_rejects_malformed() {
   assert_eq 1 "$rc" "nonzero with digest: exit"
 }
 
+test_queue_sequence() {
+  reset
+  queue regctl regctl-head-error.txt
+  queue regctl regctl-head-found.txt
+  queue_text regctl 1 "third"
+  run_script resolve ghcr.io/neilotoole/sq:v1.0.0
+  assert_eq 1 "$rc" "queue call 1: exit"
+  run_script resolve ghcr.io/neilotoole/sq:v1.0.0
+  assert_eq 0 "$rc" "queue call 2: exit"
+  assert_eq "found $full" "$(cat "$tmp/out")" "queue call 2: stdout"
+  run_script resolve ghcr.io/neilotoole/sq:v1.0.0
+  assert_eq 1 "$rc" "queue call 3: exit"
+  assert_eq 3 "$(call_count regctl)" "queue: calls"
+}
+
 test_resolve_usage() {
   reset
   run_script resolve
@@ -263,6 +274,7 @@ tests=(
   test_resolve_norepo_hub_is_error
   test_resolve_error
   test_resolve_rejects_malformed
+  test_queue_sequence
   test_resolve_usage
   test_read_labels
   test_read_labels_error

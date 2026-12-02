@@ -97,13 +97,16 @@ resolve_once() {
 # and version labels of REF's linux/amd64 image config. Returns 1 on error or
 # if either label is empty.
 read_labels() {
-  local ref="$1" out rc=0 revision version
+  local ref="$1" out rc=0 revision version err
+  err="$(mktemp)"
   out="$("$REGCTL" image config --platform linux/amd64 "$ref" \
-    --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' 2>&1)" || rc=$?
+    --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' 2>"$err")" || rc=$?
   if [ "$rc" -ne 0 ]; then
-    log "reading labels of $ref failed (exit $rc): $out"
+    log "reading labels of $ref failed (exit $rc): $out$(cat "$err")"
+    rm -f "$err"
     return 1
   fi
+  rm -f "$err"
   read -r revision version <<<"$out" || true
   if [ -z "$revision" ] || [ -z "$version" ]; then
     log "labels of $ref are missing or empty: [$out]"
