@@ -71,7 +71,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -230,7 +229,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
 		Type:                      Type,
 		Placeholders:              placeholders,
-		Enquote:                   stringz.BacktickQuote,
+		Enquote:                   enquoteClickHouse,
 		ExecModeFor:               dialect.DefaultExecModeFor,
 		MaxBatchValues:            10000,
 		Ops:                       dialect.DefaultOps(),
@@ -496,14 +495,14 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
 	// Get row count before truncate
-	affectedQuery := "SELECT COUNT(*) FROM " + stringz.BacktickQuote(tbl)
+	affectedQuery := "SELECT COUNT(*) FROM " + enquoteClickHouse(tbl)
 	err = db.QueryRowContext(ctx, affectedQuery).Scan(&affected)
 	if err != nil {
 		return 0, errw(err)
 	}
 
 	// ClickHouse uses TRUNCATE TABLE syntax
-	truncateQuery := "TRUNCATE TABLE " + stringz.BacktickQuote(tbl) //nolint:gosec // G202: tbl is backtick-quoted
+	truncateQuery := "TRUNCATE TABLE " + enquoteClickHouse(tbl) //nolint:gosec // G202: tbl is backtick-quoted
 	_, err = db.ExecContext(ctx, truncateQuery)
 	if err != nil {
 		return 0, errw(err)
@@ -519,7 +518,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 // "schema". This method creates a ClickHouse database using CREATE DATABASE
 // IF NOT EXISTS syntax.
 func (d *driveri) CreateSchema(ctx context.Context, db sqlz.DB, schemaName string) error {
-	stmt := "CREATE DATABASE IF NOT EXISTS " + stringz.BacktickQuote(schemaName)
+	stmt := "CREATE DATABASE IF NOT EXISTS " + enquoteClickHouse(schemaName)
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
 }
@@ -529,7 +528,7 @@ func (d *driveri) CreateSchema(ctx context.Context, db sqlz.DB, schemaName strin
 // This uses DROP DATABASE IF EXISTS syntax, so it will not error if the
 // database does not exist.
 func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string) error {
-	stmt := "DROP DATABASE IF EXISTS " + stringz.BacktickQuote(schemaName)
+	stmt := "DROP DATABASE IF EXISTS " + enquoteClickHouse(schemaName)
 	_, err := db.ExecContext(ctx, stmt)
 	return errw(err)
 }
@@ -1022,8 +1021,8 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	q := fmt.Sprintf(
 		"ALTER TABLE %s ADD COLUMN %s Nullable(%s)",
-		stringz.BacktickQuote(tbl),
-		stringz.BacktickQuote(col),
+		enquoteClickHouse(tbl),
+		enquoteClickHouse(col),
 		dbTypeNameFromKind(knd),
 	)
 
@@ -1036,8 +1035,8 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName string) error {
 	q := fmt.Sprintf(
 		"RENAME TABLE %s TO %s",
-		stringz.BacktickQuote(tbl),
-		stringz.BacktickQuote(newName),
+		enquoteClickHouse(tbl),
+		enquoteClickHouse(newName),
 	)
 
 	_, err := db.ExecContext(ctx, q)
@@ -1049,9 +1048,9 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
 	q := fmt.Sprintf(
 		"ALTER TABLE %s RENAME COLUMN %s TO %s",
-		stringz.BacktickQuote(tbl),
-		stringz.BacktickQuote(col),
-		stringz.BacktickQuote(newName),
+		enquoteClickHouse(tbl),
+		enquoteClickHouse(col),
+		enquoteClickHouse(newName),
 	)
 
 	_, err := db.ExecContext(ctx, q)
@@ -1098,8 +1097,8 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context,
 	for i, col := range colNames {
 		q := fmt.Sprintf(
 			"ALTER TABLE %s MODIFY COLUMN %s Nullable(%s)",
-			stringz.BacktickQuote(tbl),
-			stringz.BacktickQuote(col),
+			enquoteClickHouse(tbl),
+			enquoteClickHouse(col),
 			dbTypeNameFromKind(kinds[i]),
 		)
 

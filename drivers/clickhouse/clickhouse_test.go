@@ -75,6 +75,11 @@ func TestDialectEnquote(t *testing.T) {
 		{"column", "`column`"},
 		{"CamelCase", "`CamelCase`"},
 		{"with space", "`with space`"},
+		{"a`b", "`a``b`"},
+		// ClickHouse reads backslash escapes inside a quoted identifier, so a
+		// literal backslash must be doubled. See issue #1487.
+		{`path\name`, "`path\\\\name`"},
+		{`c\\d`, "`c\\\\\\\\d`"},
 	}
 
 	for _, tc := range testCases {
@@ -83,6 +88,35 @@ func TestDialectEnquote(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestQuotedIdentifierBackslash verifies that a table and column whose names
+// contain a backslash round-trip through SLQ. The SLQ quoted selector decodes
+// `\\` to one backslash, and the ClickHouse dialect must then double it again,
+// because ClickHouse reads backslash escapes inside a backtick-quoted
+// identifier: unescaped, `path\name` would name "path<newline>ame". See issue
+// #1487.
+func TestQuotedIdentifierBackslash(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
+	enquote := drvr.Dialect().Enquote
+
+	tblName := stringz.UniqTableName(t.Name()) + `_path\name`
+	colName := `col\name`
+	tblDef := schema.NewTable(tblName, []string{colName}, []kind.Kind{kind.Int})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+
+	_ = th.ExecSQL(src, "INSERT INTO "+enquote(tblName)+" VALUES (7)")
+
+	query := src.Handle + "." + stringz.EncodeStringLiteral(tblName) +
+		" | ." + stringz.EncodeStringLiteral(colName)
+	sink, err := th.QuerySLQ(query, nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, colName, sink.RecMeta[0].Name())
+	require.EqualValues(t, 7, stringz.Val(sink.Recs[0][0]))
 }
 
 // TestSmoke is a basic smoke test for ClickHouse connectivity. It verifies

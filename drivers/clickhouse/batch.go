@@ -13,7 +13,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -85,10 +84,10 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 	canonicalCols := destColsMeta.Names()
 	quotedCols := make([]string, len(canonicalCols))
 	for i, col := range canonicalCols {
-		quotedCols[i] = stringz.BacktickQuote(col)
+		quotedCols[i] = enquoteClickHouse(col)
 	}
 	insertQuery := fmt.Sprintf("INSERT INTO %s (%s)",
-		stringz.BacktickQuote(destTbl),
+		enquoteClickHouse(destTbl),
 		strings.Join(quotedCols, ", "))
 
 	pbar := progress.FromContext(ctx).NewUnitCounter(msg, "rec")
