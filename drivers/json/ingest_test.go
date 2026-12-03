@@ -1050,12 +1050,13 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 	formats := []struct {
 		name     string
 		ingestFn func(context.Context, *json.IngestJob) error
-		inputFn  func(objs []any) string
+		inputFn  func(t *testing.T, objs []any) string
 	}{
 		{
 			name:     "json",
 			ingestFn: json.IngestJSON,
-			inputFn: func(objs []any) string {
+			inputFn: func(t *testing.T, objs []any) string {
+				t.Helper()
 				b, err := stdj.Marshal(objs)
 				require.NoError(t, err)
 				return string(b)
@@ -1064,7 +1065,8 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 		{
 			name:     "jsonl",
 			ingestFn: json.IngestJSONL,
-			inputFn: func(objs []any) string {
+			inputFn: func(t *testing.T, objs []any) string {
+				t.Helper()
 				lines := make([]string, len(objs))
 				for i, obj := range objs {
 					b, err := stdj.Marshal(obj)
@@ -1085,7 +1087,7 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 
 					var objs []any
 					require.NoError(t, stdj.Unmarshal([]byte(in.input), &objs))
-					input := format.inputFn(objs)
+					input := format.inputFn(t, objs)
 					newRdrFn := func(context.Context) (io.ReadCloser, error) {
 						return io.NopCloser(strings.NewReader(input)), nil
 					}
