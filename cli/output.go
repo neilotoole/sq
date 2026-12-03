@@ -326,6 +326,7 @@ var OptProgressMaxBars = options.NewInt(
 	"progress.max-bars",
 	nil,
 	progress.DefaultMaxBars,
+	nil,
 	"Max concurrent progress bars shown in terminal",
 	`Limit the number of progress bars shown concurrently in the terminal. When the
 threshold is reached, further progress bars are grouped into a single group bar.

@@ -494,7 +494,34 @@ func (h *Helper) Open(src *source.Source) driver.Grip {
 	require.NoError(h.T, err)
 
 	require.NoError(h.T, db.PingContext(ctx))
+	h.requireEngineMatchesHandle(grip, src.Handle)
 	return grip
+}
+
+// requireEngineMatchesHandle fails the test if a mysql-driver handle points at
+// the wrong engine: sakila.My at MariaDB, or sakila.Maria at MySQL. The two
+// engines share the mysql driver, so a misconfigured DSN would otherwise run
+// one engine's expectations against the other and fail confusingly. The
+// engine is told from the server's version string (see mysql.IsMariaDB).
+func (h *Helper) requireEngineMatchesHandle(grip driver.Grip, handle string) {
+	h.T.Helper()
+	if handle != sakila.My && handle != sakila.Maria {
+		return
+	}
+
+	db, err := grip.DB(h.Context)
+	require.NoError(h.T, err)
+	var version string
+	require.NoError(h.T, db.QueryRowContext(h.Context, "SELECT @@GLOBAL.version").Scan(&version))
+	isMariaDB := mysql.IsMariaDB(version)
+	switch {
+	case handle == sakila.My && isMariaDB:
+		require.FailNow(h.T, "MariaDB server behind MySQL handle",
+			"%s points at a MariaDB server, version %s", handle, version)
+	case handle == sakila.Maria && !isMariaDB:
+		require.FailNow(h.T, "MySQL server behind MariaDB handle",
+			"%s points at a MySQL server, version %s", handle, version)
+	}
 }
 
 // DBSemverAtLeast reports whether the source at handle is running a server whose
@@ -631,27 +658,7 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 	)
 	require.NoError(h.T, err)
 
-	for _, rec := range records {
-		require.NoError(h.T, bi.Munge(rec))
-
-		select {
-		case <-h.Context.Done():
-			// Should not happen
-			close(bi.RecordCh)
-			require.NoError(h.T, h.Context.Err())
-
-		case err = <-bi.ErrCh:
-			// Should not happen
-			if err != nil {
-				close(bi.RecordCh)
-				require.NoError(h.T, err)
-			} else {
-				break
-			}
-
-		case bi.RecordCh <- rec:
-		}
-	}
+	sendRecords(h.Context, h.T, bi, records)
 
 	close(bi.RecordCh) // Indicate that we're finished writing records
 
@@ -660,6 +667,34 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 
 	h.T.Logf("Inserted %d rows to %s.%s", bi.Written(), src.Handle, tbl)
 	return bi.Written()
+}
+
+// sendRecords munges each record and sends it on bi.RecordCh. It fails tb if
+// ctx is done or bi stops before every record is sent, closing bi.RecordCh
+// first. On success, the caller still owns bi.RecordCh and must close it.
+func sendRecords(ctx context.Context, tb testing.TB, bi *driver.BatchInsert, records [][]any) {
+	tb.Helper()
+
+	for _, rec := range records {
+		require.NoError(tb, bi.Munge(rec))
+
+		select {
+		case <-ctx.Done():
+			// Should not happen
+			close(bi.RecordCh)
+			require.NoError(tb, ctx.Err())
+
+		case err := <-bi.ErrCh:
+			// Should not happen: the inserter only finishes cleanly after
+			// RecordCh is closed, so it has stopped and cannot write the
+			// remaining records.
+			close(bi.RecordCh)
+			require.NoError(tb, err)
+			require.FailNow(tb, "batch insert finished before all records were sent")
+
+		case bi.RecordCh <- rec:
+		}
+	}
 }
 
 // CopyTable copies fromTable into a new table toTable. If

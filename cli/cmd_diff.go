@@ -25,6 +25,7 @@ var OptDiffNumLines = options.NewInt(
 	"diff.lines",
 	&options.Flag{Name: "unified", Short: 'U'},
 	3,
+	nil,
 	"Generate diffs with <n> lines of context",
 	`Generate diffs with <n> lines of context, where n >= 0.`,
 	options.TagOutput,
@@ -34,6 +35,7 @@ var OptDiffStopAfter = options.NewInt(
 	"diff.stop",
 	&options.Flag{Name: "stop", Short: 'n'},
 	3,
+	nil,
 	"Stop after <n> differences",
 	`Stop after <n> differences are found. If n <= 0, no limit is applied.`,
 	options.TagOutput,
@@ -43,6 +45,7 @@ var OptDiffHunkMaxSize = options.NewInt(
 	"diff.max-hunk-size",
 	nil,
 	5000,
+	nil,
 	"Maximum size of individual diff hunks",
 	`Maximum size of individual diff hunks. A hunk is a segment of a diff that
 contains differing lines, as well as non-differing context lines before and

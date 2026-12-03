@@ -41,13 +41,10 @@ Changes under `site/` are validated by
 live [sq.io](https://sq.io) updates on a manual **Site Publish (dispatch)** or a stable
 `sq` release.
 
-To triage or merge a batch of **Dependabot PRs**, use the matching agent skill
-(invoke explicitly in your agent, e.g. `/sq-site-dependabot` in Cursor):
-[`sq-site-dependabot`](./.agents/skills/sq-site-dependabot/) for `site/` (Bun /
-Hugo), [`sq-gomod-dependabot`](./.agents/skills/sq-gomod-dependabot/) for
-`go.mod`/`go.sum`, and
-[`sq-actions-dependabot`](./.agents/skills/sq-actions-dependabot/) for GitHub
-Actions pins under `.github/workflows/`. See
+To triage or clear a batch of **Dependabot PRs** in any ecosystem, use the
+[`sq-dependabot`](./.agents/skills/sq-dependabot/) agent skill (invoke it
+explicitly, e.g. `/sq-dependabot`). It rolls the batch into one PR rather than
+merging the Dependabot PRs one at a time. See
 [AGENTS.md](./AGENTS.md#agent-skills-contributors).
 
 ## Tooling
@@ -107,7 +104,8 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 ### CI
 
 CI is PR-centric: a branch gets CI once a pull request exists. Every push runs a
-fast lint + `-short` test set (plus a Windows smoke test). A PR that touches a
+fast lint + `-short` test set (plus a Windows smoke test). A PR that touches
+`drivers/` or `libsq/files/` also runs the full Windows suite. A PR that touches a
 database driver under `drivers/<engine>/`, or the DB CI machinery, also runs that
 engine's integration legs against live containers. The full suites run nightly
 against master and on release tags. For the job-by-job breakdown, see

@@ -3,10 +3,13 @@ package csv_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"golang.org/x/exp/maps"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -24,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -261,6 +266,162 @@ func TestIngest_BOM(t *testing.T) {
 			require.NoError(t, tr.Exec("--csv", ".data"))
 			data := tr.BindCSV()
 			require.Equal(t, [][]string{{"id", "name"}, {"1", "alice"}, {"2", "bob"}}, data)
+		})
+	}
+}
+
+// TestIngest_Empty verifies that an empty CSV or TSV source yields an
+// error, not a panic, including when the header row is explicitly specified.
+func TestIngest_Empty(t *testing.T) {
+	testCases := []struct {
+		name    string
+		file    string
+		content string
+		args    []string
+	}{
+		{"csv", "empty.csv", "", nil},
+		{"tsv", "empty.tsv", "", nil},
+		{"csv_header", "empty_header.csv", "", []string{"--ingest.header"}},
+		{"csv_newline", "newline.csv", "\n", nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), tc.file)
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil)
+			args := append([]string{"add", fp, "--handle", "@empty"}, tc.args...)
+			require.NoError(t, tr.Exec(args...))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			err := tr.Exec("--csv", ".data")
+			require.Error(t, err)
+			require.True(t, errz.Has[driver.EmptyDataError](err), "got: %v", err)
+		})
+	}
+}
+
+// TestIngest_HeaderOnly verifies that a CSV or TSV source holding only a
+// header row, with --ingest.header set, ingests as an empty table whose
+// columns are named from the header and have kind text. See #1414.
+func TestIngest_HeaderOnly(t *testing.T) {
+	testCases := []struct {
+		name    string
+		file    string
+		content string
+	}{
+		{"csv", "header_only.csv", "a,b\n"},
+		{"csv_no_trailing_newline", "header_only_nonl.csv", "a,b"},
+		{"csv_crlf", "header_only_crlf.csv", "a,b\r\n"},
+		{"tsv", "header_only.tsv", "a\tb\n"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), tc.file)
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil)
+			require.NoError(t, tr.Exec("add", fp, "--handle", "@hdr", "--ingest.header"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("inspect", "--json", "@hdr.data"))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, int64(0), tblMeta.RowCount)
+			require.Len(t, tblMeta.Columns, 2)
+			for i, wantName := range []string{"a", "b"} {
+				require.Equal(t, wantName, tblMeta.Columns[i].Name)
+				require.Equal(t, kind.Text, tblMeta.Columns[i].Kind)
+			}
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--json", ".data"))
+			require.Empty(t, tr.BindSliceMap())
+		})
+	}
+}
+
+// TestIngest_SampleSizeOne verifies that with ingest.sample-size set to 1 and
+// --ingest.header, the header row does not use up the sample: column kinds
+// are still detected from the data, and a header-only source still ingests as
+// an empty table.
+func TestIngest_SampleSizeOne(t *testing.T) {
+	testCases := []struct {
+		name      string
+		file      string
+		content   string
+		wantKinds []kind.Kind
+		wantRows  int64
+	}{
+		{"csv", "data.csv", "a,b\n1,x\n10,y\n9,z\n", []kind.Kind{kind.Int, kind.Text}, 3},
+		{"tsv", "data.tsv", "a\tb\n1\tx\n10\ty\n9\tz\n", []kind.Kind{kind.Int, kind.Text}, 3},
+		{"csv_header_only", "header_only.csv", "a,b\n", []kind.Kind{kind.Text, kind.Text}, 0},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), tc.file)
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil)
+			require.NoError(t, tr.Exec("add", fp, "--handle", "@s1", "--ingest.header"))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src", "@s1",
+				driver.OptIngestSampleSize.Key(), "1"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("inspect", "--json", "@s1.data"))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, tc.wantRows, tblMeta.RowCount)
+			require.Len(t, tblMeta.Columns, len(tc.wantKinds))
+			for i, wantKind := range tc.wantKinds {
+				require.Equal(t, wantKind, tblMeta.Columns[i].Kind, "column %s", tblMeta.Columns[i].Name)
+			}
+		})
+	}
+}
+
+// TestIngest_SampleSizeMax verifies that the largest accepted
+// ingest.sample-size works, with or without an explicit header: the header
+// adjustment must not overflow, and the sample buffer must not be
+// preallocated from the configured size.
+func TestIngest_SampleSizeMax(t *testing.T) {
+	testCases := []struct {
+		name     string
+		args     []string
+		content  string
+		wantRows int64
+	}{
+		{"header", []string{"--ingest.header"}, "a,b\n1,x\n10,y\n", 2},
+		{"no_header", []string{"--ingest.header=false"}, "1,x\n10,y\n", 2},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), "data.csv")
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil)
+			require.NoError(t, tr.Exec(append([]string{"add", fp, "--handle", "@max"}, tc.args...)...))
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src", "@max",
+				driver.OptIngestSampleSize.Key(), strconv.Itoa(math.MaxInt)))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("inspect", "--json", "@max.data"))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, tc.wantRows, tblMeta.RowCount)
+			require.Len(t, tblMeta.Columns, 2)
+			require.Equal(t, kind.Int, tblMeta.Columns[0].Kind)
+			require.Equal(t, kind.Text, tblMeta.Columns[1].Kind)
 		})
 	}
 }

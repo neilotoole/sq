@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy the current site/ tree to Netlify (deploy-preview context) and poll
 # the API until state=ready. Used by `make site-netlify-validate` and the
-# sq-site-dependabot skill (Layer B). Shares poll logic with
+# sq-dependabot skill (Layer B). Shares poll logic with
 # netlify-deploy-poll.sh (production uses netlify-deploy-prod.sh).
 set -euo pipefail
 

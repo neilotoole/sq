@@ -199,3 +199,30 @@ func TestColRenameOptsInteraction(t *testing.T) {
 		})
 	}
 }
+
+// TestCmdConfigSetIngestSampleSizeInvalid verifies that ingest.sample-size
+// rejects a value below 1, both in base config and on a source.
+func TestCmdConfigSetIngestSampleSizeInvalid(t *testing.T) {
+	const handle = "@actor"
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+
+	fp := proj.Abs("drivers/csv/testdata/sakila-csv/actor.csv")
+	require.NoError(t, tr.Exec("add", fp, "--handle="+handle))
+
+	key := driver.OptIngestSampleSize.Key()
+	for _, val := range []string{"0", "-1"} {
+		tr = testrun.New(ctx, t, tr)
+		require.Error(t, tr.Exec("config", "set", key, "--", val), "base config: %s", val)
+
+		tr = testrun.New(ctx, t, tr)
+		require.Error(t, tr.Exec("config", "set", "--"+flag.ConfigSrc, handle, key, "--", val),
+			"source config: %s", val)
+	}
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", key, "1"))
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--"+flag.ConfigSrc, handle, key, "1"))
+}

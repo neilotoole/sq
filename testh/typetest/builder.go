@@ -27,6 +27,53 @@ func NewCase(name, decl string, zero, val any, baseType, columnType string, k ki
 	}
 }
 
+// NewExprCase returns a case whose only column is a Defaulted column declared
+// decl, with the default expression expr, such as now() or (1 + 6). want is
+// the value that each row reads back: a plain value for an expression that
+// always gives the same value, or a Matcher, such as NotNullOf, for one that
+// gives a new value each row. The case has no inputs: its Zero and Val are
+// nil. Set its expected default_value with WithWantDefault, for example:
+//
+//	NewExprCase("expr_now", "TIMESTAMPTZ", "now()", NotNullOf[time.Time](), "timestamptz",
+//		"timestamp with time zone", kind.Datetime).
+//		WithWantDefault("now()")
+func NewExprCase(name, decl, expr string, want any, baseType, columnType string, k kind.Kind) Case {
+	c := NewCase(name, decl, nil, nil, baseType, columnType, k)
+	c.Variants = []Variant{Defaulted}
+	c.DefaultExpr = expr
+	c.Want.Val = Is(want)
+	return c
+}
+
+// NewGeneratedCase returns a case whose only column is a Generated column
+// declared decl followed by clause, such as "GENERATED ALWAYS AS (row_id * 2)
+// STORED". rows holds the values rows 1 to 3 read back. The expression
+// computes from row_id, so that they're known. The case has no inputs. Like
+// every Generated column, it expects the column to report Generated. Set its
+// expected generated_expr with WithWant, for example:
+//
+//	NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+//		[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int).
+//		WithWant(Want{GeneratedExpr: Is("(row_id * 2)")})
+func NewGeneratedCase(name, decl, clause string, rows [3]any, baseType, columnType string, k kind.Kind) Case {
+	c := NewCase(name, decl, nil, nil, baseType, columnType, k)
+	c.Variants = []Variant{Generated}
+	c.GenClause = clause
+	c.Want.Rows = Is(rows)
+	return c
+}
+
+// NewIdentityCase returns a case whose only column is an Identity column
+// declared decl, such as "INT IDENTITY(1,1)" or "INTEGER DEFAULT
+// nextval('{table}_seq')", in a table of its own. Its rows read back int64
+// 1, 2 and 3 unless Want.Rows says otherwise. The case has no inputs. A
+// sequence it uses is created and dropped by Case.Setup and Case.Teardown.
+func NewIdentityCase(name, decl, baseType, columnType string, k kind.Kind) Case {
+	c := NewCase(name, decl, nil, nil, baseType, columnType, k)
+	c.Variants = []Variant{Identity}
+	return c
+}
+
 // The With methods return a modified copy of the case, so that a base case
 // can be reused. Slices are copied before they're appended to.
 
@@ -42,6 +89,9 @@ func (c Case) WithWant(w Want) Case {
 func (c Case) WithPerVariant(pv PerVariant) Case {
 	layer(&c.PerVariant.NotNull, pv.NotNull)
 	layer(&c.PerVariant.Nullable, pv.Nullable)
+	layer(&c.PerVariant.Defaulted, pv.Defaulted)
+	layer(&c.PerVariant.Generated, pv.Generated)
+	layer(&c.PerVariant.Identity, pv.Identity)
 	return c
 }
 
@@ -74,8 +124,10 @@ func (c Case) WithNullInput(v any) Case {
 	return c
 }
 
-// Creates reports whether c creates a column for variant v: whether v is in
-// c.Variants, or in the default variants when c.Variants is nil.
+// Creates reports whether c creates a column for variant v on the newest
+// server version: whether v is in c.Variants, or in the default variants when
+// c.Variants is nil. It ignores the Variants of c's VersionOverrides, which
+// apply only on older servers.
 func (c Case) Creates(v Variant) bool {
 	if c.Variants == nil {
 		return slices.Contains(defaultVariants, v)
@@ -108,5 +160,42 @@ func (c Case) WithWantVal(v any) Case {
 // variant. See Want.LiteralVal.
 func (c Case) WithWantLiteralVal(v any) Case {
 	c.Want.LiteralVal = Is(v)
+	return c
+}
+
+// WithWantDefault returns a copy of c expecting the Defaulted column to
+// report s as its default_value.
+func (c Case) WithWantDefault(s string) Case {
+	c.PerVariant.Defaulted.Default = Is(s)
+	return c
+}
+
+// WithWantCollation returns a copy of c expecting every variant's column to
+// report s as its collation. Collation is checked only where it's set.
+func (c Case) WithWantCollation(s string) Case {
+	c.Want.Collation = Is(s)
+	return c
+}
+
+// WithSetup returns a copy of c with stmts appended to its Setup statements,
+// run before an Identity case's table is created. See Case.Setup.
+func (c Case) WithSetup(stmts ...string) Case {
+	c.Setup = append(slices.Clone(c.Setup), stmts...)
+	return c
+}
+
+// WithTeardown returns a copy of c with stmts appended to its Teardown
+// statements, run after an Identity case's table is dropped. See
+// Case.Teardown.
+func (c Case) WithTeardown(stmts ...string) Case {
+	c.Teardown = append(slices.Clone(c.Teardown), stmts...)
+	return c
+}
+
+// WithDefaultExpr returns a copy of c with DefaultExpr set to expr: the
+// Defaulted column's default expression, in place of the SQL literal for Val.
+// The column's expected value still comes from Val (see Case.DefaultExpr).
+func (c Case) WithDefaultExpr(expr string) Case {
+	c.DefaultExpr = expr
 	return c
 }

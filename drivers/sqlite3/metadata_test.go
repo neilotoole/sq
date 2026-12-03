@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -637,6 +638,132 @@ func assertWidgetTable(t *testing.T, md *metadata.Table) {
 	require.Equal(t, []string{"INSERT"}, trg.Events)
 	require.NotEmpty(t, trg.Definition)
 	require.Nil(t, trg.Enabled, "SQLite triggers have no enabled state")
+}
+
+func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@tblcase_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "tblcase.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, `
+CREATE TABLE t (id INTEGER);
+INSERT INTO t VALUES (1);
+CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN SELECT 1; END;
+CREATE VIEW v AS SELECT id FROM t;
+CREATE VIRTUAL TABLE vt USING fts4(content);`)
+	require.NoError(t, err)
+
+	md, err := grip.TableMetadata(ctx, "T")
+	require.NoError(t, err)
+	require.Equal(t, "t", md.Name)
+	require.True(t, strings.HasSuffix(md.FQName, ".t"), md.FQName)
+	require.Equal(t, sqlz.TableTypeTable, md.TableType)
+	require.Equal(t, int64(1), md.RowCount)
+	require.Len(t, md.Columns, 1)
+	require.Equal(t, "id", md.Columns[0].Name)
+	require.Len(t, md.Triggers, 1)
+	require.Equal(t, "t_ai", md.Triggers[0].Name)
+
+	md, err = grip.TableMetadata(ctx, "vT")
+	require.NoError(t, err)
+	require.Equal(t, "vt", md.Name)
+	require.Equal(t, sqlz.TableTypeVirtual, md.TableType)
+
+	md, err = grip.TableMetadata(ctx, "V")
+	require.NoError(t, err)
+	require.Equal(t, "v", md.Name)
+	require.Equal(t, sqlz.TableTypeView, md.TableType)
+	require.NotEmpty(t, md.ViewDefinition)
+
+	md, err = grip.TableMetadata(ctx, "t")
+	require.NoError(t, err)
+	require.Equal(t, "t", md.Name)
+	require.Equal(t, int64(1), md.RowCount)
+
+	_, err = grip.TableMetadata(ctx, "missing")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err))
+	require.NotContains(t, err.Error(), "Scan error")
+	require.NotContains(t, err.Error(), "converting NULL")
+}
+
+// TestTableTriggers_CaseInsensitiveTableName verifies that a trigger whose
+// ON clause names its table in a different case is still attached to that
+// table. SQLite stores the ON clause's spelling in sqlite_master.tbl_name,
+// so a trigger declared "ON Widget" has tbl_name "Widget" even though the
+// table is "widget" (gh1311).
+func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@trgcase_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "trgcase.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	// Statements are issued individually (not split on ";") because the
+	// trigger bodies contain semicolons.
+	stmts := []string{
+		`CREATE TABLE widget (id INTEGER)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON Widget BEGIN SELECT 1; END`,
+		`CREATE TRIGGER widget_bd BEFORE DELETE ON WIDGET BEGIN SELECT 1; END`,
+		`CREATE VIEW widget_view AS SELECT id FROM widget`,
+		`CREATE TRIGGER widget_view_ii INSTEAD OF INSERT ON Widget_View BEGIN SELECT 1; END`,
+	}
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	assertTriggers := func(t *testing.T, md *metadata.Table, wantTbl string, wantNames ...string) {
+		t.Helper()
+		require.NotNil(t, md)
+		require.Len(t, md.Triggers, len(wantNames))
+		for i, trg := range md.Triggers {
+			require.Equal(t, wantNames[i], trg.Name)
+			require.Equal(t, wantTbl, trg.Table)
+		}
+	}
+
+	t.Run("table_via_TableMetadata", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"widget", "WIDGET"} {
+			md, err := grip.TableMetadata(ctx, name)
+			require.NoError(t, err)
+			assertTriggers(t, md, "widget", "widget_ai", "widget_bd")
+		}
+	})
+
+	t.Run("view_via_TableMetadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.TableMetadata(ctx, "widget_view")
+		require.NoError(t, err)
+		assertTriggers(t, md, "widget_view", "widget_view_ii")
+	})
+
+	t.Run("source_metadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.SourceMetadata(ctx, false)
+		require.NoError(t, err)
+		assertTriggers(t, md.Table("widget"), "widget", "widget_ai", "widget_bd")
+		assertTriggers(t, md.Table("widget_view"), "widget_view", "widget_view_ii")
+	})
 }
 
 // TestTableMetadata_ProblematicTableNames reproduces gh777: getTableMetadata

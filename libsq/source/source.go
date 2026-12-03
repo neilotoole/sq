@@ -149,9 +149,14 @@ func (s *Source) String() string {
 
 // ShortLocation returns a short location string. For example, the
 // base name (data.xlsx) for a file or for a DSN, user@host[:port]/db.
+// If s.SecretsResolved is true, s.Location is treated as literal text
+// (see location.ShortLiteral), else as a template (see location.Short).
 func (s *Source) ShortLocation() string {
 	if s == nil {
 		return ""
+	}
+	if s.SecretsResolved {
+		return location.ShortLiteral(s.Location)
 	}
 	return location.Short(s.Location)
 }
@@ -184,10 +189,15 @@ func groupFromHandle(h string) string {
 // RedactedLocation returns s.Location, with the password component
 // masked. The underlying location.Redact handles ${scheme:path} secret
 // placeholders correctly (placeholders in non-password positions are
-// preserved; the inline password is still masked).
+// preserved; the inline password is still masked). If s.SecretsResolved
+// is true, s.Location is treated as literal text instead (see
+// location.RedactLiteral).
 func (s *Source) RedactedLocation() string {
 	if s == nil {
 		return ""
+	}
+	if s.SecretsResolved {
+		return location.RedactLiteral(s.Location)
 	}
 	return location.Redact(s.Location)
 }

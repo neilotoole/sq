@@ -1,6 +1,7 @@
 package typetest_test
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
@@ -82,7 +84,15 @@ func TestRenderStatements(t *testing.T) {
   col_gated INT NOT NULL,
   col_gated_n INT NULL
 )`,
-		`INSERT INTO t1 VALUES (
+		`INSERT INTO t1 (
+  row_id,
+  col_int,
+  col_int_n,
+  col_g,
+  col_g_n,
+  col_gated,
+  col_gated_n
+) VALUES (
   -- row_id
   1,
   -- col_int
@@ -98,7 +108,15 @@ func TestRenderStatements(t *testing.T) {
   -- col_gated_n
   0
 )`,
-		`INSERT INTO t1 VALUES (
+		`INSERT INTO t1 (
+  row_id,
+  col_int,
+  col_int_n,
+  col_g,
+  col_g_n,
+  col_gated,
+  col_gated_n
+) VALUES (
   -- row_id
   2,
   -- col_int
@@ -114,7 +132,15 @@ func TestRenderStatements(t *testing.T) {
   -- col_gated_n
   SEVEN
 )`,
-		`INSERT INTO t1 VALUES (
+		`INSERT INTO t1 (
+  row_id,
+  col_int,
+  col_int_n,
+  col_g,
+  col_g_n,
+  col_gated,
+  col_gated_n
+) VALUES (
   -- row_id
   3,
   -- col_int
@@ -142,7 +168,7 @@ func TestRenderStatements(t *testing.T) {
 func TestRenderStatements_Suffix(t *testing.T) {
 	cfg := typetest.Config{
 		RowIDDecl:   "Int32",
-		ColumnDecl:  func(decl string, v typetest.Variant) string { return decl + "/" + v.String() },
+		ColumnDecl:  func(decl string, v typetest.Variant, _ string) string { return decl + "/" + v.String() },
 		TableSuffix: "ENGINE = MergeTree() ORDER BY row_id",
 		Cases:       []typetest.Case{intCase("int")},
 	}
@@ -168,7 +194,8 @@ func TestRenderDDL(t *testing.T) {
 	got, err := typetest.RenderDDL("-- header\n", typetest.DDLTable{Name: "coltypes", Config: cfg})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(got, "-- header\n\nCREATE TABLE coltypes (\n"))
-	require.Contains(t, got, "\n);\n\nINSERT INTO coltypes VALUES (\n  -- row_id\n  1,\n")
+	require.Contains(t, got,
+		"\n);\n\nINSERT INTO coltypes (\n  row_id,\n  col_int,\n  col_int_n\n) VALUES (\n  -- row_id\n  1,\n")
 	require.True(t, strings.HasSuffix(got, "  -- col_int_n\n  NULL\n);\n"))
 
 	// Every MinVer-gated case is included: the file is for the newest
@@ -264,4 +291,93 @@ func TestRenderStatements_Prelude(t *testing.T) {
 	got, err := typetest.RenderDDL("", typetest.DDLTable{Name: "t1", Config: cfg})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(got, "\nSET time_zone = '+00:00';\n\nCREATE TABLE t1 ("))
+}
+
+func TestRenderStatements_Defaulted(t *testing.T) {
+	cfg := typetest.Config{
+		RowIDDecl: "INT",
+		Cases: []typetest.Case{
+			intCase("a").WithVariants(typetest.NotNull, typetest.Defaulted, typetest.Nullable).WithWantDefault("7"),
+			intCase("b").WithVariants(typetest.Defaulted).WithWantDefault("42").WithDefaultExpr("42"),
+		},
+		// Config.DefaultExpr applies to a's literal, not to b's own expression.
+		DefaultExpr: func(_ typetest.Column, lit string) string { return "(" + lit + ")" },
+	}
+	stmts, err := typetest.RenderStatements(cfg, "t1", "v9.1.0")
+	require.NoError(t, err)
+	require.Contains(t, stmts[0], "  col_a_d INT DEFAULT (7) NOT NULL,\n")
+	require.Contains(t, stmts[0], "  col_b_d INT DEFAULT 42 NOT NULL\n")
+	require.Equal(t, `INSERT INTO t1 (
+  row_id,
+  col_a,
+  col_a_n
+) VALUES (
+  -- row_id
+  1,
+  -- col_a
+  0,
+  -- col_a_n
+  0
+)`, stmts[1])
+}
+
+func TestRenderStatements_ExprCase(t *testing.T) {
+	cfg := typetest.Config{
+		RowIDDecl: "INT",
+		Cases: []typetest.Case{
+			intCase("a").WithVariants(typetest.NotNull),
+			typetest.NewExprCase("expr_seven", "INTEGER", "(1 + 6)", int64(7), "INTEGER", "INTEGER", kind.Int).
+				WithWantDefault("(1 + 6)"),
+		},
+	}
+	stmts, err := typetest.RenderStatements(cfg, "t1", "v9.1.0")
+	require.NoError(t, err)
+	require.Contains(t, stmts[0], "  col_expr_seven_d INTEGER DEFAULT (1 + 6) NOT NULL\n")
+	require.Len(t, stmts, 4, "CREATE TABLE and three INSERTs")
+	for _, stmt := range stmts[1:] {
+		require.NotContains(t, stmt, "col_expr_seven_d")
+	}
+}
+
+func TestRenderStatements_Generated(t *testing.T) {
+	cfg := typetest.Config{
+		RowIDDecl: "INT",
+		Cases: []typetest.Case{
+			intCase("a").WithVariants(typetest.NotNull),
+			typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED",
+				[3]any{int64(2), int64(4), int64(6)}, "integer", "integer", kind.Int).
+				WithWant(typetest.Want{GeneratedExpr: typetest.Is("(row_id * 2)")}),
+		},
+	}
+	stmts, err := typetest.RenderStatements(cfg, "t1", "v9.1.0")
+	require.NoError(t, err)
+	require.Contains(t, stmts[0], "  col_gen_int_g INTEGER GENERATED ALWAYS AS (row_id * 2) STORED\n")
+	require.Len(t, stmts, 4, "CREATE TABLE and three INSERTs")
+	for _, stmt := range stmts[1:] {
+		require.NotContains(t, stmt, "col_gen_int_g")
+	}
+}
+
+func TestRenderStatements_Identity(t *testing.T) {
+	seq := typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "INTEGER", "INTEGER",
+		kind.Int)
+	seq.Setup = []string{"CREATE SEQUENCE {table}_seq"}
+	seq.Teardown = []string{"DROP SEQUENCE {table}_seq"}
+	cfg := typetest.Config{
+		RowIDDecl:         "INTEGER NOT NULL PRIMARY KEY",
+		IdentityRowIDDecl: "INTEGER NOT NULL",
+		Cases:             []typetest.Case{intCase("int").WithVariants(typetest.NotNull), seq},
+	}
+	stmts, err := typetest.RenderStatements(cfg, "coltypes", "v9.1.0")
+	require.NoError(t, err)
+	require.Len(t, stmts, 9)
+	require.Equal(t, "CREATE TABLE coltypes (\n  row_id INTEGER NOT NULL PRIMARY KEY,\n  col_int INT NOT NULL\n)",
+		stmts[0])
+	require.Equal(t, "CREATE SEQUENCE coltypes_seq_int_seq", stmts[4])
+	require.Equal(t, "CREATE TABLE coltypes_seq_int (\n  row_id INTEGER NOT NULL,\n  "+
+		"col_seq_int_i INTEGER DEFAULT nextval('coltypes_seq_int_seq') NOT NULL\n)", stmts[5])
+	for i, stmt := range stmts[6:] {
+		require.Equal(t, fmt.Sprintf("INSERT INTO coltypes_seq_int (\n  row_id\n) VALUES (\n  -- row_id\n  %d\n)", i+1),
+			stmt)
+	}
 }

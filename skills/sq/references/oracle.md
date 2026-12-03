@@ -1,7 +1,7 @@
 # Oracle (`oracle` driver)
 
 [Oracle Database](https://www.oracle.com/database/) over Oracle Net. Pure-Go
-[go-ora](https://github.com/sijms/go-ora) — no Oracle Instant Client, OCI, or CGo.
+[go-ora](https://github.com/sijms/go-ora): no Oracle Instant Client, OCI, or CGo.
 
 **Canonical docs:** [Oracle driver](https://sq.io/docs/drivers/oracle/)
 
@@ -27,7 +27,7 @@ with **`-p`** so the password is prompted rather than embedded in the URL:
 sq add -p 'oracle://user@host:1521/service_name'
 ```
 
-Sakila test image:
+Sakila test image (its well-known test password is fine inline):
 
 ```shell
 sq add 'oracle://sakila:p_ssW0rd@localhost:1521/SAKILA' --handle @sakila_ora
@@ -37,7 +37,7 @@ Quote the URL when it contains `?`, `&`, spaces, or shell-special characters. Qu
 parameters (SSL, wallet, timeouts) pass through to `go-ora`, e.g.
 `?SSL=true` or `?CONNECTION%20TIMEOUT=30`.
 
-`TNSNAMES.ora` aliases and Kerberos are not handled by `sq` directly — use an Oracle URL
+`TNSNAMES.ora` aliases and Kerberos are not handled by `sq` directly; use an Oracle URL
 for `sq add`.
 
 ## Schema and catalog
@@ -50,7 +50,7 @@ for `sq add`.
 
 ## Behavior notes (summary)
 
-- Bind placeholders render as `:1`, `:2`, …
+- Bind placeholders render as `:1`, `:2`, and so on.
 - Empty strings are treated as `NULL` in Oracle.
 - Booleans are stored as `NUMBER(1,0)`.
 - `sq tbl` column-kind alteration is not implemented for Oracle yet.

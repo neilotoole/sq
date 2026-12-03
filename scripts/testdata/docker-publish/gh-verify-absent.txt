@@ -1,0 +1,3 @@
+exit=1
+
+Error: HTTP 404: Not Found (https://api.github.com/repos/neilotoole/sq/attestations/sha256:d491b40d1c9493328e6b9ef4ed9f10320e476563fc6738d128b52cff41429e85?per_page=30&predicate_type=https%3A%2F%2Fslsa.dev%2Fprovenance%2Fv1)

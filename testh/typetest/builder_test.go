@@ -1,7 +1,9 @@
 package typetest_test
 
 import (
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -19,8 +21,11 @@ func TestNewCase(t *testing.T) {
 	require.Equal(t, typetest.Is("int(11)"), c.Want.ColumnType)
 	require.Equal(t, typetest.Is(kind.Int), c.Want.Kind)
 
-	cols := mustResolve(t, c)
-	require.Len(t, cols, 2)
+	_, err := typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+	require.Error(t, err, "the Defaulted column needs an expected default")
+
+	cols := mustResolve(t, c.WithWantDefault("7"))
+	require.Len(t, cols, 3)
 }
 
 func TestCase_WithWant(t *testing.T) {
@@ -119,4 +124,97 @@ func TestCase_BuildersKeepLiteralVal(t *testing.T) {
 		WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{Zero: typetest.Is[any](int64(-2))}})
 	require.Equal(t, typetest.Is[any](int64(-1)), c.PerVariant.Nullable.LiteralZero)
 	require.Equal(t, typetest.Is[any](int64(-2)), c.PerVariant.Nullable.Zero)
+}
+
+func TestCase_WithWantDefault(t *testing.T) {
+	c := intCase("x").WithWantDefault("((7))")
+	require.Equal(t, typetest.Is("((7))"), c.PerVariant.Defaulted.Default)
+	require.False(t, c.Want.Default.Set, "only the Defaulted variant")
+}
+
+func TestCase_WithWantCollation(t *testing.T) {
+	c := intCase("x").WithWantCollation("utf8mb4_bin")
+	require.Equal(t, typetest.Is("utf8mb4_bin"), c.Want.Collation)
+}
+
+func TestCase_WithDefaultExpr(t *testing.T) {
+	require.Equal(t, "42", intCase("x").WithDefaultExpr("42").DefaultExpr)
+}
+
+func TestCase_WithPerVariantDefaulted(t *testing.T) {
+	c := intCase("x").WithWantDefault("7").
+		WithPerVariant(typetest.PerVariant{Defaulted: typetest.Want{BaseType: typetest.Is("text")}})
+	require.Equal(t, typetest.Is("text"), c.PerVariant.Defaulted.BaseType)
+	require.Equal(t, typetest.Is("7"), c.PerVariant.Defaulted.Default, "merged, not replaced")
+}
+
+func TestNewExprCase(t *testing.T) {
+	m := typetest.NotNullOf[time.Time]()
+	c := typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", m, "timestamptz",
+		"timestamp with time zone", kind.Datetime)
+	require.Equal(t, []typetest.Variant{typetest.Defaulted}, c.Variants)
+	require.Equal(t, "now()", c.DefaultExpr)
+	require.True(t, c.Want.Val.Set)
+	require.Nil(t, c.Zero)
+	require.Nil(t, c.Val)
+	require.Equal(t, typetest.Is("timestamptz"), c.Want.BaseType)
+	require.Equal(t, typetest.Is("timestamp with time zone"), c.Want.ColumnType)
+	require.Equal(t, typetest.Is(kind.Datetime), c.Want.Kind)
+
+	cols := mustResolve(t, c.WithWantDefault("now()"))
+	require.Len(t, cols, 1)
+	require.Equal(t, "col_expr_now_d", cols[0].Name)
+	require.Equal(t, [3]any{m, m, m}, cols[0].Want)
+	require.Equal(t, cols[0].Want, cols[0].LiteralWant)
+}
+
+func TestNewGeneratedCase(t *testing.T) {
+	rows := [3]any{int64(2), int64(4), int64(6)}
+	c := typetest.NewGeneratedCase("gen_int", "INTEGER", "GENERATED ALWAYS AS (row_id * 2) STORED", rows,
+		"integer", "integer", kind.Int)
+	require.Equal(t, []typetest.Variant{typetest.Generated}, c.Variants)
+	require.Equal(t, "GENERATED ALWAYS AS (row_id * 2) STORED", c.GenClause)
+	require.Equal(t, typetest.Is(rows), c.Want.Rows)
+	require.False(t, c.Want.Generated.Set, "Generated falls back to true in Resolve")
+	require.Nil(t, c.Zero)
+	require.Nil(t, c.Val)
+	require.Equal(t, typetest.Is("integer"), c.Want.BaseType)
+	require.Equal(t, typetest.Is("integer"), c.Want.ColumnType)
+	require.Equal(t, typetest.Is(kind.Int), c.Want.Kind)
+}
+
+func TestNewIdentityCase(t *testing.T) {
+	c := typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int)
+	require.Equal(t, []typetest.Variant{typetest.Identity}, c.Variants)
+	require.False(t, c.Want.Rows.Set, "Rows falls back to 1, 2, 3 in Resolve")
+	require.Nil(t, c.Zero)
+	require.Nil(t, c.Val)
+	require.Equal(t, typetest.Is("int"), c.Want.BaseType)
+	require.Equal(t, typetest.Is(kind.Int), c.Want.Kind)
+}
+
+func TestCase_WithSetupTeardown(t *testing.T) {
+	base := typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "INTEGER", "INTEGER",
+		kind.Int).WithSetup("CREATE SEQUENCE {table}_seq")
+	c := base.WithSetup("SELECT 1").WithTeardown("DROP SEQUENCE {table}_seq")
+	require.Equal(t, []string{"CREATE SEQUENCE {table}_seq", "SELECT 1"}, c.Setup)
+	require.Equal(t, []string{"DROP SEQUENCE {table}_seq"}, c.Teardown)
+	require.Equal(t, []string{"CREATE SEQUENCE {table}_seq"}, base.Setup, "the base case is unchanged")
+}
+
+// TestCase_WithPerVariant_EveryVariant sets an expectation in each field of
+// PerVariant in turn, so that a variant WithPerVariant doesn't layer fails
+// here, including one added later.
+func TestCase_WithPerVariant_EveryVariant(t *testing.T) {
+	pvType := reflect.TypeFor[typetest.PerVariant]()
+	for i := range pvType.NumField() {
+		field := pvType.Field(i)
+		t.Run(field.Name, func(t *testing.T) {
+			var pv typetest.PerVariant
+			reflect.ValueOf(&pv).Elem().Field(i).Set(reflect.ValueOf(typetest.Want{GeneratedExpr: typetest.Is("x")}))
+			c := intCase("x").WithPerVariant(pv)
+			got := reflect.ValueOf(c.PerVariant).Field(i).Interface().(typetest.Want)
+			require.Equal(t, typetest.Is("x"), got.GeneratedExpr, "PerVariant.%s", field.Name)
+		})
+	}
 }

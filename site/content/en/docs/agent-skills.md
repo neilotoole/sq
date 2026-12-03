@@ -14,7 +14,7 @@ url: /docs/agent-skills
 The **sq** [Agent Skill](https://agentskills.io/) helps coding assistants use an
 already-installed `sq` CLI: SLQ and native SQL, `@` handles, output formats,
 `inspect`, `diff`, and `tbl`, plus driver-specific notes under `references/`. It
-does **not** install the `sq` binary—[install `sq` first](/docs/install), then
+does **not** install the `sq` binary: [install `sq` first](/docs/install), then
 [add the skill](#install-the-skill) to your assistant.
 
 Canonical sources live in the GitHub repository under
@@ -39,10 +39,11 @@ Pick one path below. Adjust GitHub URLs if you use a fork or mirror.
 ### `npx skills` (recommended)
 
 ```shell
-npx skills add neilotoole/sq
+npx skills add neilotoole/sq --skill sq
 ```
 
-This pulls the **`/sq`** skill from the default location of `https://github.com/neilotoole/sq`.
+This pulls the **`sq`** skill from `https://github.com/neilotoole/sq`. The repository also
+holds skills for sq maintainers; `--skill sq` installs only the one for using `sq`.
 
 ### Claude Code plugin
 
@@ -103,7 +104,7 @@ For the raw source, see [`SKILL.md` on GitHub](https://github.com/neilotoole/sq/
 
 ## Updating
 
-- **`npx skills`:** Re-run `npx skills add …` after releases or when you want the
+- **`npx skills`:** Re-run `npx skills add neilotoole/sq --skill sq` after releases or when you want the
   latest `skills/sq/` from the default branch.
 - **Claude plugin:** Use your marketplace’s update flow (see Claude Code docs).
 - **`sq` binary:** Upgrade `sq` separately via your package manager; the skill

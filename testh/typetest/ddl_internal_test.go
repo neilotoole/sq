@@ -2,6 +2,7 @@ package typetest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -77,10 +78,120 @@ func TestCheckDDLLoads_SingleConnPool(t *testing.T) {
 
 	cfg := Config{
 		RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
-		Cases:     []Case{NewCase("int", "INTEGER", int64(0), int64(7), "INTEGER", "INTEGER", kind.Int)},
+		Cases: []Case{
+			NewCase("int", "INTEGER", int64(0), int64(7), "INTEGER", "INTEGER", kind.Int).WithWantDefault("7"),
+		},
 	}
-	cols, err := Resolve(cfg.Cases, serverVer)
-	require.NoError(t, err)
+	checkDDLLoads(t, th, src, cfg, func(s string) string { return s }, serverVer)
+}
 
-	checkDDLLoads(t, th, src, cfg, func(s string) string { return s }, serverVer, cols)
+// TestCreateTable_Cleanup checks that the cleanups createTable registers
+// drop an Identity case's table and then run its Teardown, so that a run
+// leaves no sequence behind.
+func TestCreateTable_Cleanup(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	db := th.OpenDB(src)
+
+	tbl := tableStmts{
+		Name:     "cleanup_test",
+		Setup:    []string{"CREATE SEQUENCE cleanup_test_seq"},
+		Create:   "CREATE TABLE cleanup_test (row_id INTEGER, n INTEGER DEFAULT nextval('cleanup_test_seq'))",
+		Teardown: []string{"DROP SEQUENCE cleanup_test_seq"},
+	}
+	count := func(query string) int {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context, query).Scan(&n))
+		return n
+	}
+	const seqs = "SELECT count(*) FROM duckdb_sequences() WHERE sequence_name = 'cleanup_test_seq'"
+	const tbls = "SELECT count(*) FROM duckdb_tables() WHERE table_name = 'cleanup_test'"
+
+	t.Run("create", func(t *testing.T) {
+		createTable(t, th, src, "v2.0.0", tbl, func(stmt string) {
+			_, err := db.ExecContext(th.Context, stmt)
+			require.NoError(t, err, stmt)
+		})
+		require.Equal(t, 1, count(seqs))
+		require.Equal(t, 1, count(tbls))
+	})
+
+	require.Equal(t, 0, count(tbls), "the table is dropped")
+	require.Equal(t, 0, count(seqs), "the sequence is dropped after the table")
+}
+
+// errExecFailed stands in for the runtime.Goexit with which a failed
+// require stops a test: createTable's exec panics with it, and
+// runCreateTable recovers it.
+var errExecFailed = errors.New("exec failed")
+
+// cleanupTB is a testing.TB whose cleanups run when run is called rather
+// than when the test ends, so that a test can check what they leave.
+type cleanupTB struct {
+	testing.TB
+	cleanups []func()
+}
+
+func (c *cleanupTB) Cleanup(f func()) { c.cleanups = append(c.cleanups, f) }
+
+// run runs the registered cleanups, last registered first, as testing does.
+func (c *cleanupTB) run() {
+	for i := len(c.cleanups) - 1; i >= 0; i-- {
+		c.cleanups[i]()
+	}
+}
+
+// TestCreateTable_CleanupAfterFailure checks that the cleanups createTable
+// registers drop what an Identity case's Setup created when a later
+// statement fails: a second Setup statement, or the CREATE TABLE.
+func TestCreateTable_CleanupAfterFailure(t *testing.T) {
+	testCases := []struct {
+		name   string
+		setup  []string
+		create string
+	}{
+		{
+			name:   "second_setup_fails",
+			setup:  []string{"CREATE SEQUENCE fail_test_seq", "CREATE SEQUENCE fail_test_seq2 INCREMENT BY nope"},
+			create: "CREATE TABLE fail_test (row_id INTEGER)",
+		},
+		{
+			name:   "create_fails",
+			setup:  []string{"CREATE SEQUENCE fail_test_seq", "CREATE SEQUENCE fail_test_seq2"},
+			create: "CREATE TABLE fail_test (row_id NOT_A_TYPE)",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Duck)
+			db := th.OpenDB(src)
+			count := func() int {
+				var n int
+				require.NoError(t, db.QueryRowContext(th.Context,
+					"SELECT count(*) FROM duckdb_sequences() WHERE sequence_name LIKE 'fail_test_seq%'").Scan(&n))
+				return n
+			}
+
+			tbl := tableStmts{
+				Name:     "fail_test",
+				Setup:    tc.setup,
+				Create:   tc.create,
+				Teardown: []string{"DROP SEQUENCE fail_test_seq", "DROP SEQUENCE fail_test_seq2"},
+			}
+			ftb := &cleanupTB{TB: t}
+			func() {
+				defer func() { require.Equal(t, errExecFailed, recover()) }()
+				createTable(ftb, th, src, "v2.0.0", tbl, func(stmt string) {
+					if _, err := db.ExecContext(th.Context, stmt); err != nil {
+						panic(errExecFailed)
+					}
+				})
+			}()
+			require.Positive(t, count(), "the first Setup statement ran")
+
+			ftb.run()
+			require.Equal(t, 0, count(), "the cleanups drop what Setup created")
+		})
+	}
 }
