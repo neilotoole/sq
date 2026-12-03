@@ -96,8 +96,14 @@ func setScanType(ctx context.Context, colType *record.ColumnTypeData) {
 			lga.DBType, colType.DatabaseTypeName,
 		)
 		scanType = sqlz.RTypeAny
-	case kind.Text, kind.UUID:
+	case kind.Text:
 		scanType = sqlz.RTypeNullString
+	case kind.UUID:
+		// SQLite doesn't enforce the declared type, so a column declared
+		// UUID can hold a value of any storage class. Leave the scan type
+		// open, as the sqlite3 driver does, so that an integer value isn't
+		// turned into text.
+		scanType = sqlz.RTypeAny
 	case kind.Decimal:
 		scanType = sqlz.RTypeNullDecimal
 	case kind.Int:

@@ -2421,6 +2421,46 @@ func TestAlterTableColumnKinds_UUID(t *testing.T) {
 	require.Equal(t, lower, gotV)
 }
 
+// TestKindUUID_ReadKeepsStorageType verifies that reading a column declared
+// UUID returns each value with the type it is stored as. SQLite doesn't
+// enforce the declared type, so the column can hold an integer, and that must
+// read back as a number, not as text. Mirrors the sqlite3 driver, which scans
+// kind.UUID untyped.
+func TestKindUUID_ReadKeepsStorageType(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	const val = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	tblName := "uuid_storage_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		_ = drvr.DropTable(th.Context, db, tablefq.T{Table: tblName}, true)
+	})
+
+	_, err = db.ExecContext(th.Context, fmt.Sprintf(`CREATE TABLE %q (id INTEGER, u UUID)`, tblName))
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context,
+		fmt.Sprintf(`INSERT INTO %q (id, u) VALUES (1, 123), (2, NULL), (3, '%s')`, tblName, val))
+	require.NoError(t, err)
+
+	sink, err := th.QuerySQL(src, nil, fmt.Sprintf(`SELECT u FROM %q ORDER BY id`, tblName))
+	require.NoError(t, err)
+	require.Equal(t, []kind.Kind{kind.UUID}, sink.RecMeta.Kinds())
+	require.Len(t, sink.Recs, 3)
+	// rqlite's JSON API returns a number as float64, as it does for a
+	// column of unknown kind.
+	require.Equal(t, float64(123), sink.Recs[0][0])
+	require.Nil(t, sink.Recs[1][0])
+	require.Equal(t, val, sink.Recs[2][0])
+}
+
 // TestKindUUID_TextAffinity verifies that a kind.UUID column that sq
 // creates has TEXT affinity, whether by CREATE TABLE, by
 // AlterTableAddColumn, or by AlterTableColumnKinds. A non-UUID value that
