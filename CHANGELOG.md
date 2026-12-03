@@ -146,6 +146,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     `false`.
   - A CSV, TSV or JSONA column of dates in more than one layout, such as `2025-01-01` and
     `2025/01/02`, failed the ingest. It is now typed as `text`.
+  - A CSV, TSV, JSON, JSONL or JSONA column of numbers with an `Inf` value was typed as `decimal`,
+    and every query of the source then failed. It is now typed as `text`.
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with `sq cache clear @handle`.
 - [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by

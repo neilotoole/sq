@@ -98,6 +98,12 @@ func (d *Detector) doSampleString(s string) {
 
 	var err error
 
+	if isInfOrNaN(s) {
+		// The number parsers accept "Inf" and the like, but a column of
+		// such a kind can't be read back.
+		d.delete(Int, Decimal, Float)
+	}
+
 	if d.has(Int) || d.has(Decimal) {
 		if strings.ContainsRune(s, '.') {
 			// Int cannot contain '.', e.g. "1.0".
@@ -351,6 +357,17 @@ func (d *Detector) has(kinds ...Kind) bool {
 	}
 
 	return true
+}
+
+// isInfOrNaN returns true if s, ignoring case and any sign, is "inf",
+// "infinity" or "nan", which strconv.ParseFloat or big.ParseFloat accept as a
+// number.
+func isInfOrNaN(s string) bool {
+	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
+		s = s[1:]
+	}
+
+	return strings.EqualFold(s, "inf") || strings.EqualFold(s, "infinity") || strings.EqualFold(s, "nan")
 }
 
 // timeLayouts holds, for each time kind, the layouts that the detector tries,

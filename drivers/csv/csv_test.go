@@ -20,6 +20,7 @@ import (
 	"golang.org/x/exp/maps"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -429,6 +430,7 @@ func TestIngest_LateValue(t *testing.T) {
 		},
 		{"blank_then_int", "a,b\n,1\n42,2\n", []kind.Kind{kind.Int, kind.Int}, nil},
 		{"int_fits", "a\n1\n2\n3\n", []kind.Kind{kind.Int}, nil},
+		{"decimal_then_inf", "a\n1.5\n2.5\nInf\n", []kind.Kind{kind.Text}, nil},
 	}
 
 	for _, tc := range testCases {
@@ -445,6 +447,22 @@ func TestIngest_LateValue(t *testing.T) {
 			require.Equal(t, wantData, gotData)
 		})
 	}
+}
+
+// TestIngest_LateValueBlankNotNull verifies that with empty-as-null off, a
+// column of blanks that widens to int after the sample holds null for each
+// blank, as when every row is sampled. Otherwise the blanks, inserted while
+// the column was text, couldn't be read as int.
+func TestIngest_LateValueBlankNotNull(t *testing.T) {
+	const content = "a,b\n1,\n2,\n3,42\n"
+	optArg := "--" + csv.OptEmptyAsNull.Key() + "=false"
+
+	wantKinds, wantData := ingestCSVKindsData(t, content, 0, optArg)
+	require.Equal(t, []kind.Kind{kind.Int, kind.Int}, wantKinds)
+
+	gotKinds, gotData := ingestCSVKindsData(t, content, 1, optArg)
+	require.Equal(t, wantKinds, gotKinds)
+	require.Equal(t, wantData, gotData)
 }
 
 // TestIngest_LateValueStdin verifies that a source piped on stdin, which is
@@ -476,7 +494,7 @@ func TestIngest_LateValueStdin(t *testing.T) {
 // ingestCSVKindsData ingests content as a CSV source with a header row, and
 // returns the kinds of its columns, and its data as CSV records. If sampleSize
 // is non-zero, it sets ingest.sample-size on the source.
-func ingestCSVKindsData(t *testing.T, content string, sampleSize int) ([]kind.Kind, [][]string) {
+func ingestCSVKindsData(t *testing.T, content string, sampleSize int, addArgs ...string) ([]kind.Kind, [][]string) {
 	t.Helper()
 	ctx := context.Background()
 	// A distinct handle per ingest keeps one ingest from reusing another's
@@ -486,7 +504,7 @@ func ingestCSVKindsData(t *testing.T, content string, sampleSize int) ([]kind.Ki
 	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
 
 	tr := testrun.New(ctx, t, nil).Hush()
-	require.NoError(t, tr.Exec("add", fp, "--handle", handle, "--ingest.header"))
+	require.NoError(t, tr.Exec(append([]string{"add", fp, "--handle", handle, "--ingest.header"}, addArgs...)...))
 	if sampleSize != 0 {
 		tr = testrun.New(ctx, t, tr)
 		require.NoError(t, tr.Exec("config", "set", "--src", handle,

@@ -195,6 +195,15 @@ func (w *Widener) sample(i int, v any) {
 	w.dirty[i] = true
 }
 
+// Kind returns the kind of column i that w was created with. It returns
+// Unknown if there is no such column.
+func (w *Widener) Kind(i int) Kind {
+	if w == nil || i < 0 || i >= len(w.kinds) {
+		return Unknown
+	}
+	return w.kinds[i]
+}
+
 // Widened returns the index of each column that must widen to fit a value
 // passed to Check or Misfit, and the kind that each of those columns should
 // become.
@@ -345,6 +354,10 @@ func (c *candidates) keepsStr(s string) bool {
 
 	if c.isTime {
 		// Checking a time kind costs as much as sampling.
+		return false
+	}
+
+	if (c.isInt || c.isDecimal || c.isFloat) && isInfOrNaN(s) {
 		return false
 	}
 

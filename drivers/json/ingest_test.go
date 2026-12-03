@@ -443,6 +443,13 @@ func TestIngest_LateValue(t *testing.T) {
 		},
 		{name: "int_then_text", vals: []string{`1`, `2`, `"abc"`}, wantKind: kind.Text},
 		{name: "null_then_int", vals: []string{`null`, `42`}, wantKind: kind.Int},
+		{
+			// The blanks, inserted while the column was text, become null
+			// when it widens to int, as when every row is sampled.
+			name:     "blank_then_int",
+			vals:     []string{`""`, `""`, `42`},
+			wantKind: kind.Int,
+		},
 		{name: "date_then_text", vals: []string{`"2025-01-01"`, `"unknown"`}, wantKind: kind.Text},
 		{name: "date_other_layout", vals: []string{`"2025-01-01"`, `"2025/01/02"`}, wantKind: kind.Text},
 		{
@@ -457,6 +464,7 @@ func TestIngest_LateValue(t *testing.T) {
 			formats:  []string{"jsona"},
 		},
 		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
+		{name: "null_then_inf", vals: []string{`null`, `null`, `"Inf"`}, wantKind: kind.Text},
 		{
 			// JSON and JSONL widen the column to text when "x" arrives, so the
 			// blank after it stays blank: the insert no longer converts it as

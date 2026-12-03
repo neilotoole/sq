@@ -718,7 +718,7 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 
 	var createCols []*schema.Column
 	var wantAlterColNames []string
-	var wantAlterColKinds []kind.Kind
+	var fromColKinds, wantAlterColKinds []kind.Kind
 
 	for _, newCol := range newTbl.Cols {
 		oldCol, err := oldTbl.FindCol(newCol.Name)
@@ -726,12 +726,14 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 			createCols = append(createCols, newCol)
 		} else if newCol.Kind != oldCol.Kind {
 			wantAlterColNames = append(wantAlterColNames, newCol.Name)
+			fromColKinds = append(fromColKinds, oldCol.Kind)
 			wantAlterColKinds = append(wantAlterColKinds, newCol.Kind)
 		}
 	}
 
 	if len(wantAlterColNames) > 0 {
-		err := drvr.AlterTableColumnKinds(ctx, db, tblName, wantAlterColNames, wantAlterColKinds)
+		err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, wantAlterColNames, fromColKinds,
+			wantAlterColKinds)
 		if err != nil {
 			return err
 		}

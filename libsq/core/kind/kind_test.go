@@ -119,6 +119,12 @@ func TestDetector(t *testing.T) {
 		{in: []any{"0", "1"}, want: kind.Int},
 		{in: []any{"0", "1.0"}, want: kind.Decimal},
 		{in: []any{"1.e+0"}, want: kind.Float},
+		// The number parsers accept these, but a column of a number kind
+		// couldn't be read back.
+		{in: []any{"1.5", "Inf"}, want: kind.Text},
+		{in: []any{"1.5e3", "-inf"}, want: kind.Text},
+		{in: []any{"1", "+Infinity"}, want: kind.Text},
+		{in: []any{"1.5", "NaN"}, want: kind.Text},
 		{in: []any{"0", "1.e+0"}, want: kind.Float},
 		{in: []any{"1.0", "1.e+0"}, want: kind.Float},
 		{in: []any{"0", "1.0", "1.e+0"}, want: kind.Float},
