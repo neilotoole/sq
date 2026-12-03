@@ -69,11 +69,16 @@ the way a merge join does, with one record of lookahead per side:
 - key in both, values differ: changed (`-old`, `+new`)
 - key in both, values equal: unchanged (context only)
 
-The eligibility check is `pkMergeKey`. A primary key is usable only if:
+The eligibility check is `pkMergeKey`, plus `keyMergeSourcesEligible` for the driver. A primary
+key is usable only if:
 
-- both tables have one, with the same column names in the same order;
+- both tables have one, over the same set of column names. Key columns are matched by name, so
+  the table column order doesn't matter. Both queries are ordered by the key columns in the left
+  table's column order;
 - every key column is an integer (`kind.Int`);
-- no key column is nullable.
+- no key column is nullable;
+- no key column name contains `"` or `\`;
+- neither source is rqlite.
 
 The integer rule exists because the merge is only correct if the database's `ORDER BY` order
 matches the order `compareIntKey` uses in process. Integer ordering is the same on every
@@ -86,6 +91,14 @@ for any key column that isn't the rowid alias, such as `id INT PRIMARY KEY`. For
 drivers must report nullability accurately: the SQLite and rqlite drivers report an
 `INTEGER PRIMARY KEY` rowid alias as not nullable, even without an explicit `NOT NULL`.
 `TestDiff_Data_PKAlignAllDrivers` checks that key matching is used for each SQL driver.
+
+The name rule exists because the `order_by` selector is SLQ, and the SLQ parser doesn't unescape a
+quoted selector: `."a\"b"` reaches the SQL renderer as `a\"b`. The resulting `ORDER BY` names a
+column that doesn't exist, which SQLite treats as a string literal, so the rows arrive unsorted.
+
+The rqlite rule exists because the merge relies on the decoded key values keeping the database's
+equality and order. rqlite returns results as JSON, and gorqlite decodes every number as
+`float64`, so integers beyond 2^53 lose precision and distinct keys can decode as equal.
 
 ### Positional matching
 
@@ -128,18 +141,21 @@ Changes to this package must preserve these:
 - **No whole-table buffering.** Rows are streamed, and memory is bounded by the hunk size
   (`diff.max-hunk-size`). An earlier version ran out of memory on large tables
   ([#353](https://github.com/neilotoole/sq/issues/353)).
-- **`--stop` is never silent.** `--stop N` stops after N differences, plus their trailing context.
-  Both collation paths then keep reading, without emitting, until they find another difference or
-  reach the end. Only if another difference exists do they stop the queries (via
-  `dbCancel(errz.ErrStop)`), and only then is the `stopped after N differences; more exist`
-  trailer printed. The trailer must never claim a truncation that didn't happen.
+- **`--stop` is never silent.** `--stop N` stops after N differences, plus up to `-U` lines of
+  trailing context. A difference found while collecting that context is not shown as context: it
+  is a truncated difference, and the diff stops there. Otherwise both collation paths keep
+  reading, without emitting, until they find another difference or reach the end. Only if
+  another difference exists do they stop the queries (via `dbCancel(errz.ErrStop)`), and only then
+  is the `stopped after N differences; more exist` trailer printed. The trailer must never claim a
+  truncation that didn't happen. Both paths share this logic in `stopTracker`.
 - **A missing table is empty.** If a table doesn't exist on one side, the query engine never
   calls `dbResults.Open`, so the query goroutine calls `signalNotExist` to signal end-of-data.
   Without it, the collation would block forever waiting for records.
-- **Valid unified-diff headers.** The native writers build `@@ -l,s +l,s @@` headers with
-  `diffdoc.HunkRange`, using separate counts for each side and GNU diff's conventions, including
-  the start line of an empty range. `TestDiff_Data_HunkHeaderCounts` checks them against GNU diff
-  output.
+- **Unified-diff headers follow GNU diff.** The native writers build `@@ -l,s +l,s @@` headers
+  with `diffdoc.HunkRange`, using separate counts for each side and GNU diff's conventions,
+  including the start line of an empty range. `TestDiff_Data_HunkHeaderCounts` checks single-hunk
+  headers against GNU diff output. Later hunks don't yet have a correct left start line (see
+  [Known limitations](#known-limitations)).
 - **Errors seal the document.** On error, the collation sets the cause before closing
   `recPairsCh`, so the consumer can't seal the diff document with a nil error while the real
   error is still in flight.
@@ -152,11 +168,15 @@ Changes to this package must preserve these:
 Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/1390). In brief:
 
 - Only integer keys are used for key-aware matching. Other key types fall back to positional.
+- Key column names containing `"` or `\` fall back, until the SLQ parser unescapes quoted
+  selectors.
+- rqlite tables always fall back, until integers are decoded without going through `float64`.
 - Key column names must match exactly, so Oracle (which reports upper-case names) falls back
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
-  different row counts. The diff body is correct.
+  different row counts. The diff body is correct, but `patch` applies such a diff without
+  complaint and puts the later hunks' rows in the wrong place.
 - Formats that go through the adapter (json, yaml, markdown) re-diff rendered text, so
   pretty-printed multi-line rows can still cascade.
 - MySQL `BIGINT UNSIGNED` values of 2⁶³ or more are compared incorrectly.

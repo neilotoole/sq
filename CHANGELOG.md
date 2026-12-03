@@ -16,15 +16,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 ### Changed
 
 - [#947]: [`sq diff --data`](https://sq.io/docs/diff#row-matching) now matches rows by primary key
-  when both tables have an integer primary key, so an inserted or deleted row is reported as a
-  single added or removed row. Previously rows were compared by position, and one inserted row made
-  every row after it show as changed. Tables without a usable key are still compared by position,
-  and the output now says so. When [`--stop`](https://sq.io/docs/diff#--stop) cuts the diff short,
+  when both tables have a non-nullable integer primary key, so an inserted or deleted row is
+  reported as a single added or removed row. Previously rows were compared by position, and one
+  inserted row made every row after it show as changed. Tables without a usable key, and tables on
+  rqlite, are still compared by position, and the output now says so. When [`--stop`](https://sq.io/docs/diff#--stop) cuts the diff short,
   the output now ends with a note saying more differences exist.
 
-- [#947]: [`sq inspect`](https://sq.io/docs/inspect) now reports a SQLite or rqlite
-  `INTEGER PRIMARY KEY` column as not nullable, even without an explicit `NOT NULL`. SQLite never
-  allows NULL in that column.
+- [#947]: [`sq inspect`](https://sq.io/docs/inspect) now reports a SQLite or rqlite rowid alias
+  column, such as `id INTEGER PRIMARY KEY`, as not nullable, even without an explicit `NOT NULL`.
+  SQLite never allows NULL in that column.
 
 - [#1457]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is no
   longer published under per-architecture tags (`:vX.Y.Z-amd64` and `:vX.Y.Z-arm64`). Pull
