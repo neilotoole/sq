@@ -1231,6 +1231,18 @@ type sweepState struct {
 	done bool
 }
 
+// sweepDropsSelected reports whether the driver's DropTable, given the
+// selected table name unqualified, drops that same table. Oracle's DropTable
+// upper-cases the name, so it holds there only for a name that's already
+// upper-case. This check doesn't depend on session settings, unlike the
+// query's own UPPER comparison (see staleScratchTableQuery).
+func sweepDropsSelected(typ drivertype.Type, name string) bool {
+	if typ == drivertype.Oracle {
+		return name == strings.ToUpper(name)
+	}
+	return true
+}
+
 // staleScratchTableQuery returns a query that selects the names of tables
 // created more than an hour ago in the current schema, or empty string if
 // typ doesn't expose table creation time (e.g. Postgres, SQLite, rqlite).
@@ -1249,7 +1261,15 @@ type sweepState struct {
 //   - Oracle: only upper-case names. Oracle's DropTable upper-cases the
 //     name, so for a quoted lower-case table it would drop a different,
 //     upper-case table of the same name. The harness creates its tables
-//     unquoted, so Oracle stores their names upper-case.
+//     unquoted, so Oracle stores their names upper-case. The query's
+//     UPPER comparison follows the session's NLS_COMP and NLS_SORT, which
+//     can make it case-insensitive, so sweepDropsSelected repeats the
+//     check in Go before each drop.
+//   - Oracle: only when the session's current schema is the login user's.
+//     isSakilaDB checks for the sakila tables via TableExists, which reads
+//     the login user's schema; a session whose current schema was changed
+//     (ALTER SESSION SET CURRENT_SCHEMA, or a logon trigger) could
+//     otherwise pass that check in one schema and be swept in another.
 func staleScratchTableQuery(typ drivertype.Type) string {
 	switch typ { //nolint:exhaustive
 	case drivertype.MySQL:
@@ -1266,6 +1286,7 @@ AND metadata_modification_time < now() - INTERVAL 1 HOUR`
 	case drivertype.Oracle:
 		return `SELECT o.object_name FROM all_objects o
 WHERE o.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+  AND o.owner = SYS_CONTEXT('USERENV', 'SESSION_USER')
   AND o.object_type = 'TABLE'
   AND o.object_name = UPPER(o.object_name)
   AND o.created < SYSDATE - 1/24
@@ -1383,7 +1404,7 @@ func (h *Helper) doSweepStaleScratchTables(src *source.Source, query string) boo
 			log.Warn("Scratch table sweep: scan failed", lga.Err, err)
 			return false
 		}
-		if staleScratchTableNameRe.MatchString(name) {
+		if staleScratchTableNameRe.MatchString(name) && sweepDropsSelected(src.Type, name) {
 			stale = append(stale, name)
 		}
 	}
