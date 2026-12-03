@@ -50,7 +50,7 @@ func TestDefaultInsertMungeFunc_UUID(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			fn := driver.DefaultInsertMungeFunc("tbl", tc.meta)
+			fn := driver.DefaultInsertMungeFunc("tbl", tc.meta, nil)
 
 			rec := record.Record{nil}
 			require.NoError(t, fn(rec))
@@ -92,7 +92,7 @@ func TestDefaultInsertMungeFunc_TextKinds(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			fn := driver.DefaultInsertMungeFunc("tbl", tc.meta, kind.UUID)
+			fn := driver.DefaultInsertMungeFunc("tbl", tc.meta, []kind.Kind{kind.UUID})
 
 			rec := record.Record{""}
 			require.NoError(t, fn(rec))
@@ -119,7 +119,7 @@ func TestDefaultInsertMungeFunc_NilScanType(t *testing.T) {
 				Kind:     knd,
 				ScanType: sqlz.RTypeAny,
 			}, "")}
-			fn := driver.DefaultInsertMungeFunc("tbl", meta)
+			fn := driver.DefaultInsertMungeFunc("tbl", meta, nil)
 
 			rec := record.Record{nil}
 			require.NoError(t, fn(rec))

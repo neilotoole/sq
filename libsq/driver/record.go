@@ -370,7 +370,7 @@ func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (
 // effectively represented by "".
 //
 // Arg textKinds holds kinds, in addition to kind.Text, that the destination
-// stores as text. An empty string for a column of one of those kinds is
+// stores as text. It may be nil. An empty string for a column of one of those kinds is
 // kept, as for kind.Text, rather than munged to nil. For example, SQLite
 // stores kind.UUID as text, so it can hold an empty string, while a native
 // UUID column, as in Postgres, can't.
@@ -378,7 +378,7 @@ func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (
 // The returned InsertMungeFunc accounts for common cases, but it's
 // possible that certain databases will require a custom
 // InsertMungeFunc.
-func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta, textKinds ...kind.Kind) InsertMungeFunc {
+func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta, textKinds []kind.Kind) InsertMungeFunc {
 	return func(rec record.Record) error {
 		if len(rec) != len(destMeta) {
 			return errz.Errorf("insert record has %d vals but dest table %s has %d cols (%s)",
