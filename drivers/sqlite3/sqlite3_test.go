@@ -1637,3 +1637,74 @@ func TestUUIDColumn(t *testing.T) {
 		nil,
 	}, got)
 }
+
+// TestDriveri_AlterTableColumnKinds_UUID verifies the UUID cases of the
+// table rebuild: an untouched UUID column keeps "UUID COLLATE NOCASE", a
+// UUID column can be changed to TEXT, and a column changed to UUID is
+// declared "UUID COLLATE NOCASE".
+func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@test",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	}
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const tblName = "uuid_alter"
+	tblDef := schema.NewTable(tblName, []string{"n", "u", "v", "t"},
+		[]kind.Kind{kind.Int, kind.UUID, kind.UUID, kind.Text})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	_, err = db.ExecContext(th.Context,
+		`INSERT INTO uuid_alter (n, u, v, t) VALUES (1, ?, ?, ?)`, lower, lower, lower)
+	require.NoError(t, err)
+
+	readDDL := func() string {
+		var ddl string
+		require.NoError(t, db.QueryRowContext(th.Context,
+			"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+		return ddl
+	}
+	countWhere := func(col string) int {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT COUNT(*) FROM uuid_alter WHERE %s = ?", col), upper).Scan(&n))
+		return n
+	}
+
+	// Rebuild by changing n: the untouched UUID columns keep their collation.
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"n"}, []kind.Kind{kind.Text}))
+	ddl := readDDL()
+	require.Contains(t, ddl, `"u" UUID COLLATE NOCASE`)
+	require.Contains(t, ddl, `"v" UUID COLLATE NOCASE`)
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, 1, countWhere("u"))
+
+	// Change v from UUID to TEXT, and t from TEXT to UUID.
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"v", "t"}, []kind.Kind{kind.Text, kind.UUID}))
+	ddl = readDDL()
+	require.Contains(t, ddl, `"u" UUID COLLATE NOCASE`)
+	require.Contains(t, ddl, `"t" UUID COLLATE NOCASE`)
+	md, err = grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, kind.Text, md.Column("v").Kind)
+	require.Equal(t, kind.UUID, md.Column("t").Kind)
+	require.Equal(t, 1, countWhere("t"))
+
+	var gotV string
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT v FROM uuid_alter").Scan(&gotV))
+	require.Equal(t, lower, gotV)
+}

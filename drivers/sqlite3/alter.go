@@ -121,7 +121,7 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 		edits = append(edits, sqlparser.Edit{
 			Start:       colDef.RawTypeOffset,
 			End:         colDef.RawTypeOffset + len(colDef.RawType),
-			Replacement: DBTypeForKind(kinds[i]),
+			Replacement: alterColTypeReplacement(kinds[i]),
 		})
 	}
 	edits = append(edits, sqlparser.Edit{
@@ -191,6 +191,21 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	}
 
 	return nil
+}
+
+// alterColTypeReplacement returns the text that replaces a column's type
+// in the DDL rewrite done by AlterTableColumnKinds. Only the type token is
+// replaced: the rest of the column definition, including any COLLATE
+// clause, is kept. Thus a UUID column changed to another kind keeps its
+// "COLLATE NOCASE" (so a filter in either case still matches the UUIDs it
+// already holds), an untouched UUID column keeps "UUID COLLATE NOCASE",
+// and a column changed to UUID gets "UUID COLLATE NOCASE", as it would
+// from CREATE TABLE.
+func alterColTypeReplacement(knd kind.Kind) string {
+	if knd == kind.UUID {
+		return DBTypeForKind(knd) + " COLLATE NOCASE"
+	}
+	return DBTypeForKind(knd)
 }
 
 // readSqliteSequence returns the sqlite_sequence row for tbl. The result is

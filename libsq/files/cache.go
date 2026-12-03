@@ -246,6 +246,27 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 	return fs.cachedBackingSourceForFile(ctx, src)
 }
 
+// Ingest cache file names, used by CachePaths. The names carry the ingest
+// cache version: bump it whenever ingest output changes (for example, a
+// column that used to be detected as one kind is now detected as another,
+// or values are now stored differently), so that caches built by an older
+// sq are ignored and the source is ingested afresh. A cache written by an
+// older version is left in place until the source is next ingested, which
+// clears the source's cache dir.
+//
+// The version is deliberately not part of the cache dir (see CacheDirFor):
+// that dir also holds downloaded HTTP sources, which don't need downloading
+// again when ingest output changes.
+//
+// Version history:
+//
+//   - v1 (unversioned names "cache.sqlite.db" and "checksums.txt").
+//   - v2: UUID columns detected as kind.UUID, with values lowercased.
+const (
+	cacheDBName        = "cache.v2.sqlite.db"
+	cacheChecksumsName = "checksums.v2.txt"
+)
+
 // CachePaths returns the paths to the cache files for src.
 // There is no guarantee that these files exist, or are accessible.
 // It's just the paths.
@@ -254,8 +275,8 @@ func (fs *Files) CachePaths(src *source.Source) (srcCacheDir, cacheDB, checksums
 		return "", "", "", err
 	}
 
-	checksums = filepath.Join(srcCacheDir, "checksums.txt")
-	cacheDB = filepath.Join(srcCacheDir, "cache.sqlite.db")
+	checksums = filepath.Join(srcCacheDir, cacheChecksumsName)
+	cacheDB = filepath.Join(srcCacheDir, cacheDBName)
 	return srcCacheDir, cacheDB, checksums, nil
 }
 

@@ -732,3 +732,48 @@ func TestIngestLeadingBlankRows(t *testing.T) {
 		})
 	}
 }
+
+// TestIngestKindUUID verifies that an XLSX column of UUIDs is detected as
+// kind.UUID, that the header row is detected, that values are stored
+// lowercase, and that a filter in the sheet's (uppercase) case matches.
+func TestIngestKindUUID(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_xlsx"
+		upper1 = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+		upper2 = "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"id", "name"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{upper1, "Alice"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{upper2, "Bob"}))
+	fp := filepath.Join(t.TempDir(), "uuid.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("id")
+	require.NotNil(t, col)
+	require.Equal(t, kind.UUID, col.Kind)
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+	want := [][]string{
+		{"id", "name"},
+		{"f47ac10b-58cc-4372-a567-0e02b2c3d479", "Alice"},
+		{"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "Bob"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet+` | where(.id == "`+upper2+`")`))
+	require.Equal(t, [][]string{want[0], want[2]}, tr.BindCSV())
+}

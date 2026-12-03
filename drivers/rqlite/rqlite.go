@@ -1037,6 +1037,21 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 	return nil
 }
 
+// alterColTypeReplacement returns the text that replaces a column's type
+// in the DDL rewrite done by AlterTableColumnKinds. Only the type token is
+// replaced: the rest of the column definition, including any COLLATE
+// clause, is kept. Thus a UUID column changed to another kind keeps its
+// "COLLATE NOCASE" (so a filter in either case still matches the UUIDs it
+// already holds), an untouched UUID column keeps "UUID COLLATE NOCASE",
+// and a column changed to UUID gets "UUID COLLATE NOCASE", as it would
+// from CREATE TABLE. Mirrors the sqlite3 driver.
+func alterColTypeReplacement(knd kind.Kind) string {
+	if knd == kind.UUID {
+		return DBTypeForKind(knd) + " COLLATE NOCASE"
+	}
+	return DBTypeForKind(knd)
+}
+
 // AlterTableRenameColumn implements driver.SQLDriver.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
 	q := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s",
@@ -1175,7 +1190,7 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 			Start: colDef.RawTypeOffset,
 			End:   colDef.RawTypeOffset + len(colDef.RawType),
 			// len(colDefs) == len(kinds); see the colDefs construction above.
-			Replacement: DBTypeForKind(kinds[i]), //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
+			Replacement: alterColTypeReplacement(kinds[i]), //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
 		})
 	}
 	edits = append(edits, sqlparser.Edit{

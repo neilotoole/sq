@@ -454,7 +454,11 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
 		for i, colName := range colNames {
-			vals[i] = colVals[colName]
+			val, err := mungeColVal(schma, tblDef, colName, colVals[colName])
+			if err != nil {
+				return nil, err
+			}
+			vals[i] = val
 		}
 		insertions = append(insertions, newInsertion(tblDef.Name, colNames, vals))
 	}
@@ -462,6 +466,41 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	p.unwrittenObjVals = p.unwrittenObjVals[:0]
 
 	return insertions, nil
+}
+
+// mungeColVal applies the munge func (if any) that schma holds for column
+// colName of tblDef to val, but only for a kind.UUID column, whose munge
+// func returns the lowercase form of the UUID. Values of other kinds are
+// returned unchanged: the Date, Time and Datetime munge funcs parse only
+// the layout of the last sampled value, so applying them would fail the
+// ingest of a column with mixed layouts. A JSON null (nil val) is returned
+// as nil.
+func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val any) (any, error) {
+	if val == nil {
+		return nil, nil //nolint:nilnil
+	}
+
+	colDef, err := tblDef.FindCol(colName)
+	if err != nil {
+		// No column definition: leave the value alone, and let the insert
+		// report the missing column.
+		return val, nil //nolint:nilerr
+	}
+
+	if colDef.Kind != kind.UUID {
+		return val, nil
+	}
+
+	mungeFn, ok := schma.colMungeFns[colDef]
+	if !ok || mungeFn == nil {
+		return val, nil
+	}
+
+	val, err = mungeFn(val)
+	if err != nil {
+		return nil, errz.Wrapf(err, "JSON field {%s}", colName)
+	}
+	return val, nil
 }
 
 // entity models the structure of a JSON entity, either an object or an array.
