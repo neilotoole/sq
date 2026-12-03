@@ -61,7 +61,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1388]: SQL Server and DuckDB UUID values were returned as raw bytes. They are now canonical
   lowercase text, such as `01234567-89ab-cdef-0123-456789abcdef`.
 - Inserting a NULL, or an empty value into a non-text column, into a DuckDB table, e.g. via
-  [`sq sql --insert`](https://sq.io/docs/cmd/sql) or [`sq slq --insert`](https://sq.io/docs/cmd/slq),
+  [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`,
   crashed `sq` with a panic. It now inserts NULL.
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
   It previously failed with `Plugin caching_sha2_password could not be loaded`.
