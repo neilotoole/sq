@@ -414,7 +414,9 @@ func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column,
 		return true
 	}
 
-	detector.Sample(val)
+	// Convert a whole-number float to int, as the sample does (see
+	// doAddObject), so that a value such as 4.0 doesn't widen an int column.
+	detector.Sample(maybeFloatToInt(val))
 	k, _, err := detector.Detect()
 	if err != nil || k != col.Kind {
 		return false

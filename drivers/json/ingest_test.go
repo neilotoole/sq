@@ -983,6 +983,53 @@ func TestIngest_WidenThenEmpty(t *testing.T) {
 	}
 }
 
+// TestIngest_LateLosslessFloat verifies that, for JSON and JSONL, a late
+// value such as 4.0 that is a whole number doesn't widen an int column to
+// float. The sample converts such a value to an int, and so must the check of
+// a value against a column that already exists.
+func TestIngest_LateLosslessFloat(t *testing.T) {
+	t.Parallel()
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4.0}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input:    "{\"n\": 1}\n{\"n\": 2}\n{\"n\": 3}\n{\"n\": 4.0}\n",
+		},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(format.input)), nil
+			}
+
+			// With sample size 2, the column is created as int before 4.0
+			// is read.
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 2, true)
+			require.NoError(t, format.ingestFn(th.Context, job))
+
+			sink, err := th.QuerySQL(src, nil, "SELECT n FROM data ORDER BY n")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Int}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, 4)
+			require.Equal(t, int64(4), sink.Recs[3][0])
+		})
+	}
+}
+
 // TestIngest_MixedDateLayouts verifies that, for JSON and JSONL, a date or
 // datetime field whose values use more than one layout still ingests. Only
 // UUID values are munged on insert: the Date, Time and Datetime munge funcs
