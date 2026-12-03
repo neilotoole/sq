@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1644,6 +1645,12 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 	src3Loc := "sqlite3://" + filepath.ToSlash(wd) + "/my.db?cache=FAST"
+	historyLocs := []string{
+		src3Loc,
+		"sqlite3:///zz_dir1/sqtest/sq/src1.db",
+		"sqlite3:///zz_dir1/sqtest/sq/src2.db?mode=rwc&cache=FAST",
+	}
+	slices.Sort(historyLocs)
 
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
@@ -1683,9 +1690,11 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 				"sqlite3://post.db",
 				"sqlite3://sqlite/",
 				"sqlite3://sqlite.db",
-				src3Loc,
-				"sqlite3:///zz_dir1/sqtest/sq/src1.db",
-				"sqlite3:///zz_dir1/sqtest/sq/src2.db?mode=rwc&cache=FAST",
+				// History locations are sorted. On Windows, src3Loc
+				// ("sqlite3://D:/...") sorts after the others.
+				historyLocs[0],
+				historyLocs[1],
+				historyLocs[2],
 			},
 			wantResult: stdDirective,
 		},
