@@ -71,6 +71,9 @@ Content-Type = "application/json; charset=utf-8"
 
 # Security headers on all responses. When adding third-party scripts, update CSP
 # here and in site/layouts/partials/head/custom-head.html in the same PR.
+# These headers are not context-specific: deploy previews get the same CSP as
+# production. frame-src allows app.netlify.com only for the toolbar Netlify
+# injects into previews (/.netlify/scripts/cdp); production never frames it (#1221).
 [[headers]]
 for = "/*"
 [headers.values]
@@ -85,7 +88,7 @@ Feature-Policy = "geolocation 'self'"
 Content-Security-Policy = '''
       default-src 'self' 'unsafe-inline' sq.io;
       script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' sq.io asciinema.org www.googletagmanager.com cdn.vemetric.com;
-      frame-src 'self' 'unsafe-inline' sq.io asciinema.org;
+      frame-src 'self' 'unsafe-inline' sq.io asciinema.org app.netlify.com;
       connect-src 'self' sq.io asciinema.org www.google-analytics.com www.google.com hub.vemetric.com;
       img-src 'self' 'unsafe-inline' data: https: sq.io www.netlify.com;
       style-src 'self' 'unsafe-inline' sq.io www.netlify.com;
