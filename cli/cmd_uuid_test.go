@@ -425,3 +425,47 @@ func TestKindUUID_CrossSourceJoin(t *testing.T) {
 		})
 	}
 }
+
+// TestKindUUID_InsertDeclaredUUIDNonUUID copies a SQLite column declared
+// UUID, which holds a value that isn't a UUID, via "sq sql --insert" into a
+// new DuckDB table. SQLite doesn't enforce the declared type, but the column
+// is read as kind.UUID, so the destination column is created with DuckDB's
+// native UUID type, and the copy fails on the value that isn't a UUID. The
+// documented workaround, casting the column to TEXT in the source query,
+// creates a text column and keeps both values.
+func TestKindUUID_InsertDeclaredUUIDNonUUID(t *testing.T) {
+	t.Parallel()
+
+	const legacy = "legacy-code"
+
+	th := testh.New(t)
+	slSrc, duckSrc := th.Source(sakila.SL3), th.Source(sakila.Duck)
+
+	srcTbl := stringz.UniqTableName("test_uuid_declared")
+	th.ExecSQL(slSrc, fmt.Sprintf("CREATE TABLE %q (id INTEGER, u UUID)", srcTbl))
+	th.Cleanup.Add(func() { th.DropTable(slSrc, tablefq.From(srcTbl)) })
+	th.ExecSQL(slSrc, fmt.Sprintf("INSERT INTO %q (id, u) VALUES (1, ?), (2, ?)", srcTbl),
+		uuidCanonical, legacy)
+
+	destTbl := stringz.UniqTableName("test_uuid_declared_dest")
+	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.From(destTbl)) })
+	tr := testrun.New(th.Context, t, nil).Add(*slSrc, *duckSrc).Hush()
+	err := tr.Exec("sql", "--src", slSrc.Handle, "--insert", duckSrc.Handle+"."+destTbl,
+		fmt.Sprintf("SELECT id, u FROM %q ORDER BY id", srcTbl))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), legacy)
+
+	castTbl := stringz.UniqTableName("test_uuid_declared_cast")
+	th.Cleanup.Add(func() { th.DropTable(duckSrc, tablefq.From(castTbl)) })
+	tr = testrun.New(th.Context, t, nil).Add(*slSrc, *duckSrc).Hush()
+	err = tr.Exec("sql", "--src", slSrc.Handle, "--insert", duckSrc.Handle+"."+castTbl,
+		fmt.Sprintf("SELECT id, CAST(u AS TEXT) AS u FROM %q ORDER BY id", srcTbl))
+	require.NoError(t, err)
+
+	sink, err := th.QuerySQL(duckSrc, nil, fmt.Sprintf(`SELECT u FROM %q ORDER BY id`, castTbl))
+	require.NoError(t, err)
+	require.Equal(t, []kind.Kind{kind.Text}, sink.RecMeta.Kinds())
+	require.Len(t, sink.Recs, 2)
+	require.Equal(t, uuidCanonical, sink.Recs[0][0])
+	require.Equal(t, legacy, sink.Recs[1][0])
+}
