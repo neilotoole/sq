@@ -148,9 +148,11 @@ func TestTypeMapping_ClickHouseSpecific(t *testing.T) {
 		ORDER BY col_int64
 	`
 
+	// Register the drop before creating the table, so that it runs even if
+	// an assertion below fails. DropTable is if-exists.
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 	affected := th.ExecSQL(src, createStmt)
 	require.Equal(t, int64(0), affected)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
 	// Insert test data
 	insertStmt := `
@@ -226,9 +228,11 @@ func TestTypeMapping_Nullable(t *testing.T) {
 		ORDER BY col_not_null
 	`
 
+	// Register the drop before creating the table, so that it runs even if
+	// an assertion below fails. DropTable is if-exists.
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 	affected := th.ExecSQL(src, createStmt)
 	require.Equal(t, int64(0), affected)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
 	// Insert with NULL value
 	insertStmt := "INSERT INTO " + stringz.BacktickQuote(tblName) + " VALUES (?, ?)"
