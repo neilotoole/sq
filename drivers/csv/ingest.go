@@ -163,12 +163,7 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		tuning.OptRecBufSize.Get(destGrip.Source().Options),
 	)
 
-	err = execInsert(ctx, insertWriter, recMeta, mungers, recs, cr)
-	if err != nil {
-		return err
-	}
-
-	inserted, err := insertWriter.Wait()
+	inserted, err := execInsert(ctx, insertWriter, recMeta, mungers, recs, cr)
 	if err != nil {
 		return err
 	}

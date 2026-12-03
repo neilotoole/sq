@@ -169,23 +169,7 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 		tuning.OptRecBufSize.Get(job.destGrip.Source().Options),
 	)
 
-	var cancelFn context.CancelFunc
-	ctx, cancelFn = context.WithCancel(ctx)
-	defer cancelFn()
-
-	recordCh, errCh, err := insertWriter.Open(ctx, cancelFn, recMeta)
-	if err != nil {
-		return err
-	}
-
-	// After startInsertJSONA returns, we still need to wait
-	// for the insertWriter to finish.
-	err = startInsertJSONA(ctx, recordCh, errCh, r, colNames, readMungeFns)
-	if err != nil {
-		return err
-	}
-
-	inserted, err := insertWriter.Wait()
+	inserted, err := execInsertJSONA(ctx, insertWriter, recMeta, r, colNames, readMungeFns)
 	if err != nil {
 		return err
 	}
@@ -198,15 +182,47 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 	return nil
 }
 
-// startInsertJSONA reads JSON records from r and sends
-// them on recordCh. A munge failure is reported with the column name
-// (from colNames) and the 1-based number of the record, not counting
-// blank lines.
-func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
+// execInsertJSONA writes the JSONA records from r via recw, waits for recw to
+// complete, and returns the number of records written.
+//
+// On failure, execInsertJSONA cancels recw before it closes the record
+// channel, so that recw rolls back rather than commits the records sent so
+// far. And it waits for recw before it returns, whether or not it failed: the
+// caller may close the DB and delete its file next, which must not happen
+// while recw's tx is still open (gh1463).
+func execInsertJSONA(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta, r io.Reader,
+	colNames []string, mungeFns []kind.MungeFunc,
+) (written int64, err error) {
+	ctx, cancelFn := context.WithCancel(ctx)
+	// We don't do "defer cancelFn" here. The cancelFn is passed
+	// to recw, whose Wait method invokes it.
+
+	recordCh, errCh, err := recw.Open(ctx, cancelFn, recMeta)
+	if err != nil {
+		cancelFn()
+		return 0, err
+	}
+
+	if err = sendJSONARecords(ctx, recordCh, errCh, r, colNames, mungeFns); err != nil {
+		// Cancel before closing recordCh: a closed recordCh with ctx not
+		// canceled tells recw to commit.
+		cancelFn()
+		close(recordCh)
+		_, _ = recw.Wait()
+		return 0, err
+	}
+
+	close(recordCh)
+	return recw.Wait()
+}
+
+// sendJSONARecords reads JSON records from r and sends them on recordCh. It
+// doesn't close recordCh. A munge failure is reported with the column name
+// (from colNames) and the 1-based number of the record, not counting blank
+// lines.
+func sendJSONARecords(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
 	colNames []string, mungeFns []kind.MungeFunc,
 ) error {
-	defer close(recordCh)
-
 	sc := scannerz.NewScanner(ctx, r)
 	var line []byte
 	var err error

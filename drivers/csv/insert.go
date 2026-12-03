@@ -18,21 +18,46 @@ import (
 )
 
 // execInsert inserts the CSV records in readAheadRecs (followed by records
-// from the csv.Reader) via recw. The caller should wait on recw to complete.
+// from the csv.Reader) via recw, waits for recw to complete, and returns the
+// number of records written.
+//
+// On failure, execInsert cancels recw before it closes the record channel, so
+// that recw rolls back rather than commits the records sent so far. And it
+// waits for recw before it returns, whether or not it failed: the caller may
+// close the DB and delete its file next, which must not happen while recw's
+// tx is still open (gh1463).
 func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta,
 	mungers []kind.MungeFunc, readAheadRecs [][]string, r *csv.Reader,
-) error {
+) (written int64, err error) {
 	ctx, cancelFn := context.WithCancel(ctx)
 	// We don't do "defer cancelFn" here. The cancelFn is passed
-	// to recw.
+	// to recw, whose Wait method invokes it.
 
 	recordCh, errCh, err := recw.Open(ctx, cancelFn, recMeta)
 	if err != nil {
-		return err
+		cancelFn()
+		return 0, err
 	}
-	defer close(recordCh)
 
-	colNames := recMeta.Names()
+	if err = sendCSVRecords(ctx, recordCh, errCh, recMeta.Names(), mungers, readAheadRecs, r); err != nil {
+		// Cancel before closing recordCh: a closed recordCh with ctx not
+		// canceled tells recw to commit.
+		cancelFn()
+		close(recordCh)
+		_, _ = recw.Wait()
+		return 0, err
+	}
+
+	close(recordCh)
+	return recw.Wait()
+}
+
+// sendCSVRecords sends the CSV records in readAheadRecs (followed by records
+// from the csv.Reader) on recordCh. It doesn't close recordCh.
+func sendCSVRecords(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error,
+	colNames []string, mungers []kind.MungeFunc, readAheadRecs [][]string, r *csv.Reader,
+) error {
+	var err error
 
 	// Before we continue reading from CSV, we first write out
 	// any CSV records we read earlier.
@@ -44,10 +69,8 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 
 		select {
 		case err = <-errCh:
-			cancelFn()
 			return err
 		case <-ctx.Done():
-			cancelFn()
 			return ctx.Err()
 		case recordCh <- rec:
 		}
@@ -62,7 +85,6 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 			return nil
 		}
 		if err != nil {
-			cancelFn()
 			return errz.Wrap(err, "read from CSV data source")
 		}
 
@@ -74,10 +96,8 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 
 		select {
 		case err = <-errCh:
-			cancelFn()
 			return err
 		case <-ctx.Done():
-			cancelFn()
 			return ctx.Err()
 		case recordCh <- rec:
 		}

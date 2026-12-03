@@ -27,6 +27,7 @@ var (
 	IngestJSONL     = ingestJSONL
 	ColumnOrderFlat = columnOrderFlat
 	NewIngestJob    = newIngestJob
+	ExecInsertJSONA = execInsertJSONA
 )
 
 // IngestJob is exported for testing.
