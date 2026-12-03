@@ -88,8 +88,9 @@ func TestPKMergeKey(t *testing.T) {
 
 	// A key column name containing `"` or `\` -> ineligible: the SLQ order_by
 	// can't carry it to the SQL renderer intact, so the rows would arrive
-	// unsorted. Other special characters are fine.
-	for _, name := range []string{`a"b`, `a\b`} {
+	// unsorted. An empty name is ineligible too: SLQ rejects the selector `.""`.
+	// Other special characters are fine.
+	for _, name := range []string{`a"b`, `a\b`, ""} {
 		odd := tbl(col(name, kind.Int, true), col("val", kind.Text, false))
 		_, ok = pkMergeKey(odd, odd)
 		require.False(t, ok, name)

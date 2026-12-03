@@ -57,7 +57,7 @@ func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 
 // keyColEligible reports whether c can be a key column for key-aware merging:
 // it must be integer-kind and not nullable (see pkMergeKey), and its name must
-// not contain `"` or `\`.
+// be non-empty and not contain `"` or `\`.
 //
 // The name restriction exists because the merge orders rows with an SLQ
 // order_by, and the SLQ parser doesn't unescape a quoted selector: `."a\"b"`
@@ -65,9 +65,12 @@ func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 // ORDER BY then names a column that doesn't exist, and SQLite treats an
 // unknown double-quoted identifier as a string literal, so the rows silently
 // arrive unsorted and the merge reports wrong rows. Such a table falls back to
-// positional alignment instead, until the parser is fixed (#1487).
+// positional alignment instead, until the parser is fixed (#1487). SQLite also
+// permits an empty column name, but the SLQ parser rejects the empty selector
+// `.""`, which would abort the diff.
 func keyColEligible(c *metadata.Column) bool {
-	return c != nil && c.Kind == kind.Int && !c.Nullable && !strings.ContainsAny(c.Name, `"\`)
+	return c != nil && c.Kind == kind.Int && !c.Nullable &&
+		c.Name != "" && !strings.ContainsAny(c.Name, `"\`)
 }
 
 // pkColIndexes maps PK column names to their positions in a record described by
@@ -192,13 +195,20 @@ func mergeRecordsByKey(ctx context.Context, left, right <-chan record.Record,
 // so a surprising value triggers a clean error rather than a panic).
 //
 // The merge is only correct if these int64 values keep the equality and order
-// the database sorted the rows by. That holds for every driver except rqlite:
-// rqlite returns results as JSON, and gorqlite decodes every number as float64,
-// so an integer key beyond 2^53 loses precision. Two distinct keys can then
-// compare as equal, or the rows of a composite key arrive out of order, and the
-// diff reports rows as changed, added or removed when they aren't. This is
-// accepted until gorqlite decodes numbers exactly, which is planned upstream;
-// ordinary key values are unaffected. See coerceFloat64 in drivers/rqlite.
+// the database sorted the rows by. There are two known exceptions, both for
+// key values far outside the usual range; ordinary key values are unaffected:
+//
+//   - rqlite returns results as JSON, and gorqlite decodes every number as
+//     float64, so an integer key beyond 2^53 loses precision. Two distinct keys
+//     can then compare as equal, or the rows of a composite key arrive out of
+//     order. This is accepted until gorqlite decodes numbers exactly, which is
+//     planned upstream. See coerceFloat64 in drivers/rqlite.
+//   - MySQL BIGINT UNSIGNED is decoded with a wrapping int64 conversion, so a
+//     value of 2^63 or more compares as negative, out of the database's order.
+//     Tracked in #1390.
+//
+// In either case the diff can report rows as changed, added or removed when
+// they aren't.
 func compareIntKey(rec1, rec2 record.Record, idxs1, idxs2 []int) (int, error) {
 	for i, idx1 := range idxs1 {
 		v1, ok := rec1[idx1].(int64)

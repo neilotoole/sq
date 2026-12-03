@@ -732,9 +732,10 @@ func TestDiff_Data_PKAlignSortsRows(t *testing.T) {
 // SQLite treats the mangled, unknown identifier as a string literal, so the
 // rows arrived unsorted and the diff reported rows that are in both tables as
 // added and removed: here "+1,x", "+2,x" and "-1,x", where only "+2,x" is
-// right.
+// right. SQLite also permits an empty column name, whose selector `.""` SLQ
+// rejects outright, so the diff aborted with exit code 2.
 func TestDiff_Data_PKQuotedNameFallsBack(t *testing.T) {
-	for _, colName := range []string{`"a""b"`, `"a\b"`} {
+	for _, colName := range []string{`"a""b"`, `"a\b"`, `""`} {
 		t.Run(colName, func(t *testing.T) {
 			ddl := `CREATE TABLE t (` + colName + ` INT NOT NULL PRIMARY KEY, val TEXT)`
 			got, err := runSQLiteDiff(t, ddl, ddl,
