@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/typetest"
@@ -162,12 +163,8 @@ var duckTypeCases = []typetest.Case{
 		WithWantVal("1 year 2 months 3 days 04:05:06.789").
 		WithWantDefault("CAST('1 year 2 months 3 days 04:05:06.789' AS INTERVAL)"),
 
-	// candidate issue (#1388): UUID is kind text, but its values come back as a
-	// string of the raw 16 bytes, not the UUID's text form.
 	typetest.NewCase("uuid", "UUID", "00000000-0000-0000-0000-000000000000", "77777777-7777-7777-7777-777777777777",
-		"UUID", "UUID", kind.Text).
-		WithWantZero(strings.Repeat("\x00", 16)).
-		WithWantVal(strings.Repeat("w", 16)).
+		"UUID", "UUID", kind.UUID).
 		WithWantDefault("'77777777-7777-7777-7777-777777777777'"),
 
 	// candidate issue (#1388): JSON values come back as the Go formatting of the
@@ -232,10 +229,8 @@ var duckTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_current_date", "DATE", "current_date", typetest.NotNullOf[time.Time](),
 		"DATE", "DATE", kind.Date).
 		WithWantDefault("current_date"),
-	// candidate issue (#1388): the UUID reads back as its raw 16 bytes, as the
-	// uuid case does.
 	typetest.NewExprCase("expr_gen_random_uuid", "UUID", "gen_random_uuid()", typetest.NotNullOf[string](),
-		"UUID", "UUID", kind.Text).
+		"UUID", "UUID", kind.UUID).
 		WithWantDefault("gen_random_uuid()"),
 	typetest.NewExprCase("expr_random", "DOUBLE", "random()", typetest.NotNullOf[float64](),
 		"DOUBLE", "DOUBLE", kind.Float).
@@ -312,4 +307,24 @@ func TestDuckLiteral(t *testing.T) {
 		time.Date(2017, 7, 7, 7, 7, 7, 0, time.UTC))
 	require.True(t, ok)
 	require.Equal(t, "'2017-07-07 07:07:07+00:00'", got)
+}
+
+// TestUUID_Asymmetric checks that a UUID value, which the driver returns as 16
+// bytes in RFC order, reads back as canonical text, and that NULL reads back as
+// nil. The input has no symmetric byte pattern, so a wrong byte order would
+// show.
+func TestUUID_Asymmetric(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+
+	sink, err := th.QuerySQL(src, nil,
+		"SELECT '01234567-89AB-CDEF-0123-456789ABCDEF'::UUID AS u, NULL::UUID AS n")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, kind.UUID, sink.RecMeta[0].Kind())
+	require.Equal(t, kind.UUID, sink.RecMeta[1].Kind())
+	require.Equal(t, "01234567-89ab-cdef-0123-456789abcdef", sink.Recs[0][0])
+	require.Nil(t, sink.Recs[0][1])
 }
