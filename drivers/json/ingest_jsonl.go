@@ -169,7 +169,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 					return err
 				}
 
-				if err = execSchemaDelta(ctx, drvr, tx, proc.curSchema, newSchema); err != nil {
+				if err = job.execSchemaDelta(ctx, drvr, tx, proc.curSchema, newSchema); err != nil {
 					return err
 				}
 

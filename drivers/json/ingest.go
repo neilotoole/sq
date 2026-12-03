@@ -34,7 +34,11 @@ type ingestJob struct {
 	fromSrc  *source.Source
 	newRdrFn files.NewReaderFunc
 
-	stmtCache map[string]*driver.StmtExecer
+	// stmtCache holds the prepared insert statements, keyed by table name
+	// and then by insertion.stmtHash. A statement carries the column kinds
+	// of its table at the time it was prepared, so the statements for a
+	// table are dropped when the table's schema changes.
+	stmtCache map[string]map[string]*driver.StmtExecer
 
 	// sampleSize is the maximum number of values to
 	// sample to determine the kind of an element.
@@ -51,9 +55,21 @@ type ingestJob struct {
 // Close closes the ingestJob. In particular, it closes any cached statements.
 func (jb *ingestJob) Close() error {
 	var err error
-	for _, stmt := range jb.stmtCache {
+	for tbl := range jb.stmtCache {
+		err = errz.Append(err, jb.dropCachedStmts(tbl))
+	}
+	return err
+}
+
+// dropCachedStmts closes and removes the cached insert statements for tbl.
+// It must be called before the schema of tbl changes, because a cached
+// statement munges values for the column kinds it was prepared with.
+func (jb *ingestJob) dropCachedStmts(tbl string) error {
+	var err error
+	for _, stmt := range jb.stmtCache[tbl] {
 		err = errz.Append(err, stmt.Close())
 	}
+	delete(jb.stmtCache, tbl)
 	return err
 }
 
@@ -75,14 +91,18 @@ func (jb *ingestJob) execInsertions(ctx context.Context, drvr driver.SQLDriver,
 	)
 
 	for _, insert := range insertions {
-		if execer, ok = jb.stmtCache[insert.stmtHash]; !ok {
+		if execer, ok = jb.stmtCache[insert.tbl][insert.stmtHash]; !ok {
 			if execer, err = drvr.PrepareInsertStmt(ctx, db, insert.tbl, insert.cols, 1); err != nil {
 				return err
 			}
 
 			// Note that we don't close the execer here, because we cache it.
-			// It will be closed via ingestJob.Close.
-			jb.stmtCache[insert.stmtHash] = execer
+			// It will be closed via ingestJob.Close, or via
+			// ingestJob.dropCachedStmts if the table's schema changes.
+			if jb.stmtCache[insert.tbl] == nil {
+				jb.stmtCache[insert.tbl] = map[string]*driver.StmtExecer{}
+			}
+			jb.stmtCache[insert.tbl][insert.stmtHash] = execer
 		}
 
 		if err = execer.Munge(insert.vals); err != nil {
@@ -602,7 +622,8 @@ func (s *ingestSchema) getTable(name string) *schema.Table {
 // execSchemaDelta executes the schema delta between curSchema and newSchema.
 // That is, if curSchema is nil, then newSchema is created in the DB; if
 // newSchema has additional tables or columns, then those are created in the DB.
-func execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
+// The cached insert statements of each altered table are dropped.
+func (jb *ingestJob) execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	curSchema, newSchema *ingestSchema,
 ) error {
 	log := lg.FromContext(ctx)
@@ -633,6 +654,9 @@ func execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	}
 
 	for _, wantTbl := range alterTbls {
+		if err = jb.dropCachedStmts(wantTbl.Name); err != nil {
+			return err
+		}
 		oldTbl := curSchema.getTable(wantTbl.Name)
 		if err = execMaybeAlterTable(ctx, drvr, db, oldTbl, wantTbl); err != nil {
 			return err
