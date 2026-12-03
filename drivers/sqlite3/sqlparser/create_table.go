@@ -265,6 +265,12 @@ type ColDef struct {
 	// Type is the canonicalized column type.
 	Type string
 
+	// Collates holds the COLLATE constraints of the column definition, in
+	// the order they appear in the input. Each span covers the whole
+	// constraint, including any "CONSTRAINT name" prefix. SQLite uses the
+	// last COLLATE constraint of a column.
+	Collates []Span
+
 	// InputOffset is the byte offset of the column definition (Raw) in the
 	// input. The def ends at InputOffset+len(Raw).
 	InputOffset int
@@ -278,12 +284,6 @@ type ColDef struct {
 	// token ends at RawTypeOffset+len(RawType). Used by drivers to splice
 	// rewrites at exact positions without relying on substring matching.
 	RawTypeOffset int
-
-	// Collates holds the COLLATE constraints of the column definition, in
-	// the order they appear in the input. Each span covers the whole
-	// constraint, including any "CONSTRAINT name" prefix. SQLite uses the
-	// last COLLATE constraint of a column.
-	Collates []Span
 }
 
 // Span is a piece of the input, with its byte offset.

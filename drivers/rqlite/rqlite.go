@@ -1209,7 +1209,8 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	edits := make([]sqlparser.Edit, 0, len(colDefs)+1)
 	for i, colDef := range colDefs {
 		// len(colDefs) == len(kinds); see the colDefs construction above.
-		edits = append(edits, alterColTypeEdits(ogDDL, colDef, kinds[i])...) //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
+		knd := kinds[i] //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
+		edits = append(edits, alterColTypeEdits(ogDDL, colDef, knd)...)
 	}
 	edits = append(edits, sqlparser.Edit{
 		Start:       tblIdent.TableOffset,
