@@ -62,10 +62,10 @@ Serially means nothing else either: tests from another `go test` process using t
 fail the check too.
 
 Tables a test creates with its own SQL, rather than through the `Helper`, aren't in the `Created`
-list. If such a table has a scratch name and leaks, `DiffDB` doesn't catch it. On MySQL, SQL
-Server, ClickHouse and Oracle, the harness's stale scratch-table sweep drops a leaked
-`stringz.UniqTableName` table once it's more than an hour old (see `sweepStaleScratchTables` in
-`testh.go`).
+list. If such a table has a scratch name and leaks, `DiffDB` doesn't catch it. With
+`SQ_TEST_SCRATCH_SWEEP=true`, the harness's stale scratch-table sweep drops a leaked
+`stringz.UniqTableName` table once it's more than an hour old (see
+[`docs/SAKILA.md`](../../docs/SAKILA.md#running-external-engines-locally)).
 
 ## Using it elsewhere
 

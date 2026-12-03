@@ -609,13 +609,21 @@ func (h *Helper) OpenDB(src *source.Source) *sql.DB {
 // than Open, as the Grip returned by Open can be closed by test code,
 // potentially causing problems during Cleanup.
 func (h *Helper) openNew(src *source.Source) driver.Grip {
-	h.Log().Debug("openNew", lga.Src, src)
-	reg := h.Registry()
-	drvr, err := reg.DriverFor(src.Type)
-	require.NoError(h.T, err)
-	grip, err := drvr.Open(h.Context, src, driver.ModeReadWrite)
+	grip, err := h.openNewE(h.Context, src)
 	require.NoError(h.T, err)
 	return grip
+}
+
+// openNewE is like openNew, but returns an error instead of failing the
+// test. Code that runs from h.Cleanup uses it: a require failure there
+// would call FailNow and skip the remaining cleanups.
+func (h *Helper) openNewE(ctx context.Context, src *source.Source) (driver.Grip, error) {
+	h.Log().Debug("openNew", lga.Src, src)
+	drvr, err := h.Registry().DriverFor(src.Type)
+	if err != nil {
+		return nil, err
+	}
+	return drvr.Open(ctx, src, driver.ModeReadWrite)
 }
 
 // SQLDriverFor is a convenience method to get src's driver.SQLDriver.
@@ -670,7 +678,7 @@ func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.
 	h.recordTblCreated(src, tblDef.Name)
 
 	if dropAfter {
-		h.Cleanup.Add(func() { h.DropTable(src, tablefq.From(tblDef.Name)) })
+		h.Cleanup.AddE(func() error { return h.dropTableE(src, tablefq.From(tblDef.Name)) })
 	}
 
 	if len(data) == 0 {
@@ -762,9 +770,33 @@ func (h *Helper) CopyTable(
 	fromTable, toTable tablefq.T,
 	copyData bool,
 ) string {
-	if lo.IsEmpty(toTable) {
+	generated := lo.IsEmpty(toTable)
+	if generated {
 		toTable = fromTable
 		toTable.Table = stringz.UniqTableName(fromTable.Table)
+	}
+
+	// trackDest records toTable for DiffDB and registers its drop.
+	trackDest := func() {
+		if toTable.Schema == "" {
+			// Record only tables copied into the current/default schema:
+			// a table copied into another schema doesn't show up in the
+			// current schema's metadata, so DiffDB couldn't verify it.
+			h.recordTblCreated(src, toTable.Table)
+		}
+		if dropAfter {
+			h.Cleanup.AddE(func() error { return h.dropTableE(src, toTable) })
+		}
+	}
+
+	if generated {
+		// A generated name can't belong to an existing table, so track it
+		// before copying. Some drivers create the table and then copy the
+		// rows in a separate statement (ClickHouse runs CREATE TABLE, then
+		// INSERT ... SELECT): if the copy fails partway, the table must
+		// still be dropped. The drop is if-exists, so it's harmless if the
+		// table was never created.
+		trackDest()
 	}
 
 	grip := h.openNew(src)
@@ -781,14 +813,11 @@ func (h *Helper) CopyTable(
 		copyData,
 	)
 	require.NoError(h.T, err)
-	if toTable.Schema == "" {
-		// Record only tables copied into the current/default schema:
-		// a table copied into another schema doesn't show up in the
-		// current schema's metadata, so DiffDB couldn't verify it.
-		h.recordTblCreated(src, toTable.Table)
-	}
-	if dropAfter {
-		h.Cleanup.Add(func() { h.DropTable(src, toTable) })
+	if !generated {
+		// An explicitly named destination is tracked only once the copy
+		// has succeeded: if the copy failed, the table may be one that
+		// already existed, and must not be dropped.
+		trackDest()
 	}
 
 	h.Log().Debug(
@@ -802,16 +831,32 @@ func (h *Helper) CopyTable(
 	return toTable.Table
 }
 
-// DropTable drops tbl from src.
+// DropTable drops tbl from src, if it exists.
 func (h *Helper) DropTable(src *source.Source, tbl tablefq.T) {
-	grip := h.openNew(src)
+	require.NoError(h.T, h.dropTableE(src, tbl))
+}
+
+// dropTableE drops tbl from src, if it exists. Unlike DropTable, it returns
+// an error instead of failing the test, so that it can be registered with
+// h.Cleanup.AddE: a failed drop is reported by Helper.Close, and the
+// remaining cleanups still run.
+func (h *Helper) dropTableE(src *source.Source, tbl tablefq.T) error {
+	grip, err := h.openNewE(h.Context, src)
+	if err != nil {
+		return err
+	}
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
 	db, err := grip.DB(h.Context)
-	require.NoError(h.T, err)
+	if err != nil {
+		return err
+	}
 
-	require.NoError(h.T, grip.SQLDriver().DropTable(h.Context, db, tbl, true))
+	if err = grip.SQLDriver().DropTable(h.Context, db, tbl, true); err != nil {
+		return err
+	}
 	h.Log().Debug("Dropped table", lga.Target, source.Target(src, tbl.Table))
+	return nil
 }
 
 // QuerySQL uses libsq.QuerySQL to execute SQL query
@@ -1061,12 +1106,7 @@ func (h *Helper) DiffDB(src *source.Source) {
 // returns errors rather than failing the test, because it runs from the
 // cleanup chain, where FailNow would skip the remaining cleanups.
 func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diffdb.Table, error) {
-	drvr, err := h.Registry().DriverFor(src.Type)
-	if err != nil {
-		return nil, err
-	}
-
-	grip, err := drvr.Open(ctx, src, driver.ModeReadWrite)
+	grip, err := h.openNewE(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -1130,9 +1170,28 @@ func isScratchTableName(name string) bool {
 	return scratchTableNameRe.MatchString(name)
 }
 
-// envScratchSweep is the envar that controls the stale scratch-table
-// sweep performed by Helper.Source for external test sources. The sweep
-// is enabled by default; set the envar to false to disable it.
+// sakilaSweepTables are the tables that isSakilaDB requires.
+var sakilaSweepTables = []string{sakila.TblActor, sakila.TblFilmActor, sakila.TblPayment}
+
+// isSakilaDB reports whether db's current schema holds the sakila tables
+// listed in sakilaSweepTables. The stale scratch-table sweep uses it to
+// avoid dropping tables in a database that isn't a sakila fixture.
+func isSakilaDB(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB) (bool, error) {
+	for _, tbl := range sakilaSweepTables {
+		exists, err := drvr.TableExists(ctx, db, tbl)
+		if err != nil {
+			return false, err
+		}
+		if !exists {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// envScratchSweep is the envar that enables the stale scratch-table sweep
+// performed by Helper.Source for external test sources. The sweep is off by
+// default; set the envar to true to enable it.
 const envScratchSweep = "SQ_TEST_SCRATCH_SWEEP"
 
 var (
@@ -1206,8 +1265,14 @@ AND NOT is_temporary AND metadata_modification_time < now() - INTERVAL 1 HOUR`
 // for anywhere near that long. Backends that don't expose table creation
 // time (Postgres, rqlite) are not swept.
 //
+// The sweep drops tables, and the name pattern and age show only that a
+// table looks harness-generated, not that the harness created it. A
+// handle's location comes from an envar or a config file, so it could
+// point at a database that isn't a disposable fixture. So the sweep is off
+// unless envar SQ_TEST_SCRATCH_SWEEP is true, and it skips a database that
+// doesn't hold the sakila tables (see isSakilaDB).
+//
 // The sweep is best-effort housekeeping: errors are logged, never failed.
-// Set envar SQ_TEST_SCRATCH_SWEEP=false to disable the sweep.
 //
 // sweepStaleScratchTables is called by Helper.Source without h.mu held,
 // because the sweep performs slow database I/O. It synchronizes via
@@ -1217,10 +1282,8 @@ AND NOT is_temporary AND metadata_modification_time < now() - INTERVAL 1 HOUR`
 // whose sweep is still running. A sweep that fails to enumerate the schema
 // is retried by the next caller (see sweepState).
 func (h *Helper) sweepStaleScratchTables(src *source.Source) {
-	if v, ok := os.LookupEnv(envScratchSweep); ok {
-		if b, err := stringz.ParseBool(strings.TrimSpace(v)); err == nil && !b {
-			return
-		}
+	if !proj.BoolEnvar(envScratchSweep) {
+		return
 	}
 
 	query := staleScratchTableQuery(src.Type)
@@ -1262,6 +1325,17 @@ func (h *Helper) doSweepStaleScratchTables(src *source.Source, query string) boo
 	if err != nil {
 		log.Warn("Scratch table sweep: failed to get DB", lga.Err, err)
 		return false
+	}
+
+	isSakila, err := isSakilaDB(h.Context, drvr, db)
+	if err != nil {
+		log.Warn("Scratch table sweep: failed to check for sakila tables", lga.Err, err)
+		return false
+	}
+	if !isSakila {
+		// Latch done: the database won't grow sakila tables mid-run.
+		log.Warn("Scratch table sweep: skipped: the database doesn't hold the sakila tables")
+		return true
 	}
 
 	rows, err := db.QueryContext(h.Context, query)

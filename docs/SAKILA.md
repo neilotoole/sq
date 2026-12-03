@@ -134,6 +134,14 @@ source <(./sakila-start-local.sh postgres mysql)   # just these two
 Tests for an engine that isn't running skip themselves, since its envar is unset.
 `make test-short` skips everything that needs a container.
 
+Tests drop the scratch tables they create, but a killed test run (Ctrl-C, an IDE stop button)
+skips that cleanup, and the tables stay on a container you keep running. Set
+`SQ_TEST_SCRATCH_SWEEP=true` to have the test harness drop leftover scratch tables, at most once
+per run for each source. It only drops tables with a harness-generated name (`<base>__<8 chars>`)
+that are more than an hour old, and only in a database that holds the sakila tables. It works on
+MySQL, SQL Server, ClickHouse and Oracle; Postgres and rqlite don't record when a table was
+created, so they're skipped. Containers you start fresh for each run don't need it.
+
 ## CI
 
 In CI, the same matrix drives the reusable **DB integration** workflow

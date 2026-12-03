@@ -7,7 +7,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/testsrc"
 )
 
 // TestScratchTableNamePatterns verifies the name patterns that DiffDB and the
@@ -49,5 +52,52 @@ func TestScratchTableNamePatterns(t *testing.T) {
 		upper := strings.ToUpper(name)
 		require.False(t, isScratchTableName(upper), "stable name %q", upper)
 		require.False(t, staleScratchTableNameRe.MatchString(upper), "stable name %q", upper)
+	}
+}
+
+// TestIsSakilaDB verifies the check that stops the stale scratch-table
+// sweep from dropping tables in a database that isn't a sakila fixture.
+func TestIsSakilaDB(t *testing.T) {
+	testCases := []struct {
+		handle string
+		want   bool
+	}{
+		{handle: sakila.SL3, want: true},
+		{handle: sakila.Duck, want: true},
+		// misc.db is a copy of sakila with extra tables.
+		{handle: testsrc.MiscDB, want: true},
+		{handle: testsrc.EmptyDB, want: false},
+		{handle: testsrc.BlobDB, want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.handle, func(t *testing.T) {
+			th := New(t)
+			src := th.Source(tc.handle)
+			got, err := isSakilaDB(th.Context, th.SQLDriverFor(src), th.OpenDB(src))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestSweepStaleScratchTables_OffByDefault verifies that the sweep does
+// nothing unless SQ_TEST_SCRATCH_SWEEP is true. The source is never
+// opened: with the sweep off, sweepStaleScratchTables returns before it
+// registers the handle in scratchSweeps.
+func TestSweepStaleScratchTables_OffByDefault(t *testing.T) {
+	for _, val := range []string{"", "false", "0", "not-a-bool"} {
+		t.Run("envar="+val, func(t *testing.T) {
+			t.Setenv(envScratchSweep, val)
+			th := New(t)
+			src := &source.Source{
+				Handle:   "@sweep_off_" + stringz.Uniq8(),
+				Type:     drivertype.MySQL,
+				Location: "mysql://sakila:p_ssW0rd@localhost:1/sakila",
+			}
+			th.sweepStaleScratchTables(src)
+			_, registered := scratchSweeps.Load(src.Handle)
+			require.False(t, registered, "sweep ran with %s=%q", envScratchSweep, val)
+		})
 	}
 }
