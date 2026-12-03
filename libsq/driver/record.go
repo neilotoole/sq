@@ -114,11 +114,10 @@ func (x *StmtExecer) Exec(ctx context.Context, args ...any) (affected int64, err
 // is idempotent: calling it again is a no-op that returns nil.
 //
 // Close is nil-safe: if stmt is nil, Close closes only x. This supports
-// drivers (e.g. ClickHouse) that bypass
-// PrepareContext() and pass nil for stmt to NewStmtExecer. ClickHouse
-// mutations (ALTER TABLE UPDATE) are asynchronous and RowsAffected()
-// returns 0; the driver uses ExecContext() directly instead of a
-// prepared statement, so stmt is nil.
+// drivers that execute directly rather than via a prepared statement,
+// and so pass nil for stmt to NewStmtExecer. For example, the ClickHouse
+// driver executes ALTER TABLE UPDATE with ExecContext(), because
+// clickhouse-go's PrepareContext() rejects it.
 func (x *StmtExecer) Close() error {
 	if x.closed.Swap(true) || x.stmt == nil {
 		return nil
