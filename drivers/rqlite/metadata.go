@@ -96,7 +96,7 @@ func setScanType(ctx context.Context, colType *record.ColumnTypeData) {
 			lga.DBType, colType.DatabaseTypeName,
 		)
 		scanType = sqlz.RTypeAny
-	case kind.Text:
+	case kind.Text, kind.UUID:
 		scanType = sqlz.RTypeNullString
 	case kind.Decimal:
 		scanType = sqlz.RTypeNullDecimal
@@ -238,6 +238,8 @@ func DBTypeForKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Time:
 		return "TIME"
+	case kind.UUID:
+		return "UUID"
 	}
 }
 

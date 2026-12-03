@@ -678,7 +678,7 @@ func (d *driveri) RecordMeta(
 func (d *driveri) setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind) {
 	// For nullable columns, use nullable scan types
 	switch knd {
-	case kind.Null, kind.Text, kind.Unknown:
+	case kind.Null, kind.Text, kind.Unknown, kind.UUID:
 		colTypeData.ScanType = sqlz.RTypeNullString
 	case kind.Int:
 		colTypeData.ScanType = sqlz.RTypeNullInt64

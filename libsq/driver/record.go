@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/templatez"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
 // NewRecordFunc is invoked on a query result row (scanRow) to
@@ -424,6 +425,15 @@ func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta) InsertMungeFun
 func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 	// REVISIT: do we need to do special handling for kind.Datetime
 	//  and kind.Time (e.g. "00:00" for time)?
+	if destMeta[i].Kind() == kind.UUID {
+		// A UUID column known to be NOT NULL gets the nil UUID, because
+		// an empty string is not a valid value for a native UUID type.
+		if nullable, ok := destMeta[i].Nullable(); ok && !nullable {
+			rec[i] = uuidz.Nil
+			return
+		}
+	}
+
 	z := reflect.Zero(destMeta[i].ScanType()).Interface()
 	rec[i] = z
 }

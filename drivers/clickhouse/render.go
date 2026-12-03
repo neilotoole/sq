@@ -55,6 +55,7 @@ func tblfmt[T string | tablefq.T](tbl T) string {
 //	kind.Date    -> Date
 //	kind.Time    -> DateTime (ClickHouse has no separate time-only type)
 //	kind.Bytes   -> String (binary data stored as String)
+//	kind.UUID    -> UUID
 //
 // This is the inverse of kindFromClickHouseType in metadata.go, though not
 // a perfect round-trip since multiple ClickHouse types map to single sq kinds.
@@ -78,6 +79,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DateTime"
 	case kind.Bytes:
 		return "String" // Binary data as String
+	case kind.UUID:
+		return "UUID"
 	}
 	return "String"
 }

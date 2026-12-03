@@ -1027,6 +1027,9 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s",
 		stringz.DoubleQuote(tbl), stringz.DoubleQuote(col), DBTypeForKind(knd))
+	if knd == kind.UUID {
+		q += " COLLATE NOCASE"
+	}
 	_, err := db.ExecContext(ctx, q)
 	if err != nil {
 		return errz.Wrapf(errw(err), "rqlite: alter table: failed to add column {%s} to table {%s}", col, tbl)

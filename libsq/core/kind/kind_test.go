@@ -25,6 +25,7 @@ func TestKind(t *testing.T) {
 		kind.Date:     "date",
 		kind.Time:     "time",
 		kind.Bytes:    "bytes",
+		kind.UUID:     "uuid",
 	}
 
 	for knd, testText := range testCases {
@@ -45,6 +46,10 @@ func TestKind(t *testing.T) {
 			require.True(t, knd == dt2)
 		})
 	}
+
+	var uk kind.Kind
+	require.NoError(t, uk.UnmarshalText([]byte("UUID")))
+	require.Equal(t, kind.UUID, uk)
 
 	d := kind.Kind(666)
 	bytes, err := d.MarshalText()

@@ -137,6 +137,11 @@ func setScanType(ctx context.Context, colType *record.ColumnTypeData) {
 
 	case kind.Time:
 		scanType = sqlz.RTypeNullString
+
+	case kind.UUID:
+		// go-sqlite3 scans both TEXT and BLOB into sql.NullString, so
+		// leave the scan type open and let the driver distinguish them.
+		scanType = sqlz.RTypeAny
 	}
 
 	colType.ScanType = scanType
@@ -277,6 +282,8 @@ func DBTypeForKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Time:
 		return "TIME"
+	case kind.UUID:
+		return "UUID"
 	}
 }
 

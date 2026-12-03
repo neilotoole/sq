@@ -193,6 +193,8 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			wantWidth = 16
 		case kind.Text:
 			wantWidth = 32
+		case kind.UUID:
+			wantWidth = 36
 		case kind.Decimal:
 			wantWidth = 20
 		default:

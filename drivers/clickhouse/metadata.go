@@ -1138,11 +1138,12 @@ func convertArrayToString(val any) any {
 //	Time        | sql.NullTime     | time.Time
 //	Decimal     | NullDecimal      | string
 //	Bytes       | []byte           | []byte
+//	UUID        | sql.NullString   | string
 func setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind, nullable bool) {
 	if nullable {
 		// Use nullable scan types to properly handle NULL values
 		switch knd {
-		case kind.Unknown, kind.Null, kind.Text:
+		case kind.Unknown, kind.Null, kind.Text, kind.UUID:
 			colTypeData.ScanType = sqlz.RTypeNullString
 		case kind.Decimal:
 			colTypeData.ScanType = sqlz.RTypeNullDecimal
@@ -1162,7 +1163,7 @@ func setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind, nullable boo
 
 	// Non-nullable columns use regular scan types
 	switch knd {
-	case kind.Unknown, kind.Null, kind.Text, kind.Decimal:
+	case kind.Unknown, kind.Null, kind.Text, kind.Decimal, kind.UUID:
 		colTypeData.ScanType = sqlz.RTypeString
 	case kind.Int:
 		colTypeData.ScanType = sqlz.RTypeInt64

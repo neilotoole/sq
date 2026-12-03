@@ -34,6 +34,9 @@ func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, c
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s ",
 		stringz.DoubleQuote(tbl), stringz.DoubleQuote(col)) + DBTypeForKind(knd)
+	if knd == kind.UUID {
+		q += " COLLATE NOCASE"
+	}
 
 	_, err := db.ExecContext(ctx, q)
 	if err != nil {

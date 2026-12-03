@@ -100,6 +100,7 @@ func TestDBTypeForKind(t *testing.T) {
 		kind.Datetime: "DATETIME",
 		kind.Date:     "DATE",
 		kind.Time:     "TIME",
+		kind.UUID:     "UUID",
 		kind.Unknown:  "TEXT",
 		kind.Null:     "TEXT",
 	}
