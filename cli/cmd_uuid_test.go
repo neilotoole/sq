@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/testsrc"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -422,6 +423,52 @@ func TestKindUUID_CrossSourceJoin(t *testing.T) {
 					require.ElementsMatch(t, tc.wantIDs, gotIDs)
 				})
 			}
+		})
+	}
+}
+
+// TestKindUUID_CrossSourceJoinDeclaredBinary pins the collation of a SQLite
+// column declared "UUID COLLATE BINARY" in a join with a TEXT column that
+// holds the same value in uppercase. Within one source, the join runs in
+// SQLite with the declared collation, so it is case-sensitive and matches
+// nothing. Across two sources, both tables are copied to the scratch DB,
+// where the kind.UUID column is declared COLLATE NOCASE whatever its
+// collation in the source, so with that column as the left operand the join
+// ignores case and matches. This is documented behavior.
+func TestKindUUID_CrossSourceJoinDeclaredBinary(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	uSrc, otherSrc := th.Source(sakila.SL3), th.Source(testsrc.EmptyDB)
+
+	uTbl := stringz.UniqTableName("test_uuid_binary_u")
+	th.ExecSQL(uSrc, fmt.Sprintf("CREATE TABLE %q (uid INTEGER, u UUID COLLATE BINARY)", uTbl))
+	th.Cleanup.Add(func() { th.DropTable(uSrc, tablefq.From(uTbl)) })
+	th.ExecSQL(uSrc, fmt.Sprintf("INSERT INTO %q (uid, u) VALUES (1, 'local-code')", uTbl))
+
+	sTbl := stringz.UniqTableName("test_uuid_binary_s")
+	for _, src := range []*source.Source{uSrc, otherSrc} {
+		th.ExecSQL(src, fmt.Sprintf("CREATE TABLE %q (sid INTEGER, s TEXT)", sTbl))
+		th.Cleanup.Add(func() { th.DropTable(src, tablefq.From(sTbl)) })
+		th.ExecSQL(src, fmt.Sprintf("INSERT INTO %q (sid, s) VALUES (10, 'LOCAL-CODE')", sTbl))
+	}
+
+	testCases := []struct {
+		name     string
+		sHandle  string
+		wantRecs int
+	}{
+		{name: "same_source", sHandle: uSrc.Handle, wantRecs: 0},
+		{name: "cross_source", sHandle: otherSrc.Handle, wantRecs: 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			slq := fmt.Sprintf("%s.%s | join(%s.%s, .u == .s) | .uid, .sid",
+				uSrc.Handle, uTbl, tc.sHandle, sTbl)
+			sink, err := th.QuerySLQ(slq, nil)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, tc.wantRecs)
 		})
 	}
 }
