@@ -114,9 +114,21 @@ func (v *parseTreeVisitor) VisitExprElement(ctx *slq.ExprElementContext) any {
 	}
 
 	if node.alias == "" {
-		node.alias = ctx.GetText()
-		node.alias = stringz.StripDoubleQuote(node.alias)
-		node.alias = strings.TrimPrefix(node.alias, "_")
+		text := ctx.GetText()
+		if len(node.exprNode.children) == 1 {
+			if lit, ok := node.exprNode.children[0].(*LiteralNode); ok && lit.LiteralType() == LiteralString {
+				if len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
+					decoded, err := stringz.DecodeStringLiteralBody(text[1 : len(text)-1])
+					if err != nil {
+						return err
+					}
+					text = decoded
+				}
+			}
+		} else {
+			text = stringz.StripDoubleQuote(text)
+		}
+		node.alias = strings.TrimPrefix(text, "_")
 	}
 
 	return v.cur.AddChild(node)

@@ -2,11 +2,11 @@ package ast
 
 import (
 	"fmt"
-	"strings"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
@@ -353,14 +353,17 @@ func extractSelVal(ctx antlr.ParseTree) (string, error) {
 	// Trim the leading period, e.g. ".first_name" -> "first_name".
 	wip := original[1:]
 
-	// Remove quotes if applicable.
+	// Remove quotes and decode escapes if applicable.
 	if wip[0] == '"' {
-		if wip[len(wip)-1] != '"' {
+		if len(wip) < 2 || wip[len(wip)-1] != '"' {
 			return "", errorf("illegal selector expression: unmatched quotes on string: %s", original)
 		}
 
-		wip = strings.TrimPrefix(wip, `"`)
-		wip = strings.TrimSuffix(wip, `"`)
+		var err error
+		wip, err = stringz.DecodeStringLiteralBody(wip[1 : len(wip)-1])
+		if err != nil {
+			return "", err
+		}
 
 		if len(wip) == 0 {
 			return "", errorf("invalid selector expression: too short: %s", original)
