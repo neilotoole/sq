@@ -12,6 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -57,6 +58,10 @@ func TestQuerySQL_Smoke(t *testing.T) {
 		},
 		{
 			handle:     sakila.My,
+			fieldTypes: wantActorFieldTypes,
+		},
+		{
+			handle:     sakila.Maria,
 			fieldTypes: wantActorFieldTypes,
 		},
 		{
@@ -164,31 +169,6 @@ func TestQuerySQL_Count(t *testing.T) { //nolint:tparallel
 	}
 }
 
-// TestQuerySQL_OracleFractionalNumber guards #844 for native sq sql: on Oracle a
-// computed NUMBER with a fractional value (division, AVG) reports a bare NUMBER with
-// no integer scale, so it must surface as decimal and not crash an int64 scan. This
-// is the native counterpart to the SLQ coverage in TestQuery_oracle_fractionalNumber.
-func TestQuerySQL_OracleFractionalNumber(t *testing.T) {
-	th := testh.New(t)
-	src := th.Source(sakila.Ora) // skips the test if Oracle is not configured.
-
-	requireDecimal := func(sink *testh.RecordSink, want string) {
-		t.Helper()
-		require.Equal(t, 1, len(sink.Recs))
-		v, ok := sink.Recs[0][0].(decimal.Decimal)
-		require.Truef(t, ok, "want decimal.Decimal, got %T", sink.Recs[0][0])
-		require.Equal(t, want, stringz.FormatDecimal(v))
-	}
-
-	sink, err := th.QuerySQL(src, nil, "SELECT actor_id/8 AS q FROM actor WHERE actor_id = 58")
-	require.NoError(t, err)
-	requireDecimal(sink, "7.25")
-
-	sink, err = th.QuerySQL(src, nil, "SELECT AVG(actor_id) AS q FROM actor")
-	require.NoError(t, err)
-	requireDecimal(sink, "100.5")
-}
-
 // TestJoinDuplicateColNamesAreRenamed verifies that sq correctly handles JOIN
 // queries that produce duplicate column names in the result set.
 //
@@ -292,6 +272,10 @@ func TestDBExecContext_DDL_CREATE(t *testing.T) {
 			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 		},
 		{
+			handle:    sakila.Maria,
+			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+		},
+		{
 			handle:    sakila.MS,
 			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name NVARCHAR(MAX))`,
 		},
@@ -311,12 +295,15 @@ func TestDBExecContext_DDL_CREATE(t *testing.T) {
 			db, err := grip.DB(th.Context)
 			require.NoError(t, err)
 
+			// Register the drop before creating the table: if an assertion
+			// below fails, the table must still be reaped from the shared
+			// container. Helper.DropTable uses ifExists semantics, so it's
+			// a no-op if the table was never created.
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tableName)) })
+
 			result, err := db.ExecContext(th.Context, tc.createSQL)
 			require.NoError(t, err)
 			require.NotNil(t, result)
-			t.Cleanup(func() {
-				_, _ = db.ExecContext(th.Context, `DROP TABLE IF EXISTS `+tableName)
-			})
 
 			// Verify table was created by querying it.
 			var count int
@@ -387,6 +374,11 @@ func TestDBExecContext_DML_INSERT(t *testing.T) {
 		},
 		{
 			handle:           sakila.My,
+			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+			wantAffectedRows: 2,
+		},
+		{
+			handle:           sakila.Maria,
 			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 			wantAffectedRows: 2,
 		},
@@ -500,6 +492,11 @@ func TestDBExecContext_DML_UPDATE(t *testing.T) {
 		},
 		{
 			handle:           sakila.My,
+			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+			wantAffectedRows: 2,
+		},
+		{
+			handle:           sakila.Maria,
 			createSQL:        `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 			wantAffectedRows: 2,
 		},
@@ -626,6 +623,10 @@ func TestExecSQL_DDL_DML(t *testing.T) {
 			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
 		},
 		{
+			handle:    sakila.Maria,
+			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name TEXT)`,
+		},
+		{
 			handle:    sakila.MS,
 			createSQL: `CREATE TABLE ` + tableName + ` (id INTEGER, name NVARCHAR(MAX))`,
 		},
@@ -674,6 +675,13 @@ func TestExecSQL_DDL_DML(t *testing.T) {
 		t.Run(tc.handle, func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(tc.handle)
+
+			// Register the drop before creating the table: if any of the
+			// DML steps below fails, the final DROP TABLE statement never
+			// executes, and the table must still be reaped from the shared
+			// container. Helper.DropTable uses ifExists semantics, so it's
+			// a no-op when the inline drop already ran.
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tableName)) })
 
 			// Test CREATE TABLE
 			affected := th.ExecSQL(src, tc.createSQL)

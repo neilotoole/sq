@@ -1,0 +1,3 @@
+exit=1
+
+Error: expected SourceRepositoryRef to be refs/tags/v0.55.0, got refs/tags/v0.56.0

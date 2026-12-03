@@ -1,11 +1,14 @@
 name: DB integration (PR)
 
 # Path-selected DB integration legs for pull requests (gh #1133):
-#   drivers/<engine>/**             -> that engine at bookends (latest + oldest)
+#   drivers/<engine>/**             -> that engine at bookends (newest + oldest)
 #   DB workflows, matrix scripts,   -> every engine at bookends (a smoke test
 #   .github/sakila-db.json             of the CI machinery itself)
 # Engine names come from the keys of .github/sakila-db.json, which are the
-# drivers/<engine>/ directory names, so there is no path list to maintain.
+# drivers/<engine>/ directory names, so there is no path list to maintain. An
+# engine served by another engine's driver names it with a "driver" field:
+# mariadb has "driver": "mysql", so a drivers/mysql/ change selects both mysql
+# and mariadb.
 #
 # An embedded-driver change (e.g. drivers/duckdb/) matches the trigger but
 # selects nothing, and the run job is skipped. db-integration.yml fails loudly
@@ -62,7 +65,8 @@ jobs:
             sel='{"*":["bookends"]}'
           else
             for e in $(jq -r 'keys[]' .github/sakila-db.json); do
-              if grep -Eq "^drivers/${e}/" <<<"$files"; then
+              d=$(jq -r --arg e "$e" '.[$e].driver // $e' .github/sakila-db.json)
+              if grep -Eq "^drivers/${d}/" <<<"$files"; then
                 sel=$(jq -c --arg e "$e" '. + {($e): ["bookends"]}' <<<"$sel")
               fi
             done

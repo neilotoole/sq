@@ -1,0 +1,2 @@
+exit=1
+failed to request manifest head ghcr.io/neilotoole/sq:v0.0.0-nope: request failed: not found [http 404]: 

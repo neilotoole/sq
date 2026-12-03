@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       # Each engine input is a comma-separated list of selectors: explicit tags
-      # (18, 5.7), latest, oldest, bookends (latest + oldest) or all. Default ""
+      # (18, 5.7), latest, newest, oldest, bookends (newest + oldest) or all. Default ""
       # so a blank engine is skipped (see the select(.value != "") filter
       # below). "Every engine" is db-scheduled.yml's job: dispatch that with
       # mode=bookends or mode=all. A dispatch here names the engines it wants.
@@ -31,6 +31,11 @@ on:
         default: "",
       }
       mysql: { description: "mysql selectors (comma-sep; blank=skip)", type: string, default: "" }
+      mariadb: {
+        description: "mariadb selectors (comma-sep; blank=skip)",
+        type: string,
+        default: "",
+      }
       sqlserver: {
         description: "sqlserver selectors (comma-sep; blank=skip)",
         type: string,
@@ -65,6 +70,7 @@ jobs:
         env:
           INPUT_POSTGRES: ${{ inputs.postgres   || github.event.inputs.postgres }}
           INPUT_MYSQL: ${{ inputs.mysql      || github.event.inputs.mysql }}
+          INPUT_MARIADB: ${{ inputs.mariadb    || github.event.inputs.mariadb }}
           INPUT_SQLSERVER: ${{ inputs.sqlserver  || github.event.inputs.sqlserver }}
           INPUT_CLICKHOUSE: ${{ inputs.clickhouse || github.event.inputs.clickhouse }}
           INPUT_ORACLE: ${{ inputs.oracle     || github.event.inputs.oracle }}
@@ -82,11 +88,12 @@ jobs:
             sel=$(jq -cn \
               --arg postgres   "$INPUT_POSTGRES" \
               --arg mysql      "$INPUT_MYSQL" \
+              --arg mariadb    "$INPUT_MARIADB" \
               --arg sqlserver  "$INPUT_SQLSERVER" \
               --arg clickhouse "$INPUT_CLICKHOUSE" \
               --arg oracle     "$INPUT_ORACLE" \
               --arg rqlite     "$INPUT_RQLITE" '
-              {postgres:$postgres, mysql:$mysql, sqlserver:$sqlserver,
+              {postgres:$postgres, mysql:$mysql, mariadb:$mariadb, sqlserver:$sqlserver,
                clickhouse:$clickhouse, oracle:$oracle, rqlite:$rqlite}
               | to_entries | map(select(.value != ""))
               | map({key:.key, value:(.value | split(",")
@@ -94,9 +101,8 @@ jobs:
               | from_entries')
           fi
           # dedup-db-matrix.sh collapses tags that resolve to the same image
-          # (e.g. a dispatch naming both "latest" and "18" for postgres, or
-          # "bookends" on a single-tag engine) so the image is tested once, not
-          # twice. It's best-effort: an unresolvable digest leaves the entry in
+          # (e.g. a dispatch naming both "latest" and "18" for postgres) so the
+          # image is tested once, not twice. It's best-effort: an unresolvable digest leaves the entry in
           # place rather than dropping coverage.
           inc=$(scripts/build-db-matrix.sh "$sel" | scripts/dedup-db-matrix.sh)
           matrix="{\"include\":$inc}"
@@ -115,7 +121,7 @@ jobs:
     needs: setup
     if: ${{ fromJSON(needs.setup.outputs.matrix).include[0] != null }}
     # Concise name; without this the matrix auto-appends every include field
-    # (image, port, env) to the job title.
+    # (image, port, container_port, env) to the job title.
     name: test ${{ matrix.engine }}:${{ matrix.tag }}
     runs-on: ubuntu-24.04
     strategy:
@@ -125,7 +131,7 @@ jobs:
       db:
         image: ${{ matrix.image }}
         ports:
-          - ${{ matrix.port }}:${{ matrix.port }}
+          - ${{ matrix.port }}:${{ matrix.container_port }}
     steps:
       - uses: actions/checkout@v7
         with:

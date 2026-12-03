@@ -247,7 +247,8 @@ func (op String) Default() string {
 }
 
 // Get returns op's value in o. If o is nil, or no value
-// is set, op's default value is returned.
+// is set, op's default value is returned. The default is also returned if
+// the value can't be converted to string, or if op's validator rejects it.
 func (op String) Get(o Options) string {
 	if o == nil {
 		return op.defaultVal
@@ -260,6 +261,10 @@ func (op String) Get(o Options) string {
 
 	s, err := op.convert(v)
 	if err != nil {
+		return op.defaultVal
+	}
+
+	if op.validFn != nil && op.validFn(s) != nil {
 		return op.defaultVal
 	}
 
@@ -315,8 +320,11 @@ func (op String) Process(o Options) (Options, error) {
 
 var _ Opt = Int{}
 
-// NewInt returns an options.Int instance.
-func NewInt(key string, flag *Flag, defaultVal int, usage, help string, tags ...string) Int {
+// NewInt returns an options.Int instance. If validFn is non-nil, it is
+// invoked by Int.Process on the value.
+func NewInt(key string, flag *Flag, defaultVal int, validFn func(int) error,
+	usage, help string, tags ...string,
+) Int {
 	if flag == nil {
 		flag = &Flag{}
 	}
@@ -324,11 +332,13 @@ func NewInt(key string, flag *Flag, defaultVal int, usage, help string, tags ...
 	return Int{
 		BaseOpt:    NewBaseOpt(key, flag, usage, help, tags...),
 		defaultVal: defaultVal,
+		validFn:    validFn,
 	}
 }
 
 // Int is an options.Opt for type int.
 type Int struct {
+	validFn func(int) error
 	BaseOpt
 	defaultVal int
 }
@@ -349,7 +359,8 @@ func (op Int) DefaultAny() any {
 }
 
 // Get returns op's value in o. If o is nil, or no value
-// is set, op's default value is returned.
+// is set, op's default value is returned. The default is also returned if
+// the value can't be converted to int, or if op's validator rejects it.
 func (op Int) Get(o Options) int {
 	if o == nil {
 		return op.defaultVal
@@ -362,6 +373,10 @@ func (op Int) Get(o Options) int {
 
 	i, err := op.convert(v)
 	if err != nil {
+		return op.defaultVal
+	}
+
+	if op.validFn != nil && op.validFn(i) != nil {
 		return op.defaultVal
 	}
 
@@ -414,7 +429,8 @@ func (op Int) convert(v any) (int, error) {
 }
 
 // Process implements options.Opt. It converts matching
-// values in o into bool. If no match found,
+// values in o into int. If the Int was constructed with a validator
+// function, it is invoked on the value. If no match found,
 // the input arg is returned unchanged. Otherwise, a clone is
 // returned.
 func (op Int) Process(o Options) (Options, error) {
@@ -424,11 +440,6 @@ func (op Int) Process(o Options) (Options, error) {
 
 	v, ok := o[op.key]
 	if !ok || v == nil {
-		return o, nil
-	}
-
-	if _, isInt := v.(int); isInt {
-		// Happy path
 		return o, nil
 	}
 
@@ -442,6 +453,16 @@ func (op Int) Process(o Options) (Options, error) {
 	i, err := op.convert(v)
 	if err != nil {
 		return nil, err
+	}
+
+	if op.validFn != nil {
+		if err = op.validFn(i); err != nil {
+			return nil, err
+		}
+	}
+
+	if _, isInt := v.(int); isInt {
+		return o, nil
 	}
 
 	o = o.Clone()

@@ -338,6 +338,7 @@ func newObjectInArrayScanner(log *slog.Logger, r io.Reader) *objectsInArrayScann
 	// Everything that dec reads from r is written
 	// to buf via the TeeReader.
 	dec := stdj.NewDecoder(io.TeeReader(r, buf))
+	dec.UseNumber()
 
 	return &objectsInArrayScanner{log: log, buf: buf, dec: dec}
 }
@@ -390,6 +391,11 @@ func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err er
 	if err != nil {
 		return nil, nil, errz.Err(err)
 	}
+	normalized, err := normalizeNumbers(obj)
+	if err != nil {
+		return nil, nil, err
+	}
+	obj = normalized.(map[string]any)
 
 	s.curDecPos = int(s.dec.InputOffset())
 	s.decBuf, err = io.ReadAll(s.dec.Buffered())

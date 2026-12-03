@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -27,6 +28,9 @@ var (
 	ColumnOrderFlat = columnOrderFlat
 	NewIngestJob    = newIngestJob
 )
+
+// IngestJob is exported for testing.
+type IngestJob = ingestJob
 
 // newIngestJob is a constructor for the unexported ingestJob type.
 // If sampleSize <= 0, a default value is used.
@@ -122,4 +126,58 @@ func TestCannotBeJSON(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestMaybeFloatToInt(t *testing.T) {
+	t.Parallel()
+
+	// The largest and smallest float64 values strictly inside the int64
+	// range. Adjacent float64 values are 1024 apart at this magnitude.
+	const (
+		maxBelow = 1<<63 - 1024
+		minAbove = -(1 << 63) + 1024
+	)
+
+	testCases := []struct {
+		name string
+		in   any
+		want any
+	}{
+		{name: "nil", in: nil, want: nil},
+		{name: "string", in: "1", want: "1"},
+		{name: "bool", in: true, want: true},
+		{name: "int64", in: int64(7), want: int64(7)},
+		{name: "zero", in: 0.0, want: int64(0)},
+		{name: "neg_zero", in: math.Copysign(0, -1), want: int64(0)},
+		{name: "one", in: 1.0, want: int64(1)},
+		{name: "neg_one", in: -1.0, want: int64(-1)},
+		{name: "fraction", in: 1.5, want: 1.5},
+		{name: "neg_fraction", in: -1.5, want: -1.5},
+		{name: "smallest_nonzero", in: math.SmallestNonzeroFloat64, want: math.SmallestNonzeroFloat64},
+		{name: "2^53", in: float64(1 << 53), want: int64(1 << 53)},
+		{name: "max_below_2^63", in: math.Nextafter(1<<63, 0), want: int64(maxBelow)},
+		{name: "min_above_-2^63", in: math.Nextafter(-(1 << 63), 0), want: int64(minAbove)},
+		{name: "2^63", in: float64(1 << 63), want: float64(1 << 63)},
+		{name: "-2^63", in: float64(-(1 << 63)), want: float64(-(1 << 63))},
+		{name: "1e19", in: 1e19, want: 1e19},
+		{name: "neg_1e19", in: -1e19, want: -1e19},
+		{name: "max_float64", in: math.MaxFloat64, want: math.MaxFloat64},
+		{name: "neg_max_float64", in: -math.MaxFloat64, want: -math.MaxFloat64},
+		{name: "pos_inf", in: math.Inf(1), want: math.Inf(1)},
+		{name: "neg_inf", in: math.Inf(-1), want: math.Inf(-1)},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, maybeFloatToInt(tc.in))
+		})
+	}
+
+	t.Run("nan", func(t *testing.T) {
+		t.Parallel()
+		got, ok := maybeFloatToInt(math.NaN()).(float64)
+		require.True(t, ok)
+		require.True(t, math.IsNaN(got))
+	})
 }

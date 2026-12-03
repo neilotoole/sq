@@ -26,7 +26,8 @@ func TestFormatActual(t *testing.T) {
 	got := formatActual(col, md, "", kind.Decimal, []any{int64(0), "7", nil}, nil)
 	require.Equal(t,
 		`col_int_n (INT, nullable): base_type "int4", column_type "integer", kind int, nullable true, `+
-			`default_value "", query kind decimal, values [int64(0) "7" <nil>]`,
+			`default_value "", identity false, auto_increment false, generated false, generated_expr "", `+
+			`collation "", query kind decimal, values [int64(0) "7" <nil>]`,
 		got)
 
 	got = formatActual(col, md, "", kind.Unknown, nil, nil)
@@ -80,4 +81,69 @@ func TestDiffRowIDs(t *testing.T) {
 			require.Error(t, diffRowIDs(recs))
 		})
 	}
+}
+
+func TestWithDumpPlaceholderDefaults(t *testing.T) {
+	// Dump mode is how a case's expected default_value is drafted, so a
+	// Defaulted column with none set mustn't stop Resolve before the dump.
+	base := Case{
+		Name: "x", Decl: "INT", Zero: int64(0), Val: int64(7),
+		Want:     Want{BaseType: Is("int"), ColumnType: Is("int"), Kind: Is(kind.Int)},
+		Variants: []Variant{NotNull, Defaulted},
+	}
+	set := base.WithWantDefault("7")
+	set.Name = "y"
+	got := withDumpPlaceholderDefaults([]Case{base, set})
+
+	cols, err := Resolve(got, "v9.1.0")
+	require.NoError(t, err)
+	require.Equal(t, dumpPlaceholderDefault, cols[1].Default)
+	require.Equal(t, "7", cols[3].Default, "a set expectation is kept")
+
+	_, err = Resolve([]Case{base}, "v9.1.0")
+	require.Error(t, err, "the input is not modified")
+}
+
+func TestDumpConfig(t *testing.T) {
+	// In dump mode, Run uses dumpConfig's Config for every path, the ddl
+	// subtest's RenderStatements included, so a Defaulted column with no
+	// expected default doesn't stop the ddl subtest before it loads.
+	cfg := Config{
+		RowIDDecl: "INT",
+		Cases: []Case{{
+			Name: "x", Decl: "INT", Zero: int64(0), Val: int64(7),
+			Want: Want{BaseType: Is("int"), ColumnType: Is("int"), Kind: Is(kind.Int)},
+		}},
+	}
+	_, err := RenderStatements(cfg, "t1", "v9.1.0")
+	require.Error(t, err)
+
+	_, err = RenderStatements(dumpConfig(cfg), "t1", "v9.1.0")
+	require.NoError(t, err)
+	require.False(t, cfg.Cases[0].PerVariant.Defaulted.Default.Set, "the input is not modified")
+}
+
+func TestWithDumpPlaceholderDefaults_Generated(t *testing.T) {
+	// A driver's first dump of its generated cases runs before any of them
+	// has an expected generated_expr.
+	c := NewGeneratedCase("gen_int", "INTEGER", "AS (row_id * 2)", [3]any{int64(2), int64(4), int64(6)},
+		"integer", "integer", kind.Int)
+
+	cols, err := Resolve(withDumpPlaceholderDefaults([]Case{c}), "v9.1.0")
+	require.NoError(t, err)
+	require.Len(t, cols, 1)
+	require.Equal(t, dumpPlaceholderDefault, cols[0].GeneratedExpr)
+}
+
+func TestWithDumpPlaceholderDefaults_ExprCase(t *testing.T) {
+	// A driver's first dump of its expression cases runs before any of them
+	// has an expected default_value.
+	m := NotNullOf[int64]()
+	c := NewExprCase("expr_seven", "INTEGER", "(1 + 6)", m, "INTEGER", "INTEGER", kind.Int)
+
+	cols, err := Resolve(withDumpPlaceholderDefaults([]Case{c}), "v9.1.0")
+	require.NoError(t, err)
+	require.Len(t, cols, 1)
+	require.Equal(t, dumpPlaceholderDefault, cols[0].Default)
+	require.Equal(t, [3]any{m, m, m}, cols[0].Want)
 }

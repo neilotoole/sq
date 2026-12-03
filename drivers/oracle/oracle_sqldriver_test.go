@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -355,6 +356,33 @@ func TestDriver_QueryAggregates(t *testing.T) {
 		require.Len(t, sink.Recs, 1)
 		require.NotNil(t, sink.Recs[0][0])
 	})
+}
+
+// TestQuerySQL_OracleFractionalNumber guards #844 for native sq sql: on Oracle a
+// computed NUMBER with a fractional value (division, AVG) reports a bare NUMBER with
+// no integer scale, so it must surface as decimal and not crash an int64 scan. This
+// is the native counterpart to the SLQ coverage in TestDriver_QueryAggregates and
+// in libsq's TestQuery_oracle_fractionalNumber.
+func TestQuerySQL_OracleFractionalNumber(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+	th, s := requireOracle(t)
+
+	requireDecimal := func(sink *testh.RecordSink, want string) {
+		t.Helper()
+		require.Equal(t, 1, len(sink.Recs))
+		v, ok := sink.Recs[0][0].(decimal.Decimal)
+		require.Truef(t, ok, "want decimal.Decimal, got %T", sink.Recs[0][0])
+		require.Equal(t, want, stringz.FormatDecimal(v))
+	}
+
+	sink, err := th.QuerySQL(s.src, nil, "SELECT actor_id/8 AS q FROM actor WHERE actor_id = 58")
+	require.NoError(t, err)
+	requireDecimal(sink, "7.25")
+
+	sink, err = th.QuerySQL(s.src, nil, "SELECT AVG(actor_id) AS q FROM actor")
+	require.NoError(t, err)
+	requireDecimal(sink, "100.5")
 }
 
 // TestDriver_ErrorPaths exercises the error-return branches of the DB-backed

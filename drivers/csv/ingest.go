@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"io"
+	"math"
 	"time"
 	"unicode/utf8"
 
@@ -72,9 +73,21 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 
 	cr := newCSVReader(rc, delim)
 
-	recs, err := readRecords(cr, driver.OptIngestSampleSize.Get(src.Options))
+	sampleSize := driver.OptIngestSampleSize.Get(src.Options)
+	if driver.OptIngestHeader.Get(src.Options) && sampleSize < math.MaxInt {
+		// An explicit header row doesn't count toward the sample. Otherwise,
+		// with a sample size of 1, the sample would hold only the header, and
+		// every column would be typed as text.
+		sampleSize++
+	}
+
+	recs, err := readRecords(cr, sampleSize)
 	if err != nil {
 		return err
+	}
+
+	if len(recs) == 0 {
+		return driver.NewEmptyDataError("csv: source {%s} has no data", src.Handle)
 	}
 
 	headerPresent, err := hasHeaderRow(ctx, recs, src.Options)
@@ -101,8 +114,21 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		return err
 	}
 
-	kinds, mungers, err := detectColKinds(recs)
-	if err != nil {
+	var (
+		kinds   []kind.Kind
+		mungers []kind.MungeFunc
+	)
+	if len(recs) == 0 {
+		// The source holds only a header row: the sample would otherwise
+		// include at least one data row. There are no values to detect kinds
+		// from, so ingest an empty table of text columns, as the xlsx driver
+		// does for a header-only sheet.
+		kinds = make([]kind.Kind, len(header))
+		for i := range kinds {
+			kinds[i] = kind.Text
+		}
+		mungers = make([]kind.MungeFunc, len(header))
+	} else if kinds, mungers, err = detectColKinds(recs); err != nil {
 		return err
 	}
 
@@ -322,7 +348,9 @@ func (r *crFilterReader) Read(p []byte) (n int, err error) {
 
 // readRecords reads a maximum of n records from cr.
 func readRecords(cr *csv.Reader, n int) ([][]string, error) {
-	recs := make([][]string, 0, n)
+	// Don't preallocate from n: it's user-configured, and may be far larger
+	// than the input, or too large to allocate at all.
+	recs := make([][]string, 0, min(n, 1024))
 
 	for range n {
 		rec, err := cr.Read()
