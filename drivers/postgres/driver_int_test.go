@@ -254,16 +254,18 @@ func TestDriver_CopyTable(t *testing.T) {
 
 	// Copy with data.
 	toTbl := stringz.UniqTableName("copy_to_data")
+	// Register the drop before copying: a copy that fails partway can leave
+	// the destination behind. DropTable is if-exists.
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(toTbl)) })
 	affected, err := drvr.CopyTable(ctx, db, tablefq.From(fromTbl), tablefq.From(toTbl), true)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(toTbl)) })
 	require.Equal(t, int64(wantRows), affected)
 
 	// Copy without data.
 	toTblEmpty := stringz.UniqTableName("copy_to_empty")
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(toTblEmpty)) })
 	affected, err = drvr.CopyTable(ctx, db, tablefq.From(fromTbl), tablefq.From(toTblEmpty), false)
 	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(toTblEmpty)) })
 	require.Zero(t, affected)
 
 	var count int64
