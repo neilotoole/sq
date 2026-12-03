@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
@@ -402,11 +403,27 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 	}
 
 	mungeFn := func(vals []any) (record.Record, error) {
-		// sqlserver doesn't need to do any special munging, so we
-		// just use the default munging.
 		rec, skipped := driver.NewRecordFromScanRow(recMeta, vals, nil)
 		if len(skipped) > 0 {
 			return nil, errz.Errorf("expected zero skipped cols but have %d", skipped)
+		}
+
+		// UNIQUEIDENTIFIER values were scanned as 16 raw bytes, which
+		// NewRecordFromScanRow turned into a string. Convert them to
+		// canonical UUID text.
+		for i, fm := range recMeta {
+			if fm.Kind() != kind.UUID || rec[i] == nil {
+				continue
+			}
+			s, ok := rec[i].(string)
+			if !ok {
+				return nil, errz.Errorf("unexpected type %T for UNIQUEIDENTIFIER column %q", rec[i], fm.Name())
+			}
+			u, err := uuidz.FromMSSQLBytes([]byte(s))
+			if err != nil {
+				return nil, err
+			}
+			rec[i] = u
 		}
 		return rec, nil
 	}
