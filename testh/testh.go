@@ -678,7 +678,10 @@ func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.
 	h.recordTblCreated(src, tblDef.Name)
 
 	if dropAfter {
-		h.Cleanup.AddE(func() error { return h.dropTableE(src, tablefq.From(tblDef.Name)) })
+		// Drop via a clone: the test may change src's Schema or Catalog
+		// in place, and the drop must target where the table was created.
+		dropSrc := src.Clone()
+		h.Cleanup.AddE(func() error { return h.dropTableE(dropSrc, tablefq.From(tblDef.Name)) })
 	}
 
 	if len(data) == 0 {
@@ -785,7 +788,11 @@ func (h *Helper) CopyTable(
 			h.recordTblCreated(src, toTable.Table)
 		}
 		if dropAfter {
-			h.Cleanup.AddE(func() error { return h.dropTableE(src, toTable) })
+			// Drop via a clone: the test may change src's Schema or
+			// Catalog in place, and the drop must target where the table
+			// was created.
+			dropSrc := src.Clone()
+			h.Cleanup.AddE(func() error { return h.dropTableE(dropSrc, toTable) })
 		}
 	}
 
@@ -1229,7 +1236,20 @@ type sweepState struct {
 // typ doesn't expose table creation time (e.g. Postgres, SQLite, rqlite).
 // "Current schema" is each backend's analogue of where unqualified table
 // names resolve: MySQL and ClickHouse scope to the current database, MSSQL
-// to the caller's default schema, and Oracle to the current user.
+// to the caller's default schema, and Oracle to the session's current
+// schema.
+//
+// Each query must select exactly the tables that the driver's DropTable
+// will drop when given the returned name, unqualified:
+//
+//   - Only base tables. ClickHouse lists views, materialized views and
+//     dictionaries in system.tables, and DROP TABLE doesn't drop a view.
+//     Oracle backs each materialized view with a table of the same name,
+//     which DROP TABLE refuses (ORA-12083).
+//   - Oracle: only upper-case names. Oracle's DropTable upper-cases the
+//     name, so for a quoted lower-case table it would drop a different,
+//     upper-case table of the same name. The harness creates its tables
+//     unquoted, so Oracle stores their names upper-case.
 func staleScratchTableQuery(typ drivertype.Type) string {
 	switch typ { //nolint:exhaustive
 	case drivertype.MySQL:
@@ -1241,9 +1261,18 @@ AND create_time IS NOT NULL AND create_time < NOW() - INTERVAL 1 HOUR`
 WHERE schema_id = SCHEMA_ID() AND create_date < DATEADD(HOUR, -1, SYSDATETIME())`
 	case drivertype.ClickHouse:
 		return `SELECT name FROM system.tables WHERE database = currentDatabase()
-AND NOT is_temporary AND metadata_modification_time < now() - INTERVAL 1 HOUR`
+AND NOT is_temporary AND engine NOT IN ('View', 'MaterializedView', 'Dictionary')
+AND metadata_modification_time < now() - INTERVAL 1 HOUR`
 	case drivertype.Oracle:
-		return `SELECT object_name FROM user_objects WHERE object_type = 'TABLE' AND created < SYSDATE - 1/24`
+		return `SELECT o.object_name FROM all_objects o
+WHERE o.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+  AND o.object_type = 'TABLE'
+  AND o.object_name = UPPER(o.object_name)
+  AND o.created < SYSDATE - 1/24
+  AND NOT EXISTS (
+    SELECT 1 FROM all_mviews m
+    WHERE m.owner = o.owner AND m.mview_name = o.object_name
+  )`
 	default:
 		return ""
 	}
@@ -1270,7 +1299,9 @@ AND NOT is_temporary AND metadata_modification_time < now() - INTERVAL 1 HOUR`
 // handle's location comes from an envar or a config file, so it could
 // point at a database that isn't a disposable fixture. So the sweep is off
 // unless envar SQ_TEST_SCRATCH_SWEEP is true, and it skips a database that
-// doesn't hold the sakila tables (see isSakilaDB).
+// doesn't hold the sakila tables (see isSakilaDB). That check doesn't prove
+// ownership either: a sakila copy with other tables added passes it. The
+// envar is for disposable sakila containers only (see docs/SAKILA.md).
 //
 // The sweep is best-effort housekeeping: errors are logged, never failed.
 //
