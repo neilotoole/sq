@@ -66,3 +66,32 @@ func TestDefaultInsertMungeFunc_UUID(t *testing.T) {
 		})
 	}
 }
+
+// TestDefaultInsertMungeFunc_NilScanType verifies that a nil or empty value
+// for a column with unknown nullability and a nil scan type (DuckDB scans
+// into any, sqlz.RTypeAny, which is a nil reflect.Type) is set to NULL
+// instead of panicking in reflect.Zero.
+func TestDefaultInsertMungeFunc_NilScanType(t *testing.T) {
+	require.Nil(t, sqlz.RTypeAny)
+
+	for _, knd := range []kind.Kind{kind.Text, kind.Int, kind.UUID} {
+		t.Run(knd.String(), func(t *testing.T) {
+			meta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{
+				Name:     "col",
+				Kind:     knd,
+				ScanType: sqlz.RTypeAny,
+			}, "")}
+			fn := driver.DefaultInsertMungeFunc("tbl", meta)
+
+			rec := record.Record{nil}
+			require.NoError(t, fn(rec))
+			require.Nil(t, rec[0])
+
+			if knd != kind.Text {
+				rec = record.Record{""}
+				require.NoError(t, fn(rec))
+				require.Nil(t, rec[0])
+			}
+		})
+	}
+}

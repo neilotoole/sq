@@ -434,8 +434,16 @@ func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 		}
 	}
 
-	z := reflect.Zero(destMeta[i].ScanType()).Interface()
-	rec[i] = z
+	scanType := destMeta[i].ScanType()
+	if scanType == nil {
+		// The driver scans into any (e.g. DuckDB, whose scan type is
+		// sqlz.RTypeAny, a nil reflect.Type), so there's no zero value to
+		// use. Leave the value as NULL and let the database decide.
+		rec[i] = nil
+		return
+	}
+
+	rec[i] = reflect.Zero(scanType).Interface()
 }
 
 // OptResultColRename transforms a column name returned from the DB.
