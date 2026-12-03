@@ -129,6 +129,14 @@ default is `3`. If there are more differences than that, the output ends with a 
 … (stopped after 3 differences; more exist)
 ```
 
+To decide whether more differences exist, `sq` keeps reading for up to 1,000 rows after the last
+one shown. If it doesn't find another difference in that range, it stops reading anyway, and the
+note says the rest of the table wasn't compared:
+
+```text
+… (stopped after 3 differences; remaining rows not compared)
+```
+
 ```shell
 # Show the first 5 differing rows.
 $ sq diff @sakila/staging.actor @sakila/prod.actor --data --stop 5

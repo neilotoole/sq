@@ -143,10 +143,14 @@ Changes to this package must preserve these:
 - **`--stop` is never silent.** `--stop N` stops after N differences, plus up to `-U` lines of
   trailing context. A difference found while collecting that context is not shown as context: it
   is a truncated difference, and the diff stops there. Otherwise both collation paths keep
-  reading, without emitting, until they find another difference or reach the end. Only if
-  another difference exists do they stop the queries (via `dbCancel(errz.ErrStop)`), and only then
-  is the `stopped after N differences; more exist` trailer printed. The trailer must never claim a
-  truncation that didn't happen. Both paths share this logic in `stopTracker`.
+  reading, without emitting, for up to `stopLookaheadRows` (1,000) rows, looking for another
+  difference. If one exists they stop the queries (via `dbCancel(errz.ErrStop)`), and the
+  `stopped after N differences; more exist` trailer is printed. If the look-ahead reaches its cap
+  first, they stop the queries via `dbCancel(errStopUnchecked)`, and the trailer says the
+  remaining rows weren't compared. If the data ends first, there is no trailer. The trailer must
+  never claim a truncation that didn't happen. The cap matters because the diff document can't be
+  read until it's sealed: an unbounded look-ahead delays all output until the end of the table.
+  Both paths share this logic in `stopTracker`.
 - **A missing table is empty.** If a table doesn't exist on one side, the query engine never
   calls `dbResults.Open`, so the query goroutine calls `signalNotExist` to signal end-of-data.
   Without it, the collation would block forever waiting for records.

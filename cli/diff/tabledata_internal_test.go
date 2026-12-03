@@ -635,19 +635,46 @@ func TestStopTracker(t *testing.T) {
 		wantStop    stopAction
 	}{
 		{name: "no_limit", stop: 0, lines: 1, in: "DDDD", wantEmit: []int{0, 1, 2, 3}, wantStopAt: -1},
-		{name: "adjacent_2", stop: 1, lines: 1, in: "EDDEE", wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated},
-		{name: "adjacent_3", stop: 1, lines: 1, in: "EDDDE", wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated},
-		{name: "diff_in_context", stop: 1, lines: 2, in: "DEDE", wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated},
-		{name: "diff_after_context", stop: 1, lines: 1, in: "DEEED", wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopTruncated},
+		{
+			name: "adjacent_2", stop: 1, lines: 1, in: "EDDEE",
+			wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated,
+		},
+		{
+			name: "adjacent_3", stop: 1, lines: 1, in: "EDDDE",
+			wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated,
+		},
+		{
+			name: "diff_in_context", stop: 1, lines: 2, in: "DEDE",
+			wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated,
+		},
+		{
+			name: "diff_after_context", stop: 1, lines: 1, in: "DEEED",
+			wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopTruncated,
+		},
 		{name: "exact", stop: 1, lines: 1, in: "DEEE", wantEmit: []int{0, 1}, wantStopAt: -1},
 		{name: "exact_short_tail", stop: 1, lines: 3, in: "DE", wantEmit: []int{0, 1}, wantStopAt: -1},
-		{name: "zero_context", stop: 2, lines: 0, in: "DDED", wantEmit: []int{0, 1}, wantStopAt: 3, wantStop: stopTruncated},
-		{name: "stop_2", stop: 2, lines: 2, in: "DEDEEED", wantEmit: []int{0, 1, 2, 3, 4}, wantStopAt: 6, wantStop: stopTruncated},
+		{
+			name: "zero_context", stop: 2, lines: 0, in: "DDED",
+			wantEmit: []int{0, 1}, wantStopAt: 3, wantStop: stopTruncated,
+		},
+		{
+			name: "stop_2", stop: 2, lines: 2, in: "DEDEEED",
+			wantEmit: []int{0, 1, 2, 3, 4}, wantStopAt: 6, wantStop: stopTruncated,
+		},
 		// The look-ahead reads at most lookahead pairs after the context.
-		{name: "cap_reached", stop: 1, lines: 1, lookahead: 3, in: "DEEEEED", wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopUnchecked},
-		{name: "diff_within_cap", stop: 1, lines: 1, lookahead: 3, in: "DEEED", wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopTruncated},
+		{
+			name: "cap_reached", stop: 1, lines: 1, lookahead: 3, in: "DEEEEED",
+			wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopUnchecked,
+		},
+		{
+			name: "diff_within_cap", stop: 1, lines: 1, lookahead: 3, in: "DEEED",
+			wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopTruncated,
+		},
 		{name: "eof_within_cap", stop: 1, lines: 1, lookahead: 3, in: "DEEE", wantEmit: []int{0, 1}, wantStopAt: -1},
-		{name: "cap_zero_context", stop: 1, lines: 0, lookahead: 2, in: "DEEE", wantEmit: []int{0}, wantStopAt: 2, wantStop: stopUnchecked},
+		{
+			name: "cap_zero_context", stop: 1, lines: 0, lookahead: 2, in: "DEEE",
+			wantEmit: []int{0}, wantStopAt: 2, wantStop: stopUnchecked,
+		},
 	}
 
 	for _, tc := range testCases {
