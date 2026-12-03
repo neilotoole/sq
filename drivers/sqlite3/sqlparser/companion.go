@@ -162,6 +162,7 @@ func RewriteCreateTriggerStmt(stmt, newTriggerIdent, newTableIdent string) (stri
 	r := &tableRefRewriter{
 		tokx:        tokx,
 		src:         trimIdentQuotes(tokx.Extract(onTblCtx)),
+		dst:         trimIdentQuotes(newTableIdent),
 		replacement: newTableIdent,
 		edits:       []Edit{{Start: nameStart, End: nameEnd, Replacement: newTriggerIdent}},
 	}
@@ -169,17 +170,26 @@ func RewriteCreateTriggerStmt(stmt, newTriggerIdent, newTableIdent string) (stri
 	// Walk the whole statement (the ON target included) and rewrite every
 	// position that refers to the trigger's own table.
 	r.walk(stmtCtx, nil)
+	if r.err != nil {
+		return "", r.err
+	}
 
 	return ApplyEdits(stmt, r.edits)
 }
 
 // tableRefRewriter collects the edits that retarget references to table
 // src at replacement, resolving each name against the SQL scopes that
-// enclose it (see RewriteCreateTriggerStmt).
+// enclose it (see RewriteCreateTriggerStmt). It also checks that the
+// rename changes no other name's meaning: if a CTE or alias in the body is
+// already named dst, a renamed reference could bind to it, or a reference
+// to it could bind to the renamed table. Such a trigger cannot be
+// retargeted by renaming, and err is set.
 type tableRefRewriter struct {
+	err         error
 	tokx        *antlrz.TokenExtractor
-	src         string
-	replacement string
+	src         string // the source table's name, unquoted
+	dst         string // the destination table's name, unquoted
+	replacement string // the destination table's identifier, as SQL text
 	edits       []Edit
 }
 
@@ -189,7 +199,7 @@ type tableRefRewriter struct {
 type nameScope struct {
 	parent *nameScope
 	ctes   []string
-	corrs  []correlation
+	corrs  []*correlation
 }
 
 // correlation is a name that a column qualifier (the t in t.col) can bind
@@ -213,33 +223,49 @@ func (s *nameScope) isCTE(name string) bool {
 	return false
 }
 
-// lookup returns the innermost correlation named name, if any.
-func (s *nameScope) lookup(name string) (correlation, bool) {
+// lookup returns the innermost correlation named name, or nil. If
+// renamed, a correlation that refers to the source table is looked up by
+// the destination's name dst, as it reads after the rename. ambiguous
+// reports whether the innermost scope that has the name has it more than
+// once.
+func (s *nameScope) lookup(name string, renamed bool, dst string) (c *correlation, ambiguous bool) {
 	for ; s != nil; s = s.parent {
-		for _, c := range s.corrs {
-			if EqualIdent(c.name, name) {
+		for _, cand := range s.corrs {
+			candName := cand.name
+			if renamed && cand.src {
+				candName = dst
+			}
+			if !EqualIdent(candName, name) {
+				continue
+			}
+			if c != nil {
 				return c, true
 			}
+			c = cand
+		}
+		if c != nil {
+			return c, false
 		}
 	}
-	return correlation{}, false
+	return nil, false
 }
 
 // walk descends node depth-first, opening a scope for each statement and
 // SELECT core, and records an edit for each table_name position that
 // refers to the source table.
 func (r *tableRefRewriter) walk(node antlr.Tree, sc *nameScope) {
+	if r.err != nil {
+		return
+	}
+
 	switch n := node.(type) {
 	case *sqlite.Table_nameContext:
 		// The only child is the name's any_name: there is nothing below.
 		r.visitTableName(n, sc)
 		return
 	case *sqlite.Select_stmtContext:
-		sc = &nameScope{parent: sc, ctes: r.cteNames(n.Common_table_stmt())}
-		if cores := n.AllSelect_core(); len(cores) == 1 {
-			// A simple SELECT's ORDER BY can refer to its FROM tables.
-			sc.corrs = r.fromCorrelations(cores[0], sc)
-		}
+		r.walkSelectStmt(n, sc)
+		return
 	case *sqlite.Select_coreContext:
 		sc = &nameScope{parent: sc}
 		sc.corrs = r.fromCorrelations(n, sc)
@@ -268,12 +294,32 @@ func (r *tableRefRewriter) walk(node antlr.Tree, sc *nameScope) {
 	}
 }
 
+// walkSelectStmt walks a SELECT statement. Its WITH clause's CTEs are in
+// scope throughout. Each core has its own scope (see walk), but the
+// statement's ORDER BY and LIMIT also see the FROM tables of every core:
+// SQLite matches a compound SELECT's ORDER BY terms against the result
+// columns of each arm in turn, leftmost first, so a qualifier there binds
+// as it does in the arm it matches.
+func (r *tableRefRewriter) walkSelectStmt(n *sqlite.Select_stmtContext, sc *nameScope) {
+	sc = &nameScope{parent: sc, ctes: r.cteNames(n.Common_table_stmt())}
+	orderSc := &nameScope{parent: sc}
+	for _, core := range n.AllSelect_core() {
+		orderSc.corrs = append(orderSc.corrs, r.fromCorrelations(core, sc)...)
+	}
+
+	for _, child := range n.GetChildren() {
+		switch child.(type) {
+		case *sqlite.Order_by_stmtContext, *sqlite.Limit_stmtContext:
+			r.walk(child, orderSc)
+		default:
+			r.walk(child, sc)
+		}
+	}
+}
+
 // visitTableName records an edit for tn if it refers to the source table.
 func (r *tableRefRewriter) visitTableName(tn *sqlite.Table_nameContext, sc *nameScope) {
 	name := r.text(tn)
-	if !EqualIdent(name, r.src) {
-		return
-	}
 
 	switch p := tn.GetParent().(type) {
 	case *sqlite.Common_table_expressionContext, *sqlite.Cte_table_nameContext:
@@ -294,19 +340,42 @@ func (r *tableRefRewriter) visitTableName(tn *sqlite.Table_nameContext, sc *name
 
 	// A table reference. A CTE of the same name shadows the table, unless
 	// the reference is schema-qualified.
-	if siblingIsDot(tn.GetParent(), tn, -1) || !sc.isCTE(name) {
-		r.add(tn)
+	schemaQualified := siblingIsDot(tn.GetParent(), tn, -1)
+	if !EqualIdent(name, r.src) || (!schemaQualified && sc.isCTE(name)) {
+		return
 	}
+	if !schemaQualified && sc.isCTE(r.dst) {
+		// The renamed reference would read the CTE instead.
+		r.setCaptureErr(tn)
+		return
+	}
+	r.add(tn)
 }
 
 // visitQualifier records an edit for column qualifier tn if it binds to
 // an unaliased reference to the source table. A qualifier bound to an
 // alias or CTE that shares the table's name is left alone, as is one that
-// binds to nothing, such as NEW or OLD.
+// binds to nothing, such as NEW or OLD. In either case, the qualifier must
+// bind to the same thing after the rename as before.
 func (r *tableRefRewriter) visitQualifier(tn *sqlite.Table_nameContext, name string, sc *nameScope) {
-	if c, ok := sc.lookup(name); ok && c.src {
+	before, ambiguousBefore := sc.lookup(name, false, r.dst)
+	rewrite := before != nil && before.src
+	afterName := name
+	if rewrite {
+		afterName = r.dst
+	}
+	if after, ambiguous := sc.lookup(afterName, true, r.dst); after != before || (ambiguous && !ambiguousBefore) {
+		r.setCaptureErr(tn)
+		return
+	}
+	if rewrite {
 		r.add(tn)
 	}
+}
+
+func (r *tableRefRewriter) setCaptureErr(tn *sqlite.Table_nameContext) {
+	r.err = errz.Errorf("cannot retarget at {%s}: {%s} in the trigger body would then refer to something else",
+		r.dst, r.tokx.Extract(tn))
 }
 
 func (r *tableRefRewriter) add(tn *sqlite.Table_nameContext) {
@@ -324,12 +393,12 @@ func (r *tableRefRewriter) text(ctx antlr.ParserRuleContext) string {
 // brings into scope: its alias if it has one, else the table name.
 func (r *tableRefRewriter) refCorrelation(tbl sqlite.ITable_nameContext, alias antlr.ParserRuleContext,
 	schemaQualified bool, sc *nameScope,
-) correlation {
+) *correlation {
 	if alias != nil {
-		return correlation{name: r.text(alias)}
+		return &correlation{name: r.text(alias)}
 	}
 	name := r.text(tbl)
-	return correlation{
+	return &correlation{
 		name: name,
 		src:  EqualIdent(name, r.src) && (schemaQualified || !sc.isCTE(name)),
 	}
@@ -339,23 +408,25 @@ func (r *tableRefRewriter) refCorrelation(tbl sqlite.ITable_nameContext, alias a
 // node's children bring into scope. It descends into joins and
 // parenthesized FROM lists, but not into subqueries, whose names are not
 // visible outside them.
-func (r *tableRefRewriter) fromCorrelations(node antlr.Tree, sc *nameScope) []correlation {
-	var corrs []correlation
+func (r *tableRefRewriter) fromCorrelations(node antlr.Tree, sc *nameScope) []*correlation {
+	var corrs []*correlation
 	for _, child := range node.GetChildren() {
 		switch c := child.(type) {
 		case *sqlite.Join_clauseContext:
 			corrs = append(corrs, r.fromCorrelations(c, sc)...)
 		case *sqlite.Table_or_subqueryContext:
-			switch {
-			case c.Table_name() != nil:
+			if c.Table_name() != nil {
 				corrs = append(corrs, r.refCorrelation(c.Table_name(), c.Table_alias(), c.Schema_name() != nil, sc))
-			case c.Table_alias() != nil:
-				// An aliased subquery or table-valued function.
-				corrs = append(corrs, correlation{name: r.text(c.Table_alias())})
-			case c.Table_function_name() != nil:
-				corrs = append(corrs, correlation{name: r.text(c.Table_function_name())})
-			default:
-				// A parenthesized FROM list or join.
+				continue
+			}
+			if a := c.Table_alias(); a != nil {
+				corrs = append(corrs, &correlation{name: r.text(a)})
+			} else if f := c.Table_function_name(); f != nil {
+				corrs = append(corrs, &correlation{name: r.text(f)})
+			}
+			if c.Select_stmt() == nil && c.Table_function_name() == nil {
+				// A parenthesized FROM list or join. Its tables stay in
+				// scope even when it has an alias, as in SQLite.
 				corrs = append(corrs, r.fromCorrelations(c, sc)...)
 			}
 		default:

@@ -845,10 +845,12 @@ func TestCopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 		fmt.Sprintf(`CREATE TABLE %s (id INTEGER)`, audit),
 		fmt.Sprintf(`CREATE TRIGGER %s AFTER INSERT ON %s BEGIN `+
 			`INSERT INTO %s SELECT %s.id FROM %s AS %s; `+
-			`INSERT INTO %s SELECT %s.id + 1000 FROM %s WHERE %s.id = NEW.id; END`,
+			`INSERT INTO %s SELECT %s.id + 1000 FROM %s WHERE %s.id = NEW.id; `+
+			`INSERT INTO %s SELECT %s.id + 2000 FROM %s LEFT JOIN %s ON 1 WHERE %s.id = NEW.id; END`,
 			stringz.DoubleQuote(trgName), tbl,
 			audit, tbl, stringz.DoubleQuote(otherName), tbl,
-			audit, tbl, tbl, tbl),
+			audit, tbl, tbl, tbl,
+			audit, tbl, tbl, stringz.DoubleQuote(otherName), tbl),
 	} {
 		_, err = db.ExecContext(ctx, stmt)
 		require.NoError(t, err)
@@ -858,7 +860,7 @@ func TestCopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 	require.NoError(t, err)
 
 	// The first statement reads the other table through its alias. The
-	// second reads the trigger's own table, which in the copy is dst.
+	// others read the trigger's own table, which in the copy is dst.
 	_, err = db.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s (id) VALUES (1)`, stringz.DoubleQuote(dstName)))
 	require.NoError(t, err)
 
@@ -872,7 +874,7 @@ func TestCopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 		got = append(got, id)
 	}
 	require.NoError(t, rows.Err())
-	require.Equal(t, []int64{500, 1001}, got)
+	require.Equal(t, []int64{500, 1001, 2001}, got)
 }
 
 func TestCopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {

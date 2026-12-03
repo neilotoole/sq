@@ -278,6 +278,112 @@ func TestRewriteCreateTriggerStmt(t *testing.T) {
 				`DELETE FROM "widget2" WHERE "widget2".id = OLD.id; END`,
 		},
 		{
+			// "widget LEFT JOIN" is a join, not widget aliased as LEFT.
+			name: "join_keywords_not_aliases",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT widget.id FROM widget LEFT JOIN other ON 1; ` +
+				`INSERT INTO audit SELECT widget.id FROM widget NATURAL LEFT OUTER JOIN other; ` +
+				`INSERT INTO audit SELECT widget.id FROM widget RIGHT JOIN other ON 1; ` +
+				`INSERT INTO audit SELECT widget.id FROM widget FULL OUTER JOIN other ON 1; ` +
+				`INSERT INTO audit SELECT widget.id FROM widget CROSS JOIN other; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT "widget2".id FROM "widget2" LEFT JOIN other ON 1; ` +
+				`INSERT INTO audit SELECT "widget2".id FROM "widget2" NATURAL LEFT OUTER JOIN other; ` +
+				`INSERT INTO audit SELECT "widget2".id FROM "widget2" RIGHT JOIN other ON 1; ` +
+				`INSERT INTO audit SELECT "widget2".id FROM "widget2" FULL OUTER JOIN other ON 1; ` +
+				`INSERT INTO audit SELECT "widget2".id FROM "widget2" CROSS JOIN other; END`,
+		},
+		{
+			// With AS, an alias can be a join keyword.
+			name: "join_keyword_alias_with_as",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT left.id FROM widget AS left JOIN other ON 1; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT left.id FROM "widget2" AS left JOIN other ON 1; END`,
+		},
+		{
+			// A compound SELECT's ORDER BY term matches an arm's result
+			// column, so its qualifier binds as it does in that arm.
+			name: "compound_order_by_qualifier_rewritten",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT id FROM other UNION ALL SELECT widget.id FROM widget ` +
+				`ORDER BY widget.id; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT id FROM other UNION ALL SELECT "widget2".id FROM "widget2" ` +
+				`ORDER BY "widget2".id; END`,
+		},
+		{
+			name: "compound_order_by_qualifier_bound_to_alias_untouched",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT w.id FROM widget AS w UNION ALL SELECT widget.id FROM other AS widget ` +
+				`ORDER BY widget.id; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT w.id FROM "widget2" AS w UNION ALL SELECT widget.id FROM other AS widget ` +
+				`ORDER BY widget.id; END`,
+		},
+		{
+			// An aliased parenthesized join keeps its tables in scope.
+			name: "parenthesized_join_alias",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT grp.id, widget.id FROM (widget JOIN other ON widget.id = other.wid) AS grp; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT grp.id, "widget2".id FROM ("widget2" JOIN other ON "widget2".id = other.wid) AS grp; END`,
+		},
+		{
+			// The renamed reference would read the CTE named like the copy.
+			name: "dest_name_cte_capture_errors",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT id FROM (WITH widget2 AS (SELECT 99 AS id) SELECT id FROM widget); END`,
+			newTrg:  `"trg2"`,
+			newTbl:  `"widget2"`,
+			wantErr: true,
+		},
+		{
+			// The renamed qualifier would bind to the inner alias named like
+			// the copy.
+			name: "dest_name_inner_alias_capture_errors",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT widget.id FROM widget ` +
+				`WHERE EXISTS (SELECT 1 FROM other AS widget2 WHERE widget2.wid = widget.id); END`,
+			newTrg:  `"trg2"`,
+			newTbl:  `"widget2"`,
+			wantErr: true,
+		},
+		{
+			// The qualifier bound to the outer alias would bind to the
+			// renamed inner table.
+			name: "dest_name_outer_alias_capture_errors",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT widget2.id FROM other AS widget2 ` +
+				`WHERE EXISTS (SELECT 1 FROM widget WHERE widget.id = widget2.wid); END`,
+			newTrg:  `"trg2"`,
+			newTbl:  `"widget2"`,
+			wantErr: true,
+		},
+		{
+			// An alias named like the copy that no renamed name can reach
+			// is fine.
+			name: "dest_name_alias_elsewhere_ok",
+			in: `CREATE TRIGGER trg AFTER INSERT ON widget BEGIN ` +
+				`INSERT INTO audit SELECT widget2.id FROM other AS widget2; ` +
+				`DELETE FROM widget WHERE widget.id = 0; END`,
+			newTrg: `"trg2"`,
+			newTbl: `"widget2"`,
+			want: `CREATE TRIGGER "trg2" AFTER INSERT ON "widget2" BEGIN ` +
+				`INSERT INTO audit SELECT widget2.id FROM other AS widget2; ` +
+				`DELETE FROM "widget2" WHERE "widget2".id = 0; END`,
+		},
+		{
 			name: "update_of_columns",
 			in: `CREATE TRIGGER trg AFTER UPDATE OF first_name, last_name ON actor BEGIN ` +
 				`INSERT INTO log (msg) VALUES ('x'); END`,

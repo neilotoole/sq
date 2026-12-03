@@ -1718,6 +1718,7 @@ func TestDriveri_CopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 		`CREATE TRIGGER widget_ai AFTER INSERT ON widget BEGIN
 			INSERT INTO audit SELECT widget.id FROM other AS widget;
 			INSERT INTO audit SELECT widget.id + 1000 FROM widget WHERE widget.id = NEW.id;
+			INSERT INTO audit SELECT widget.id + 2000 FROM widget LEFT JOIN other ON 1 WHERE widget.id = NEW.id;
 		END`,
 	} {
 		_, err = db.ExecContext(th.Context, stmt)
@@ -1727,7 +1728,7 @@ func TestDriveri_CopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
 	require.NoError(t, err)
 
-	// The first statement reads other through its alias. The second reads
+	// The first statement reads other through its alias. The others read
 	// the trigger's own table, which in the copy is dst.
 	_, err = db.ExecContext(th.Context, `INSERT INTO dst (id) VALUES (1)`)
 	require.NoError(t, err)
@@ -1742,7 +1743,42 @@ func TestDriveri_CopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 		got = append(got, id)
 	}
 	require.NoError(t, rows.Err())
-	require.Equal(t, []int64{500, 1001}, got)
+	require.Equal(t, []int64{500, 1001, 2001}, got)
+}
+
+// TestDriveri_CopyTable_TriggerDestNameCaptured verifies that CopyTable
+// fails, rather than silently changing what a copied trigger reads, when a
+// CTE in the trigger body is named like the destination table: the
+// retargeted reference would read the CTE instead of the copy (gh1311).
+func TestDriveri_CopyTable_TriggerDestNameCaptured(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_trg_capture",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_trg_capture.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE audit (id INTEGER)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON widget BEGIN
+			INSERT INTO audit SELECT id FROM (WITH dst AS (SELECT 99 AS id) SELECT id FROM widget);
+		END`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "cannot retarget at {dst}")
 }
 
 func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {

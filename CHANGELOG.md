@@ -69,6 +69,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   - `sq tbl copy` no longer retargets a table alias or CTE in a trigger that shares the source
     table's name. A copied trigger containing `SELECT widget.id FROM other AS widget` failed with
     `no such column: widget_copy.id`.
+  - `sq tbl copy` now fails if a CTE or alias in a trigger has the destination table's name, so that
+    a retargeted reference would read it instead of the copy. It previously created a copied
+    trigger that silently read the CTE or alias.
+  - `sq tbl copy` of a table whose trigger aliases a parenthesized join, as in
+    `FROM (widget JOIN other ON ...) AS grp`, failed with a syntax error.
 
 ## [v0.56.0] - 2026-12-02
 
