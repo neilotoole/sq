@@ -92,20 +92,21 @@ add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 
 ## UUID
 
-SQLite has no UUID type, but a column declared `UUID` is reported as kind `uuid`. When `sq`
-creates a table with a `uuid` column, e.g. on `--insert` into a new table, it declares the column
-`UUID COLLATE NOCASE`, so comparisons within the column ignore case.
+SQLite has no UUID type, but a column declared `UUID` or `UUID TEXT` is reported as kind `uuid`.
+When `sq` creates a table with a `uuid` column, e.g. on `--insert` into a new table, it declares
+the column `UUID TEXT COLLATE NOCASE`, so comparisons within the column ignore case.
 
 On read, a 16-byte `BLOB` in a `UUID` column is converted to canonical lowercase text. Any other
 value, such as text of any case, another blob, or an integer, is returned as stored.
 
-When a `UUID COLLATE NOCASE` column is compared with a plain `TEXT` column, SQLite uses the
+When a `UUID TEXT COLLATE NOCASE` column is compared with a plain `TEXT` column, SQLite uses the
 collation of the left operand. So `uuid_col = text_col` ignores case, but `text_col = uuid_col`
 does not.
 
-A column declared `UUID` has NUMERIC affinity, so SQLite converts a value that looks like a number
-before storing it. For example, a non-UUID value `007` inserted into a `UUID` column is stored as
-the integer `7`.
+A column that `sq` creates has TEXT affinity, so SQLite stores each value unchanged: a non-UUID
+value `007` is stored as the text `007`. A column declared plain `UUID`, as in a database that
+`sq` didn't create, has NUMERIC affinity, so SQLite converts a value that looks like a number
+before storing it: `007` is stored as the integer `7`.
 
 ## Inspect field provenance
 

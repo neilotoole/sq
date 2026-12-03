@@ -743,21 +743,23 @@ for `kind.Date`; Oracle cannot use `EMPTY_BLOB()` as a default at all).
 
 This is what `dbTypeNameFromKind` (or `DBTypeForKind`) returns for each `Kind`:
 
-| Kind       | SQLite     | rqlite     | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           |
-| ---------- | ---------- | ---------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- |
-| `Text`     | `TEXT`     | `TEXT`     | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`    | `TEXT`       | `String`        | `VARCHAR2(4000)` |
-| `Int`      | `INTEGER`  | `INTEGER`  | `BIGINT`        | `BIGINT`           | `BIGINT`           | `INT`        | `Int64`         | `NUMBER(19,0)`   |
-| `Float`    | `REAL`     | `REAL`     | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`            | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  |
-| `Decimal`  | `NUMERIC`  | `NUMERIC`  | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`          | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         |
-| `Bool`     | `BOOLEAN`  | `BOOLEAN`  | `BOOLEAN`       | `BOOLEAN`          | `BIT`              | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    |
-| `Bytes`    | `BLOB`     | `BLOB`     | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           |
-| `Datetime` | `DATETIME` | `DATETIME` | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      |
-| `Date`     | `DATE`     | `DATE`     | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           |
-| `Time`     | `TIME`     | `TIME`     | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      |
-| `UUID`     | `UUID`[^1] | `UUID`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   |
+| Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           |
+| ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- |
+| `Text`     | `TEXT`          | `TEXT`          | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`    | `TEXT`       | `String`        | `VARCHAR2(4000)` |
+| `Int`      | `INTEGER`       | `INTEGER`       | `BIGINT`        | `BIGINT`           | `BIGINT`           | `INT`        | `Int64`         | `NUMBER(19,0)`   |
+| `Float`    | `REAL`          | `REAL`          | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`            | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  |
+| `Decimal`  | `NUMERIC`       | `NUMERIC`       | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`          | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         |
+| `Bool`     | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`          | `BIT`              | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    |
+| `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           |
+| `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      |
+| `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           |
+| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      |
+| `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   |
 
-[^1]: The CREATE TABLE builders and `AlterTableAddColumn` of SQLite and rqlite append
-    `COLLATE NOCASE`, so the column is declared `UUID COLLATE NOCASE`.
+[^1]: The CREATE TABLE builders, `AlterTableAddColumn` and the `AlterTableColumnKinds` rebuild
+    of SQLite and rqlite append `COLLATE NOCASE`, so the column is declared
+    `UUID TEXT COLLATE NOCASE`. The declared type contains `TEXT`, so the column has TEXT
+    affinity, and SQLite stores a non-UUID value such as `00123` unchanged.
 
 Notes on the gaps that table papers over:
 
@@ -767,7 +769,7 @@ Notes on the gaps that table papers over:
   `NUMBER(1,0)`. MySQL and Oracle therefore set `IntBool: true` in their dialect so that value
   scanning reads the column as an integer.
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
-- **No native `UUID`.** SQLite and rqlite declare the column `UUID` (NUMERIC affinity, with
+- **No native `UUID`.** SQLite and rqlite declare the column `UUID TEXT` (TEXT affinity, with
   `COLLATE NOCASE`); MySQL and MariaDB use `CHAR(36)`; Oracle uses `VARCHAR2(36)`.
 - **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB,
   ClickHouse and Oracle fall back to their text type; PostgreSQL and SQL Server map `Unknown` to

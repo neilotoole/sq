@@ -254,20 +254,26 @@ A column is detected as `uuid` only when every non-empty sampled value is a UUID
 spellings, such as braced (`{01234567-89ab-cdef-0123-456789abcdef}`), `urn:uuid:` prefixed, and
 32 hex digits with no dashes, are not detected, and the column stays `text`. A detected value
 is stored in lowercase. There is no option to turn UUID detection off. When
-[detecting a CSV header](#header-row), a `uuid` column is treated like a `text` column.
+[detecting a header row](#header-row) in CSV, TSV or XLSX data, a `uuid` column is treated like
+a `text` column.
+
+An empty value in a `uuid` column is ingested as NULL. For CSV and TSV, if
+[`driver.csv.empty-as-null`](/docs/config#drivercsvempty-as-null) is `false`, it is ingested as an
+empty string instead, as in a `text` column. Copied with `--insert` to a database with a native
+UUID type, the empty string becomes NULL.
 
 When `sq` creates a table for a `uuid` column, e.g. when ingesting, or on
 `--insert` into a new table, it uses the database's native UUID type where there is one.
 
-| Database       | Type                  |
-| -------------- | --------------------- |
-| Postgres       | `UUID`                |
-| SQL Server     | `UNIQUEIDENTIFIER`    |
-| DuckDB         | `UUID`                |
-| ClickHouse     | `UUID`                |
-| SQLite, rqlite | `UUID COLLATE NOCASE` |
-| MySQL, MariaDB | `CHAR(36)`            |
-| Oracle         | `VARCHAR2(36)`        |
+| Database       | Type                       |
+| -------------- | -------------------------- |
+| Postgres       | `UUID`                     |
+| SQL Server     | `UNIQUEIDENTIFIER`         |
+| DuckDB         | `UUID`                     |
+| ClickHouse     | `UUID`                     |
+| SQLite, rqlite | `UUID TEXT COLLATE NOCASE` |
+| MySQL, MariaDB | `CHAR(36)`                 |
+| Oracle         | `VARCHAR2(36)`             |
 
 ### Date/time formats
 

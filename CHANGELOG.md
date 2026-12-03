@@ -18,10 +18,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1483]: A new `uuid` column kind. `sq` now detects a column of UUIDs when ingesting CSV, TSV,
   JSON and XLSX data, and reads native UUID columns as `uuid`. When it creates a table, e.g. on
   `--insert` into a new table, it uses the database's UUID type: `UUID` on Postgres, DuckDB and
-  ClickHouse, `UNIQUEIDENTIFIER` on SQL Server, `UUID COLLATE NOCASE` on SQLite and rqlite,
+  ClickHouse, `UNIQUEIDENTIFIER` on SQL Server, `UUID TEXT COLLATE NOCASE` on SQLite and rqlite,
   `CHAR(36)` on MySQL and MariaDB, and `VARCHAR2(36)` on Oracle. A column is detected as `uuid`
   only if every non-empty sampled value is in the `8-4-4-4-12` hex form, in either case. In SQLite,
-  a `UUID COLLATE NOCASE` column compared with a plain `TEXT` column uses the collation of the left
+  a `UUID TEXT COLLATE NOCASE` column compared with a plain `TEXT` column uses the collation of the left
   operand: `uuid_col = text_col` ignores case, but `text_col = uuid_col` does not. See
   [column kinds](https://sq.io/docs/detect#kinds).
 
@@ -29,7 +29,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 - [#1483]: [`sq inspect`](https://sq.io/docs/cmd/inspect) and the JSON `kind` field report `uuid`
   instead of `text` for a UUID column on Postgres, SQL Server, DuckDB and ClickHouse, and `uuid`
-  instead of `unknown` for a SQLite or rqlite column declared `UUID`. On MariaDB, a `UUID` column
+  instead of `unknown` for a SQLite or rqlite column declared `UUID` (or instead of `text`, for one
+  declared `UUID TEXT`). On MariaDB, a `UUID` column
   is `uuid` in `sq inspect` but still `text` in query results. MySQL and Oracle have no UUID type,
   so those columns stay `text`. UUIDs detected on ingest are stored in lowercase. Text read from a
   database is not changed.
