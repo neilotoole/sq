@@ -2468,3 +2468,60 @@ func TestKindUUID_TextAffinity(t *testing.T) {
 		require.Equal(t, "00123", gotVal, col)
 	}
 }
+
+// TestAlterTableColumnKinds_UUIDReplacesCollate verifies that a column with
+// its own COLLATE clause, changed to UUID, is declared with the single
+// clause COLLATE NOCASE. Mirrors the sqlite3 driver test.
+func TestAlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	tblName := "uuid_collate_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		_ = drvr.DropTable(th.Context, db, tablefq.T{Table: tblName}, true)
+	})
+
+	_, err = db.ExecContext(th.Context, fmt.Sprintf(`CREATE TABLE %q (
+  n INTEGER,
+  u TEXT COLLATE BINARY NOT NULL,
+  w TEXT NOT NULL COLLATE RTRIM COLLATE BINARY
+)`, tblName))
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context,
+		fmt.Sprintf(`INSERT INTO %q (n, u, w) VALUES (1, ?, ?)`, tblName), lower, lower)
+	require.NoError(t, err)
+
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"u", "w"}, []kind.Kind{kind.UUID, kind.UUID}))
+
+	var ddl string
+	require.NoError(t, db.QueryRowContext(th.Context,
+		"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+	require.Equal(t, 2, strings.Count(strings.ToUpper(ddl), " COLLATE "), ddl)
+	require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE NOT NULL")
+	require.Contains(t, ddl, "w UUID TEXT COLLATE NOCASE NOT NULL")
+
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, kind.UUID, md.Column("w").Kind)
+
+	for _, col := range []string{"u", "w"} {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT COUNT(*) FROM %q WHERE %s = ?", tblName, col), upper).Scan(&n))
+		require.Equal(t, 1, n, col)
+	}
+}

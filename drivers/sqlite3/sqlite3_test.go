@@ -1771,3 +1771,57 @@ func TestKindUUID_TextAffinity(t *testing.T) {
 		require.Equal(t, "00123", gotVal, col)
 	}
 }
+
+// TestDriveri_AlterTableColumnKinds_UUIDReplacesCollate verifies that a
+// column with its own COLLATE clause, changed to UUID, is declared with the
+// single clause COLLATE NOCASE. If the old clause were kept after the new
+// one, it would win, and the column would compare case-sensitively.
+func TestDriveri_AlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@test",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	}
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const tblName = "uuid_collate"
+	_, err = db.ExecContext(th.Context, `CREATE TABLE uuid_collate (
+  n INTEGER,
+  u TEXT COLLATE BINARY NOT NULL,
+  w TEXT NOT NULL COLLATE RTRIM COLLATE BINARY
+)`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context, `INSERT INTO uuid_collate (n, u, w) VALUES (1, ?, ?)`, lower, lower)
+	require.NoError(t, err)
+
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"u", "w"}, []kind.Kind{kind.UUID, kind.UUID}))
+
+	var ddl string
+	require.NoError(t, db.QueryRowContext(th.Context,
+		"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+	require.Equal(t, 2, strings.Count(strings.ToUpper(ddl), " COLLATE "), ddl)
+	require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE NOT NULL")
+	require.Contains(t, ddl, "w UUID TEXT COLLATE NOCASE NOT NULL")
+
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, kind.UUID, md.Column("w").Kind)
+
+	for _, col := range []string{"u", "w"} {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT COUNT(*) FROM uuid_collate WHERE %s = ?", col), upper).Scan(&n))
+		require.Equal(t, 1, n, col)
+	}
+}

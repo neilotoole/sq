@@ -318,6 +318,41 @@ func TestExtractCreateTableStmtColDefs_Offsets_NameVsType(t *testing.T) {
 	}
 }
 
+// TestExtractCreateTableStmtColDefs_Collates verifies that ColDef.Collates
+// holds each COLLATE constraint of a column, in order, with offsets that
+// round-trip, and that a collation name inside another constraint, such as
+// a DEFAULT literal, isn't taken as a COLLATE constraint.
+func TestExtractCreateTableStmtColDefs_Collates(t *testing.T) {
+	const stmt = `CREATE TABLE t (
+  a TEXT,
+  b UUID TEXT COLLATE NOCASE NOT NULL,
+  c TEXT NOT NULL COLLATE RTRIM CONSTRAINT c_coll collate binary,
+  d TEXT DEFAULT 'COLLATE NOCASE'
+)`
+
+	colDefs, err := sqlparser.ExtractCreateTableStmtColDefs(stmt)
+	require.NoError(t, err)
+	require.Len(t, colDefs, 4)
+
+	wantCollates := [][]string{
+		nil,
+		{"COLLATE NOCASE"},
+		{"COLLATE RTRIM", "CONSTRAINT c_coll collate binary"},
+		nil,
+	}
+
+	for i, cd := range colDefs {
+		var got []string
+		for _, span := range cd.Collates {
+			require.Equal(t, span.Raw, stmt[span.Offset:span.Offset+len(span.Raw)])
+			got = append(got, span.Raw)
+		}
+		require.Equal(t, wantCollates[i], got, cd.Name)
+	}
+
+	require.Equal(t, "UUID TEXT", colDefs[1].RawType)
+}
+
 func TestApplyEdits(t *testing.T) {
 	testCases := []struct {
 		name    string

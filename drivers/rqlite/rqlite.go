@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rqlite/gorqlite"
 
@@ -1037,19 +1038,38 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 	return nil
 }
 
-// alterColTypeReplacement returns the text that replaces a column's type
-// in the DDL rewrite done by AlterTableColumnKinds. Only the type token is
-// replaced: the rest of the column definition, including any COLLATE
-// clause, is kept. Thus a UUID column changed to another kind keeps its
-// "COLLATE NOCASE" (so a filter in either case still matches the UUIDs it
-// already holds), an untouched UUID column keeps "UUID TEXT COLLATE NOCASE",
-// and a column changed to UUID gets "UUID TEXT COLLATE NOCASE", as it would
-// from CREATE TABLE. Mirrors the sqlite3 driver.
-func alterColTypeReplacement(knd kind.Kind) string {
-	if knd == kind.UUID {
-		return DBTypeForKind(knd) + " COLLATE NOCASE"
+// alterColTypeEdits returns the edits that change the type of colDef to
+// knd, in the DDL rewrite done by AlterTableColumnKinds. The type token is
+// replaced, and the rest of the column definition is kept. Thus a UUID
+// column changed to another kind keeps its "COLLATE NOCASE" (so a filter in
+// either case still matches the UUIDs it already holds).
+//
+// A column changed to UUID is declared "UUID TEXT COLLATE NOCASE", as it
+// would be from CREATE TABLE, and any COLLATE constraint the column already
+// has is removed. SQLite uses the last COLLATE constraint of a column, so a
+// kept "COLLATE BINARY" would make the UUID column case-sensitive.
+// Mirrors the sqlite3 driver.
+func alterColTypeEdits(ddl string, colDef *sqlparser.ColDef, knd kind.Kind) []sqlparser.Edit {
+	edits := []sqlparser.Edit{{
+		Start:       colDef.RawTypeOffset,
+		End:         colDef.RawTypeOffset + len(colDef.RawType),
+		Replacement: DBTypeForKind(knd),
+	}}
+	if knd != kind.UUID {
+		return edits
 	}
-	return DBTypeForKind(knd)
+
+	edits[0].Replacement += " COLLATE NOCASE"
+	for _, coll := range colDef.Collates {
+		// Also remove the whitespace before the constraint, so that the
+		// removal doesn't leave a double space.
+		start := coll.Offset
+		for start > 0 && unicode.IsSpace(rune(ddl[start-1])) {
+			start--
+		}
+		edits = append(edits, sqlparser.Edit{Start: start, End: coll.Offset + len(coll.Raw)})
+	}
+	return edits
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver.
@@ -1186,12 +1206,8 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	tmpName := "tmp_tbl_alter_" + stringz.Uniq8()
 	edits := make([]sqlparser.Edit, 0, len(colDefs)+1)
 	for i, colDef := range colDefs {
-		edits = append(edits, sqlparser.Edit{
-			Start: colDef.RawTypeOffset,
-			End:   colDef.RawTypeOffset + len(colDef.RawType),
-			// len(colDefs) == len(kinds); see the colDefs construction above.
-			Replacement: alterColTypeReplacement(kinds[i]), //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
-		})
+		// len(colDefs) == len(kinds); see the colDefs construction above.
+		edits = append(edits, alterColTypeEdits(ogDDL, colDef, kinds[i])...) //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
 	}
 	edits = append(edits, sqlparser.Edit{
 		Start:       tblIdent.TableOffset,

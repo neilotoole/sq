@@ -225,6 +225,15 @@ func ExtractCreateTableStmtColDefs(stmt string) ([]*ColDef, error) {
 			colDef.RawNameOffset, _ = tokx.Offset(defCtx.Column_name())
 			colDef.RawTypeOffset, _ = tokx.Offset(defCtx.Type_name())
 
+			for _, conCtx := range defCtx.AllColumn_constraint() {
+				if conCtx == nil || conCtx.COLLATE_() == nil {
+					continue
+				}
+				span := Span{Raw: tokx.Extract(conCtx)}
+				span.Offset, _ = tokx.Offset(conCtx)
+				colDef.Collates = append(colDef.Collates, span)
+			}
+
 			colDefs = append(colDefs, colDef)
 		}
 	}
@@ -269,6 +278,22 @@ type ColDef struct {
 	// token ends at RawTypeOffset+len(RawType). Used by drivers to splice
 	// rewrites at exact positions without relying on substring matching.
 	RawTypeOffset int
+
+	// Collates holds the COLLATE constraints of the column definition, in
+	// the order they appear in the input. Each span covers the whole
+	// constraint, including any "CONSTRAINT name" prefix. SQLite uses the
+	// last COLLATE constraint of a column.
+	Collates []Span
+}
+
+// Span is a piece of the input, with its byte offset.
+type Span struct {
+	// Raw is the raw text of the span as it appeared in the input.
+	Raw string
+
+	// Offset is the byte offset of Raw in the input. The span ends at
+	// Offset+len(Raw).
+	Offset int
 }
 
 // String returns the raw text of the column definition.
