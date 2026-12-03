@@ -2346,7 +2346,8 @@ func TestDBSemver(t *testing.T) {
 
 // TestAlterTableColumnKinds_UUID verifies the UUID cases of the table
 // rebuild: an untouched UUID column keeps "UUID TEXT COLLATE NOCASE", a UUID
-// column can be changed to TEXT, and a column changed to UUID is declared
+// column changed to TEXT loses its COLLATE NOCASE and compares
+// case-sensitively, and a column changed to UUID is declared
 // "UUID TEXT COLLATE NOCASE". Mirrors the sqlite3 driver test.
 func TestAlterTableColumnKinds_UUID(t *testing.T) {
 	tu.SkipShort(t, true)
@@ -2406,8 +2407,12 @@ func TestAlterTableColumnKinds_UUID(t *testing.T) {
 	ddl = readDDL()
 	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
 	require.Contains(t, ddl, `"t" UUID TEXT COLLATE NOCASE`)
-	// The type is replaced whole, so v isn't left as "TEXT TEXT".
-	require.Contains(t, ddl, `"v" TEXT COLLATE NOCASE`)
+	// The type is replaced whole, so v isn't left as "TEXT TEXT". And v
+	// loses the COLLATE NOCASE that it had as a UUID column, so it is
+	// declared, and compares, like any other text column.
+	require.Contains(t, ddl, `"v" TEXT`)
+	require.NotContains(t, ddl, `"v" TEXT COLLATE`)
+	require.Equal(t, 0, countWhere("v"))
 	md, err = grip.TableMetadata(th.Context, tblName)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)

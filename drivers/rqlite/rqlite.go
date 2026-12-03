@@ -1041,20 +1041,30 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 
 // alterColTypeEdits returns the edits that change the type of colDef to
 // knd, in the DDL rewrite done by AlterTableColumnKinds. The type token is
-// replaced, and the rest of the column definition is kept. Thus a UUID
-// column changed to another kind keeps its "COLLATE NOCASE" (so a filter in
-// either case still matches the UUIDs it already holds).
+// replaced, and the rest of the column definition is kept, with one
+// exception for each direction of a change to or from UUID.
 //
 // A column changed to UUID is declared "UUID TEXT COLLATE NOCASE", as it
 // would be from CREATE TABLE, and any COLLATE constraint the column already
 // has is removed. SQLite uses the last COLLATE constraint of a column, so a
 // kept "COLLATE BINARY" would make the UUID column case-sensitive.
+//
+// A UUID column changed to another kind loses its "COLLATE NOCASE", so that
+// it is declared as it would be from CREATE TABLE, and compares
+// case-sensitively like any other text column. Any other COLLATE constraint
+// the column has is kept.
+//
 // Mirrors the sqlite3 driver.
-func alterColTypeEdits(ddl string, colDef *sqlparser.ColDef, knd kind.Kind) []sqlparser.Edit {
+func alterColTypeEdits(ctx context.Context, ddl string, colDef *sqlparser.ColDef, knd kind.Kind) []sqlparser.Edit {
 	if knd == kind.UUID {
 		return sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "NOCASE")
 	}
-	return sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "")
+
+	edits := sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "")
+	if kindFromDBTypeName(ctx, colDef.Name, colDef.RawType, nil) == kind.UUID {
+		edits = append(edits, sqlparser.CollateRemovalEdits(ddl, colDef, "NOCASE")...)
+	}
+	return edits
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver.
@@ -1193,7 +1203,7 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	for i, colDef := range colDefs {
 		// len(colDefs) == len(kinds); see the colDefs construction above.
 		knd := kinds[i] //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
-		edits = append(edits, alterColTypeEdits(ogDDL, colDef, knd)...)
+		edits = append(edits, alterColTypeEdits(ctx, ogDDL, colDef, knd)...)
 	}
 	edits = append(edits, sqlparser.Edit{
 		Start:       tblIdent.TableOffset,

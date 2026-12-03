@@ -759,7 +759,9 @@ This is what `dbTypeNameFromKind` (or `DBTypeForKind`) returns for each `Kind`:
 [^1]: The CREATE TABLE builders, `AlterTableAddColumn` and the `AlterTableColumnKinds` rebuild
     of SQLite and rqlite append `COLLATE NOCASE`, so the column is declared
     `UUID TEXT COLLATE NOCASE`. The declared type contains `TEXT`, so the column has TEXT
-    affinity, and SQLite stores a non-UUID value such as `00123` unchanged.
+    affinity, and SQLite stores a non-UUID value such as `00123` unchanged. When the rebuild
+    changes a UUID column to another kind, it removes the `COLLATE NOCASE`, so the column is
+    declared as `CREATE TABLE` would declare that kind.
 
 Notes on the gaps that table papers over:
 

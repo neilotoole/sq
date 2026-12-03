@@ -3,6 +3,7 @@ package sqlparser
 import (
 	"slices"
 	"sort"
+	"strings"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
@@ -229,9 +230,12 @@ func ExtractCreateTableStmtColDefs(stmt string) ([]*ColDef, error) {
 				if conCtx == nil || conCtx.COLLATE_() == nil {
 					continue
 				}
-				span := Span{Raw: tokx.Extract(conCtx)}
-				span.Offset, _ = tokx.Offset(conCtx)
-				colDef.Collates = append(colDef.Collates, span)
+				coll := Collate{Span: Span{Raw: tokx.Extract(conCtx)}}
+				coll.Offset, _ = tokx.Offset(conCtx)
+				if nameCtx := conCtx.Collation_name(); nameCtx != nil {
+					coll.Name = trimIdentQuotes(nameCtx.GetText())
+				}
+				colDef.Collates = append(colDef.Collates, coll)
 			}
 
 			colDefs = append(colDefs, colDef)
@@ -269,7 +273,7 @@ type ColDef struct {
 	// the order they appear in the input. Each span covers the whole
 	// constraint, including any "CONSTRAINT name" prefix. SQLite uses the
 	// last COLLATE constraint of a column.
-	Collates []Span
+	Collates []Collate
 
 	// InputOffset is the byte offset of the column definition (Raw) in the
 	// input. The def ends at InputOffset+len(Raw).
@@ -296,6 +300,16 @@ type Span struct {
 	Offset int
 }
 
+// Collate is a COLLATE constraint of a column definition.
+type Collate struct {
+	// Name is the collation name, without any identifier quotes, as it
+	// appeared in the input. For example, "NOCASE".
+	Name string
+
+	// Span is the whole constraint, including any "CONSTRAINT name" prefix.
+	Span
+}
+
 // String returns the raw text of the column definition.
 func (cd *ColDef) String() string {
 	return cd.Raw
@@ -307,12 +321,8 @@ func (cd *ColDef) String() string {
 // COLLATE constraint, is kept. Otherwise "COLLATE collation" is added after
 // the type, and each COLLATE constraint that colDef already has is removed:
 // SQLite uses the last COLLATE constraint of a column, so a kept constraint
-// would override the new one.
-//
-// A removed constraint also takes the spaces and tabs before it, so that
-// the removal doesn't leave a double space. It doesn't take a newline: if a
-// line comment came before the constraint, the rest of the column
-// definition would become part of the comment.
+// would override the new one. A constraint is removed as described for
+// CollateRemovalEdits.
 func ColTypeEdits(ddl string, colDef *ColDef, typ, collation string) []Edit {
 	edits := []Edit{{
 		Start:       colDef.RawTypeOffset,
@@ -325,13 +335,39 @@ func ColTypeEdits(ddl string, colDef *ColDef, typ, collation string) []Edit {
 
 	edits[0].Replacement += " COLLATE " + collation
 	for _, coll := range colDef.Collates {
-		start := coll.Offset
-		for start > 0 && (ddl[start-1] == ' ' || ddl[start-1] == '\t') {
-			start--
-		}
-		edits = append(edits, Edit{Start: start, End: coll.Offset + len(coll.Raw)})
+		edits = append(edits, collateRemovalEdit(ddl, coll))
 	}
 	return edits
+}
+
+// CollateRemovalEdits returns the edits to ddl, the CREATE TABLE statement
+// that colDef was extracted from, that remove each COLLATE constraint of
+// colDef whose collation is name, compared case-insensitively. Other COLLATE
+// constraints are kept. The edits don't overlap the type edit that
+// ColTypeEdits returns with an empty collation, so the two can be combined.
+//
+// A removed constraint also takes the spaces and tabs before it, so that
+// the removal doesn't leave a double space. It doesn't take a newline: if a
+// line comment came before the constraint, the rest of the column
+// definition would become part of the comment.
+func CollateRemovalEdits(ddl string, colDef *ColDef, name string) []Edit {
+	var edits []Edit
+	for _, coll := range colDef.Collates {
+		if strings.EqualFold(coll.Name, name) {
+			edits = append(edits, collateRemovalEdit(ddl, coll))
+		}
+	}
+	return edits
+}
+
+// collateRemovalEdit returns the edit to ddl that removes coll, along with
+// the spaces and tabs before it. See CollateRemovalEdits.
+func collateRemovalEdit(ddl string, coll Collate) Edit {
+	start := coll.Offset
+	for start > 0 && (ddl[start-1] == ' ' || ddl[start-1] == '\t') {
+		start--
+	}
+	return Edit{Start: start, End: coll.Offset + len(coll.Raw)}
 }
 
 // Edit describes a single non-overlapping byte-range replacement within an
