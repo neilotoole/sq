@@ -87,9 +87,9 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 // mungeCSV2InsertRecord returns a new []any containing
 // the values of the csvRec []string.
 //
-// If a munger fails, and widener reports that the field's column widens as a
-// result, the field is inserted as it is, to be kept when the caller alters
-// the column. Otherwise the munger's error is returned.
+// Each munger is applied via widener.Munge: if a munger fails, and the field's
+// column widens as a result, the field is inserted as it is, to be kept when
+// the caller alters the column. Otherwise the munger's error is returned.
 func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, widener *kind.Widener,
 	csvRec []string,
 ) ([]any, error) {
@@ -105,12 +105,8 @@ func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, widene
 		}
 
 		if mungers[i] != nil {
-			a[i], err = mungers[i](csvRec[i])
-			if err != nil {
-				if !widener.Misfit(i, csvRec[i]) {
-					return nil, err
-				}
-				a[i] = csvRec[i]
+			if a[i], err = widener.Munge(mungers, i, csvRec[i], csvRec[i]); err != nil {
+				return nil, err
 			}
 		} else {
 			a[i] = csvRec[i]

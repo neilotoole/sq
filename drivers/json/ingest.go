@@ -52,9 +52,17 @@ type ingestJob struct {
 
 // Close closes the ingestJob. In particular, it closes any cached statements.
 func (jb *ingestJob) Close() error {
+	return jb.clearStmtCache()
+}
+
+// clearStmtCache closes and removes the cached statements. A cached statement
+// munges each value for its column's kind as the statement was prepared, so
+// it must not be used once a column's kind changes.
+func (jb *ingestJob) clearStmtCache() error {
 	var err error
-	for _, stmt := range jb.stmtCache {
+	for k, stmt := range jb.stmtCache {
 		err = errz.Append(err, stmt.Close())
+		delete(jb.stmtCache, k)
 	}
 	return err
 }
@@ -510,6 +518,12 @@ func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver,
 	}
 
 	if err = execSchemaDelta(ctx, drvr, db, proc.curSchema, newSchema); err != nil {
+		return err
+	}
+
+	// A column's kind may have changed, which the cached insert statements
+	// don't know.
+	if err = jb.clearStmtCache(); err != nil {
 		return err
 	}
 

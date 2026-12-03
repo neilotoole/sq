@@ -491,9 +491,10 @@ func syncColNamesKinds(colNames []string, colKinds []kind.Kind) (names []string,
 }
 
 // rowToRecord accepts a row (in arg cells), and converts it into an appropriate
-// format for insertion to the DB. If a cell's munge func fails, and widener
-// reports that the cell's column widens as a result, the cell's string value
-// is kept, for when the caller alters the column.
+// format for insertion to the DB. Each munge func is applied via
+// widener.Munge: if a cell's munge func fails, and the cell's column widens as
+// a result, the cell's string value is kept, for when the caller alters the
+// column.
 func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns []kind.MungeFunc,
 	widener *kind.Widener, sheetName string, rowi int, cells []string,
 ) []any {
@@ -517,12 +518,8 @@ func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns [
 			continue
 		}
 
-		if fn := ingestMungeFns[coli]; fn != nil {
-			v, err := fn(str)
-			if err != nil && widener.Misfit(coli, str) {
-				vals[coli] = str
-				continue
-			}
+		if ingestMungeFns[coli] != nil {
+			v, err := widener.Munge(ingestMungeFns, coli, str, str)
 			if err != nil {
 				// This shouldn't happen, but if it does, fall back
 				// to the string value.

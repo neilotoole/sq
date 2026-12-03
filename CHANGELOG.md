@@ -131,12 +131,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   of a source fail.
   (🫡: [@lee3Q](https://github.com/lee3Q))
   - A JSON, JSONL or JSONA integer above 2^53, such as `9007199254740993`, was silently rounded,
-    here to `9007199254740992`. It is now stored exactly.
+    here to `9007199254740992`. It is now stored exactly in an integer column.
   - A value after the first [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size)
     rows that didn't fit its column, such as `1.5` in a column of integers, made every query of a
     CSV, TSV, JSONL, JSONA or Excel source fail with a scan error. The column's type now changes to
-    fit the value. Values before it in that column can lose precision: `0001` becomes `1`, and
-    `9007199254740993` after `1.5` becomes `9007199254740992.0`. A larger
+    fit the value. Other values in that column can still change. For CSV, TSV, JSONA and Excel, the
+    type changes once the whole source is read, so a value before or after it, such as `0001`, can
+    become `1`. For JSON and JSONL, the type changes at once, so only the values before it can
+    change: `9007199254740993` after `1.5` becomes `9007199254740992.0`. A larger
     `ingest.sample-size` avoids that. A JSON file with more objects than the sample also no longer
     has its integer columns typed as `float`.
   - A CSV, TSV, JSONA or Excel column of `yes` and `no` values (or `on`/`off`, `y`/`n`) was typed as

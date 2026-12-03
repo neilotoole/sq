@@ -3,6 +3,7 @@ package kind_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
@@ -149,7 +150,8 @@ func TestWidener_Misfit(t *testing.T) {
 
 			_, err = mungeFn(tc.misfit)
 			require.Error(t, err)
-			require.True(t, w.Misfit(0, tc.misfit))
+			widened, _ := w.Misfit(0, tc.misfit)
+			require.True(t, widened)
 
 			cols, kinds, err := w.Widened()
 			require.NoError(t, err)
@@ -157,6 +159,85 @@ func TestWidener_Misfit(t *testing.T) {
 			require.Equal(t, []kind.Kind{kind.Text}, kinds)
 		})
 	}
+}
+
+// TestWidener_Munge verifies that Widener.Munge munges a value with a
+// column's MungeFunc, keeps a value whose column widens as it is, and, for a
+// value of the column's kind that the MungeFunc can't parse, switches to a
+// MungeFunc that parses every value of the column.
+func TestWidener_Munge(t *testing.T) {
+	newWidener := func(t *testing.T, sample string) (*kind.Widener, []kind.MungeFunc) {
+		t.Helper()
+		d := kind.NewDetector()
+		d.Sample(sample)
+		k, mungeFn, err := d.Detect()
+		require.NoError(t, err)
+		require.NotNil(t, mungeFn)
+		return kind.NewWidener([]kind.Kind{k}, []*kind.Detector{d}), []kind.MungeFunc{mungeFn}
+	}
+
+	t.Run("fits", func(t *testing.T) {
+		w, fns := newWidener(t, "2025-01-01")
+		got, err := w.Munge(fns, 0, "2025-01-02", "2025-01-02")
+		require.NoError(t, err)
+		require.Equal(t, "2025-01-02", got)
+
+		cols, _, err := w.Widened()
+		require.NoError(t, err)
+		require.Empty(t, cols)
+	})
+
+	t.Run("widens", func(t *testing.T) {
+		w, fns := newWidener(t, "yes")
+		got, err := w.Munge(fns, 0, "maybe", "maybe")
+		require.NoError(t, err)
+		require.Equal(t, "maybe", got)
+
+		cols, kinds, err := w.Widened()
+		require.NoError(t, err)
+		require.Equal(t, []int{0}, cols)
+		require.Equal(t, []kind.Kind{kind.Text}, kinds)
+	})
+
+	t.Run("other_layout", func(t *testing.T) {
+		// The sampled value is UTC, so the first layout that parses it
+		// requires a literal "Z". A later value with an offset fits a more
+		// general layout, which parses both.
+		const utc, offset = "2025-01-01T00:00:00Z", "2025-01-02T01:00:00+01:00"
+		w, fns := newWidener(t, utc)
+		_, err := fns[0](offset)
+		require.Error(t, err)
+		ogFn := fns[0]
+
+		got, err := w.Munge(fns, 0, offset, offset)
+		require.NoError(t, err)
+		require.Equal(t, time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC), got.(time.Time).UTC())
+
+		cols, _, err := w.Widened()
+		require.NoError(t, err)
+		require.Empty(t, cols, "the column stays Datetime")
+
+		// The new MungeFunc is kept for later values, and parses the
+		// sampled value as the old one did.
+		_, err = fns[0](offset)
+		require.NoError(t, err)
+		got, err = fns[0](utc)
+		require.NoError(t, err)
+		want, err := ogFn(utc)
+		require.NoError(t, err)
+		require.True(t, want.(time.Time).Equal(got.(time.Time)))
+	})
+
+	t.Run("nil_widener", func(t *testing.T) {
+		_, fns := newWidener(t, "2025-01-01")
+		var w *kind.Widener
+		_, err := w.Munge(fns, 0, "unknown", "unknown")
+		require.Error(t, err)
+
+		got, err := w.Munge(fns, 0, "2025-01-02", "2025-01-02")
+		require.NoError(t, err)
+		require.Equal(t, "2025-01-02", got)
+	})
 }
 
 // TestWidener_Columns verifies that a Widener tracks each column separately,
@@ -180,7 +261,9 @@ func TestWidener_Columns(t *testing.T) {
 	var nilW *kind.Widener
 	nilW.Check([]any{"1.5"})
 	nilW.CheckStrings([]string{"1.5"})
-	require.False(t, nilW.Misfit(0, "1.5"))
+	widened, mungeFn := nilW.Misfit(0, "1.5")
+	require.False(t, widened)
+	require.Nil(t, mungeFn)
 	cols, kinds, err = nilW.Widened()
 	require.NoError(t, err)
 	require.Nil(t, cols)

@@ -457,6 +457,31 @@ func TestIngest_LateValue(t *testing.T) {
 			formats:  []string{"jsona"},
 		},
 		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
+		{
+			// JSON and JSONL widen the column to text when "x" arrives, so the
+			// blank after it stays blank: the insert no longer converts it as
+			// for the int column that it was.
+			name:     "int_text_blank",
+			vals:     []string{`1`, `"x"`, `""`},
+			wantKind: kind.Text,
+			formats:  []string{"json", "jsonl"},
+		},
+		{
+			// JSONA widens the column after the insert, so with a sample of
+			// one row, the blank is inserted into the int column, as null.
+			name:     "int_text_blank_jsona",
+			vals:     []string{`1`, `"x"`, `""`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"1", "x", nil}},
+			formats:  []string{"jsona"},
+		},
+		{
+			// The sampled value fits a layout that requires "Z", and the
+			// later one a more general layout that parses both.
+			name:     "datetime_offset",
+			vals:     []string{`"2025-01-01T00:00:00Z"`, `"2025-01-02T01:00:00+01:00"`},
+			wantKind: kind.Datetime,
+		},
 	}
 
 	for _, format := range singleColFormats {

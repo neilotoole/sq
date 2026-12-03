@@ -34,7 +34,7 @@ import (
 //
 // Check doesn't check the values of a column of a time kind: such a value is
 // parsed by the column's MungeFunc, and the caller passes a value that the
-// MungeFunc can't parse to Widener.Misfit.
+// MungeFunc can't parse to Widener.Misfit, typically via Widener.Munge.
 //
 // The methods of a nil Widener do nothing. A Widener is not safe for
 // concurrent use.
@@ -105,19 +105,67 @@ func (w *Widener) CheckStrings(rec []string) {
 }
 
 // Misfit tells w that value v of column i doesn't fit the column's kind,
-// typically because the column's MungeFunc can't parse it. It returns true if
-// the column widens as a result (see Widened), in which case the caller
-// inserts v as it is. Otherwise, the caller should report the MungeFunc's
-// error. The value must be passed the same way the column's detector was
-// passed values.
-func (w *Widener) Misfit(i int, v any) bool {
+// typically because the column's MungeFunc can't parse it. The value must be
+// passed the same way the column's detector was passed values.
+//
+// Misfit returns widened true if the column widens as a result (see Widened),
+// in which case the caller inserts v as it is. Otherwise, it returns the
+// column's MungeFunc as updated by v, if any: for example, a value of a time
+// kind in another layout narrows the layouts to one that parses every value.
+// The caller should munge v with that MungeFunc, and use it for later values
+// of the column. If it is nil, or it also fails, the caller should report the
+// error.
+func (w *Widener) Misfit(i int, v any) (widened bool, mungeFn MungeFunc) {
 	if w == nil || i >= len(w.kinds) || i >= len(w.detectors) {
-		return false
+		return false, nil
 	}
 
 	w.sample(i, v)
-	k, err := w.widenedKind(i)
-	return err == nil && k != w.kinds[i]
+	k, fn, err := w.detectors[i].Detect()
+	if err != nil {
+		return false, nil
+	}
+
+	if WidenKind(w.kinds[i], k) != w.kinds[i] {
+		return true, nil
+	}
+
+	if k != w.kinds[i] {
+		// The detector's kind differs, but the column keeps its kind, so the
+		// detector's MungeFunc doesn't apply.
+		return false, nil
+	}
+
+	return false, fn
+}
+
+// Munge returns value v of column i, munged by fns[i], which must not be nil.
+// The sample arg is v as the column's detector was passed values (see Check).
+// If fns[i] fails, Munge passes sample to Misfit. If the column widens as a
+// result, Munge returns v as it is, for the caller to insert. If Misfit
+// returns an updated MungeFunc that munges v, Munge stores it in fns[i], for
+// the column's later values, and returns the munged value. Otherwise, Munge
+// returns the error of fns[i]. For a nil Widener, Munge returns the result of
+// fns[i].
+func (w *Widener) Munge(fns []MungeFunc, i int, v, sample any) (any, error) {
+	mv, err := fns[i](v)
+	if err == nil || w == nil {
+		return mv, err
+	}
+
+	widened, fn := w.Misfit(i, sample)
+	if widened {
+		return v, nil
+	}
+
+	if fn != nil {
+		if mv2, err2 := fn(v); err2 == nil {
+			fns[i] = fn
+			return mv2, nil
+		}
+	}
+
+	return nil, err
 }
 
 // widens returns true if Check checks the values of column i. A column of a

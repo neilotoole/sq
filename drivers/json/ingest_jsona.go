@@ -215,9 +215,10 @@ func insertJSONA(ctx context.Context, job *ingestJob, tblDef *schema.Table, mung
 
 // startInsertJSONA reads JSON records from r and sends them on recordCh. Each
 // record must have one field per element of mungeFns. Each record is also
-// checked by widener before it is munged. If a munge func fails, and widener
-// reports that the field's column widens as a result, the field is sent as
-// it is, to be kept when the caller alters the column.
+// checked by widener before it is munged, and each munge func is applied via
+// widener.Munge: if a munge func fails, and the field's column widens as a
+// result, the field is sent as it is, to be kept when the caller alters the
+// column.
 func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
 	mungeFns []kind.MungeFunc, widener *kind.Widener,
 ) error {
@@ -270,19 +271,13 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 		widener.Check(checkVals)
 
 		for i := range rec {
-			fn := mungeFns[i]
-			if fn == nil {
+			if mungeFns[i] == nil {
 				continue
 			}
 
-			var v any
-			if v, err = fn(rec[i]); err != nil {
-				if !widener.Misfit(i, checkVals[i]) {
-					return errz.Err(err)
-				}
-				continue
+			if rec[i], err = widener.Munge(mungeFns, i, rec[i], checkVals[i]); err != nil {
+				return errz.Err(err)
 			}
-			rec[i] = v
 		}
 
 		select {

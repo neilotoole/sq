@@ -635,6 +635,15 @@ func TestIngestLateValue(t *testing.T) {
 		},
 		{"bool_then_text", []any{"a"}, [][]any{{true}, {false}, {"abc"}}, []kind.Kind{kind.Text}, nil},
 		{"date_then_text", []any{"a"}, [][]any{{"2025-01-01"}, {"unknown"}}, []kind.Kind{kind.Text}, nil},
+		{
+			// The sampled value fits a layout that requires "Z", and the
+			// later one a more general layout that parses both.
+			"datetime_offset",
+			[]any{"a"},
+			[][]any{{"2025-01-01T00:00:00Z"}, {"2025-01-02T01:00:00+01:00"}},
+			[]kind.Kind{kind.Datetime},
+			nil,
+		},
 		{"blank_then_int", []any{"a", "b"}, [][]any{{nil, 1}, {42, 2}}, []kind.Kind{kind.Int, kind.Int}, nil},
 		{"int_fits", []any{"a"}, [][]any{{1}, {2}, {3}}, []kind.Kind{kind.Int}, nil},
 	}
