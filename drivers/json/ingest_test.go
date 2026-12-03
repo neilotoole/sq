@@ -787,6 +787,30 @@ func TestIngest_UUID(t *testing.T) {
 	}
 }
 
+// TestIngest_UUID_LateInvalid verifies that, for JSONA, a non-UUID value
+// that appears after the detection sample, in a column detected as kind.UUID,
+// fails the ingest with an error that names the column and the row.
+func TestIngest_UUID_LateInvalid(t *testing.T) {
+	t.Parallel()
+
+	input := `["f47ac10b-58cc-4372-a567-0e02b2c3d479", 1]
+["6ba7b810-9dad-11d1-80b4-00c04fd430c8", 2]
+["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", 3]
+["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a12", 4]
+["N/A", 5]`
+
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+
+	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+	job := json.NewIngestJob(src, newRdrFn, grip, 3, true)
+	err := json.IngestJSONA(th.Context, job)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `column "a", row 5`)
+	require.Contains(t, err.Error(), `invalid text "N/A"`)
+}
+
 // TestIngest_UUID_LateField verifies that, for JSON and JSONL, a UUID field
 // that first appears after the initial schema has been created is added
 // as a UUID column, declared case-insensitive: a filter in the input's

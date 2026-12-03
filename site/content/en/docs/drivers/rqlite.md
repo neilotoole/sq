@@ -242,7 +242,8 @@ you're comparing notes against rqlite's HTTP API:
   column types from rqlite's response metadata, so `sq inspect` and
   the SLQ engine see proper kinds even on empty tables.
 - **UUID columns.** As with [SQLite](/docs/drivers/sqlite#uuid), a column declared `UUID` is
-  reported as kind `uuid`, and `sq` creates one as `UUID COLLATE NOCASE`.
+  reported as kind `uuid`, and `sq` creates one as `UUID COLLATE NOCASE`. Unlike SQLite, rqlite
+  passes values through as stored, with no conversion of a `BLOB` to text.
 - **JSON-numeric coercion.** rqlite returns all numeric column values
   as JSON numbers, which Go unmarshals to `float64` by default. The
   driver coerces these at materialization time: integer-kind columns

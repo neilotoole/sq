@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"io"
+	"strconv"
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -31,11 +32,13 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 	}
 	defer close(recordCh)
 
+	colNames := recMeta.Names()
+
 	// Before we continue reading from CSV, we first write out
 	// any CSV records we read earlier.
 	for i := range readAheadRecs {
 		var rec []any
-		if rec, err = mungeCSV2InsertRecord(ctx, mungers, readAheadRecs[i]); err != nil {
+		if rec, err = mungeCSV2InsertRecord(ctx, mungers, colNames, i+1, readAheadRecs[i]); err != nil {
 			return err
 		}
 
@@ -50,6 +53,7 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 		}
 	}
 
+	rowNum := len(readAheadRecs)
 	var csvRecord []string
 	for {
 		csvRecord, err = r.Read()
@@ -62,8 +66,9 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 			return errz.Wrap(err, "read from CSV data source")
 		}
 
+		rowNum++
 		var rec []any
-		if rec, err = mungeCSV2InsertRecord(ctx, mungers, csvRecord); err != nil {
+		if rec, err = mungeCSV2InsertRecord(ctx, mungers, colNames, rowNum, csvRecord); err != nil {
 			return err
 		}
 
@@ -80,8 +85,12 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 }
 
 // mungeCSV2InsertRecord returns a new []any containing
-// the values of the csvRec []string.
-func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, csvRec []string) ([]any, error) {
+// the values of the csvRec []string. On a munge failure, the returned error
+// names the column (from colNames) and rowNum, the 1-based number of the data
+// record, not counting any header row.
+func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, colNames []string, rowNum int,
+	csvRec []string,
+) ([]any, error) {
 	var err error
 	a := make([]any, len(csvRec))
 	for i := range csvRec {
@@ -96,7 +105,11 @@ func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, csvRec
 		if mungers[i] != nil {
 			a[i], err = mungers[i](csvRec[i])
 			if err != nil {
-				return nil, err
+				colName := strconv.Itoa(i)
+				if i < len(colNames) {
+					colName = colNames[i]
+				}
+				return nil, errz.Wrapf(err, "column %q, row %d", colName, rowNum)
 			}
 		} else {
 			a[i] = csvRec[i]

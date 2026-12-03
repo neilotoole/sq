@@ -4,6 +4,7 @@ package uuidz
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -63,9 +64,22 @@ func Valid(s string) bool {
 // Canonical returns the lowercase form of s, which must satisfy Valid.
 func Canonical(s string) (string, error) {
 	if !Valid(s) {
-		return "", errz.Errorf("uuid: invalid text %q", s)
+		return "", errz.Errorf("uuid: invalid text %q", truncate(s, maxErrTextLen))
 	}
 	return strings.ToLower(s), nil
+}
+
+// maxErrTextLen is the maximum number of runes of an invalid value
+// that Canonical includes in its error.
+const maxErrTextLen = 40
+
+// truncate returns s, cut to at most n runes and suffixed with "..." if
+// it was longer.
+func truncate(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n]) + "..."
 }
 
 func isHex(c byte) bool {

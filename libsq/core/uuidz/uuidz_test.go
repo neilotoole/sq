@@ -102,3 +102,15 @@ func TestValidAndCanonical(t *testing.T) {
 		require.Error(t, err, s)
 	}
 }
+
+func TestCanonical_ErrorTruncatesLongValue(t *testing.T) {
+	long := strings.Repeat("x", 500)
+	_, err := uuidz.Canonical(long)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), strings.Repeat("x", 40)+`..."`)
+	require.NotContains(t, err.Error(), strings.Repeat("x", 41))
+
+	// A value at or under the limit is quoted in full.
+	_, err = uuidz.Canonical("N/A")
+	require.EqualError(t, err, `uuid: invalid text "N/A"`)
+}

@@ -180,7 +180,7 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 
 	// After startInsertJSONA returns, we still need to wait
 	// for the insertWriter to finish.
-	err = startInsertJSONA(ctx, recordCh, errCh, r, readMungeFns)
+	err = startInsertJSONA(ctx, recordCh, errCh, r, colNames, readMungeFns)
 	if err != nil {
 		return err
 	}
@@ -199,15 +199,18 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 }
 
 // startInsertJSONA reads JSON records from r and sends
-// them on recordCh.
+// them on recordCh. A munge failure is reported with the column name
+// (from colNames) and the 1-based number of the record, not counting
+// blank lines.
 func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
-	mungeFns []kind.MungeFunc,
+	colNames []string, mungeFns []kind.MungeFunc,
 ) error {
 	defer close(recordCh)
 
 	sc := scannerz.NewScanner(ctx, r)
 	var line []byte
 	var err error
+	var rowNum int
 
 	for sc.Scan() {
 		if err = sc.Err(); err != nil {
@@ -219,6 +222,8 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 			// Probably want to skip blank lines? Maybe
 			continue
 		}
+
+		rowNum++
 
 		// Each line of JSONA must open with left bracket
 		if line[0] != '[' {
@@ -238,7 +243,11 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 				var v any
 				v, err = fn(rec[i])
 				if err != nil {
-					return errz.Err(err)
+					colName := stringz.GenerateAlphaColName(i, true)
+					if i < len(colNames) {
+						colName = colNames[i]
+					}
+					return errz.Wrapf(err, "column %q, row %d", colName, rowNum)
 				}
 				rec[i] = v
 			}

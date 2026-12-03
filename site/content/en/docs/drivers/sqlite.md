@@ -103,6 +103,10 @@ When a `UUID COLLATE NOCASE` column is compared with a plain `TEXT` column, SQLi
 collation of the left operand. So `uuid_col = text_col` ignores case, but `text_col = uuid_col`
 does not.
 
+A column declared `UUID` has NUMERIC affinity, so SQLite converts a value that looks like a number
+before storing it. For example, a non-UUID value `007` inserted into a `UUID` column is stored as
+the integer `7`.
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from SQLite pragmas, built-in

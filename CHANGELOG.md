@@ -20,7 +20,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `--insert` into a new table, it uses the database's UUID type: `UUID` on Postgres, DuckDB and
   ClickHouse, `UNIQUEIDENTIFIER` on SQL Server, `UUID COLLATE NOCASE` on SQLite and rqlite,
   `CHAR(36)` on MySQL and MariaDB, and `VARCHAR2(36)` on Oracle. A column is detected as `uuid`
-  only if every non-empty sampled value is in the `8-4-4-4-12` hex form, in either case. See
+  only if every non-empty sampled value is in the `8-4-4-4-12` hex form, in either case. In SQLite,
+  a `UUID COLLATE NOCASE` column compared with a plain `TEXT` column uses the collation of the left
+  operand: `uuid_col = text_col` ignores case, but `text_col = uuid_col` does not. See
   [column kinds](https://sq.io/docs/detect#kinds).
 
 ### Changed
@@ -33,9 +35,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   database is not changed.
 - [#1483]: A CSV, TSV, JSON or XLSX source ingested by an older version of `sq` is ingested again
   by the first query after you upgrade. A downloaded HTTP file is not fetched again.
-- [#1483]: In SQLite, a `UUID COLLATE NOCASE` column compared with a plain `TEXT` column uses the
-  collation of the left operand: `uuid_col = text_col` ignores case, but `text_col = uuid_col`
-  does not.
 
 - [#1457]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is no
   longer published under per-architecture tags (`:vX.Y.Z-amd64` and `:vX.Y.Z-arm64`). Pull

@@ -734,6 +734,35 @@ func TestIngest_Kind_UUID_Blank(t *testing.T) {
 	require.Equal(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8", tr.JQ(".[2].id"))
 }
 
+// TestIngest_Kind_UUID_LateInvalid verifies that a non-UUID value that appears
+// after the detection sample, in a column detected as kind.UUID, fails the
+// ingest with an error that names the column and the data row.
+func TestIngest_Kind_UUID_LateInvalid(t *testing.T) {
+	const handle = "@uuid_late"
+	content := "id,name\n" +
+		"f47ac10b-58cc-4372-a567-0e02b2c3d479,a\n" +
+		"6ba7b810-9dad-11d1-80b4-00c04fd430c8,b\n" +
+		"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11,c\n" +
+		"f47ac10b-58cc-4372-a567-0e02b2c3d480,d\n" +
+		"f47ac10b-58cc-4372-a567-0e02b2c3d481,e\n" +
+		"N/A,f\n"
+
+	ctx := context.Background()
+	fp := filepath.Join(t.TempDir(), "uuid_late.csv")
+	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle, "--ingest.header"))
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", handle, driver.OptIngestSampleSize.Key(), "3"))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	err := tr.Exec("--json", handle+".data")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `column "id", row 6`)
+	require.Contains(t, err.Error(), `invalid text "N/A"`)
+}
+
 // TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a
 // headerless CSV or TSV file look like it has a header: the generated
 // column names, the row count, and the first row are as they were before
