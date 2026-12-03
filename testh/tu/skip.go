@@ -47,10 +47,6 @@ func (g GHIssue) String() string {
 	return fmt.Sprintf("https://github.com/neilotoole/sq/issues/%d", g)
 }
 
-const (
-	GH372ShellCompletionWin GHIssue = 372 // https://github.com/neilotoole/sq/issues/372
-)
-
 // SkipIssue skips tb due to the specified GitHub issue.
 func SkipIssue(tb testing.TB, issue GHIssue) {
 	tb.Helper()

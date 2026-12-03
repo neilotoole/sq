@@ -36,8 +36,6 @@ var locSchemes = []string{
 const stdDirective = cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveKeepOrder
 
 func TestCompleteAddLocation_Postgres(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -308,8 +306,6 @@ func TestCompleteAddLocation_Postgres(t *testing.T) {
 }
 
 func TestCompleteAddLocation_SQLServer(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -446,8 +442,6 @@ func TestCompleteAddLocation_SQLServer(t *testing.T) {
 // disableClusterDiscovery, tls, insecure). rqlite is networked
 // (no file path), so file-enumeration cases are not exercised here.
 func TestCompleteAddLocation_Rqlite(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -509,8 +503,6 @@ func TestCompleteAddLocation_Rqlite(t *testing.T) {
 }
 
 func TestCompleteAddLocation_MySQL(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -749,8 +741,6 @@ func TestCompleteAddLocation_MySQL(t *testing.T) {
 }
 
 func TestCompleteAddLocation_SQLite3(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -914,8 +904,6 @@ func TestCompleteAddLocation_SQLite3(t *testing.T) {
 // TestCompleteAddLocation_SQLite3 but smaller (the SQLite test covers the
 // shared file-based driver completion code path exhaustively).
 func TestCompleteAddLocation_DuckDB(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location_duck"))
 	t.Logf("Working dir: %s", wd)
 
@@ -1004,8 +992,6 @@ func TestCompleteAddLocation_DuckDB(t *testing.T) {
 }
 
 func TestCompleteAddLocation_ClickHouse(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -1162,8 +1148,6 @@ func TestCompleteAddLocation_ClickHouse(t *testing.T) {
 }
 
 func TestCompleteAddLocation_Oracle(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -1314,7 +1298,6 @@ func TestCompleteAddLocation_Oracle(t *testing.T) {
 }
 
 func TestCompleteAddLocation_History_Postgres(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -1458,7 +1441,6 @@ func TestCompleteAddLocation_History_Postgres(t *testing.T) {
 }
 
 func TestCompleteAddLocation_History_SQLServer(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -1659,10 +1641,9 @@ func TestCompleteAddLocation_History_SQLServer(t *testing.T) {
 }
 
 func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
-	src3Loc := "sqlite3://" + wd + "/my.db?cache=FAST"
+	src3Loc := "sqlite3://" + filepath.ToSlash(wd) + "/my.db?cache=FAST"
 
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
@@ -1792,7 +1773,6 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 // passwords and secret-bearing query parameter values) before they
 // are offered as shell-completion candidates.
 func TestCompleteAddLocation_History_SecretsStripped(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	wd := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", wd)
 
@@ -1891,8 +1871,6 @@ func TestCompleteAddLocation_History_SecretsStripped(t *testing.T) {
 // detection is now covered by TestWalk in libsq/driver.
 
 func TestDoCompleteAddLocationFile(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
-
 	absDir := tu.Chdir(t, filepath.Join("testdata", "add_location"))
 	t.Logf("Working dir: %s", absDir)
 
@@ -1918,6 +1896,31 @@ func TestDoCompleteAddLocationFile(t *testing.T) {
 				"data/", "my/", "my.db", "post/", "post.db", "sqlite/", "sqlite.db",
 			}, absDir+"/"),
 		},
+		{"./my", []string{"./my/", "./my.db"}},
+		{"./my/my_", []string{"./my/my_nest/"}},
+		{"nope/", nil},
+		{"nope/x", []string{"nope/x"}},
+	}
+
+	if runtime.GOOS == "windows" {
+		// The typed directory portion is kept as typed, and dirs are
+		// marked with the separator the user last typed (gh #372).
+		testCases = append(testCases, []struct {
+			in   string
+			want []string
+		}{
+			{`my\`, []string{`my\my1.db`, `my\my_nest\`}},
+			{`my\my_n`, []string{`my\my_nest\`}},
+			{`my\my_nest\`, []string{`my\my_nest\my2.db`}},
+			{`my/my_nest\`, []string{`my/my_nest\my2.db`}},
+			{`data\nest1/`, []string{`data\nest1/data.db`, `data\nest1/data.db2`}},
+			{
+				absDir + `\`,
+				stringz.PrefixSlice([]string{
+					`data\`, `my\`, "my.db", `post\`, "post.db", `sqlite\`, "sqlite.db",
+				}, absDir+`\`),
+			},
+		}...)
 	}
 
 	for i, tc := range testCases {
