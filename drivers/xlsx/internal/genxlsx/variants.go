@@ -14,6 +14,9 @@ import (
 	"strings"
 
 	excelize "github.com/xuri/excelize/v2"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 )
 
 // variantsDir holds the Excel format variants used by the format-detection
@@ -55,7 +58,7 @@ func trimVariants(ctx context.Context, db *sql.DB) error {
 	for _, name := range variantFiles {
 		fp := filepath.Join(variantsDir, name)
 		if err = trimVariant(fp, len(cols), len(rows), sst, sheetData); err != nil {
-			return fmt.Errorf("%s: %w", fp, err)
+			return errz.Wrapf(err, "%s", fp)
 		}
 		fmt.Fprintf(os.Stdout, "wrote %s (%s sheet only)\n", fp, variantSheet)
 	}
@@ -77,7 +80,7 @@ func readTable(ctx context.Context, db *sql.DB, table string) ([]column, [][]sql
 		" FROM " + table + " ORDER BY rowid"
 	dataRows, err := db.QueryContext(ctx, query)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errz.Err(err)
 	}
 	defer dataRows.Close()
 
@@ -89,14 +92,14 @@ func readTable(ctx context.Context, db *sql.DB, table string) ([]column, [][]sql
 			ptrs[j] = &vals[j]
 		}
 		if err = dataRows.Scan(ptrs...); err != nil {
-			return nil, nil, err
+			return nil, nil, errz.Err(err)
 		}
 		rows = append(rows, vals)
 	}
 	if err = dataRows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, errz.Err(err)
 	}
-	return cols, rows, dataRows.Close()
+	return cols, rows, errz.Err(dataRows.Close())
 }
 
 // encodeSheet returns the shared strings (in order of first use, as Excel
@@ -149,13 +152,13 @@ func encodeSheet(cols []column, rows [][]sql.NullString) (sst []string, sheetDat
 			case c.decimal:
 				n, perr := strconv.ParseFloat(v, 64)
 				if perr != nil {
-					return nil, "", fmt.Errorf("%s: parse decimal %q: %w", c.name, v, perr)
+					return nil, "", errz.Wrapf(perr, "%s: parse decimal %q", c.name, v)
 				}
 				cells = append(cells, `<c r="`+ref+`"><v>`+strconv.FormatFloat(n, 'f', -1, 64)+`</v></c>`)
 			case c.numeric:
 				n, perr := strconv.ParseInt(v, 10, 64)
 				if perr != nil {
-					return nil, "", fmt.Errorf("%s: parse int %q: %w", c.name, v, perr)
+					return nil, "", errz.Wrapf(perr, "%s: parse int %q", c.name, v)
 				}
 				cells = append(cells, `<c r="`+ref+`"><v>`+strconv.FormatInt(n, 10)+`</v></c>`)
 			default:
@@ -204,7 +207,7 @@ func attr(elem, name string) string {
 func replaceOnce(s string, re *regexp.Regexp, repl, what string) (string, error) {
 	locs := re.FindAllStringIndex(s, -1)
 	if len(locs) != 1 {
-		return "", fmt.Errorf("%s: want 1 match of %s, got %d", what, re, len(locs))
+		return "", errz.Errorf("%s: want 1 match of %s, got %d", what, re, len(locs))
 	}
 	return s[:locs[0][0]] + repl + s[locs[0][1]:], nil
 }
@@ -213,23 +216,23 @@ func replaceOnce(s string, re *regexp.Regexp, repl, what string) (string, error)
 func trimVariant(fp string, numCols, numRows int, sst []string, sheetData string) error {
 	data, err := os.ReadFile(fp)
 	if err != nil {
-		return err
+		return errz.Err(err)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return err
+		return errz.Err(err)
 	}
 	parts := make(map[string]string, len(zr.File))
 	for _, f := range zr.File {
 		rc, oerr := f.Open()
 		if oerr != nil {
-			return oerr
+			return errz.Wrap(oerr, f.Name)
 		}
 		var buf bytes.Buffer
 		_, oerr = buf.ReadFrom(rc)
 		_ = rc.Close()
 		if oerr != nil {
-			return fmt.Errorf("%s: %w", f.Name, oerr)
+			return errz.Wrap(oerr, f.Name)
 		}
 		parts[f.Name] = buf.String()
 	}
@@ -247,7 +250,7 @@ func trimVariant(fp string, numCols, numRows int, sst []string, sheetData string
 		}
 	}
 	if keepSheet == "" || sheetRID == "" {
-		return fmt.Errorf("%s: no %q sheet", wbPart, variantSheet)
+		return errz.Errorf("%s: no %q sheet", wbPart, variantSheet)
 	}
 	if wb, err = replaceOnce(wb, reSheets, "<sheets>"+keepSheet+"</sheets>", wbPart); err != nil {
 		return err
@@ -276,7 +279,7 @@ func trimVariant(fp string, numCols, numRows int, sst []string, sheetData string
 		return el
 	})
 	if sheetPart == "" {
-		return fmt.Errorf("%s: no relationship %q", relsPart, sheetRID)
+		return errz.Errorf("%s: no relationship %q", relsPart, sheetRID)
 	}
 	sheetRelsPart := "xl/worksheets/_rels/" + filepath.Base(sheetPart) + ".rels"
 	isDropped := func(name string) bool {
@@ -297,7 +300,7 @@ func trimVariant(fp string, numCols, numRows int, sst []string, sheetData string
 	app := reWorksheetCnt.ReplaceAllString(parts[appPart], "${1}1${2}")
 	m := reTitles.FindStringSubmatch(app)
 	if m == nil {
-		return fmt.Errorf("%s: no TitlesOfParts", appPart)
+		return errz.Errorf("%s: no TitlesOfParts", appPart)
 	}
 	var titles []string
 	for _, t := range reLpstr.FindAllStringSubmatch(m[1], -1) {
@@ -316,7 +319,7 @@ func trimVariant(fp string, numCols, numRows int, sst []string, sheetData string
 	sstXML := parts[sstPart]
 	root := regexp.MustCompile(`<sst [^>]*>`).FindString(sstXML)
 	if root == "" {
-		return fmt.Errorf("%s: no <sst> element", sstPart)
+		return errz.Errorf("%s: no <sst> element", sstPart)
 	}
 	root = reSstCounts.ReplaceAllString(root, "")
 	root = strings.TrimSuffix(root, ">") + fmt.Sprintf(` count="%d" uniqueCount="%d">`, countStrCells(sheetData), len(sst))
@@ -340,11 +343,11 @@ func trimVariant(fp string, numCols, numRows int, sst []string, sheetData string
 	// The worksheet: new dimension and sheet data, with Excel's row attributes.
 	sheet, ok := parts[sheetPart]
 	if !ok {
-		return fmt.Errorf("missing part %s", sheetPart)
+		return errz.Errorf("missing part %s", sheetPart)
 	}
 	m = reFirstRow.FindStringSubmatch(sheet)
 	if m == nil {
-		return fmt.Errorf("%s: no first row", sheetPart)
+		return errz.Errorf("%s: no first row", sheetPart)
 	}
 	rowAttrs := reSpans.ReplaceAllLiteralString(m[1], `spans="1:`+strconv.Itoa(numCols)+`"`)
 	if sheet, err = replaceOnce(sheet, reDimension, `<dimension ref="A1:`+lastCell+`"/>`, sheetPart); err != nil {
@@ -365,16 +368,18 @@ func trimVariant(fp string, numCols, numRows int, sst []string, sheetData string
 		}
 		w, werr := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate, Modified: f.Modified})
 		if werr != nil {
-			return werr
+			return errz.Wrap(werr, f.Name)
 		}
 		if _, werr = w.Write([]byte(parts[f.Name])); werr != nil {
-			return werr
+			return errz.Wrap(werr, f.Name)
 		}
 	}
 	if err = zw.Close(); err != nil {
-		return err
+		return errz.Err(err)
 	}
-	return os.WriteFile(fp, out.Bytes(), 0o600)
+	// fp is also the input, so replace it atomically: a failed write must not
+	// leave a truncated workbook that the next run can't read.
+	return ioz.WriteFileAtomic(fp, out.Bytes(), 0o644)
 }
 
 // countStrCells returns the number of shared-string cells in sheetData, which

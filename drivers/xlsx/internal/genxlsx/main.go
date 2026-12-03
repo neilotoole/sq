@@ -33,6 +33,8 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	excelize "github.com/xuri/excelize/v2"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 const (
@@ -61,7 +63,7 @@ func run() error {
 	ctx := context.Background()
 	db, err := sql.Open("sqlite3", srcDB)
 	if err != nil {
-		return err
+		return errz.Err(err)
 	}
 	defer db.Close()
 
@@ -77,7 +79,7 @@ func run() error {
 
 	for _, s := range specs {
 		if err := buildWorkbook(ctx, db, s.file, s.tables, s.hasHeader); err != nil {
-			return fmt.Errorf("%s: %w", s.file, err)
+			return errz.Wrapf(err, "%s", s.file)
 		}
 		fmt.Fprintf(os.Stdout, "wrote %s/%s (%d sheets, header=%v)\n", dstDir, s.file, len(s.tables), s.hasHeader)
 	}
@@ -115,20 +117,20 @@ func tableColumns(ctx context.Context, db *sql.DB, table string) ([]column, erro
 	q := "SELECT name, type FROM pragma_table_info('" + table + "')" //nolint:gosec // G202: hardcoded name
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, errz.Err(err)
 	}
 	defer rows.Close()
 	var cols []column
 	for rows.Next() {
 		var name, typ string
 		if err := rows.Scan(&name, &typ); err != nil {
-			return nil, err
+			return nil, errz.Err(err)
 		}
 		c := classify(typ)
 		c.name = name
 		cols = append(cols, c)
 	}
-	return cols, rows.Err()
+	return cols, errz.Err(rows.Err())
 }
 
 // isoDatetime converts a SQLite datetime text ("2006-02-15 04:34:33.000") to the
@@ -160,7 +162,7 @@ func buildWorkbook(ctx context.Context, db *sql.DB, file string, tables []string
 			return err
 		}
 		if _, err = f.NewSheet(table); err != nil {
-			return err
+			return errz.Err(err)
 		}
 
 		colNames := make([]string, len(cols))
@@ -171,7 +173,7 @@ func buildWorkbook(ctx context.Context, db *sql.DB, file string, tables []string
 		query := "SELECT " + strings.Join(colNames, ", ") + " FROM " + table //nolint:gosec // G202: hardcoded
 		dataRows, err := db.QueryContext(ctx, query)
 		if err != nil {
-			return err
+			return errz.Err(err)
 		}
 
 		rowIdx := 1
@@ -180,7 +182,7 @@ func buildWorkbook(ctx context.Context, db *sql.DB, file string, tables []string
 				cell, _ := excelize.CoordinatesToCellName(j+1, rowIdx)
 				if err = f.SetCellStr(table, cell, c.name); err != nil {
 					_ = dataRows.Close()
-					return err
+					return errz.Err(err)
 				}
 			}
 			rowIdx++
@@ -195,7 +197,7 @@ func buildWorkbook(ctx context.Context, db *sql.DB, file string, tables []string
 		for dataRows.Next() {
 			if err = dataRows.Scan(ptrs...); err != nil {
 				_ = dataRows.Close()
-				return err
+				return errz.Err(err)
 			}
 			for j, c := range cols {
 				if !vals[j].Valid {
@@ -211,7 +213,7 @@ func buildWorkbook(ctx context.Context, db *sql.DB, file string, tables []string
 		}
 		if err = dataRows.Err(); err != nil {
 			_ = dataRows.Close()
-			return err
+			return errz.Err(err)
 		}
 		_ = dataRows.Close()
 	}
@@ -219,7 +221,7 @@ func buildWorkbook(ctx context.Context, db *sql.DB, file string, tables []string
 	// Drop the default empty sheet that NewFile creates.
 	if idx, _ := f.GetSheetIndex("Sheet1"); idx >= 0 {
 		if err := f.DeleteSheet("Sheet1"); err != nil {
-			return err
+			return errz.Err(err)
 		}
 	}
 	// Make the first data sheet active.
@@ -227,28 +229,28 @@ func buildWorkbook(ctx context.Context, db *sql.DB, file string, tables []string
 		f.SetActiveSheet(idx)
 	}
 
-	return f.SaveAs(dstDir + "/" + file)
+	return errz.Err(f.SaveAs(dstDir + "/" + file))
 }
 
 func writeCell(f *excelize.File, sheet, cell string, c column, v string) error {
 	switch {
 	case c.timestamp:
-		return f.SetCellStr(sheet, cell, isoDatetime(v))
+		return errz.Err(f.SetCellStr(sheet, cell, isoDatetime(v)))
 	case c.decimal:
 		n, err := strconv.ParseFloat(v, 64)
 		if err != nil {
 			// Fail loudly: silently writing a string cell would flip the
 			// column's inferred kind (Decimal -> Text) and break the fixture.
-			return fmt.Errorf("%s.%s: parse decimal %q: %w", sheet, c.name, v, err)
+			return errz.Wrapf(err, "%s.%s: parse decimal %q", sheet, c.name, v)
 		}
-		return f.SetCellValue(sheet, cell, n)
+		return errz.Err(f.SetCellValue(sheet, cell, n))
 	case c.numeric:
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			return fmt.Errorf("%s.%s: parse int %q: %w", sheet, c.name, v, err)
+			return errz.Wrapf(err, "%s.%s: parse int %q", sheet, c.name, v)
 		}
-		return f.SetCellValue(sheet, cell, n)
+		return errz.Err(f.SetCellValue(sheet, cell, n))
 	default:
-		return f.SetCellStr(sheet, cell, v)
+		return errz.Err(f.SetCellStr(sheet, cell, v))
 	}
 }
