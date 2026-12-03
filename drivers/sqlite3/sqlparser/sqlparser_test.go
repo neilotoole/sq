@@ -353,6 +353,60 @@ func TestExtractCreateTableStmtColDefs_Collates(t *testing.T) {
 	require.Equal(t, "UUID TEXT", colDefs[1].RawType)
 }
 
+// TestColTypeEdits verifies the type rewrite, with and without a new
+// collation. A removed COLLATE constraint takes the spaces and tabs before
+// it, but not a newline, which may end a line comment.
+func TestColTypeEdits(t *testing.T) {
+	testCases := []struct {
+		name      string
+		col       string
+		typ       string
+		collation string
+		want      string
+	}{
+		{
+			name: "type_only_keeps_collate",
+			col:  "u UUID TEXT COLLATE NOCASE NOT NULL",
+			typ:  "TEXT",
+			want: "u TEXT COLLATE NOCASE NOT NULL",
+		},
+		{
+			name:      "no_collate",
+			col:       "u TEXT NOT NULL",
+			typ:       "UUID TEXT",
+			collation: "NOCASE",
+			want:      "u UUID TEXT COLLATE NOCASE NOT NULL",
+		},
+		{
+			name:      "replace_collates",
+			col:       "u TEXT NOT NULL COLLATE RTRIM \t COLLATE BINARY",
+			typ:       "UUID TEXT",
+			collation: "NOCASE",
+			want:      "u UUID TEXT COLLATE NOCASE NOT NULL",
+		},
+		{
+			name:      "collate_after_line_comment",
+			col:       "u TEXT -- note\n COLLATE BINARY NOT NULL",
+			typ:       "UUID TEXT",
+			collation: "NOCASE",
+			want:      "u UUID TEXT COLLATE NOCASE -- note\n NOT NULL",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stmt := "CREATE TABLE t (" + tc.col + ")"
+			colDefs, err := sqlparser.ExtractCreateTableStmtColDefs(stmt)
+			require.NoError(t, err)
+			require.Len(t, colDefs, 1)
+
+			got, err := sqlparser.ApplyEdits(stmt, sqlparser.ColTypeEdits(stmt, colDefs[0], tc.typ, tc.collation))
+			require.NoError(t, err)
+			require.Equal(t, "CREATE TABLE t ("+tc.want+")", got)
+		})
+	}
+}
+
 func TestApplyEdits(t *testing.T) {
 	testCases := []struct {
 		name    string

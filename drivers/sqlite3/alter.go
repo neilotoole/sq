@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"unicode"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -201,26 +200,10 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 // has is removed. SQLite uses the last COLLATE constraint of a column, so a
 // kept "COLLATE BINARY" would make the UUID column case-sensitive.
 func alterColTypeEdits(ddl string, colDef *sqlparser.ColDef, knd kind.Kind) []sqlparser.Edit {
-	edits := []sqlparser.Edit{{
-		Start:       colDef.RawTypeOffset,
-		End:         colDef.RawTypeOffset + len(colDef.RawType),
-		Replacement: DBTypeForKind(knd),
-	}}
-	if knd != kind.UUID {
-		return edits
+	if knd == kind.UUID {
+		return sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "NOCASE")
 	}
-
-	edits[0].Replacement += " COLLATE NOCASE"
-	for _, coll := range colDef.Collates {
-		// Also remove the whitespace before the constraint, so that the
-		// removal doesn't leave a double space.
-		start := coll.Offset
-		for start > 0 && unicode.IsSpace(rune(ddl[start-1])) {
-			start--
-		}
-		edits = append(edits, sqlparser.Edit{Start: start, End: coll.Offset + len(coll.Raw)})
-	}
-	return edits
+	return sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "")
 }
 
 // readSqliteSequence returns the sqlite_sequence row for tbl. The result is

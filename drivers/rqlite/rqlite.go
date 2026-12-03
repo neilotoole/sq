@@ -37,7 +37,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/rqlite/gorqlite"
 
@@ -1052,26 +1051,10 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 // kept "COLLATE BINARY" would make the UUID column case-sensitive.
 // Mirrors the sqlite3 driver.
 func alterColTypeEdits(ddl string, colDef *sqlparser.ColDef, knd kind.Kind) []sqlparser.Edit {
-	edits := []sqlparser.Edit{{
-		Start:       colDef.RawTypeOffset,
-		End:         colDef.RawTypeOffset + len(colDef.RawType),
-		Replacement: DBTypeForKind(knd),
-	}}
-	if knd != kind.UUID {
-		return edits
+	if knd == kind.UUID {
+		return sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "NOCASE")
 	}
-
-	edits[0].Replacement += " COLLATE NOCASE"
-	for _, coll := range colDef.Collates {
-		// Also remove the whitespace before the constraint, so that the
-		// removal doesn't leave a double space.
-		start := coll.Offset
-		for start > 0 && unicode.IsSpace(rune(ddl[start-1])) {
-			start--
-		}
-		edits = append(edits, sqlparser.Edit{Start: start, End: coll.Offset + len(coll.Raw)})
-	}
-	return edits
+	return sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "")
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver.

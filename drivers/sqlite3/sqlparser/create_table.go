@@ -301,6 +301,39 @@ func (cd *ColDef) String() string {
 	return cd.Raw
 }
 
+// ColTypeEdits returns the edits to ddl, the CREATE TABLE statement that
+// colDef was extracted from, that change the type of colDef to typ. If
+// collation is empty, the rest of the column definition, including any
+// COLLATE constraint, is kept. Otherwise "COLLATE collation" is added after
+// the type, and each COLLATE constraint that colDef already has is removed:
+// SQLite uses the last COLLATE constraint of a column, so a kept constraint
+// would override the new one.
+//
+// A removed constraint also takes the spaces and tabs before it, so that
+// the removal doesn't leave a double space. It doesn't take a newline: if a
+// line comment came before the constraint, the rest of the column
+// definition would become part of the comment.
+func ColTypeEdits(ddl string, colDef *ColDef, typ, collation string) []Edit {
+	edits := []Edit{{
+		Start:       colDef.RawTypeOffset,
+		End:         colDef.RawTypeOffset + len(colDef.RawType),
+		Replacement: typ,
+	}}
+	if collation == "" {
+		return edits
+	}
+
+	edits[0].Replacement += " COLLATE " + collation
+	for _, coll := range colDef.Collates {
+		start := coll.Offset
+		for start > 0 && (ddl[start-1] == ' ' || ddl[start-1] == '\t') {
+			start--
+		}
+		edits = append(edits, Edit{Start: start, End: coll.Offset + len(coll.Raw)})
+	}
+	return edits
+}
+
 // Edit describes a single non-overlapping byte-range replacement within an
 // input string. Used by ApplyEdits to splice multiple parser-derived
 // rewrites into a CREATE TABLE statement.

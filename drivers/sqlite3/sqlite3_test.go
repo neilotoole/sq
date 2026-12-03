@@ -1825,3 +1825,70 @@ func TestDriveri_AlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
 		require.Equal(t, 1, n, col)
 	}
 }
+
+// TestDriveri_AlterTableColumnKinds_UUIDCollateAfterComment verifies that
+// removing a COLLATE constraint that follows a line comment keeps the
+// newline that ends the comment. Otherwise the rest of the column
+// definition would become part of the comment: the NOT NULL constraint
+// would be silently lost, or, with the closing paren on the same line, the
+// rebuilt DDL would be incomplete.
+func TestDriveri_AlterTableColumnKinds_UUIDCollateAfterComment(t *testing.T) {
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	testCases := []struct {
+		name string
+		ddl  string
+	}{
+		{
+			name: "paren_own_line",
+			ddl:  "CREATE TABLE uuid_comment (\n  n INTEGER,\n  u TEXT -- note\n COLLATE BINARY NOT NULL\n)",
+		},
+		{
+			name: "paren_same_line",
+			ddl:  "CREATE TABLE uuid_comment (\n  n INTEGER,\n  u TEXT -- note\n COLLATE BINARY NOT NULL)",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := &source.Source{
+				Handle:   "@test",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+			}
+			grip := th.Open(src)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			drvr := grip.SQLDriver()
+
+			const tblName = "uuid_comment"
+			_, err = db.ExecContext(th.Context, tc.ddl)
+			require.NoError(t, err)
+			_, err = db.ExecContext(th.Context, `INSERT INTO uuid_comment (n, u) VALUES (1, ?)`, lower)
+			require.NoError(t, err)
+
+			require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+				[]string{"u"}, []kind.Kind{kind.UUID}))
+
+			var ddl string
+			require.NoError(t, db.QueryRowContext(th.Context,
+				"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+			require.Equal(t, 1, strings.Count(strings.ToUpper(ddl), " COLLATE "), ddl)
+			require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE -- note\n NOT NULL", ddl)
+
+			var notNull int
+			require.NoError(t, db.QueryRowContext(th.Context,
+				`SELECT "notnull" FROM pragma_table_info('uuid_comment') WHERE name = 'u'`).Scan(&notNull))
+			require.Equal(t, 1, notNull)
+
+			var n int
+			require.NoError(t, db.QueryRowContext(th.Context,
+				"SELECT COUNT(*) FROM uuid_comment WHERE u = ?", upper).Scan(&n))
+			require.Equal(t, 1, n)
+		})
+	}
+}
