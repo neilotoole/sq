@@ -58,8 +58,9 @@ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 
 ## UUID
 
-MySQL has no UUID type, so a UUID column is kind `text`. When `sq` creates a table with a `uuid`
-column, e.g. on `--insert` into a new table, it uses `CHAR(36)`.
+MySQL has no UUID type, so a UUID stored as `CHAR(36)` is kind `text`, and one stored as
+`BINARY(16)` is kind `bytes`. When `sq` creates a table with a `uuid` column, e.g. on `--insert`
+into a new table, it uses `CHAR(36)`.
 
 ## MariaDB
 

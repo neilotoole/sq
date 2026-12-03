@@ -244,6 +244,9 @@ you're comparing notes against rqlite's HTTP API:
 - **UUID columns.** As with [SQLite](/docs/drivers/sqlite#uuid), a column declared `UUID` or
   `UUID TEXT` is reported as kind `uuid`, and `sq` creates one as `UUID TEXT COLLATE NOCASE`.
   Unlike SQLite, rqlite passes values through as stored, with no conversion of a `BLOB` to text.
+  A column declared `UUID` is read as kind `uuid` whatever it holds, so copying it to a database
+  with a native UUID type fails on a value that isn't a UUID. To copy it as text, `CAST` it, as
+  shown for [SQLite](/docs/drivers/sqlite#uuid).
 - **JSON-numeric coercion.** rqlite returns all numeric column values
   as JSON numbers, which Go unmarshals to `float64` by default. The
   driver coerces these at materialization time: integer-kind columns

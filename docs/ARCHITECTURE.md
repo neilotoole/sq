@@ -772,7 +772,8 @@ Notes on the gaps that table papers over:
   scanning reads the column as an integer.
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
 - **No native `UUID`.** SQLite and rqlite declare the column `UUID TEXT` (TEXT affinity, with
-  `COLLATE NOCASE`); MySQL and MariaDB use `CHAR(36)`; Oracle uses `VARCHAR2(36)`.
+  `COLLATE NOCASE`); MySQL uses `CHAR(36)`; Oracle uses `VARCHAR2(36)`. MariaDB has a native
+  `UUID` type, but sq doesn't use it when creating a table: it uses `CHAR(36)`, as for MySQL.
 - **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB,
   ClickHouse and Oracle fall back to their text type; PostgreSQL and SQL Server map `Unknown` to
   text but panic on `Null`; MySQL panics on both. A driver only meets `Null` or `Unknown` here if
@@ -1299,7 +1300,9 @@ Complete the [driver ship checklist](DRIVERS.md#driver-ship-checklist): an sq.io
 
 ### Adding a New Data Type
 
-To add support for a new data type (e.g., `JSON` or `Geometry`). `UUID` (kind 11) was added this way:
+These steps add support for a new data type, such as `JSON` or `Geometry`. Steps 1 to 3 cover
+the driver side. Step 4 lists the rest of what a new kind touches: `UUID` (kind 11) needed all of
+it.
 
 #### Step 1: Add to Kind Enum
 
@@ -1421,6 +1424,26 @@ func (d *driveri) RecordMeta(ctx context.Context,
     }
 }
 ```
+
+#### Step 4: Update Ingest, Output and the Rest
+
+A new kind reaches further than the drivers. Check each of these:
+
+- **Ingest detection:** `kind.Detector` in `libsq/core/kind/detect.go`, and its munge func, if
+  ingested values need to be normalized.
+- **Header row detection:** CSV and XLSX compare the kinds of the first row with those of the
+  rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
+  `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as
+  `Text` there.
+- **Output writers:** the record writers under `cli/output/` that switch on kind, such as
+  `tablew`, `xlsxw`, `xmlw` and `yamlw`.
+- **Insert munging:** `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
+  `libsq/driver/record.go`.
+- **Column defaults:** each driver's `createTblKindDefaults` map.
+- **SQLite and rqlite table rebuild:** `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
+  `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
+- **Ingest cache version:** if ingest output changes, bump `cacheDBName` in
+  `libsq/files/cache.go`, so that sources ingested by an older version are ingested again.
 
 ### Adding a Non-SQL Document Driver
 

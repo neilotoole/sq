@@ -263,7 +263,8 @@ empty string instead, as in a `text` column. Copied with `--insert` to a databas
 UUID type, the empty string becomes NULL.
 
 When `sq` creates a table for a `uuid` column, e.g. when ingesting, or on
-`--insert` into a new table, it uses the database's native UUID type where there is one.
+`--insert` into a new table, it uses the type below. On MariaDB, which has a native `UUID` type,
+`sq` doesn't use it yet: it uses `CHAR(36)`, as on MySQL.
 
 | Database       | Type                       |
 | -------------- | -------------------------- |
