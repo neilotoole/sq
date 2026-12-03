@@ -103,8 +103,8 @@ When a `UUID TEXT COLLATE NOCASE` column is compared with a plain `TEXT` column,
 collation of the left operand. So `uuid_col = text_col` ignores case, but `text_col = uuid_col`
 does not.
 
-A column that `sq` creates has TEXT affinity, so SQLite stores each value unchanged: a non-UUID
-value `007` is stored as the text `007`. A column declared plain `UUID`, as in a database that
+A `uuid` column that `sq` creates has TEXT affinity, so SQLite stores text values unchanged: a
+non-UUID value `007` is stored as the text `007`. A column declared plain `UUID`, as in a database that
 `sq` didn't create, has NUMERIC affinity, so SQLite converts a value that looks like a number
 before storing it: `007` is stored as the integer `7`.
 
