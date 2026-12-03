@@ -116,7 +116,7 @@ func TestDiff_unsupportedFormat(t *testing.T) {
 // (intact) copy has those 5 rows as scattered inserts.
 func TestDiff_Data_PKAlignScatteredInserts(t *testing.T) {
 	// wantAdded is the count of rows present in the right table but not in
-	// the left table — exactly one per scattered actor_id we delete below.
+	// the left table: exactly one per scattered actor_id we delete below.
 	const wantAdded = 5
 
 	th := testh.New(t)
@@ -174,7 +174,7 @@ func TestDiff_Data_PKAlignScatteredInserts(t *testing.T) {
 	t.Logf("added=%d removed=%d (want added=%d removed=0)", added, removed, wantAdded)
 
 	// The critical assertion: PK-aware diff produces exactly wantAdded "+"
-	// lines — one per scattered insert. The pre-#947 positional alignment
+	// lines, one per scattered insert. The pre-#947 positional alignment
 	// would have cascaded to ~190 diff lines for the same input.
 	require.Equal(t, wantAdded, added,
 		"PK-aware diff must report exactly one added line per scattered insert; "+
@@ -537,7 +537,7 @@ func requireHasDiffLine(t *testing.T, got, prefix, substr, msg string) {
 // character (e.g., `+`). The fix always emits `."name"` (double-quoted).
 //
 // This test creates two SQLite tables whose INTEGER PRIMARY KEY column is
-// named `my+id` — a name that causes `order_by(.my+id)` to be mis-parsed
+// named `my+id`, a name that causes `order_by(.my+id)` to be mis-parsed
 // by the SLQ engine as `.my` with ascending direction (D-2A) or to abort with
 // a syntax error (D-2B), depending on whether a column named `my` exists.
 // Post-fix, `order_by(."my+id")` is emitted, the SLQ lexer recognises the
@@ -594,7 +594,7 @@ func TestDiff_Data_PKAlignSpecialCharPK(t *testing.T) {
 	for _, line := range strings.Split(got, "\n") {
 		switch {
 		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
-			// file header — skip
+			// file header: skip
 		case strings.HasPrefix(line, "+"):
 			added++
 		case strings.HasPrefix(line, "-"):
@@ -658,6 +658,135 @@ func TestDiff_Data_NullablePKFallsBack(t *testing.T) {
 		"a nullable primary key must fall back to positional alignment")
 }
 
+// runSQLiteDiff creates the table t in two fresh SQLite databases, using
+// ddlLeft and ddlRight, fills each with its insert statement, and runs
+// "sq diff --data" on the two tables with the extra args. It returns the
+// output and the error from the run.
+func runSQLiteDiff(t *testing.T, ddlLeft, ddlRight, insertLeft, insertRight string,
+	args ...string,
+) (string, error) {
+	t.Helper()
+
+	th := testh.New(t)
+	srcLeft := source.Source{
+		Handle:   "@test_left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+	}
+	srcRight := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+	}
+	th.ExecSQL(&srcLeft, ddlLeft)
+	th.ExecSQL(&srcRight, ddlRight)
+	th.ExecSQL(&srcLeft, insertLeft)
+	th.ExecSQL(&srcRight, insertRight)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	cmdArgs := append([]string{"diff", "--data"}, args...)
+	cmdArgs = append(cmdArgs, srcLeft.Handle+".t", srcRight.Handle+".t")
+	err := tr.Exec(cmdArgs...)
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+	return got, err
+}
+
+// diffDataLines returns the "+" and "-" data lines of a diff, excluding the
+// ---/+++ file header lines.
+func diffDataLines(got string) []string {
+	var lines []string
+	for _, line := range strings.Split(got, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+		case strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-"):
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// TestDiff_Data_PKAlignSortsRows verifies that the key-aware path really sorts
+// the rows of each side by key. The key is an indexed INT NOT NULL PRIMARY
+// KEY, not a rowid alias, so SQLite returns the rows of a plain scan in
+// insertion order, and each side inserts its rows in a different order. If
+// the ORDER BY were dropped or ineffective, the merge would read unsorted
+// rows and report rows that are in both tables as added and removed. The key
+// column name has a space in it, which must survive the SLQ order_by.
+func TestDiff_Data_PKAlignSortsRows(t *testing.T) {
+	const ddl = `CREATE TABLE t ("my id" INT NOT NULL PRIMARY KEY, val TEXT)`
+	got, err := runSQLiteDiff(t, ddl, ddl,
+		`INSERT INTO t VALUES (3,'c'), (1,'a'), (4,'d')`,
+		`INSERT INTO t VALUES (4,'d'), (2,'b'), (1,'a'), (3,'c')`,
+		"--unified", "0", "--stop", "0", "--format", "csv",
+	)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.NotContains(t, got, "rows aligned by position")
+	require.Equal(t, []string{"+2,b"}, diffDataLines(got))
+}
+
+// TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name
+// contains `"` or `\` falls back to positional alignment. The SLQ order_by
+// that sorts the rows can't carry such a name to the SQL renderer intact, and
+// SQLite treats the mangled, unknown identifier as a string literal, so the
+// rows arrived unsorted and the diff reported rows that are in both tables as
+// added and removed: here "+1,x", "+2,x" and "-1,x", where only "+2,x" is
+// right.
+func TestDiff_Data_PKQuotedNameFallsBack(t *testing.T) {
+	for _, colName := range []string{`"a""b"`, `"a\b"`} {
+		t.Run(colName, func(t *testing.T) {
+			ddl := `CREATE TABLE t (` + colName + ` INT NOT NULL PRIMARY KEY, val TEXT)`
+			got, err := runSQLiteDiff(t, ddl, ddl,
+				`INSERT INTO t VALUES (3,'x'), (1,'x')`,
+				`INSERT INTO t VALUES (1,'x'), (2,'x'), (3,'x')`,
+				"--unified", "0", "--stop", "0", "--format", "csv",
+			)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Contains(t, got, "rows aligned by position")
+		})
+	}
+}
+
+// TestDiff_Data_PKAlignColumnOrder verifies that two tables with the same
+// composite primary key, but with the key columns in a different table column
+// order, are matched by key. Key columns are matched by name, so neither the
+// table column order nor the order in which the key's columns are declared
+// matters.
+func TestDiff_Data_PKAlignColumnOrder(t *testing.T) {
+	testCases := []struct {
+		name, ddlLeft, ddlRight string
+	}{
+		{
+			name:     "column_order",
+			ddlLeft:  `CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, val TEXT, PRIMARY KEY (a, b))`,
+			ddlRight: `CREATE TABLE t (b INT NOT NULL, a INT NOT NULL, val TEXT, PRIMARY KEY (a, b))`,
+		},
+		{
+			name:     "declared_order",
+			ddlLeft:  `CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, val TEXT, PRIMARY KEY (a, b))`,
+			ddlRight: `CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, val TEXT, PRIMARY KEY (b, a))`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, tc.ddlLeft, tc.ddlRight,
+				`INSERT INTO t (a, b, val) VALUES (1, 1, 'x'), (3, 3, 'x')`,
+				`INSERT INTO t (a, b, val) VALUES (1, 1, 'x'), (2, 2, 'x'), (3, 3, 'x')`,
+				"--unified", "0", "--stop", "0",
+			)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err))
+			require.NotContains(t, got, "rows aligned by position")
+			lines := diffDataLines(got)
+			require.Len(t, lines, 1, "only the inserted key is reported")
+			require.True(t, strings.HasPrefix(lines[0], "+"), lines[0])
+		})
+	}
+}
+
 // TestDiff_Data_PKAlignAllDrivers verifies that key-aware alignment works for
 // each SQL driver, not only SQLite. Each driver's actor table is diffed
 // against a SQLite copy of sakila with 5 scattered actors deleted. Key-aware
@@ -666,16 +795,18 @@ func TestDiff_Data_NullablePKFallsBack(t *testing.T) {
 // reporting actor_id as nullable) and thereby silently falls back to
 // positional alignment, which cascades.
 //
-// Two drivers currently fall back, for reasons unrelated to the driver's
+// Three drivers currently fall back, for reasons unrelated to the driver's
 // nullability reporting, and are pinned here so that a change in either
 // direction is noticed:
 //
 //   - ClickHouse doesn't report its sort key as a primary key.
 //   - Oracle reports the key column as ACTOR_ID, which doesn't match SQLite's
 //     actor_id; key-aware merging requires identical key column names.
+//   - rqlite decodes integers via float64, which loses precision beyond 2^53,
+//     so its tables are never matched by key.
 func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 	const wantRemoved = 5
-	wantFallback := map[string]bool{sakila.CH: true, sakila.Ora: true}
+	wantFallback := map[string]bool{sakila.CH: true, sakila.Ora: true, sakila.RQ: true}
 
 	for _, handle := range sakila.SQLAll() {
 		t.Run(tu.Name(handle), func(t *testing.T) {
@@ -742,6 +873,7 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 		left       string
 		right      string
 		stop       int
+		unified    int
 		wantDiffs  int // data lines (+ or -) expected in the output
 		wantMarker bool
 	}{
@@ -773,6 +905,30 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'c'),(4,'d'),(5,'E'),(6,'f'),(7,'g'),(8,'H'),(9,'i'),(10,'j')`,
 			stop:  2, wantDiffs: 4, wantMarker: true,
 		},
+		// With a nonzero context, a difference right after the last one shown
+		// must not be emitted as if it were a context line: it's a truncated
+		// difference, so the output stops before it, with the trailer.
+		{
+			name:  "key_adjacent_context",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'C'),(4,'d'),(5,'e')`,
+			stop:  1, unified: 1, wantDiffs: 2, wantMarker: true,
+		},
+		{
+			name:  "positional_adjacent_context",
+			ddl:   `CREATE TABLE t (id INTEGER, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'C'),(4,'D'),(5,'e')`,
+			stop:  1, unified: 1, wantDiffs: 2, wantMarker: true,
+		},
+		{
+			name:  "key_exact_context",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'c'),(4,'d'),(5,'e')`,
+			stop:  1, unified: 1, wantDiffs: 2, wantMarker: false,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -795,7 +951,7 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
 			err := tr.Exec(
-				"diff", "--data", "--unified", "0", "--stop", strconv.Itoa(tc.stop),
+				"diff", "--data", "--unified", strconv.Itoa(tc.unified), "--stop", strconv.Itoa(tc.stop),
 				srcLeft.Handle+".t", srcRight.Handle+".t",
 			)
 			require.Error(t, err, "diff must report differences (exit code 1)")
@@ -815,7 +971,12 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 			require.Equal(t, tc.wantDiffs, diffLines)
 
 			if tc.wantMarker {
-				require.Contains(t, got, fmt.Sprintf("stopped after %d differences; more exist", tc.stop))
+				want := fmt.Sprintf("stopped after %d differences; more exist", tc.stop)
+				if tc.stop == 1 {
+					want = "stopped after 1 difference; more exist"
+				}
+				require.Contains(t, got, want)
+				require.Equal(t, 1, strings.Count(got, trailer))
 			} else {
 				require.NotContains(t, got, trailer,
 					"no difference beyond the stop limit exists, so nothing was truncated")

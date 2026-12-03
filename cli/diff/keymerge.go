@@ -10,19 +10,29 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 // pkMergeKey reports whether md1 and md2 share a primary key that is eligible
-// for key-aware row merging, and if so returns the ordered PK column names.
+// for key-aware row merging, and if so returns the PK column names in the
+// order the merge uses.
 //
-// Eligibility: both tables must expose a non-empty primary key, the PK column
-// names must match in order, and every PK column must be integer-kind and not
-// nullable. Integer ordering is unambiguous across drivers, so the DB-side
-// ORDER BY is guaranteed to agree with compareIntKey. A NULL key value can be
-// neither ordered consistently across drivers nor compared as an integer, so
-// a nullable PK column (which SQLite permits) is ineligible. Ineligible tables
-// fall back to positional alignment.
+// Eligibility: both tables must expose a non-empty primary key over the same
+// set of column names, and every PK column must be integer-kind, not nullable,
+// and have a name that survives the SLQ order_by round trip (see
+// keyColEligible). Integer ordering is unambiguous across drivers, so the
+// DB-side ORDER BY is guaranteed to agree with compareIntKey. A NULL key value
+// can be neither ordered consistently across drivers nor compared as an
+// integer, so a nullable PK column (which SQLite permits) is ineligible.
+// Ineligible tables fall back to positional alignment.
+//
+// The key columns are matched by name, not by position: two tables declared
+// with columns (a, b, val) and (b, a, val) and the same PRIMARY KEY (a, b) are
+// eligible. The returned names follow md1's column order. Both queries are
+// ordered by that one list, so the two record streams agree on key order. A
+// key declared as PRIMARY KEY (a, b) on one side and PRIMARY KEY (b, a) on the
+// other constrains the same set of columns, so it's eligible too.
 func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 	pk1 := md1.PKCols()
 	pk2 := md2.PKCols()
@@ -30,20 +40,64 @@ func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 		return nil, false
 	}
 
+	pk2ByName := make(map[string]*metadata.Column, len(pk2))
+	for _, c := range pk2 {
+		pk2ByName[c.Name] = c
+	}
+
 	names := make([]string, len(pk1))
-	for i := range pk1 {
-		if pk1[i].Name != pk2[i].Name {
+	for i, c1 := range pk1 {
+		c2, found := pk2ByName[c1.Name]
+		if !found || !keyColEligible(c1) || !keyColEligible(c2) {
 			return nil, false
 		}
-		if pk1[i].Kind != kind.Int || pk2[i].Kind != kind.Int {
-			return nil, false
-		}
-		if pk1[i].Nullable || pk2[i].Nullable {
-			return nil, false
-		}
-		names[i] = pk1[i].Name
+		names[i] = c1.Name
 	}
 	return names, true
+}
+
+// keyColEligible reports whether c can be a key column for key-aware merging:
+// it must be integer-kind and not nullable (see pkMergeKey), and its name must
+// not contain `"` or `\`.
+//
+// The name restriction exists because the merge orders rows with an SLQ
+// order_by, and the SLQ parser doesn't unescape a quoted selector: `."a\"b"`
+// reaches the SQL renderer as the column name `a\"b`, not `a"b`. The rendered
+// ORDER BY then names a column that doesn't exist, and SQLite treats an
+// unknown double-quoted identifier as a string literal, so the rows silently
+// arrive unsorted and the merge reports wrong rows. Such a table falls back to
+// positional alignment instead.
+func keyColEligible(c *metadata.Column) bool {
+	return c != nil && c.Kind == kind.Int && !c.Nullable && !strings.ContainsAny(c.Name, `"\`)
+}
+
+// keyMergeDriverEligible reports whether a driver of type typ returns integer
+// key values exactly, as key-aware merging requires: the merge assumes that the
+// decoded keys keep the equality and order the database sorted them by.
+//
+// rqlite doesn't: it returns query results as JSON, and gorqlite decodes every
+// JSON number as float64 before the driver converts an integer column back to
+// int64. An integer beyond 2^53 loses precision, so two distinct keys can
+// decode to the same value, and the rows of a composite key then arrive out of
+// the merge's order. Tables on rqlite fall back to positional alignment.
+func keyMergeDriverEligible(typ drivertype.Type) bool {
+	return typ != drivertype.Rqlite
+}
+
+// keyMergeSourcesEligible reports whether the source of each td uses a driver
+// that supports key-aware merging (see keyMergeDriverEligible). A source that
+// can't be found in coll is treated as ineligible.
+func keyMergeSourcesEligible(coll *source.Collection, tds ...source.Table) bool {
+	if coll == nil {
+		return false
+	}
+	for _, td := range tds {
+		src, err := coll.Get(td.Handle)
+		if err != nil || !keyMergeDriverEligible(src.Type) {
+			return false
+		}
+	}
+	return true
 }
 
 // pkColIndexes maps PK column names to their positions in a record described by
@@ -207,25 +261,15 @@ func dataQuery(td source.Table, pkColNames []string) string {
 // slqQuotedSelector returns a double-quoted SLQ selector for the given column
 // name, suitable for use in order_by and similar SLQ expressions. Examples:
 //
-//	actor_id  →  ."actor_id"
-//	my id     →  ."my id"
-//	a.b       →  ."a.b"
-//	a+b       →  ."a+b"
+//	actor_id  ->  ."actor_id"
+//	my id     ->  ."my id"
+//	a.b       ->  ."a.b"
+//	a+b       ->  ."a+b"
 //
-// The SLQ STRING token (libsq/ast/internal/slq/SLQLexer.interp, ATN charset
-// analysis) admits any character except `"` and `\` literally, and treats `\"`
-// and `\\` as escape sequences (JSON-style). All other characters — including
-// space, `.`, `+`, `-`, `|`, `(`, `)` — are safe unescaped inside the quotes.
-//
-// Note: libsq/ast/selector.go extractSelVal strips the outer quotes but does
-// not unescape backslash sequences. Column names containing a literal `"` or
-// `\` are correctly escaped here so the SLQ lexer accepts the input, but the
-// extracted column name seen by the SQL renderer will retain the backslash.
-// This is a pre-existing limitation of extractSelVal; the common special
-// characters (space, `.`, `+`, `-`, `|`, `(`, `)`) are fully unaffected.
+// The SLQ STRING token admits any character except `"` and `\` literally, so
+// space, `.`, `+`, `-`, `|`, `(` and `)` are safe inside the quotes. A name
+// containing `"` or `\` can't be expressed (see keyColEligible), and
+// pkMergeKey never passes one here.
 func slqQuotedSelector(name string) string {
-	// Escape `\` before `"` to avoid double-escaping.
-	escaped := strings.ReplaceAll(name, `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-	return `."` + escaped + `"`
+	return `."` + name + `"`
 }

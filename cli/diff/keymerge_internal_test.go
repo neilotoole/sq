@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -69,6 +70,63 @@ func TestPKMergeKey(t *testing.T) {
 	require.False(t, ok)
 	_, ok = pkMergeKey(intPK, nullPK)
 	require.False(t, ok)
+
+	// The same composite key, with the key columns in a different table column
+	// order on each side, is eligible. The names follow the left table's
+	// column order, and both queries are ordered by that one list.
+	compBA := tbl(col("film_id", kind.Int, true), col("actor_id", kind.Int, true))
+	names, ok = pkMergeKey(comp, compBA)
+	require.True(t, ok)
+	require.Equal(t, []string{"actor_id", "film_id"}, names)
+	names, ok = pkMergeKey(compBA, comp)
+	require.True(t, ok)
+	require.Equal(t, []string{"film_id", "actor_id"}, names)
+
+	// Same number of key columns, but a different set of names -> ineligible.
+	compOther := tbl(col("actor_id", kind.Int, true), col("store_id", kind.Int, true))
+	_, ok = pkMergeKey(comp, compOther)
+	require.False(t, ok)
+
+	// A key column name containing `"` or `\` -> ineligible: the SLQ order_by
+	// can't carry it to the SQL renderer intact, so the rows would arrive
+	// unsorted. Other special characters are fine.
+	for _, name := range []string{`a"b`, `a\b`} {
+		odd := tbl(col(name, kind.Int, true), col("val", kind.Text, false))
+		_, ok = pkMergeKey(odd, odd)
+		require.False(t, ok, name)
+	}
+	for _, name := range []string{"my id", "a.b", "a+b", "a|b", "a'b"} {
+		odd := tbl(col(name, kind.Int, true), col("val", kind.Text, false))
+		names, ok = pkMergeKey(odd, odd)
+		require.True(t, ok, name)
+		require.Equal(t, []string{name}, names)
+	}
+}
+
+func TestKeyMergeDriverEligible(t *testing.T) {
+	// rqlite decodes integers via float64, so it can't preserve int64 keys.
+	require.False(t, keyMergeDriverEligible(drivertype.Rqlite))
+	for _, typ := range []drivertype.Type{
+		drivertype.SQLite, drivertype.Pg, drivertype.MySQL, drivertype.MSSQL, drivertype.DuckDB,
+	} {
+		require.True(t, keyMergeDriverEligible(typ), typ)
+	}
+}
+
+func TestKeyMergeSourcesEligible(t *testing.T) {
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(&source.Source{Handle: "@sl", Type: drivertype.SQLite, Location: "sqlite3:///a.db"}))
+	require.NoError(t, coll.Add(&source.Source{Handle: "@rq", Type: drivertype.Rqlite, Location: "rqlite://localhost"}))
+
+	sl := source.Table{Handle: "@sl", Name: "t"}
+	rq := source.Table{Handle: "@rq", Name: "t"}
+	missing := source.Table{Handle: "@missing", Name: "t"}
+
+	require.True(t, keyMergeSourcesEligible(coll, sl, sl))
+	require.False(t, keyMergeSourcesEligible(coll, sl, rq))
+	require.False(t, keyMergeSourcesEligible(coll, rq, sl))
+	require.False(t, keyMergeSourcesEligible(coll, sl, missing))
+	require.False(t, keyMergeSourcesEligible(nil, sl, sl))
 }
 
 func TestPKColIndexes(t *testing.T) {
@@ -233,8 +291,8 @@ func TestMergeRecordsByKey_OneSideEmpty(t *testing.T) {
 // the name TEXT column of the right record as the key, producing "PK value is
 // string, want int64". The fix passes keyIdxs1 and keyIdxs2 independently.
 func TestMergeRecordsByKey_CrossPositionPK(t *testing.T) {
-	// Left records: [id int64, name string] — PK id is at index 0.
-	// Right records: [name string, id int64] — PK id is at index 1.
+	// Left records: [id int64, name string]; PK id is at index 0.
+	// Right records: [name string, id int64]; PK id is at index 1.
 	left := []record.Record{
 		{int64(1), "alice"},
 		{int64(2), "bob"},
@@ -315,9 +373,6 @@ func TestDataQueryQuoting(t *testing.T) {
 		{"a|b", `@a."t" | order_by(."a|b")`},
 		// `.` in a name is misread as table.column in unquoted form (D-2C).
 		{"a.b", `@a."t" | order_by(."a.b")`},
-		// Embedded `"` must be backslash-escaped; `\` must be double-escaped.
-		{`col"name`, `@a."t" | order_by(."col\"name")`},
-		{`back\slash`, `@a."t" | order_by(."back\\slash")`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.colName, func(t *testing.T) {

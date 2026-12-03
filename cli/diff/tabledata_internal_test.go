@@ -617,3 +617,153 @@ func TestCollateByKey_MissingSide(t *testing.T) {
 		require.Nil(t, rp.Rec2(), "every left row is removed: the right table is empty")
 	}
 }
+
+// TestStopTracker pins the --stop bookkeeping shared by both collation paths.
+// In each input, 'D' is a differing pair and 'E' an equal pair. wantEmit lists
+// the indexes of the emitted pairs, and wantTrunc is the index of the
+// difference found beyond the limit (-1 if none), at which the collation
+// stops reading.
+func TestStopTracker(t *testing.T) {
+	testCases := []struct {
+		name        string
+		in          string
+		wantEmit    []int
+		stop, lines int
+		wantTrunc   int
+	}{
+		{name: "no_limit", stop: 0, lines: 1, in: "DDDD", wantEmit: []int{0, 1, 2, 3}, wantTrunc: -1},
+		{name: "adjacent_2", stop: 1, lines: 1, in: "EDDEE", wantEmit: []int{0, 1}, wantTrunc: 2},
+		{name: "adjacent_3", stop: 1, lines: 1, in: "EDDDE", wantEmit: []int{0, 1}, wantTrunc: 2},
+		{name: "diff_in_context", stop: 1, lines: 2, in: "DEDE", wantEmit: []int{0, 1}, wantTrunc: 2},
+		{name: "diff_after_context", stop: 1, lines: 1, in: "DEEED", wantEmit: []int{0, 1}, wantTrunc: 4},
+		{name: "exact", stop: 1, lines: 1, in: "DEEE", wantEmit: []int{0, 1}, wantTrunc: -1},
+		{name: "exact_short_tail", stop: 1, lines: 3, in: "DE", wantEmit: []int{0, 1}, wantTrunc: -1},
+		{name: "zero_context", stop: 2, lines: 0, in: "DDED", wantEmit: []int{0, 1}, wantTrunc: 3},
+		{name: "stop_2", stop: 2, lines: 2, in: "DEDEEED", wantEmit: []int{0, 1, 2, 3, 4}, wantTrunc: 6},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newStopTracker(&Config{StopAfter: tc.stop, Lines: tc.lines})
+			gotEmit := []int{}
+			gotTrunc := -1
+			for i, c := range tc.in {
+				rec := record.Record{int64(i)}
+				rp := record.NewPair(i, rec, rec)
+				if c == 'D' {
+					rp = record.NewPair(i, rec, record.Record{int64(-i - 1)})
+				}
+				emit, truncated := st.next(rp)
+				if truncated {
+					require.False(t, emit, "a truncated difference must not be emitted")
+					gotTrunc = i
+					break
+				}
+				if emit {
+					gotEmit = append(gotEmit, i)
+				}
+			}
+			require.Equal(t, tc.wantEmit, gotEmit)
+			require.Equal(t, tc.wantTrunc, gotTrunc)
+		})
+	}
+}
+
+// TestCollate_StopWithContext runs both collation paths over adjacent changed
+// rows with a nonzero context, which is where an earlier version emitted the
+// next difference as if it were context. With --stop 1 and -U1, the output
+// must hold the first difference and at most one context row, and the stop
+// must be signaled exactly when a further difference exists.
+func TestCollate_StopWithContext(t *testing.T) {
+	// row returns a two-column record: an int64 id and a value.
+	row := func(id int64, v string) record.Record { return record.Record{id, v} }
+	left := []record.Record{row(1, "a"), row(2, "b"), row(3, "c"), row(4, "d"), row(5, "e"), row(6, "f")}
+
+	testCases := []struct {
+		name       string
+		right      []record.Record
+		wantRows   []int64 // ids of the emitted pairs
+		wantStop   bool
+		wantDiffAt int // index in wantRows of the single emitted difference
+	}{
+		{
+			name: "two_adjacent",
+			right: []record.Record{
+				row(1, "a"), row(2, "B"), row(3, "C"), row(4, "d"), row(5, "e"), row(6, "f"),
+			},
+			wantRows: []int64{1, 2}, wantStop: true, wantDiffAt: 1,
+		},
+		{
+			name: "three_adjacent",
+			right: []record.Record{
+				row(1, "a"), row(2, "B"), row(3, "C"), row(4, "D"), row(5, "e"), row(6, "f"),
+			},
+			wantRows: []int64{1, 2}, wantStop: true, wantDiffAt: 1,
+		},
+		{
+			name: "one_change",
+			right: []record.Record{
+				row(1, "a"), row(2, "B"), row(3, "c"), row(4, "d"), row(5, "e"), row(6, "f"),
+			},
+			wantRows: []int64{1, 2, 3}, wantStop: false, wantDiffAt: 1,
+		},
+	}
+
+	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
+	newResults := func(recs []record.Record) *dbResults {
+		rs := &dbResults{recCh: make(chan record.Record, len(recs)), opened: make(chan struct{})}
+		recCh, _, err := rs.Open(context.Background(), nil, rm)
+		require.NoError(t, err)
+		for _, r := range recs {
+			recCh <- r
+		}
+		close(recCh)
+		return rs
+	}
+
+	for _, tc := range testCases {
+		for _, keyed := range []bool{false, true} {
+			name := tc.name + "/positional"
+			if keyed {
+				name = tc.name + "/key"
+			}
+			t.Run(name, func(t *testing.T) {
+				cfg := &Config{StopAfter: 1, Lines: 1}
+				rs1, rs2 := newResults(left), newResults(tc.right)
+				recPairsCh := make(chan record.Pair, len(left)+len(tc.right)+2)
+				var stopped bool
+				dbCancel := func(cause error) {
+					require.ErrorIs(t, cause, errz.ErrStop)
+					stopped = true
+				}
+
+				if keyed {
+					kc := keyCollation{
+						rs1: rs1, rs2: rs2, pkColNames: []string{"id"}, recPairsCh: recPairsCh,
+						cfg: cfg, incr: func(int64) {}, dbCancel: dbCancel, cancelFn: func(error) {},
+					}
+					require.NoError(t, collateByKey(context.Background(), kc))
+				} else {
+					collatePositional(context.Background(), rs1, rs2, recPairsCh, cfg, func(int64) {}, dbCancel)
+				}
+
+				var gotRows []int64
+				var diffs []int
+				for rp := range recPairsCh {
+					if !rp.Equal() {
+						diffs = append(diffs, len(gotRows))
+					}
+					gotRows = append(gotRows, rp.Rec1()[0].(int64))
+				}
+				require.Equal(t, tc.wantRows, gotRows)
+				require.Equal(t, []int{tc.wantDiffAt}, diffs, "exactly one difference is emitted")
+				require.Equal(t, tc.wantStop, stopped)
+			})
+		}
+	}
+}
+
+func TestStopTrailerText(t *testing.T) {
+	require.Equal(t, "… (stopped after 1 difference; more exist)\n", stopTrailer(1))
+	require.Equal(t, "… (stopped after 3 differences; more exist)\n", stopTrailer(3))
+}

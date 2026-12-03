@@ -96,7 +96,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
 	if md1, md2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2); mdErr == nil {
-		if names, ok := pkMergeKey(md1, md2); ok {
+		names, ok := pkMergeKey(md1, md2)
+		if ok && keyMergeSourcesEligible(cfg.Run.Config.Collection, td1, td2) {
 			pkColNames = names
 		}
 	} else {
@@ -309,24 +310,13 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 
 // collatePositional zips rs1 and rs2 by ordinal index into record.Pair values,
 // sending them to recPairsCh. This is the legacy alignment used when no usable
-// PK is available. Its logic is unchanged from the original inline goroutine:
-// bar.Incr(1) is now incr(1), and dbCancel is threaded in. It closes recPairsCh
-// on every return path.
+// PK is available. The --stop bookkeeping is shared with collateByKey via
+// stopTracker. It closes recPairsCh on every return path.
 func collatePositional(ctx context.Context, rs1, rs2 *dbResults, recPairsCh chan<- record.Pair,
 	cfg *Config, incr func(int64), dbCancel context.CancelCauseFunc,
 ) {
 	var rec1, rec2 record.Record
-	var diffCount int
-
-	// If cfg.StopAfter is set, we stop emitting pairs once diffCount reaches
-	// cfg.StopAfter plus cfg.Lines more pairs, so that there are enough records
-	// to generate the "context lines" after the last differing record. We then
-	// look ahead (without emitting) for a further difference: only if one
-	// exists do we stop the queries via dbCancel(errz.ErrStop), which is what
-	// triggers the "stopped after" trailer. If the rest of the data is equal,
-	// nothing was truncated and the stream ends normally.
-	stopAt := -1
-	var lookingAhead bool
+	st := newStopTracker(cfg)
 
 	for i := 0; ctx.Err() == nil; i++ {
 		select {
@@ -349,28 +339,60 @@ func collatePositional(ctx context.Context, rs1, rs2 *dbResults, recPairsCh chan
 
 		rp := record.NewPair(i, rec1, rec2)
 		incr(1)
-		if lookingAhead {
-			if !rp.Equal() {
-				dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
-				close(recPairsCh)
-				return
-			}
-			continue
+		emit, truncated := st.next(rp)
+		if truncated {
+			dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
+			close(recPairsCh)
+			return
 		}
-
-		if !rp.Equal() {
-			diffCount++
-		}
-
-		recPairsCh <- rp
-
-		if stopAt == -1 && cfg.StopAfter > 0 && diffCount >= cfg.StopAfter {
-			stopAt = i + cfg.Lines
-		}
-		if stopAt > -1 && i >= stopAt {
-			lookingAhead = true
+		if emit {
+			recPairsCh <- rp
 		}
 	}
+}
+
+// stopTracker implements the --stop bookkeeping shared by collatePositional
+// and collateByKey. Pairs are passed to next in order. Until cfg.StopAfter
+// differing pairs have been seen, every pair is emitted. After that, up to
+// cfg.Lines equal pairs are emitted as the last difference's trailing context.
+// The first differing pair after the limit is a truncated difference: the
+// caller must then stop the queries via dbCancel(errz.ErrStop), which is what
+// triggers the "stopped after" trailer. Once the trailing context is
+// complete, equal pairs are read but not emitted (the look-ahead), so that the
+// trailer is printed only if a further difference really exists. If the rest
+// of the data is equal, nothing was truncated and the stream ends normally.
+type stopTracker struct {
+	stopAfter    int
+	ctxLeft      int // Trailing context pairs still to emit after the limit.
+	diffCount    int
+	limitReached bool
+}
+
+func newStopTracker(cfg *Config) *stopTracker {
+	return &stopTracker{stopAfter: cfg.StopAfter, ctxLeft: cfg.Lines}
+}
+
+// next reports whether rp should be emitted, and whether rp is a difference
+// beyond the stop limit (in which case it is not emitted).
+func (st *stopTracker) next(rp record.Pair) (emit, truncated bool) {
+	if !st.limitReached {
+		if !rp.Equal() {
+			st.diffCount++
+		}
+		if st.stopAfter > 0 && st.diffCount >= st.stopAfter {
+			st.limitReached = true
+		}
+		return true, false
+	}
+
+	if !rp.Equal() {
+		return false, true
+	}
+	if st.ctxLeft > 0 {
+		st.ctxLeft--
+		return true, false
+	}
+	return false, false
 }
 
 // keyCollation bundles the wiring for collateByKey. It groups the inputs the
@@ -406,10 +428,9 @@ type keyCollation struct {
 // nil error) while the error is still in flight. The caller must NOT also call
 // cancelFn; collateByKey owns it.
 //
-// collateByKey owns the same --stop bookkeeping as collatePositional: it counts
-// differing pairs, and once cfg.StopAfter is reached it emits cfg.Lines more
-// pairs of trailing context, then looks ahead (without emitting) for a further
-// difference. Only if one exists does it stop the DB queries via kc.dbCancel.
+// collateByKey shares the --stop bookkeeping of collatePositional (see
+// stopTracker). Only if a difference beyond the limit exists does it stop the
+// DB queries via kc.dbCancel.
 func collateByKey(ctx context.Context, kc keyCollation) (err error) {
 	// Set the cause before the channel close becomes visible to the reader. A
 	// plain `defer close` would let the exec goroutine finish its range over the
@@ -458,35 +479,17 @@ func collateByKey(ctx context.Context, kc keyCollation) (err error) {
 		}
 	}
 
-	var (
-		diffCount    int
-		stopAt       = -1
-		row          int
-		lookingAhead bool
-	)
-
+	st := newStopTracker(kc.cfg)
 	return mergeRecordsByKey(ctx, kc.rs1.recCh, kc.rs2.recCh, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
 		kc.incr(1)
-		if lookingAhead {
-			if !rp.Equal() {
-				kc.dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
-				return false
-			}
-			return true
+		emit, truncated := st.next(rp)
+		if truncated {
+			kc.dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
+			return false
 		}
-
-		if !rp.Equal() {
-			diffCount++
+		if emit {
+			kc.recPairsCh <- rp
 		}
-		kc.recPairsCh <- rp
-
-		if stopAt == -1 && kc.cfg.StopAfter > 0 && diffCount >= kc.cfg.StopAfter {
-			stopAt = row + kc.cfg.Lines
-		}
-		if stopAt > -1 && row >= stopAt {
-			lookingAhead = true
-		}
-		row++
 		return true
 	})
 }
@@ -742,7 +745,7 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// truncation is never silent.
 	if errz.IsContextStop(dbCtx) {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
-			_, _ = fmt.Fprintf(h, "… (stopped after %d differences; more exist)\n", rd.cfg.StopAfter)
+			_, _ = io.WriteString(h, stopTrailer(rd.cfg.StopAfter))
 			h.Seal(nil, nil)
 		}
 	}
@@ -767,6 +770,15 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 		log.Error("Record differ: post-execution: error in ctx", lga.Err, err)
 	}
 	doc.Seal(err)
+}
+
+// stopTrailer returns the trailer line written when the diff stopped after
+// stopAfter differences with more remaining.
+func stopTrailer(stopAfter int) string {
+	if stopAfter == 1 {
+		return "… (stopped after 1 difference; more exist)\n"
+	}
+	return fmt.Sprintf("… (stopped after %d differences; more exist)\n", stopAfter)
 }
 
 func (rd *recordDiffer) populateHunk(ctx context.Context, pairs []record.Pair, hunk *diffdoc.Hunk) {
