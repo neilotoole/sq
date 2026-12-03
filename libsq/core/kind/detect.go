@@ -3,7 +3,6 @@ package kind
 import (
 	stdj "encoding/json"
 	"math/big"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +19,13 @@ import (
 type Detector struct {
 	kinds    map[Kind]struct{}
 	mungeFns map[Kind]MungeFunc
-	dirty    bool
+
+	// layouts holds, for each time kind that has sampled a string, the
+	// layouts that parse every string sampled so far. The kind's MungeFunc
+	// parses with the first of them.
+	layouts map[Kind][]string
+
+	dirty bool
 
 	// foundString is set to true if any of the values passed
 	// to Detector.Sample had type string.
@@ -40,6 +45,7 @@ func NewDetector() *Detector {
 			Datetime: {},
 		},
 		mungeFns: make(map[Kind]MungeFunc),
+		layouts:  make(map[Kind][]string),
 	}
 }
 
@@ -84,7 +90,6 @@ func (d *Detector) Sample(v any) {
 	d.doSampleString(v.(string))
 }
 
-//nolint:gocognit
 func (d *Detector) doSampleString(s string) {
 	if s == "" {
 		// Can't really do anything useful with this
@@ -143,109 +148,103 @@ func (d *Detector) doSampleString(s string) {
 			// s can be parsed as bool, can't be time,
 			// but still could be a number ("1" == true)
 			d.delete(Time, Date, Datetime)
+			d.mungeFns[Bool] = mungeBool
 		}
 	}
 
-	if d.has(Time) {
-		ok, format := detectKindTime(s)
+	// If s is of a time kind, it can't be anything else, so the first of
+	// these that matches wins.
+	for _, k := range []Kind{Time, Date, Datetime} {
+		if d.has(k) && d.sampleTimeString(k, s) {
+			d.retain(k)
+		}
+	}
+}
+
+// sampleTimeString samples s for time kind k, which must be a candidate. It
+// returns true if one of k's layouts parses s and every string that k
+// sampled before. Otherwise it deletes k: a MungeFunc for k would fail to
+// parse s or an earlier value.
+func (d *Detector) sampleTimeString(k Kind, s string) bool {
+	layouts, ok := d.layouts[k]
+	if !ok {
+		layouts = timeLayouts[k]
+	}
+
+	var keep []string
+	for _, layout := range layouts {
+		if _, err := time.Parse(layout, s); err == nil {
+			keep = append(keep, layout)
+		}
+	}
+
+	if len(keep) == 0 {
+		d.delete(k)
+		delete(d.layouts, k)
+		return false
+	}
+
+	d.layouts[k] = keep
+	d.mungeFns[k] = newTimeMungeFunc(k, keep[0])
+	return true
+}
+
+// newTimeMungeFunc returns a MungeFunc that parses a string value of time
+// kind k with layout. For Time and Date, it returns the value as a string in
+// the canonical format; for Datetime, it returns a time.Time.
+func newTimeMungeFunc(k Kind, layout string) MungeFunc {
+	return func(val any) (any, error) {
+		if val == nil {
+			return nil, nil
+		}
+
+		s, ok := val.(string)
 		if !ok {
-			// It's not a recognized time format
-			d.delete(Time)
-		} else {
-			// If it's kind.Time, it can't be anything else
-			d.retain(Time)
+			return nil, errz.Errorf("expected %T to be string", val)
+		}
 
-			d.mungeFns[Time] = func(val any) (any, error) {
-				if val == nil {
-					return nil, nil //nolint:nilnil
-				}
+		if s == "" {
+			return nil, nil
+		}
 
-				s, ok = val.(string)
-				if !ok {
-					return nil, errz.Errorf("expected %T to be string", val)
-				}
+		t, err := time.Parse(layout, s)
+		if err != nil {
+			return nil, errz.Err(err)
+		}
 
-				if s == "" {
-					return nil, nil //nolint:nilnil
-				}
-
-				var t time.Time
-				t, err = time.Parse(format, s)
-				if err != nil {
-					return nil, errz.Err(err)
-				}
-
-				// REVISIT: Should time always return the canonical format?
-				// return t.Format(format), nil
-				return t.Format(time.TimeOnly), nil
-			}
+		switch k { //nolint:exhaustive
+		case Time:
+			// REVISIT: Should time always return the canonical format?
+			return t.Format(time.TimeOnly), nil
+		case Date:
+			// Always return the date in the canonical format.
+			return t.Format(time.DateOnly), nil
+		default:
+			return t, nil
 		}
 	}
+}
 
-	if d.has(Date) {
-		ok, format := detectKindDate(s)
-		if !ok {
-			// It's not a recognized date format
-			d.delete(Date)
-		} else {
-			// If it's kind.Date, it can't be anything else
-			d.retain(Date)
-
-			d.mungeFns[Date] = func(val any) (any, error) {
-				if val == nil {
-					return nil, nil //nolint:nilnil
-				}
-
-				s, ok = val.(string)
-				if !ok {
-					return nil, errz.Errorf("expected %T to be string", val)
-				}
-
-				if s == "" {
-					return nil, nil //nolint:nilnil
-				}
-
-				var t time.Time
-				t, err = time.Parse(format, s)
-				if err != nil {
-					return nil, errz.Err(err)
-				}
-
-				// Always return the date in the canonical format.
-				return t.Format(time.DateOnly), nil
-			}
-		}
+// mungeBool is the MungeFunc for a Bool column detected from strings. A string
+// that stringz.ParseBool accepts but strconv.ParseBool doesn't, such as "yes",
+// is converted to "true" or "false", which database drivers accept. Other
+// values are returned as they are.
+func mungeBool(val any) (any, error) {
+	s, ok := val.(string)
+	if !ok || s == "" {
+		return val, nil
 	}
 
-	if d.has(Datetime) {
-		ok, format := detectKindDatetime(s)
-		if !ok {
-			// It's not a recognized datetime format
-			d.delete(Datetime)
-		} else {
-			// If it's kind.Datetime, it can't be anything else
-			d.retain(Datetime)
-
-			// This mungeFn differs from kind.Date and kind.Time in that
-			// it returns a time.Time instead of a string
-			d.mungeFns[Datetime] = func(val any) (any, error) {
-				if val == nil {
-					return nil, nil //nolint:nilnil
-				}
-
-				s, ok := val.(string)
-				if !ok {
-					return nil, errz.Errorf("expected %T to be string", val)
-				}
-
-				if s == "" {
-					return nil, nil //nolint:nilnil
-				}
-
-				return errz.Return(time.Parse(format, s))
-			}
-		}
+	if _, err := strconv.ParseBool(s); err == nil {
+		return s, nil
 	}
+
+	b, err := stringz.ParseBool(s)
+	if err != nil {
+		return nil, err
+	}
+
+	return strconv.FormatBool(b), nil
 }
 
 // Detect returns the detected Kind. If ambiguous, Text is returned,
@@ -316,7 +315,7 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	}
 
 	if d.has(Bool) {
-		return Bool, nil, nil
+		return Bool, d.mungeFns[Bool], nil
 	}
 
 	return Text, nil, nil
@@ -354,12 +353,10 @@ func (d *Detector) has(kinds ...Kind) bool {
 	return true
 }
 
-func detectKindTime(s string) (ok bool, format string) {
-	if s == "" {
-		return false, ""
-	}
-
-	formats := []string{
+// timeLayouts holds, for each time kind, the layouts that the detector tries,
+// in order of preference.
+var timeLayouts = map[Kind][]string{ //nolint:exhaustive
+	Time: {
 		time.TimeOnly,
 		"15:04:05 PM",
 		"15:04:05PM",
@@ -370,23 +367,8 @@ func detectKindTime(s string) (ok bool, format string) {
 		"3:04 PM",
 		"3:04pm",
 		"3:04 pm",
-	}
-	var err error
-	for _, f := range formats {
-		if _, err = time.Parse(f, s); err == nil {
-			return true, f
-		}
-	}
-
-	return false, ""
-}
-
-func detectKindDate(s string) (ok bool, format string) {
-	if s == "" {
-		return false, ""
-	}
-
-	formats := []string{
+	},
+	Date: {
 		time.DateOnly,
 		"02 Jan 2006",
 		"2006/01/02",
@@ -403,16 +385,8 @@ func detectKindDate(s string) (ok bool, format string) {
 		"January 2, 2006",
 		"_2/Jan/06",
 		"2/Jan/06",
-	}
-	var err error
-
-	for _, f := range formats {
-		if _, err = time.Parse(f, s); err == nil {
-			return true, f
-		}
-	}
-
-	return false, ""
+	},
+	Datetime: datetimeFormats,
 }
 
 var datetimeFormats = []string{
@@ -431,23 +405,6 @@ var datetimeFormats = []string{
 	timez.ExcelLongDate,
 	timez.ExcelDatetimeMDYSeconds,
 	timez.ExcelDatetimeMDYNoSeconds,
-}
-
-func detectKindDatetime(s string) (ok bool, format string) {
-	if s == "" {
-		return false, ""
-	}
-
-	var err error
-	formats := slices.Clone(datetimeFormats)
-
-	for _, f := range formats {
-		if _, err = time.Parse(f, s); err == nil {
-			return true, f
-		}
-	}
-
-	return false, ""
 }
 
 // Hash generates a hash from the kinds returned by

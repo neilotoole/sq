@@ -155,21 +155,9 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 		return err
 	}
 
-	// If a value after the sample didn't fit its column, ingest again, with
-	// column kinds that fit every value.
-	changed, err := widener.Apply(colKinds, readMungeFns)
+	err = driver.WidenIngestColKinds(ctx, job.destGrip.SQLDriver(), db, tblDef.Name, colNames, widener)
 	if err != nil {
 		return err
-	}
-	if changed {
-		tblDef = schema.NewTable(source.MonotableName, colNames, colKinds)
-		if err = driver.RecreateIngestTable(ctx, job.destGrip.SQLDriver(), db, tblDef); err != nil {
-			return err
-		}
-
-		if inserted, err = insertJSONA(ctx, job, tblDef, readMungeFns, nil); err != nil {
-			return err
-		}
 	}
 
 	log.Debug(
@@ -182,7 +170,7 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 
 // insertJSONA inserts each JSONA line of the job's input into the table of
 // tblDef, and returns the count of rows inserted. Each record is checked by
-// widener, which may be nil.
+// widener.
 func insertJSONA(ctx context.Context, job *ingestJob, tblDef *schema.Table, mungeFns []kind.MungeFunc,
 	widener *kind.Widener,
 ) (int64, error) {
@@ -207,7 +195,7 @@ func insertJSONA(ctx context.Context, job *ingestJob, tblDef *schema.Table, mung
 	)
 
 	// The insert writer cancels insertCtx when it finishes, so the caller's
-	// work after the insert must use ctx.
+	// work after the insert, such as widening column kinds, must use ctx.
 	insertCtx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
@@ -227,9 +215,9 @@ func insertJSONA(ctx context.Context, job *ingestJob, tblDef *schema.Table, mung
 
 // startInsertJSONA reads JSON records from r and sends them on recordCh. Each
 // record must have one field per element of mungeFns. Each record is also
-// checked by widener, which may be nil, before it is munged. If a munge func
-// fails, and widener reports that the field's column will change kind as a
-// result, the field is sent as nil: the caller ingests the data again.
+// checked by widener before it is munged. If a munge func fails, and widener
+// reports that the field's column widens as a result, the field is sent as
+// it is, to be kept when the caller alters the column.
 func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
 	mungeFns []kind.MungeFunc, widener *kind.Widener,
 ) error {
@@ -292,7 +280,7 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 				if !widener.Misfit(i, checkVals[i]) {
 					return errz.Err(err)
 				}
-				v = nil
+				continue
 			}
 			rec[i] = v
 		}

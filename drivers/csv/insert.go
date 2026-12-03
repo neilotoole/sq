@@ -17,8 +17,8 @@ import (
 )
 
 // execInsert inserts the CSV records in readAheadRecs (followed by records
-// from the csv.Reader) via recw. Each record is also checked by widener, which
-// may be nil, before it is munged. The caller should wait on recw to complete.
+// from the csv.Reader) via recw. Each record is also checked by widener, before
+// it is munged. The caller should wait on recw to complete.
 func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta,
 	mungers []kind.MungeFunc, widener *kind.Widener, readAheadRecs [][]string, r *csv.Reader,
 ) error {
@@ -87,9 +87,9 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 // mungeCSV2InsertRecord returns a new []any containing
 // the values of the csvRec []string.
 //
-// If a munger fails, and widener reports that the field's column will change
-// kind as a result, the field is inserted as nil: the caller ingests the data
-// again once the insert completes. Otherwise the munger's error is returned.
+// If a munger fails, and widener reports that the field's column widens as a
+// result, the field is inserted as it is, to be kept when the caller alters
+// the column. Otherwise the munger's error is returned.
 func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, widener *kind.Widener,
 	csvRec []string,
 ) ([]any, error) {
@@ -110,7 +110,7 @@ func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, widene
 				if !widener.Misfit(i, csvRec[i]) {
 					return nil, err
 				}
-				a[i] = nil
+				a[i] = csvRec[i]
 			}
 		} else {
 			a[i] = csvRec[i]

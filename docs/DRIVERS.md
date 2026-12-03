@@ -346,12 +346,12 @@ Key considerations:
   Types are detected from a sample of the data (`ingest.sample-size` rows), so
   pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from
   the sample's detectors, and a value that a munge func can't parse to
-  `Widener.Misfit`. After the insert, if `Widener.Apply` reports a change,
-  recreate the table with `driver.RecreateIngestTable` and ingest the data again
-  with the new kinds. Otherwise a later value that doesn't fit its column, such
-  as `1.5` in an int column, is stored anyway and every query of the source fails
-  with a scan error. Don't alter the columns instead: values already inserted
-  were converted to the sampled kind, so `"0001"` in an int column would become
-  `"1"`.
+  `Widener.Misfit` (inserting the value as it is if `Misfit` returns true). After
+  the insert, call `driver.WidenIngestColKinds`. Otherwise a later value that
+  doesn't fit its column, such as `1.5` in an int column, is stored anyway and
+  every query of the source fails with a scan error. Treat the input as a stream
+  that is read once: don't read it again to redo the insert. The values inserted
+  before a column widens keep their conversion to the sampled type, so `"0001"`
+  in an int column becomes `"1"`.
 - **Header detection**: For tabular formats, detect whether the first row
   contains headers. See [`csv/detect_header.go`](../drivers/csv/detect_header.go).

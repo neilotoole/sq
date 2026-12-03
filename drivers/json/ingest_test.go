@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -407,10 +408,8 @@ func TestIngest_IntOverflow(t *testing.T) {
 
 // TestIngest_LateValue verifies, for each of JSON, JSONL and JSONA, that a
 // value after the sample that doesn't fit its column's detected kind gives the
-// same kinds and data as when every row is sampled. In particular, values
-// ingested before the kind changed must not have been converted to the sampled
-// kind: "0001" must not become "1", and 9007199254740993 must not be rounded
-// by a float column.
+// same kind as when every row is sampled, and the same data, unless the case
+// sets lossy for the sample size.
 func TestIngest_LateValue(t *testing.T) {
 	t.Parallel()
 
@@ -418,21 +417,54 @@ func TestIngest_LateValue(t *testing.T) {
 		name     string
 		vals     []string
 		wantKind kind.Kind
+		// lossy holds, by sample size, the values ingested where they differ
+		// from those ingested with every row sampled. The input is read
+		// once, so values inserted before the column widened keep their
+		// conversion to the sampled kind.
+		lossy map[int][]any
+		// formats, if set, are the names of the formats to run the case
+		// for, where it doesn't apply to every format.
+		formats []string
 	}{
-		{name: "leading_zero_then_text", vals: []string{`"0001"`, `"foo"`}, wantKind: kind.Text},
+		{
+			name:     "leading_zero_then_text",
+			vals:     []string{`"0001"`, `"foo"`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"1", "foo"}},
+		},
 		{
 			name:     "float_bigint_text",
 			vals:     []string{`1.5`, `9007199254740993`, `"x"`},
 			wantKind: kind.Text,
+			lossy: map[int][]any{
+				1: {"1.5", "9007199254740992.0", "x"},
+				2: {"1.5", "9007199254740992.0", "x"},
+			},
 		},
 		{name: "int_then_text", vals: []string{`1`, `2`, `"abc"`}, wantKind: kind.Text},
 		{name: "null_then_int", vals: []string{`null`, `42`}, wantKind: kind.Int},
 		{name: "date_then_text", vals: []string{`"2025-01-01"`, `"unknown"`}, wantKind: kind.Text},
+		{name: "date_other_layout", vals: []string{`"2025-01-01"`, `"2025/01/02"`}, wantKind: kind.Text},
+		{
+			// The sample is null, so the column is text: it can't widen to
+			// bool, as "yes" was inserted without conversion to "true". JSON
+			// and JSONL don't convert "yes" for a bool column at all, so the
+			// case is for JSONA only.
+			name:     "null_then_bool",
+			vals:     []string{`null`, `null`, `"yes"`},
+			wantKind: kind.Bool,
+			lossy:    map[int][]any{1: {nil, nil, "yes"}, 2: {nil, nil, "yes"}},
+			formats:  []string{"jsona"},
+		},
 		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
 	}
 
 	for _, format := range singleColFormats {
 		for _, tc := range testCases {
+			if tc.formats != nil && !slices.Contains(tc.formats, format.name) {
+				continue
+			}
+
 			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 
@@ -441,6 +473,11 @@ func TestIngest_LateValue(t *testing.T) {
 
 				for _, sampleSize := range []int{1, 2} {
 					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
+					if lossyVals, ok := tc.lossy[sampleSize]; ok {
+						require.NotEqual(t, wantVals, lossyVals)
+						require.Equal(t, lossyVals, gotVals, "sample size %d", sampleSize)
+						continue
+					}
 					require.Equal(t, wantKind, gotKind, "sample size %d", sampleSize)
 					require.Equal(t, wantVals, gotVals, "sample size %d", sampleSize)
 				}
@@ -745,31 +782,24 @@ func TestJSONData_Cities(t *testing.T) {
 
 	// Every admin1 value of cities.small.json is an integer string, such as
 	// "06", so the column is int. In cities.large.json, admin1 values after
-	// the sample, such as "BRC", make the column text, which keeps "06" as is.
-	const wantCSVInt = `name,lat,lng,country,admin1,admin2
+	// the sample, such as "BRC", make the column text, but the values before
+	// were inserted as ints, so "06" becomes "6" there too.
+	const wantCSV = `name,lat,lng,country,admin1,admin2
 Sant Julià de Lòria,42.46372,1.49129,AD,6,
 Pas de la Casa,42.54277,1.73361,AD,3,
 Ordino,42.55623,1.53319,AD,5,`
 
-	const wantCSVText = `name,lat,lng,country,admin1,admin2
-Sant Julià de Lòria,42.46372,1.49129,AD,06,
-Pas de la Casa,42.54277,1.73361,AD,03,
-Ordino,42.55623,1.53319,AD,05,`
-
 	testCases := []struct {
 		name         string
 		wantRowCount int
-		wantCSV      string
 	}{
 		{
 			name:         "cities.small.json",
 			wantRowCount: citiesSmallObjCount,
-			wantCSV:      wantCSVInt,
 		},
 		{
 			name:         "cities.large.json",
 			wantRowCount: citiesLargeObjCount,
-			wantCSV:      wantCSVText,
 		},
 	}
 
@@ -786,7 +816,7 @@ Ordino,42.55623,1.53319,AD,05,`
 			tr = tr.Add(*src)
 			err := tr.Exec("--csv", ".data | .[0:3]")
 			require.NoError(t, err)
-			require.Equal(t, tc.wantCSV, tr.OutString())
+			require.Equal(t, wantCSV, tr.OutString())
 
 			// FIXME: test inspect table row count
 		})

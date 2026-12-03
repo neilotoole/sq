@@ -12,11 +12,15 @@ import (
 
 // TestWidener verifies that, for a column whose kind is detected from only its
 // first value, checking the remaining values with a Widener produces the kind
-// that would have been detected from every value.
+// that would have been detected from every value, unless that kind needs a
+// MungeFunc, in which case the column widens to Text.
 func TestWidener(t *testing.T) {
 	testCases := []struct {
 		name string
 		vals []any
+		// want, if set, is the kind the column widens to, where it differs
+		// from the kind detected from every value.
+		want kind.Kind
 	}{
 		{name: "str_int", vals: []any{"1", "2", "3"}},
 		{name: "str_int_empty", vals: []any{"1", "", "3"}},
@@ -25,7 +29,8 @@ func TestWidener(t *testing.T) {
 		{name: "str_int_exponent", vals: []any{"1", "2", "1e3"}},
 		{name: "str_int_overflow", vals: []any{"1", "12345678901234567890"}},
 		{name: "str_int_text", vals: []any{"1", "abc"}},
-		{name: "str_int_bool", vals: []any{"1", "true"}},
+		// Every value is a bool, but "1" was inserted as an int.
+		{name: "str_int_bool", vals: []any{"1", "true"}, want: kind.Text},
 		// "2" fits Int, but sampling it rules out Bool, which "1" left as a
 		// candidate. Skipping it would make "true" widen the column to Bool.
 		{name: "str_int_int_bool", vals: []any{"1", "2", "true"}},
@@ -45,6 +50,12 @@ func TestWidener(t *testing.T) {
 		{name: "nil_int", vals: []any{nil, int64(42)}},
 		{name: "nil_str_int", vals: []any{nil, "42"}},
 		{name: "nil_str_text", vals: []any{nil, "abc"}},
+		// Bool and the time kinds need a MungeFunc, which the values inserted
+		// before the column widens didn't get.
+		{name: "nil_str_bool", vals: []any{nil, "yes"}, want: kind.Text},
+		{name: "str_empty_bool", vals: []any{"", "true"}, want: kind.Text},
+		{name: "nil_str_date", vals: []any{nil, "2025-01-01"}, want: kind.Text},
+		{name: "nil_bool", vals: []any{nil, true}, want: kind.Text},
 		{name: "int", vals: []any{int64(1), int64(2)}},
 		{name: "int_float", vals: []any{int64(1), 1.5}},
 		{name: "int_decimal", vals: []any{int64(1), decimal.RequireFromString("1.5")}},
@@ -58,7 +69,10 @@ func TestWidener(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			wantKind := detectAll(t, tc.vals...)
+			wantKind := tc.want
+			if wantKind == kind.Unknown {
+				wantKind = detectAll(t, tc.vals...)
+			}
 
 			// checkFns are the ways of passing the values after the first to
 			// a Widener: Check always, and CheckStrings if every value is a
@@ -84,15 +98,17 @@ func TestWidener(t *testing.T) {
 					first.Sample(tc.vals[0])
 					firstKind := detectedKind(t, first)
 
-					kinds := []kind.Kind{firstKind}
-					mungeFns := make([]kind.MungeFunc, 1)
-					w := kind.NewWidener(kinds, []*kind.Detector{first})
+					w := kind.NewWidener([]kind.Kind{firstKind}, []*kind.Detector{first})
 					checkFn(w)
 
-					changed, err := w.Apply(kinds, mungeFns)
+					cols, kinds, err := w.Widened()
 					require.NoError(t, err)
-					require.Equal(t, wantKind != firstKind, changed)
-					require.Equal(t, wantKind, kinds[0])
+					if wantKind == firstKind {
+						require.Empty(t, cols)
+						return
+					}
+					require.Equal(t, []int{0}, cols)
+					require.Equal(t, []kind.Kind{wantKind}, kinds)
 				})
 			}
 		})
@@ -100,35 +116,47 @@ func TestWidener(t *testing.T) {
 }
 
 // TestWidener_Misfit verifies that a value that a column's MungeFunc can't
-// parse widens the column, and that Apply returns the widened column's
-// MungeFunc.
+// parse widens the column.
 func TestWidener_Misfit(t *testing.T) {
-	d := kind.NewDetector()
-	d.Sample("2025-01-01")
-	k, mungeFn, err := d.Detect()
-	require.NoError(t, err)
-	require.Equal(t, kind.Date, k)
-	require.NotNil(t, mungeFn)
+	testCases := []struct {
+		name   string
+		sample string
+		misfit string
+	}{
+		{name: "date_text", sample: "2025-01-01", misfit: "unknown"},
+		// A valid date, but no one layout parses both values.
+		{name: "date_other_layout", sample: "2025-01-01", misfit: "2025/01/02"},
+		{name: "bool_text", sample: "yes", misfit: "maybe"},
+	}
 
-	kinds := []kind.Kind{k}
-	mungeFns := []kind.MungeFunc{mungeFn}
-	w := kind.NewWidener(kinds, []*kind.Detector{d})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := kind.NewDetector()
+			d.Sample(tc.sample)
+			k, mungeFn, err := d.Detect()
+			require.NoError(t, err)
+			require.NotNil(t, mungeFn)
 
-	// Check leaves a time kind column to its MungeFunc.
-	w.CheckStrings([]string{"unknown"})
-	changed, err := w.Apply(append([]kind.Kind(nil), kinds...), make([]kind.MungeFunc, 1))
-	require.NoError(t, err)
-	require.False(t, changed)
+			w := kind.NewWidener([]kind.Kind{k}, []*kind.Detector{d})
 
-	_, err = mungeFn("unknown")
-	require.Error(t, err)
-	require.True(t, w.Misfit(0, "unknown"))
+			// Check leaves a time kind column to its MungeFunc.
+			w.CheckStrings([]string{tc.misfit})
+			if k == kind.Date {
+				cols, _, err := w.Widened()
+				require.NoError(t, err)
+				require.Empty(t, cols)
+			}
 
-	changed, err = w.Apply(kinds, mungeFns)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, kind.Text, kinds[0])
-	require.Nil(t, mungeFns[0])
+			_, err = mungeFn(tc.misfit)
+			require.Error(t, err)
+			require.True(t, w.Misfit(0, tc.misfit))
+
+			cols, kinds, err := w.Widened()
+			require.NoError(t, err)
+			require.Equal(t, []int{0}, cols)
+			require.Equal(t, []kind.Kind{kind.Text}, kinds)
+		})
+	}
 }
 
 // TestWidener_Columns verifies that a Widener tracks each column separately,
@@ -140,23 +168,23 @@ func TestWidener_Columns(t *testing.T) {
 		detectors[i].Sample(v)
 	}
 
-	kinds := []kind.Kind{kind.Int, kind.Int, kind.Text}
-	w := kind.NewWidener(kinds, detectors)
+	w := kind.NewWidener([]kind.Kind{kind.Int, kind.Int, kind.Text}, detectors)
 	w.Check([]any{"2", "1.5", "3", "extra"})
 	w.CheckStrings([]string{"3", "4", "5", "extra"})
 
-	changed, err := w.Apply(kinds, make([]kind.MungeFunc, len(kinds)))
+	cols, kinds, err := w.Widened()
 	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, []kind.Kind{kind.Int, kind.Decimal, kind.Text}, kinds)
+	require.Equal(t, []int{1}, cols)
+	require.Equal(t, []kind.Kind{kind.Decimal}, kinds)
 
 	var nilW *kind.Widener
 	nilW.Check([]any{"1.5"})
 	nilW.CheckStrings([]string{"1.5"})
 	require.False(t, nilW.Misfit(0, "1.5"))
-	changed, err = nilW.Apply(kinds, nil)
+	cols, kinds, err = nilW.Widened()
 	require.NoError(t, err)
-	require.False(t, changed)
+	require.Nil(t, cols)
+	require.Nil(t, kinds)
 }
 
 // detectAll returns the kind detected from vals, with Null reported as Text,

@@ -10,6 +10,26 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// firstLayout returns the first of time kind k's layouts that parses s, as
+// the detector does for a column's first value.
+func firstLayout(k Kind, s string) (ok bool, layout string) {
+	if s == "" {
+		return false, ""
+	}
+
+	for _, l := range timeLayouts[k] {
+		if _, err := time.Parse(l, s); err == nil {
+			return true, l
+		}
+	}
+
+	return false, ""
+}
+
+func detectKindTime(s string) (bool, string)     { return firstLayout(Time, s) }
+func detectKindDate(s string) (bool, string)     { return firstLayout(Date, s) }
+func detectKindDatetime(s string) (bool, string) { return firstLayout(Datetime, s) }
+
 func TestDetectKindDatetime(t *testing.T) {
 	denver, err := time.LoadLocation("America/Denver")
 	require.NoError(t, err)

@@ -167,47 +167,13 @@ func ingestXLSX(ctx context.Context, src *source.Source, destGrip driver.Grip, x
 // ingestSheetToTable imports the sheet data into the appropriate table
 // in destGrip. The scratch table must already exist.
 func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *sheetTable) error {
-	destColKinds := sheetTbl.def.ColKinds()
-	widener := kind.NewWidener(destColKinds, sheetTbl.colDetectors)
-	if err := insertSheetRows(ctx, destGrip, sheetTbl, destColKinds, widener); err != nil {
-		return err
-	}
-
-	// If a value after the sample didn't fit its column, ingest the sheet
-	// again, with column kinds that fit every value.
-	changed, err := widener.Apply(destColKinds, sheetTbl.colIngestMungeFns)
-	if err != nil || !changed {
-		return err
-	}
-
-	for i, col := range sheetTbl.def.Cols {
-		col.Kind = destColKinds[i]
-	}
-
-	db, err := destGrip.DB(ctx)
-	if err != nil {
-		return err
-	}
-
-	if err = driver.RecreateIngestTable(ctx, destGrip.SQLDriver(), db, sheetTbl.def); err != nil {
-		return err
-	}
-
-	return insertSheetRows(ctx, destGrip, sheetTbl, destColKinds, nil)
-}
-
-// insertSheetRows inserts each data row of the sheet into its table, whose
-// columns are of destColKinds. Each row is checked by widener, which may be
-// nil.
-func insertSheetRows(ctx context.Context, destGrip driver.Grip, sheetTbl *sheetTable, destColKinds []kind.Kind,
-	widener *kind.Widener,
-) error {
 	var (
-		log       = lg.FromContext(ctx)
-		startTime = time.Now()
-		sheet     = sheetTbl.sheet
-		hasHeader = sheetTbl.hasHeaderRow
-		tblDef    = sheetTbl.def
+		log          = lg.FromContext(ctx)
+		startTime    = time.Now()
+		sheet        = sheetTbl.sheet
+		hasHeader    = sheetTbl.hasHeaderRow
+		tblDef       = sheetTbl.def
+		destColKinds = tblDef.ColKinds()
 	)
 
 	db, err := destGrip.DB(ctx)
@@ -243,6 +209,7 @@ func insertSheetRows(ctx context.Context, destGrip driver.Grip, sheetTbl *sheetT
 	defer lg.WarnIfCloseError(log, msgCloseRowIter, iter)
 
 	var cells []string
+	widener := kind.NewWidener(destColKinds, sheetTbl.colDetectors)
 
 	// headerSkipped is set once the header row has been skipped. The header
 	// is the first non-empty row, as in loadSampleRows, not the first
@@ -301,6 +268,10 @@ LOOP:
 
 	if err = iter.Error(); err != nil {
 		return errz.Wrap(err, "excel: sheet iterator")
+	}
+
+	if err = driver.WidenIngestColKinds(ctx, drvr, conn, tblDef.Name, tblDef.ColNames(), widener); err != nil {
+		return err
 	}
 
 	log.Debug("Inserted rows from sheet into table",
@@ -521,8 +492,8 @@ func syncColNamesKinds(colNames []string, colKinds []kind.Kind) (names []string,
 
 // rowToRecord accepts a row (in arg cells), and converts it into an appropriate
 // format for insertion to the DB. If a cell's munge func fails, and widener
-// (which may be nil) reports that the cell's column will change kind as a
-// result, the cell is set to nil: the caller ingests the sheet again.
+// reports that the cell's column widens as a result, the cell's string value
+// is kept, for when the caller alters the column.
 func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns []kind.MungeFunc,
 	widener *kind.Widener, sheetName string, rowi int, cells []string,
 ) []any {
@@ -549,7 +520,7 @@ func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns [
 		if fn := ingestMungeFns[coli]; fn != nil {
 			v, err := fn(str)
 			if err != nil && widener.Misfit(coli, str) {
-				vals[coli] = nil
+				vals[coli] = str
 				continue
 			}
 			if err != nil {

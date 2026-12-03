@@ -144,12 +144,6 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error {
 		hasMore        bool
 		schemaModified bool
 		line           []byte
-
-		// replay is set when a value after the sample changes the kind of
-		// a column that already holds values. From then on, the lines are
-		// only sampled, and once all have been, they are ingested again: see
-		// ingestJob.replayFlat.
-		replay bool
 	)
 
 	for {
@@ -169,7 +163,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error {
 				log.Debug("First time building the schema")
 			}
 
-			if replay, err = job.flushSchemaFlat(ctx, drvr, tx, proc, replay); err != nil {
+			if err = job.flushSchemaFlat(ctx, drvr, tx, proc); err != nil {
 				return err
 			}
 		}
@@ -204,36 +198,13 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error {
 
 		// The schema exists in the DB, and the current JSON chunk hasn't
 		// dirtied the schema, so it's safe to insert the recent rows.
-		if err = job.insertPendingFlat(ctx, drvr, tx, proc, replay); err != nil {
+		if err = job.insertPendingFlat(ctx, drvr, tx, proc); err != nil {
 			return err
 		}
 	}
 
 	if scan.validLineCount == 0 {
 		return errz.New("empty JSONL input")
-	}
-
-	if replay {
-		var r2 io.ReadCloser
-		if r2, err = job.newRdrFn(ctx); err != nil {
-			return err
-		}
-		defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r2)
-
-		scan2 := newLineScanner(ctx, r2, '{')
-		next := func() (map[string]any, []byte, error) {
-			more, line2, err2 := scan2.next()
-			if err2 != nil || !more {
-				return nil, nil, err2
-			}
-
-			m, err2 := decodeJSONLLine(line2)
-			return m, line2, err2
-		}
-
-		if err = job.replayFlat(ctx, drvr, tx, proc, next); err != nil {
-			return err
-		}
 	}
 
 	// tx.Commit marks the tx as done whether or not it succeeds, so the

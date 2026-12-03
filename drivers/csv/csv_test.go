@@ -392,25 +392,36 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 // its column's detected kind changes the column's kind, instead of being stored
 // in a column it doesn't fit, which made every query of the source fail with a
 // scan error. Each case is ingested with ingest.sample-size set to 1, so that
-// only the first row is sampled, and must produce the same kinds and data as
-// when every row is sampled. In particular, values ingested before the kind
-// changed must not have been converted to the sampled kind: "0001" must not
-// become "1".
+// only the first row is sampled, and must produce the same kinds as when every
+// row is sampled, and the same data, unless the case sets lossyData.
 func TestIngest_LateValue(t *testing.T) {
 	testCases := []struct {
 		name      string
 		content   string
 		wantKinds []kind.Kind
+		// lossyData, if set, is the data ingested with sample size 1, where
+		// it differs from the data ingested with every row sampled. The
+		// input is read once, so values inserted before the column widened
+		// keep their conversion to the sampled kind.
+		lossyData [][]string
 	}{
-		{"int_then_decimal", "a\n1\n2\n1.5\n", []kind.Kind{kind.Decimal}},
-		{"int_then_exponent", "a\n1\n2\n1e3\n", []kind.Kind{kind.Float}},
-		{"int_then_text", "a\n1\n2\nabc\n", []kind.Kind{kind.Text}},
-		{"leading_zero_then_text", "a\n0001\nfoo\n", []kind.Kind{kind.Text}},
-		{"decimal_then_text", "a\n1.5\n2.5\nabc\n", []kind.Kind{kind.Text}},
-		{"bool_then_text", "a\ntrue\nfalse\nabc\n", []kind.Kind{kind.Text}},
-		{"date_then_text", "a\n2025-01-01\nunknown\n", []kind.Kind{kind.Text}},
-		{"blank_then_int", "a,b\n,1\n42,2\n", []kind.Kind{kind.Int, kind.Int}},
-		{"int_fits", "a\n1\n2\n3\n", []kind.Kind{kind.Int}},
+		{"int_then_decimal", "a\n1\n2\n1.5\n", []kind.Kind{kind.Decimal}, nil},
+		{"int_then_exponent", "a\n1\n2\n1e3\n", []kind.Kind{kind.Float}, nil},
+		{"int_then_text", "a\n1\n2\nabc\n", []kind.Kind{kind.Text}, nil},
+		{"leading_zero_then_text", "a\n0001\nfoo\n", []kind.Kind{kind.Text}, [][]string{{"1"}, {"foo"}}},
+		{"decimal_then_text", "a\n1.5\n2.5\nabc\n", []kind.Kind{kind.Text}, nil},
+		{"bool_then_text", "a\ntrue\nfalse\nabc\n", []kind.Kind{kind.Text}, nil},
+		// "yes" and "no" are inserted as "true" and "false", which a bool
+		// column can be read as.
+		{"bool_spelled_yes", "a\nyes\nno\n", []kind.Kind{kind.Bool}, nil},
+		{
+			"bool_spelled_yes_then_text", "a\nyes\nno\nmaybe\n",
+			[]kind.Kind{kind.Text},
+			[][]string{{"true"}, {"false"}, {"maybe"}},
+		},
+		{"date_then_text", "a\n2025-01-01\nunknown\n", []kind.Kind{kind.Text}, nil},
+		{"blank_then_int", "a,b\n,1\n42,2\n", []kind.Kind{kind.Int, kind.Int}, nil},
+		{"int_fits", "a\n1\n2\n3\n", []kind.Kind{kind.Int}, nil},
 	}
 
 	for _, tc := range testCases {
@@ -420,15 +431,19 @@ func TestIngest_LateValue(t *testing.T) {
 
 			gotKinds, gotData := ingestCSVKindsData(t, tc.content, 1)
 			require.Equal(t, wantKinds, gotKinds)
+			if tc.lossyData != nil {
+				require.NotEqual(t, wantData, tc.lossyData)
+				wantData = tc.lossyData
+			}
 			require.Equal(t, wantData, gotData)
 		})
 	}
 }
 
-// TestIngest_LateValueStdin verifies that a source piped on stdin can be
-// ingested again when a value after the sample changes a column's kind: the
-// first ingest must not seal the stdin stream, which would forbid the second
-// ingest's reader.
+// TestIngest_LateValueStdin verifies that a source piped on stdin, which is
+// read once, ingests when a value after the sample changes a column's kind.
+// The values inserted before the change keep their conversion to the sampled
+// kind: "0001" becomes "1".
 func TestIngest_LateValueStdin(t *testing.T) {
 	ctx := context.Background()
 
@@ -447,7 +462,7 @@ func TestIngest_LateValueStdin(t *testing.T) {
 
 	got := tr.BindCSV()
 	require.Len(t, got, 11)
-	require.Equal(t, []string{"0001"}, got[0])
+	require.Equal(t, []string{"1"}, got[0])
 	require.Equal(t, []string{"foo"}, got[10])
 }
 

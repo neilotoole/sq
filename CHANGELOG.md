@@ -28,13 +28,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
   TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
 
-- [#1481]: A JSON source can return different values after upgrading. If a column's values looked
-  like integers in the first [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size)
-  objects, but a later value was text, the values before it were stored as integers and lost their
-  leading zeros. For example, an `admin1` column with `"06"`, then later `"BRC"`, returned `6`. It
-  now returns `06`, as in the source. A source already ingested by an earlier version of `sq` keeps
-  returning `6` until its cached ingest is cleared with `sq cache clear @handle`.
-
 ### Fixed
 
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
@@ -108,15 +101,23 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   for 64 bits. (🫡: [@dmitriybabichev](https://github.com/dmitriybabichev))
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with [`sq cache clear @handle`](https://sq.io/docs/cmd/cache-clear).
-- [#1415], [#1481]: Two more ingest bugs stored wrong values or made every query of a source fail.
+- [#1415], [#1481]: More ingest bugs that stored wrong values, failed the ingest, or made every query
+  of a source fail.
   (🫡: [@lee3Q](https://github.com/lee3Q))
   - A JSON, JSONL or JSONA integer above 2^53, such as `9007199254740993`, was silently rounded,
     here to `9007199254740992`. It is now stored exactly.
   - A value after the first [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size)
     rows that didn't fit its column, such as `1.5` in a column of integers, made every query of a
     CSV, TSV, JSONL, JSONA or Excel source fail with a scan error. The column's type now changes to
-    fit the value. A JSON file with more objects than the sample also no longer has its integer
-    columns typed as `float`.
+    fit the value. Values before it in that column can lose precision: `0001` becomes `1`, and
+    `9007199254740993` after `1.5` becomes `9007199254740992.0`. A larger
+    `ingest.sample-size` avoids that. A JSON file with more objects than the sample also no longer
+    has its integer columns typed as `float`.
+  - A CSV, TSV, JSONA or Excel column of `yes` and `no` values (or `on`/`off`, `y`/`n`) was typed as
+    `bool`, but every query of the source then failed. The values are now stored as `true` and
+    `false`.
+  - A CSV, TSV or JSONA column of dates in more than one layout, such as `2025-01-01` and
+    `2025/01/02`, failed the ingest. It is now typed as `text`.
   - A source already ingested by an earlier version of `sq` stays affected until its cached ingest
     is cleared with `sq cache clear @handle`.
 - [#1375], [#1386], [#1414], [#1434]: CSV and TSV fixes. A UTF-8 byte order mark, as written by

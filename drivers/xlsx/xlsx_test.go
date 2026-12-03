@@ -610,24 +610,33 @@ func TestIngestSampleSkipsBlankRows(t *testing.T) {
 // fit its column's detected kind changes the column's kind, instead of being
 // stored in a column it doesn't fit, which made every query of the sheet fail
 // with a scan error. Each case is ingested with ingest.sample-size set to 1, so
-// that only the first data row is sampled, and must produce the same kinds and
-// data as when every row is sampled. In particular, values ingested before the
-// kind changed must not have been converted to the sampled kind: "0001" must
-// not become "1".
+// that only the first data row is sampled, and must produce the same kinds as
+// when every row is sampled, and the same data, unless the case sets lossyData.
 func TestIngestLateValue(t *testing.T) {
 	testCases := []struct {
 		name      string
 		header    []any
 		rows      [][]any
 		wantKinds []kind.Kind
+		// lossyData, if set, is the data ingested with sample size 1, where
+		// it differs from the data ingested with every row sampled. The
+		// sheet is read once, so values inserted before the column widened
+		// keep their conversion to the sampled kind.
+		lossyData [][]string
 	}{
-		{"int_then_decimal", []any{"a"}, [][]any{{1}, {2}, {1.5}}, []kind.Kind{kind.Decimal}},
-		{"int_then_text", []any{"a"}, [][]any{{1}, {2}, {"abc"}}, []kind.Kind{kind.Text}},
-		{"leading_zero_then_text", []any{"a"}, [][]any{{"0001"}, {"foo"}}, []kind.Kind{kind.Text}},
-		{"bool_then_text", []any{"a"}, [][]any{{true}, {false}, {"abc"}}, []kind.Kind{kind.Text}},
-		{"date_then_text", []any{"a"}, [][]any{{"2025-01-01"}, {"unknown"}}, []kind.Kind{kind.Text}},
-		{"blank_then_int", []any{"a", "b"}, [][]any{{nil, 1}, {42, 2}}, []kind.Kind{kind.Int, kind.Int}},
-		{"int_fits", []any{"a"}, [][]any{{1}, {2}, {3}}, []kind.Kind{kind.Int}},
+		{"int_then_decimal", []any{"a"}, [][]any{{1}, {2}, {1.5}}, []kind.Kind{kind.Decimal}, nil},
+		{"int_then_text", []any{"a"}, [][]any{{1}, {2}, {"abc"}}, []kind.Kind{kind.Text}, nil},
+		{
+			"leading_zero_then_text",
+			[]any{"a"},
+			[][]any{{"0001"}, {"foo"}},
+			[]kind.Kind{kind.Text},
+			[][]string{{"1"}, {"foo"}},
+		},
+		{"bool_then_text", []any{"a"}, [][]any{{true}, {false}, {"abc"}}, []kind.Kind{kind.Text}, nil},
+		{"date_then_text", []any{"a"}, [][]any{{"2025-01-01"}, {"unknown"}}, []kind.Kind{kind.Text}, nil},
+		{"blank_then_int", []any{"a", "b"}, [][]any{{nil, 1}, {42, 2}}, []kind.Kind{kind.Int, kind.Int}, nil},
+		{"int_fits", []any{"a"}, [][]any{{1}, {2}, {3}}, []kind.Kind{kind.Int}, nil},
 	}
 
 	for _, tc := range testCases {
@@ -654,6 +663,10 @@ func TestIngestLateValue(t *testing.T) {
 
 			gotKinds, gotData := ingestXLSXKindsData(t, fp, sheet, 1)
 			require.Equal(t, wantKinds, gotKinds)
+			if tc.lossyData != nil {
+				require.NotEqual(t, wantData, tc.lossyData)
+				wantData = tc.lossyData
+			}
 			require.Equal(t, wantData, gotData)
 		})
 	}
