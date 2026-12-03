@@ -463,13 +463,11 @@ func TestKindUUID_CrossSourceJoinDeclaredBinary(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			slq := fmt.Sprintf("%s.%s | join(%s.%s, .u == .s) | .uid, .sid",
-				uSrc.Handle, uTbl, tc.sHandle, sTbl)
-			sink, err := th.QuerySLQ(slq, nil)
-			require.NoError(t, err)
-			require.Len(t, sink.Recs, tc.wantRecs)
-		})
+		slq := fmt.Sprintf("%s.%s | join(%s.%s, .u == .s) | .uid, .sid",
+			uSrc.Handle, uTbl, tc.sHandle, sTbl)
+		sink, err := th.QuerySLQ(slq, nil)
+		require.NoError(t, err, tc.name)
+		require.Len(t, sink.Recs, tc.wantRecs, tc.name)
 	}
 }
 
