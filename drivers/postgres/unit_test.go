@@ -179,7 +179,7 @@ func TestKindFromDBTypeName(t *testing.T) {
 		"INTERVAL":                    kind.Text,
 		"FLOAT8":                      kind.Float,
 		"DOUBLE PRECISION":            kind.Float,
-		"UUID":                        kind.Text,
+		"UUID":                        kind.UUID,
 		"NUMERIC":                     kind.Decimal,
 		"MONEY":                       kind.Decimal,
 		"JSONB":                       kind.Text,
@@ -215,7 +215,7 @@ func TestToNullableScanType(t *testing.T) {
 		// Unrecognized scan type (reflect type of `any`) falls through to
 		// the db-type-name switch.
 		{reflect.TypeFor[any](), "NUMERIC", kind.Decimal, sqlz.RTypeNullDecimal},
-		{reflect.TypeFor[any](), "UUID", kind.Text, sqlz.RTypeNullString},
+		{reflect.TypeFor[any](), "UUID", kind.UUID, sqlz.RTypeNullString},
 		{reflect.TypeFor[any](), "", kind.Unknown, sqlz.RTypeNullString},
 		{reflect.TypeFor[any](), "WIDGET", kind.Unknown, sqlz.RTypeNullString},
 	}

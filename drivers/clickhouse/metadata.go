@@ -812,7 +812,7 @@ func baseTypeFromClickHouseType(chType string) string {
 //	DateTime, DateTime64             -> kind.Datetime
 //	DateTime('tz'), DateTime64(N)    -> kind.Datetime
 //	DateTime64(N,'tz')               -> kind.Datetime
-//	UUID                             -> kind.Text
+//	UUID                             -> kind.UUID
 //	Decimal(P,S)                     -> kind.Decimal
 //	Array(T)                         -> kind.Text (serialized as CSV text)
 //	Unknown types                    -> kind.Text (safe fallback)
@@ -839,7 +839,7 @@ func kindFromClickHouseType(chType string) kind.Kind {
 	case "DateTime", "DateTime64":
 		return kind.Datetime
 	case "UUID":
-		return kind.Text
+		return kind.UUID
 	default:
 		// Check for DateTime/DateTime64 with parameters, e.g.
 		// DateTime('UTC'), DateTime64(3), DateTime64(6,'UTC').

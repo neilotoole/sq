@@ -67,7 +67,7 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 	case "FLOAT", "FLOAT4", "FLOAT8", "DOUBLE", "DOUBLE PRECISION":
 		knd = kind.Float
 	case "UUID":
-		knd = kind.Text
+		knd = kind.UUID
 	case "DECIMAL", "NUMERIC", "MONEY":
 		knd = kind.Decimal
 	case "JSON", "JSONB":

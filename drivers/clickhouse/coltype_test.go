@@ -139,7 +139,7 @@ var chTypeCases = []typetest.Case{
 		WithWantZero(strings.Repeat("\x00", 16)).
 		WithWantDefault("'0123456789abcdef'"),
 	typetest.NewCase("uuid", "UUID", "00000000-0000-0000-0000-000000000000", "77777777-7777-7777-7777-777777777777",
-		"UUID", "UUID", kind.Text).
+		"UUID", "UUID", kind.UUID).
 		WithWantDefault("'77777777-7777-7777-7777-777777777777'"),
 	typetest.NewCase("enum8", "Enum8('alfa' = 1, 'bravo' = 2, 'charlie' = 3)", fixt.EnumAlfa, fixt.EnumBravo,
 		"Enum8('alfa' = 1, 'bravo' = 2, 'charlie' = 3)", "Enum8('alfa' = 1, 'bravo' = 2, 'charlie' = 3)",
@@ -243,7 +243,7 @@ var chTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_today", "Date", "today()", typetest.NotNullOf[time.Time](), "Date", "Date", kind.Date).
 		WithWantDefault("today()"),
 	typetest.NewExprCase("expr_generate_uuid_v4", "UUID", "generateUUIDv4()", typetest.NotNullOf[string](), "UUID",
-		"UUID", kind.Text).
+		"UUID", kind.UUID).
 		WithWantDefault("generateUUIDv4()"),
 	typetest.NewExprCase("expr_rand", "UInt32", "rand()", typetest.NotNullOf[int64](), "UInt32", "UInt32", kind.Int).
 		WithWantDefault("rand()"),
