@@ -72,7 +72,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   source.
 - [#1487]: Quoted SLQ selectors and aliases (such as `."a\"b"` or `:"c\\d"`) now decode JSON-style
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
-  `"`, `\`, or Unicode escapes resolve and sort properly.
+  `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal
+  such as `"_a"` also keeps its leading underscore, rather than showing `a`.
 
 ## [v0.56.0] - 2026-12-02
 

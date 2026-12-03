@@ -335,8 +335,11 @@ func (n *ColSelectorNode) String() string {
 //	.actor 					-->		actor
 //	.first_name 		--> 	first_name
 //	."first name" 	--> 	first name
+//	."a\"b" 				--> 	a"b
 //
-// The function will remove the leading period, and any quotes around the name.
+// The function removes the leading period. If the name is quoted, it removes
+// the quotes and decodes the backslash escapes inside them, as for a SLQ
+// string literal (see stringz.DecodeStringLiteralBody).
 func extractSelVal(ctx antlr.ParseTree) (string, error) {
 	if ctx == nil {
 		return "", errorf("invalid selector: is nil")
