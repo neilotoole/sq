@@ -65,7 +65,7 @@ func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 // ORDER BY then names a column that doesn't exist, and SQLite treats an
 // unknown double-quoted identifier as a string literal, so the rows silently
 // arrive unsorted and the merge reports wrong rows. Such a table falls back to
-// positional alignment instead.
+// positional alignment instead, until the parser is fixed (#1487).
 func keyColEligible(c *metadata.Column) bool {
 	return c != nil && c.Kind == kind.Int && !c.Nullable && !strings.ContainsAny(c.Name, `"\`)
 }

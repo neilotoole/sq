@@ -168,7 +168,7 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 
 - Only integer keys are used for key-aware matching. Other key types fall back to positional.
 - Key column names containing `"` or `\` fall back, until the SLQ parser unescapes quoted
-  selectors.
+  selectors ([#1487](https://github.com/neilotoole/sq/issues/1487)).
 - On rqlite, integer key values beyond 2^53 lose precision (gorqlite decodes numbers as
   `float64`), so key matching can misreport rows for such keys. An exact decode is planned in
   gorqlite.
