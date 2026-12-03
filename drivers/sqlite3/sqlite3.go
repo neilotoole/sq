@@ -1012,7 +1012,8 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	// A UUID column is stored as text, so it keeps an empty string.
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, kind.UUID),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }
@@ -1043,7 +1044,8 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	// A UUID column is stored as text, so it keeps an empty string.
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, kind.UUID),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }

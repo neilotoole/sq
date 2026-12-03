@@ -67,6 +67,44 @@ func TestDefaultInsertMungeFunc_UUID(t *testing.T) {
 	}
 }
 
+// TestDefaultInsertMungeFunc_TextKinds verifies that an empty string for a
+// column of a kind passed as a text kind, as SQLite passes kind.UUID, is
+// kept, as for kind.Text, while a nil value is munged as before.
+func TestDefaultInsertMungeFunc_TextKinds(t *testing.T) {
+	newMeta := func(nullable bool) record.Meta {
+		return record.Meta{record.NewFieldMeta(&record.ColumnTypeData{
+			Name:        "id",
+			Kind:        kind.UUID,
+			ScanType:    sqlz.RTypeNullString,
+			HasNullable: true,
+			Nullable:    nullable,
+		}, "")}
+	}
+
+	testCases := []struct {
+		name    string
+		meta    record.Meta
+		wantNil any
+	}{
+		{"not_null", newMeta(false), uuidz.Nil},
+		{"nullable", newMeta(true), nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fn := driver.DefaultInsertMungeFunc("tbl", tc.meta, kind.UUID)
+
+			rec := record.Record{""}
+			require.NoError(t, fn(rec))
+			require.Equal(t, "", rec[0])
+
+			rec = record.Record{nil}
+			require.NoError(t, fn(rec))
+			require.Equal(t, tc.wantNil, rec[0])
+		})
+	}
+}
+
 // TestDefaultInsertMungeFunc_NilScanType verifies that a nil or empty value
 // for a column with unknown nullability and a nil scan type (DuckDB scans
 // into any, sqlz.RTypeAny, which is a nil reflect.Type) is set to NULL

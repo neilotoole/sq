@@ -10,11 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/uuidz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -276,6 +279,67 @@ func TestKindUUID_Insert(t *testing.T) {
 
 		requireUUIDDest(t, th, destSrc, destTbl)
 	})
+}
+
+// TestKindUUID_InsertEmpty copies a UUID column holding an empty string,
+// from a CSV source ingested with driver.csv.empty-as-null=false, via
+// "sq sql --insert" to each SQL engine. A destination that stores the UUID
+// as text keeps the empty string. A native UUID type can't hold it, so the
+// empty string is inserted as NULL, and the insert doesn't fail. Oracle
+// treats an empty string as NULL.
+func TestKindUUID_InsertEmpty(t *testing.T) {
+	t.Parallel()
+
+	handles := append(sakila.SQLLatest(), sakila.RQ)
+	for _, handle := range handles {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+			tu.SkipShort(t, !sakila.IsSQLEmbedded(handle))
+
+			csvPath := filepath.Join(t.TempDir(), "uuid_empty.csv")
+			csvData := "id,u\n1," + strings.ToUpper(uuidCanonical) + "\n2,\n"
+			require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
+			csvSrc := &source.Source{
+				Handle:   "@uuid_empty_csv",
+				Type:     drivertype.CSV,
+				Location: csvPath,
+				Options: options.Options{
+					csv.OptEmptyAsNull.Key():     false,
+					driver.OptIngestHeader.Key(): true,
+				},
+			}
+
+			th := testh.New(t)
+			destSrc := th.Source(handle)
+			destTbl := stringz.UniqTableName("test_uuid_insert_empty")
+			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
+
+			tr := testrun.New(th.Context, t, nil).Add(*csvSrc, *destSrc).Hush()
+			err := tr.Exec("sql", "--src", csvSrc.Handle,
+				"--insert", destSrc.Handle+"."+destTbl, "SELECT * FROM data")
+			require.NoError(t, err)
+
+			var wantEmpty any
+			switch destSrc.Type { //nolint:exhaustive // Only SQL engines are created into.
+			case drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL:
+				// Also MariaDB.
+				wantEmpty = ""
+			default:
+				// Postgres, SQL Server, DuckDB and ClickHouse have a native
+				// UUID type. Oracle treats an empty string as NULL.
+				wantEmpty = nil
+			}
+
+			drvr := th.SQLDriverFor(destSrc)
+			enq := drvr.Dialect().Enquote
+			query := fmt.Sprintf("SELECT %s FROM %s ORDER BY %s", enq("u"), enq(destTbl), enq("id"))
+			sink, err := th.QuerySQL(destSrc, nil, query)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 2)
+			require.Equal(t, uuidCanonical, sink.Recs[0][0])
+			require.Equal(t, wantEmpty, sink.Recs[1][0])
+		})
+	}
 }
 
 // TestKindUUID_CrossSourceJoin joins a native UUID column to a SQLite TEXT

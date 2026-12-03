@@ -20,6 +20,7 @@ import (
 	"golang.org/x/exp/maps"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -732,6 +733,45 @@ func TestIngest_Kind_UUID_Blank(t *testing.T) {
 	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", tr.JQ(".[0].id"))
 	require.Nil(t, tr.JQ(".[1].id"))
 	require.Equal(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8", tr.JQ(".[2].id"))
+}
+
+// TestIngest_Kind_UUID_EmptyAsNull verifies that driver.csv.empty-as-null
+// applies to a blank cell in a column detected as kind.UUID, as it does for
+// a text column: when true (the default), the blank cell is ingested as
+// NULL; when false, it is ingested as the empty string.
+func TestIngest_Kind_UUID_EmptyAsNull(t *testing.T) {
+	content := "id,name,age\n" +
+		"F47AC10B-58CC-4372-A567-0E02B2C3D479,Alice,30\n" +
+		",Bob,40\n"
+
+	testCases := []struct {
+		name string
+		args []string
+		want any
+	}{
+		{name: "default", want: nil},
+		{name: "true", args: []string{"--" + csv.OptEmptyAsNull.Key() + "=true"}, want: nil},
+		{name: "false", args: []string{"--" + csv.OptEmptyAsNull.Key() + "=false"}, want: ""},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			const handle = "@uuid_empty"
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), "uuid_empty.csv")
+			require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			args := append([]string{"add", fp, "--handle", handle, "--ingest.header"}, tc.args...)
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--json", handle+".data"))
+			require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", tr.JQ(".[0].id"))
+			require.Equal(t, tc.want, tr.JQ(".[1].id"))
+		})
+	}
 }
 
 // TestIngest_Kind_UUID_LateInvalid verifies that a non-UUID value that appears
