@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	sqdriver "github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
@@ -474,7 +475,7 @@ func checkColumnQuery(t *testing.T, th *testh.Helper, src *source.Source, server
 		// The record writer fills the sink on its own goroutine. Wait for it
 		// to finish before leaving, even though the sink isn't read.
 		recw := output.NewRecordWriterAdapter(th.Context, &testh.RecordSink{})
-		queryErr := libsq.QuerySQL(th.Context, th.Open(src), nil, recw, nil, query)
+		queryErr := libsq.QuerySQL(th.Context, th.Open(src), nil, recw, sqdriver.ResultHints{}, query)
 		_, _ = recw.Wait()
 		require.NoError(t, MatchQueryErr(queryErr, col, query), "server %s", serverVer)
 		return

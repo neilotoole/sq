@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
@@ -61,7 +62,7 @@ func dumpActual(t *testing.T, th *testh.Helper, src *source.Source, fold func(st
 func dumpQuery(th *testh.Helper, src *source.Source, query string) (kind.Kind, []any, error) {
 	sink := &testh.RecordSink{}
 	recw := output.NewRecordWriterAdapter(th.Context, sink)
-	err := libsq.QuerySQL(th.Context, th.Open(src), nil, recw, nil, query)
+	err := libsq.QuerySQL(th.Context, th.Open(src), nil, recw, driver.ResultHints{}, query)
 	if _, waitErr := recw.Wait(); err == nil {
 		err = waitErr
 	}

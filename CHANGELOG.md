@@ -13,7 +13,21 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ## Unreleased
 
+### Added
+
+- SQLite vector support. [`sq inspect`](https://sq.io/docs/inspect) and
+  [`sq sql`](https://sq.io/docs/cmd/sql) now work with `vec0` tables from
+  [sqlite-vec](https://github.com/asg017/sqlite-vec), and with libSQL/Turso vector columns
+  (`F32_BLOB(N)` and friends). `sq` bundles the
+  [vlasky community fork](https://github.com/vlasky/sqlite-vec) of sqlite-vec. Vector columns have
+  the new kind `vector`, and `inspect` reports their dimension, element type and distance metric.
+  Query results show a summary such as `[384 × f32]` in text output and the full array of numbers
+  in JSON and YAML. See the [driver docs](https://sq.io/docs/drivers/sqlite#vectors).
+
 ### Changed
+
+- libSQL/Turso vector columns now render as arrays of numbers in JSON and YAML output. Previously
+  they were base64-encoded bytes.
 
 - [#947]: [`sq diff --data`](https://sq.io/docs/diff#row-matching) now matches rows by primary key
   when both tables have a non-nullable integer primary key, so an inserted or deleted row is
@@ -65,6 +79,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [placeholder](https://sq.io/docs/secrets#placeholders), such as
   `postgres://alice:${env:xxxxx@db/sakila`. They now show `alice@db/sakila`, as for any other
   source.
+- [#1298]: A libSQL table with a `libsql_vector_idx` index was reported as having 0 rows by
+  `sq inspect`, and returned no rows from SLQ queries.
+- A libSQL vector column declared with a `FLOAT32(N)` style type no longer makes queries against its
+  table fail. This is one case of [#1299].
+- `sq inspect` no longer fails for a whole SQLite source when it contains a virtual table that `sq`
+  can't serve, such as one using an unknown module or a newer sqlite-vec feature. The table is
+  listed with an error and `sq inspect` prints a warning for it. For a `vec0` table, the columns
+  parsed from its declaration are shown along with the error. For any other module, the table's
+  declaration is shown.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -1887,6 +1910,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1220]: https://github.com/neilotoole/sq/issues/1220
 [#1235]: https://github.com/neilotoole/sq/pull/1235
 [#1285]: https://github.com/neilotoole/sq/issues/1285
+[#1298]: https://github.com/neilotoole/sq/issues/1298
+[#1299]: https://github.com/neilotoole/sq/issues/1299
 [#1286]: https://github.com/neilotoole/sq/issues/1286
 [#1287]: https://github.com/neilotoole/sq/issues/1287
 [#1369]: https://github.com/neilotoole/sq/issues/1369
