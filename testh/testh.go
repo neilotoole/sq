@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -61,6 +63,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/libsq/source/metadata"
+	"github.com/neilotoole/sq/testh/diffdb"
 	"github.com/neilotoole/sq/testh/fixtsrv"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -111,6 +114,12 @@ type Helper struct {
 	coll     *source.Collection
 	srcCache map[string]*source.Source
 
+	// createdTbls maps source handle to the names of tables created on
+	// that source via this Helper (Helper.CreateTable, Helper.CopyTable).
+	// DiffDB uses it to verify that the test dropped its own tables (see
+	// diffdb.Config.Created).
+	createdTbls map[string][]string
+
 	cancelFn context.CancelFunc
 
 	Cleanup *cleanup.Cleanup
@@ -120,6 +129,9 @@ type Helper struct {
 	closeOnce sync.Once
 
 	mu sync.Mutex
+
+	// createdTblsMu guards createdTbls.
+	createdTblsMu sync.Mutex
 }
 
 // New returns a new Helper. The helper's Close func will be
@@ -297,13 +309,7 @@ func (h *Helper) Add(src *source.Source) *source.Source {
 	require.NoError(h.T, h.coll.Add(src))
 	h.srcCache[src.Handle] = src
 
-	// envDiffDB is the name of the envar that controls whether the testing
-	// diffdb mechanism is executed automatically by Helper.Source.
-	const envDiffDB = "SQ_TEST_DIFFDB"
-
-	if proj.BoolEnvar(envDiffDB) {
-		h.DiffDB(src)
-	}
+	h.maybeDiffDB(src)
 
 	return src
 }
@@ -328,9 +334,42 @@ func (h *Helper) Add(src *source.Source) *source.Source {
 // like oracle://sakila:p_ssW0rd@localhost:1521/SAKILA.
 // If the envar is not set, the test calling this method will be skipped.
 //
-// If envar SQ_TEST_DIFFDB is true, DiffDB is run on every SQL source
-// returned by Source.
+// If envar SQ_TEST_DIFFDB is true, DiffDB is run on each shared
+// container-backed source returned by Source (see externalHandles).
 func (h *Helper) Source(handle string) *source.Source {
+	src, cached := h.loadSource(handle)
+
+	if stringz.InSlice(externalHandles(), handle) {
+		// The handle refers to one of the known container-backed test
+		// sources (never a user-configured source): sweep any stale
+		// scratch tables left behind by killed test processes. The sweep
+		// performs database I/O, so it runs after loadSource has released
+		// h.mu: a sweep on one handle must not block concurrent Source
+		// calls for other handles. This is invoked even on a cache hit:
+		// the sweep runs at most once per process per handle, but a
+		// concurrent caller must block until the in-flight sweep
+		// completes, so that no Source call returns src while its sweep
+		// is still running. After the sweep has completed, this is a
+		// cheap no-op.
+		h.sweepStaleScratchTables(src)
+	}
+
+	if cached {
+		return src
+	}
+
+	h.maybeDiffDB(src)
+
+	return src
+}
+
+// loadSource returns the source for handle, loading it from the test config
+// (and copying the data file for file-based sources) on first use. The
+// returned cached is true if the source was already in h.srcCache (in which
+// case Source skips DiffDB, which already ran on first load). loadSource
+// holds h.mu for the duration; anything that performs database I/O belongs
+// in Source, after the mutex is released.
+func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.T
@@ -343,8 +382,7 @@ func (h *Helper) Source(handle string) *source.Source {
 	// If the handle refers to an external database, we will skip
 	// the test if the envar for the handle is not set.
 	// This includes sakila external sources and other external test sources like ClickHouse.
-	externalHandles := append(sakila.SQLAllExternal(), "@clickhouse_test")
-	if stringz.InSlice(externalHandles, handle) {
+	if stringz.InSlice(externalHandles(), handle) {
 		// Skip the test if the envar for the handle is not set
 		handleEnvar := "SQ_TEST_SRC__" + strings.ToUpper(strings.TrimPrefix(handle, "@"))
 		if envar, ok := os.LookupEnv(handleEnvar); !ok || strings.TrimSpace(envar) == "" {
@@ -366,7 +404,7 @@ func (h *Helper) Source(handle string) *source.Source {
 	// If it's already in the cache, return it.
 	src, ok := h.srcCache[handle]
 	if ok {
-		return src
+		return src, true
 	}
 
 	src, err := h.coll.Get(handle)
@@ -434,16 +472,29 @@ func (h *Helper) Source(handle string) *source.Source {
 	}
 
 	h.srcCache[handle] = src
+	return src, false
+}
 
-	// envDiffDB is the name of the envar that controls whether the testing
-	// diffdb mechanism is executed automatically by Helper.Source.
-	const envDiffDB = "SQ_TEST_DIFFDB"
+// externalHandles returns the handles of the external (container-backed)
+// test sources: the sakila SQL sources plus ClickHouse.
+func externalHandles() []string {
+	return append(sakila.SQLAllExternal(), "@clickhouse_test")
+}
 
-	if proj.BoolEnvar(envDiffDB) {
-		h.DiffDB(src)
+// envDiffDB is the envar that, if true, makes Helper.Source run DiffDB on
+// each shared container-backed test source (see externalHandles).
+const envDiffDB = "SQ_TEST_DIFFDB"
+
+// maybeDiffDB runs DiffDB on src if envDiffDB is true and src is one of the
+// shared container-backed test sources. Other sources, such as the per-test
+// copies of SQLite and DuckDB fixtures, are discarded after the test, so
+// tables a test leaves in them don't outlive it. Call Helper.DiffDB directly
+// to check one of those.
+func (h *Helper) maybeDiffDB(src *source.Source) {
+	if !proj.BoolEnvar(envDiffDB) || !stringz.InSlice(externalHandles(), src.Handle) {
+		return
 	}
-
-	return src
+	h.DiffDB(src)
 }
 
 // SourceConfigured returns true if the source is configured. Note
@@ -456,8 +507,7 @@ func (h *Helper) SourceConfigured(handle string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	externalHandles := append(sakila.SQLAllExternal(), "@clickhouse_test")
-	if !stringz.InSlice(externalHandles, handle) {
+	if !stringz.InSlice(externalHandles(), handle) {
 		// Non-SQL and SQLite sources are always available.
 		return true
 	}
@@ -559,13 +609,21 @@ func (h *Helper) OpenDB(src *source.Source) *sql.DB {
 // than Open, as the Grip returned by Open can be closed by test code,
 // potentially causing problems during Cleanup.
 func (h *Helper) openNew(src *source.Source) driver.Grip {
-	h.Log().Debug("openNew", lga.Src, src)
-	reg := h.Registry()
-	drvr, err := reg.DriverFor(src.Type)
-	require.NoError(h.T, err)
-	grip, err := drvr.Open(h.Context, src, driver.ModeReadWrite)
+	grip, err := h.openNewE(h.Context, src)
 	require.NoError(h.T, err)
 	return grip
+}
+
+// openNewE is like openNew, but returns an error instead of failing the
+// test. Code that runs from h.Cleanup uses it: a require failure there
+// would call FailNow and skip the remaining cleanups.
+func (h *Helper) openNewE(ctx context.Context, src *source.Source) (driver.Grip, error) {
+	h.Log().Debug("openNew", lga.Src, src)
+	drvr, err := h.Registry().DriverFor(src.Type)
+	if err != nil {
+		return nil, err
+	}
+	return drvr.Open(ctx, src, driver.ModeReadWrite)
 }
 
 // SQLDriverFor is a convenience method to get src's driver.SQLDriver.
@@ -617,9 +675,13 @@ func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.
 
 	require.NoError(h.T, grip.SQLDriver().CreateTable(h.Context, db, tblDef))
 	h.T.Logf("Created table %s.%s", src.Handle, tblDef.Name)
+	h.recordTblCreated(src, tblDef.Name)
 
 	if dropAfter {
-		h.Cleanup.Add(func() { h.DropTable(src, tablefq.From(tblDef.Name)) })
+		// Drop via a clone: the test may change src's Schema or Catalog
+		// in place, and the drop must target where the table was created.
+		dropSrc := src.Clone()
+		h.Cleanup.AddE(func() error { return h.dropTableE(dropSrc, tablefq.From(tblDef.Name)) })
 	}
 
 	if len(data) == 0 {
@@ -658,26 +720,7 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 	)
 	require.NoError(h.T, err)
 
-	for _, rec := range records {
-		require.NoError(h.T, bi.Munge(rec))
-
-		select {
-		case <-h.Context.Done():
-			// Should not happen
-			close(bi.RecordCh)
-			require.NoError(h.T, h.Context.Err())
-
-		case err = <-bi.ErrCh:
-			// Should not happen: the inserter only finishes cleanly after
-			// RecordCh is closed, so it has stopped and cannot write the
-			// remaining records.
-			close(bi.RecordCh)
-			require.NoError(h.T, err)
-			require.FailNow(h.T, "batch insert finished before all records were sent")
-
-		case bi.RecordCh <- rec:
-		}
-	}
+	sendRecords(h.Context, h.T, bi, records)
 
 	close(bi.RecordCh) // Indicate that we're finished writing records
 
@@ -686,6 +729,34 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 
 	h.T.Logf("Inserted %d rows to %s.%s", bi.Written(), src.Handle, tbl)
 	return bi.Written()
+}
+
+// sendRecords munges each record and sends it on bi.RecordCh. It fails tb if
+// ctx is done or bi stops before every record is sent, closing bi.RecordCh
+// first. On success, the caller still owns bi.RecordCh and must close it.
+func sendRecords(ctx context.Context, tb testing.TB, bi *driver.BatchInsert, records [][]any) {
+	tb.Helper()
+
+	for _, rec := range records {
+		require.NoError(tb, bi.Munge(rec))
+
+		select {
+		case <-ctx.Done():
+			// Should not happen
+			close(bi.RecordCh)
+			require.NoError(tb, ctx.Err())
+
+		case err := <-bi.ErrCh:
+			// Should not happen: the inserter only finishes cleanly after
+			// RecordCh is closed, so it has stopped and cannot write the
+			// remaining records.
+			close(bi.RecordCh)
+			require.NoError(tb, err)
+			require.FailNow(tb, "batch insert finished before all records were sent")
+
+		case bi.RecordCh <- rec:
+		}
+	}
 }
 
 // CopyTable copies fromTable into a new table toTable. If
@@ -702,9 +773,37 @@ func (h *Helper) CopyTable(
 	fromTable, toTable tablefq.T,
 	copyData bool,
 ) string {
-	if lo.IsEmpty(toTable) {
+	generated := lo.IsEmpty(toTable)
+	if generated {
 		toTable = fromTable
 		toTable.Table = stringz.UniqTableName(fromTable.Table)
+	}
+
+	// trackDest records toTable for DiffDB and registers its drop.
+	trackDest := func() {
+		if toTable.Schema == "" {
+			// Record only tables copied into the current/default schema:
+			// a table copied into another schema doesn't show up in the
+			// current schema's metadata, so DiffDB couldn't verify it.
+			h.recordTblCreated(src, toTable.Table)
+		}
+		if dropAfter {
+			// Drop via a clone: the test may change src's Schema or
+			// Catalog in place, and the drop must target where the table
+			// was created.
+			dropSrc := src.Clone()
+			h.Cleanup.AddE(func() error { return h.dropTableE(dropSrc, toTable) })
+		}
+	}
+
+	if generated {
+		// A generated name can't belong to an existing table, so track it
+		// before copying. Some drivers create the table and then copy the
+		// rows in a separate statement (ClickHouse runs CREATE TABLE, then
+		// INSERT ... SELECT): if the copy fails partway, the table must
+		// still be dropped. The drop is if-exists, so it's harmless if the
+		// table was never created.
+		trackDest()
 	}
 
 	grip := h.openNew(src)
@@ -721,8 +820,11 @@ func (h *Helper) CopyTable(
 		copyData,
 	)
 	require.NoError(h.T, err)
-	if dropAfter {
-		h.Cleanup.Add(func() { h.DropTable(src, toTable) })
+	if !generated {
+		// An explicitly named destination is tracked only once the copy
+		// has succeeded: if the copy failed, the table may be one that
+		// already existed, and must not be dropped.
+		trackDest()
 	}
 
 	h.Log().Debug(
@@ -736,16 +838,32 @@ func (h *Helper) CopyTable(
 	return toTable.Table
 }
 
-// DropTable drops tbl from src.
+// DropTable drops tbl from src, if it exists.
 func (h *Helper) DropTable(src *source.Source, tbl tablefq.T) {
-	grip := h.openNew(src)
+	require.NoError(h.T, h.dropTableE(src, tbl))
+}
+
+// dropTableE drops tbl from src, if it exists. Unlike DropTable, it returns
+// an error instead of failing the test, so that it can be registered with
+// h.Cleanup.AddE: a failed drop is reported by Helper.Close, and the
+// remaining cleanups still run.
+func (h *Helper) dropTableE(src *source.Source, tbl tablefq.T) error {
+	grip, err := h.openNewE(h.Context, src)
+	if err != nil {
+		return err
+	}
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
 	db, err := grip.DB(h.Context)
-	require.NoError(h.T, err)
+	if err != nil {
+		return err
+	}
 
-	require.NoError(h.T, grip.SQLDriver().DropTable(h.Context, db, tbl, true))
+	if err = grip.SQLDriver().DropTable(h.Context, db, tbl, true); err != nil {
+		return err
+	}
 	h.Log().Debug("Dropped table", lga.Target, source.Target(src, tbl.Table))
+	return nil
 }
 
 // QuerySQL uses libsq.QuerySQL to execute SQL query
@@ -941,56 +1059,337 @@ func (h *Helper) TableMetadata(src *source.Source, tbl string) (*metadata.Table,
 	return grip.TableMetadata(h.Context, tbl)
 }
 
-// DiffDB fails the test if src's metadata is substantially different
-// when t.Cleanup runs vs when DiffDB is invoked. Effectively DiffDB
-// takes before and after snapshots of src's metadata, and compares
-// various elements such as the number of tables, table row counts, etc.
-// DiffDB is useful for verifying that tests are leaving the database
-// as they found it.
+// DiffDB fails the test if it leaves src's tables different from how it
+// found them. It takes a snapshot of src's tables now, and registers a
+// cleanup that checks them again after the test's own tables have been
+// dropped. The checks are performed by package diffdb (see
+// testh/diffdb/README.md):
 //
-// Note that DiffDB adds considerable overhead to test runtime.
+//  1. Tables whose name doesn't match the test-generated scratch-table
+//     pattern (see isScratchTableName), such as the sakila tables and
+//     views, must be identical before and after, by name and row count.
+//     Other tests' scratch tables are ignored.
+//  2. Tables created via this Helper (Helper.CreateTable, Helper.CopyTable)
+//     must be gone.
 //
-// DiffDB snapshots every table in src's database, so its assertions only
-// hold if nothing else writes to that database while the test runs. The
-// sakila test databases are shared by every test package, and "go test ./..."
-// runs those packages in parallel, so a snapshot can pick up tables that
-// another package's test happens to have created or dropped mid-run. Enable
-// DiffDB only for a serial run against a database that no other test is using.
+// The sakila test databases are shared by every test package, and
+// "go test ./..." runs those packages in parallel. Ignoring scratch tables
+// absorbs other tests' table churn, but a concurrently running test that
+// changes a sakila table, or creates a table with a fixed name, still fails
+// the first check. Enable DiffDB only for a serial run
+// (go test -p 1 -parallel 1).
 //
-// If envar SQ_TEST_DIFFDB is true, DiffDB is run on every SQL source
-// returned by Helper.Source.
+// DiffDB is a no-op for non-SQL sources. It adds considerable overhead to
+// test runtime.
+//
+// If envar SQ_TEST_DIFFDB is true, Helper.Source runs DiffDB on each shared
+// container-backed test source (see externalHandles).
 func (h *Helper) DiffDB(src *source.Source) {
 	if !h.DriverFor(src).DriverMetadata().IsSQL {
-		// SkipDiffDB for non-SQL driver types
 		return
 	}
 
 	h.T.Logf("Executing DiffDB for %s", src.Handle)
 
-	beforeDB := h.openNew(src)
-	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, beforeDB)
-
-	beforeMeta, err := beforeDB.SourceMetadata(h.Context, false)
+	// Snapshot a clone: a test may change the source in place (for example,
+	// setting Schema or Catalog), and the "after" snapshot must read the
+	// same schema as the "before" one.
+	snapSrc := src.Clone()
+	checker, err := diffdb.New(h.Context, diffdb.Config{
+		Name:     src.Handle,
+		Snapshot: func(ctx context.Context) ([]diffdb.Table, error) { return h.diffDBSnapshot(ctx, snapSrc) },
+		Ignore:   isScratchTableName,
+		Created:  func() []string { return h.createdTblsFor(src) },
+	})
 	require.NoError(h.T, err)
 
-	h.Cleanup.Add(func() {
-		// Currently DiffDB just checks if the tables and each
-		// table's row count match.
+	// Registered on h.Cleanup now, before the test registers the drops for
+	// its own tables, so that (LIFO) it runs after them. Verify never calls
+	// FailNow, so a failure doesn't abort the rest of the cleanup chain.
+	h.Cleanup.Add(func() { checker.Verify(h.Context, h.T) })
+}
 
-		afterDB := h.openNew(src)
-		defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, afterDB)
+// diffDBSnapshot returns src's tables and their row counts, for DiffDB. It
+// returns errors rather than failing the test, because it runs from the
+// cleanup chain, where FailNow would skip the remaining cleanups.
+func (h *Helper) diffDBSnapshot(ctx context.Context, src *source.Source) ([]diffdb.Table, error) {
+	grip, err := h.openNewE(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
-		afterMeta, err := afterDB.SourceMetadata(h.Context, false)
-		require.NoError(h.T, err)
-		require.Equal(h.T, beforeMeta.TableNames(), afterMeta.TableNames(),
-			"diffdb: should have the same set of tables before and after")
+	md, err := grip.SourceMetadata(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 
-		for i, beforeTbl := range beforeMeta.Tables {
-			assert.Equal(h.T, beforeTbl.RowCount, afterMeta.Tables[i].RowCount,
-				"diffdb: %s: row count for {%s} is expected to be %d but got %d", src.Handle, beforeTbl.Name,
-				beforeTbl.RowCount, afterMeta.Tables[i].RowCount)
+	tbls := make([]diffdb.Table, 0, len(md.Tables))
+	for _, tbl := range md.Tables {
+		tbls = append(tbls, diffdb.Table{Name: tbl.Name, RowCount: tbl.RowCount})
+	}
+	return tbls, nil
+}
+
+// recordTblCreated records that tbl was created on src via this Helper.
+// DiffDB uses the record to verify that the test dropped its own tables.
+func (h *Helper) recordTblCreated(src *source.Source, tbl string) {
+	h.createdTblsMu.Lock()
+	defer h.createdTblsMu.Unlock()
+	if h.createdTbls == nil {
+		h.createdTbls = map[string][]string{}
+	}
+	h.createdTbls[src.Handle] = append(h.createdTbls[src.Handle], tbl)
+}
+
+// createdTblsFor returns the names of tables created on src via this
+// Helper. See Helper.recordTblCreated.
+func (h *Helper) createdTblsFor(src *source.Source) []string {
+	h.createdTblsMu.Lock()
+	defer h.createdTblsMu.Unlock()
+	return slices.Clone(h.createdTbls[src.Handle])
+}
+
+// scratchTableNameRe matches table names produced by stringz.UniqTableName
+// ("<base>__<8 chars>") and stringz.UniqSuffix ("<base>_<8 chars>"), where
+// the 8 chars are a stringz.Uniq8 token: a leading letter from
+// stringz.CharsetAlphaLower followed by 7 chars from
+// stringz.CharsetAlphanumericLower (ambiguous chars such as "i", "o" and "1"
+// are excluded). The character classes are built from those exported
+// constants so the pattern can't silently drift if the uniq charset changes.
+// No sakila table or view name matches this pattern. The match is
+// case-insensitive because some backends (e.g. Oracle) store unquoted
+// identifiers upper-case.
+var scratchTableNameRe = regexp.MustCompile(uniqSuffixPattern("_"))
+
+// uniqSuffixPattern returns a regex matching a name ending in sep followed by
+// a stringz.Uniq8 token (leading CharsetAlphaLower letter + 7
+// CharsetAlphanumericLower chars). Both charsets are pure ASCII alphanumerics,
+// so they are safe to embed directly in a regex character class.
+func uniqSuffixPattern(sep string) string {
+	return `(?i)^.+` + regexp.QuoteMeta(sep) +
+		`[` + stringz.CharsetAlphaLower + `][` + stringz.CharsetAlphanumericLower + `]{7}$`
+}
+
+// isScratchTableName reports whether name looks like a test-generated
+// scratch table name. See scratchTableNameRe.
+func isScratchTableName(name string) bool {
+	return scratchTableNameRe.MatchString(name)
+}
+
+// sakilaSweepTables are the tables that isSakilaDB requires.
+var sakilaSweepTables = []string{sakila.TblActor, sakila.TblFilmActor, sakila.TblPayment}
+
+// isSakilaDB reports whether db's current schema holds the sakila tables
+// listed in sakilaSweepTables. The stale scratch-table sweep uses it to
+// avoid dropping tables in a database that isn't a sakila fixture.
+func isSakilaDB(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB) (bool, error) {
+	for _, tbl := range sakilaSweepTables {
+		exists, err := drvr.TableExists(ctx, db, tbl)
+		if err != nil {
+			return false, err
 		}
-	})
+		if !exists {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// envScratchSweep is the envar that enables the stale scratch-table sweep
+// performed by Helper.Source for external test sources. The sweep is off by
+// default; set the envar to true to enable it.
+const envScratchSweep = "SQ_TEST_SCRATCH_SWEEP"
+
+var (
+	// staleScratchTableNameRe matches table names produced by
+	// stringz.UniqTableName ("<base>__<8 chars>"). It is deliberately
+	// stricter than scratchTableNameRe (it requires the double
+	// underscore) because the sweep drops tables: it must never match
+	// anything but the harness's own generated names. Like
+	// scratchTableNameRe, its uniq-token character classes are derived
+	// from the exported stringz charsets.
+	staleScratchTableNameRe = regexp.MustCompile(uniqSuffixPattern("__"))
+
+	// scratchSweeps maps source handle to the *sweepState that guards the
+	// stale scratch-table sweep for that handle. The per-handle mutex
+	// provides the ordering that Helper.Source relies on: a concurrent
+	// caller for the same handle blocks until the in-flight sweep
+	// completes, so no test proceeds while its source is still being
+	// swept, while callers for other handles are unaffected.
+	scratchSweeps sync.Map // handle -> *sweepState
+)
+
+// sweepState guards the stale-table sweep for a single handle so it runs at
+// most once per process. Unlike sync.Once, it only latches done=true when a
+// sweep actually completes its schema enumeration: a sweep that fails on
+// transient I/O (a dropped connection, a context deadline) leaves done=false,
+// so the next caller retries rather than the sweep being permanently skipped
+// for the rest of the process.
+type sweepState struct {
+	mu   sync.Mutex
+	done bool
+}
+
+// staleScratchTableQuery returns a query that selects the names of tables
+// created more than an hour ago in the current schema, or empty string if
+// typ isn't swept. "Current schema" is each backend's analogue of where
+// unqualified table names resolve: MySQL and ClickHouse scope to the current
+// database, and MSSQL to the caller's default schema.
+//
+// Each query must select exactly the tables that the driver's DropTable
+// drops when given the returned name, unqualified. In particular, only base
+// tables: ClickHouse lists views, materialized views and dictionaries in
+// system.tables, and DROP TABLE doesn't drop a view.
+//
+// Not swept:
+//
+//   - Postgres, SQLite and rqlite, which don't expose table creation time.
+//   - Oracle. Its DropTable upper-cases the name, and its catalog
+//     comparisons follow session settings (NLS_COMP, NLS_SORT, the current
+//     schema), so making the selected table provably the dropped one takes
+//     several session-dependent safeguards. Leftover Oracle scratch tables
+//     on a long-lived container aren't reaped.
+func staleScratchTableQuery(typ drivertype.Type) string {
+	switch typ { //nolint:exhaustive
+	case drivertype.MySQL:
+		return `SELECT table_name FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
+AND create_time IS NOT NULL AND create_time < NOW() - INTERVAL 1 HOUR`
+	case drivertype.MSSQL:
+		return `SELECT name FROM sys.tables
+WHERE schema_id = SCHEMA_ID() AND create_date < DATEADD(HOUR, -1, SYSDATETIME())`
+	case drivertype.ClickHouse:
+		return `SELECT name FROM system.tables WHERE database = currentDatabase()
+AND NOT is_temporary AND engine NOT IN ('View', 'MaterializedView', 'Dictionary')
+AND metadata_modification_time < now() - INTERVAL 1 HOUR`
+	default:
+		return ""
+	}
+}
+
+// sweepStaleScratchTables drops stale scratch tables from src, which must
+// be one of the external (container-backed) test sources, never a
+// user-configured source.
+//
+// Tests create scratch tables on the shared sakila containers using names
+// from stringz.UniqTableName. The drops are registered via t.Cleanup, but
+// cleanup doesn't survive a killed test process (SIGKILL, Ctrl-C during
+// cleanup, IDE stop button), so stray tables accumulate on long-lived
+// containers. This sweep reaps them: at most once per process per handle,
+// it drops tables in the current schema whose name matches the harness's
+// generated-name pattern and whose creation time (per backend metadata) is
+// more than an hour old. The age threshold ensures the sweep never races a
+// concurrently running test process: no test keeps a scratch table alive
+// for anywhere near that long. Only MySQL, SQL Server and ClickHouse are
+// swept (see staleScratchTableQuery).
+//
+// The sweep drops tables, and the name pattern and age show only that a
+// table looks harness-generated, not that the harness created it. A
+// handle's location comes from an envar or a config file, so it could
+// point at a database that isn't a disposable fixture. So the sweep is off
+// unless envar SQ_TEST_SCRATCH_SWEEP is true, and it skips a database that
+// doesn't hold the sakila tables (see isSakilaDB). That check doesn't prove
+// ownership either: a sakila copy with other tables added passes it. The
+// envar is for disposable sakila containers only (see docs/SAKILA.md).
+//
+// The sweep is best-effort housekeeping: errors are logged, never failed.
+//
+// sweepStaleScratchTables is called by Helper.Source without h.mu held,
+// because the sweep performs slow database I/O. It synchronizes via
+// scratchSweeps instead: the sweep runs at most once successfully per
+// process per handle, and a concurrent call for the same handle blocks
+// until the in-flight sweep completes, so the caller never returns a source
+// whose sweep is still running. A sweep that fails to enumerate the schema
+// is retried by the next caller (see sweepState).
+func (h *Helper) sweepStaleScratchTables(src *source.Source) {
+	if !proj.BoolEnvar(envScratchSweep) {
+		return
+	}
+
+	query := staleScratchTableQuery(src.Type)
+	if query == "" {
+		return
+	}
+
+	v, _ := scratchSweeps.LoadOrStore(src.Handle, &sweepState{})
+	st := v.(*sweepState)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.done {
+		return
+	}
+	// Latch done only when the sweep enumerated the schema. Individual
+	// drop failures are best-effort and don't prevent latching; an
+	// enumeration failure (open/query/scan) leaves done=false to retry.
+	st.done = h.doSweepStaleScratchTables(src, query)
+}
+
+// doSweepStaleScratchTables performs the actual sweep I/O for
+// sweepStaleScratchTables, which guards it with the once-per-process-
+// per-handle scratchSweeps mechanism. It returns true once it has
+// successfully enumerated the schema (whether or not any tables were
+// dropped); a false return means an enumeration step failed and the sweep
+// should be retried by a later caller. Individual table-drop failures are
+// best-effort and logged, and do not affect the return value.
+func (h *Helper) doSweepStaleScratchTables(src *source.Source, query string) bool {
+	log := h.Log().With(lga.Handle, src.Handle)
+	drvr := h.SQLDriverFor(src)
+	grip, err := drvr.Open(h.Context, src, driver.ModeReadWrite)
+	if err != nil {
+		log.Warn("Scratch table sweep: failed to open source", lga.Err, err)
+		return false
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseDB, grip)
+
+	db, err := grip.DB(h.Context)
+	if err != nil {
+		log.Warn("Scratch table sweep: failed to get DB", lga.Err, err)
+		return false
+	}
+
+	isSakila, err := isSakilaDB(h.Context, drvr, db)
+	if err != nil {
+		log.Warn("Scratch table sweep: failed to check for sakila tables", lga.Err, err)
+		return false
+	}
+	if !isSakila {
+		// Latch done: the database won't grow sakila tables mid-run.
+		log.Warn("Scratch table sweep: skipped: the database doesn't hold the sakila tables")
+		return true
+	}
+
+	rows, err := db.QueryContext(h.Context, query)
+	if err != nil {
+		log.Warn("Scratch table sweep: query failed", lga.Err, err)
+		return false
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseDBRows, rows)
+
+	var stale []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			log.Warn("Scratch table sweep: scan failed", lga.Err, err)
+			return false
+		}
+		if staleScratchTableNameRe.MatchString(name) {
+			stale = append(stale, name)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		log.Warn("Scratch table sweep: rows error", lga.Err, err)
+		return false
+	}
+
+	for _, name := range stale {
+		if err = drvr.DropTable(h.Context, db, tablefq.From(name), true); err != nil {
+			log.Warn("Scratch table sweep: drop failed", lga.Table, name, lga.Err, err)
+			continue
+		}
+		h.T.Logf("Swept stale scratch table %s.%s", src.Handle, name)
+	}
+	return true
 }
 
 func mustLoadCollection(ctx context.Context, tb testing.TB) *source.Collection { //nolint:thelper

@@ -134,6 +134,23 @@ source <(./sakila-start-local.sh postgres mysql)   # just these two
 Tests for an engine that isn't running skip themselves, since its envar is unset.
 `make test-short` skips everything that needs a container.
 
+Tests drop the scratch tables they create, but a killed test run (Ctrl-C, an IDE stop button)
+skips that cleanup, and the tables stay on a container you keep running. Set
+`SQ_TEST_SCRATCH_SWEEP=true` to have the test harness drop leftover scratch tables. Containers you
+start fresh for each run don't need it.
+
+> [!WARNING]
+> Enable the sweep only for disposable sakila containers. It runs on every configured `@sakila_*`
+> source a test loads, at most once per run for each, and drops every base table in the current
+> schema whose name has the harness's generated shape (`<base>__<8 chars>`) and that is more than
+> an hour old, whoever created it. It can't tell a harness table from one you made with a name of
+> that shape. The only other check is that the schema holds the sakila `actor`, `film_actor` and
+> `payment` tables, which a copy of sakila with your own tables added also passes.
+
+The sweep works on MySQL, SQL Server and ClickHouse. Postgres and rqlite don't record when a table
+was created, and Oracle's case and session rules make it hard to be sure the dropped table is the
+one selected, so those three are skipped.
+
 ## CI
 
 In CI, the same matrix drives the reusable **DB integration** workflow

@@ -22,25 +22,25 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 All workflows live in [`.github/workflows/`](../.github/workflows).
 
-| Workflow                   | File                        | Trigger                                                     | Purpose                                                               | Gates                         |
-| -------------------------- | --------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------- |
-| Main Pipeline              | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch    | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish`   |
-| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)            |
-| Dev Container              | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                       |
-| Dependency Review          | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`            | Flags risky dependency changes                                        | nothing (advisory)            |
-| DB integration             | `db-integration.yml`        | `workflow_call`, dispatch                                   | One job per engine:version, `go test ./...` against a live container  | callers decide                |
-| DB integration (scheduled) | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch      | Every engine at bookends nightly, every version weekly, with coverage | nothing                       |
-| DB integration (PR)        | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)            |
-| Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                       |
-| CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                       |
-| CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                       |
-| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on seven platforms (ten legs)          | nothing (post-publish canary) |
-| Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                        | Lint and build the site (`make ci`)                                   | nothing                       |
-| Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                     | Manual production publish                                             | n/a                           |
-| Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                           |
-| Site Publish to Netlify    | `site-publish-netlify.yml`  | `workflow_call`                                             | Shared build, upload, post-deploy smoke                               | n/a                           |
-| Site data (nightly)        | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                   | Refresh `site/data/github.toml`                                       | n/a                           |
-| Site Links (nightly)       | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                   | External link crawl                                                   | n/a                           |
+| Workflow                   | File                        | Trigger                                                     | Purpose                                                               | Gates                                             |
+| -------------------------- | --------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------- |
+| Main Pipeline              | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch    | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish`, `docker-publish-hub` |
+| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)                                |
+| Dev Container              | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                           |
+| Dependency Review          | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`            | Flags risky dependency changes                                        | nothing (advisory)                                |
+| DB integration             | `db-integration.yml`        | `workflow_call`, dispatch                                   | One job per engine:version, `go test ./...` against a live container  | callers decide                                    |
+| DB integration (scheduled) | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch      | Every engine at bookends nightly, every version weekly, with coverage | nothing                                           |
+| DB integration (PR)        | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)                                |
+| Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                                           |
+| CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                                           |
+| CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                           |
+| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on eight platforms (eleven legs)       | nothing (post-publish canary)                     |
+| Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                        | Lint and build the site (`make ci`)                                   | nothing                                           |
+| Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                     | Manual production publish                                             | n/a                                               |
+| Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                                               |
+| Site Publish to Netlify    | `site-publish-netlify.yml`  | `workflow_call`                                             | Shared build, upload, post-deploy smoke                               | n/a                                               |
+| Site data (nightly)        | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                   | Refresh `site/data/github.toml`                                       | n/a                                               |
+| Site Links (nightly)       | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                   | External link crawl                                                   | n/a                                               |
 
 "Gates" means a `needs:` edge that stops a later job. Master has no required status checks (see
 [What gates what](#what-gates-what)), so on a PR every workflow is advisory in the strict sense;
@@ -126,7 +126,9 @@ flowchart LR
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr --> publish
   lint & tnix & twin & bamd & barm & dbr --> docker[docker-publish]
   publish --> ti[test-install]
-  docker --> tid[test-install-docker]
+  docker --> hub[docker-publish-hub]
+  docker --> tidg[test-install-docker-ghcr]
+  hub --> tidh[test-install-docker-hub]
   publish -. GitHub release published .-> sp["Site Publish (release)"]
   tag --> cq[CodeQL]
 ```
@@ -140,13 +142,16 @@ checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
 release rather than being withheld by an unrelated install-test failure. It shares most of
 `publish`'s gates, minus the darwin and windows binary builds, which it does not consume.
 
-`test-install` runs after `publish`, and `test-install-docker` after `docker-publish`, so each
-runs once the artifacts it checks are published, whether or not the other publish job has
-finished. Neither gates anything: what it checks is already live, so a failure means users are
-already affected.
-They are two calls of the same `test-install.yml`, split so that a Docker failure can't skip the
-package checks ([#1439](https://github.com/neilotoole/sq/issues/1439)).
-Treat a red `test-install` or `test-install-docker` as an incident to fix forward, not
+`docker-publish-hub` runs after `docker-publish` and copies the exact image it pushed to Docker
+Hub, so a Docker Hub failure leaves the ghcr.io image published and verified.
+
+`test-install` runs after `publish`, `test-install-docker-ghcr` after `docker-publish`, and
+`test-install-docker-hub` after `docker-publish-hub`, so each runs once the artifacts it checks
+are published, whether or not the other publish jobs have finished. None gates anything: what it
+checks is already live, so a failure means users are already affected. They are three calls of
+the same `test-install.yml`, split so that a Docker failure can't skip the package checks
+([#1439](https://github.com/neilotoole/sq/issues/1439)).
+Treat a red `test-install` or `test-install-docker-*` job as an incident to fix forward, not
 as a release that can be held back.
 
 The site auto-publishes on the `release: published` event, but only for stable releases: the job
@@ -205,7 +210,8 @@ it against a release tag; against a branch it starts and skips every job.
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
   artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
   [Minimum macOS version](#minimum-macos-version)).
-- `db-release`, `publish`, `docker-publish`, `test-install`, `test-install-docker`: see
+- `db-release`, `publish`, `docker-publish`, `docker-publish-hub`, `test-install`,
+  `test-install-docker-ghcr`, `test-install-docker-hub`: see
   [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of the file (`GORELEASER_VERSION`,
@@ -343,12 +349,12 @@ config that does nothing but build the CGO binary with sq's SQLite tags and emit
 `binary` archive. `publish` downloads all four artifact sets and runs `.goreleaser.yml`, whose
 `builder: prebuilt` picks those binaries up rather than rebuilding them, then produces the
 archives, checksums, packages and channel pushes. `docker-publish` runs
-`.goreleaser-docker.yml` against the two linux artifact sets. GoReleaser Pro is used
+`.goreleaser-docker.yml` (`dockers_v2`) against the two linux artifact sets. GoReleaser Pro is used
 (`GORELEASER_KEY`). `make goreleaser-verify-config` validates the umbrella config, the four
 per-platform configs and the docker config locally.
 
-The release itself is `draft: false`, `prerelease: auto`, so a tag such as `v0.50.0-rc.1`
-publishes as a prerelease and does not trigger the site publish.
+The release itself is `draft: false`, `prerelease: auto`. sq doesn't cut prerelease tags, and CI
+is not set up for them (see [No prereleases](./RELEASING.md#no-prereleases)).
 
 ### Release notes
 
@@ -361,7 +367,7 @@ resolve. `publish` passes the result to `goreleaser release --release-notes`. Go
 changelog stays unconfigured rather than `disable: true`, which would make it ignore
 `--release-notes` too.
 
-The script fails if the tag has no section (a prerelease tag needs one too) or the section
+The script fails if the tag has no section or the section
 references an undefined `[#N]`. It runs in three places: `format.yml` on any Markdown change,
 `lint` on the tag, and `publish`. `scripts/release-notes_test.sh` checks it against the
 published v0.56.0 and v0.55.0 release bodies.
@@ -399,42 +405,80 @@ run `sq` on older macOS versions.
 
 ### Channels
 
-| Channel                                                                                                                               | Config                       | Job              | Secret                                               |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ---------------- | ---------------------------------------------------- |
-| GitHub release with archives and checksums                                                                                            | `.goreleaser.yml` `release:` | `publish`        | `GH_PAT`                                             |
-| Scoop bucket (`neilotoole/sq`)                                                                                                        | `.goreleaser.yml` `scoops:`  | `publish`        | `GH_PAT`                                             |
-| apk, deb, rpm, termux.deb, archlinux packages                                                                                         | `.goreleaser.yml` `nfpms:`   | `publish`        |                                                      |
-| Gemfury (deb and rpm)                                                                                                                 | `.goreleaser.yml` `gemfury:` | `publish`        | `FURY_TOKEN`                                         |
-| AUR (`sq-bin`)                                                                                                                        | `.goreleaser.yml` `aurs:`    | `publish`        | `AUR_PRIVATE_KEY`                                    |
-| `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (amd64, arm64, multi-arch manifest, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish` | `GITHUB_TOKEN`, `DOCKER_USERNAME`, `DOCKER_PASSWORD` |
+| Channel                                                                                                                                     | Config                       | Job                                    | Secret                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
+| GitHub release with archives and checksums                                                                                                  | `.goreleaser.yml` `release:` | `publish`                              | `GH_PAT`                                                                    |
+| Scoop bucket (`neilotoole/sq`)                                                                                                              | `.goreleaser.yml` `scoops:`  | `publish`                              | `GH_PAT`                                                                    |
+| apk, deb, rpm, termux.deb, archlinux packages                                                                                               | `.goreleaser.yml` `nfpms:`   | `publish`                              |                                                                             |
+| Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`                              | `FURY_TOKEN`                                                                |
+| AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`                              | `AUR_PRIVATE_KEY`                                                           |
+| `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish`, `docker-publish-hub` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
-The Docker job pushes per-arch tags (`:<tag>-amd64`, `:<tag>-arm64`) to both registries, stitches
-them into the `:<tag>` and `:latest` manifests, and signs the manifests with keyless cosign, which
-is why it needs `id-token: write`.
+The image is published by two jobs, each serialized by its own global concurrency group
+(`docker-publish-ghcr`, `docker-publish-hub`), so overlapping releases write to a registry one at
+a time.
 
-It then attests SLSA build provenance and an SPDX SBOM against the stitched manifest digest. That
-digest is content-addressed, so it is identical on both registries: one digest, attested once per
-registry subject name. Each attestation is pushed to the registry as an OCI referrer and recorded
-in this repo's GitHub attestation store, which is why the job needs `attestations: write`. A final
-step re-reads them with `gh attestation verify` against both registries and both sources, so a
-release fails if an attestation was uploaded but is not actually verifiable.
+`docker-publish` builds the image with GoReleaser's `dockers_v2`: one multi-platform
+`buildx build --push` of `linux/amd64` and `linux/arm64` to `ghcr.io/neilotoole/sq:<tag>`, with no
+per-architecture tags. The pushed index holds exactly those two platform manifests (no buildx
+attestation manifests). The job then signs the index with keyless cosign (which is why it needs
+`id-token: write`), attests SLSA build provenance and an SPDX SBOM against its digest, and
+re-reads them with `gh attestation verify` and `cosign verify`. Each attestation is pushed to the
+registry as an OCI referrer and recorded in this repo's GitHub attestation store, which is why the
+job needs `attestations: write`. Only then does it promote `latest`. This job holds no Docker Hub
+credentials.
+
+`docker-publish-hub` is the only job with the Docker Hub secrets. It does not build: it copies
+the ghcr.io image by digest to `docker.io/neilotoole/sq:<tag>`, so both registries serve the same
+index digest, then signs, attests, verifies and promotes `latest` there the same way. It attests
+the SBOM file that `docker-publish` generated, passed between the jobs by artifact ID.
+
+All registry reads and writes go through
+[`scripts/docker-publish.sh`](../scripts/docker-publish.sh), which fails closed:
+
+- A lookup of a version tag has three outcomes: found, confirmed missing, or error. Only confirmed
+  missing permits a build or copy, and a version tag is never overwritten.
+- A rerun resumes. If `<tag>` already exists on ghcr.io, the script checks that it is this
+  release's image (the revision and version labels, and the provenance if present) and reuses it
+  instead of building again. On Docker Hub, an existing tag at the intended digest is reused, and
+  one at any other digest fails the job.
+- GoReleaser runs with a single attempt (`retry.attempts: 1`); the script's own loop retries, and
+  re-resolves the tag before each write.
+- `latest` moves only after that registry's verification passes, only for a `vX.Y.Z` tag that is
+  the highest in a fresh `git ls-remote`, and only if the registry's current `latest` is not
+  newer. So a rerun of an older release cannot roll `latest` back. A failed lookup or an
+  unreadable current `latest` leaves it alone and fails the step. The two registries' `latest`
+  can differ, for example after a Docker Hub failure, until the Hub job is rerun; version tags
+  cannot.
+
+The version tag is public as soon as the push completes, before verification, on both registries.
+Someone who pulls `<tag>` in that window gets an image that could still fail verification.
+`latest` has no such window.
+
+These guarantees hold for tags cut after the move to `dockers_v2`. Rerunning a tag cut before it
+runs that tag's own, older workflow.
 
 ### `test-install`, the post-publish canary
 
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
-on seven platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
-Arch via pacman and via yay, Void Linux, Windows Scoop) and checks `sq version` reports the tag.
-The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
-Docker job has one leg per registry, so the seven jobs expand to ten legs. The Docker legs also
+on eight platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
+Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq version` reports the
+tag. The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
 check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
-which Homebrew's maintainers bump some time after the release. Void Linux is the one exception to the version check: its
-package is updated by hand, so that leg only asserts that `sq` runs. The Scoop job retries for
-up to 20 minutes, because the bucket manifest is bumped by `publish` in the same pipeline.
+which Homebrew's maintainers bump some time after the release. Void Linux and Nix are the two
+exceptions to the version check: Void's package is updated by hand, and nixpkgs packages a
+release some time after it ships, so those legs only assert that `sq` runs. The Nix leg runs in
+`nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path. The
+Scoop job retries for up to 20 minutes, because the bucket manifest is bumped by `publish` in the
+same pipeline.
 
-`main.yml` calls it twice, with the `channels` input: `test-install` (`packages`, every job
-but the Docker one) after `publish`, and `test-install-docker` (`docker`) after
-`docker-publish`. So a Docker failure skips only the image check. Neither gates anything. A
-failure here is a live incident, not a blocked release. A manual dispatch runs every job.
+`main.yml` calls it three times, with the `channels` and `registry` inputs: `test-install`
+(`packages`, every job but the Docker one) after `publish`; `test-install-docker-ghcr` (`docker`,
+`ghcr.io`) after `docker-publish`; and `test-install-docker-hub` (`docker`, `docker.io`) after
+`docker-publish-hub`. So a Docker failure skips only the image check, and a Docker Hub failure
+leaves the ghcr.io check alone. None gates anything. A failure here is a live incident, not a
+blocked release. A manual dispatch runs every job.
 
 ## Quality, security, supply chain
 
@@ -542,17 +586,17 @@ Actions and the Netlify CLI only; Netlify's own git integration is disabled. Man
 
 ### Secrets inventory
 
-| Secret                                  | Used by                                                                   | For                                                    |
-| --------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `GH_PAT`                                | `binaries-*`, `publish`                                                   | GoReleaser: release and bucket pushes                  |
-| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`                                 | GoReleaser Pro                                         |
-| `FURY_TOKEN`                            | `publish`                                                                 | Gemfury upload                                         |
-| `AUR_PRIVATE_KEY`                       | `publish`                                                                 | AUR package push                                       |
-| `GITHUB_TOKEN` (built in)               | `docker-publish`; as `github.token` in `db-pr.yml` and the site workflows | ghcr.io login; PR file listing; site data fetch        |
-| `CODECOV_TOKEN`                         | `coverage`; `db-integration.yml`, passed in by `db-scheduled.yml`         | Codecov upload                                         |
-| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                | production deploy                                      |
-| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                   | push the data commit to master                         |
-| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish`                                                          | Docker Hub login: image push and attestation referrers |
+| Secret                                  | Used by                                                                                         | For                                                      |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `GH_PAT`                                | `binaries-*`, `publish`                                                                         | GoReleaser: release and bucket pushes                    |
+| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`                                                       | GoReleaser Pro                                           |
+| `FURY_TOKEN`                            | `publish`                                                                                       | Gemfury upload                                           |
+| `AUR_PRIVATE_KEY`                       | `publish`                                                                                       | AUR package push                                         |
+| `GITHUB_TOKEN` (built in)               | `docker-publish`, `docker-publish-hub`; as `github.token` in `db-pr.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch |
+| `CODECOV_TOKEN`                         | `coverage`; `db-integration.yml`, passed in by `db-scheduled.yml`                               | Codecov upload                                           |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                      | production deploy                                        |
+| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                         | push the data commit to master                           |
+| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`                                                                            | Docker Hub login: image push and attestation referrers   |
 
 ### Adding a release channel
 
@@ -572,8 +616,9 @@ a check that never runs.
 
 The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
 run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` all succeed. `test-install`, `test-install-docker` and the site publish are
-downstream of `publish` or `docker-publish` and gate nothing.
+`db-release` all succeed, and `docker-publish-hub` needs `docker-publish`. `test-install`,
+`test-install-docker-ghcr`, `test-install-docker-hub` and the site publish are downstream of the
+publish jobs and gate nothing.
 
 ## Troubleshooting
 
