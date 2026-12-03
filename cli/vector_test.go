@@ -1,7 +1,6 @@
 package cli_test
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // vectorFixtureSrc returns a SQLite source for a vector fixture database in
@@ -162,7 +162,7 @@ func malformedVectorSrc(t *testing.T, th *testh.Helper) *source.Source {
 	src := th.Add(&source.Source{
 		Handle:   "@bad",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(t.TempDir(), "bad.db"),
+		Location: "sqlite3://" + tu.TempFile(t, "bad.db"),
 	})
 	th.ExecSQL(src, "CREATE TABLE t(id INTEGER PRIMARY KEY, e F32_BLOB(4), name TEXT)")
 	th.ExecSQL(src, "INSERT INTO t VALUES (1, x'0000803f000000400000404000008040', 'a'), "+
