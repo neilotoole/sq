@@ -87,7 +87,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   output. It now inserts NULL.
 - [#1483]: In JSON ingest, a whole-number value such as `4.0` that followed integer values changed
   the field's kind from `int` to `float`. It now stays `int`, as in JSONL.
-
+- [#372]: On Windows, shell completion of a file path for
+  [`sq add`](https://sq.io/docs/cmd/add) stopped after the first directory: completing
+  `sqlite3://data/` offered no files. The
+  [PowerShell completion docs](https://sq.io/docs/cmd/completion-powershell) now explain how to
+  set up completion, and why a handle must be written as `` `@sakila `` or quoted in PowerShell.
 - [#947]: `sq diff --data` hung when a table existed in only one of the two sources. That table is
   now treated as empty, so its rows are shown as removed or added. This also affected diffing two
   whole sources, such as `sq diff @a @b --data`, whenever they had different tables.
@@ -105,6 +109,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [placeholder](https://sq.io/docs/secrets#placeholders), such as
   `postgres://alice:${env:xxxxx@db/sakila`. They now show `alice@db/sakila`, as for any other
   source.
+- [#1487]: Quoted SLQ selectors and aliases (such as `."a\"b"` or `:"c\\d"`) now decode JSON-style
+  backslash escapes instead of stripping only the outer quotes, so column and table names containing
+  `"`, `\`, or Unicode escapes resolve and sort properly.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -1815,6 +1822,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#338]: https://github.com/neilotoole/sq/issues/338
 [#340]: https://github.com/neilotoole/sq/pull/340
 [#353]: https://github.com/neilotoole/sq/issues/353
+[#372]: https://github.com/neilotoole/sq/issues/372
 [#415]: https://github.com/neilotoole/sq/issues/415
 [#437]: https://github.com/neilotoole/sq/issues/437
 [#445]: https://github.com/neilotoole/sq/issues/445
@@ -1952,6 +1960,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1463]: https://github.com/neilotoole/sq/issues/1463
 [#1478]: https://github.com/neilotoole/sq/issues/1478
 [#1483]: https://github.com/neilotoole/sq/issues/1483
+[#1487]: https://github.com/neilotoole/sq/issues/1487
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

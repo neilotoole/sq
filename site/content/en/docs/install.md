@@ -89,6 +89,10 @@ scoop bucket add sq https://github.com/neilotoole/sq
 scoop install sq
 ```
 
+Scoop doesn't install shell completion. See [`sq completion powershell`](/docs/cmd/completion-powershell)
+to set it up. That page also explains why, in PowerShell, you write a handle as `` `@sakila ``
+or quote it.
+
 ## Linux
 
 Generally you can use `install.sh`.

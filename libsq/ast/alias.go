@@ -35,7 +35,11 @@ func extractAliasValue(ctx slq.IAliasContext) (string, error) {
 	case ctx.ID() != nil:
 		return ctx.ID().GetText(), nil
 	case ctx.STRING() != nil:
-		return stringz.StripDoubleQuote(ctx.STRING().GetText()), nil
+		raw := ctx.STRING().GetText()
+		if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+			return "", errorf("illegal alias string: %s", raw)
+		}
+		return stringz.DecodeStringLiteralBody(raw[1 : len(raw)-1])
 	case ctx.ALIAS_RESERVED() != nil:
 		return strings.TrimPrefix(ctx.ALIAS_RESERVED().GetText(), ":"), nil
 	case ctx.ARG() != nil:
