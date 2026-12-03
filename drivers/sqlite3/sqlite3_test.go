@@ -1591,3 +1591,49 @@ func TestDBSemver(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
 }
+
+// TestUUIDColumn checks how a column declared UUID reads back. Text passes
+// through unchanged, including a 16-character string; only an actual 16-byte
+// BLOB is converted to canonical text. Other blobs and integers pass through.
+func TestUUIDColumn(t *testing.T) {
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@test_uuid",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(th.Context, `CREATE TABLE t (id INTEGER, u UUID)`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context, `INSERT INTO t VALUES
+(1, '01234567-89AB-CDEF-0123-456789ABCDEF'),
+(2, X'0123456789abcdef0123456789abcdef'),
+(3, 'abcdefghijklmnop'),
+(4, X'0123456789abcdef0123456789abcd'),
+(5, 123),
+(6, NULL)`)
+	require.NoError(t, err)
+
+	sink, err := th.QuerySQL(src, nil, "SELECT u FROM t ORDER BY id")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 6)
+	require.Equal(t, kind.UUID, sink.RecMeta[0].Kind())
+
+	got := make([]any, len(sink.Recs))
+	for i, rec := range sink.Recs {
+		got[i] = rec[0]
+	}
+
+	require.Equal(t, []any{
+		"01234567-89AB-CDEF-0123-456789ABCDEF",
+		"01234567-89ab-cdef-0123-456789abcdef",
+		"abcdefghijklmnop",
+		[]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd},
+		int64(123),
+		nil,
+	}, got)
+}

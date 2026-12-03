@@ -97,6 +97,9 @@ var sl3TypeCases = []typetest.Case{
 		WithWantDefault("'seven'"),
 	typetest.NewCase("clob", "CLOB", fixt.TextZ, fixt.Text, "CLOB", "CLOB", kind.Text).
 		WithWantDefault("'seven'"),
+	typetest.NewCase("uuid", "UUID", "00000000-0000-0000-0000-000000000000",
+		"77777777-7777-7777-7777-777777777777", "UUID", "UUID", kind.UUID).
+		WithWantDefault("'77777777-7777-7777-7777-777777777777'"),
 	typetest.NewCase("blob", "BLOB", fixt.BytesZ, fixt.Bytes, "BLOB", "BLOB", kind.Bytes).
 		WithWantDefault("X'736576656e'"),
 

@@ -169,6 +169,8 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		knd = kind.Text
 	case "BLOB":
 		knd = kind.Bytes
+	case "UUID":
+		knd = kind.UUID
 	case "DATETIME", "TIMESTAMP":
 		knd = kind.Datetime
 	case "DATE":
