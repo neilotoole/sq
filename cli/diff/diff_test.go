@@ -875,6 +875,10 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 		unified    int
 		wantDiffs  int // data lines (+ or -) expected in the output
 		wantMarker bool
+
+		// wantUnchecked expects the trailer for a look-ahead that reached its
+		// cap without finding a further difference, instead of "more exist".
+		wantUnchecked bool
 	}{
 		{
 			name:  "key_exact",
@@ -920,6 +924,30 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')`,
 			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'C'),(4,'D'),(5,'e')`,
 			stop:  1, unified: 1, wantDiffs: 2, wantMarker: true,
+		},
+		// The look-ahead reads at most 1,000 rows past the last shown difference.
+		// Here the next difference is 1,198 rows further on, so the diff stops
+		// without finding it, and says the rest wasn't compared.
+		{
+			name:  "key_lookahead_cap",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  bigInsert(nil),
+			right: bigInsert(map[int]string{1: "X", 1200: "X"}),
+			stop:  1, wantDiffs: 2, wantMarker: true, wantUnchecked: true,
+		},
+		{
+			name:  "key_lookahead_found",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  bigInsert(nil),
+			right: bigInsert(map[int]string{1: "X", 500: "X"}),
+			stop:  1, wantDiffs: 2, wantMarker: true,
+		},
+		{
+			name:  "positional_lookahead_cap",
+			ddl:   `CREATE TABLE t (id INTEGER, name TEXT)`,
+			left:  bigInsert(nil),
+			right: bigInsert(map[int]string{1: "X", 1200: "X"}),
+			stop:  1, wantDiffs: 2, wantMarker: true, wantUnchecked: true,
 		},
 		{
 			name:  "key_exact_context",
@@ -970,9 +998,13 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 			require.Equal(t, tc.wantDiffs, diffLines)
 
 			if tc.wantMarker {
-				want := fmt.Sprintf("stopped after %d differences; more exist", tc.stop)
+				noun := "differences"
 				if tc.stop == 1 {
-					want = "stopped after 1 difference; more exist"
+					noun = "difference"
+				}
+				want := fmt.Sprintf("stopped after %d %s; more exist", tc.stop, noun)
+				if tc.wantUnchecked {
+					want = fmt.Sprintf("stopped after %d %s; remaining rows not compared", tc.stop, noun)
 				}
 				require.Contains(t, got, want)
 				require.Equal(t, 1, strings.Count(got, trailer))
@@ -982,6 +1014,24 @@ func TestDiff_Data_StopTrailer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// bigInsert returns an INSERT statement for table t(id, name) with ids 1 to
+// 1200, each named "v", except that the ids in changed get the given name.
+func bigInsert(changed map[int]string) string {
+	var sb strings.Builder
+	sb.WriteString("INSERT INTO t VALUES ")
+	for id := 1; id <= 1200; id++ {
+		if id > 1 {
+			sb.WriteString(",")
+		}
+		name := "v"
+		if v, ok := changed[id]; ok {
+			name = v
+		}
+		fmt.Fprintf(&sb, "(%d,'%s')", id, name)
+	}
+	return sb.String()
 }
 
 // TestDiff_Data_MissingTable verifies that a data diff where a table exists on

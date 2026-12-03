@@ -338,42 +338,85 @@ func collatePositional(ctx context.Context, rs1, rs2 *dbResults, recPairsCh chan
 
 		rp := record.NewPair(i, rec1, rec2)
 		incr(1)
-		emit, truncated := st.next(rp)
-		if truncated {
+		switch st.next(rp) {
+		case stopEmit:
+			recPairsCh <- rp
+		case stopSkip:
+		case stopTruncated:
 			dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
 			close(recPairsCh)
 			return
-		}
-		if emit {
-			recPairsCh <- rp
+		case stopUnchecked:
+			dbCancel(errStopUnchecked) // Explicit stop: the look-ahead cap was reached.
+			close(recPairsCh)
+			return
 		}
 	}
 }
+
+// stopLookaheadRows is the most rows the --stop look-ahead reads, after the
+// last shown difference's trailing context, while looking for a further
+// difference. It keeps --stop cheap on a large table: without the cap, a table
+// with exactly N differences would be read to the end. The diff output can't
+// be printed until the look-ahead ends, so the cap also bounds the delay
+// before any output appears.
+const stopLookaheadRows = 1000
+
+// errStopUnchecked is the dbCancel cause when the --stop look-ahead reached
+// stopLookaheadRows without finding a further difference. It wraps
+// errz.ErrStop, so everything that treats errz.ErrStop as an explicit stop
+// treats it the same way, while execAndSeal can tell the two apart to choose
+// the trailer.
+var errStopUnchecked = fmt.Errorf("%w: look-ahead limit reached", errz.ErrStop)
+
+// stopAction is what a collation does with a pair, as decided by stopTracker.
+type stopAction int
+
+const (
+	// stopEmit sends the pair to recPairsCh.
+	stopEmit stopAction = iota
+
+	// stopSkip reads the pair without sending it: the look-ahead.
+	stopSkip
+
+	// stopTruncated stops at a difference beyond the limit. The caller stops
+	// the queries via dbCancel(errz.ErrStop), and the trailer says more
+	// differences exist.
+	stopTruncated
+
+	// stopUnchecked stops because the look-ahead reached stopLookaheadRows. The
+	// caller stops the queries via dbCancel(errStopUnchecked), and the trailer
+	// says the remaining rows weren't compared.
+	stopUnchecked
+)
 
 // stopTracker implements the --stop bookkeeping shared by collatePositional
 // and collateByKey. Pairs are passed to next in order. Until cfg.StopAfter
 // differing pairs have been seen, every pair is emitted. After that, up to
 // cfg.Lines equal pairs are emitted as the last difference's trailing context.
-// The first differing pair after the limit is a truncated difference: the
-// caller must then stop the queries via dbCancel(errz.ErrStop), which is what
-// triggers the "stopped after" trailer. Once the trailing context is
-// complete, equal pairs are read but not emitted (the look-ahead), so that the
-// trailer is printed only if a further difference really exists. If the rest
-// of the data is equal, nothing was truncated and the stream ends normally.
+// The first differing pair after the limit is a truncated difference, at which
+// the caller stops the queries. Once the trailing context is complete, up to
+// stopLookaheadRows further equal pairs are read but not emitted (the
+// look-ahead), so that the "more exist" trailer is printed only if a further
+// difference really exists. If the look-ahead reaches its cap first, the
+// caller stops the queries with a trailer saying the rest wasn't compared. If
+// the rest of the data is equal and within the cap, nothing was truncated and
+// the stream ends normally.
 type stopTracker struct {
 	stopAfter    int
 	ctxLeft      int // Trailing context pairs still to emit after the limit.
+	lookaheadMax int // Look-ahead cap; stopLookaheadRows outside tests.
+	lookahead    int // Pairs read so far by the look-ahead.
 	diffCount    int
 	limitReached bool
 }
 
 func newStopTracker(cfg *Config) *stopTracker {
-	return &stopTracker{stopAfter: cfg.StopAfter, ctxLeft: cfg.Lines}
+	return &stopTracker{stopAfter: cfg.StopAfter, ctxLeft: cfg.Lines, lookaheadMax: stopLookaheadRows}
 }
 
-// next reports whether rp should be emitted, and whether rp is a difference
-// beyond the stop limit (in which case it is not emitted).
-func (st *stopTracker) next(rp record.Pair) (emit, truncated bool) {
+// next returns what the caller should do with rp.
+func (st *stopTracker) next(rp record.Pair) stopAction {
 	if !st.limitReached {
 		if !rp.Equal() {
 			st.diffCount++
@@ -381,17 +424,21 @@ func (st *stopTracker) next(rp record.Pair) (emit, truncated bool) {
 		if st.stopAfter > 0 && st.diffCount >= st.stopAfter {
 			st.limitReached = true
 		}
-		return true, false
+		return stopEmit
 	}
 
 	if !rp.Equal() {
-		return false, true
+		return stopTruncated
 	}
 	if st.ctxLeft > 0 {
 		st.ctxLeft--
-		return true, false
+		return stopEmit
 	}
-	return false, false
+	st.lookahead++
+	if st.lookahead >= st.lookaheadMax {
+		return stopUnchecked
+	}
+	return stopSkip
 }
 
 // keyCollation bundles the wiring for collateByKey. It groups the inputs the
@@ -428,8 +475,8 @@ type keyCollation struct {
 // cancelFn; collateByKey owns it.
 //
 // collateByKey shares the --stop bookkeeping of collatePositional (see
-// stopTracker). Only if a difference beyond the limit exists does it stop the
-// DB queries via kc.dbCancel.
+// stopTracker), stopping the DB queries via kc.dbCancel when a difference
+// beyond the limit exists or the look-ahead reaches its cap.
 func collateByKey(ctx context.Context, kc keyCollation) (err error) {
 	// Set the cause before the channel close becomes visible to the reader. A
 	// plain `defer close` would let the exec goroutine finish its range over the
@@ -481,13 +528,16 @@ func collateByKey(ctx context.Context, kc keyCollation) (err error) {
 	st := newStopTracker(kc.cfg)
 	return mergeRecordsByKey(ctx, kc.rs1.recCh, kc.rs2.recCh, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
 		kc.incr(1)
-		emit, truncated := st.next(rp)
-		if truncated {
+		switch st.next(rp) {
+		case stopEmit:
+			kc.recPairsCh <- rp
+		case stopSkip:
+		case stopTruncated:
 			kc.dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
 			return false
-		}
-		if emit {
-			kc.recPairsCh <- rp
+		case stopUnchecked:
+			kc.dbCancel(errStopUnchecked) // Explicit stop: the look-ahead cap was reached.
+			return false
 		}
 		return true
 	})
@@ -739,12 +789,14 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 		return
 	}
 
-	// The collation goroutine stops early via dbCancel(errz.ErrStop) only when
-	// it found a difference beyond the --stop limit, so write a trailer: the
-	// truncation is never silent.
+	// The collation goroutine stops early via dbCancel only when it found a
+	// difference beyond the --stop limit (errz.ErrStop), or when its look-ahead
+	// reached the cap without finding one (errStopUnchecked). Either way, write
+	// a trailer: the truncation is never silent.
 	if errz.IsContextStop(dbCtx) {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
-			_, _ = io.WriteString(h, stopTrailer(rd.cfg.StopAfter))
+			unchecked := errors.Is(context.Cause(dbCtx), errStopUnchecked)
+			_, _ = io.WriteString(h, stopTrailer(rd.cfg.StopAfter, unchecked))
 			h.Seal(nil, nil)
 		}
 	}
@@ -772,12 +824,17 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 }
 
 // stopTrailer returns the trailer line written when the diff stopped after
-// stopAfter differences with more remaining.
-func stopTrailer(stopAfter int) string {
+// stopAfter differences: either because a further difference was found, or,
+// if unchecked, because the look-ahead reached stopLookaheadRows first.
+func stopTrailer(stopAfter int, unchecked bool) string {
+	noun := "differences"
 	if stopAfter == 1 {
-		return "… (stopped after 1 difference; more exist)\n"
+		noun = "difference"
 	}
-	return fmt.Sprintf("… (stopped after %d differences; more exist)\n", stopAfter)
+	if unchecked {
+		return fmt.Sprintf("… (stopped after %d %s; remaining rows not compared)\n", stopAfter, noun)
+	}
+	return fmt.Sprintf("… (stopped after %d %s; more exist)\n", stopAfter, noun)
 }
 
 func (rd *recordDiffer) populateHunk(ctx context.Context, pairs []record.Pair, hunk *diffdoc.Hunk) {

@@ -620,51 +620,67 @@ func TestCollateByKey_MissingSide(t *testing.T) {
 
 // TestStopTracker pins the --stop bookkeeping shared by both collation paths.
 // In each input, 'D' is a differing pair and 'E' an equal pair. wantEmit lists
-// the indexes of the emitted pairs, and wantTrunc is the index of the
-// difference found beyond the limit (-1 if none), at which the collation
-// stops reading.
+// the indexes of the emitted pairs, and wantStopAt is the index of the pair at
+// which the collation stops reading (-1 if it reads to the end), with action
+// wantStop: stopTruncated for a difference beyond the limit, stopUnchecked when
+// the look-ahead reaches its cap. lookahead is the cap; 0 means the default.
 func TestStopTracker(t *testing.T) {
 	testCases := []struct {
 		name        string
 		in          string
 		wantEmit    []int
 		stop, lines int
-		wantTrunc   int
+		lookahead   int
+		wantStopAt  int
+		wantStop    stopAction
 	}{
-		{name: "no_limit", stop: 0, lines: 1, in: "DDDD", wantEmit: []int{0, 1, 2, 3}, wantTrunc: -1},
-		{name: "adjacent_2", stop: 1, lines: 1, in: "EDDEE", wantEmit: []int{0, 1}, wantTrunc: 2},
-		{name: "adjacent_3", stop: 1, lines: 1, in: "EDDDE", wantEmit: []int{0, 1}, wantTrunc: 2},
-		{name: "diff_in_context", stop: 1, lines: 2, in: "DEDE", wantEmit: []int{0, 1}, wantTrunc: 2},
-		{name: "diff_after_context", stop: 1, lines: 1, in: "DEEED", wantEmit: []int{0, 1}, wantTrunc: 4},
-		{name: "exact", stop: 1, lines: 1, in: "DEEE", wantEmit: []int{0, 1}, wantTrunc: -1},
-		{name: "exact_short_tail", stop: 1, lines: 3, in: "DE", wantEmit: []int{0, 1}, wantTrunc: -1},
-		{name: "zero_context", stop: 2, lines: 0, in: "DDED", wantEmit: []int{0, 1}, wantTrunc: 3},
-		{name: "stop_2", stop: 2, lines: 2, in: "DEDEEED", wantEmit: []int{0, 1, 2, 3, 4}, wantTrunc: 6},
+		{name: "no_limit", stop: 0, lines: 1, in: "DDDD", wantEmit: []int{0, 1, 2, 3}, wantStopAt: -1},
+		{name: "adjacent_2", stop: 1, lines: 1, in: "EDDEE", wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated},
+		{name: "adjacent_3", stop: 1, lines: 1, in: "EDDDE", wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated},
+		{name: "diff_in_context", stop: 1, lines: 2, in: "DEDE", wantEmit: []int{0, 1}, wantStopAt: 2, wantStop: stopTruncated},
+		{name: "diff_after_context", stop: 1, lines: 1, in: "DEEED", wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopTruncated},
+		{name: "exact", stop: 1, lines: 1, in: "DEEE", wantEmit: []int{0, 1}, wantStopAt: -1},
+		{name: "exact_short_tail", stop: 1, lines: 3, in: "DE", wantEmit: []int{0, 1}, wantStopAt: -1},
+		{name: "zero_context", stop: 2, lines: 0, in: "DDED", wantEmit: []int{0, 1}, wantStopAt: 3, wantStop: stopTruncated},
+		{name: "stop_2", stop: 2, lines: 2, in: "DEDEEED", wantEmit: []int{0, 1, 2, 3, 4}, wantStopAt: 6, wantStop: stopTruncated},
+		// The look-ahead reads at most lookahead pairs after the context.
+		{name: "cap_reached", stop: 1, lines: 1, lookahead: 3, in: "DEEEEED", wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopUnchecked},
+		{name: "diff_within_cap", stop: 1, lines: 1, lookahead: 3, in: "DEEED", wantEmit: []int{0, 1}, wantStopAt: 4, wantStop: stopTruncated},
+		{name: "eof_within_cap", stop: 1, lines: 1, lookahead: 3, in: "DEEE", wantEmit: []int{0, 1}, wantStopAt: -1},
+		{name: "cap_zero_context", stop: 1, lines: 0, lookahead: 2, in: "DEEE", wantEmit: []int{0}, wantStopAt: 2, wantStop: stopUnchecked},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newStopTracker(&Config{StopAfter: tc.stop, Lines: tc.lines})
+			require.Equal(t, stopLookaheadRows, st.lookaheadMax)
+			if tc.lookahead > 0 {
+				st.lookaheadMax = tc.lookahead
+			}
 			gotEmit := []int{}
-			gotTrunc := -1
+			gotStopAt := -1
+			var gotStop stopAction
+		LOOP:
 			for i, c := range tc.in {
 				rec := record.Record{int64(i)}
 				rp := record.NewPair(i, rec, rec)
 				if c == 'D' {
 					rp = record.NewPair(i, rec, record.Record{int64(-i - 1)})
 				}
-				emit, truncated := st.next(rp)
-				if truncated {
-					require.False(t, emit, "a truncated difference must not be emitted")
-					gotTrunc = i
-					break
-				}
-				if emit {
+				switch action := st.next(rp); action {
+				case stopEmit:
 					gotEmit = append(gotEmit, i)
+				case stopSkip:
+				case stopTruncated, stopUnchecked:
+					gotStopAt, gotStop = i, action
+					break LOOP
 				}
 			}
 			require.Equal(t, tc.wantEmit, gotEmit)
-			require.Equal(t, tc.wantTrunc, gotTrunc)
+			require.Equal(t, tc.wantStopAt, gotStopAt)
+			if tc.wantStopAt >= 0 {
+				require.Equal(t, tc.wantStop, gotStop)
+			}
 		})
 	}
 }
@@ -764,6 +780,36 @@ func TestCollate_StopWithContext(t *testing.T) {
 }
 
 func TestStopTrailerText(t *testing.T) {
-	require.Equal(t, "… (stopped after 1 difference; more exist)\n", stopTrailer(1))
-	require.Equal(t, "… (stopped after 3 differences; more exist)\n", stopTrailer(3))
+	require.Equal(t, "… (stopped after 1 difference; more exist)\n", stopTrailer(1, false))
+	require.Equal(t, "… (stopped after 3 differences; more exist)\n", stopTrailer(3, false))
+	require.Equal(t, "… (stopped after 1 difference; remaining rows not compared)\n", stopTrailer(1, true))
+	require.Equal(t, "… (stopped after 3 differences; remaining rows not compared)\n", stopTrailer(3, true))
+}
+
+// TestStopTrailer_Unchecked verifies that execAndSeal picks the "not
+// compared" trailer when the collation stopped because its look-ahead reached
+// the cap (dbCtx cancelled with errStopUnchecked), and that errStopUnchecked
+// still counts as an explicit stop.
+func TestStopTrailer_Unchecked(t *testing.T) {
+	require.ErrorIs(t, errStopUnchecked, errz.ErrStop)
+
+	fake := &fakeHunkWriter{}
+	rd := &recordDiffer{
+		cfg:       &Config{Lines: 0, HunkMaxSize: 5000, StopAfter: 2, RecordHunkWriter: fake},
+		recMetaFn: func() (rm1, rm2 record.Meta) { return nil, nil },
+	}
+	doc := diffdoc.NewHunkDoc(diffdoc.Titlef(nil, "test diff"), diffdoc.Headerf(nil, "left", "right"))
+	ch := make(chan record.Pair, 3)
+	ch <- record.NewPair(0, record.Record{"a"}, record.Record{"b"})
+	ch <- record.NewPair(1, record.Record{"c"}, record.Record{"d"})
+	close(ch)
+
+	dbCtx, dbCancel := context.WithCancelCause(context.Background())
+	dbCancel(errStopUnchecked)
+	rd.execAndSeal(context.Background(), dbCtx, ch, doc)
+
+	out, err := io.ReadAll(doc)
+	require.NoError(t, err)
+	require.Contains(t, string(out), "stopped after 2 differences; remaining rows not compared")
+	require.NotContains(t, string(out), "more exist")
 }
