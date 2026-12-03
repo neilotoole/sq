@@ -4,6 +4,11 @@
 
 **Canonical docs:** [Postgres driver](https://sq.io/docs/drivers/postgres/)
 
+## Supported versions
+
+PostgreSQL 9 through 18 are tested in CI, using the
+[sakiladb/postgres](https://github.com/sakiladb/postgres) images.
+
 ## Add a source
 
 Location string should start with **`postgres://`**. Use [`sq add`](https://sq.io/docs/cmd/add)
@@ -13,7 +18,9 @@ with **`-p`** so the password is prompted rather than embedded in the URL:
 sq add -p 'postgres://user@localhost/dbname'
 ```
 
-Quote the URL when it contains `?` or special characters.
+Quote the URL when it contains `?` or special characters. Without a prompt, pipe the password
+to `-p` (`-p <<< "$PGPASSWORD"`) or use a placeholder such as
+`'postgres://user:${env:PGPASSWORD}@localhost/dbname'`.
 
 ## Non-default schema
 

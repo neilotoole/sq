@@ -58,7 +58,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Keep in sync with site-ci.yml bun-version.
-          bun-version: 1.4.3
+          bun-version: 1.4.5
 
       - name: Cache Bun download cache
         uses: actions/cache@v6
@@ -81,6 +81,18 @@ jobs:
 
       - name: dprint check
         run: bunx dprint check
+
+      # Checks that release notes can be generated from the newest CHANGELOG.md
+      # section (Unreleased, or the version being released): a missing [#N]
+      # link definition fails here instead of on the release tag. This
+      # workflow is the one that runs on a CHANGELOG-only PR, which main.yml
+      # skips.
+      - name: Check CHANGELOG release notes
+        shell: bash
+        run: |
+          section="$(grep -m1 -oE '^## (\[[^]]+\]|Unreleased)' CHANGELOG.md | sed -E 's/^## \[?//; s/\]$//')"
+          echo "Section: $section"
+          scripts/release-notes.sh "$section" > /dev/null
 
       - name: Biome lint (site JS)
         run: bunx biome lint

@@ -102,6 +102,7 @@ func TestSakila_SQL(t *testing.T) { //nolint:tparallel
 	// Verify that the latest-version aliases are as expected
 	require.Equal(t, "@sakila_pg", sakila.Pg)
 	require.Equal(t, "@sakila_my", sakila.My)
+	require.Equal(t, "@sakila_maria", sakila.Maria)
 	require.Equal(t, "@sakila_ms", sakila.MS)
 	require.Equal(t, "@sakila_ch", sakila.CH)
 	require.Equal(t, "@sakila_or", sakila.Ora)

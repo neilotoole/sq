@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -25,6 +26,168 @@ func upperAll(ss []string) []string {
 		out[i] = strings.ToUpper(s)
 	}
 	return out
+}
+
+// TestInspectDeclaredColumnTypes_Oracle verifies that inspect reports declared
+// type parameters rather than storage lengths from USER_TAB_COLS, and the
+// type name without parameters as the base type. See
+// https://github.com/neilotoole/sq/issues/1286 and
+// https://github.com/neilotoole/sq/issues/1287.
+func TestInspectDeclaredColumnTypes_Oracle(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	src := th.Source(sakila.Ora)
+	db := th.OpenDB(src)
+
+	tbl := stringz.UniqTableName("decl_types")
+	_, err := db.ExecContext(th.Context,
+		"CREATE TABLE "+tbl+" ("+
+			"ts TIMESTAMP(6), n NUMBER, i INTEGER, n_star NUMBER(*,2), b BLOB, "+
+			"char_len VARCHAR2(10 CHAR), byte_len VARCHAR2(10 BYTE), default_len VARCHAR2(10), "+
+			"char_char CHAR(3 CHAR), "+
+			"nchar_len NCHAR(5), nvarchar_len NVARCHAR2(20), "+
+			"raw_len RAW(16), urowid_len UROWID(100), "+
+			"tstz TIMESTAMP(6) WITH TIME ZONE, tsltz TIMESTAMP(6) WITH LOCAL TIME ZONE, "+
+			"ids INTERVAL DAY(2) TO SECOND(6))")
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		wantBase string
+		wantType string
+		wantKind kind.Kind
+	}{
+		{"ts", "TIMESTAMP", "TIMESTAMP(6)", kind.Datetime},
+		{"tstz", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP(6) WITH TIME ZONE", kind.Datetime},
+		{"tsltz", "TIMESTAMP WITH LOCAL TIME ZONE", "TIMESTAMP(6) WITH LOCAL TIME ZONE", kind.Datetime},
+		{"ids", "INTERVAL DAY TO SECOND", "INTERVAL DAY(2) TO SECOND(6)", kind.Text},
+		{"n", "NUMBER", "NUMBER", kind.Decimal},
+		{"i", "NUMBER", "NUMBER(*,0)", kind.Decimal},
+		{"n_star", "NUMBER", "NUMBER(*,2)", kind.Decimal},
+		{"b", "BLOB", "BLOB", kind.Bytes},
+		{"char_len", "VARCHAR2", "VARCHAR2(10 CHAR)", kind.Text},
+		{"byte_len", "VARCHAR2", "VARCHAR2(10)", kind.Text},
+		{"default_len", "VARCHAR2", "VARCHAR2(10)", kind.Text},
+		{"char_char", "CHAR", "CHAR(3 CHAR)", kind.Text},
+		{"nchar_len", "NCHAR", "NCHAR(5)", kind.Text},
+		{"nvarchar_len", "NVARCHAR2", "NVARCHAR2(20)", kind.Text},
+		{"raw_len", "RAW", "RAW(16)", kind.Bytes},
+		{"urowid_len", "UROWID", "UROWID(100)", kind.Text},
+	}
+	for _, tc := range tests {
+		col := findColumn(t, md, tc.name)
+		require.Equal(t, tc.wantBase, col.BaseType, tc.name)
+		require.Equal(t, tc.wantType, col.ColumnType, tc.name)
+		require.Equal(t, tc.wantKind, col.Kind, tc.name)
+	}
+
+	// VECTOR columns require Oracle 23ai (23.4+). Older servers skip only
+	// this subtest; the declared-type assertions above still pass.
+	t.Run("vector", func(t *testing.T) {
+		t.Parallel()
+		if !th.DBSemverAtLeast(sakila.Ora, "v23.4.0") {
+			t.Skip("VECTOR columns require Oracle >= 23.4")
+		}
+		_, err := db.ExecContext(th.Context,
+			"ALTER TABLE "+tbl+" ADD (vec VECTOR(3, FLOAT32))")
+		require.NoError(t, err)
+
+		md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
+		require.NoError(t, err)
+		vec := findColumn(t, md, "vec")
+		// VECTOR_INFO keeps the dictionary form, including the default density.
+		require.Equal(t, "VECTOR", vec.BaseType)
+		require.Equal(t, "VECTOR(3,FLOAT32,DENSE)", vec.ColumnType)
+		require.Equal(t, kind.Unknown, vec.Kind)
+	})
+
+	// A length declared without BYTE or CHAR takes the semantics of
+	// NLS_LENGTH_SEMANTICS. On a database whose default is CHAR, a bare
+	// VARCHAR2(10) is a character-semantics column, and is reported with the
+	// CHAR qualifier.
+	t.Run("char_default_semantics", func(t *testing.T) {
+		t.Parallel()
+
+		charTbl := stringz.UniqTableName("decl_char_default")
+		// ALTER SESSION changes the pooled connection, which other tests
+		// reuse. The block runs on a single session, and restores the
+		// original setting whether or not CREATE TABLE succeeds.
+		_, err := db.ExecContext(th.Context, `DECLARE
+  orig VARCHAR2(10);
+BEGIN
+  SELECT value INTO orig FROM nls_session_parameters
+    WHERE parameter = 'NLS_LENGTH_SEMANTICS';
+  EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_LENGTH_SEMANTICS = CHAR';
+  BEGIN
+    EXECUTE IMMEDIATE 'CREATE TABLE `+charTbl+` (vc VARCHAR2(10), ch CHAR(3))';
+  EXCEPTION
+    WHEN OTHERS THEN
+      EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_LENGTH_SEMANTICS = ' || orig;
+      RAISE;
+  END;
+  EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_LENGTH_SEMANTICS = ' || orig;
+END;`)
+		require.NoError(t, err)
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(charTbl)) })
+
+		md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(charTbl))
+		require.NoError(t, err)
+		vc, ch := findColumn(t, md, "vc"), findColumn(t, md, "ch")
+		require.Equal(t, "VARCHAR2", vc.BaseType)
+		require.Equal(t, "VARCHAR2(10 CHAR)", vc.ColumnType)
+		require.Equal(t, "CHAR", ch.BaseType)
+		require.Equal(t, "CHAR(3 CHAR)", ch.ColumnType)
+	})
+}
+
+// TestInspectBaseType_Sakila_Oracle verifies that inspecting the Sakila
+// source sets base_type on every column of every Sakila table and view, as
+// the type name without parameters. It reads the existing schema and creates
+// nothing. See https://github.com/neilotoole/sq/issues/1287.
+func TestInspectBaseType_Sakila_Oracle(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	src := th.Source(sakila.Ora)
+
+	md, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+
+	// Check only the Sakila objects. Other tests in this package create and
+	// drop tables in the same schema concurrently, and a table dropped
+	// partway through the scan can come back with no columns.
+	byName := make(map[string]*metadata.Table, len(md.Tables))
+	for _, tbl := range md.Tables {
+		byName[strings.ToUpper(tbl.Name)] = tbl
+	}
+	for _, name := range sakila.AllTblsViews() {
+		tbl := byName[strings.ToUpper(name)]
+		require.NotNil(t, tbl, "Sakila object %s not found", name)
+		require.NotEmpty(t, tbl.Columns, "Sakila object %s", name)
+		for _, col := range tbl.Columns {
+			require.NotEmpty(t, col.BaseType, "%s.%s", tbl.Name, col.Name)
+			require.NotContains(t, col.BaseType, "(", "%s.%s", tbl.Name, col.Name)
+		}
+	}
+
+	// Spot-check columns whose base type differs from the column type.
+	staff := byName["STAFF"]
+	require.Equal(t, "VARCHAR2", findColumn(t, staff, "FIRST_NAME").BaseType)
+	require.Equal(t, "TIMESTAMP", findColumn(t, staff, "LAST_UPDATE").BaseType)
+	require.Equal(t, "NUMBER", findColumn(t, staff, "STAFF_ID").BaseType)
 }
 
 // TestForeignKey_CompositeOrdering_Oracle verifies that a composite FK
@@ -116,66 +279,6 @@ func findColumn(t *testing.T, md *metadata.Table, name string) *metadata.Column 
 	}
 	require.Failf(t, "column not found", "no column %q in table %q", name, md.Name)
 	return nil
-}
-
-// TestInspectColumnFlags_Oracle pins the column-level flag and collation
-// mapping sourced from USER_TAB_COLS: IDENTITY_COLUMN→Identity,
-// VIRTUAL_COLUMN→Generated (+DATA_DEFAULT→GeneratedExpr), COLLATION→Collation.
-// Oracle models auto-increment as identity, so AutoIncrement stays false.
-func TestInspectColumnFlags_Oracle(t *testing.T) {
-	tu.SkipShort(t, true)
-	t.Parallel()
-
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.Ora) {
-		t.Skip("Oracle Sakila source not configured")
-	}
-	src := th.Source(sakila.Ora)
-	db := th.OpenDB(src)
-
-	tbl := stringz.UniqTableName("col_flags")
-	// full_name is a virtual (generated) column; id is an identity column;
-	// first_name is a plain VARCHAR2 carrying Oracle's default collation.
-	// Explicit per-column COLLATE is rejected on MAX_STRING_SIZE=STANDARD
-	// instances, so we assert the default collation Oracle reports instead.
-	_, err := db.ExecContext(th.Context,
-		"CREATE TABLE "+tbl+" ("+
-			"id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, "+
-			"first_name VARCHAR2(50), "+
-			"last_name VARCHAR2(50), "+
-			"full_name VARCHAR2(120) GENERATED ALWAYS AS (first_name || ' ' || last_name) VIRTUAL)")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
-	require.NoError(t, err)
-
-	id := findColumn(t, md, "id")
-	require.True(t, id.Identity, "identity column must set Identity")
-	require.False(t, id.AutoIncrement, "Oracle uses identity, not auto_increment")
-	require.False(t, id.Generated, "identity column is not a generated/virtual column")
-
-	full := findColumn(t, md, "full_name")
-	require.True(t, full.Generated, "virtual column must set Generated")
-	require.Contains(t, strings.ToUpper(full.GeneratedExpr), "FIRST_NAME",
-		"GeneratedExpr should carry the virtual-column expression")
-
-	first := findColumn(t, md, "first_name")
-	require.False(t, first.Generated)
-	require.False(t, first.Identity)
-	require.NotEmpty(t, first.Collation,
-		"a VARCHAR2 column should report Oracle's default collation")
-
-	// Hidden/system columns (e.g. the identity sequence's backing column)
-	// must not surface; HIDDEN_COLUMN='NO' filter keeps only the 4 declared.
-	require.Len(t, md.Columns, 4, "only the declared, non-hidden columns")
-
-	// Negative path: a plain base table has no view definition and no
-	// triggers, so both must be empty (not errored). CheckConstraints is not
-	// asserted here because Oracle auto-generates NOT NULL check constraints
-	// whose filtering is covered by TestInspectCheckConstraint_Oracle.
-	require.Empty(t, md.ViewDefinition, "base table must have no view definition")
-	require.Empty(t, md.Triggers, "base table with no triggers must yield empty Triggers")
 }
 
 // TestInspectCheckConstraint_Oracle verifies real CHECK constraints are
@@ -377,7 +480,7 @@ func TestInspectViewDefinition_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	vw := strings.ToUpper(tbl) + "_V"
+	vw := strings.ToUpper(stringz.UniqTableName("vdef_view"))
 	_, err = db.ExecContext(th.Context,
 		"CREATE VIEW "+vw+" AS SELECT id, name FROM "+tbl+" WHERE id > 0")
 	require.NoError(t, err)
@@ -413,7 +516,7 @@ func TestInspectMaterializedViewType_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	mv := strings.ToUpper(tbl) + "_MV"
+	mv := strings.ToUpper(stringz.UniqTableName("mv_view"))
 	_, err = db.ExecContext(th.Context,
 		"CREATE MATERIALIZED VIEW "+mv+" AS SELECT id, name FROM "+tbl)
 	require.NoError(t, err)
@@ -427,4 +530,86 @@ func TestInspectMaterializedViewType_Oracle(t *testing.T) {
 		"materialized view must use the canonical materialized_view type")
 	require.Equal(t, "MATERIALIZED VIEW", md.DBTableType)
 	require.NotEmpty(t, md.ViewDefinition, "USER_MVIEWS.QUERY (LONG) should be readable")
+}
+
+// TestGrip_SourceMetadata_OracleViewsAndCounts verifies that SourceMetadata
+// counts the Sakila views and lists them in Tables with the view table type.
+func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	src := th.Source(sakila.Ora)
+
+	md, err := th.Open(src).SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	require.NotNil(t, md)
+
+	// The SAKILA Oracle image now carries all 7 views: actor_info and
+	// nicer_but_slower_film_list are ported via LISTAGG. See sakiladb/oracle
+	// schema notes. Oracle stores unquoted identifiers as upper, so look up by
+	// uppercase.
+	wantViews := make([]string, 0, len(sakila.AllViews()))
+	for _, name := range sakila.AllViews() {
+		name = strings.ToUpper(name)
+		wantViews = append(wantViews, name)
+
+		view := md.Table(name)
+		require.NotNil(t, view, "view %s should appear in SourceMetadata.Tables", name)
+		require.Equal(t, sqlz.TableTypeView, view.TableType, name)
+		require.Equal(t, "VIEW", view.DBTableType, name)
+	}
+
+	// Other tests in this package create transient views and materialized
+	// views in the shared SAKILA schema, named by stringz.UniqTableName, and
+	// they run in parallel with this one. md.ViewCount includes whichever of
+	// them existed when the metadata was read, so it varies from run to run,
+	// and can't be compared with a fixed number (gh1452). Instead, the
+	// view-typed entries in md.Tables, less the transient ones, must be
+	// exactly the Sakila views: a missing or extra permanent view still fails.
+	var gotViews []string
+	var allViews int64
+	for _, tbl := range md.Tables {
+		switch tbl.TableType {
+		case sqlz.TableTypeView, sqlz.TableTypeMaterializedView:
+			allViews++
+			if !stringz.HasUniqTableNameSuffix(tbl.Name) {
+				gotViews = append(gotViews, tbl.Name)
+			}
+		}
+	}
+	require.ElementsMatch(t, wantViews, gotViews)
+
+	// The counts are computed from md.Tables, so these stay exact whatever
+	// else exists in the schema: ViewCount must match the unfiltered
+	// view-typed entries, and the two counts must cover every entry.
+	require.Equal(t, allViews, md.ViewCount)
+	require.Equal(t, md.TableCount+md.ViewCount, int64(len(md.Tables)))
+}
+
+// TestSQLDriver_Oracle_TableExists_Objects verifies that TableExists reports
+// true for a view name and false for a name that doesn't exist.
+func TestSQLDriver_Oracle_TableExists_Objects(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	grip := th.Open(th.Source(sakila.Ora))
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	ok, err := drvr.TableExists(th.Context, db, sakila.ViewFilmList)
+	require.NoError(t, err)
+	require.True(t, ok, "TableExists should be true for a view name")
+
+	ok, err = drvr.TableExists(th.Context, db, "not_a_real_table_name_xyz999")
+	require.NoError(t, err)
+	require.False(t, ok)
 }

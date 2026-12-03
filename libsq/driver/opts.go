@@ -24,6 +24,7 @@ var (
 		"conn.max-open",
 		nil,
 		0,
+		nil,
 		"Max open connections to DB",
 		`Maximum number of open connections to the database.
 
@@ -37,6 +38,7 @@ A value of zero indicates no limit.`,
 		"conn.max-idle",
 		nil,
 		2,
+		nil,
 		"Max connections in idle connection pool",
 		`Set the maximum number of connections in the idle connection pool. If
 conn.max-open is greater than 0 but less than the new conn.max-idle, then the

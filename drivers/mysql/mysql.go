@@ -394,8 +394,8 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 // from SHOW CREATE TABLE. See issue #973. (Note: the RENAME COLUMN threshold is
 // distinct from the avg-cast threshold; see supportsRenameColumn.)
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
-	v, err := d.DBSemver(ctx, db)
-	if err != nil || !supportsRenameColumn(v) {
+	srv, err := d.serverVersion(ctx, db)
+	if err != nil || !supportsRenameColumn(srv) {
 		return d.renameColumnViaChange(ctx, db, tbl, col, newName)
 	}
 	q := "ALTER TABLE " + stringz.BacktickQuote(tbl) + " RENAME COLUMN " +
@@ -603,13 +603,21 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, err
 	}
 
-	ver, err := driver.OpeningPing(ctx, src, db, d.DBSemver)
+	// The version select that serves as the opening ping also tells MariaDB
+	// from MySQL, so the grip keeps the whole server version, not just the
+	// semver.
+	var srv serverVersion
+	_, err = driver.OpeningPing(ctx, src, db, func(ctx context.Context, db sqlz.DB) (string, error) {
+		var verErr error
+		srv, verErr = d.serverVersion(ctx, db)
+		return srv.semver, verErr
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	g := &grip{log: d.log, db: db, src: src, drvr: d}
-	g.semver.Prime(ver)
+	g.primeServerVersion(srv)
 	return g, nil
 }
 

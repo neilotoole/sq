@@ -23,6 +23,7 @@ var OptErrgroupLimit = options.NewInt(
 	"tuning.errgroup-limit",
 	nil,
 	16,
+	nil,
 	"Max goroutines in any one errgroup",
 	`Controls the maximum number of goroutines that can be spawned by an errgroup.
 Note that this is the limit for any one errgroup, but not a ceiling on the total
@@ -39,6 +40,7 @@ var OptRecBufSize = options.NewInt(
 	"tuning.record-buffer",
 	nil,
 	1024,
+	nil,
 	"Size of record buffer",
 	`Controls the size of the channel for buffering records.`,
 	options.TagTuning,

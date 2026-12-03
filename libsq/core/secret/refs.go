@@ -1,5 +1,7 @@
 package secret
 
+import "strings"
+
 // Ref is an externally-visible parsed ${scheme:path} reference.
 type Ref struct {
 	Scheme string
@@ -21,4 +23,28 @@ func ExtractRefs(s string) ([]Ref, error) {
 		out[i] = Ref{Scheme: p.scheme, Path: p.path}
 	}
 	return out, nil
+}
+
+// ReplaceRefs returns s with each ${scheme:path} reference replaced by
+// repl(i, ref), where i is the reference's index in ExtractRefs order.
+// Replacement happens at each reference's parsed position, so text
+// outside the references, including a $$-escaped copy of a reference,
+// is copied unchanged. Returns an error if any placeholder is malformed.
+func ReplaceRefs(s string, repl func(i int, ref Ref) string) (string, error) {
+	placeholders, err := findPlaceholders(s)
+	if err != nil {
+		return "", err
+	}
+	if len(placeholders) == 0 {
+		return s, nil
+	}
+	var sb strings.Builder
+	pos := 0
+	for i, p := range placeholders {
+		sb.WriteString(s[pos:p.start])
+		sb.WriteString(repl(i, Ref{Scheme: p.scheme, Path: p.path}))
+		pos = p.end
+	}
+	sb.WriteString(s[pos:])
+	return sb.String(), nil
 }

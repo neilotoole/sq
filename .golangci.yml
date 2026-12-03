@@ -66,7 +66,7 @@ linters:
     exhaustive:
       check:
         - switch
-        - map
+        - mapliteral
     funlen:
       lines: 175
       statements: 100
@@ -345,12 +345,19 @@ linters:
         - github.com/jmoiron/sqlx
   exclusions:
     generated: lax
+    # The legacy preset is deliberately absent: it also suppresses staticcheck
+    # SA4011 (ineffective break statement), which hid #1212. The gosec rule
+    # below keeps the parts of legacy that the codebase still relies on.
     presets:
       - comments
       - common-false-positives
-      - legacy
       - std-error-handling
     rules:
+      # From the legacy preset. G104 (unhandled error) duplicates errcheck,
+      # which has its own exclusions; G301 flags 0o777 dirs that umask narrows.
+      - linters:
+          - gosec
+        text: "G104|G301"
       - linters:
           - lll
         source: ^//\s*go:generate\s

@@ -122,13 +122,17 @@ func UniqPrefix(s string) string {
 }
 
 const (
-	// charsetAlphanumericLower is a set of characters to generate from. Note
-	// that ambiguous chars such as "i" or "j" are excluded.
-	charsetAlphanumericLower = "abcdefghkrstuvwxyz2345689"
+	// CharsetAlphanumericLower is the character set from which [UniqN] (and
+	// thus [Uniq8], [UniqSuffix], [UniqTableName]) draws every character
+	// after the first. Ambiguous chars such as "i" or "o" are excluded.
+	// It is exported so callers that need to recognize generated names
+	// (e.g. a regex matching uniq suffixes) can derive their pattern from
+	// this single source rather than duplicating the literal.
+	CharsetAlphanumericLower = "abcdefghkrstuvwxyz2345689"
 
-	// charsetAlphaLower is similar to charsetAlphanumericLower, but
-	// without numbers.
-	charsetAlphaLower = "abcdefghkrstuvwxyz"
+	// CharsetAlphaLower is [CharsetAlphanumericLower] without digits; it is
+	// the character set for the first character of a [UniqN] token.
+	CharsetAlphaLower = "abcdefghkrstuvwxyz"
 )
 
 func stringWithCharset(length int, charset string) string {
@@ -155,9 +159,9 @@ func UniqN(length int) string {
 	case length <= 0:
 		return ""
 	case length == 1:
-		return stringWithCharset(1, charsetAlphaLower)
+		return stringWithCharset(1, CharsetAlphaLower)
 	default:
-		return stringWithCharset(1, charsetAlphaLower) + stringWithCharset(length-1, charsetAlphanumericLower)
+		return stringWithCharset(1, CharsetAlphaLower) + stringWithCharset(length-1, CharsetAlphanumericLower)
 	}
 }
 
@@ -287,6 +291,33 @@ func UniqTableName(tbl string) string {
 	tbl = strings.ReplaceAll(tbl, "/", "_")
 
 	return tbl
+}
+
+// uniqTableNameSuffixRegex matches the suffix that [UniqTableName] appends:
+// a double underscore followed by a [Uniq8] value, i.e. a lower-case letter
+// and seven lower-case alphanumerics. Keep in sync with [UniqTableName].
+//
+// The match is case-insensitive, because Oracle upper-cases unquoted
+// identifiers, and its tests pass [UniqTableName] values through
+// strings.ToUpper.
+var uniqTableNameSuffixRegex = regexp.MustCompile(`(?i)__[a-z][a-z0-9]{7}$`)
+
+// HasUniqTableNameSuffix reports whether s ends with the unique suffix
+// appended by [UniqTableName], in any letter case.
+//
+// It exists for tests that count objects in a shared database: test binaries
+// for different packages run concurrently, so a test that asserts an exact
+// count can observe another package's transient table or view before its
+// cleanup runs. Filtering with this func keeps the exact-count assertion,
+// rather than weakening it to a lower bound. A test that derives an object
+// name from a [UniqTableName] value must keep the unique token last (for
+// example, UniqTableName("foo_view") rather than UniqTableName("foo")+"_v"),
+// or this func won't match it.
+//
+// Note that it matches on shape alone: a real table whose name happens to end
+// in that pattern would also match.
+func HasUniqTableNameSuffix(s string) bool {
+	return uniqTableNameSuffixRegex.MatchString(s)
 }
 
 // SanitizeAlphaNumeric replaces any non-alphanumeric

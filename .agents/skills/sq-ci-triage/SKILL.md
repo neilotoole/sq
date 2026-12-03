@@ -201,11 +201,14 @@ status first. Server-backed driver tests skip silently without their `SQ_TEST_SR
 
 ### Green PR checks are not proof
 
-A pull request runs the fast loop only: `lint`, `test-nix` with `-short` on Linux and macOS,
+A pull request runs the fast loop: `lint`, `test-nix` with `-short` on Linux and macOS,
 `test-windows-smoke`, `format`, dependency review, plus the touched driver's bookend legs. These do
-**not** run on a PR:
+**not** run on most PRs:
 
-- `test-windows-full`, the full Windows suite, which is where most of this repo's flakes appear.
+- `test-windows-full`, the full Windows suite, which is where most of this repo's flakes appear. It
+  runs on a PR only when the PR touches `drivers/`, `libsq/files/` or `.github/workflows/main.yml`
+  (the `changes` job in `main.yml`, #1436). A fix in `testh/`, `cli/` or anywhere else does not
+  trigger it.
 - The DB matrix beyond the touched driver's bookends.
 - `Coverage`, `CodeQL`, and the nightly live-network test (`SQ_TEST_NETWORK`, gh #1158).
 
@@ -227,7 +230,7 @@ the next: Main Pipeline cancels in-progress runs on non-`master` branches.
 Main Pipeline dispatch only proves failures in Main Pipeline. Two others need a different run:
 
 - **A DB matrix leg** (`run / test <engine>:<tag>`). Dispatch DB integration with the failing
-  engine and tag. Each engine input takes tags or `latest`, `oldest`, `bookends` or `all`. For a
+  engine and tag. Each engine input takes tags or `latest`, `newest`, `oldest`, `bookends` or `all`. For a
   change that could affect every engine, dispatch `db-scheduled.yml` with `-f mode=bookends`.
 
   ```bash
