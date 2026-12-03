@@ -1231,45 +1231,25 @@ type sweepState struct {
 	done bool
 }
 
-// sweepDropsSelected reports whether the driver's DropTable, given the
-// selected table name unqualified, drops that same table. Oracle's DropTable
-// upper-cases the name, so it holds there only for a name that's already
-// upper-case. This check doesn't depend on session settings, unlike the
-// query's own UPPER comparison (see staleScratchTableQuery).
-func sweepDropsSelected(typ drivertype.Type, name string) bool {
-	if typ == drivertype.Oracle {
-		return name == strings.ToUpper(name)
-	}
-	return true
-}
-
 // staleScratchTableQuery returns a query that selects the names of tables
 // created more than an hour ago in the current schema, or empty string if
-// typ doesn't expose table creation time (e.g. Postgres, SQLite, rqlite).
-// "Current schema" is each backend's analogue of where unqualified table
-// names resolve: MySQL and ClickHouse scope to the current database, MSSQL
-// to the caller's default schema, and Oracle to the session's current
-// schema.
+// typ isn't swept. "Current schema" is each backend's analogue of where
+// unqualified table names resolve: MySQL and ClickHouse scope to the current
+// database, and MSSQL to the caller's default schema.
 //
 // Each query must select exactly the tables that the driver's DropTable
-// will drop when given the returned name, unqualified:
+// drops when given the returned name, unqualified. In particular, only base
+// tables: ClickHouse lists views, materialized views and dictionaries in
+// system.tables, and DROP TABLE doesn't drop a view.
 //
-//   - Only base tables. ClickHouse lists views, materialized views and
-//     dictionaries in system.tables, and DROP TABLE doesn't drop a view.
-//     Oracle backs each materialized view with a table of the same name,
-//     which DROP TABLE refuses (ORA-12083).
-//   - Oracle: only upper-case names. Oracle's DropTable upper-cases the
-//     name, so for a quoted lower-case table it would drop a different,
-//     upper-case table of the same name. The harness creates its tables
-//     unquoted, so Oracle stores their names upper-case. The query's
-//     UPPER comparison follows the session's NLS_COMP and NLS_SORT, which
-//     can make it case-insensitive, so sweepDropsSelected repeats the
-//     check in Go before each drop.
-//   - Oracle: only when the session's current schema is the login user's.
-//     isSakilaDB checks for the sakila tables via TableExists, which reads
-//     the login user's schema; a session whose current schema was changed
-//     (ALTER SESSION SET CURRENT_SCHEMA, or a logon trigger) could
-//     otherwise pass that check in one schema and be swept in another.
+// Not swept:
+//
+//   - Postgres, SQLite and rqlite, which don't expose table creation time.
+//   - Oracle. Its DropTable upper-cases the name, and its catalog
+//     comparisons follow session settings (NLS_COMP, NLS_SORT, the current
+//     schema), so making the selected table provably the dropped one takes
+//     several session-dependent safeguards. Leftover Oracle scratch tables
+//     on a long-lived container aren't reaped.
 func staleScratchTableQuery(typ drivertype.Type) string {
 	switch typ { //nolint:exhaustive
 	case drivertype.MySQL:
@@ -1283,17 +1263,6 @@ WHERE schema_id = SCHEMA_ID() AND create_date < DATEADD(HOUR, -1, SYSDATETIME())
 		return `SELECT name FROM system.tables WHERE database = currentDatabase()
 AND NOT is_temporary AND engine NOT IN ('View', 'MaterializedView', 'Dictionary')
 AND metadata_modification_time < now() - INTERVAL 1 HOUR`
-	case drivertype.Oracle:
-		return `SELECT o.object_name FROM all_objects o
-WHERE o.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
-  AND o.owner = SYS_CONTEXT('USERENV', 'SESSION_USER')
-  AND o.object_type = 'TABLE'
-  AND o.object_name = UPPER(o.object_name)
-  AND o.created < SYSDATE - 1/24
-  AND NOT EXISTS (
-    SELECT 1 FROM all_mviews m
-    WHERE m.owner = o.owner AND m.mview_name = o.object_name
-  )`
 	default:
 		return ""
 	}
@@ -1312,8 +1281,8 @@ WHERE o.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
 // generated-name pattern and whose creation time (per backend metadata) is
 // more than an hour old. The age threshold ensures the sweep never races a
 // concurrently running test process: no test keeps a scratch table alive
-// for anywhere near that long. Backends that don't expose table creation
-// time (Postgres, rqlite) are not swept.
+// for anywhere near that long. Only MySQL, SQL Server and ClickHouse are
+// swept (see staleScratchTableQuery).
 //
 // The sweep drops tables, and the name pattern and age show only that a
 // table looks harness-generated, not that the harness created it. A
@@ -1404,7 +1373,7 @@ func (h *Helper) doSweepStaleScratchTables(src *source.Source, query string) boo
 			log.Warn("Scratch table sweep: scan failed", lga.Err, err)
 			return false
 		}
-		if staleScratchTableNameRe.MatchString(name) && sweepDropsSelected(src.Type, name) {
+		if staleScratchTableNameRe.MatchString(name) {
 			stale = append(stale, name)
 		}
 	}

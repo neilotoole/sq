@@ -101,28 +101,3 @@ func TestSweepStaleScratchTables_OffByDefault(t *testing.T) {
 		})
 	}
 }
-
-// TestSweepDropsSelected verifies the Go-side check that keeps the Oracle
-// sweep from passing a lower-case name to Oracle's upper-casing DropTable,
-// which would drop a different table. Other backends drop the name as given.
-func TestSweepDropsSelected(t *testing.T) {
-	testCases := []struct {
-		typ  drivertype.Type
-		name string
-		want bool
-	}{
-		{typ: drivertype.Oracle, name: "ACTOR__ABCDEFGH", want: true},
-		{typ: drivertype.Oracle, name: "actor__abcdefgh", want: false},
-		{typ: drivertype.Oracle, name: "Actor__ABCDEFGH", want: false},
-		{typ: drivertype.MySQL, name: "actor__abcdefgh", want: true},
-		{typ: drivertype.MySQL, name: "ACTOR__ABCDEFGH", want: true},
-		{typ: drivertype.MSSQL, name: "actor__abcdefgh", want: true},
-		{typ: drivertype.ClickHouse, name: "actor__abcdefgh", want: true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(string(tc.typ)+"/"+tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, sweepDropsSelected(tc.typ, tc.name))
-		})
-	}
-}

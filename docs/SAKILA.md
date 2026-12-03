@@ -147,8 +147,9 @@ start fresh for each run don't need it.
 > that shape. The only other check is that the schema holds the sakila `actor`, `film_actor` and
 > `payment` tables, which a copy of sakila with your own tables added also passes.
 
-The sweep works on MySQL, SQL Server, ClickHouse and Oracle. Postgres and rqlite don't record when
-a table was created, so they're skipped.
+The sweep works on MySQL, SQL Server and ClickHouse. Postgres and rqlite don't record when a table
+was created, and Oracle's case and session rules make it hard to be sure the dropped table is the
+one selected, so those three are skipped.
 
 ## CI
 
