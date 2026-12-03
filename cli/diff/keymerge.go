@@ -10,7 +10,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -69,35 +68,6 @@ func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 // positional alignment instead.
 func keyColEligible(c *metadata.Column) bool {
 	return c != nil && c.Kind == kind.Int && !c.Nullable && !strings.ContainsAny(c.Name, `"\`)
-}
-
-// keyMergeDriverEligible reports whether a driver of type typ returns integer
-// key values exactly, as key-aware merging requires: the merge assumes that the
-// decoded keys keep the equality and order the database sorted them by.
-//
-// rqlite doesn't: it returns query results as JSON, and gorqlite decodes every
-// JSON number as float64 before the driver converts an integer column back to
-// int64. An integer beyond 2^53 loses precision, so two distinct keys can
-// decode to the same value, and the rows of a composite key then arrive out of
-// the merge's order. Tables on rqlite fall back to positional alignment.
-func keyMergeDriverEligible(typ drivertype.Type) bool {
-	return typ != drivertype.Rqlite
-}
-
-// keyMergeSourcesEligible reports whether the source of each td uses a driver
-// that supports key-aware merging (see keyMergeDriverEligible). A source that
-// can't be found in coll is treated as ineligible.
-func keyMergeSourcesEligible(coll *source.Collection, tds ...source.Table) bool {
-	if coll == nil {
-		return false
-	}
-	for _, td := range tds {
-		src, err := coll.Get(td.Handle)
-		if err != nil || !keyMergeDriverEligible(src.Type) {
-			return false
-		}
-	}
-	return true
 }
 
 // pkColIndexes maps PK column names to their positions in a record described by
@@ -220,6 +190,15 @@ func mergeRecordsByKey(ctx context.Context, left, right <-chan record.Record,
 // and idxs2[i] will differ. It returns an error if any keyed value is not an
 // int64 (which should not happen for an integer-kind PK column, but is guarded
 // so a surprising value triggers a clean error rather than a panic).
+//
+// The merge is only correct if these int64 values keep the equality and order
+// the database sorted the rows by. That holds for every driver except rqlite:
+// rqlite returns results as JSON, and gorqlite decodes every number as float64,
+// so an integer key beyond 2^53 loses precision. Two distinct keys can then
+// compare as equal, or the rows of a composite key arrive out of order, and the
+// diff reports rows as changed, added or removed when they aren't. This is
+// accepted until gorqlite decodes numbers exactly, which is planned upstream;
+// ordinary key values are unaffected. See coerceFloat64 in drivers/rqlite.
 func compareIntKey(rec1, rec2 record.Record, idxs1, idxs2 []int) (int, error) {
 	for i, idx1 := range idxs1 {
 		v1, ok := rec1[idx1].(int64)

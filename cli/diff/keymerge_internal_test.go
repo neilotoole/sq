@@ -11,7 +11,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -101,32 +100,6 @@ func TestPKMergeKey(t *testing.T) {
 		require.True(t, ok, name)
 		require.Equal(t, []string{name}, names)
 	}
-}
-
-func TestKeyMergeDriverEligible(t *testing.T) {
-	// rqlite decodes integers via float64, so it can't preserve int64 keys.
-	require.False(t, keyMergeDriverEligible(drivertype.Rqlite))
-	for _, typ := range []drivertype.Type{
-		drivertype.SQLite, drivertype.Pg, drivertype.MySQL, drivertype.MSSQL, drivertype.DuckDB,
-	} {
-		require.True(t, keyMergeDriverEligible(typ), typ)
-	}
-}
-
-func TestKeyMergeSourcesEligible(t *testing.T) {
-	coll := &source.Collection{}
-	require.NoError(t, coll.Add(&source.Source{Handle: "@sl", Type: drivertype.SQLite, Location: "sqlite3:///a.db"}))
-	require.NoError(t, coll.Add(&source.Source{Handle: "@rq", Type: drivertype.Rqlite, Location: "rqlite://localhost"}))
-
-	sl := source.Table{Handle: "@sl", Name: "t"}
-	rq := source.Table{Handle: "@rq", Name: "t"}
-	missing := source.Table{Handle: "@missing", Name: "t"}
-
-	require.True(t, keyMergeSourcesEligible(coll, sl, sl))
-	require.False(t, keyMergeSourcesEligible(coll, sl, rq))
-	require.False(t, keyMergeSourcesEligible(coll, rq, sl))
-	require.False(t, keyMergeSourcesEligible(coll, sl, missing))
-	require.False(t, keyMergeSourcesEligible(nil, sl, sl))
 }
 
 func TestPKColIndexes(t *testing.T) {

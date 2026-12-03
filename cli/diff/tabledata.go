@@ -96,8 +96,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
 	if md1, md2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2); mdErr == nil {
-		names, ok := pkMergeKey(md1, md2)
-		if ok && keyMergeSourcesEligible(cfg.Run.Config.Collection, td1, td2) {
+		if names, ok := pkMergeKey(md1, md2); ok {
 			pkColNames = names
 		}
 	} else {

@@ -795,18 +795,16 @@ func TestDiff_Data_PKAlignColumnOrder(t *testing.T) {
 // reporting actor_id as nullable) and thereby silently falls back to
 // positional alignment, which cascades.
 //
-// Three drivers currently fall back, for reasons unrelated to the driver's
+// Two drivers currently fall back, for reasons unrelated to the driver's
 // nullability reporting, and are pinned here so that a change in either
 // direction is noticed:
 //
 //   - ClickHouse doesn't report its sort key as a primary key.
 //   - Oracle reports the key column as ACTOR_ID, which doesn't match SQLite's
 //     actor_id; key-aware merging requires identical key column names.
-//   - rqlite decodes integers via float64, which loses precision beyond 2^53,
-//     so its tables are never matched by key.
 func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 	const wantRemoved = 5
-	wantFallback := map[string]bool{sakila.CH: true, sakila.Ora: true, sakila.RQ: true}
+	wantFallback := map[string]bool{sakila.CH: true, sakila.Ora: true}
 
 	for _, handle := range sakila.SQLAll() {
 		t.Run(tu.Name(handle), func(t *testing.T) {

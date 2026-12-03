@@ -18,9 +18,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#947]: [`sq diff --data`](https://sq.io/docs/diff#row-matching) now matches rows by primary key
   when both tables have a non-nullable integer primary key, so an inserted or deleted row is
   reported as a single added or removed row. Previously rows were compared by position, and one
-  inserted row made every row after it show as changed. Tables without a usable key, and tables on
-  rqlite, are still compared by position, and the output now says so. When [`--stop`](https://sq.io/docs/diff#--stop) cuts the diff short,
-  the output now ends with a note saying more differences exist.
+  inserted row made every row after it show as changed. Tables without a usable key are still
+  compared by position, and the output now says so. When
+  [`--stop`](https://sq.io/docs/diff#--stop) cuts the diff short, the output now ends with a note
+  saying more differences exist.
 
 - [#947]: [`sq inspect`](https://sq.io/docs/inspect) now reports a SQLite or rqlite rowid alias
   column, such as `id INTEGER PRIMARY KEY`, as not nullable, even without an explicit `NOT NULL`.

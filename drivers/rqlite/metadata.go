@@ -424,6 +424,11 @@ func newRecordFromScanRow(meta record.Meta, row []any) (rec record.Record) {
 //
 // Unknown kinds pass through as float64 and have the kind set to
 // Float, mirroring the original behavior.
+//
+// The float64 round trip loses precision for an integer beyond 2^53,
+// which also affects sq diff --data: it matches rows by integer primary
+// key, and two distinct large keys can decode to the same int64. This is
+// accepted until gorqlite decodes numbers exactly (planned upstream).
 func coerceFloat64(meta record.Meta, i int, v float64) any {
 	switch meta[i].Kind() { //nolint:exhaustive
 	case kind.Int:

@@ -88,8 +88,7 @@ $ sq diff @sakila/staging.actor @sakila/prod.actor --data
 When both tables have a primary key with the same key columns on each side, and every key column
 is an integer that can't be NULL, `sq diff` matches rows by key. A row whose key is in only one
 table is shown as added (`+`) or removed (`-`), and a row whose key is in both tables but whose
-values differ is shown as changed. Tables on [rqlite](/docs/drivers/rqlite) are always compared
-by position.
+values differ is shown as changed.
 
 For example, if staging is missing actor `2`, only that row is reported, and the rows after it
 still line up:

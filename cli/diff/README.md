@@ -69,16 +69,14 @@ the way a merge join does, with one record of lookahead per side:
 - key in both, values differ: changed (`-old`, `+new`)
 - key in both, values equal: unchanged (context only)
 
-The eligibility check is `pkMergeKey`, plus `keyMergeSourcesEligible` for the driver. A primary
-key is usable only if:
+The eligibility check is `pkMergeKey`. A primary key is usable only if:
 
 - both tables have one, over the same set of column names. Key columns are matched by name, so
   the table column order doesn't matter. Both queries are ordered by the key columns in the left
   table's column order;
 - every key column is an integer (`kind.Int`);
 - no key column is nullable;
-- no key column name contains `"` or `\`;
-- neither source is rqlite.
+- no key column name contains `"` or `\`.
 
 The integer rule exists because the merge is only correct if the database's `ORDER BY` order
 matches the order `compareIntKey` uses in process. Integer ordering is the same on every
@@ -96,9 +94,10 @@ The name rule exists because the `order_by` selector is SLQ, and the SLQ parser 
 quoted selector: `."a\"b"` reaches the SQL renderer as `a\"b`. The resulting `ORDER BY` names a
 column that doesn't exist, which SQLite treats as a string literal, so the rows arrive unsorted.
 
-The rqlite rule exists because the merge relies on the decoded key values keeping the database's
-equality and order. rqlite returns results as JSON, and gorqlite decodes every number as
-`float64`, so integers beyond 2^53 lose precision and distinct keys can decode as equal.
+The merge also relies on the decoded key values keeping the database's equality and order. On
+rqlite that doesn't hold for very large keys: rqlite returns results as JSON, and gorqlite
+decodes every number as `float64`, so integers beyond 2^53 lose precision and distinct keys can
+decode as equal. This is accepted for now (see [Known limitations](#known-limitations)).
 
 ### Positional matching
 
@@ -170,7 +169,9 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 - Only integer keys are used for key-aware matching. Other key types fall back to positional.
 - Key column names containing `"` or `\` fall back, until the SLQ parser unescapes quoted
   selectors.
-- rqlite tables always fall back, until integers are decoded without going through `float64`.
+- On rqlite, integer key values beyond 2^53 lose precision (gorqlite decodes numbers as
+  `float64`), so key matching can misreport rows for such keys. An exact decode is planned in
+  gorqlite.
 - Key column names must match exactly, so Oracle (which reports upper-case names) falls back
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
