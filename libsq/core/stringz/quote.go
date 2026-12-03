@@ -73,6 +73,51 @@ func SingleQuote(s string) string {
 	return sb.String()
 }
 
+// EncodeStringLiteral returns s as a SLQ STRING token: double-quoted, with
+// `"`, `\` and control characters backslash-escaped. It is the inverse of
+// DecodeStringLiteralBody, and is the way to put an arbitrary name into a
+// SLQ query, for example as a quoted selector:
+//
+//	path\name  -->  "path\\name"
+//	a"b        -->  "a\"b"
+//
+// Iteration is byte-based because all escaped characters are ASCII;
+// multi-byte UTF-8 sequences pass through unchanged.
+func EncodeStringLiteral(s string) string {
+	const hex = "0123456789abcdef"
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	_ = b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '"', '\\':
+			_ = b.WriteByte('\\')
+			_ = b.WriteByte(c)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if c < 0x20 {
+				b.WriteString(`\u00`)
+				_ = b.WriteByte(hex[c>>4])
+				_ = b.WriteByte(hex[c&0xf])
+				continue
+			}
+			_ = b.WriteByte(c)
+		}
+	}
+	_ = b.WriteByte('"')
+	return b.String()
+}
+
 // DecodeStringLiteralBody decodes the body of a SLQ STRING token (the
 // characters between the surrounding double quotes), translating the
 // backslash escapes permitted by grammar/SLQ.g4 (\", \\, \/, \b, \f, \n,
