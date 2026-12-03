@@ -97,6 +97,7 @@ CREATE TABLE coltypes (
   col_expr_now64_3_d DateTime64(3) DEFAULT now64(3),
   col_expr_today_d Date DEFAULT today(),
   col_expr_generate_uuid_v4_d UUID DEFAULT generateUUIDv4(),
+  col_expr_generate_uuid_v7_d UUID DEFAULT generateUUIDv7(),
   col_expr_rand_d UInt32 DEFAULT rand(),
   col_expr_current_user_d String DEFAULT currentUser(),
   col_expr_seven_d Int32 DEFAULT 1 + 6,

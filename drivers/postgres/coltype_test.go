@@ -290,6 +290,11 @@ var pgTypeCases = []typetest.Case{
 		"uuid", kind.UUID).
 		WithMinVer("v13.0.0").
 		WithWantDefault("gen_random_uuid()"),
+	// uuidv7() is time-ordered. It was added in Postgres 18.
+	typetest.NewExprCase("expr_uuidv7", "UUID", "uuidv7()", typetest.NotNullOf[string](), "uuid",
+		"uuid", kind.UUID).
+		WithMinVer("v18.0.0").
+		WithWantDefault("uuidv7()"),
 	// The value is the connecting user's name, so it's checked only as a
 	// string.
 	typetest.NewExprCase("expr_current_user", "TEXT", "current_user", typetest.NotNullOf[string](), "text", "text",

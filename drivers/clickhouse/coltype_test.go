@@ -245,6 +245,10 @@ var chTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_generate_uuid_v4", "UUID", "generateUUIDv4()", typetest.NotNullOf[string](), "UUID",
 		"UUID", kind.UUID).
 		WithWantDefault("generateUUIDv4()"),
+	typetest.NewExprCase("expr_generate_uuid_v7", "UUID", "generateUUIDv7()", typetest.NotNullOf[string](), "UUID",
+		"UUID", kind.UUID).
+		WithMinVer("v24.5.0").
+		WithWantDefault("generateUUIDv7()"),
 	typetest.NewExprCase("expr_rand", "UInt32", "rand()", typetest.NotNullOf[int64](), "UInt32", "UInt32", kind.Int).
 		WithWantDefault("rand()"),
 	// currentUser() is the connecting user.

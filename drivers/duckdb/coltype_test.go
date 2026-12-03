@@ -232,6 +232,9 @@ var duckTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_gen_random_uuid", "UUID", "gen_random_uuid()", typetest.NotNullOf[string](),
 		"UUID", "UUID", kind.UUID).
 		WithWantDefault("gen_random_uuid()"),
+	typetest.NewExprCase("expr_uuidv7", "UUID", "uuidv7()", typetest.NotNullOf[string](),
+		"UUID", "UUID", kind.UUID).
+		WithWantDefault("uuidv7()"),
 	typetest.NewExprCase("expr_random", "DOUBLE", "random()", typetest.NotNullOf[float64](),
 		"DOUBLE", "DOUBLE", kind.Float).
 		WithWantDefault("random()"),
