@@ -48,6 +48,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#372]: On Windows, shell completion of a file path for
+  [`sq add`](https://sq.io/docs/cmd/add) stopped after the first directory: completing
+  `sqlite3://data/` offered no files. The
+  [PowerShell completion docs](https://sq.io/docs/cmd/completion-powershell) now explain how to
+  set up completion, and why a handle must be written as `` `@sakila `` or quoted in PowerShell.
 - [#947]: `sq diff --data` hung when a table existed in only one of the two sources. That table is
   now treated as empty, so its rows are shown as removed or added. This also affected diffing two
   whole sources, such as `sq diff @a @b --data`, whenever they had different tables.
@@ -1775,6 +1780,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#338]: https://github.com/neilotoole/sq/issues/338
 [#340]: https://github.com/neilotoole/sq/pull/340
 [#353]: https://github.com/neilotoole/sq/issues/353
+[#372]: https://github.com/neilotoole/sq/issues/372
 [#415]: https://github.com/neilotoole/sq/issues/415
 [#437]: https://github.com/neilotoole/sq/issues/437
 [#445]: https://github.com/neilotoole/sq/issues/445
