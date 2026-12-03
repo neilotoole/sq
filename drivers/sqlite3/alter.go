@@ -198,8 +198,8 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 // replaced: the rest of the column definition, including any COLLATE
 // clause, is kept. Thus a UUID column changed to another kind keeps its
 // "COLLATE NOCASE" (so a filter in either case still matches the UUIDs it
-// already holds), an untouched UUID column keeps "UUID COLLATE NOCASE",
-// and a column changed to UUID gets "UUID COLLATE NOCASE", as it would
+// already holds), an untouched UUID column keeps "UUID TEXT COLLATE NOCASE",
+// and a column changed to UUID gets "UUID TEXT COLLATE NOCASE", as it would
 // from CREATE TABLE.
 func alterColTypeReplacement(knd kind.Kind) string {
 	if knd == kind.UUID {

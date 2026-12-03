@@ -47,7 +47,7 @@ func isNativeUUIDType(typ drivertype.Type) bool {
 }
 
 // isSQLiteFamily returns true for SQLite and rqlite, which store UUIDs as
-// text in a "UUID COLLATE NOCASE" column.
+// text in a "UUID TEXT COLLATE NOCASE" column.
 func isSQLiteFamily(typ drivertype.Type) bool {
 	return typ == drivertype.SQLite || typ == drivertype.Rqlite
 }
@@ -77,7 +77,7 @@ func wantUUIDColType(src *source.Source) string {
 		return "UUID"
 	case drivertype.SQLite, drivertype.Rqlite:
 		// PRAGMA table_xinfo reports the declared type without the collation.
-		return "UUID"
+		return "UUID TEXT"
 	case drivertype.MySQL:
 		// Also MariaDB.
 		return "char(36)"
@@ -280,7 +280,7 @@ func TestKindUUID_Insert(t *testing.T) {
 
 // TestKindUUID_CrossSourceJoin joins a native UUID column to a SQLite TEXT
 // column holding the same values. A cross-source join runs in the scratch
-// SQLite DB, where the UUID column is created as "UUID COLLATE NOCASE" and
+// SQLite DB, where the UUID column is created as "UUID TEXT COLLATE NOCASE" and
 // the TEXT column keeps the default BINARY collation.
 //
 // This also pins behavior for the planned DuckDB scratch DB, where comparing

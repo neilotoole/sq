@@ -816,3 +816,46 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	}
 	require.Equal(t, want, tr.BindCSV())
 }
+
+// TestIngestKindUUIDNonUUIDText verifies that a non-UUID cell beyond the
+// sample, in a column detected as kind.UUID, is stored unchanged. The cell
+// 00123 looks like a number: the UUID column in the ingest cache must have
+// TEXT affinity, or SQLite would store it as the integer 123.
+func TestIngestKindUUIDNonUUIDText(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_nonuuid_xlsx"
+		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{uuid1}))
+	// SetCellStr stores 00123 as a string cell, so excelize doesn't turn
+	// it into the number 123.
+	require.NoError(t, xf.SetCellStr(sheet, "A2", "00123"))
+	fp := filepath.Join(t.TempDir(), "uuid_nonuuid.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, "--ingest.header=false", fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", handle,
+		driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("A")
+	require.NotNil(t, col)
+	require.Equal(t, kind.UUID, col.Kind)
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--json", handle+"."+sheet))
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+	require.Equal(t, []map[string]any{{"A": uuid1}, {"A": "00123"}}, got)
+}

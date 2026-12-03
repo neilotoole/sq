@@ -25,18 +25,18 @@ func (r *execRecorder) ExecContext(_ context.Context, query string, _ ...any) (s
 }
 
 func TestKindUUID_CreateTable(t *testing.T) {
-	require.Equal(t, "UUID", DBTypeForKind(kind.UUID))
+	require.Equal(t, "UUID TEXT", DBTypeForKind(kind.UUID))
 
 	stmt := buildCreateTableStmt(&schema.Table{
 		Name: "t",
 		Cols: []*schema.Column{{Name: "id", Kind: kind.UUID, NotNull: true, HasDefault: true}},
 	})
-	require.Contains(t, stmt, `"id" UUID COLLATE NOCASE DEFAULT '00000000-0000-0000-0000-000000000000' NOT NULL`)
+	require.Contains(t, stmt, `"id" UUID TEXT COLLATE NOCASE DEFAULT '00000000-0000-0000-0000-000000000000' NOT NULL`)
 }
 
 func TestKindUUID_AlterTableAddColumn(t *testing.T) {
 	rec := &execRecorder{}
 	d := &driveri{}
 	require.NoError(t, d.AlterTableAddColumn(context.Background(), rec, "t", "id", kind.UUID))
-	require.Contains(t, rec.query, "UUID COLLATE NOCASE")
+	require.Contains(t, rec.query, "UUID TEXT COLLATE NOCASE")
 }

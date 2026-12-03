@@ -100,7 +100,7 @@ func TestDBTypeForKind(t *testing.T) {
 		kind.Datetime: "DATETIME",
 		kind.Date:     "DATE",
 		kind.Time:     "TIME",
-		kind.UUID:     "UUID",
+		kind.UUID:     "UUID TEXT",
 		kind.Unknown:  "TEXT",
 		kind.Null:     "TEXT",
 	}
@@ -140,6 +140,12 @@ func TestKindFromDBTypeName(t *testing.T) {
 		"someText":     kind.Text, // affinity rule: contains "TEXT"
 		"longCLOB":     kind.Text, // affinity rule: contains "CLOB"
 		"weirdBLOBish": kind.Bytes,
+		"UUID":         kind.UUID,
+		"uuid":         kind.UUID,
+		"UUID TEXT":    kind.UUID,
+		"uuid text":    kind.UUID,
+		"UUID  TEXT":   kind.UUID,
+		"UUID\nTEXT":   kind.UUID,
 	}
 	for dbType, want := range testCases {
 		t.Run(dbType, func(t *testing.T) {

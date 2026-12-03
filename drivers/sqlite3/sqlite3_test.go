@@ -1592,56 +1592,71 @@ func TestDBSemver(t *testing.T) {
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
 }
 
-// TestUUIDColumn checks how a column declared UUID reads back. Text passes
-// through unchanged, including a 16-character string; only an actual 16-byte
-// BLOB is converted to canonical text. Other blobs and integers pass through.
+// TestUUIDColumn checks how a UUID column reads back, for a column declared
+// plain UUID (as in a user database) and for one declared UUID TEXT (as sq
+// creates it). Text passes through unchanged, including a 16-character
+// string; only an actual 16-byte BLOB is converted to canonical text. Other
+// blobs and integers pass through. The UUID TEXT column has TEXT affinity,
+// so the integer 123 is stored, and read back, as the text "123".
 func TestUUIDColumn(t *testing.T) {
-	th := testh.New(t)
-	src := &source.Source{
-		Handle:   "@test_uuid",
-		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	testCases := []struct {
+		decl  string
+		want5 any
+	}{
+		{decl: "UUID", want5: int64(123)},
+		{decl: "UUID TEXT COLLATE NOCASE", want5: "123"},
 	}
 
-	grip := th.Open(src)
-	db, err := grip.DB(th.Context)
-	require.NoError(t, err)
+	for _, tc := range testCases {
+		t.Run(tc.decl, func(t *testing.T) {
+			th := testh.New(t)
+			src := &source.Source{
+				Handle:   "@test_uuid",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+			}
 
-	_, err = db.ExecContext(th.Context, `CREATE TABLE t (id INTEGER, u UUID)`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(th.Context, `INSERT INTO t VALUES
+			grip := th.Open(src)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+
+			_, err = db.ExecContext(th.Context, `CREATE TABLE t (id INTEGER, u `+tc.decl+`)`)
+			require.NoError(t, err)
+			_, err = db.ExecContext(th.Context, `INSERT INTO t VALUES
 (1, '01234567-89AB-CDEF-0123-456789ABCDEF'),
 (2, X'0123456789abcdef0123456789abcdef'),
 (3, 'abcdefghijklmnop'),
 (4, X'0123456789abcdef0123456789abcd'),
 (5, 123),
 (6, NULL)`)
-	require.NoError(t, err)
+			require.NoError(t, err)
 
-	sink, err := th.QuerySQL(src, nil, "SELECT u FROM t ORDER BY id")
-	require.NoError(t, err)
-	require.Len(t, sink.Recs, 6)
-	require.Equal(t, kind.UUID, sink.RecMeta[0].Kind())
+			sink, err := th.QuerySQL(src, nil, "SELECT u FROM t ORDER BY id")
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 6)
+			require.Equal(t, kind.UUID, sink.RecMeta[0].Kind())
 
-	got := make([]any, len(sink.Recs))
-	for i, rec := range sink.Recs {
-		got[i] = rec[0]
+			got := make([]any, len(sink.Recs))
+			for i, rec := range sink.Recs {
+				got[i] = rec[0]
+			}
+
+			require.Equal(t, []any{
+				"01234567-89AB-CDEF-0123-456789ABCDEF",
+				"01234567-89ab-cdef-0123-456789abcdef",
+				"abcdefghijklmnop",
+				[]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd},
+				tc.want5,
+				nil,
+			}, got)
+		})
 	}
-
-	require.Equal(t, []any{
-		"01234567-89AB-CDEF-0123-456789ABCDEF",
-		"01234567-89ab-cdef-0123-456789abcdef",
-		"abcdefghijklmnop",
-		[]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd},
-		int64(123),
-		nil,
-	}, got)
 }
 
 // TestDriveri_AlterTableColumnKinds_UUID verifies the UUID cases of the
-// table rebuild: an untouched UUID column keeps "UUID COLLATE NOCASE", a
+// table rebuild: an untouched UUID column keeps "UUID TEXT COLLATE NOCASE", a
 // UUID column can be changed to TEXT, and a column changed to UUID is
-// declared "UUID COLLATE NOCASE".
+// declared "UUID TEXT COLLATE NOCASE".
 func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
 	const (
 		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
@@ -1684,8 +1699,8 @@ func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
 	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
 		[]string{"n"}, []kind.Kind{kind.Text}))
 	ddl := readDDL()
-	require.Contains(t, ddl, `"u" UUID COLLATE NOCASE`)
-	require.Contains(t, ddl, `"v" UUID COLLATE NOCASE`)
+	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
+	require.Contains(t, ddl, `"v" UUID TEXT COLLATE NOCASE`)
 	md, err := grip.TableMetadata(th.Context, tblName)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
@@ -1695,8 +1710,10 @@ func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
 	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
 		[]string{"v", "t"}, []kind.Kind{kind.Text, kind.UUID}))
 	ddl = readDDL()
-	require.Contains(t, ddl, `"u" UUID COLLATE NOCASE`)
-	require.Contains(t, ddl, `"t" UUID COLLATE NOCASE`)
+	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
+	require.Contains(t, ddl, `"t" UUID TEXT COLLATE NOCASE`)
+	// The type is replaced whole, so v isn't left as "TEXT TEXT".
+	require.Contains(t, ddl, `"v" TEXT COLLATE NOCASE`)
 	md, err = grip.TableMetadata(th.Context, tblName)
 	require.NoError(t, err)
 	require.Equal(t, kind.UUID, md.Column("u").Kind)
@@ -1707,4 +1724,50 @@ func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
 	var gotV string
 	require.NoError(t, db.QueryRowContext(th.Context, "SELECT v FROM uuid_alter").Scan(&gotV))
 	require.Equal(t, lower, gotV)
+}
+
+// TestKindUUID_TextAffinity verifies that a kind.UUID column that sq
+// creates has TEXT affinity, whether by CREATE TABLE, by
+// AlterTableAddColumn, or by AlterTableColumnKinds. A non-UUID value that
+// looks like a number, such as 00123, must be stored unchanged as text.
+// A column declared plain UUID would have NUMERIC affinity, and would store
+// 00123 as the integer 123.
+func TestKindUUID_TextAffinity(t *testing.T) {
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@test",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	}
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const tblName = "uuid_affinity"
+	tblDef := schema.NewTable(tblName, []string{"created", "altered"},
+		[]kind.Kind{kind.UUID, kind.Text})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tblName, "added", kind.UUID))
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"altered"}, []kind.Kind{kind.UUID}))
+
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	for _, col := range []string{"created", "altered", "added"} {
+		require.Equal(t, kind.UUID, md.Column(col).Kind, col)
+	}
+
+	_, err = db.ExecContext(th.Context,
+		`INSERT INTO uuid_affinity (created, altered, added) VALUES (?, ?, ?)`,
+		"00123", "00123", "00123")
+	require.NoError(t, err)
+
+	for _, col := range []string{"created", "altered", "added"} {
+		var gotType, gotVal string
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT typeof(%s), %s FROM uuid_affinity", col, col)).Scan(&gotType, &gotVal))
+		require.Equal(t, "text", gotType, col)
+		require.Equal(t, "00123", gotVal, col)
+	}
 }
