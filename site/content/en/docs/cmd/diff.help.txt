@@ -95,30 +95,30 @@ Examples:
   $ sq diff @prod/sakila @staging/sakila --data --stop 0
 
 Flags:
-  -U, --unified int     Generate diffs with <n> lines of context (default 3)
-  -n, --stop int        Stop after <n> differences (default 3)
-  -f, --format string   Output format (json, csv…) when comparing data (default "text")
-  -O, --overview        Compare source overview
-  -B, --dbprops         Compare DB properties
-  -S, --schema          Compare schema structure
-  -N, --counts          When comparing table schema structure, include row counts
-  -d, --data            Compare values of each data row (caution: may be slow)
-  -a, --all             Compare everything (caution: may be slow)
-      --no-cache        Don't cache ingest data
-      --help            help for diff
+  -U, --unified int             Generate diffs with <n> lines of context (default 3)
+  -n, --stop int                Stop after <n> differences (default 3)
+  -f, --format string           Output format (json, csv…) when comparing data (default "text")
+  -O, --overview[=true|false]   Compare source overview
+  -B, --dbprops[=true|false]    Compare DB properties
+  -S, --schema[=true|false]     Compare schema structure
+  -N, --counts[=true|false]     When comparing table schema structure, include row counts
+  -d, --data[=true|false]       Compare values of each data row (caution: may be slow)
+  -a, --all[=true|false]        Compare everything (caution: may be slow)
+      --no-cache[=true|false]   Don't cache ingest data
+      --help[=true|false]       help for diff
 
 Global Flags:
-      --config string         Load config from here
-      --debug.pprof string    pprof profiling mode (default "off")
-      --error.format string   Error output format (default "text")
-  -E, --error.stack           Print error stack trace to stderr
-      --expand                Resolve ${scheme:path} placeholders to their underlying values
-      --log                   Enable logging
-      --log.file string       Log file path (default "$HOME/Library/Logs/sq/sq.log")
-      --log.format string     Log output format (text or json) (default "text")
-      --log.level string      Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
-  -M, --monochrome            Don't print color output
-      --no-progress           Don't show progress bar
-      --no-redact             Don't redact passwords in output (deprecated, use --reveal)
-      --reveal                Show secret values in output (don't redact passwords; print keyring values)
-  -v, --verbose               Print verbose output
+      --config string              Load config from here
+      --debug.pprof string         pprof profiling mode (default "off")
+      --error.format string        Error output format (default "text")
+  -E, --error.stack[=true|false]   Print error stack trace to stderr
+      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
+      --log[=true|false]           Enable logging
+      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format string          Log output format (text or json) (default "text")
+      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
+  -M, --monochrome[=true|false]    Don't print color output
+      --no-progress[=true|false]   Don't show progress bar
+      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
+      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+  -v, --verbose[=true|false]       Print verbose output

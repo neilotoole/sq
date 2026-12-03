@@ -1,0 +1,9 @@
+exit=0
+
+Verification for ghcr.io/neilotoole/sq@sha256:717a17e7b310cc179034ff0228ddb9e6990bb9822a57c6eefda13b9dca3d7c6c --
+The following checks were performed on each of these signatures:
+  - The cosign claims were validated
+  - Existence of the claims in the transparency log was verified offline
+  - The code-signing certificate was verified using trusted certificate authority certificates
+
+[{"critical":{"identity":{"docker-reference":"ghcr.io/neilotoole/sq@sha256:717a17e7b310cc179034ff0228ddb9e6990bb9822a57c6eefda13b9dca3d7c6c"},"image":{"docker-manifest-digest":"sha256:717a17e7b310cc179034ff0228ddb9e6990bb9822a57c6eefda13b9dca3d7c6c"},"type":"https://sigstore.dev/cosign/sign/v1"},"optional":{}},{"critical":{"identity":{"docker-reference":"ghcr.io/neilotoole/sq@sha256:717a17e7b310cc179034ff0228ddb9e6990bb9822a57c6eefda13b9dca3d7c6c"},"image":{"docker-manifest-digest":"sha256:717a17e7b310cc179034ff0228ddb9e6990bb9822a57c6eefda13b9dca3d7c6c"},"type":"https://sigstore.dev/cosign/sign/v1"},"optional":{}}]

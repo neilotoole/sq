@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# This script attempts to install sq via apt, yum, apk, or brew.
+# This script attempts to install sq via xbps, apt, yum, apk, pacman, brew,
+# or nix.
 # Parts of the script are inspired by the get-docker.sh
 # script at https://get.docker.com
 
@@ -184,11 +185,53 @@ if command_exists brew; then
 fi
 
 # nix
-if command_exists nix-shell; then
+if command_exists nix; then
   set -e
   printf "Using nix to install sq...\n\n"
 
-  nix-shell -p sq
+  nix_cmd() {
+    nix --extra-experimental-features "nix-command flakes" "$@"
+  }
+
+  # A Nix profile is managed either by nix-env or by "nix profile". "nix
+  # profile install" converts a nix-env profile, after which nix-env refuses
+  # to use it, so match the command to the profile. Ask nix-env rather than
+  # look for the profile ourselves: Nix resolves its location from
+  # use-xdg-base-directories, XDG_STATE_HOME and NIX_STATE_HOME.
+  #
+  # - nix-env lists packages or generations: it's a nix-env profile, so use
+  #   nix-env. Without a nixpkgs channel nix-env fails, leaving the profile
+  #   as it is.
+  # - nix-env lists neither: there's no profile yet. Use nix-env if a
+  #   nixpkgs channel is available (classic installs, NixOS), else "nix
+  #   profile" (flake-only installs, such as Determinate Nix).
+  # - nix-env refuses a "nix profile" profile: use "nix profile".
+  # - nix-env fails for any other reason: show its error and stop, rather
+  #   than guess.
+  if nix_pkgs="$(nix-env -q 2> /dev/null)"; then
+    if [ -n "$nix_pkgs" ] || [ -n "$(nix-env --list-generations 2> /dev/null)" ] \
+      || nix-instantiate --find-file nixpkgs > /dev/null 2>&1; then
+      nix-env -f '<nixpkgs>' -iA sq
+    else
+      nix_cmd profile install nixpkgs#sq
+    fi
+  elif nix-env -q 2>&1 | grep -q "incompatible with 'nix-env'"; then
+    nix_cmd profile install nixpkgs#sq
+  else
+    nix-env -q > /dev/null || exit
+    exit 1
+  fi
+
+  printf "\n"
+  # Nix has reported the install, so this check is informational: a profile
+  # created by this install may not be on PATH until a new shell, and a
+  # different sq may be earlier on PATH.
+  if command_exists sq; then
+    sq version || true
+  else
+    printf "sq is installed, but isn't on PATH in this shell. Open a new shell to use it.\n"
+  fi
+  printf "\n"
   exit
 fi
 

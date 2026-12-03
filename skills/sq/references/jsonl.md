@@ -2,7 +2,7 @@
 
 [JSON Lines](https://jsonlines.org/): newline-delimited **JSON objects**, one per line.
 
-**Canonical docs:** [JSON drivers — JSON Lines](https://sq.io/docs/drivers/json/) (section “JSON Lines”)
+**Canonical docs:** [JSON Lines](https://sq.io/docs/drivers/json/#json-lines)
 
 ## Add a source
 
@@ -17,4 +17,4 @@ Use **`@handle.data`**.
 
 ## Also see
 
-- [JSON drivers](https://sq.io/docs/drivers/json/) — all JSON variants
+- [JSON drivers](https://sq.io/docs/drivers/json/): all JSON variants

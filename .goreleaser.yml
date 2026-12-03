@@ -46,8 +46,9 @@ checksum:
   name_template: "checksums.txt"
 snapshot:
   version_template: "{{ .Tag }}-snapshot"
-changelog:
-  disable: true
+# No changelog config: the publish job passes the release notes, generated
+# from CHANGELOG.md by scripts/release-notes.sh, via --release-notes. Don't set
+# changelog.disable: it makes GoReleaser ignore --release-notes as well.
 
 release:
   github:

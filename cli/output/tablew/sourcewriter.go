@@ -8,7 +8,6 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 var _ output.SourceWriter = (*sourceWriter)(nil)
@@ -43,7 +42,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 			row := []string{
 				src.Handle,
 				string(src.Type),
-				location.Short(src.Location),
+				src.ShortLocation(),
 			}
 
 			if coll.Active() != nil && coll.Active().Handle == src.Handle {
@@ -67,7 +66,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 	for _, src := range items {
 		loc := src.Location
 		if pr.Redact {
-			loc = location.Redact(loc)
+			loc = src.RedactedLocation()
 		}
 		row := []string{
 			src.Handle,
@@ -138,7 +137,7 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 		row := []string{
 			src.Handle,
 			string(src.Type),
-			location.Short(src.Location),
+			src.ShortLocation(),
 		}
 		rows = append(rows, row)
 
@@ -156,7 +155,7 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 
 	loc := src.Location
 	if w.tbl.pr.Redact {
-		loc = location.Redact(loc)
+		loc = src.RedactedLocation()
 	}
 	var rows [][]string
 	row := []string{

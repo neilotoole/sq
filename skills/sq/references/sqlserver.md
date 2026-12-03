@@ -4,6 +4,11 @@
 
 **Canonical docs:** [SQL Server driver](https://sq.io/docs/drivers/sqlserver/)
 
+## Supported versions
+
+SQL Server 2017, 2019 and 2022 are tested in CI, using the
+[sakiladb/sqlserver](https://github.com/sakiladb/sqlserver) images.
+
 ## Add a source
 
 Location string should start with **`sqlserver://`**. Use [`sq add`](https://sq.io/docs/cmd/add)
@@ -17,4 +22,4 @@ sq add -p 'sqlserver://user@localhost?database=dbname'
 
 SQL Server uses [schema and catalog](https://sq.io/docs/concepts/#schema--catalog) concepts. Use **`--src.schema`** when querying to target a schema (e.g. `INFORMATION_SCHEMA`, `dbo`).
 
-The SLQ **`schema()`** builtin reflects the **database user’s default schema**, not necessarily `--src.schema` (differs from Postgres). Details: [SQL Server driver notes](https://sq.io/docs/drivers/sqlserver/).
+The SLQ **`schema()`** builtin reflects the **database user's default schema**, not necessarily `--src.schema` (differs from Postgres). Details: [SQL Server driver notes](https://sq.io/docs/drivers/sqlserver/).

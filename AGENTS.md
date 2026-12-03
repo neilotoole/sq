@@ -278,7 +278,7 @@ JSON) file you touch before committing.
 
 See [`docs/RELEASING.md`](./docs/RELEASING.md) for the full format.
 In short: work-in-progress goes under an `## Unreleased` section at the top
-with `Fixed` / `Changed` / `Added` subsections, and the first reference to
+with `Added` / `Changed` / `Fixed` subsections, and the first reference to
 an `sq` command in a release section links to its `sq.io` documentation.
 **Site-only** changes under `site/` do not require CHANGELOG entries.
 
@@ -349,6 +349,12 @@ Adding a new driver type also requires updating
 [`skills/sq/`](skills/sq/SKILL.md); see [Drivers](#drivers) and the
 [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist).
 
+When you change anything under `skills/sq/`, bump `version` in both
+[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) and
+[`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json). Claude Code
+updates an installed plugin only when its version changes, so without a bump, users
+keep the old skill.
+
 Claude Code discovers the same tree via [`.claude/skills`](.claude/skills)
 (symlink to `.agents/skills`). Cursor and Codex load `.agents/skills/`
 directly. On Windows, if symlinks are unavailable, use WSL or duplicate the
@@ -356,19 +362,18 @@ tree as documented in [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 ### Skills in this repo
 
-| Skill                                                            | Use when                                                                                |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [`sq-site-dependabot`](.agents/skills/sq-site-dependabot/)       | Triaging or merging Dependabot PRs for [`site/`](site/) (Bun / Hugo).                   |
-| [`sq-gomod-dependabot`](.agents/skills/sq-gomod-dependabot/)     | Dependabot PRs for Go modules (`go.mod`/`go.sum`) at repo root.                         |
-| [`sq-actions-dependabot`](.agents/skills/sq-actions-dependabot/) | Dependabot PRs for GitHub Actions pins under `.github/workflows/`.                      |
-| [`code-review`](.agents/skills/code-review/)                     | Reviewing a PR or diff; carries repo conventions a reviewer cannot infer from the diff. |
-| [`sq-ci-triage`](.agents/skills/sq-ci-triage/)                   | CI is red and you intend to act on it: triage order, proof, and where a fix belongs.    |
+| Skill                                              | Use when                                                                                |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [`sq-dependabot`](.agents/skills/sq-dependabot/)   | Clearing or triaging Dependabot PRs in any ecosystem; rolling a batch into one PR.      |
+| [`sq-code-review`](.agents/skills/sq-code-review/) | Reviewing a PR or diff; carries repo conventions a reviewer cannot infer from the diff. |
+| [`sq-ci-triage`](.agents/skills/sq-ci-triage/)     | CI is red and you intend to act on it: triage order, proof, and where a fix belongs.    |
 
-The three Dependabot skills cover all four ecosystems in [`.github/dependabot.yml`](.github/dependabot.yml):
-`gomod`, both `bun` manifests (`/` dev tooling and `/site`), and `github-actions`.
+`sq-dependabot` covers every entry in [`.github/dependabot.yml`](.github/dependabot.yml):
+`gomod` (the sq module and the `tools/*` modules), both `bun` manifests (`/` dev tooling and
+`/site`), `docker` and `github-actions`.
 
-Invoke explicitly when your agent supports it (e.g. `/sq-site-dependabot` in
-Cursor, `$sq-site-dependabot` in Codex) or ask to “clear site dependabot PRs”.
+Invoke explicitly when your agent supports it (e.g. `/sq-dependabot` in Cursor or
+Claude Code, `$sq-dependabot` in Codex) or ask to "clear the Dependabot PRs".
 
 ### Installing and verifying skills (`npx skills`)
 
@@ -381,16 +386,16 @@ npx skills add <owner/repo> --skill <skill-name>
 **From this repository on GitHub** (install into your agent’s skill directories):
 
 ```bash
-npx skills add neilotoole/sq --skill sq-site-dependabot
-npx skills add neilotoole/sq --skill sq-gomod-dependabot
-npx skills add neilotoole/sq --skill sq-actions-dependabot
+npx skills add neilotoole/sq --skill sq-dependabot
+npx skills add neilotoole/sq --skill sq-code-review
+npx skills add neilotoole/sq --skill sq-ci-triage
 ```
 
 **From a local checkout** (verify before opening a PR that touches skills):
 
 ```bash
 npx skills add . -l
-npx skills add . --skill sq-site-dependabot -y
+npx skills add . --skill sq-dependabot -y
 ```
 
 The `-l` / `--list` flag prints discoverable skills and descriptions without

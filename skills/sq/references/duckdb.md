@@ -43,7 +43,10 @@ community extensions) need explicit `INSTALL`/`LOAD`, which is not supported via
 
 ## Notes
 
-- **Single writer:** only one process should open a `.duckdb` file for writes at a time;
-  use `access_mode=READ_ONLY` for concurrent readers.
+- **Read-only by default:** queries, `sq inspect`, `sq diff` and `sq ping` open the file
+  read-only, so several `sq` processes can read it at once. `sq tbl` commands open it
+  read-write. `sq sql` opens it read-write unless you pass `--readonly` (`--ro`). Only one
+  process can hold a file open read-write. See
+  [Read-only access](https://sq.io/docs/drivers/duckdb/#read-only-access-by-default).
 - Composite types (`LIST`, `STRUCT`, `MAP`) are stringified as text today; see driver docs
   for type-mapping detail.

@@ -43,6 +43,13 @@ make install     # build + install sq into the Go bin dir
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).
 
+### Checking `sq` on other platforms
+
+[`scripts/compat/`](../scripts/compat/README.md) has manual scripts for checking a built `sq`
+somewhere CI can't: an older macOS (in a VM), or a package manager's build of `sq`. They run CLI
+feature checks against a binary, and can bundle the cgo-heavy Go test binaries to run on a machine
+with no Go toolchain.
+
 ### Website (sq.io) local dev
 
 The website under [`site/`](../site) builds [sq.io](https://sq.io). It has its own Bun/Hugo tooling
