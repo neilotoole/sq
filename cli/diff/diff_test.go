@@ -1281,8 +1281,11 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 		tblDecoy     = "path\name"
 	)
 
-	th := testh.New(t)
+	// Create dir before th: cleanups run in reverse order, so dir is removed
+	// only after th has closed the DB files in it. Windows can't delete a
+	// file that is still open.
 	dir := t.TempDir()
+	th := testh.New(t)
 
 	newSrc := func(handle string, val int) source.Source {
 		src := source.Source{
