@@ -320,8 +320,8 @@ func TestExtractCreateTableStmtColDefs_Offsets_NameVsType(t *testing.T) {
 
 // TestExtractCreateTableStmtColDefs_Collates verifies that ColDef.Collates
 // holds each COLLATE constraint of a column, in order, with offsets that
-// round-trip and the collation name, and that a collation name inside another constraint, such as
-// a DEFAULT literal, isn't taken as a COLLATE constraint.
+// round-trip and the collation name. A collation name inside another
+// constraint, such as a DEFAULT literal, isn't taken as a COLLATE constraint.
 func TestExtractCreateTableStmtColDefs_Collates(t *testing.T) {
 	const stmt = `CREATE TABLE t (
   a TEXT,

@@ -243,7 +243,8 @@ you're comparing notes against rqlite's HTTP API:
   the SLQ engine see proper kinds even on empty tables.
 - **UUID columns.** As with [SQLite](/docs/drivers/sqlite#uuid), a column declared `UUID` or
   `UUID TEXT` is reported as kind `uuid`, and `sq` creates one as `UUID TEXT COLLATE NOCASE`.
-  Unlike SQLite, rqlite passes values through as stored, with no conversion of a `BLOB` to text.
+  Unlike SQLite, a 16-byte `BLOB` isn't converted to UUID text: rqlite returns a `BLOB` as
+  base64 text.
   A column declared `UUID` is read as kind `uuid` whatever it holds, so copying it to a database
   with a native UUID type fails on a value that isn't a UUID. To copy it as text, `CAST` it, as
   shown for [SQLite](/docs/drivers/sqlite#uuid).

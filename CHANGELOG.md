@@ -85,6 +85,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.
+- [#1483]: In JSON ingest, a whole-number value such as `4.0` that followed integer values changed
+  the field's kind from `int` to `float`. It now stays `int`, as in JSONL.
 
 - [#947]: `sq diff --data` hung when a table existed in only one of the two sources. That table is
   now treated as empty, so its rows are shown as removed or added. This also affected diffing two

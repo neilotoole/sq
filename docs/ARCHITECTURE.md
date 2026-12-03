@@ -1439,7 +1439,7 @@ A new kind reaches further than the drivers. Check each of these:
   `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 - **Insert munging:** `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
   `libsq/driver/record.go`.
-- **Column defaults:** each driver's `createTblKindDefaults` map.
+- **Column defaults:** the `createTblKindDefaults` map of each driver that has one.
 - **SQLite and rqlite table rebuild:** `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
   `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
 - **Ingest cache version:** if ingest output changes, bump `cacheDBName` in
