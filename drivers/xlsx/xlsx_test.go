@@ -1,9 +1,11 @@
 package xlsx_test
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"math"
 	"path/filepath"
 	"slices"
@@ -125,9 +127,24 @@ func TestSakila_query_cmd(t *testing.T) {
 	}
 }
 
+// TestOpenFileFormats verifies that each Excel format variant in
+// testdata/file_formats opens, and that its actor sheet holds the same data
+// as the canonical sakila.xlsx fixture. The variants are trimmed to the actor
+// sheet by genxlsx; see testdata/README.md.
 func TestOpenFileFormats(t *testing.T) {
 	t.Parallel()
 	tu.SkipShort(t, true)
+
+	const actorQuery = "SELECT * FROM actor ORDER BY actor_id"
+
+	th := testh.New(t)
+	wantSink, err := th.QuerySQL(th.Source(sakila.XLSX), nil, actorQuery)
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(wantSink.Recs))
+	require.Equal(t, record.Record{
+		int64(1), "PENELOPE", "GUINESS",
+		time.Date(2006, time.February, 15, 4, 34, 33, 0, time.UTC),
+	}, wantSink.Recs[0])
 
 	testCases := []struct {
 		filename string
@@ -168,17 +185,82 @@ func TestOpenFileFormats(t *testing.T) {
 			err = db.PingContext(th.Context)
 			require.NoError(t, err)
 
-			sink, err := th.QuerySQL(src, nil, "SELECT * FROM actor")
+			sink, err := th.QuerySQL(src, nil, actorQuery)
 
 			require.NoError(t, err)
 			require.Equal(t, sakila.TblActorCols(), sink.RecMeta.MungedNames())
-			require.Equal(t, sakila.TblActorCount, len(sink.Recs))
 			require.Equal(t, sakila.TblActorColKinds(), sink.RecMeta.Kinds())
-			wantRec0 := record.Record{
-				int64(1), "PENELOPE", "GUINESS",
-				time.Date(2020, time.February, 15, 6, 59, 28, 0, time.UTC),
+			require.Equal(t, wantSink.Recs, sink.Recs)
+		})
+	}
+}
+
+// TestFileFormatsContentType verifies that each Excel format variant in
+// testdata/file_formats still declares the workbook content type (and, for
+// Strict OOXML, the namespace) of its format. Without this, regenerating the
+// variants as plain .xlsx would go unnoticed: sq opens them all the same way.
+func TestFileFormatsContentType(t *testing.T) {
+	t.Parallel()
+
+	const (
+		transitionalNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+		strictNS       = `xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main"`
+	)
+
+	testCases := []struct {
+		filename        string
+		wantContentType string
+		wantNamespace   string
+	}{
+		{
+			"sakila.xlsx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xlam",
+			"application/vnd.ms-excel.addin.macroEnabled.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xlsm",
+			"application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xltm",
+			"application/vnd.ms-excel.template.macroEnabled.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xltx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.strict_openxml.xlsx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+			strictNS,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.filename, func(t *testing.T) {
+			t.Parallel()
+
+			zr, err := zip.OpenReader(filepath.Join("testdata", "file_formats", tc.filename))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = zr.Close() })
+
+			readPart := func(name string) string {
+				b, err := fs.ReadFile(zr, name)
+				require.NoError(t, err)
+				return string(b)
 			}
-			require.Equal(t, wantRec0, sink.Recs[0])
+
+			wantOverride := `<Override PartName="/xl/workbook.xml" ContentType="` + tc.wantContentType + `"/>`
+			require.Contains(t, readPart("[Content_Types].xml"), wantOverride)
+			require.Contains(t, readPart("xl/workbook.xml"), tc.wantNamespace)
 		})
 	}
 }

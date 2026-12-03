@@ -15,9 +15,12 @@
 // written as numeric cells, TIMESTAMP columns as ISO-8601 strings
 // ("2006-02-15T04:34:33Z"), everything else as text; NULLs are omitted.
 //
-// The exotic format variants under testdata/file_formats/ (.xlam/.xlsm/.xltm/
-// .xltx/.strict_openxml.xlsx) are NOT regenerated here — they exist only to
-// exercise format detection and cannot be produced by this tool.
+// It also rewrites the Excel format variants under testdata/file_formats/
+// (.xlsx, .xlam, .xlsm, .xltm, .xltx and Strict OOXML). Those files were
+// saved by Microsoft Excel, and excelize can't write most of their formats,
+// so they are edited in place rather than rebuilt: each is trimmed to the
+// actor sheet, whose data is rewritten from the SQLite fixture. See
+// variants.go.
 package main
 
 import (
@@ -78,7 +81,8 @@ func run() error {
 		}
 		fmt.Fprintf(os.Stdout, "wrote %s/%s (%d sheets, header=%v)\n", dstDir, s.file, len(s.tables), s.hasHeader)
 	}
-	return nil
+
+	return trimVariants(ctx, db)
 }
 
 type column struct {
