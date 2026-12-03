@@ -38,8 +38,10 @@ passes and do not hold a T0 or T1 bump for it. See
 - `BUN_FLAGS = "--force"` in the same file makes Netlify reinstall every
   dependency over its restored `node_modules` cache (#1216). Before that, a
   stale cache crashed the install stage (#1210, #1184).
-- Previews have served the site's headers and CSP since #1219, so the Header
-  rules check and CSP errors on a preview are real signals.
+- Previews have served the site's headers and CSP since #1219, so CSP errors on
+  a preview are real signals. Netlify's "Header rules" check is not: it passed
+  on #1216 while the CSP was being dropped (#1221). To confirm the header, run
+  `curl -sI <preview-url> | grep -i content-security-policy`.
 - `@netlify/plugin-lighthouse` audits the deployed preview and reports scores in
   the build log and Netlify's deploy summary. It publishes no report page.
 
