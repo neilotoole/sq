@@ -90,6 +90,19 @@ There is already a [feature request](https://github.com/neilotoole/sq/issues/86)
 add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 {{< /alert >}}
 
+## UUID
+
+SQLite has no UUID type, but a column declared `UUID` is reported as kind `uuid`. When `sq`
+creates a table with a `uuid` column, e.g. on `--insert` into a new table, it declares the column
+`UUID COLLATE NOCASE`, so comparisons within the column ignore case.
+
+On read, a 16-byte `BLOB` in a `UUID` column is converted to canonical lowercase text. Any other
+value, such as text of any case, another blob, or an integer, is returned as stored.
+
+When a `UUID COLLATE NOCASE` column is compared with a plain `TEXT` column, SQLite uses the
+collation of the left operand. So `uuid_col = text_col` ignores case, but `text_col = uuid_col`
+does not.
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from SQLite pragmas, built-in

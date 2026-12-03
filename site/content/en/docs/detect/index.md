@@ -215,17 +215,18 @@ for each column.
 
 `sq` defines a kind for the most common data types.
 
-| Kind       | Example                |
-| ---------- | ---------------------- |
-| `text`     | `seven`                |
-| `int`      | `7`                    |
-| `float`    | `7.12344556`           |
-| `decimal`  | `7.12`                 |
-| `bool`     | `true`                 |
-| `datetime` | `1977-11-07T17:59:28Z` |
-| `date`     | `1977-11-07`           |
-| `time`     | `17:59:28`             |
-| `bytes`    | `aHV6emFoCg==`         |
+| Kind       | Example                                |
+| ---------- | -------------------------------------- |
+| `text`     | `seven`                                |
+| `int`      | `7`                                    |
+| `float`    | `7.12344556`                           |
+| `decimal`  | `7.12`                                 |
+| `bool`     | `true`                                 |
+| `datetime` | `1977-11-07T17:59:28Z`                 |
+| `date`     | `1977-11-07`                           |
+| `time`     | `17:59:28`                             |
+| `bytes`    | `aHV6emFoCg==`                         |
+| `uuid`     | `01234567-89ab-cdef-0123-456789abcdef` |
 
 {{< alert icon="👉" >}}
 In addition to the kinds in the table above, there are a handful of other internal
@@ -245,6 +246,28 @@ In practice, `sq` runs the sample data through a series of parsing functions. If
 a parsing function fails, that kind is eliminated. For some kinds there are
 multiple parsing functions to try. In particular, there are many date and time formats
 that `sq` can parse.
+
+### UUID detection
+
+A column is detected as `uuid` only when every non-empty sampled value is a UUID in the
+`8-4-4-4-12` hex form, in either case, e.g. `01234567-89AB-cdef-0123-456789abcdef`. Other
+spellings, such as braced (`{01234567-89ab-cdef-0123-456789abcdef}`), `urn:uuid:` prefixed, and
+32 hex digits with no dashes, are not detected, and the column stays `text`. A detected value
+is stored in lowercase. There is no option to turn UUID detection off. When
+[detecting a CSV header](#header-row), a `uuid` column is treated like a `text` column.
+
+When `sq` creates a table for a `uuid` column, e.g. when ingesting, or on
+`--insert` into a new table, it uses the database's native UUID type where there is one.
+
+| Database       | Type                  |
+| -------------- | --------------------- |
+| Postgres       | `UUID`                |
+| SQL Server     | `UNIQUEIDENTIFIER`    |
+| DuckDB         | `UUID`                |
+| ClickHouse     | `UUID`                |
+| SQLite, rqlite | `UUID COLLATE NOCASE` |
+| MySQL, MariaDB | `CHAR(36)`            |
+| Oracle         | `VARCHAR2(36)`        |
 
 ### Date/time formats
 

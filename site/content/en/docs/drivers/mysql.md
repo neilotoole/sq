@@ -56,6 +56,11 @@ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 | `row_count` | live `` SELECT COUNT(*) FROM `tbl` ``                           |
 | `size`      | `(DATA_LENGTH + INDEX_LENGTH)` from `information_schema.TABLES` |
 
+## UUID
+
+MySQL has no UUID type, so a UUID column is kind `text`. When `sq` creates a table with a `uuid`
+column, e.g. on `--insert` into a new table, it uses `CHAR(36)`.
+
 ## MariaDB
 
 On MariaDB, some column fields read differently from MySQL, because `sq inspect` reports them as
@@ -63,6 +68,8 @@ MariaDB does:
 
 - `default_value` is the default as SQL: a string or date default is quoted, such as `'seven'`,
   and a function default is in MariaDB's spelling, such as `current_timestamp()`.
+- A `UUID` column is kind `uuid` in `sq inspect`, but kind `text` in query results. When `sq`
+  creates a table with a `uuid` column, it uses `CHAR(36)`.
 - `column_type` includes an integer column's display width, such as `int(11)`.
 - A `JSON` column is reported as `longtext`, which is how MariaDB stores it, with a
   `json_valid` check constraint.

@@ -666,6 +666,7 @@ const (
     Datetime             // 8: date + time
     Date                 // 9: date only
     Time                 // 10: time only
+    UUID                 // 11: UUID, canonical text is lowercase 8-4-4-4-12 hex
 )
 ```
 
@@ -1288,7 +1289,7 @@ Complete the [driver ship checklist](DRIVERS.md#driver-ship-checklist): an sq.io
 
 ### Adding a New Data Type
 
-To add support for a new data type (e.g., `UUID`, `JSON`, `Geometry`):
+To add support for a new data type (e.g., `JSON`, `Geometry`; `UUID` was added this way as kind 11):
 
 #### Step 1: Add to Kind Enum
 
@@ -1298,16 +1299,13 @@ To add support for a new data type (e.g., `UUID`, `JSON`, `Geometry`):
 const (
     Unknown Kind = iota // 0
     Null                // 1
-    // ... existing kinds, through Time (10)
-    UUID                // 11: new kind
-    Geometry            // 12: another new kind
+    // ... existing kinds, through UUID (11)
+    Geometry            // 12: new kind
 )
 
 func (k Kind) String() string {
     switch k {
     // ... existing cases
-    case UUID:
-        return "uuid"
     case Geometry:
         return "geometry"
     default:
@@ -1318,8 +1316,6 @@ func (k Kind) String() string {
 func (k Kind) MarshalText() ([]byte, error) {
     // Add marshaling for new types
     switch k {
-    case UUID:
-        return []byte("uuid"), nil
     case Geometry:
         return []byte("geometry"), nil
     // ... existing cases
@@ -1337,8 +1333,6 @@ For **each** SQL driver, update the type mapping functions:
 func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind {
     switch strings.ToUpper(dbTypeName) {
     // ... existing cases
-    case "UUID":
-        return kind.UUID
     case "GEOMETRY", "GEOGRAPHY":
         return kind.Geometry
     // ... rest of cases
@@ -1352,8 +1346,6 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 func dbTypeNameFromKind(knd kind.Kind) string {
     switch knd {
     // ... existing cases
-    case kind.UUID:
-        return "UUID"
     case kind.Geometry:
         return "GEOMETRY"
     // ... rest of cases
@@ -1368,8 +1360,6 @@ func kindFromDBTypeName(colName, dbTypeName string) kind.Kind {
     dbTypeName = strings.ToUpper(dbTypeName)
     switch {
     // ... existing cases
-    case strings.HasPrefix(dbTypeName, "UUID"):
-        return kind.UUID
     case strings.HasPrefix(dbTypeName, "GEOMETRY"),
          strings.HasPrefix(dbTypeName, "POINT"),
          strings.HasPrefix(dbTypeName, "POLYGON"):
@@ -1385,8 +1375,6 @@ func kindFromDBTypeName(colName, dbTypeName string) kind.Kind {
 func dbTypeNameFromKind(knd kind.Kind) string {
     switch knd {
     // ... existing cases
-    case kind.UUID:
-        return "VARCHAR(36)"  // MySQL doesn't have native UUID
     case kind.Geometry:
         return "GEOMETRY"
     // ... rest of cases
@@ -1415,8 +1403,6 @@ func (d *driveri) RecordMeta(ctx context.Context,
 
         // Special handling for new types
         switch knd {
-        case kind.UUID:
-            scanDests[i] = &sql.NullString{}  // Scan as string
         case kind.Geometry:
             scanDests[i] = &[]byte{}  // Scan as bytes
         default:

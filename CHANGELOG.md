@@ -13,7 +13,29 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ## Unreleased
 
+### Added
+
+- [#1483]: A new `uuid` column kind. `sq` now detects a column of UUIDs when ingesting CSV, TSV,
+  JSON and XLSX data, and reads native UUID columns as `uuid`. When it creates a table, e.g. on
+  `--insert` into a new table, it uses the database's UUID type: `UUID` on Postgres, DuckDB and
+  ClickHouse, `UNIQUEIDENTIFIER` on SQL Server, `UUID COLLATE NOCASE` on SQLite and rqlite,
+  `CHAR(36)` on MySQL and MariaDB, and `VARCHAR2(36)` on Oracle. A column is detected as `uuid`
+  only if every non-empty sampled value is in the `8-4-4-4-12` hex form, in either case. See
+  [column kinds](https://sq.io/docs/detect#kinds).
+
 ### Changed
+
+- [#1483]: [`sq inspect`](https://sq.io/docs/cmd/inspect) and the JSON `kind` field report `uuid`
+  instead of `text` for a UUID column on Postgres, SQL Server, DuckDB and ClickHouse, and `uuid`
+  instead of `unknown` for a SQLite or rqlite column declared `UUID`. On MariaDB, a `UUID` column
+  is `uuid` in `sq inspect` but still `text` in query results. MySQL and Oracle have no UUID type,
+  so those columns stay `text`. UUIDs detected on ingest are stored in lowercase. Text read from a
+  database is not changed.
+- [#1483]: A CSV, TSV, JSON or XLSX source ingested by an older version of `sq` is ingested again
+  by the first query after you upgrade. A downloaded HTTP file is not fetched again.
+- [#1483]: In SQLite, a `UUID COLLATE NOCASE` column compared with a plain `TEXT` column uses the
+  collation of the left operand: `uuid_col = text_col` ignores case, but `text_col = uuid_col`
+  does not.
 
 - [#1457]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is no
   longer published under per-architecture tags (`:vX.Y.Z-amd64` and `:vX.Y.Z-arm64`). Pull
@@ -36,6 +58,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1388]: SQL Server and DuckDB UUID values were returned as raw bytes. They are now canonical
+  lowercase text, such as `01234567-89ab-cdef-0123-456789abcdef`.
+- Inserting a NULL, or an empty value into a non-text column, into a DuckDB table, e.g. via
+  [`sq sql --insert`](https://sq.io/docs/cmd/sql) or [`sq slq --insert`](https://sq.io/docs/cmd/slq),
+  crashed `sq` with a panic. It now inserts NULL.
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
   It previously failed with `Plugin caching_sha2_password could not be loaded`.
 - [#1444]: [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` when it finds
@@ -1878,6 +1905,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1311]: https://github.com/neilotoole/sq/issues/1311
 [#1375]: https://github.com/neilotoole/sq/pull/1375
 [#1386]: https://github.com/neilotoole/sq/issues/1386
+[#1388]: https://github.com/neilotoole/sq/issues/1388
 [#1409]: https://github.com/neilotoole/sq/pull/1409
 [#1392]: https://github.com/neilotoole/sq/pull/1392
 [#1414]: https://github.com/neilotoole/sq/issues/1414
@@ -1894,6 +1922,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
 [#1478]: https://github.com/neilotoole/sq/issues/1478
+[#1483]: https://github.com/neilotoole/sq/issues/1483
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
