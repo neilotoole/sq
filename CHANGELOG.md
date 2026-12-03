@@ -15,6 +15,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Changed
 
+- [#947]: [`sq diff --data`](https://sq.io/docs/diff#row-matching) now matches rows by primary key
+  when both tables have a non-nullable integer primary key, so an inserted or deleted row is
+  reported as a single added or removed row. Previously rows were compared by position, and one
+  inserted row made every row after it show as changed. Tables without a usable key are still
+  compared by position, and the output now says so. When
+  [`--stop`](https://sq.io/docs/diff#--stop) cuts the diff short, the output now ends with a note
+  saying so.
+
+- [#947]: [`sq inspect`](https://sq.io/docs/inspect) now reports a SQLite or rqlite rowid alias
+  column, such as `id INTEGER PRIMARY KEY`, as not nullable, even without an explicit `NOT NULL`.
+  SQLite never allows NULL in that column.
+
 - [#1457]: The `sq` [container image](https://github.com/neilotoole/sq/pkgs/container/sq) is no
   longer published under per-architecture tags (`:vX.Y.Z-amd64` and `:vX.Y.Z-arm64`). Pull
   `:vX.Y.Z` or `:latest`, which are multi-arch and select the platform automatically. `:latest`
@@ -36,6 +48,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#947]: `sq diff --data` hung when a table existed in only one of the two sources. That table is
+  now treated as empty, so its rows are shown as removed or added. This also affected diffing two
+  whole sources, such as `sq diff @a @b --data`, whenever they had different tables.
 - [#1459]: The `mysql` client in the `sq` container image can now connect to MySQL 8.0 and later.
   It previously failed with `Plugin caching_sha2_password could not be loaded`.
 - [#1444]: [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` when it finds
@@ -1856,6 +1871,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#920]: https://github.com/neilotoole/sq/pull/920
 [#923]: https://github.com/neilotoole/sq/pull/923
 [#926]: https://github.com/neilotoole/sq/pull/926
+[#947]: https://github.com/neilotoole/sq/issues/947
 [#968]: https://github.com/neilotoole/sq/issues/968
 [#975]: https://github.com/neilotoole/sq/issues/975
 [#976]: https://github.com/neilotoole/sq/pull/976
