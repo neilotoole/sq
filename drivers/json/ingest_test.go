@@ -914,56 +914,72 @@ func TestIngest_UUID_LateNonUUID(t *testing.T) {
 	}
 }
 
-// TestIngest_UUID_WidenThenEmpty verifies that, for JSON and JSONL, a
-// value inserted after a UUID column is widened to text is munged for the
-// widened column. The insert statement for the same fields is cached, so
-// it must be dropped when the table's schema changes: the cached statement
-// would munge "" to NULL, as for a UUID column, instead of keeping it, as
-// for a text column.
-func TestIngest_UUID_WidenThenEmpty(t *testing.T) {
+// TestIngest_WidenThenEmpty verifies that, for JSON and JSONL, a value
+// inserted after a column is widened to text is munged for the widened
+// column. The insert statement for the same fields is cached, so it must be
+// dropped when the table's schema changes. Otherwise the cached statement,
+// prepared for an int column, would munge "" to NULL instead of keeping it,
+// as for a text column.
+//
+// The int case guards the cache drop. The UUID case pins the same outcome
+// for a widened UUID column, but doesn't guard the drop: the SQLite insert
+// munge keeps "" for kind.UUID too.
+func TestIngest_WidenThenEmpty(t *testing.T) {
 	t.Parallel()
 
-	const upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	firsts := []struct {
+		name string
+		val  string // The first value of "u", as JSON.
+	}{
+		{name: "int", val: `7`},
+		{name: "uuid", val: `"F47AC10B-58CC-4372-A567-0E02B2C3D479"`},
+	}
 
 	formats := []struct {
 		name     string
 		ingestFn func(context.Context, *json.IngestJob) error
-		input    string
+		input    func(first string) string
 	}{
 		{
 			name:     "json",
 			ingestFn: json.IngestJSON,
-			input:    `[{"n": 1, "u": "` + upper + `"}, {"n": 2, "u": "hello"}, {"n": 3, "u": ""}]`,
+			input: func(first string) string {
+				return `[{"n": 1, "u": ` + first + `}, {"n": 2, "u": "hello"}, {"n": 3, "u": ""}]`
+			},
 		},
 		{
 			name:     "jsonl",
 			ingestFn: json.IngestJSONL,
-			input: "{\"n\": 1, \"u\": \"" + upper + "\"}\n{\"n\": 2, \"u\": \"hello\"}\n" +
-				"{\"n\": 3, \"u\": \"\"}",
+			input: func(first string) string {
+				return `{"n": 1, "u": ` + first + "}\n" + `{"n": 2, "u": "hello"}` + "\n" + `{"n": 3, "u": ""}`
+			},
 		},
 	}
 
-	for _, format := range formats {
-		t.Run(format.name, func(t *testing.T) {
-			t.Parallel()
+	for _, first := range firsts {
+		for _, format := range formats {
+			t.Run(first.name+"_"+format.name, func(t *testing.T) {
+				t.Parallel()
 
-			newRdrFn := func(context.Context) (io.ReadCloser, error) {
-				return io.NopCloser(strings.NewReader(format.input)), nil
-			}
+				input := format.input(first.val)
+				newRdrFn := func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(input)), nil
+				}
 
-			// With sample size 1, the UUID column is created after the
-			// first object, and "hello" widens it to text.
-			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
-			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
-			require.NoError(t, format.ingestFn(th.Context, job))
+				// With sample size 1, the column is created from the
+				// first object, and "hello" widens it to text.
+				th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+				job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+				require.NoError(t, format.ingestFn(th.Context, job))
 
-			sink, err := th.QuerySQL(src, nil, "SELECT n, u FROM data ORDER BY n")
-			require.NoError(t, err)
-			require.Equal(t, []kind.Kind{kind.Int, kind.Text}, sink.RecMeta.Kinds())
-			require.Len(t, sink.Recs, 3)
-			require.Equal(t, "hello", sink.Recs[1][1])
-			require.Equal(t, "", sink.Recs[2][1])
-		})
+				sink, err := th.QuerySQL(src, nil, "SELECT n, u FROM data ORDER BY n")
+				require.NoError(t, err)
+				require.Equal(t, []kind.Kind{kind.Int, kind.Text}, sink.RecMeta.Kinds())
+				require.Len(t, sink.Recs, 3)
+				require.Equal(t, "hello", sink.Recs[1][1])
+				require.Equal(t, "", sink.Recs[2][1])
+			})
+		}
 	}
 }
 
