@@ -814,3 +814,130 @@ func TestIngestLeadingBlankRows(t *testing.T) {
 		})
 	}
 }
+
+// TestIngestKindUUID verifies that an XLSX column of UUIDs is detected as
+// kind.UUID, that the header row is detected, that values are stored
+// lowercase, and that a filter in the sheet's (uppercase) case matches.
+//
+// Header detection counts kind.UUID as kind.Text, so the header row is
+// detected from the age column, whose kind differs between the header and
+// the data rows.
+func TestIngestKindUUID(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_xlsx"
+		upper1 = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+		upper2 = "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"id", "name", "age"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{upper1, "Alice", 30}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{upper2, "Bob", 40}))
+	fp := filepath.Join(t.TempDir(), "uuid.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("id")
+	require.NotNil(t, col)
+	require.Equal(t, kind.UUID, col.Kind)
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+	want := [][]string{
+		{"id", "name", "age"},
+		{"f47ac10b-58cc-4372-a567-0e02b2c3d479", "Alice", "30"},
+		{"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "Bob", "40"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet+` | where(.id == "`+upper2+`")`))
+	require.Equal(t, [][]string{want[0], want[2]}, tr.BindCSV())
+}
+
+// TestIngestKindUUIDHeaderless verifies that a headerless sheet whose first
+// row has free text in a column where later rows have UUIDs is not taken to
+// have a header row. Header detection counts kind.UUID as kind.Text, so
+// the first data row is kept.
+func TestIngestKindUUIDHeaderless(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_noheader_xlsx"
+		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		uuid2  = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"local-key", "Alice"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{uuid1, "Bob"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{uuid2, "Cara"}))
+	fp := filepath.Join(t.TempDir(), "uuid_noheader.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+	want := [][]string{
+		{"A", "B"},
+		{"local-key", "Alice"},
+		{uuid1, "Bob"},
+		{uuid2, "Cara"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+}
+
+// TestIngestKindUUIDNonUUIDText verifies that a non-UUID cell beyond the
+// sample, in a column detected as kind.UUID, is stored unchanged. The cell
+// 00123 looks like a number: the UUID column in the ingest cache must have
+// TEXT affinity, or SQLite would store it as the integer 123.
+func TestIngestKindUUIDNonUUIDText(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_nonuuid_xlsx"
+		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{uuid1}))
+	// SetCellStr stores 00123 as a string cell, so excelize doesn't turn
+	// it into the number 123.
+	require.NoError(t, xf.SetCellStr(sheet, "A2", "00123"))
+	fp := filepath.Join(t.TempDir(), "uuid_nonuuid.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, "--ingest.header=false", fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", handle,
+		driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("A")
+	require.NotNil(t, col)
+	require.Equal(t, kind.UUID, col.Kind)
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--json", handle+"."+sheet))
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+	require.Equal(t, []map[string]any{{"A": uuid1}, {"A": "00123"}}, got)
+}

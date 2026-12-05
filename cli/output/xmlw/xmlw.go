@@ -98,7 +98,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			w.fieldPrintFns[i] = w.pr.Bool.FprintFunc()
 		case kind.Bytes:
 			w.fieldPrintFns[i] = w.pr.Bytes.FprintFunc()
-		case kind.Text:
+		case kind.Text, kind.UUID:
 			w.fieldPrintFns[i] = w.pr.String.FprintFunc()
 		}
 	}

@@ -114,7 +114,8 @@ func TestTypeMapping(t *testing.T) {
 // sq kind:
 //   - Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64 -> kind.Int
 //   - Float32, Float64 -> kind.Float
-//   - String, FixedString(N), UUID -> kind.Text
+//   - String, FixedString(N) -> kind.Text
+//   - UUID -> kind.UUID
 //   - Date, Date32 -> kind.Date
 //   - DateTime, DateTime64 -> kind.Datetime
 //
@@ -189,7 +190,7 @@ func TestTypeMapping_ClickHouseSpecific(t *testing.T) {
 		kind.Text,     // FixedString
 		kind.Date,     // Date
 		kind.Datetime, // DateTime
-		kind.Text,     // UUID (mapped to text)
+		kind.UUID,     // UUID
 	}
 
 	for i, expectedKind := range expectedKinds {

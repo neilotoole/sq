@@ -33,6 +33,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Bytes:
 		return "BLOB"
+	case kind.UUID:
+		return "CHAR(36)"
 	default:
 		panic(fmt.Sprintf("unsupported data kind {%s}", knd))
 	}
@@ -54,6 +56,7 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 	kind.Date:     `DEFAULT '1970-01-01'`,
 	kind.Time:     `DEFAULT '00:00:00'`,
 	kind.Bytes:    ``,
+	kind.UUID:     `DEFAULT '00000000-0000-0000-0000-000000000000'`,
 	kind.Unknown:  ``,
 }
 

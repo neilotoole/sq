@@ -66,7 +66,7 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 	case "XML":
 		knd = kind.Text
 	case "UNIQUEIDENTIFIER":
-		knd = kind.Text
+		knd = kind.UUID
 	case "ROWVERSION", "TIMESTAMP":
 		knd = kind.Int
 	}
@@ -79,6 +79,14 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 // to a nullable type. This is because the driver doesn't report nullable
 // scan types.
 func setScanType(ct *record.ColumnTypeData, knd kind.Kind) {
+	if knd == kind.UUID {
+		// The driver returns UNIQUEIDENTIFIER as 16 bytes in mixed-endian
+		// order, which the record munge func converts to canonical text.
+		// Scanning into []byte also handles NULL (a nil slice).
+		ct.ScanType = sqlz.RTypeBytes
+		return
+	}
+
 	if knd == kind.Decimal {
 		// The driver wants us to use []byte for DECIMAL, so
 		// we override that here to use decimal.Decimal.

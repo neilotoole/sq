@@ -90,6 +90,39 @@ There is already a [feature request](https://github.com/neilotoole/sq/issues/86)
 add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 {{< /alert >}}
 
+## UUID
+
+SQLite has no UUID type, but a column declared `UUID` or `UUID TEXT` is reported as kind `uuid`.
+When `sq` creates a table with a `uuid` column, e.g. on `--insert` into a new table, it declares
+the column `UUID TEXT COLLATE NOCASE`, so comparisons within the column ignore case.
+
+On read, a 16-byte `BLOB` in a `UUID` column is converted to canonical lowercase text. Any other
+value, such as text of any case, another blob, or an integer, is returned as stored. A filter that
+compares a `BLOB` UUID with the text that `sq` displays for it doesn't match, because SQLite
+compares the stored `BLOB`.
+
+When a `UUID TEXT COLLATE NOCASE` column is compared with a plain `TEXT` column, SQLite uses the
+collation of the left operand. So `uuid_col = text_col` ignores case, but `text_col = uuid_col`
+does not. A join across two sources copies each table to a scratch SQLite database, where a
+`uuid` column is declared `COLLATE NOCASE` whatever its collation in the source. So a column
+declared `UUID COLLATE BINARY` compares case-sensitively in a join within its own database, but
+ignores case as the left operand of a join across two sources.
+
+A column declared `UUID` is read as kind `uuid` whatever it holds, because SQLite doesn't enforce
+the declared type. Copied with `--insert` to a new table in a database with a native UUID type,
+such as Postgres or DuckDB, the copy fails on a value that isn't a UUID. To copy the column as
+text, cast it in a native SQL query:
+
+```shell
+$ sq sql --src @legacy 'SELECT id, CAST(u AS TEXT) AS u FROM codes' --insert @dk.codes
+2 rows inserted into @dk.codes
+```
+
+A `uuid` column that `sq` creates has TEXT affinity, so SQLite stores text values unchanged: a
+non-UUID value `007` is stored as the text `007`. A column declared plain `UUID`, as in a database
+that `sq` didn't create, has NUMERIC affinity, so SQLite converts a value that looks like a number
+before storing it: `007` is stored as the integer `7`.
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from SQLite pragmas, built-in

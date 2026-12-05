@@ -896,7 +896,8 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	// A UUID column is stored as text, so it keeps an empty string.
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }
@@ -943,7 +944,8 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, errw(err)
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	// A UUID column is stored as text, so it keeps an empty string.
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }
@@ -1027,11 +1029,42 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s",
 		stringz.DoubleQuote(tbl), stringz.DoubleQuote(col), DBTypeForKind(knd))
+	if knd == kind.UUID {
+		q += " COLLATE NOCASE"
+	}
 	_, err := db.ExecContext(ctx, q)
 	if err != nil {
 		return errz.Wrapf(errw(err), "rqlite: alter table: failed to add column {%s} to table {%s}", col, tbl)
 	}
 	return nil
+}
+
+// alterColTypeEdits returns the edits that change the type of colDef to
+// knd, in the DDL rewrite done by AlterTableColumnKinds. The type token is
+// replaced, and the rest of the column definition is kept, with one
+// exception for each direction of a change to or from UUID.
+//
+// A column changed to UUID is declared "UUID TEXT COLLATE NOCASE", as it
+// would be from CREATE TABLE, and any COLLATE constraint the column already
+// has is removed. SQLite uses the last COLLATE constraint of a column, so a
+// kept "COLLATE BINARY" would make the UUID column case-sensitive.
+//
+// A UUID column changed to another kind loses its "COLLATE NOCASE", so that
+// it is declared as it would be from CREATE TABLE, and compares
+// case-sensitively like any other text column. Any other COLLATE constraint
+// the column has is kept.
+//
+// Mirrors the sqlite3 driver.
+func alterColTypeEdits(ctx context.Context, ddl string, colDef *sqlparser.ColDef, knd kind.Kind) []sqlparser.Edit {
+	if knd == kind.UUID {
+		return sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "NOCASE")
+	}
+
+	edits := sqlparser.ColTypeEdits(ddl, colDef, DBTypeForKind(knd), "")
+	if kindFromDBTypeName(ctx, colDef.Name, colDef.RawType, nil) == kind.UUID {
+		edits = append(edits, sqlparser.CollateRemovalEdits(ddl, colDef, "NOCASE")...)
+	}
+	return edits
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver.
@@ -1168,12 +1201,9 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	tmpName := "tmp_tbl_alter_" + stringz.Uniq8()
 	edits := make([]sqlparser.Edit, 0, len(colDefs)+1)
 	for i, colDef := range colDefs {
-		edits = append(edits, sqlparser.Edit{
-			Start: colDef.RawTypeOffset,
-			End:   colDef.RawTypeOffset + len(colDef.RawType),
-			// len(colDefs) == len(kinds); see the colDefs construction above.
-			Replacement: DBTypeForKind(kinds[i]), //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
-		})
+		// len(colDefs) == len(kinds); see the colDefs construction above.
+		knd := kinds[i] //nolint:gosec // G602 false positive: i < len(colDefs) == len(kinds)
+		edits = append(edits, alterColTypeEdits(ctx, ogDDL, colDef, knd)...)
 	}
 	edits = append(edits, sqlparser.Edit{
 		Start:       tblIdent.TableOffset,

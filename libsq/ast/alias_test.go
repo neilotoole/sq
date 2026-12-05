@@ -133,7 +133,7 @@ func TestAlias_QuotedUnescaped(t *testing.T) {
 		{"expr-explicit-alias", `@sakila | .actor | (1+2):"a\tb"`, "a\tb"},
 		{"func", `@sakila | .actor | sum(.actor_id):"\u0061\"b"`, `a"b`},
 		{"expr-string-literal-default-alias", `@sakila | .actor | "a\"b"`, `a"b`},
-		{"expr-string-literal-underscore-prefix", `@sakila | .actor | "_a\"b"`, `a"b`},
+		{"expr-string-literal-underscore-kept", `@sakila | .actor | "_a\"b"`, `_a"b`},
 	}
 
 	for _, tc := range testCases {

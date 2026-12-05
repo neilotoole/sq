@@ -17,6 +17,9 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// ExecInsert is exported for testing.
+var ExecInsert = execInsert
+
 func Test_isCSV(t *testing.T) {
 	t.Parallel()
 

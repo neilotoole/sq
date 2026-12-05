@@ -114,24 +114,33 @@ func (v *parseTreeVisitor) VisitExprElement(ctx *slq.ExprElementContext) any {
 	}
 
 	if node.alias == "" {
-		text := ctx.GetText()
-		if len(node.exprNode.children) == 1 {
-			if lit, ok := node.exprNode.children[0].(*LiteralNode); ok && lit.LiteralType() == LiteralString {
-				if len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
-					decoded, err := stringz.DecodeStringLiteralBody(text[1 : len(text)-1])
-					if err != nil {
-						return err
-					}
-					text = decoded
-				}
-			}
-		} else {
-			text = stringz.StripDoubleQuote(text)
+		alias, err := defaultExprAlias(node.exprNode, ctx.GetText())
+		if err != nil {
+			return err
 		}
-		node.alias = strings.TrimPrefix(text, "_")
+		node.alias = alias
 	}
 
 	return v.cur.AddChild(node)
+}
+
+// defaultExprAlias returns the alias for an expression element that has no
+// explicit alias. text is the element's source text.
+//
+// A lone string literal, such as "a\"b", is aliased to its decoded value
+// (a"b), verbatim. Any other expression is aliased to its source text, with
+// outer double quotes and a leading underscore removed. The underscore is
+// that of a proprietary function name, such as _strftime(...).
+func defaultExprAlias(exprNode *ExprNode, text string) (string, error) {
+	if len(exprNode.children) == 1 {
+		lit, ok := exprNode.children[0].(*LiteralNode)
+		if ok && lit.LiteralType() == LiteralString &&
+			len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
+			return stringz.DecodeStringLiteralBody(text[1 : len(text)-1])
+		}
+	}
+
+	return strings.TrimPrefix(stringz.StripDoubleQuote(text), "_"), nil
 }
 
 // ExprNode models a SLQ expression such as ".uid > 4".

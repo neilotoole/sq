@@ -3,9 +3,11 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	chv2 "github.com/ClickHouse/clickhouse-go/v2"
+	chdriver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"go.uber.org/atomic"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -13,7 +15,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -76,20 +77,17 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 		return nil, err
 	}
 
-	mungeFn := driver.DefaultInsertMungeFunc(destTbl, destColsMeta)
+	mungeFn := driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil)
 
 	// Build the INSERT query for PrepareBatch using the canonical-case
 	// column names from destColsMeta, not the (possibly mismatched-case)
 	// destColNames input.
-	// Format: INSERT INTO `tbl` (`c1`, `c2`)
-	canonicalCols := destColsMeta.Names()
-	quotedCols := make([]string, len(canonicalCols))
-	for i, col := range canonicalCols {
-		quotedCols[i] = stringz.BacktickQuote(col)
+	wantCols := destColsMeta.Names()
+	insertQuery, err := batchInsertQuery(ctx, db, destTbl, wantCols)
+	if err != nil {
+		lg.WarnIfCloseError(log, "Close clickhouse native conn", conn)
+		return nil, err
 	}
-	insertQuery := fmt.Sprintf("INSERT INTO %s (%s)",
-		stringz.BacktickQuote(destTbl),
-		strings.Join(quotedCols, ", "))
 
 	pbar := progress.FromContext(ctx).NewUnitCounter(msg, "rec")
 	recCh := make(chan []any, min(batchSize*8, 1024))
@@ -101,9 +99,9 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 		defer close(errCh)
 		defer pbar.Stop()
 
-		batch, batchErr := conn.PrepareBatch(ctx, insertQuery)
+		batch, batchErr := prepareCheckedBatch(ctx, conn, insertQuery, destTbl, wantCols)
 		if batchErr != nil {
-			errCh <- errz.Wrapf(batchErr, "prepare clickhouse batch")
+			errCh <- batchErr
 			return
 		}
 
@@ -159,9 +157,9 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 					pbar.Incr(rowCount)
 					rowCount = 0
 
-					batch, batchErr = conn.PrepareBatch(ctx, insertQuery)
+					batch, batchErr = prepareCheckedBatch(ctx, conn, insertQuery, destTbl, wantCols)
 					if batchErr != nil {
-						errCh <- errz.Wrapf(batchErr, "prepare clickhouse batch")
+						errCh <- batchErr
 						return
 					}
 				}
@@ -170,4 +168,144 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 	}()
 
 	return driver.NewBatchInsert(recCh, errCh, written, mungeFn), nil
+}
+
+// batchInsertQuery returns the INSERT statement passed to clickhouse-go's
+// PrepareBatch for inserting cols into tbl.
+//
+// clickhouse-go reads the column names back out of the statement's column
+// list, without decoding escapes, and requires them to match the names the
+// server reports. ClickHouse decodes backslash escapes inside a quoted
+// identifier (see enquoteClickHouse), while clickhouse-go only strips the
+// backticks. So each name in the list is spelled as follows:
+//
+//   - A name with no backslash or backtick is quoted with enquoteClickHouse.
+//   - A name with a backslash but no backtick is spelled with its backslashes
+//     as-is, if the server reads that spelling back as the same name (see
+//     backslashSpellingOK). This holds when every backslash starts a sequence
+//     that ClickHouse doesn't decode, such as \q.
+//   - Any other name can't be spelled so that both agree.
+//
+// If any name can't be spelled, the statement omits the column list, which is
+// possible only when cols are all of tbl's insertable columns (see
+// getInsertableColumnNames), in table order. Otherwise an error is returned. In either case the caller must check
+// each prepared batch's columns with checkBatchColumns.
+func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string) (string, error) {
+	tblQuoted := enquoteClickHouse(tbl)
+	quotedCols := make([]string, len(cols))
+	bad := -1
+	for i, col := range cols {
+		switch {
+		case !strings.ContainsAny(col, "`\\"):
+			quotedCols[i] = enquoteClickHouse(col)
+		case !strings.Contains(col, "`") && backslashSpellingOK(ctx, db, col):
+			quotedCols[i] = "`" + col + "`"
+		default:
+			if bad < 0 {
+				bad = i
+			}
+		}
+	}
+	if bad < 0 {
+		return fmt.Sprintf("INSERT INTO %s (%s)", tblQuoted, strings.Join(quotedCols, ", ")), nil
+	}
+
+	tblCols, err := getInsertableColumnNames(ctx, db, tbl)
+	if err != nil {
+		return "", err
+	}
+	if slices.Equal(cols, tblCols) {
+		return "INSERT INTO " + tblQuoted, nil
+	}
+
+	return "", errz.Errorf(
+		"clickhouse: insert into %q: column name %q can't be used in a partial or reordered"+
+			" column list for a batch insert",
+		tbl, cols[bad],
+	)
+}
+
+// backslashSpellingOK reports whether the server reads the identifier col,
+// backtick-quoted with its backslashes left as-is, back as col. It asks the
+// server rather than reimplementing ClickHouse's escape rules, which vary by
+// version. Any error, such as the syntax error from a trailing backslash
+// escaping the closing backtick, is reported as false.
+func backslashSpellingOK(ctx context.Context, db sqlz.DB, col string) bool {
+	rows, err := db.QueryContext(ctx, "SELECT 1 AS `"+col+"` LIMIT 0")
+	if err != nil {
+		return false
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	names, err := rows.Columns()
+	return err == nil && len(names) == 1 && names[0] == col
+}
+
+// prepareCheckedBatch prepares a batch for insertQuery on conn, and checks its
+// columns with checkBatchColumns. If the check fails, the batch is aborted.
+func prepareCheckedBatch(ctx context.Context, conn chdriver.Conn, insertQuery, tbl string,
+	wantCols []string,
+) (chdriver.Batch, error) {
+	batch, err := conn.PrepareBatch(ctx, insertQuery)
+	if err != nil {
+		return nil, errz.Wrapf(err, "prepare clickhouse batch")
+	}
+	if err = checkBatchColumns(tbl, batch, wantCols); err != nil {
+		lg.WarnIfFuncError(lg.FromContext(ctx), "Abort clickhouse batch", batch.Abort)
+		return nil, err
+	}
+	return batch, nil
+}
+
+// checkBatchColumns returns an error unless the prepared batch's columns are
+// wantCols, in order. When the INSERT omits its column list, the batch's
+// columns are whatever the table has when the batch is prepared, so a
+// concurrent ALTER could otherwise put values in the wrong columns.
+func checkBatchColumns(tbl string, batch chdriver.Batch, wantCols []string) error {
+	cols := batch.Columns()
+	gotCols := make([]string, len(cols))
+	for i, col := range cols {
+		gotCols[i] = col.Name()
+	}
+	return compareBatchColumns(tbl, gotCols, wantCols)
+}
+
+// compareBatchColumns returns an error unless gotCols equals wantCols. See
+// checkBatchColumns.
+func compareBatchColumns(tbl string, gotCols, wantCols []string) error {
+	if slices.Equal(gotCols, wantCols) {
+		return nil
+	}
+	return errz.Errorf("clickhouse: insert into %q: batch columns %q don't match insert columns %q",
+		tbl, gotCols, wantCols)
+}
+
+// getInsertableColumnNames returns the names of tbl's columns that an INSERT
+// without a column list fills, in table order: ordinary and DEFAULT columns.
+// MATERIALIZED, ALIAS and EPHEMERAL columns are left out of such an INSERT, as
+// would be any other kind ClickHouse adds.
+func getInsertableColumnNames(ctx context.Context, db sqlz.DB, tbl string) ([]string, error) {
+	const query = `SELECT name FROM system.columns
+		WHERE database = currentDatabase() AND table = ?
+		AND default_kind IN ('', 'DEFAULT')
+		ORDER BY position`
+
+	rows, err := db.QueryContext(ctx, query, tbl)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	var names []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, errw(err)
+		}
+		names = append(names, name)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+	return names, nil
 }
