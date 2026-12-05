@@ -59,7 +59,7 @@ func TestExecInsertJSONA_MungeError(t *testing.T) {
 	r := strings.NewReader("[\"a\"]\n[\"b\"]\n[\"bad\"]\n[\"c\"]\n")
 
 	w := &waitSpy{RecordWriter: libsq.NewDBWriter(libsq.MsgIngestRecords, grip, tblDef.Name, 10)}
-	_, err = json.ExecInsertJSONA(ctx, w, recMeta, r, tblDef.ColNames(), []kind.MungeFunc{munge})
+	_, err = json.ExecInsertJSONA(ctx, w, recMeta, r, tblDef.ColNames(), []kind.MungeFunc{munge}, nil)
 	require.ErrorIs(t, err, errBad)
 	require.Contains(t, err.Error(), `column "A", row 3`)
 

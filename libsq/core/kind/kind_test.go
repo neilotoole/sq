@@ -2,6 +2,7 @@ package kind_test
 
 import (
 	stdj "encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,10 +130,32 @@ func TestDetector(t *testing.T) {
 		{in: []any{"1.0", "2.0", "3.0", "4", nil, int64(6)}, want: kind.Decimal},
 		{in: []any{decimal.New(100, -2)}, want: kind.Decimal},
 		{in: []any{decimal.New(100, -2), int64(3), float64(1.3)}, want: kind.Decimal},
-		{in: []any{true, false, nil, "true", "false", "yes", "no", ""}, want: kind.Bool},
+		{in: []any{true, false, nil, "true", "false", "yes", "no", ""}, want: kind.Bool, wantMunge: true},
+		{in: []any{"yes", "no", "on", "OFF"}, want: kind.Bool, wantMunge: true},
 		{in: []any{"0", "1"}, want: kind.Int},
 		{in: []any{"0", "1.0"}, want: kind.Decimal},
 		{in: []any{"1.e+0"}, want: kind.Float},
+		// The number parsers accept these, but a column of a number kind
+		// couldn't be read back.
+		{in: []any{"1.5", "Inf"}, want: kind.Text},
+		{in: []any{"1.5e3", "-inf"}, want: kind.Text},
+		{in: []any{"1", "+Infinity"}, want: kind.Text},
+		{in: []any{"1.5", "NaN"}, want: kind.Text},
+		{in: []any{"1", "1p2"}, want: kind.Text},
+		{in: []any{"1.5", "0x1p2"}, want: kind.Text},
+		{in: []any{"1.5e3", "0x1p-2"}, want: kind.Text},
+		{in: []any{"1e3", "1_000e2"}, want: kind.Text},
+		{in: []any{"1_000"}, want: kind.Text},
+		// The plain forms that SQLite stores as numbers.
+		{in: []any{"+3", "-4"}, want: kind.Int},
+		{in: []any{".5", "5."}, want: kind.Decimal},
+		{in: []any{"1E5", "2.5e-3"}, want: kind.Float},
+		{in: []any{"1", " 2"}, want: kind.Text},
+		{in: []any{"1", "1e"}, want: kind.Text},
+		// SQLite stores a number beyond the range of a float64 as infinity.
+		{in: []any{"1", strings.Repeat("9", 309)}, want: kind.Text},
+		{in: []any{"1.5", "-" + strings.Repeat("9", 309) + ".5"}, want: kind.Text},
+		{in: []any{"1", strings.Repeat("9", 308)}, want: kind.Decimal},
 		{in: []any{"0", "1.e+0"}, want: kind.Float},
 		{in: []any{"1.0", "1.e+0"}, want: kind.Float},
 		{in: []any{"0", "1.0", "1.e+0"}, want: kind.Float},
@@ -152,6 +175,13 @@ func TestDetector(t *testing.T) {
 		{in: []any{fixtDate7}, want: kind.Date, wantMunge: true},
 		{in: []any{fixtDate8}, want: kind.Date, wantMunge: true},
 		{in: []any{fixtDateExcelLong}, want: kind.Date, wantMunge: true},
+		{in: []any{"2025-01-01", "2025-02-03"}, want: kind.Date, wantMunge: true},
+		// No one layout parses both values, so a Date munge func would fail
+		// on one of them.
+		{in: []any{"2025-01-01", "2025/01/02"}, want: kind.Text},
+		{in: []any{"2025/01/02", "2025-01-01", "unknown"}, want: kind.Text},
+		{in: []any{"10:30", "10:30:00"}, want: kind.Text},
+		{in: []any{fixtDatetime1, fixtDatetimeAnsic}, want: kind.Text},
 		{in: []any{fixtDatetime1, nil, ""}, want: kind.Datetime, wantMunge: true},
 		{in: []any{fixtDatetime2}, want: kind.Datetime, wantMunge: true},
 		{in: []any{fixtDatetimeAnsic}, want: kind.Datetime, wantMunge: true},
@@ -208,6 +238,45 @@ func TestDetector(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDetector_BoolMunge verifies that the Bool munge func converts each
+// spelling that the detector accepts as a bool, such as "yes", to one that
+// a database driver accepts, and leaves other values as they are.
+func TestDetector_BoolMunge(t *testing.T) {
+	d := kind.NewDetector()
+	for _, v := range []any{"yes", "no", "true", "F", ""} {
+		d.Sample(v)
+	}
+
+	k, mungeFn, err := d.Detect()
+	require.NoError(t, err)
+	require.Equal(t, kind.Bool, k)
+	require.NotNil(t, mungeFn)
+
+	testCases := []struct {
+		in   any
+		want any
+	}{
+		{in: "yes", want: "true"},
+		{in: "No", want: "false"},
+		{in: "on", want: "true"},
+		{in: "OFF", want: "false"},
+		{in: "true", want: "true"},
+		{in: "F", want: "F"},
+		{in: "1", want: "1"},
+		{in: "", want: ""},
+		{in: nil, want: nil},
+		{in: true, want: true},
+	}
+	for _, tc := range testCases {
+		got, err := mungeFn(tc.in)
+		require.NoError(t, err, "%v", tc.in)
+		require.Equal(t, tc.want, got, "%v", tc.in)
+	}
+
+	_, err = mungeFn("maybe")
+	require.Error(t, err)
 }
 
 // TestDetector_UUID checks the munge func returned for a column of UUIDs:

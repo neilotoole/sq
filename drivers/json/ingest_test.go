@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -287,6 +288,10 @@ func TestIngestJSON_Flat(t *testing.T) {
 // a round number outside the int64 range is ingested as a float (instead of
 // overflowing an int64 column), and that numbers inside the range still
 // ingest as int.
+//
+// Each case also runs with a sample size of 1, so that every row after the
+// first arrives after the column kinds have been detected. A value that
+// doesn't fit its column's kind must then change the column's kind.
 func TestIngest_IntOverflow(t *testing.T) {
 	t.Parallel()
 
@@ -367,6 +372,13 @@ func TestIngest_IntOverflow(t *testing.T) {
 			wantVals: []any{1.0, 1.5},
 		},
 		{
+			// A round float such as 2.0 is an int, as it is in the sample.
+			name:     "int_then_round_float",
+			nums:     []string{"1", "2.0"},
+			wantKind: kind.Int,
+			wantVals: []any{int64(1), int64(2)},
+		},
+		{
 			name:     "exponent_overflow",
 			nums:     []string{"1e19", "-1e300"},
 			wantKind: kind.Float,
@@ -374,74 +386,224 @@ func TestIngest_IntOverflow(t *testing.T) {
 		},
 	}
 
-	formats := []struct {
+	for _, format := range singleColFormats {
+		for _, sampleSize := range []int{0, 1} {
+			for _, tc := range testCases {
+				name := format.name + "/" + tc.name
+				if sampleSize != 0 {
+					name = format.name + "/sample_" + strconv.Itoa(sampleSize) + "/" + tc.name
+				}
+
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+
+					gotKind, gotVals := ingestSingleCol(t, format, tc.nums, sampleSize)
+					require.Equal(t, tc.wantKind, gotKind)
+					require.Equal(t, tc.wantVals, gotVals)
+				})
+			}
+		}
+	}
+}
+
+// TestIngest_LateValue verifies, for each of JSON, JSONL and JSONA, that a
+// value after the sample that doesn't fit its column's detected kind gives the
+// same kind as when every row is sampled, and the same data, unless the case
+// sets lossy for the sample size.
+func TestIngest_LateValue(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
 		name     string
-		ingestFn func(context.Context, *json.IngestJob) error
-		inputFn  func(nums []string) string
+		vals     []string
+		wantKind kind.Kind
+		// lossy holds, by sample size, the values ingested where they differ
+		// from those ingested with every row sampled. The input is read
+		// once, so values inserted before the column widened keep their
+		// conversion to the sampled kind.
+		lossy map[int][]any
+		// formats, if set, are the names of the formats to run the case
+		// for, where it doesn't apply to every format.
+		formats []string
 	}{
 		{
-			name:     "json",
-			ingestFn: json.IngestJSON,
-			inputFn: func(nums []string) string {
-				objs := make([]string, len(nums))
-				for i, n := range nums {
-					objs[i] = `{"a": ` + n + `}`
-				}
-				return "[" + strings.Join(objs, ",\n") + "]"
-			},
+			name:     "leading_zero_then_text",
+			vals:     []string{`"0001"`, `"foo"`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"1", "foo"}},
 		},
 		{
-			name:     "jsonl",
-			ingestFn: json.IngestJSONL,
-			inputFn: func(nums []string) string {
-				lines := make([]string, len(nums))
-				for i, n := range nums {
-					lines[i] = `{"a": ` + n + `}`
-				}
-				return strings.Join(lines, "\n")
+			name:     "float_bigint_text",
+			vals:     []string{`1.5`, `9007199254740993`, `"x"`},
+			wantKind: kind.Text,
+			lossy: map[int][]any{
+				1: {"1.5", "9007199254740992.0", "x"},
+				2: {"1.5", "9007199254740992.0", "x"},
 			},
 		},
+		{name: "int_then_text", vals: []string{`1`, `2`, `"abc"`}, wantKind: kind.Text},
+		{name: "null_then_int", vals: []string{`null`, `42`}, wantKind: kind.Int},
 		{
-			name:     "jsona",
-			ingestFn: json.IngestJSONA,
-			inputFn: func(nums []string) string {
-				lines := make([]string, len(nums))
-				for i, n := range nums {
-					lines[i] = "[" + n + "]"
-				}
-				return strings.Join(lines, "\n")
-			},
+			// The blanks, inserted while the column was text, become null
+			// when it widens to int, as when every row is sampled.
+			name:     "blank_then_int",
+			vals:     []string{`""`, `""`, `42`},
+			wantKind: kind.Int,
+		},
+		{name: "date_then_text", vals: []string{`"2025-01-01"`, `"unknown"`}, wantKind: kind.Text},
+		{name: "date_other_layout", vals: []string{`"2025-01-01"`, `"2025/01/02"`}, wantKind: kind.Text},
+		{
+			// The sample is null, so the column is text: it can't widen to
+			// bool, as "yes" was inserted without conversion to "true". JSON
+			// and JSONL don't convert "yes" for a bool column at all, so the
+			// case is for JSONA only.
+			name:     "null_then_bool",
+			vals:     []string{`null`, `null`, `"yes"`},
+			wantKind: kind.Bool,
+			lossy:    map[int][]any{1: {nil, nil, "yes"}, 2: {nil, nil, "yes"}},
+			formats:  []string{"jsona"},
+		},
+		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
+		{name: "null_then_inf", vals: []string{`null`, `null`, `"Inf"`}, wantKind: kind.Text},
+		{name: "null_then_binary_exponent", vals: []string{`null`, `null`, `"1p2"`}, wantKind: kind.Text},
+		{name: "null_then_digit_separator", vals: []string{`null`, `null`, `"1_000e2"`}, wantKind: kind.Text},
+		{
+			name:     "null_then_out_of_range",
+			vals:     []string{`null`, `null`, `"` + strings.Repeat("9", 309) + `"`},
+			wantKind: kind.Text,
+		},
+		{
+			// JSON and JSONL widen the column to text when "x" arrives, so the
+			// blank after it stays blank: the insert no longer converts it as
+			// for the int column that it was.
+			name:     "int_text_blank",
+			vals:     []string{`1`, `"x"`, `""`},
+			wantKind: kind.Text,
+			formats:  []string{"json", "jsonl"},
+		},
+		{
+			// JSONA widens the column after the insert, so with a sample of
+			// one row, the blank is inserted into the int column, as null.
+			name:     "int_text_blank_jsona",
+			vals:     []string{`1`, `"x"`, `""`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"1", "x", nil}},
+			formats:  []string{"jsona"},
+		},
+		{
+			// The sampled value fits a layout that requires "Z", and the
+			// later one a more general layout that parses both.
+			name:     "datetime_offset",
+			vals:     []string{`"2025-01-01T00:00:00Z"`, `"2025-01-02T01:00:00+01:00"`},
+			wantKind: kind.Datetime,
+		},
+		{
+			// The UUID, inserted while the column was uuid, keeps its
+			// conversion to lowercase. 00123 is kept as text, not stored as
+			// the integer 123.
+			name:     "uuid_then_text",
+			vals:     []string{`"F47AC10B-58CC-4372-A567-0E02B2C3D479"`, `"00123"`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"f47ac10b-58cc-4372-a567-0e02b2c3d479", "00123"}},
 		},
 	}
 
-	for _, format := range formats {
+	for _, format := range singleColFormats {
 		for _, tc := range testCases {
+			if tc.formats != nil && !slices.Contains(tc.formats, format.name) {
+				continue
+			}
+
 			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 
-				input := format.inputFn(tc.nums)
-				newRdrFn := func(context.Context) (io.ReadCloser, error) {
-					return io.NopCloser(strings.NewReader(input)), nil
+				wantKind, wantVals := ingestSingleCol(t, format, tc.vals, 0)
+				require.Equal(t, tc.wantKind, wantKind)
+
+				for _, sampleSize := range []int{1, 2} {
+					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
+					if lossyVals, ok := tc.lossy[sampleSize]; ok {
+						require.NotEqual(t, wantVals, lossyVals)
+						require.Equal(t, lossyVals, gotVals, "sample size %d", sampleSize)
+						continue
+					}
+					require.Equal(t, wantKind, gotKind, "sample size %d", sampleSize)
+					require.Equal(t, wantVals, gotVals, "sample size %d", sampleSize)
 				}
-
-				th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
-				job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
-				require.NoError(t, format.ingestFn(th.Context, job))
-
-				sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
-				require.NoError(t, err)
-				require.Equal(t, []string{"a"}, sink.RecMeta.Names())
-				require.Equal(t, []kind.Kind{tc.wantKind}, sink.RecMeta.Kinds())
-
-				gotVals := make([]any, len(sink.Recs))
-				for i, rec := range sink.Recs {
-					require.Len(t, rec, 1)
-					gotVals[i] = rec[0]
-				}
-				require.Equal(t, tc.wantVals, gotVals)
 			})
 		}
 	}
+}
+
+// singleColFormat is a JSON format, with a func that returns input in that
+// format holding one row per element of vals, with vals[i] as the JSON value
+// of the row's column "a".
+type singleColFormat struct {
+	name     string
+	ingestFn func(context.Context, *json.IngestJob) error
+	inputFn  func(vals []string) string
+}
+
+var singleColFormats = []singleColFormat{
+	{
+		name:     "json",
+		ingestFn: json.IngestJSON,
+		inputFn: func(vals []string) string {
+			objs := make([]string, len(vals))
+			for i, v := range vals {
+				objs[i] = `{"a": ` + v + `}`
+			}
+			return "[" + strings.Join(objs, ",\n") + "]"
+		},
+	},
+	{
+		name:     "jsonl",
+		ingestFn: json.IngestJSONL,
+		inputFn: func(vals []string) string {
+			lines := make([]string, len(vals))
+			for i, v := range vals {
+				lines[i] = `{"a": ` + v + `}`
+			}
+			return strings.Join(lines, "\n")
+		},
+	},
+	{
+		name:     "jsona",
+		ingestFn: json.IngestJSONA,
+		inputFn: func(vals []string) string {
+			lines := make([]string, len(vals))
+			for i, v := range vals {
+				lines[i] = "[" + v + "]"
+			}
+			return strings.Join(lines, "\n")
+		},
+	},
+}
+
+// ingestSingleCol ingests vals in format, with the given sample size (0 for
+// the default), and returns the kind and values of column "a".
+func ingestSingleCol(t *testing.T, format singleColFormat, vals []string, sampleSize int) (kind.Kind, []any) {
+	t.Helper()
+
+	input := format.inputFn(vals)
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+
+	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+	job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
+	require.NoError(t, format.ingestFn(th.Context, job))
+
+	sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
+	require.NoError(t, err)
+	require.Equal(t, []string{"a"}, sink.RecMeta.Names())
+
+	gotVals := make([]any, len(sink.Recs))
+	for i, rec := range sink.Recs {
+		require.Len(t, rec, 1)
+		gotVals[i] = rec[0]
+	}
+	return sink.RecMeta.Kinds()[0], gotVals
 }
 
 // TestIngest_InvalidNumbers verifies that malformed input is still rejected
@@ -454,6 +616,8 @@ func TestIngest_InvalidNumbers(t *testing.T) {
 		ingestFn func(context.Context, *json.IngestJob) error
 		input    string
 		wantErr  string
+		// sampleSize is the ingest sample size; 0 means the default.
+		sampleSize int
 	}{
 		{name: "json_out_of_range", ingestFn: json.IngestJSON, input: `[{"a": 1e400}]`, wantErr: "out of range"},
 		{name: "jsonl_out_of_range", ingestFn: json.IngestJSONL, input: `{"a": 1e400}`, wantErr: "out of range"},
@@ -470,6 +634,15 @@ func TestIngest_InvalidNumbers(t *testing.T) {
 			input:    `[1, 2] [3]`,
 			wantErr:  "after top-level value",
 		},
+		{
+			// The second line is after the sample, which detectColKindsJSONA
+			// checks the field count of.
+			name:       "jsona_field_count_after_sample",
+			ingestFn:   json.IngestJSONA,
+			input:      "[1]\n[2, 3]",
+			wantErr:    "jsona: inconsistent field count: expected 1 but got 2 at line 2",
+			sampleSize: 1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -481,7 +654,7 @@ func TestIngest_InvalidNumbers(t *testing.T) {
 			}
 
 			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
-			job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
+			job := json.NewIngestJob(src, newRdrFn, grip, tc.sampleSize, true)
 			require.ErrorContains(t, tc.ingestFn(th.Context, job), tc.wantErr)
 		})
 	}
@@ -656,6 +829,10 @@ func TestJSONData_Cities(t *testing.T) {
 	tu.SkipWindows(t, "Takes too long on Windows CI")
 	tu.SkipShort(t, true)
 
+	// Every admin1 value of cities.small.json is an integer string, such as
+	// "06", so the column is int. In cities.large.json, admin1 values after
+	// the sample, such as "BRC", make the column text, but the values before
+	// were inserted as ints, so "06" becomes "6" there too.
 	const wantCSV = `name,lat,lng,country,admin1,admin2
 Sant Julià de Lòria,42.46372,1.49129,AD,6,
 Pas de la Casa,42.54277,1.73361,AD,3,
@@ -785,30 +962,6 @@ func TestIngest_UUID(t *testing.T) {
 			require.Equal(t, lower2, sink.Recs[0][0])
 		})
 	}
-}
-
-// TestIngest_UUID_LateInvalid verifies that, for JSONA, a non-UUID value
-// that appears after the detection sample, in a column detected as kind.UUID,
-// fails the ingest with an error that names the column and the row.
-func TestIngest_UUID_LateInvalid(t *testing.T) {
-	t.Parallel()
-
-	input := `["f47ac10b-58cc-4372-a567-0e02b2c3d479", 1]
-["6ba7b810-9dad-11d1-80b4-00c04fd430c8", 2]
-["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", 3]
-["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a12", 4]
-["N/A", 5]`
-
-	newRdrFn := func(context.Context) (io.ReadCloser, error) {
-		return io.NopCloser(strings.NewReader(input)), nil
-	}
-
-	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
-	job := json.NewIngestJob(src, newRdrFn, grip, 3, true)
-	err := json.IngestJSONA(th.Context, job)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), `column "a", row 5`)
-	require.Contains(t, err.Error(), `invalid text "N/A"`)
 }
 
 // TestIngest_UUID_LateField verifies that, for JSON and JSONL, a UUID field

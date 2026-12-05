@@ -1,12 +1,9 @@
 package json
 
 import (
-	"bytes"
 	"context"
 	stdj "encoding/json"
-	"errors"
 	"io"
-	"math"
 	"time"
 
 	"github.com/neilotoole/sq/libsq"
@@ -20,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tuning"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -125,7 +123,7 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 
 	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, predictR)
 
-	colKinds, readMungeFns, err := detectColKindsJSONA(ctx, predictR, job.sampleSize)
+	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, job.sampleSize)
 	if err != nil {
 		return err
 	}
@@ -151,25 +149,13 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 		return errz.Wrapf(err, "import %s: failed to create dest scratch table", drivertype.JSONA)
 	}
 
-	recMeta, err := getRecMeta(ctx, job.destGrip, tblDef)
+	widener := kind.NewWidener(colKinds, detectors)
+	inserted, err := insertJSONA(ctx, job, tblDef, readMungeFns, widener)
 	if err != nil {
 		return err
 	}
 
-	r, err := job.newRdrFn(ctx)
-	if err != nil {
-		return errz.Err(err)
-	}
-	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
-
-	insertWriter := libsq.NewDBWriter(
-		libsq.MsgIngestRecords,
-		job.destGrip,
-		tblDef.Name,
-		tuning.OptRecBufSize.Get(job.destGrip.Source().Options),
-	)
-
-	inserted, err := execInsertJSONA(ctx, insertWriter, recMeta, r, colNames, readMungeFns)
+	err = driver.WidenIngestColKinds(ctx, job.destGrip.SQLDriver(), db, tblDef.Name, colNames, widener)
 	if err != nil {
 		return err
 	}
@@ -182,28 +168,62 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 	return nil
 }
 
+// insertJSONA inserts each JSONA line of the job's input into the table of
+// tblDef, and returns the count of rows inserted. Each record is checked by
+// widener.
+func insertJSONA(ctx context.Context, job *ingestJob, tblDef *schema.Table, mungeFns []kind.MungeFunc,
+	widener *kind.Widener,
+) (int64, error) {
+	log := lg.FromContext(ctx)
+
+	recMeta, err := getRecMeta(ctx, job.destGrip, tblDef)
+	if err != nil {
+		return 0, err
+	}
+
+	r, err := job.newRdrFn(ctx)
+	if err != nil {
+		return 0, errz.Err(err)
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
+
+	insertWriter := libsq.NewDBWriter(
+		libsq.MsgIngestRecords,
+		job.destGrip,
+		tblDef.Name,
+		tuning.OptRecBufSize.Get(job.destGrip.Source().Options),
+	)
+
+	return execInsertJSONA(ctx, insertWriter, recMeta, r, tblDef.ColNames(), mungeFns, widener)
+}
+
 // execInsertJSONA writes the JSONA records from r via recw, waits for recw to
-// complete, and returns the number of records written.
+// complete, and returns the number of records written. Each record is checked
+// by widener.
 //
 // On failure, execInsertJSONA cancels recw before it closes the record
 // channel, so that recw rolls back rather than commits the records sent so
 // far. And it waits for recw before it returns, whether or not it failed: the
 // caller may close the DB and delete its file next, which must not happen
 // while recw's tx is still open (gh1463).
+//
+// The insert writer cancels the context it is opened with when it finishes,
+// so that context is derived here, and the caller's work after the insert,
+// such as widening column kinds, uses the caller's ctx.
 func execInsertJSONA(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta, r io.Reader,
-	colNames []string, mungeFns []kind.MungeFunc,
+	colNames []string, mungeFns []kind.MungeFunc, widener *kind.Widener,
 ) (written int64, err error) {
-	ctx, cancelFn := context.WithCancel(ctx)
+	insertCtx, cancelFn := context.WithCancel(ctx)
 	// We don't do "defer cancelFn" here. The cancelFn is passed
 	// to recw, whose Wait method invokes it.
 
-	recordCh, errCh, err := recw.Open(ctx, cancelFn, recMeta)
+	recordCh, errCh, err := recw.Open(insertCtx, cancelFn, recMeta)
 	if err != nil {
 		cancelFn()
 		return 0, err
 	}
 
-	if err = sendJSONARecords(ctx, recordCh, errCh, r, colNames, mungeFns); err != nil {
+	if err = sendJSONARecords(insertCtx, recordCh, errCh, r, colNames, mungeFns, widener); err != nil {
 		// Cancel before closing recordCh: a closed recordCh with ctx not
 		// canceled tells recw to commit.
 		cancelFn()
@@ -217,22 +237,33 @@ func execInsertJSONA(ctx context.Context, recw libsq.RecordWriter, recMeta recor
 }
 
 // sendJSONARecords reads JSON records from r and sends them on recordCh. It
-// doesn't close recordCh. A munge failure is reported with the column name
-// (from colNames) and the 1-based number of the record, not counting blank
-// lines.
+// doesn't close recordCh. Each record must have one field per element of
+// mungeFns. Each record is also checked by widener before it is munged, and
+// each munge func is applied via widener.Munge: if a munge func fails, and
+// the field's column widens as a result, the field is sent as it is, to be
+// kept when the caller alters the column. Otherwise the munge failure is
+// reported with the column name (from colNames) and the 1-based number of
+// the record, not counting blank lines.
 func sendJSONARecords(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
-	colNames []string, mungeFns []kind.MungeFunc,
+	colNames []string, mungeFns []kind.MungeFunc, widener *kind.Widener,
 ) error {
 	sc := scannerz.NewScanner(ctx, r)
-	var line []byte
-	var err error
-	var rowNum int
+	var (
+		line    []byte
+		err     error
+		lineNum int
+		rowNum  int
+		// checkVals holds each record's values as detectColKindsJSONA
+		// sampled them, for widener.
+		checkVals []any
+	)
 
 	for sc.Scan() {
 		if err = sc.Err(); err != nil {
 			return errz.Err(err)
 		}
 
+		lineNum++
 		line = sc.Bytes()
 		if len(line) == 0 {
 			// Probably want to skip blank lines? Maybe
@@ -248,24 +279,34 @@ func sendJSONARecords(ctx context.Context, recordCh chan<- record.Record, errCh 
 
 		// If the line is JSONA, it should marshal into []any
 		var rec []any
-		err = unmarshalNumbers(line, &rec)
-		if err != nil {
-			return errz.Err(err)
+		if err = unmarshalNumbers(line, &rec); err != nil {
+			return err
 		}
 
-		for i := 0; i < len(rec); i++ {
-			fn := mungeFns[i]
-			if fn != nil {
-				var v any
-				v, err = fn(rec[i])
-				if err != nil {
-					colName := stringz.GenerateAlphaColName(i, true)
-					if i < len(colNames) {
-						colName = colNames[i]
-					}
-					return errz.Wrapf(err, "column %q, row %d", colName, rowNum)
+		// detectColKindsJSONA checks the field count of the sampled lines
+		// only.
+		if len(rec) != len(mungeFns) {
+			return errz.Errorf("jsona: inconsistent field count: expected %d but got %d at line %d",
+				len(mungeFns), len(rec), lineNum)
+		}
+
+		checkVals = checkVals[:0]
+		for _, v := range rec {
+			checkVals = append(checkVals, maybeFloatToInt(v))
+		}
+		widener.Check(checkVals)
+
+		for i := range rec {
+			if mungeFns[i] == nil {
+				continue
+			}
+
+			if rec[i], err = widener.Munge(mungeFns, i, rec[i], checkVals[i]); err != nil {
+				colName := stringz.GenerateAlphaColName(i, true)
+				if i < len(colNames) {
+					colName = colNames[i]
 				}
-				rec[i] = v
+				return errz.Wrapf(err, "column %q, row %d", colName, rowNum)
 			}
 		}
 
@@ -288,7 +329,11 @@ func sendJSONARecords(ctx context.Context, recordCh chan<- record.Record, errCh 
 // detectColKindsJSONA reads JSONA lines from r, and returns
 // the kind of each field. The []readMungeFunc may contain a munge
 // func that should be applied to each value (or the element may be nil).
-func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]kind.Kind, []kind.MungeFunc, error) {
+// It also returns the detectors, which hold the samples, for use with
+// kind.NewWidener.
+func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]kind.Kind, []kind.MungeFunc,
+	[]*kind.Detector, error,
+) {
 	var (
 		err            error
 		totalLineCount int
@@ -304,16 +349,16 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 	for sc.Scan() {
 		select {
 		case <-ctx.Done():
-			return nil, nil, ctx.Err()
+			return nil, nil, nil, ctx.Err()
 		default:
 		}
 
-		if jLineCount > sampleSize {
+		if jLineCount >= sampleSize {
 			break
 		}
 
 		if err = sc.Err(); err != nil {
-			return nil, nil, errz.Wrap(err, "jsona")
+			return nil, nil, nil, errz.Wrap(err, "jsona")
 		}
 
 		line = sc.Bytes()
@@ -327,18 +372,17 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 
 		// Each line of JSONA must open with left bracket
 		if line[0] != '[' {
-			return nil, nil, errz.New("jsona: line does not begin with left bracket '['")
+			return nil, nil, nil, errz.New("jsona: line does not begin with left bracket '['")
 		}
 
 		// If the line is JSONA, it should marshall into []any
 		var vals []any
-		err = unmarshalNumbers(line, &vals)
-		if err != nil {
-			return nil, nil, errz.Err(err)
+		if err = unmarshalNumbers(line, &vals); err != nil {
+			return nil, nil, nil, err
 		}
 
 		if len(vals) == 0 {
-			return nil, nil, errz.Errorf("jsona: zero field count at line %d", totalLineCount)
+			return nil, nil, nil, errz.Errorf("jsona: zero field count at line %d", totalLineCount)
 		}
 
 		if kinds == nil {
@@ -351,7 +395,7 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 		}
 
 		if len(vals) != len(kinds) {
-			return nil, nil, errz.Errorf("jsona: inconsistent field count: expected %d but got %d at line %d",
+			return nil, nil, nil, errz.Errorf("jsona: inconsistent field count: expected %d but got %d at line %d",
 				len(kinds), len(vals), totalLineCount)
 		}
 
@@ -362,106 +406,18 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 	}
 
 	if jLineCount == 0 {
-		return nil, nil, errz.New("jsona: empty JSONA input")
+		return nil, nil, nil, errz.New("jsona: empty JSONA input")
 	}
 
 	for i := range kinds {
 		kinds[i], mungeFns[i], err = detectors[i].Detect()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if kinds[i] == kind.Null {
 			kinds[i] = kind.Text
 		}
 	}
 
-	return kinds, mungeFns, nil
-}
-
-// maybeFloatToInt returns an int64 if val is a float64 with a
-// round integer value. If val is not a float64, it is returned
-// unchanged.
-//
-// The JSON decoder decodes numbers into float64.
-// We don't want that if the number is really an integer
-// (especially important for id columns).
-// So, if the float64 has zero after the decimal point '.' (that
-// is to say, it's a round float like 1.0), we return the int64 value.
-// A round float that doesn't fit in an int64 (for example 1e19) is
-// returned as a float64: converting it would overflow.
-func maybeFloatToInt(val any) any {
-	if f64, ok := val.(float64); ok {
-		floor := math.Floor(f64)
-		if f64-floor == 0 && f64 > -(1<<63) && f64 < 1<<63 {
-			return int64(floor)
-		}
-	}
-
-	return val
-}
-
-// unmarshalNumbers is like json.Unmarshal, but numbers are decoded without
-// first being rounded to a float64. See normalizeNumbers.
-func unmarshalNumbers(data []byte, v *[]any) error {
-	dec := stdj.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-
-	// Like json.Unmarshal, reject anything after the first JSON value.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errz.New("invalid character after top-level value")
-	}
-
-	for i, val := range *v {
-		normalized, err := normalizeNumbers(val)
-		if err != nil {
-			return err
-		}
-		(*v)[i] = normalized
-	}
-
-	return nil
-}
-
-// normalizeNumbers walks val, which was decoded by a json.Decoder that has
-// UseNumber set, and replaces each json.Number with an int64 if the number is
-// an integer that fits in an int64, or else with a float64. Integers beyond
-// 2^53 are thus preserved exactly, instead of being rounded by a float64
-// decode. A number that is out of range for a float64, such as 1e400, is an
-// error, as it was when decoding directly into a float64. Other values are
-// returned unchanged.
-func normalizeNumbers(val any) (any, error) {
-	switch val := val.(type) {
-	case stdj.Number:
-		if i64, err := val.Int64(); err == nil {
-			return i64, nil
-		}
-		f64, err := val.Float64()
-		if err != nil {
-			return nil, errz.Err(err)
-		}
-		return f64, nil
-	case map[string]any:
-		for k, v := range val {
-			normalized, err := normalizeNumbers(v)
-			if err != nil {
-				return nil, err
-			}
-			val[k] = normalized
-		}
-		return val, nil
-	case []any:
-		for i, v := range val {
-			normalized, err := normalizeNumbers(v)
-			if err != nil {
-				return nil, err
-			}
-			val[i] = normalized
-		}
-		return val, nil
-	default:
-		return val, nil
-	}
+	return kinds, mungeFns, detectors, nil
 }

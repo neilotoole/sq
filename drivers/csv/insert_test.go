@@ -63,7 +63,7 @@ func TestExecInsert_MungeError(t *testing.T) {
 	r := stdcsv.NewReader(strings.NewReader("c\nbad\nd\n"))
 
 	w := &waitSpy{RecordWriter: libsq.NewDBWriter(libsq.MsgIngestRecords, grip, tblDef.Name, 10)}
-	_, err = csv.ExecInsert(ctx, w, recMeta, []kind.MungeFunc{munge}, readAhead, r)
+	_, err = csv.ExecInsert(ctx, w, recMeta, []kind.MungeFunc{munge}, nil, readAhead, r)
 	require.ErrorIs(t, err, errBad)
 	require.Contains(t, err.Error(), `column "val", row 4`)
 

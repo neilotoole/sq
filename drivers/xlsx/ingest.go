@@ -34,7 +34,11 @@ type sheetTable struct {
 	sheet             *xSheet
 	def               *schema.Table
 	colIngestMungeFns []kind.MungeFunc
-	hasHeaderRow      bool
+	// colDetectors holds the kind detector for each column, which holds the
+	// sample that the column's kind was detected from. It is nil if the sheet
+	// has no data rows.
+	colDetectors []*kind.Detector
+	hasHeaderRow bool
 }
 
 // xSheet encapsulates access to a worksheet.
@@ -205,7 +209,12 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 		return err
 	}
 
-	if err = insertSheetRows(ctx, cancelFn, bi, iter, sheetTbl); err != nil {
+	widener := kind.NewWidener(tblDef.ColKinds(), sheetTbl.colDetectors)
+	if err = insertSheetRows(ctx, cancelFn, bi, iter, sheetTbl, widener); err != nil {
+		return err
+	}
+
+	if err = driver.WidenIngestColKinds(ctx, drvr, conn, tblDef.Name, tblDef.ColNames(), widener); err != nil {
 		return err
 	}
 
@@ -228,16 +237,16 @@ type rowIter interface {
 
 // insertSheetRows sends the data rows of sheetTbl from iter to bi, and waits
 // for bi to complete. The cancelFn arg must cancel the ctx that bi was created
-// with.
+// with. Each row is checked by widener: see sendSheetRows.
 //
 // On failure, insertSheetRows cancels bi before it closes bi.RecordCh, so that
 // bi stops rather than flushes its last batch. And it waits for bi before it
 // returns, whether or not it failed: the caller may close the DB and delete
 // its file next, which must not happen while bi is still writing (gh1463).
 func insertSheetRows(ctx context.Context, cancelFn context.CancelFunc, bi *driver.BatchInsert, iter rowIter,
-	sheetTbl *sheetTable,
+	sheetTbl *sheetTable, widener *kind.Widener,
 ) error {
-	if err := sendSheetRows(ctx, bi, iter, sheetTbl); err != nil {
+	if err := sendSheetRows(ctx, bi, iter, sheetTbl, widener); err != nil {
 		// Cancel before closing RecordCh: a closed RecordCh with ctx not
 		// canceled tells bi to flush its last batch.
 		cancelFn()
@@ -251,9 +260,13 @@ func insertSheetRows(ctx context.Context, cancelFn context.CancelFunc, bi *drive
 }
 
 // sendSheetRows sends the data rows of sheetTbl from iter on bi.RecordCh,
-// skipping empty rows and the header row. It returns any error from iter,
-// including one that ended the iteration. It doesn't close bi.RecordCh.
-func sendSheetRows(ctx context.Context, bi *driver.BatchInsert, iter rowIter, sheetTbl *sheetTable) error {
+// skipping empty rows and the header row. Each row is checked by widener,
+// which may be nil, for the caller to widen the columns once bi completes. It
+// returns any error from iter, including one that ended the iteration. It
+// doesn't close bi.RecordCh.
+func sendSheetRows(ctx context.Context, bi *driver.BatchInsert, iter rowIter, sheetTbl *sheetTable,
+	widener *kind.Widener,
+) error {
 	var (
 		sheet        = sheetTbl.sheet
 		destColKinds = sheetTbl.def.ColKinds()
@@ -284,7 +297,8 @@ func sendSheetRows(ctx context.Context, bi *driver.BatchInsert, iter rowIter, sh
 			continue
 		}
 
-		rec := rowToRecord(ctx, destColKinds, sheetTbl.colIngestMungeFns, sheet.name, i, cells)
+		widener.CheckStrings(cells)
+		rec := rowToRecord(ctx, destColKinds, sheetTbl.colIngestMungeFns, widener, sheet.name, i, cells)
 		if err = bi.Munge(rec); err != nil {
 			return err
 		}
@@ -423,6 +437,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	colNames := make([]string, maxCols)
 	colKinds := make([]kind.Kind, maxCols)
 	colIngestMungeFns := make([]kind.MungeFunc, maxCols)
+	var colDetectors []*kind.Detector
 
 	firstDataRow := 0
 
@@ -448,7 +463,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	} else {
 		// we have at least one data row, let's get the column types
 		var err error
-		colKinds, colIngestMungeFns, err = detectSheetColumnKinds(sheet, firstDataRow)
+		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(sheet, firstDataRow)
 		if err != nil {
 			return nil, err
 		}
@@ -476,6 +491,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 		def:               tblDef,
 		hasHeaderRow:      hasHeader,
 		colIngestMungeFns: colIngestMungeFns,
+		colDetectors:      colDetectors,
 	}, nil
 }
 
@@ -530,9 +546,12 @@ func syncColNamesKinds(colNames []string, colKinds []kind.Kind) (names []string,
 }
 
 // rowToRecord accepts a row (in arg cells), and converts it into an appropriate
-// format for insertion to the DB.
+// format for insertion to the DB. Each munge func is applied via
+// widener.Munge: if a cell's munge func fails, and the cell's column widens as
+// a result, the cell's string value is kept, for when the caller alters the
+// column.
 func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns []kind.MungeFunc,
-	sheetName string, rowi int, cells []string,
+	widener *kind.Widener, sheetName string, rowi int, cells []string,
 ) []any {
 	log := lg.FromContext(ctx)
 
@@ -554,8 +573,8 @@ func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns [
 			continue
 		}
 
-		if fn := ingestMungeFns[coli]; fn != nil {
-			v, err := fn(str)
+		if ingestMungeFns[coli] != nil {
+			v, err := widener.Munge(ingestMungeFns, coli, str, str)
 			if err != nil {
 				// This shouldn't happen, but if it does, fall back
 				// to the string value.

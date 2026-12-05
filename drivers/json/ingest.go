@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	stdj "encoding/json"
+	"errors"
 	"io"
+	"math"
 	"sort"
 	"strings"
 
@@ -246,12 +248,21 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 					return errz.Err(err)
 				}
 
+				colName := p.calcColName(e, field)
+				if curCol := p.curSchemaCol(colName); curCol != nil {
+					// The column already holds values, which are not
+					// inserted again: see kind.WidenKind.
+					if wk := kind.WidenKind(curCol.Kind, k); wk != k {
+						k, mungeFn = wk, nil
+					}
+				}
+
 				if k == kind.Null {
 					k = kind.Text
 				}
 
 				colDef := &schema.Column{
-					Name:  p.calcColName(e, field),
+					Name:  colName,
 					Table: tblDef,
 					Kind:  k,
 				}
@@ -384,19 +395,25 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 			colName := p.calcColName(ent, fieldName)
 			entVals[colName] = val
 
-			colDef := p.getColDef(ent, colName)
+			// A round float such as 1.0 is sampled as an int, both before and
+			// after the column is defined, so that a column doesn't change
+			// kind depending on where in the input such a value appears.
+			sampleVal := maybeFloatToInt(val)
 
-			if colDef == nil && val != nil {
-				val = maybeFloatToInt(val)
-				// We don't need to keep sampling after we've detected the kind.
-				detector.Sample(val)
-			} else
+			colDef := p.getColDef(ent, colName)
+			if colDef == nil {
+				if sampleVal != nil {
+					detector.Sample(sampleVal)
+				}
+				continue
+			}
+
 			// REVISIT: We don't need to hold onto the samples after we've detected
 			// the kind, it's just holding onto memory. We should probably nil out
 			// the detector.
 
 			// The column is already defined. Check if the value is allowed.
-			if !p.fieldValAllowed(detector, colDef, val) {
+			if !p.fieldValAllowed(detector, colDef, sampleVal) {
 				p.markSchemaDirty(ent)
 			}
 		}
@@ -405,24 +422,21 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 	return nil
 }
 
+// fieldValAllowed samples val with detector, and returns true if the column
+// col keeps its kind (see kind.WidenKind). A Text column is sampled too: it may
+// have been created from a sample of only nulls, which decides nothing.
 func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column, val any) bool {
 	if val == nil || col == nil {
 		return true
 	}
 
-	if col.Kind == kind.Null || col.Kind == kind.Unknown || col.Kind == kind.Text {
-		return true
-	}
-
-	// Convert a whole-number float to int, as the sample does (see
-	// doAddObject), so that a value such as 4.0 doesn't widen an int column.
-	detector.Sample(maybeFloatToInt(val))
+	detector.Sample(val)
 	k, _, err := detector.Detect()
-	if err != nil || k != col.Kind {
+	if err != nil {
 		return false
 	}
 
-	return true
+	return kind.WidenKind(col.Kind, k) == col.Kind
 }
 
 // getColDef returns the schema.Column, or nil if not existing.
@@ -488,6 +502,65 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	p.unwrittenObjVals = p.unwrittenObjVals[:0]
 
 	return insertions, nil
+}
+
+// curSchemaCol returns the column named colName of the current schema's
+// table, or nil if there is no current schema or no such column.
+func (p *processor) curSchemaCol(colName string) *schema.Column {
+	if p.curSchema == nil {
+		return nil
+	}
+
+	tbl := p.curSchema.getTable(source.MonotableName)
+	if tbl == nil {
+		return nil
+	}
+
+	col, err := tbl.FindCol(colName)
+	if err != nil {
+		return nil
+	}
+	return col
+}
+
+// flushSchemaFlat builds the schema from the objects proc has processed,
+// applies any change to the DB, and inserts the objects not yet written.
+func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
+	proc *processor,
+) error {
+	newSchema, err := proc.buildSchemaFlat()
+	if err != nil {
+		return err
+	}
+
+	// execSchemaDelta drops the cached insert statements of each altered
+	// table: they don't know that a column's kind changed.
+	if err = jb.execSchemaDelta(ctx, drvr, db, proc.curSchema, newSchema); err != nil {
+		return err
+	}
+
+	// The DB has been updated with the current schema, so we mark it as
+	// clean.
+	proc.markSchemaClean()
+
+	// The processor needs the schema too: it checks each later value against
+	// its column's kind, and dirties the schema if it doesn't fit.
+	proc.curSchema = newSchema
+
+	return jb.insertPendingFlat(ctx, drvr, db, proc)
+}
+
+// insertPendingFlat inserts the objects proc has processed but not yet
+// written.
+func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
+	proc *processor,
+) error {
+	insertions, err := proc.buildInsertionsFlat(proc.curSchema)
+	if err != nil {
+		return err
+	}
+
+	return jb.execInsertions(ctx, drvr, db, insertions)
 }
 
 // mungeColVal applies the munge func (if any) that schma holds for column
@@ -696,7 +769,7 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 
 	var createCols []*schema.Column
 	var wantAlterColNames []string
-	var wantAlterColKinds []kind.Kind
+	var fromColKinds, wantAlterColKinds []kind.Kind
 
 	for _, newCol := range newTbl.Cols {
 		oldCol, err := oldTbl.FindCol(newCol.Name)
@@ -704,12 +777,14 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 			createCols = append(createCols, newCol)
 		} else if newCol.Kind != oldCol.Kind {
 			wantAlterColNames = append(wantAlterColNames, newCol.Name)
+			fromColKinds = append(fromColKinds, oldCol.Kind)
 			wantAlterColKinds = append(wantAlterColKinds, newCol.Kind)
 		}
 	}
 
 	if len(wantAlterColNames) > 0 {
-		err := drvr.AlterTableColumnKinds(ctx, db, tblName, wantAlterColNames, wantAlterColKinds)
+		err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, wantAlterColNames, fromColKinds,
+			wantAlterColKinds)
 		if err != nil {
 			return err
 		}
@@ -891,4 +966,93 @@ func cannotBeJSON(r io.Reader) bool {
 	}
 
 	return false
+}
+
+// unmarshalNumbers is like json.Unmarshal into a []any, but numbers are
+// decoded without first being rounded to a float64. See normalizeNumbers.
+func unmarshalNumbers(data []byte, v *[]any) error {
+	dec := stdj.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return errz.Err(err)
+	}
+
+	// Like json.Unmarshal, reject anything after the first JSON value.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errz.New("invalid character after top-level value")
+	}
+
+	_, err := normalizeNumbers(*v)
+	return err
+}
+
+// normalizeObject is normalizeNumbers for a JSON object. It modifies m in
+// place.
+func normalizeObject(m map[string]any) error {
+	_, err := normalizeNumbers(m)
+	return err
+}
+
+// normalizeNumbers walks val, which was decoded by a json.Decoder that has
+// UseNumber set, and replaces each json.Number with an int64 if the number is
+// an integer that fits in an int64, or else with a float64. Integers beyond
+// 2^53 are thus preserved exactly, instead of being rounded by a float64
+// decode. A number that is out of range for a float64, such as 1e400, is an
+// error, as it was when decoding directly into a float64. Objects and arrays
+// are modified in place. Other values are returned unchanged.
+func normalizeNumbers(val any) (any, error) {
+	switch val := val.(type) {
+	case stdj.Number:
+		if i64, err := val.Int64(); err == nil {
+			return i64, nil
+		}
+		f64, err := val.Float64()
+		if err != nil {
+			return nil, errz.Wrapf(err, "json: invalid number %s", val)
+		}
+		return f64, nil
+	case map[string]any:
+		for k, v := range val {
+			normalized, err := normalizeNumbers(v)
+			if err != nil {
+				return nil, err
+			}
+			val[k] = normalized
+		}
+		return val, nil
+	case []any:
+		for i, v := range val {
+			normalized, err := normalizeNumbers(v)
+			if err != nil {
+				return nil, err
+			}
+			val[i] = normalized
+		}
+		return val, nil
+	default:
+		return val, nil
+	}
+}
+
+// maybeFloatToInt returns an int64 if val is a float64 with a
+// round integer value. If val is not a float64, it is returned
+// unchanged.
+//
+// An integer literal that fits in an int64 is already decoded as an int64
+// (see normalizeNumbers). A number written with a fraction or an exponent,
+// such as 1.0 or 1e18, is decoded as a float64. We don't want that if the
+// number is really an integer (especially important for id columns).
+// So, if the float64 has zero after the decimal point '.' (that
+// is to say, it's a round float like 1.0), we return the int64 value.
+// A round float that doesn't fit in an int64 (for example 1e19) is
+// returned as a float64: converting it would overflow.
+func maybeFloatToInt(val any) any {
+	if f64, ok := val.(float64); ok {
+		floor := math.Floor(f64)
+		if f64-floor == 0 && f64 > -(1<<63) && f64 < 1<<63 {
+			return int64(floor)
+		}
+	}
+
+	return val
 }
