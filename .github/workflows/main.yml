@@ -118,9 +118,12 @@ jobs:
   test-race:
     # The Go suite under the race detector (#1512). Data races (#1510, #1514)
     # otherwise go unreported: a racy test usually passes. Linux only, as a
-    # separate job so test-nix keeps its speed. Like test-nix, it passes -short
-    # except on the nightly, release tags and dispatch. It doesn't gate publish:
-    # a race found at release time is fixed forward, not by holding the release.
+    # separate job. Not on PRs: at about 7m it's the slowest job, and it would
+    # add about 2m to every PR. It runs on every master merge instead, so a race
+    # still points at one commit. Like test-nix, it passes -short except on the
+    # nightly, release tags and dispatch. It doesn't gate publish: a race found
+    # at release time is fixed forward, not by holding the release.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
 
     env:

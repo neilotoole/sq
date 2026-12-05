@@ -7,9 +7,10 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 ## The 30-second version
 
-- A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, the same
-  suite under the race detector on Linux, a Windows smoke suite, a formatting gate, and a
-  dependency review. About seven minutes; the race job is the slowest.
+- A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
+  Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes.
+- Every merge to master also runs the suite under the race detector, which is too slow for the
+  PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
 - Touch `drivers/` or `libsq/files/` and the PR also runs the full Windows suite, about eight
@@ -53,7 +54,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 
 ```mermaid
 flowchart TD
-  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-race (-short) · test-windows-smoke"]
+  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
   PR -->|"drivers/**, libsq/files/** or cli/complete*"| twf["Main Pipeline<br/>test-windows-full"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
@@ -90,8 +91,9 @@ alive.
 ### On merge to master
 
 Main Pipeline runs the same fast loop it runs on a PR (lint, `test-nix` with `-short` on Linux
-and macOS, `test-race`, `test-windows-smoke`), but without cancel-on-push: every commit that
-lands on master is tested to completion.
+and macOS, `test-windows-smoke`), but without cancel-on-push: every commit that lands on master
+is tested to completion. It also runs `test-race`, which PRs skip (see
+[Main Pipeline](#main-pipeline)).
 
 Format, Site CI and CodeQL site run if their paths changed. Nothing else runs on a master merge:
 no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
@@ -191,16 +193,18 @@ it against a release tag; against a branch it starts and skips every job.
     `tu.SkipNoNetwork` unless that envar is true. It is deliberately narrower than `FULL_RUN`:
     release tags run the full suite, and a flaky external fetch must not be able to block a
     release.
-- `test-race`: the Go suite under the race detector (`go test -race`), on `ubuntu-24.04` only,
-  as its own job so `test-nix` keeps its speed. Same `FULL_RUN` rule as `test-nix`: `-short`
-  on PRs and master merges, the full suite nightly, on tags and on dispatch. A racy test usually
-  passes, so without this job races such as #1510 and #1514 went unreported until someone ran
-  `-race` by hand. With `-short` it takes about seven minutes, against about three for the
-  Linux `test-nix` leg (measured on #1516). The race detector fails a test that races even if its assertions pass, and the
-  `Test output` step counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race
+- `test-race`: the Go suite under the race detector (`go test -race`), on `ubuntu-24.04` only.
+  A racy test usually passes, so without this job races such as #1510 and #1514 went unreported
+  until someone ran `-race` by hand. It runs on master merges, the nightly, tags and dispatch,
+  but not on PRs: with `-short` it took 6m40s, against 2m38s for the Linux `test-nix` leg and
+  4m24s for macOS (measured on #1516), so it would add about two minutes to every PR. Running
+  it on every master merge still ties a race to one commit. To run it on a branch, dispatch the
+  workflow (`gh workflow run main.yml --ref <branch>`, which runs the full suite) or run
+  `make test-race` locally. Same `FULL_RUN` rule as `test-nix`: `-short` on master merges, the
+  full suite nightly, on tags and on dispatch. The race detector fails a test that races even if
+  its assertions pass, and the `Test output` step counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race
   found at release time is fixed forward. It runs only the in-repo engines; the external SQL
-  engines' tests in [DB integration](#db-integration) don't use `-race`. Run it locally with
-  `make test-race`.
+  engines' tests in [DB integration](#db-integration) don't use `-race`.
 - `test-windows-smoke`: PRs and master merges only. Builds everything (catching CGO/SQLite
   breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.

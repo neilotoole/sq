@@ -37,8 +37,8 @@ make install     # build + install sq into the Go bin dir
    commit with `git commit --no-verify`.
 4. `make test-short` for the fast pass; `make test` for the full suite
    (needs Docker for the `sakiladb/*` images used by SQL-driver integration
-   tests). If you touched code that runs concurrently, also run `make test-race`;
-   CI runs it on every PR (see [`CI.md`](./CI.md#main-pipeline)).
+   tests). If you touched code that runs concurrently, also run `make test-race`.
+   CI runs it on master merges and nightly, not on PRs (see [`CI.md`](./CI.md#main-pipeline)).
 5. `make all` before opening a PR: it runs what the PR's fast loop runs (gen, fmt, lint,
    test, build). See [what gates what](./CI.md#what-gates-what) for how CI results are used.
 
