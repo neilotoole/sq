@@ -32,25 +32,38 @@ type CheckClause struct {
 	Clause string
 }
 
-// ExtractCheckConstraints returns one CheckClause per CHECK constraint
-// declared in a CREATE TABLE statement, in source order. Both column-level
-// (`price INTEGER CHECK (price > 0)`) and table-level
-// (`CHECK (price > discount)`) forms are returned. A nil slice (and nil
-// error) is returned when the statement has no CHECK constraints.
+// TableDDLInfo is the metadata that [ExtractTableDDLInfo] extracts from a
+// CREATE TABLE statement.
+type TableDDLInfo struct {
+	// Columns is keyed by unquoted column name, and holds the best-effort,
+	// DDL-only column attributes (AUTOINCREMENT and generated-column
+	// expression). Columns with no such attributes are omitted. It is never
+	// nil.
+	Columns map[string]ColumnDDLInfo
+
+	// Checks holds one CheckClause per CHECK constraint, in source order.
+	// Both column-level (`price INTEGER CHECK (price > 0)`) and table-level
+	// (`CHECK (price > discount)`) forms are included. It is nil when the
+	// statement has no CHECK constraints.
+	Checks []CheckClause
+}
+
+// ExtractTableDDLInfo parses a CREATE TABLE statement once, and returns its
+// CHECK constraints and DDL-only column attributes.
 //
 // Returns an error if stmt cannot be parsed as a CREATE TABLE statement;
-// callers should fall back to leaving the structured Clause empty and
+// callers should fall back to leaving the structured fields empty and
 // keeping any raw DDL.
-func ExtractCheckConstraints(stmt string) ([]CheckClause, error) {
+func ExtractTableDDLInfo(stmt string) (*TableDDLInfo, error) {
 	stmtCtx, err := parseCreateTableStmt(stmt)
 	if err != nil {
 		return nil, err
 	}
 
 	tokx := antlrz.NewTokenExtractor(stmt)
-	var checks []CheckClause
-	collectCheckClauses(stmtCtx, tokx, &checks)
-	return checks, nil
+	info := &TableDDLInfo{Columns: collectColumnDDLInfo(stmtCtx, tokx)}
+	collectCheckClauses(stmtCtx, tokx, &info.Checks)
+	return info, nil
 }
 
 // collectCheckClauses descends node depth-first, appending one CheckClause
@@ -173,20 +186,13 @@ type ColumnDDLInfo struct {
 	AutoIncrement bool
 }
 
-// ExtractColumnDDLInfo parses a CREATE TABLE statement and returns a map
-// keyed by unquoted column name carrying the best-effort, DDL-only column
-// attributes (AUTOINCREMENT and generated-column expression). Columns with
-// no such attributes are omitted from the map.
-//
-// Returns an error if stmt cannot be parsed; callers should fall back to
-// leaving these fields at their zero values.
-func ExtractColumnDDLInfo(stmt string) (map[string]ColumnDDLInfo, error) {
-	stmtCtx, err := parseCreateTableStmt(stmt)
-	if err != nil {
-		return nil, err
-	}
-
-	tokx := antlrz.NewTokenExtractor(stmt)
+// collectColumnDDLInfo returns a map keyed by unquoted column name carrying
+// the best-effort, DDL-only column attributes (AUTOINCREMENT and
+// generated-column expression) of stmtCtx's columns. Columns with no such
+// attributes are omitted from the map.
+func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
+	tokx *antlrz.TokenExtractor,
+) map[string]ColumnDDLInfo {
 	out := map[string]ColumnDDLInfo{}
 
 	for _, child := range stmtCtx.GetChildren() {
@@ -220,5 +226,5 @@ func ExtractColumnDDLInfo(stmt string) (map[string]ColumnDDLInfo, error) {
 		}
 	}
 
-	return out, nil
+	return out
 }
