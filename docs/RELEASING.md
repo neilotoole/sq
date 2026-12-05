@@ -109,6 +109,17 @@ GitHub release is published,
 For the job-by-job detail of that pipeline (fast loop vs. full suites, what
 gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).
 
+### Release asset names
+
+Scoop's `main` bucket, the channel the install docs recommend on Windows, packages our release
+zip. Its [`sq.json`](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json)
+autoupdates from `sq-$version-windows-amd64.zip`, expects `sq.exe` at the root of the zip, and
+verifies the zip against `checksums.txt`. Renaming the zip or `checksums.txt`, or moving `sq.exe`
+inside the zip, breaks Windows updates, and nothing on our side fails. If a change to
+`.goreleaser.yml` does any of these, open a PR against
+[ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
+`autoupdate` block when the release ships.
+
 ### No prereleases
 
 sq does not cut prerelease tags (`-rc.1`, `-dev` and the like). Every release tag is a plain

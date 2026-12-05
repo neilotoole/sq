@@ -253,6 +253,11 @@ jobs:
           esac
 
   windows-scoop:
+    # Installs sq from Scoop's default 'main' bucket, the channel the docs
+    # recommend. Scoop's bot bumps main/sq from our release zip and
+    # checksums.txt some hours after a release, so the installed version won't
+    # match this release. Just check that sq runs. See
+    # https://github.com/neilotoole/sq/issues/1446.
     runs-on: windows-latest
     if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     steps:
@@ -261,32 +266,10 @@ jobs:
           Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
           iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
 
-          scoop bucket add sq https://github.com/neilotoole/sq
-
-          # Install explicitly from our bucket (sq/sq), not the unqualified
-          # 'sq': Scoop's community 'main' bucket also carries an 'sq' manifest,
-          # and an unqualified install resolves to it (serving an older version).
-          # The manifest in our bucket is bumped shortly after the tag is pushed,
-          # and this job runs in the same release pipeline, so refresh and retry
-          # until the bucket serves the just-released version or we time out.
-          # See https://github.com/neilotoole/sq/issues/688.
-          $want = "sq $env:GITHUB_REF_NAME"
-          $deadline = (Get-Date).AddMinutes(20)
-          $ok = $false
-          $attempt = 0
-          while ((Get-Date) -lt $deadline) {
-            $attempt++
-            scoop update *> $null
-            scoop uninstall sq *> $null
-            scoop install sq/sq *> $null
-            $got = (sq version | Select-Object -First 1)
-            Write-Host "Attempt ${attempt}: got '$got' (want '$want')"
-            if ($got -eq $want) { $ok = $true; break }
-            Start-Sleep -Seconds 30
-          }
-
-          if (-not $ok) {
-            Write-Host "Timed out waiting for Scoop to serve $want"
+          scoop install sq
+          $got = (sq version | Select-Object -First 1)
+          if ($got -notlike 'sq v*') {
+            Write-Host "FAIL: sq install not working, got: $got"
             exit 1
           }
-          Write-Host "OK: installed $got"
+          Write-Host "OK: $got"

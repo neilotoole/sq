@@ -429,7 +429,7 @@ run `sq` on older macOS versions.
 | Channel                                                                                                                                     | Config                       | Job                                    | Secret                                                                      |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
 | GitHub release with archives and checksums                                                                                                  | `.goreleaser.yml` `release:` | `publish`                              | `GH_PAT`                                                                    |
-| Scoop bucket (`neilotoole/sq`)                                                                                                              | `.goreleaser.yml` `scoops:`  | `publish`                              | `GH_PAT`                                                                    |
+| Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`                              | `GH_PAT`                                                                    |
 | apk, deb, rpm, termux.deb, archlinux packages                                                                                               | `.goreleaser.yml` `nfpms:`   | `publish`                              |                                                                             |
 | Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`                              | `FURY_TOKEN`                                                                |
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`                              | `AUR_PRIVATE_KEY`                                                           |
@@ -487,12 +487,12 @@ Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq vers
 tag. The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
 Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
 check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
-which Homebrew's maintainers bump some time after the release. Void Linux and Nix are the two
-exceptions to the version check: Void's package is updated by hand, and nixpkgs packages a
-release some time after it ships, so those legs only assert that `sq` runs. The Nix leg runs in
-`nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path. The
-Scoop job retries for up to 20 minutes, because the bucket manifest is bumped by `publish` in the
-same pipeline.
+which Homebrew's maintainers bump some time after the release. Void Linux, Nix and Scoop are the
+three exceptions to the version check: Void's package is updated by hand, nixpkgs packages a
+release some time after it ships, and the Scoop job installs from Scoop's `main` bucket, which
+Scoop's bot bumps some hours after a release. Those legs only assert that `sq` runs. The Nix leg
+runs in `nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path.
+The deprecated `neilotoole/sq` Scoop bucket that `publish` still bumps is not tested.
 
 `main.yml` calls it three times, with the `channels` and `registry` inputs: `test-install`
 (`packages`, every job but the Docker one) after `publish`; `test-install-docker-ghcr` (`docker`,

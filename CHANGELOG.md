@@ -73,6 +73,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
   TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
 
+- [#1446]: On Windows, install `sq` from Scoop's default `main` bucket with `scoop install sq`. The
+  `neilotoole/sq` Scoop bucket is deprecated and will stop receiving updates. If `scoop list sq`
+  shows `sq` in the Source column, you installed from that bucket. To switch, run
+  `scoop uninstall sq`, then `scoop bucket rm sq`, then `scoop install sq`. See
+  [install](https://sq.io/docs/install#windows).
+
 ### Fixed
 
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
@@ -2003,6 +2009,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
 [#1444]: https://github.com/neilotoole/sq/issues/1444
+[#1446]: https://github.com/neilotoole/sq/issues/1446
 [#1457]: https://github.com/neilotoole/sq/issues/1457
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
