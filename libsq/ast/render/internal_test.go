@@ -4,6 +4,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 func TestUnquoteLiteral(t *testing.T) {
@@ -65,4 +70,42 @@ func TestUnquoteLiteral(t *testing.T) {
 			require.Equal(t, tc.wantOk, gotOk)
 		})
 	}
+}
+
+func TestRenderQuotedEscapedSelectorsAndAliases(t *testing.T) {
+	t.Parallel()
+
+	log := lgt.New(t)
+	rc := &Context{
+		Renderer: NewDefaultRenderer(),
+		Dialect:  dialect.Dialect{Enquote: stringz.DoubleQuote},
+	}
+
+	parsed, err := ast.Parse(log, `@q."t\"1" | ."a\"b", ."c\\d", .plain:"c\\d" | order_by(."a\"b")`)
+	require.NoError(t, err)
+
+	insp := ast.NewInspector(parsed)
+	tbls := ast.FindNodes[*ast.TblSelectorNode](parsed)
+	require.Len(t, tbls, 1)
+	fromSQL, err := rc.Renderer.FromTable(rc, tbls[0])
+	require.NoError(t, err)
+	require.Equal(t, `FROM "t""1"`, fromSQL)
+
+	seg, err := insp.FindColExprSegment()
+	require.NoError(t, err)
+	require.NotNil(t, seg)
+	var cols []ast.ResultColumn
+	for _, ch := range seg.Children() {
+		cols = append(cols, ch.(ast.ResultColumn))
+	}
+	colsSQL, err := rc.Renderer.SelectCols(rc, cols)
+	require.NoError(t, err)
+	require.Equal(t, `"a""b", "c\d", "plain" AS "c\d"`, colsSQL)
+
+	ob, err := insp.FindOrderByNode()
+	require.NoError(t, err)
+	require.NotNil(t, ob)
+	orderSQL, err := rc.Renderer.OrderBy(rc, ob)
+	require.NoError(t, err)
+	require.Equal(t, `ORDER BY "a""b"`, orderSQL)
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/timez"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
 // Detector is used to detect the kind of a stream of values.
@@ -43,6 +44,7 @@ func NewDetector() *Detector {
 			Time:     {},
 			Date:     {},
 			Datetime: {},
+			UUID:     {},
 		},
 		mungeFns: make(map[Kind]MungeFunc),
 		layouts:  make(map[Kind][]string),
@@ -102,6 +104,16 @@ func (d *Detector) doSampleString(s string) {
 		// The number parsers accept "Inf" and the like, but a column of
 		// such a kind can't be read back.
 		d.delete(Int, Decimal, Float)
+	}
+
+	if d.has(UUID) {
+		if uuidz.Valid(s) {
+			// A valid UUID fails every other kind's parse below, so those
+			// kinds delete themselves: no tie-break is needed.
+			d.mungeFns[UUID] = mungeUUID
+		} else {
+			d.delete(UUID)
+		}
 	}
 
 	if d.has(Int) || d.has(Decimal) {
@@ -260,6 +272,11 @@ func mungeBool(val any) (any, error) {
 // would accept string "2020-06-11T02:50:54Z" and return a time.Time,
 // while for Date, the MungeFunc would accept "1970-01-01" or "01 Jan 1970"
 // and always return a string in the canonicalized form "1970-01-01".
+// For UUID, the MungeFunc returns the lowercase form of the UUID.
+//
+// UUID is detected only when every non-empty sample is a string in the
+// 8-4-4-4-12 hex form (either case). A UUID sample fails every other
+// kind's parse, so UUID is only ever the sole remaining candidate.
 func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	if !d.dirty {
 		if d.foundString {
@@ -325,6 +342,31 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	}
 
 	return Text, nil, nil
+}
+
+// mungeUUID is the MungeFunc for UUID. It returns nil for nil or empty
+// input, the lowercase form of a valid UUID string, and an error for any
+// other value.
+func mungeUUID(val any) (any, error) {
+	if val == nil {
+		return nil, nil //nolint:nilnil
+	}
+
+	s, ok := val.(string)
+	if !ok {
+		return nil, errz.Errorf("expected %T to be string", val)
+	}
+
+	if s == "" {
+		return nil, nil //nolint:nilnil
+	}
+
+	canonical, err := uuidz.Canonical(s)
+	if err != nil {
+		return nil, err
+	}
+
+	return canonical, nil
 }
 
 // delete deletes each of kinds from d.kinds.
@@ -422,33 +464,4 @@ var datetimeFormats = []string{
 	timez.ExcelLongDate,
 	timez.ExcelDatetimeMDYSeconds,
 	timez.ExcelDatetimeMDYNoSeconds,
-}
-
-// Hash generates a hash from the kinds returned by
-// the detectors. The detectors should already have
-// sampled data.
-func Hash(detectors []*Detector) (h string, err error) {
-	if len(detectors) == 0 {
-		return "", errz.New("no kind detectors")
-	}
-
-	kinds := make([]Kind, len(detectors))
-	for i := range detectors {
-		kinds[i], _, err = detectors[i].Detect()
-		if err != nil {
-			return "", err
-		}
-	}
-
-	// TODO: use an actual hash function
-	hash := strings.Builder{}
-	for i := range kinds {
-		if i > 0 {
-			hash.WriteRune('|')
-		}
-		hash.WriteString(kinds[i].String())
-	}
-
-	h = hash.String()
-	return h, nil
 }

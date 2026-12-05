@@ -977,3 +977,107 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 		require.NotContains(t, out, `"20100"`)
 	})
 }
+
+// TestCmdSLQ_Insert_ClickHouseEscapedColumnNames verifies --insert into
+// ClickHouse columns whose names contain a backslash or backtick.
+// clickhouse-go reads the column names back out of the batch INSERT statement
+// without decoding escapes. A name like col\q, whose backslash ClickHouse
+// doesn't decode, can still be listed, so partial and reordered inserts work.
+// A name like col\name or a`b can't be listed: the driver omits the column
+// list when all of the table's columns are inserted in table order, and
+// otherwise returns an error. See #1487.
+func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	const actor1 = ".actor | where(.actor_id == 1) | "
+
+	testCases := []struct {
+		name string
+		// destCols are the destination table's column names, in order.
+		destCols []string
+		// extraDDL is appended to the destination table's column definitions.
+		extraDDL string
+		// query selects the columns to insert from the origin source.
+		query   string
+		wantErr string
+		// want is the destination's only row after the insert, in destCols
+		// order.
+		want []int64
+	}{
+		{
+			name:     "unknown_escape_full",
+			destCols: []string{`col\q`},
+			query:    actor1 + `.actor_id:"col\\q"`,
+			want:     []int64{1},
+		},
+		{
+			name:     "unknown_escape_partial",
+			destCols: []string{`col\q`, "plain"},
+			query:    actor1 + `.actor_id:"col\\q"`,
+			want:     []int64{1, 0},
+		},
+		{
+			name:     "unknown_escape_reordered",
+			destCols: []string{`col\q`, "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"col\\q"`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "known_escape_and_backtick_full",
+			destCols: []string{`col\name`, "a`b"},
+			query:    actor1 + ".actor_id:\"col\\\\name\", (.actor_id + 100):\"a`b\"",
+			want:     []int64{1, 101},
+		},
+		{
+			// EPHEMERAL and MATERIALIZED columns aren't part of an INSERT
+			// without a column list, so they don't count against "all of the
+			// table's columns".
+			name:     "known_escape_full_computed_cols",
+			destCols: []string{`col\name`, "plain"},
+			extraDDL: ", e Int64 EPHEMERAL, m Int64 MATERIALIZED plain * 2",
+			query:    actor1 + `.actor_id:"col\\name", (.actor_id + 100):plain`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "known_escape_partial",
+			destCols: []string{`col\name`, "plain"},
+			query:    actor1 + `.actor_id:"col\\name"`,
+			wantErr:  "can't be used in a partial or reordered column list",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th, dest, drvr, _, _ := testh.NewWith(t, sakila.CH)
+			origin := th.Source(sakila.Duck)
+			enquote := drvr.Dialect().Enquote
+
+			tbl := stringz.UniqTableName(t.Name())
+			colDefs := make([]string, len(tc.destCols))
+			for i, col := range tc.destCols {
+				colDefs[i] = enquote(col) + " Int64"
+			}
+			_ = th.ExecSQL(dest, "CREATE TABLE "+enquote(tbl)+" ("+strings.Join(colDefs, ", ")+
+				tc.extraDDL+") ENGINE = MergeTree ORDER BY tuple()")
+			t.Cleanup(func() { th.DropTable(dest, tablefq.From(tbl)) })
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin, *dest)
+			err := tr.Exec("slq", "--insert="+dest.Handle+"."+tbl, origin.Handle+tc.query)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			sink, err := th.QuerySQL(dest, nil, "SELECT * FROM "+enquote(tbl))
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Len(t, sink.RecMeta, len(tc.destCols))
+			for i, want := range tc.want {
+				require.Equal(t, tc.destCols[i], sink.RecMeta[i].Name())
+				require.EqualValues(t, want, stringz.Val(sink.Recs[0][i]), tc.destCols[i])
+			}
+		})
+	}
+}

@@ -665,8 +665,9 @@ HANDLE: '@' ID ('/' ID)*;
 
 // STRING is a JSON-style double-quoted string with backslash escapes.
 // SLQ uses `STRING` both for string LITERALS in expressions and for
-// QUOTED IDENTIFIERS inside `NAME` (e.g. `."my table"`). The AST layer
-// strips the surrounding quotes (`stringz.StripDoubleQuote`).
+// QUOTED IDENTIFIERS inside `NAME` (e.g. `."my table"`). In both uses the
+// surrounding quotes are removed and the escapes are decoded
+// (`stringz.DecodeStringLiteralBody`), so `."a\"b"` names the column `a"b`.
 STRING: '"' (ESC | ~["\\])* '"';
 
 // Escape sequences supported inside STRING: standard JSON-style plus a

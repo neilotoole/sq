@@ -27,6 +27,7 @@ var (
 	IngestJSONL     = ingestJSONL
 	ColumnOrderFlat = columnOrderFlat
 	NewIngestJob    = newIngestJob
+	ExecInsertJSONA = execInsertJSONA
 )
 
 // IngestJob is exported for testing.
@@ -47,7 +48,7 @@ func newIngestJob(fromSrc *source.Source, newRdrFn files.NewReaderFunc, destGrip
 		destGrip:   destGrip,
 		sampleSize: sampleSize,
 		flatten:    flatten,
-		stmtCache:  map[string]*driver.StmtExecer{},
+		stmtCache:  map[string]map[string]*driver.StmtExecer{},
 	}
 }
 

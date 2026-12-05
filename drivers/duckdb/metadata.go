@@ -1539,8 +1539,10 @@ func kindFromDBTypeName(name string) kind.Kind {
 		return kind.Float
 	case "DECIMAL", "NUMERIC":
 		return kind.Decimal
-	case "VARCHAR", "CHAR", "TEXT", "STRING", "BPCHAR", "JSON", "UUID", "INTERVAL", "BIT":
+	case "VARCHAR", "CHAR", "TEXT", "STRING", "BPCHAR", "JSON", "INTERVAL", "BIT":
 		return kind.Text
+	case "UUID":
+		return kind.UUID
 	case "BLOB", "BYTEA", "BINARY", "VARBINARY":
 		return kind.Bytes
 	case "DATE":

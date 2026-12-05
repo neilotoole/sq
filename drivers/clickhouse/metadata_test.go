@@ -102,7 +102,7 @@ func TestKindFromClickHouseType(t *testing.T) {
 		{"DateTime('UTC')", kind.Datetime},     // DateTime with timezone
 
 		// UUID
-		{"UUID", kind.Text},
+		{"UUID", kind.UUID},
 
 		// Decimal
 		{"Decimal(18,4)", kind.Decimal},
@@ -225,7 +225,7 @@ func TestLowCardinalityWrapperStripping(t *testing.T) {
 		{"LowCardinality(Nullable(DateTime))", kind.Datetime, "LowCardinality+Nullable wrapping DateTime"},
 
 		// Edge cases
-		{"LowCardinality(UUID)", kind.Text, "LowCardinality wrapping UUID"},
+		{"LowCardinality(UUID)", kind.UUID, "LowCardinality wrapping UUID"},
 		{"LowCardinality(Bool)", kind.Bool, "LowCardinality wrapping Bool"},
 	}
 
@@ -253,7 +253,7 @@ func TestNullableWrapperStripping(t *testing.T) {
 		{"Nullable(DateTime)", kind.Datetime},
 		{"Nullable(Date)", kind.Date},
 		{"Nullable(Bool)", kind.Bool},
-		{"Nullable(UUID)", kind.Text},
+		{"Nullable(UUID)", kind.UUID},
 	}
 
 	for _, tc := range testCases {

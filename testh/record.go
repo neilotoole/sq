@@ -85,7 +85,7 @@ func KindScanType(knd kind.Kind) reflect.Type {
 	default:
 		return sqlz.RTypeNullString
 
-	case kind.Text, kind.Decimal:
+	case kind.Text, kind.Decimal, kind.UUID:
 		return sqlz.RTypeNullString
 
 	case kind.Int:

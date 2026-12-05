@@ -36,7 +36,11 @@ type ingestJob struct {
 	fromSrc  *source.Source
 	newRdrFn files.NewReaderFunc
 
-	stmtCache map[string]*driver.StmtExecer
+	// stmtCache holds the prepared insert statements, keyed by table name
+	// and then by insertion.stmtHash. A statement carries the column kinds
+	// of its table at the time it was prepared, so the statements for a
+	// table are dropped when the table's schema changes.
+	stmtCache map[string]map[string]*driver.StmtExecer
 
 	// sampleSize is the maximum number of values to
 	// sample to determine the kind of an element.
@@ -52,18 +56,22 @@ type ingestJob struct {
 
 // Close closes the ingestJob. In particular, it closes any cached statements.
 func (jb *ingestJob) Close() error {
-	return jb.clearStmtCache()
+	var err error
+	for tbl := range jb.stmtCache {
+		err = errz.Append(err, jb.dropCachedStmts(tbl))
+	}
+	return err
 }
 
-// clearStmtCache closes and removes the cached statements. A cached statement
-// munges each value for its column's kind as the statement was prepared, so
-// it must not be used once a column's kind changes.
-func (jb *ingestJob) clearStmtCache() error {
+// dropCachedStmts closes and removes the cached insert statements for tbl.
+// It must be called before the schema of tbl changes, because a cached
+// statement munges values for the column kinds it was prepared with.
+func (jb *ingestJob) dropCachedStmts(tbl string) error {
 	var err error
-	for k, stmt := range jb.stmtCache {
+	for _, stmt := range jb.stmtCache[tbl] {
 		err = errz.Append(err, stmt.Close())
-		delete(jb.stmtCache, k)
 	}
+	delete(jb.stmtCache, tbl)
 	return err
 }
 
@@ -85,14 +93,18 @@ func (jb *ingestJob) execInsertions(ctx context.Context, drvr driver.SQLDriver,
 	)
 
 	for _, insert := range insertions {
-		if execer, ok = jb.stmtCache[insert.stmtHash]; !ok {
+		if execer, ok = jb.stmtCache[insert.tbl][insert.stmtHash]; !ok {
 			if execer, err = drvr.PrepareInsertStmt(ctx, db, insert.tbl, insert.cols, 1); err != nil {
 				return err
 			}
 
 			// Note that we don't close the execer here, because we cache it.
-			// It will be closed via ingestJob.Close.
-			jb.stmtCache[insert.stmtHash] = execer
+			// It will be closed via ingestJob.Close, or via
+			// ingestJob.dropCachedStmts if the table's schema changes.
+			if jb.stmtCache[insert.tbl] == nil {
+				jb.stmtCache[insert.tbl] = map[string]*driver.StmtExecer{}
+			}
+			jb.stmtCache[insert.tbl][insert.stmtHash] = execer
 		}
 
 		if err = execer.Munge(insert.vals); err != nil {
@@ -478,7 +490,11 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
 		for i, colName := range colNames {
-			vals[i] = colVals[colName]
+			val, err := mungeColVal(schma, tblDef, colName, colVals[colName])
+			if err != nil {
+				return nil, err
+			}
+			vals[i] = val
 		}
 		insertions = append(insertions, newInsertion(tblDef.Name, colNames, vals))
 	}
@@ -517,13 +533,9 @@ func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver,
 		return err
 	}
 
-	if err = execSchemaDelta(ctx, drvr, db, proc.curSchema, newSchema); err != nil {
-		return err
-	}
-
-	// A column's kind may have changed, which the cached insert statements
-	// don't know.
-	if err = jb.clearStmtCache(); err != nil {
+	// execSchemaDelta drops the cached insert statements of each altered
+	// table: they don't know that a column's kind changed.
+	if err = jb.execSchemaDelta(ctx, drvr, db, proc.curSchema, newSchema); err != nil {
 		return err
 	}
 
@@ -549,6 +561,41 @@ func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDrive
 	}
 
 	return jb.execInsertions(ctx, drvr, db, insertions)
+}
+
+// mungeColVal applies the munge func (if any) that schma holds for column
+// colName of tblDef to val, but only for a kind.UUID column, whose munge
+// func returns the lowercase form of the UUID. Values of other kinds are
+// returned unchanged: the Date, Time and Datetime munge funcs parse only
+// the layout of the last sampled value, so applying them would fail the
+// ingest of a column with mixed layouts. A JSON null (nil val) is returned
+// as nil.
+func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val any) (any, error) {
+	if val == nil {
+		return nil, nil //nolint:nilnil
+	}
+
+	colDef, err := tblDef.FindCol(colName)
+	if err != nil {
+		// No column definition: leave the value alone, and let the insert
+		// report the missing column.
+		return val, nil //nolint:nilerr
+	}
+
+	if colDef.Kind != kind.UUID {
+		return val, nil
+	}
+
+	mungeFn, ok := schma.colMungeFns[colDef]
+	if !ok || mungeFn == nil {
+		return val, nil
+	}
+
+	val, err = mungeFn(val)
+	if err != nil {
+		return nil, errz.Wrapf(err, "JSON field {%s}", colName)
+	}
+	return val, nil
 }
 
 // entity models the structure of a JSON entity, either an object or an array.
@@ -650,7 +697,8 @@ func (s *ingestSchema) getTable(name string) *schema.Table {
 // execSchemaDelta executes the schema delta between curSchema and newSchema.
 // That is, if curSchema is nil, then newSchema is created in the DB; if
 // newSchema has additional tables or columns, then those are created in the DB.
-func execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
+// The cached insert statements of each altered table are dropped.
+func (jb *ingestJob) execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	curSchema, newSchema *ingestSchema,
 ) error {
 	log := lg.FromContext(ctx)
@@ -681,6 +729,9 @@ func execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	}
 
 	for _, wantTbl := range alterTbls {
+		if err = jb.dropCachedStmts(wantTbl.Name); err != nil {
+			return err
+		}
 		oldTbl := curSchema.getTable(wantTbl.Name)
 		if err = execMaybeAlterTable(ctx, drvr, db, oldTbl, wantTbl); err != nil {
 			return err

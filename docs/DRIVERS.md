@@ -317,8 +317,10 @@ SQL drivers must return a properly configured `dialect.Dialect` from the
 `Dialect()` method. Key settings include:
 
 - **Enquote function**: How to quote identifiers. Most drivers use
-  `stringz.DoubleQuote`; MySQL and ClickHouse use `stringz.BacktickQuote`;
-  Oracle double-quotes and uppercases, because it folds unquoted identifiers to
+  `stringz.DoubleQuote`; MySQL uses `stringz.BacktickQuote`. ClickHouse also
+  backtick-quotes, but reads backslash escapes inside a quoted identifier, so
+  its `enquoteClickHouse` doubles backslashes as well as backticks. Oracle
+  double-quotes and uppercases, because it folds unquoted identifiers to
   uppercase but stores quoted ones as written.
 - **Placeholder style**: `?` positional (SQLite, rqlite, MySQL, ClickHouse),
   `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).

@@ -106,7 +106,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 			destGrip:   destGrip,
 			sampleSize: driver.OptIngestSampleSize.Get(src.Options),
 			flatten:    true,
-			stmtCache:  map[string]*driver.StmtExecer{},
+			stmtCache:  map[string]map[string]*driver.StmtExecer{},
 		}
 
 		return d.ingestFn(ctx, job)

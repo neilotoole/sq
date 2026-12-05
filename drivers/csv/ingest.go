@@ -153,6 +153,8 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 
 	if OptEmptyAsNull.Get(src.Options) {
 		configureEmptyNullMunge(mungers, recMeta)
+	} else {
+		configureEmptyKeepMunge(mungers, recMeta)
 	}
 
 	insertWriter := libsq.NewDBWriter(
@@ -163,12 +165,7 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	)
 
 	widener := kind.NewWidener(kinds, detectors)
-	err = execInsert(ctx, insertWriter, recMeta, mungers, widener, recs, cr)
-	if err != nil {
-		return err
-	}
-
-	inserted, err := insertWriter.Wait()
+	inserted, err := execInsert(ctx, insertWriter, recMeta, mungers, widener, recs, cr)
 	if err != nil {
 		return err
 	}
@@ -209,6 +206,26 @@ func configureEmptyNullMunge(mungers []kind.MungeFunc, recMeta record.Meta) {
 
 				return kind.MungeEmptyStringAsNil(v)
 			}
+		}
+	}
+}
+
+// configureEmptyKeepMunge configures mungers so that an empty string in a
+// kind.UUID column is kept, as it is in a text column, instead of munged to
+// nil. It is used when OptEmptyAsNull is false.
+func configureEmptyKeepMunge(mungers []kind.MungeFunc, recMeta record.Meta) {
+	kinds := recMeta.Kinds()
+	for i := range mungers {
+		if kinds[i] != kind.UUID || mungers[i] == nil {
+			continue
+		}
+
+		existing := mungers[i]
+		mungers[i] = func(v any) (any, error) {
+			if s, ok := v.(string); ok && s == "" {
+				return s, nil
+			}
+			return existing(v)
 		}
 	}
 }

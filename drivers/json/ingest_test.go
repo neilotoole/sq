@@ -490,6 +490,15 @@ func TestIngest_LateValue(t *testing.T) {
 			vals:     []string{`"2025-01-01T00:00:00Z"`, `"2025-01-02T01:00:00+01:00"`},
 			wantKind: kind.Datetime,
 		},
+		{
+			// The UUID, inserted while the column was uuid, keeps its
+			// conversion to lowercase. 00123 is kept as text, not stored as
+			// the integer 123.
+			name:     "uuid_then_text",
+			vals:     []string{`"F47AC10B-58CC-4372-A567-0E02B2C3D479"`, `"00123"`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"f47ac10b-58cc-4372-a567-0e02b2c3d479", "00123"}},
+		},
 	}
 
 	for _, format := range singleColFormats {
@@ -876,4 +885,419 @@ func Test_Cities_MixedFieldKind(t *testing.T) {
 	colAdmin1 := md.Table("data").Column("admin1")
 	require.NotNil(t, colAdmin1)
 	require.Equal(t, kind.Text.String(), colAdmin1.Kind.String())
+}
+
+// TestIngest_UUID verifies that, for each of JSON, JSONL and JSONA, a field
+// of UUIDs is ingested as kind.UUID with lowercase values, that a JSON null
+// stays NULL, and that a filter in the input's (uppercase) case matches.
+func TestIngest_UUID(t *testing.T) {
+	t.Parallel()
+
+	const (
+		upper1 = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+		upper2 = "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"
+		lower1 = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		lower2 = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	)
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input: `[{"id": "` + upper1 + `", "n": 1},
+{"id": null, "n": 2},
+{"id": "` + upper2 + `", "n": 3}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input: `{"id": "` + upper1 + `", "n": 1}
+{"id": null, "n": 2}
+{"id": "` + upper2 + `", "n": 3}`,
+		},
+		{
+			name:     "jsona",
+			ingestFn: json.IngestJSONA,
+			input: `["` + upper1 + `", 1]
+[null, 2]
+["` + upper2 + `", 3]`,
+		},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(format.input)), nil
+			}
+
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 1000, true)
+			require.NoError(t, format.ingestFn(th.Context, job))
+
+			sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.UUID, kind.Int}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, 3)
+			require.Equal(t, lower1, sink.Recs[0][0])
+			require.Nil(t, sink.Recs[1][0])
+			require.Equal(t, lower2, sink.Recs[2][0])
+
+			colID := sink.RecMeta.Names()[0]
+			sink, err = th.QuerySQL(src, nil, `SELECT * FROM data WHERE "`+colID+`" = ?`, upper2)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Equal(t, lower2, sink.Recs[0][0])
+		})
+	}
+}
+
+// TestIngest_UUID_LateField verifies that, for JSON and JSONL, a UUID field
+// that first appears after the initial schema has been created is added
+// as a UUID column, declared case-insensitive: a filter in the input's
+// (uppercase) case matches the lowercased value.
+func TestIngest_UUID_LateField(t *testing.T) {
+	t.Parallel()
+
+	const (
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	)
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"n": 1}, {"n": 2}, {"n": 3, "u": "` + upper + `"}, {"n": 4}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input:    "{\"n\": 1}\n{\"n\": 2}\n{\"n\": 3, \"u\": \"" + upper + "\"}\n{\"n\": 4}",
+		},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(format.input)), nil
+			}
+
+			// With sample size 1, the schema is created after the first
+			// object, so "u" arrives via ALTER TABLE ADD COLUMN.
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+			require.NoError(t, format.ingestFn(th.Context, job))
+
+			sink, err := th.QuerySQL(src, nil, "SELECT n, u FROM data ORDER BY n")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Int, kind.UUID}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, 4)
+			require.Equal(t, lower, sink.Recs[2][1])
+
+			sink, err = th.QuerySQL(src, nil, "SELECT n FROM data WHERE u = ?", upper)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Equal(t, int64(3), sink.Recs[0][0])
+		})
+	}
+}
+
+// TestIngest_UUID_LateNonUUID verifies that, for JSON and JSONL, a value
+// that isn't a UUID, arriving after the schema has created a UUID column,
+// widens the column to text rather than failing the ingest.
+func TestIngest_UUID_LateNonUUID(t *testing.T) {
+	t.Parallel()
+
+	const upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"u": "` + upper + `"}, {"u": "hello"}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input:    "{\"u\": \"" + upper + "\"}\n{\"u\": \"hello\"}",
+		},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(format.input)), nil
+			}
+
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+			require.NoError(t, format.ingestFn(th.Context, job))
+
+			sink, err := th.QuerySQL(src, nil, "SELECT u FROM data")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Text}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, 2)
+			require.Equal(t, "hello", sink.Recs[1][0])
+		})
+	}
+}
+
+// TestIngest_UUID_WidenCaseSensitive verifies that, for JSON and JSONL, a
+// UUID column widened to text by a later value compares case-sensitively, as
+// a text column does when the whole input is sampled: the widened column
+// doesn't keep the COLLATE NOCASE of the UUID column.
+func TestIngest_UUID_WidenCaseSensitive(t *testing.T) {
+	t.Parallel()
+
+	const upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"n": 1, "u": "` + upper + `"}, {"n": 2, "u": "hello"}, {"n": 3, "u": "HELLO"}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input: `{"n": 1, "u": "` + upper + `"}` + "\n" + `{"n": 2, "u": "hello"}` + "\n" +
+				`{"n": 3, "u": "HELLO"}`,
+		},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(format.input)), nil
+			}
+
+			// With sample size 1, the column is created as UUID from the
+			// first object, and "hello" widens it to text.
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+			require.NoError(t, format.ingestFn(th.Context, job))
+
+			sink, err := th.QuerySLQ(src.Handle+`.data | where(.u == "hello") | .n, .u`, nil)
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Int, kind.Text}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, 1)
+			require.Equal(t, int64(2), sink.Recs[0][0])
+			require.Equal(t, "hello", sink.Recs[0][1])
+		})
+	}
+}
+
+// TestIngest_WidenThenEmpty verifies that, for JSON and JSONL, a value
+// inserted after a column is widened to text is munged for the widened
+// column. The insert statement for the same fields is cached, so it must be
+// dropped when the table's schema changes. Otherwise the cached statement,
+// prepared for an int column, would munge "" to NULL instead of keeping it,
+// as for a text column.
+//
+// The int case guards the cache drop. The UUID case pins the same outcome
+// for a widened UUID column, but doesn't guard the drop: the SQLite insert
+// munge keeps "" for kind.UUID too.
+func TestIngest_WidenThenEmpty(t *testing.T) {
+	t.Parallel()
+
+	firsts := []struct {
+		name string
+		val  string // The first value of "u", as JSON.
+	}{
+		{name: "int", val: `7`},
+		{name: "uuid", val: `"F47AC10B-58CC-4372-A567-0E02B2C3D479"`},
+	}
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    func(first string) string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input: func(first string) string {
+				return `[{"n": 1, "u": ` + first + `}, {"n": 2, "u": "hello"}, {"n": 3, "u": ""}]`
+			},
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input: func(first string) string {
+				return `{"n": 1, "u": ` + first + "}\n" + `{"n": 2, "u": "hello"}` + "\n" + `{"n": 3, "u": ""}`
+			},
+		},
+	}
+
+	for _, first := range firsts {
+		for _, format := range formats {
+			t.Run(first.name+"_"+format.name, func(t *testing.T) {
+				t.Parallel()
+
+				input := format.input(first.val)
+				newRdrFn := func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(input)), nil
+				}
+
+				// With sample size 1, the column is created from the
+				// first object, and "hello" widens it to text.
+				th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+				job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+				require.NoError(t, format.ingestFn(th.Context, job))
+
+				sink, err := th.QuerySQL(src, nil, "SELECT n, u FROM data ORDER BY n")
+				require.NoError(t, err)
+				require.Equal(t, []kind.Kind{kind.Int, kind.Text}, sink.RecMeta.Kinds())
+				require.Len(t, sink.Recs, 3)
+				require.Equal(t, "hello", sink.Recs[1][1])
+				require.Equal(t, "", sink.Recs[2][1])
+			})
+		}
+	}
+}
+
+// TestIngest_LateLosslessFloat verifies that, for JSON and JSONL, a late
+// value such as 4.0 that is a whole number doesn't widen an int column to
+// float. The sample converts such a value to an int, and so must the check of
+// a value against a column that already exists.
+func TestIngest_LateLosslessFloat(t *testing.T) {
+	t.Parallel()
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4.0}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input:    "{\"n\": 1}\n{\"n\": 2}\n{\"n\": 3}\n{\"n\": 4.0}\n",
+		},
+	}
+
+	for _, format := range formats {
+		t.Run(format.name, func(t *testing.T) {
+			t.Parallel()
+
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(format.input)), nil
+			}
+
+			// With sample size 2, the column is created as int before 4.0
+			// is read.
+			th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+			job := json.NewIngestJob(src, newRdrFn, grip, 2, true)
+			require.NoError(t, format.ingestFn(th.Context, job))
+
+			sink, err := th.QuerySQL(src, nil, "SELECT n FROM data ORDER BY n")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Int}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, 4)
+			require.Equal(t, int64(4), sink.Recs[3][0])
+		})
+	}
+}
+
+// TestIngest_MixedDateLayouts verifies that, for JSON and JSONL, a date or
+// datetime field whose values use more than one layout still ingests. Only
+// UUID values are munged on insert: the Date, Time and Datetime munge funcs
+// parse only the layout of the last sampled value, so applying them would
+// fail this ingest. The stored values aren't checked here.
+func TestIngest_MixedDateLayouts(t *testing.T) {
+	t.Parallel()
+
+	inputs := []struct {
+		name  string
+		input string
+	}{
+		{name: "date", input: `[{"d":"2020-01-01"},{"d":"02 Jan 2020"}]`},
+		{name: "datetime", input: `[{"d":"2020-01-01T00:00:00Z"},{"d":"Mon Jan 2 15:04:05 2006"}]`},
+		{name: "date_late", input: `[{"d":"2020-01-01"},{"d":"2020-01-02"},{"d":"02 Jan 2020"}]`},
+	}
+
+	formats := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		inputFn  func(t *testing.T, objs []any) string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			inputFn: func(t *testing.T, objs []any) string {
+				t.Helper()
+				b, err := stdj.Marshal(objs)
+				require.NoError(t, err)
+				return string(b)
+			},
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			inputFn: func(t *testing.T, objs []any) string {
+				t.Helper()
+				lines := make([]string, len(objs))
+				for i, obj := range objs {
+					b, err := stdj.Marshal(obj)
+					require.NoError(t, err)
+					lines[i] = string(b)
+				}
+				return strings.Join(lines, "\n")
+			},
+		},
+	}
+
+	for _, format := range formats {
+		for _, in := range inputs {
+			for _, sampleSize := range []int{1, 1000} {
+				name := format.name + "/" + in.name + "/sample_" + strconv.Itoa(sampleSize)
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+
+					var objs []any
+					require.NoError(t, stdj.Unmarshal([]byte(in.input), &objs))
+					input := format.inputFn(t, objs)
+					newRdrFn := func(context.Context) (io.ReadCloser, error) {
+						return io.NopCloser(strings.NewReader(input)), nil
+					}
+
+					th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+					job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
+					require.NoError(t, format.ingestFn(th.Context, job))
+
+					sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
+					require.NoError(t, err)
+					require.Len(t, sink.Recs, len(objs))
+				})
+			}
+		}
+	}
 }

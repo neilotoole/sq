@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -1265,4 +1266,57 @@ func parseHunkHeaders(output string) []string {
 		}
 	}
 	return headers
+}
+
+// TestDiff_Data_QuotedTableNames verifies that diff --data finds tables whose
+// names contain characters that must be escaped in a SLQ quoted selector:
+// `\` and `"`. Each source also holds a decoy table, "path<newline>ame", with
+// identical rows on both sides. If the diff's SLQ query left the backslash in
+// `path\name` unescaped, the SLQ parser would decode `\n` to a newline and
+// diff the decoy instead, reporting no differences. See issue #1487.
+func TestDiff_Data_QuotedTableNames(t *testing.T) {
+	const (
+		tblBackslash = `path\name`
+		tblQuote     = `a"b`
+		tblDecoy     = "path\name"
+	)
+
+	// Create dir before th: cleanups run in reverse order, so dir is removed
+	// only after th has closed the DB files in it. Windows can't delete a
+	// file that is still open.
+	dir := t.TempDir()
+	th := testh.New(t)
+
+	newSrc := func(handle string, val int) source.Source {
+		src := source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		db := th.OpenDB(&src)
+		for _, stmt := range []string{
+			"CREATE TABLE " + stringz.DoubleQuote(tblBackslash) + " (v INTEGER)",
+			"CREATE TABLE " + stringz.DoubleQuote(tblQuote) + " (v INTEGER)",
+			"CREATE TABLE " + stringz.DoubleQuote(tblDecoy) + " (v INTEGER)",
+			fmt.Sprintf("INSERT INTO %s VALUES (%d)", stringz.DoubleQuote(tblBackslash), val),
+			fmt.Sprintf("INSERT INTO %s VALUES (%d)", stringz.DoubleQuote(tblQuote), val+1),
+			"INSERT INTO " + stringz.DoubleQuote(tblDecoy) + " VALUES (0)",
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			require.NoError(t, err, stmt)
+		}
+		return src
+	}
+
+	srcA := newSrc("@quoted_a", 10)
+	srcB := newSrc("@quoted_b", 20)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcA, srcB)
+	err := tr.Exec("diff", "--data", srcA.Handle, srcB.Handle)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences")
+
+	out := tr.OutString()
+	require.Contains(t, out, "-10\n+20", "table %q not diffed", tblBackslash)
+	require.Contains(t, out, "-11\n+21", "table %q not diffed", tblQuote)
 }

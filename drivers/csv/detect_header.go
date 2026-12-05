@@ -2,6 +2,7 @@ package csv
 
 import (
 	"context"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -54,6 +55,12 @@ func detectHeaderRow(recs [][]string) (hasHeader bool, err error) {
 	return false, nil
 }
 
+// calcKindHash returns a hash of the kinds of recs' columns. It counts
+// kind.UUID as kind.Text, so that header detection behaves as it did
+// before kind.UUID existed. Otherwise a headerless file whose first row
+// has a UUID (or a blank) in a column where later rows have free text (or
+// UUIDs) would look like it has a header, and the first data row would be
+// lost.
 func calcKindHash(recs [][]string) (string, error) {
 	if len(recs) == 0 || len(recs[0]) == 0 {
 		return "", errz.New("no records")
@@ -72,5 +79,17 @@ func calcKindHash(recs [][]string) (string, error) {
 		}
 	}
 
-	return kind.Hash(detectors)
+	kinds := make([]string, len(detectors))
+	for i := range detectors {
+		k, _, err := detectors[i].Detect()
+		if err != nil {
+			return "", err
+		}
+		if k == kind.UUID {
+			k = kind.Text
+		}
+		kinds[i] = k.String()
+	}
+
+	return strings.Join(kinds, "|"), nil
 }

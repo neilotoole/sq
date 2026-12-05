@@ -194,41 +194,65 @@ func insertJSONA(ctx context.Context, job *ingestJob, tblDef *schema.Table, mung
 		tuning.OptRecBufSize.Get(job.destGrip.Source().Options),
 	)
 
-	// The insert writer cancels insertCtx when it finishes, so the caller's
-	// work after the insert, such as widening column kinds, must use ctx.
-	insertCtx, cancelFn := context.WithCancel(ctx)
-	defer cancelFn()
-
-	recordCh, errCh, err := insertWriter.Open(insertCtx, cancelFn, recMeta)
-	if err != nil {
-		return 0, err
-	}
-
-	// After startInsertJSONA returns, we still need to wait
-	// for the insertWriter to finish.
-	if err = startInsertJSONA(insertCtx, recordCh, errCh, r, mungeFns, widener); err != nil {
-		return 0, err
-	}
-
-	return insertWriter.Wait()
+	return execInsertJSONA(ctx, insertWriter, recMeta, r, tblDef.ColNames(), mungeFns, widener)
 }
 
-// startInsertJSONA reads JSON records from r and sends them on recordCh. Each
-// record must have one field per element of mungeFns. Each record is also
-// checked by widener before it is munged, and each munge func is applied via
-// widener.Munge: if a munge func fails, and the field's column widens as a
-// result, the field is sent as it is, to be kept when the caller alters the
-// column.
-func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
-	mungeFns []kind.MungeFunc, widener *kind.Widener,
-) error {
-	defer close(recordCh)
+// execInsertJSONA writes the JSONA records from r via recw, waits for recw to
+// complete, and returns the number of records written. Each record is checked
+// by widener.
+//
+// On failure, execInsertJSONA cancels recw before it closes the record
+// channel, so that recw rolls back rather than commits the records sent so
+// far. And it waits for recw before it returns, whether or not it failed: the
+// caller may close the DB and delete its file next, which must not happen
+// while recw's tx is still open (gh1463).
+//
+// The insert writer cancels the context it is opened with when it finishes,
+// so that context is derived here, and the caller's work after the insert,
+// such as widening column kinds, uses the caller's ctx.
+func execInsertJSONA(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta, r io.Reader,
+	colNames []string, mungeFns []kind.MungeFunc, widener *kind.Widener,
+) (written int64, err error) {
+	insertCtx, cancelFn := context.WithCancel(ctx)
+	// We don't do "defer cancelFn" here. The cancelFn is passed
+	// to recw, whose Wait method invokes it.
 
+	recordCh, errCh, err := recw.Open(insertCtx, cancelFn, recMeta)
+	if err != nil {
+		cancelFn()
+		return 0, err
+	}
+
+	if err = sendJSONARecords(insertCtx, recordCh, errCh, r, colNames, mungeFns, widener); err != nil {
+		// Cancel before closing recordCh: a closed recordCh with ctx not
+		// canceled tells recw to commit.
+		cancelFn()
+		close(recordCh)
+		_, _ = recw.Wait()
+		return 0, err
+	}
+
+	close(recordCh)
+	return recw.Wait()
+}
+
+// sendJSONARecords reads JSON records from r and sends them on recordCh. It
+// doesn't close recordCh. Each record must have one field per element of
+// mungeFns. Each record is also checked by widener before it is munged, and
+// each munge func is applied via widener.Munge: if a munge func fails, and
+// the field's column widens as a result, the field is sent as it is, to be
+// kept when the caller alters the column. Otherwise the munge failure is
+// reported with the column name (from colNames) and the 1-based number of
+// the record, not counting blank lines.
+func sendJSONARecords(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
+	colNames []string, mungeFns []kind.MungeFunc, widener *kind.Widener,
+) error {
 	sc := scannerz.NewScanner(ctx, r)
 	var (
 		line    []byte
 		err     error
 		lineNum int
+		rowNum  int
 		// checkVals holds each record's values as detectColKindsJSONA
 		// sampled them, for widener.
 		checkVals []any
@@ -245,6 +269,8 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 			// Probably want to skip blank lines? Maybe
 			continue
 		}
+
+		rowNum++
 
 		// Each line of JSONA must open with left bracket
 		if line[0] != '[' {
@@ -276,7 +302,11 @@ func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh 
 			}
 
 			if rec[i], err = widener.Munge(mungeFns, i, rec[i], checkVals[i]); err != nil {
-				return errz.Err(err)
+				colName := stringz.GenerateAlphaColName(i, true)
+				if i < len(colNames) {
+					colName = colNames[i]
+				}
+				return errz.Wrapf(err, "column %q, row %d", colName, rowNum)
 			}
 		}
 

@@ -142,10 +142,11 @@ jobs:
   changes:
     # Decides whether a PR runs test-windows-full. It does when the PR touches
     # code where Windows-only bugs have slipped past the smoke suite, such as
-    # file type detection relying on the Windows registry (#1434). The job runs
-    # on every event, not only PRs: test-windows-full needs it, and a skipped
-    # job in the needs chain would also skip publish and docker-publish, which
-    # need test-windows-full.
+    # file type detection relying on the Windows registry (#1434), or shell
+    # completion of file paths, which depends on the path separator (#372).
+    # The job runs on every event, not only PRs: test-windows-full needs it,
+    # and a skipped job in the needs chain would also skip publish and
+    # docker-publish, which need test-windows-full.
     runs-on: ubuntu-24.04
     outputs:
       windows_full: ${{ steps.diff.outputs.windows_full }}
@@ -170,7 +171,7 @@ jobs:
 
           changed="$(git diff --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          if grep -qE '^(drivers/|libsq/files/|\.github/workflows/main\.yml$)' <<< "$changed"; then
+          if grep -qE '^(drivers/|libsq/files/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
