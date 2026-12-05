@@ -28,8 +28,37 @@ BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_icu sqlite_introspec
 # On macOS (Xcode 15+), CGO/SQLite pass -lm to the linker more than once, which
 # prints a harmless but noisy "ld: warning: ignoring duplicate libraries: '-lm'".
 # Suppress it here; no-op on other platforms.
+#
+# Only the linker in Xcode 15 and later knows the flag: Xcode 14's fails the
+# link with "ld: unknown option", which broke the MacPorts port (it builds sq
+# via this Makefile) on macOS 12 and 13 (#1500). So add the flag only if a
+# trivial link accepts it, using the compiler and linker flags the build will
+# use: the CGO_LDFLAGS go would otherwise use (the caller's, or go's default),
+# and a CC given on the make command line, which make exports to the recipes
+# but $(shell) doesn't see (GNU Make 3.81); otherwise go's own CC. Append to
+# those CGO_LDFLAGS rather than replacing them, and don't $(strip) them, which
+# would collapse spaces inside a quoted argument. A CGO_LDFLAGS given on the
+# make command line overrides this export, so the flag isn't added then.
+#
+# The probe's shell would expand or act on some characters in CC or
+# CGO_LDFLAGS (dollar signs, backslashes, globs, operators) that go passes
+# through literally, and then the probe would test a different compiler or
+# arguments than the build uses. So if either contains any of them, skip the
+# probe and leave the flag out: it only hides a warning.
+NO_WARN_DUP_LIBS := -Wl,-no_warn_duplicate_libraries
+NOT_LITERAL_IN_SHELL := $$ ` \ * ? [ ] ~ { } ; & | < > ( ) ! \#
 ifeq ($(shell uname -s),Darwin)
-export CGO_LDFLAGS := -Wl,-no_warn_duplicate_libraries
+ifneq ($(filter command line override,$(origin CC)),)
+PROBE_CC := $(CC)
+else
+PROBE_CC := $(shell go env CC)
+endif
+BASE_CGO_LDFLAGS := $(shell go env CGO_LDFLAGS)
+ifeq ($(strip $(foreach c,$(NOT_LITERAL_IN_SHELL),$(findstring $(c),$(PROBE_CC) $(BASE_CGO_LDFLAGS)))),)
+ifneq ($(shell tmp=$$(mktemp) && printf 'int main(void){return 0;}\n' | $(PROBE_CC) -x c - $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS) -o "$$tmp" 2>/dev/null && echo ok; rm -f "$$tmp"),)
+export CGO_LDFLAGS := $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS)
+endif
+endif
 endif
 
 # ---- Help -----------------------------------------------------------------
