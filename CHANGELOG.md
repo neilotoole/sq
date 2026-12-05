@@ -145,11 +145,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   such as `"_a"` also keeps its leading underscore, rather than showing `a`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
-- [#1498]: `sq diff @a @b --data` treated a table as empty when the source listed it but querying
-  it failed as not found, such as a SQLite view of a dropped table. If that happened in both
-  sources, `sq diff` reported no differences and exited 0 without comparing the table. It now
-  reports an error and exits 2. Likewise, diffing a table that exists in neither source, such as
-  `sq diff @a.nope @b.nope`, exited 0, and now exits 2.
+- [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
+  failed as not found, such as a SQLite view of a dropped table. When the other side was also empty
+  or missing, `sq diff` reported no differences and exited 0 without comparing the table. It now
+  reports an error and exits 2. This affected `sq diff @a @b --data` and `sq diff @a.t @b.t --data`.
+  Likewise, diffing a table that exists in neither source, such as `sq diff @a.nope @b.nope`,
+  exited 0, and now exits 2.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
