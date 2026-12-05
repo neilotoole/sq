@@ -9,6 +9,8 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/markdownw"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -50,4 +52,27 @@ func TestRecordWriter(t *testing.T) {
 			require.Equal(t, tc.want, buf.String())
 		})
 	}
+}
+
+// TestRecordWriter_EscapeColumnName verifies that column names, which can
+// come from untrusted data such as a CSV header row, are escaped in the
+// table header the same way as cell values.
+func TestRecordWriter_EscapeColumnName(t *testing.T) {
+	const name = "<b>a|b</b>"
+	const want = `| &lt;b&gt;a&vert;b&lt;/b&gt; |
+| --- |
+| &lt;b&gt;a&vert;b&lt;/b&gt; |
+`
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: kind.Text}, ""),
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{name}}))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, want, buf.String())
 }
