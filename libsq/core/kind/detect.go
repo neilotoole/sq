@@ -101,9 +101,10 @@ func (d *Detector) doSampleString(s string) {
 
 	var err error
 
-	if notStoredAsNumber(s) {
-		// The number parsers accept s, but a database doesn't store it as a
-		// number, so a column of such a kind can't be read back.
+	if !isPlainNumber(s) {
+		// Go's number parsers accept forms that a database doesn't store as
+		// a number, such as "Inf" or "0x1p2", so a column of a number kind
+		// couldn't be read back. They decide only among the plain forms.
 		d.delete(Int, Decimal, Float)
 	}
 
@@ -402,22 +403,56 @@ func (d *Detector) has(kinds ...Kind) bool {
 	return true
 }
 
-// notStoredAsNumber returns true if s is a form that strconv.ParseFloat or
-// big.ParseFloat accepts as a number, but that a database doesn't store as
-// one: "inf", "infinity" or "nan", ignoring case and any sign, or a form with
-// a hex prefix, a base-2 exponent or a digit separator, such as "0x1p2", "1p2"
-// or "1_000e2". It may also return true for a string that isn't a number at
-// all.
-func notStoredAsNumber(s string) bool {
-	if strings.ContainsAny(s, "pPxX_") {
-		return true
+// isPlainNumber returns true if s has the form of a plain decimal number: an
+// optional sign, digits with an optional decimal point, and an optional
+// exponent of "e" or "E", an optional sign and digits, such as "42", "-1.5",
+// ".5", "5." or "2.5E-3". The ingest cache, SQLite, stores such a string in a
+// number column as a number, as SQL engines in general convert it. Go's number
+// parsers also accept other forms, which SQLite stores as text: "Inf", "NaN",
+// a hex float such as "0x1p2", a base-2 exponent such as "1p2", and a digit
+// separator such as "1_000e2".
+func isPlainNumber(s string) bool {
+	i := 0
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		i++
 	}
 
-	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
-		s = s[1:]
+	digits := 0
+	for ; i < len(s) && isDigit(s[i]); i++ {
+		digits++
 	}
 
-	return strings.EqualFold(s, "inf") || strings.EqualFold(s, "infinity") || strings.EqualFold(s, "nan")
+	if i < len(s) && s[i] == '.' {
+		for i++; i < len(s) && isDigit(s[i]); i++ {
+			digits++
+		}
+	}
+
+	if digits == 0 {
+		return false
+	}
+
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+
+		expDigits := 0
+		for ; i < len(s) && isDigit(s[i]); i++ {
+			expDigits++
+		}
+
+		if expDigits == 0 {
+			return false
+		}
+	}
+
+	return i == len(s)
+}
+
+func isDigit(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 // isDecimal returns true if s parses as a decimal within the range of a

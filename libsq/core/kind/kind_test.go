@@ -146,6 +146,12 @@ func TestDetector(t *testing.T) {
 		{in: []any{"1.5e3", "0x1p-2"}, want: kind.Text},
 		{in: []any{"1e3", "1_000e2"}, want: kind.Text},
 		{in: []any{"1_000"}, want: kind.Text},
+		// The plain forms that SQLite stores as numbers.
+		{in: []any{"+3", "-4"}, want: kind.Int},
+		{in: []any{".5", "5."}, want: kind.Decimal},
+		{in: []any{"1E5", "2.5e-3"}, want: kind.Float},
+		{in: []any{"1", " 2"}, want: kind.Text},
+		{in: []any{"1", "1e"}, want: kind.Text},
 		// SQLite stores a number beyond the range of a float64 as infinity.
 		{in: []any{"1", strings.Repeat("9", 309)}, want: kind.Text},
 		{in: []any{"1.5", "-" + strings.Repeat("9", 309) + ".5"}, want: kind.Text},

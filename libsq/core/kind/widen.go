@@ -368,7 +368,7 @@ func (c *candidates) keepsStr(s string) bool {
 		return false
 	}
 
-	if (c.isInt || c.isDecimal || c.isFloat) && notStoredAsNumber(s) {
+	if (c.isInt || c.isDecimal || c.isFloat) && !isPlainNumber(s) {
 		return false
 	}
 
