@@ -995,6 +995,8 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 		name string
 		// destCols are the destination table's column names, in order.
 		destCols []string
+		// extraDDL is appended to the destination table's column definitions.
+		extraDDL string
 		// query selects the columns to insert from the origin source.
 		query   string
 		wantErr string
@@ -1027,6 +1029,16 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			want:     []int64{1, 101},
 		},
 		{
+			// EPHEMERAL and MATERIALIZED columns aren't part of an INSERT
+			// without a column list, so they don't count against "all of the
+			// table's columns".
+			name:     "known_escape_full_computed_cols",
+			destCols: []string{`col\name`, "plain"},
+			extraDDL: ", e Int64 EPHEMERAL, m Int64 MATERIALIZED plain * 2",
+			query:    actor1 + `.actor_id:"col\\name", (.actor_id + 100):plain`,
+			want:     []int64{1, 101},
+		},
+		{
 			name:     "known_escape_partial",
 			destCols: []string{`col\name`, "plain"},
 			query:    actor1 + `.actor_id:"col\\name"`,
@@ -1046,7 +1058,7 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 				colDefs[i] = enquote(col) + " Int64"
 			}
 			_ = th.ExecSQL(dest, "CREATE TABLE "+enquote(tbl)+" ("+strings.Join(colDefs, ", ")+
-				") ENGINE = MergeTree ORDER BY tuple()")
+				tc.extraDDL+") ENGINE = MergeTree ORDER BY tuple()")
 			t.Cleanup(func() { th.DropTable(dest, tablefq.From(tbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin, *dest)

@@ -636,9 +636,10 @@ Three fields are set by exactly one driver each. They are easy to miss when addi
 - **`IsRowsAffectedUnsupported`** is true only for **ClickHouse**, which always returns 0 from
   `sql.Result.RowsAffected()` for INSERT, UPDATE and DELETE because of protocol-level limits.
   Callers must read a 0 from `ExecSQL` as "unknown", not "zero rows".
-- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL and ClickHouse
-  (backtick) and **Oracle**, which double-quotes _and_ uppercases, because Oracle stores quoted
-  identifiers case-sensitively while folding unquoted ones to uppercase.
+- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL (backtick),
+  **ClickHouse**, which backtick-quotes and also doubles backslashes because it reads backslash
+  escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_ uppercases, because
+  Oracle stores quoted identifiers case-sensitively while folding unquoted ones to uppercase.
 
 ---
 

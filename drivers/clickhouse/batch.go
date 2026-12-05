@@ -99,14 +99,9 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 		defer close(errCh)
 		defer pbar.Stop()
 
-		batch, batchErr := conn.PrepareBatch(ctx, insertQuery)
+		batch, batchErr := prepareCheckedBatch(ctx, conn, insertQuery, destTbl, wantCols)
 		if batchErr != nil {
-			errCh <- errz.Wrapf(batchErr, "prepare clickhouse batch")
-			return
-		}
-		if colsErr := checkBatchColumns(destTbl, batch, wantCols); colsErr != nil {
-			lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
-			errCh <- colsErr
+			errCh <- batchErr
 			return
 		}
 
@@ -162,14 +157,9 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 					pbar.Incr(rowCount)
 					rowCount = 0
 
-					batch, batchErr = conn.PrepareBatch(ctx, insertQuery)
+					batch, batchErr = prepareCheckedBatch(ctx, conn, insertQuery, destTbl, wantCols)
 					if batchErr != nil {
-						errCh <- errz.Wrapf(batchErr, "prepare clickhouse batch")
-						return
-					}
-					if colsErr := checkBatchColumns(destTbl, batch, wantCols); colsErr != nil {
-						lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
-						errCh <- colsErr
+						errCh <- batchErr
 						return
 					}
 				}
@@ -197,8 +187,8 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 //   - Any other name can't be spelled so that both agree.
 //
 // If any name can't be spelled, the statement omits the column list, which is
-// possible only when cols are all of tbl's insertable columns, in table
-// order. Otherwise an error is returned. In either case the caller must check
+// possible only when cols are all of tbl's insertable columns (see
+// getInsertableColumnNames), in table order. Otherwise an error is returned. In either case the caller must check
 // each prepared batch's columns with checkBatchColumns.
 func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string) (string, error) {
 	tblQuoted := enquoteClickHouse(tbl)
@@ -251,6 +241,22 @@ func backslashSpellingOK(ctx context.Context, db sqlz.DB, col string) bool {
 	return err == nil && len(names) == 1 && names[0] == col
 }
 
+// prepareCheckedBatch prepares a batch for insertQuery on conn, and checks its
+// columns with checkBatchColumns. If the check fails, the batch is aborted.
+func prepareCheckedBatch(ctx context.Context, conn chdriver.Conn, insertQuery, tbl string,
+	wantCols []string,
+) (chdriver.Batch, error) {
+	batch, err := conn.PrepareBatch(ctx, insertQuery)
+	if err != nil {
+		return nil, errz.Wrapf(err, "prepare clickhouse batch")
+	}
+	if err = checkBatchColumns(tbl, batch, wantCols); err != nil {
+		lg.WarnIfFuncError(lg.FromContext(ctx), "Abort clickhouse batch", batch.Abort)
+		return nil, err
+	}
+	return batch, nil
+}
+
 // checkBatchColumns returns an error unless the prepared batch's columns are
 // wantCols, in order. When the INSERT omits its column list, the batch's
 // columns are whatever the table has when the batch is prepared, so a
@@ -275,12 +281,13 @@ func compareBatchColumns(tbl string, gotCols, wantCols []string) error {
 }
 
 // getInsertableColumnNames returns the names of tbl's columns that an INSERT
-// without a column list fills, in table order. MATERIALIZED and ALIAS columns
-// are computed by the server, so they are excluded.
+// without a column list fills, in table order: ordinary and DEFAULT columns.
+// MATERIALIZED, ALIAS and EPHEMERAL columns are left out of such an INSERT, as
+// would be any other kind ClickHouse adds.
 func getInsertableColumnNames(ctx context.Context, db sqlz.DB, tbl string) ([]string, error) {
 	const query = `SELECT name FROM system.columns
 		WHERE database = currentDatabase() AND table = ?
-		AND default_kind NOT IN ('MATERIALIZED', 'ALIAS')
+		AND default_kind IN ('', 'DEFAULT')
 		ORDER BY position`
 
 	rows, err := db.QueryContext(ctx, query, tbl)

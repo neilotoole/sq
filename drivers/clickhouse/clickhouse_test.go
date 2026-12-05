@@ -80,6 +80,9 @@ func TestDialectEnquote(t *testing.T) {
 		// literal backslash must be doubled. See issue #1487.
 		{`path\name`, "`path\\\\name`"},
 		{`c\\d`, "`c\\\\\\\\d`"},
+		// A trailing backslash must not escape the closing backtick.
+		{`a\`, "`a\\\\`"},
+		{"a\\`b", "`a\\\\``b`"},
 	}
 
 	for _, tc := range testCases {
