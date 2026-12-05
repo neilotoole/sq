@@ -202,9 +202,10 @@ it against a release tag; against a branch it starts and skips every job.
   workflow (`gh workflow run main.yml --ref <branch>`, which runs the full suite) or run
   `make test-race` locally. Same `FULL_RUN` rule as `test-nix`: `-short` on master merges, the
   full suite nightly, on tags and on dispatch. The race detector fails a test that races even if
-  its assertions pass, and the `Test output` step counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race
-  found at release time is fixed forward. It runs only the in-repo engines; the external SQL
-  engines' tests in [DB integration](#db-integration) don't use `-race`.
+  its assertions pass, and the `Test output` step counts the `WARNING: DATA RACE` reports. It
+  doesn't gate `publish`: a race found at release time is fixed forward. It runs only the
+  in-repo engines; the external SQL engines' tests in [DB integration](#db-integration) don't
+  use `-race`.
 - `test-windows-smoke`: PRs and master merges only. Builds everything (catching CGO/SQLite
   breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.
