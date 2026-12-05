@@ -490,7 +490,8 @@ check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew
 which Homebrew's maintainers bump some time after the release. Void Linux, Nix and Scoop are the
 three exceptions to the version check: Void's package is updated by hand, nixpkgs packages a
 release some time after it ships, and the Scoop job installs from Scoop's `main` bucket, which
-Scoop's bot bumps some hours after a release. Those legs only assert that `sq` runs. The Nix leg
+Scoop's Excavator workflow updates by polling our GitHub releases every 4 hours, so it can lag a
+release by up to about 4 hours. Those legs only assert that `sq` runs. The Nix leg
 runs in `nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path.
 The deprecated `neilotoole/sq` Scoop bucket that `publish` still bumps is not tested.
 
