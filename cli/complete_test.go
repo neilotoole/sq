@@ -220,7 +220,6 @@ func TestCompleteFlagActiveSchema_query_cmds(t *testing.T) { //nolint:tparallel
 //
 // See also: TestCompleteFlagActiveSchema_query_cmds.
 func TestCompleteFlagActiveSchema_inspect(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	t.Parallel()
 
 	const wantDirective = cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveKeepOrder
@@ -332,7 +331,6 @@ func TestCompleteFlagActiveSchema_inspect(t *testing.T) {
 // TestCompleteFilterActiveGroup tests completion behavior
 // wrt [cli.OptShellCompletionGroupFilter].
 func TestCompleteFilterActiveGroup(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	t.Parallel()
 
 	const (
@@ -485,7 +483,6 @@ func TestCompleteFilterActiveGroup(t *testing.T) {
 // works with both cobra.ShellCompRequestCmd and
 // cobra.ShellCompNoDescRequestCmd.
 func TestCompleteAllCobraRequestCmds(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	t.Parallel()
 
 	testCases := []struct {
@@ -569,7 +566,6 @@ func TestCompleteAllCobraRequestCmds(t *testing.T) {
 // with completeHandleFlag for flag values. See the formerly broken --store /
 // --src / --log.* / --error.format cases.
 func TestCompleteFlagValues_afterPositional(t *testing.T) {
-	tu.SkipIssueWindows(t, tu.GH372ShellCompletionWin)
 	t.Parallel()
 
 	// completeStrings flags suppress file completion and keep the listed order;

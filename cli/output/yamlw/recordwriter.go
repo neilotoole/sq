@@ -80,7 +80,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			w.clrs[i] = w.pr.Bytes
 		case kind.Null:
 			w.clrs[i] = w.pr.Null
-		case kind.Text:
+		case kind.Text, kind.UUID:
 			w.clrs[i] = w.pr.String
 		case kind.Bool:
 			w.clrs[i] = w.pr.Bool

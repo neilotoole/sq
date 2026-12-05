@@ -101,7 +101,7 @@ as `String`, which maps to `kind.Text`.
 | `Decimal(P,S)`, `Decimal128(S)`, etc. | `kind.Decimal`  | `Decimal(18,4)`         | All Decimal variants               |
 | `Bool`                                | `kind.Bool`     | `Bool`                  |                                    |
 | `String`, `FixedString(N)`            | `kind.Text`     | `String`                |                                    |
-| `UUID`                                | `kind.Text`     | `String`                |                                    |
+| `UUID`                                | `kind.UUID`     | `UUID`                  |                                    |
 | `Date`, `Date32`                      | `kind.Date`     | `Date`                  |                                    |
 | `DateTime`, `DateTime64`              | `kind.Datetime` | `DateTime`              | Including parameterized variants   |
 | `Array(T)`                            | `kind.Text`     | `String`                | Serialized as comma-separated text |

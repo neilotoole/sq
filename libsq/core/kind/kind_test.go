@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -25,6 +26,7 @@ func TestKind(t *testing.T) {
 		kind.Date:     "date",
 		kind.Time:     "time",
 		kind.Bytes:    "bytes",
+		kind.UUID:     "uuid",
 	}
 
 	for knd, testText := range testCases {
@@ -45,6 +47,10 @@ func TestKind(t *testing.T) {
 			require.True(t, knd == dt2)
 		})
 	}
+
+	var uk kind.Kind
+	require.NoError(t, uk.UnmarshalText([]byte("UUID")))
+	require.Equal(t, kind.UUID, uk)
 
 	d := kind.Kind(666)
 	bytes, err := d.MarshalText()
@@ -89,6 +95,15 @@ const (
 	// is needed. Adding an optional-fractional layout to datetimeFormats would
 	// also break TestDetectKindDatetime's per-layout round-trip.
 	fixtDatetimeMicro = "2024-01-15 12:34:56.123456"
+
+	fixtUUIDLower1 = "01234567-89ab-cdef-0123-456789abcdef"
+	fixtUUIDLower2 = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	// fixtUUIDUpper is uppercase, and its hex digits differ from each other,
+	// so a munge func that doesn't lowercase every digit is caught.
+	fixtUUIDUpper  = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	fixtUUIDMixed  = "f47Ac10b-58cC-4372-a567-0E02b2c3D479"
+	fixtUUIDBraced = "{01234567-89ab-cdef-0123-456789abcdef}"
+	fixtUUIDHex32  = "0123456789abcdef0123456789abcdef"
 )
 
 func TestDetector(t *testing.T) {
@@ -149,6 +164,21 @@ func TestDetector(t *testing.T) {
 		{in: []any{time.RFC1123Z}, want: kind.Datetime, wantMunge: true},
 		{in: []any{fixtDatetimeRFC3339}, want: kind.Datetime, wantMunge: true},
 		{in: []any{fixtDatetimeMicro}, want: kind.Datetime, wantMunge: true},
+		{in: []any{fixtUUIDLower1, fixtUUIDLower2}, want: kind.UUID, wantMunge: true},
+		{in: []any{fixtUUIDUpper, "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"}, want: kind.UUID, wantMunge: true},
+		{in: []any{fixtUUIDLower1, fixtUUIDUpper, fixtUUIDMixed}, want: kind.UUID, wantMunge: true},
+		{in: []any{fixtUUIDLower1, "", nil, fixtUUIDUpper}, want: kind.UUID, wantMunge: true},
+		{in: []any{uuidz.Nil}, want: kind.UUID, wantMunge: true},
+		{in: []any{uuidz.Nil, uuidz.Nil}, want: kind.UUID, wantMunge: true},
+		{in: []any{fixtUUIDLower1, "hello", fixtUUIDUpper}, want: kind.Text},
+		{in: []any{fixtUUIDLower1, int64(7)}, want: kind.Text},
+		{in: []any{int64(7), fixtUUIDLower1}, want: kind.Text},
+		{in: []any{fixtUUIDLower1, true}, want: kind.Text},
+		{in: []any{fixtUUIDLower1, 1.5}, want: kind.Text},
+		{in: []any{fixtUUIDBraced}, want: kind.Text},
+		{in: []any{fixtUUIDLower1, fixtUUIDBraced}, want: kind.Text},
+		{in: []any{fixtUUIDHex32}, want: kind.Text},
+		{in: []any{"urn:uuid:" + fixtUUIDLower1}, want: kind.Text},
 	}
 
 	for i, tc := range testCases {
@@ -176,6 +206,72 @@ func TestDetector(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}
+		})
+	}
+}
+
+// TestDetector_UUID checks the munge func returned for a column of UUIDs:
+// values come out lowercase, empty becomes nil, and a value that isn't a
+// UUID is an error.
+func TestDetector_UUID(t *testing.T) {
+	kd := kind.NewDetector()
+	for _, v := range []any{fixtUUIDUpper, "", nil, fixtUUIDMixed, fixtUUIDLower1} {
+		kd.Sample(v)
+	}
+
+	gotKind, mungeFn, err := kd.Detect()
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, gotKind)
+	require.NotNil(t, mungeFn)
+
+	got, err := mungeFn(fixtUUIDUpper)
+	require.NoError(t, err)
+	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", got)
+
+	got, err = mungeFn(fixtUUIDMixed)
+	require.NoError(t, err)
+	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", got)
+
+	got, err = mungeFn(fixtUUIDLower1)
+	require.NoError(t, err)
+	require.Equal(t, fixtUUIDLower1, got)
+
+	got, err = mungeFn("")
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	got, err = mungeFn(nil)
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	for _, bad := range []any{"hello", fixtUUIDBraced, fixtUUIDHex32, int64(1)} {
+		got, err = mungeFn(bad)
+		require.Error(t, err, "%v", bad)
+		require.Nil(t, got)
+	}
+}
+
+// TestDetector_UUIDNoOtherKind pins that a valid UUID fails every other
+// kind's parse (int, float, decimal, bool, time, date, datetime): a single
+// UUID sample leaves UUID as the sole candidate, so Detect needs no
+// tie-break.
+func TestDetector_UUIDNoOtherKind(t *testing.T) {
+	testCases := []string{
+		uuidz.Nil,
+		"00000000-0000-0000-0000-000000000001",
+		"12345678-1234-1234-1234-123456789012",
+		fixtUUIDLower1,
+		fixtUUIDUpper,
+	}
+
+	for _, s := range testCases {
+		t.Run(s, func(t *testing.T) {
+			kd := kind.NewDetector()
+			kd.Sample(s)
+			gotKind, gotMungeFn, err := kd.Detect()
+			require.NoError(t, err)
+			require.Equal(t, kind.UUID, gotKind)
+			require.NotNil(t, gotMungeFn)
 		})
 	}
 }

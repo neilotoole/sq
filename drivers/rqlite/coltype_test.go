@@ -105,6 +105,18 @@ var rqTypeCases = []typetest.Case{
 		WithWantDefault("'seven'"),
 	typetest.NewCase("clob", "CLOB", fixt.TextZ, fixt.Text, "CLOB", "CLOB", kind.Text).
 		WithWantDefault("'seven'"),
+	typetest.NewCase("uuid", "UUID", "00000000-0000-0000-0000-000000000000",
+		"77777777-7777-7777-7777-777777777777", "UUID", "UUID", kind.UUID).
+		WithWantDefault("'77777777-7777-7777-7777-777777777777'"),
+	// The declared type is matched case-insensitively, so a column declared
+	// lowercase uuid is also kind.UUID.
+	typetest.NewCase("uuid_lower", "uuid", "00000000-0000-0000-0000-000000000000",
+		"77777777-7777-7777-7777-777777777777", "uuid", "uuid", kind.UUID).
+		WithWantDefault("'77777777-7777-7777-7777-777777777777'"),
+	// sq creates a kind.UUID column as UUID TEXT, which has TEXT affinity.
+	typetest.NewCase("uuid_text", "UUID TEXT", "00000000-0000-0000-0000-000000000000",
+		"77777777-7777-7777-7777-777777777777", "UUID TEXT", "UUID TEXT", kind.UUID).
+		WithWantDefault("'77777777-7777-7777-7777-777777777777'"),
 	typetest.NewCase("blob", "BLOB", fixt.BytesZ, fixt.Bytes, "BLOB", "BLOB", kind.Bytes).
 		WithWantDefault("X'736576656e'"),
 

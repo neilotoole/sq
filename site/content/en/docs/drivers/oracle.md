@@ -236,7 +236,7 @@ Common Oracle types map to `sq` kinds as follows:
 
 When `sq` creates Oracle tables, it uses Oracle-native equivalents such as
 `NUMBER(19,0)` for `int`, `NUMBER(1,0)` for `bool`, `TIMESTAMP` for
-`datetime`, and `BLOB` for `bytes`.
+`datetime`, `BLOB` for `bytes`, and `VARCHAR2(36)` for `uuid`.
 
 ### Database-specific quirks
 

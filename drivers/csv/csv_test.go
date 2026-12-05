@@ -3,6 +3,7 @@ package csv_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -19,7 +20,9 @@ import (
 	"golang.org/x/exp/maps"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -659,6 +662,253 @@ func TestIngest_Kind_Time(t *testing.T) {
 			}
 		})
 	}
+}
+
+// inspectColKind returns the kind that "sq inspect" reports for col in
+// handle's .data table.
+func inspectColKind(t *testing.T, tr *testrun.TestRun, handle, col string) kind.Kind {
+	t.Helper()
+	tr = testrun.New(context.Background(), t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", "--json", handle+".data"))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	colMeta := tblMeta.Column(col)
+	require.NotNil(t, colMeta, "column {%s}", col)
+	return colMeta.Kind
+}
+
+// TestIngest_Kind_UUID verifies that a CSV column of UUIDs is detected as
+// kind.UUID, that the header row is still detected, that values are
+// stored lowercase, and that a filter in the file's (uppercase) case
+// matches.
+func TestIngest_Kind_UUID(t *testing.T) {
+	const (
+		handle = "@uuid_csv"
+		upper1 = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", filepath.Join("testdata", "test_uuid.csv"), "--handle", handle))
+
+	require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
+	require.Equal(t, kind.Text, inspectColKind(t, tr, handle, "name"))
+	require.Equal(t, kind.Int, inspectColKind(t, tr, handle, "age"))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", handle+".data"))
+	want := [][]string{
+		{"id", "name", "age"},
+		{"f47ac10b-58cc-4372-a567-0e02b2c3d479", "Alice", "30"},
+		{"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "Bob", "40"},
+		{"6ba7b810-9dad-11d1-80b4-00c04fd430c8", "Carol", "50"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", handle+`.data | where(.id == "`+upper1+`")`))
+	require.Equal(t, want[0:2], tr.BindCSV())
+}
+
+// TestIngest_Kind_UUID_Blank verifies that a blank cell in a CSV column of
+// UUIDs doesn't stop the column being detected as kind.UUID, and that the
+// blank cell is ingested as NULL.
+func TestIngest_Kind_UUID_Blank(t *testing.T) {
+	const handle = "@uuid_blank"
+	content := "id,name,age\n" +
+		"F47AC10B-58CC-4372-A567-0E02B2C3D479,Alice,30\n" +
+		",Bob,40\n" +
+		"6ba7b810-9dad-11d1-80b4-00c04fd430c8,Carol,50\n"
+
+	ctx := context.Background()
+	fp := filepath.Join(t.TempDir(), "uuid_blank.csv")
+	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+	require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--json", handle+".data"))
+	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", tr.JQ(".[0].id"))
+	require.Nil(t, tr.JQ(".[1].id"))
+	require.Equal(t, "6ba7b810-9dad-11d1-80b4-00c04fd430c8", tr.JQ(".[2].id"))
+}
+
+// TestIngest_Kind_UUID_EmptyAsNull verifies that driver.csv.empty-as-null
+// applies to a blank cell in a column detected as kind.UUID, as it does for
+// a text column: when true (the default), the blank cell is ingested as
+// NULL; when false, it is ingested as the empty string.
+func TestIngest_Kind_UUID_EmptyAsNull(t *testing.T) {
+	content := "id,name,age\n" +
+		"F47AC10B-58CC-4372-A567-0E02B2C3D479,Alice,30\n" +
+		",Bob,40\n"
+
+	testCases := []struct {
+		name string
+		args []string
+		want any
+	}{
+		{name: "default", want: nil},
+		{name: "true", args: []string{"--" + csv.OptEmptyAsNull.Key() + "=true"}, want: nil},
+		{name: "false", args: []string{"--" + csv.OptEmptyAsNull.Key() + "=false"}, want: ""},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			const handle = "@uuid_empty"
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), "uuid_empty.csv")
+			require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			args := append([]string{"add", fp, "--handle", handle, "--ingest.header"}, tc.args...)
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--json", handle+".data"))
+			require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", tr.JQ(".[0].id"))
+			require.Equal(t, tc.want, tr.JQ(".[1].id"))
+		})
+	}
+}
+
+// TestIngest_Kind_UUID_LateInvalid verifies that a non-UUID value that appears
+// after the detection sample, in a column detected as kind.UUID, fails the
+// ingest with an error that names the column and the data row.
+func TestIngest_Kind_UUID_LateInvalid(t *testing.T) {
+	const handle = "@uuid_late"
+	content := "id,name\n" +
+		"f47ac10b-58cc-4372-a567-0e02b2c3d479,a\n" +
+		"6ba7b810-9dad-11d1-80b4-00c04fd430c8,b\n" +
+		"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11,c\n" +
+		"f47ac10b-58cc-4372-a567-0e02b2c3d480,d\n" +
+		"f47ac10b-58cc-4372-a567-0e02b2c3d481,e\n" +
+		"N/A,f\n"
+
+	ctx := context.Background()
+	fp := filepath.Join(t.TempDir(), "uuid_late.csv")
+	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle, "--ingest.header"))
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", handle, driver.OptIngestSampleSize.Key(), "3"))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	err := tr.Exec("--json", handle+".data")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `column "id", row 6`)
+	require.Contains(t, err.Error(), `invalid text "N/A"`)
+}
+
+// TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a
+// headerless CSV or TSV file look like it has a header: the generated
+// column names, the row count, and the first row are as they were before
+// UUID detection existed.
+func TestIngest_Kind_UUID_NoHeader(t *testing.T) {
+	const upper1 = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+
+	testCases := []struct {
+		name    string
+		file    string
+		content string
+		wantRow []string
+		wantN   int
+	}{
+		{
+			name:    "csv_uuid_then_freeform",
+			file:    "noheader.csv",
+			content: upper1 + ",Alice\nfreeform,Bob\n",
+			wantRow: []string{upper1, "Alice"},
+			wantN:   2,
+		},
+		{
+			name:    "tsv_uuid_then_freeform",
+			file:    "noheader.tsv",
+			content: upper1 + "\tAlice\nfreeform\tBob\n",
+			wantRow: []string{upper1, "Alice"},
+			wantN:   2,
+		},
+		{
+			name:    "csv_blank_then_uuids",
+			file:    "noheader_blank.csv",
+			content: ",Alice\n" + upper1 + ",Bob\na0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11,Carol\n",
+			wantRow: []string{"", "Alice"},
+			wantN:   3,
+		},
+		{
+			name:    "tsv_blank_then_uuids",
+			file:    "noheader_blank.tsv",
+			content: "\tAlice\n" + upper1 + "\tBob\na0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11\tCarol\n",
+			wantRow: []string{"", "Alice"},
+			wantN:   3,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			fp := filepath.Join(t.TempDir(), tc.file)
+			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("add", fp, "--handle", "@noheader"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", ".data"))
+			data := tr.BindCSV()
+			require.Len(t, data, tc.wantN+1) // +1 for the header row sq writes
+			require.Equal(t, []string{"A", "B"}, data[0])
+			require.Equal(t, tc.wantRow, data[1])
+		})
+	}
+}
+
+// TestIngest_Kind_UUID_StaleCache verifies that an ingest cache written by
+// an older sq, under the unversioned file names and holding the UUID column
+// as text, isn't used: sq ingests the unchanged CSV afresh and reports the
+// column as kind.UUID.
+func TestIngest_Kind_UUID_StaleCache(t *testing.T) {
+	const handle = "@uuid_stale"
+
+	ctx := context.Background()
+	fp := filepath.Join(t.TempDir(), "test_uuid.csv")
+	b, err := os.ReadFile(filepath.Join("testdata", "test_uuid.csv"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(fp, b, 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+	src, err := tr.Run.Config.Collection.Get(handle)
+	require.NoError(t, err)
+
+	// Build the old-style cache: cache.sqlite.db holding a text-typed
+	// table, and checksums.txt recording the CSV's current checksum.
+	leafDir, _, _, err := tr.Run.Files.CachePaths(src)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(leafDir, 0o700))
+
+	oldDB, err := sql.Open("sqlite3", filepath.Join(leafDir, "cache.sqlite.db"))
+	require.NoError(t, err)
+	_, err = oldDB.ExecContext(ctx, `CREATE TABLE "data" ("id" TEXT, "name" TEXT, "age" INTEGER)`)
+	require.NoError(t, err)
+	_, err = oldDB.ExecContext(ctx, `INSERT INTO "data" VALUES ('F47AC10B-58CC-4372-A567-0E02B2C3D479', 'Alice', 30)`)
+	require.NoError(t, err)
+	require.NoError(t, oldDB.Close())
+
+	sum, err := checksum.ForFile(src.Location)
+	require.NoError(t, err)
+	require.NoError(t, checksum.WriteFile(filepath.Join(leafDir, "checksums.txt"), sum, src.Location))
+
+	require.Equal(t, kind.UUID, inspectColKind(t, tr, handle, "id"))
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", handle+".data"))
+	data := tr.BindCSV()
+	require.Len(t, data, 4)
+	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", data[1][0])
 }
 
 // TestGenerateTimestampVals is a utility test that prints out a bunch

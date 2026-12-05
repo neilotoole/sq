@@ -159,6 +159,7 @@ CREATE TABLE coltypes (
   col_expr_localtimestamp_d TIMESTAMP DEFAULT LOCALTIMESTAMP NOT NULL,
   col_expr_current_date_d DATE DEFAULT CURRENT_DATE NOT NULL,
   col_expr_gen_random_uuid_d UUID DEFAULT gen_random_uuid() NOT NULL,
+  col_expr_uuidv7_d UUID DEFAULT uuidv7() NOT NULL,
   col_expr_current_user_d TEXT DEFAULT current_user NOT NULL,
   col_expr_seven_d INTEGER DEFAULT (1 + 6) NOT NULL,
   col_expr_lower_d TEXT DEFAULT lower('SEVEN') NOT NULL,

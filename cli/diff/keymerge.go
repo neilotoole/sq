@@ -59,15 +59,13 @@ func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 // it must be integer-kind and not nullable (see pkMergeKey), and its name must
 // be non-empty and not contain `"` or `\`.
 //
-// The name restriction exists because the merge orders rows with an SLQ
-// order_by, and the SLQ parser doesn't unescape a quoted selector: `."a\"b"`
-// reaches the SQL renderer as the column name `a\"b`, not `a"b`. The rendered
-// ORDER BY then names a column that doesn't exist, and SQLite treats an
-// unknown double-quoted identifier as a string literal, so the rows silently
-// arrive unsorted and the merge reports wrong rows. Such a table falls back to
-// positional alignment instead, until the parser is fixed (#1487). SQLite also
-// permits an empty column name, but the SLQ parser rejects the empty selector
-// `.""`, which would abort the diff.
+// The `"` and `\` restriction dates from before #1487, when the SLQ parser
+// didn't unescape a quoted selector, so the merge's order_by named a column
+// that doesn't exist and the rows arrived unsorted. The parser now decodes
+// quoted selectors and slqQuotedSelector escapes the name, so the restriction
+// can be dropped; that, with a test, is tracked in #1390. SQLite also permits
+// an empty column name, but the SLQ parser rejects the empty selector `.""`,
+// which would abort the diff.
 func keyColEligible(c *metadata.Column) bool {
 	return c != nil && c.Kind == kind.Int && !c.Nullable &&
 		c.Name != "" && !strings.ContainsAny(c.Name, `"\`)
@@ -235,7 +233,7 @@ func compareIntKey(rec1, rec2 record.Record, idxs1, idxs2 []int) (int, error) {
 // identical to the legacy positional path. With pkColNames it appends an
 // order_by so the rows arrive PK-sorted, which the key-merge collation requires.
 func dataQuery(td source.Table, pkColNames []string) string {
-	q := td.Handle + "." + stringz.DoubleQuote(td.Name)
+	q := td.Handle + "." + stringz.EncodeStringLiteral(td.Name)
 	if len(pkColNames) == 0 {
 		return q
 	}
@@ -253,12 +251,12 @@ func dataQuery(td source.Table, pkColNames []string) string {
 //	actor_id  ->  ."actor_id"
 //	my id     ->  ."my id"
 //	a.b       ->  ."a.b"
-//	a+b       ->  ."a+b"
+//	a"b       ->  ."a\"b"
+//	a\b       ->  ."a\\b"
 //
-// The SLQ STRING token admits any character except `"` and `\` literally, so
-// space, `.`, `+`, `-`, `|`, `(` and `)` are safe inside the quotes. A name
-// containing `"` or `\` can't be expressed (see keyColEligible), and
-// pkMergeKey never passes one here.
+// The name is quoted with stringz.EncodeStringLiteral, so `"`, `\` and control
+// characters are backslash-escaped, and the SLQ parser decodes them back to the
+// original name.
 func slqQuotedSelector(name string) string {
-	return `."` + name + `"`
+	return "." + stringz.EncodeStringLiteral(name)
 }

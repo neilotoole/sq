@@ -33,6 +33,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
@@ -546,6 +547,17 @@ func newRecordFromScanRow(meta record.Meta, row []any) (rec record.Record) {
 		case int64:
 			record.SetKindIfUnknown(meta, i, kind.Int)
 			rec[i] = col
+		case []byte:
+			// A kind.UUID column is scanned as any, so a value arrives as
+			// []byte only for an actual BLOB. Only a 16-byte BLOB is
+			// converted; anything else passes through unchanged.
+			if meta[i].Kind() == kind.UUID && len(col) == 16 {
+				if s, err := uuidz.FromBytes(col); err == nil {
+					rec[i] = s
+					continue
+				}
+			}
+			rec[i] = col
 		case *float64:
 			record.SetKindIfUnknown(meta, i, kind.Float)
 			rec[i] = *col
@@ -1005,7 +1017,8 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	// A UUID column is stored as text, so it keeps an empty string.
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }
@@ -1036,7 +1049,8 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	// A UUID column is stored as text, so it keeps an empty string.
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }

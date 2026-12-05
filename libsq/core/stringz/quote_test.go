@@ -91,3 +91,70 @@ func TestSingleQuote(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeStringLiteralBody(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in      string
+		want    string
+		wantErr string
+	}{
+		{in: ``, want: ``},
+		{in: `plain`, want: `plain`},
+		{in: `a\"b`, want: `a"b`},
+		{in: `c\\d`, want: `c\d`},
+		{in: `a\/b`, want: `a/b`},
+		{in: `a\bb\fb\nb\rb\tb`, want: "a\bb\fb\nb\rb\tb"},
+		{in: `\u0061`, want: `a`},
+		{in: `\uD83D\uDE00`, want: "\U0001F600"},
+		{in: `\uD800`, want: "\uFFFD"},
+		{in: `dangling\`, wantErr: "dangling backslash"},
+		{in: `bad\x`, wantErr: `invalid escape \x`},
+		{in: `short\u12`, wantErr: `short \u escape`},
+		{in: `bad\uZZZZ`, wantErr: `invalid \u escape`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			t.Parallel()
+			got, err := stringz.DecodeStringLiteralBody(tc.in)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestEncodeStringLiteral(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in   string
+		want string
+	}{
+		{in: ``, want: `""`},
+		{in: `plain`, want: `"plain"`},
+		{in: `a"b`, want: `"a\"b"`},
+		{in: `path\name`, want: `"path\\name"`},
+		{in: "a\bb\fb\nb\rb\tb", want: `"a\bb\fb\nb\rb\tb"`},
+		{in: "x\x00y\x1fz", want: `"x\u0000y\u001fz"`},
+		{in: "café 😀", want: `"café 😀"`},
+		{in: `a/b`, want: `"a/b"`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.in), func(t *testing.T) {
+			t.Parallel()
+			got := stringz.EncodeStringLiteral(tc.in)
+			require.Equal(t, tc.want, got)
+
+			// EncodeStringLiteral must round-trip through the decoder used by
+			// the SLQ AST and renderer.
+			decoded, err := stringz.DecodeStringLiteralBody(got[1 : len(got)-1])
+			require.NoError(t, err)
+			require.Equal(t, tc.in, decoded)
+		})
+	}
+}

@@ -131,6 +131,16 @@ func TestKindFromDBTypeName(t *testing.T) {
 		"TIMESTAMP":              kind.Datetime,
 		"DATE":                   kind.Date,
 		"TIME":                   kind.Time,
+		"UUID":                   kind.UUID,
+		"uuid":                   kind.UUID,
+		"UUID TEXT":              kind.UUID,
+		"uuid text":              kind.UUID,
+		"UUID  TEXT":             kind.UUID,
+		"UUID\nTEXT":             kind.UUID,
+		"DOUBLE  PRECISION":      kind.Float,
+		"VARCHAR (255)":          kind.Text,
+		"DECIMAL (10,2)":         kind.Decimal,
+		"DATETIME (6)":           kind.Datetime,
 	}
 
 	for dbTypeName, wantKind := range testCases {

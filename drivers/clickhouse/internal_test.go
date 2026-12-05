@@ -563,3 +563,19 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	require.Contains(t, buf.String(), "Applied default ClickHouse port at connection time")
 	require.NotContains(t, buf.String(), passwd, "password leaked to log")
 }
+
+// TestCompareBatchColumns verifies that a prepared batch whose columns differ
+// from the insert columns, in name or order, is rejected. With no column list
+// in the INSERT, the batch's columns are the table's at prepare time, so a
+// concurrent ALTER could otherwise send values to the wrong columns.
+func TestCompareBatchColumns(t *testing.T) {
+	want := []string{`col\q`, "plain"}
+	require.NoError(t, compareBatchColumns("t", []string{`col\q`, "plain"}, want))
+
+	err := compareBatchColumns("t", []string{"plain", `col\q`}, want)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "don't match insert columns")
+
+	require.Error(t, compareBatchColumns("t", []string{`col\q`}, want))
+	require.Error(t, compareBatchColumns("t", []string{`col\q`, "plain", "extra"}, want))
+}

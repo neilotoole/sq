@@ -52,6 +52,15 @@ CREATE TABLE coltypes (
   col_clob CLOB NOT NULL,
   col_clob_n CLOB NULL,
   col_clob_d CLOB DEFAULT 'seven' NOT NULL,
+  col_uuid UUID NOT NULL,
+  col_uuid_n UUID NULL,
+  col_uuid_d UUID DEFAULT '77777777-7777-7777-7777-777777777777' NOT NULL,
+  col_uuid_lower uuid NOT NULL,
+  col_uuid_lower_n uuid NULL,
+  col_uuid_lower_d uuid DEFAULT '77777777-7777-7777-7777-777777777777' NOT NULL,
+  col_uuid_text UUID TEXT NOT NULL,
+  col_uuid_text_n UUID TEXT NULL,
+  col_uuid_text_d UUID TEXT DEFAULT '77777777-7777-7777-7777-777777777777' NOT NULL,
   col_blob BLOB NOT NULL,
   col_blob_n BLOB NULL,
   col_blob_d BLOB DEFAULT X'736576656e' NOT NULL,
@@ -124,6 +133,12 @@ INSERT INTO coltypes (
   col_char_10_n,
   col_clob,
   col_clob_n,
+  col_uuid,
+  col_uuid_n,
+  col_uuid_lower,
+  col_uuid_lower_n,
+  col_uuid_text,
+  col_uuid_text_n,
   col_blob,
   col_blob_n,
   col_date,
@@ -203,6 +218,18 @@ INSERT INTO coltypes (
   '',
   -- col_clob_n
   '',
+  -- col_uuid
+  '00000000-0000-0000-0000-000000000000',
+  -- col_uuid_n
+  '00000000-0000-0000-0000-000000000000',
+  -- col_uuid_lower
+  '00000000-0000-0000-0000-000000000000',
+  -- col_uuid_lower_n
+  '00000000-0000-0000-0000-000000000000',
+  -- col_uuid_text
+  '00000000-0000-0000-0000-000000000000',
+  -- col_uuid_text_n
+  '00000000-0000-0000-0000-000000000000',
   -- col_blob
   X'',
   -- col_blob_n
@@ -275,6 +302,12 @@ INSERT INTO coltypes (
   col_char_10_n,
   col_clob,
   col_clob_n,
+  col_uuid,
+  col_uuid_n,
+  col_uuid_lower,
+  col_uuid_lower_n,
+  col_uuid_text,
+  col_uuid_text_n,
   col_blob,
   col_blob_n,
   col_date,
@@ -354,6 +387,18 @@ INSERT INTO coltypes (
   'seven',
   -- col_clob_n
   'seven',
+  -- col_uuid
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_n
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_lower
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_lower_n
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_text
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_text_n
+  '77777777-7777-7777-7777-777777777777',
   -- col_blob
   X'736576656e',
   -- col_blob_n
@@ -426,6 +471,12 @@ INSERT INTO coltypes (
   col_char_10_n,
   col_clob,
   col_clob_n,
+  col_uuid,
+  col_uuid_n,
+  col_uuid_lower,
+  col_uuid_lower_n,
+  col_uuid_text,
+  col_uuid_text_n,
   col_blob,
   col_blob_n,
   col_date,
@@ -504,6 +555,18 @@ INSERT INTO coltypes (
   -- col_clob
   'seven',
   -- col_clob_n
+  NULL,
+  -- col_uuid
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_n
+  NULL,
+  -- col_uuid_lower
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_lower_n
+  NULL,
+  -- col_uuid_text
+  '77777777-7777-7777-7777-777777777777',
+  -- col_uuid_text_n
   NULL,
   -- col_blob
   X'736576656e',

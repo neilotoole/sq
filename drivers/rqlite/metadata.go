@@ -98,6 +98,12 @@ func setScanType(ctx context.Context, colType *record.ColumnTypeData) {
 		scanType = sqlz.RTypeAny
 	case kind.Text:
 		scanType = sqlz.RTypeNullString
+	case kind.UUID:
+		// SQLite doesn't enforce the declared type, so a column declared
+		// UUID can hold a value of any storage class. Leave the scan type
+		// open, as the sqlite3 driver does, so that an integer value isn't
+		// turned into text.
+		scanType = sqlz.RTypeAny
 	case kind.Decimal:
 		scanType = sqlz.RTypeNullDecimal
 	case kind.Int:
@@ -158,6 +164,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		dbTypeName = dbTypeName[0:i]
 	}
 
+	// SQLite reports a multi-word declared type as written, so collapse
+	// its whitespace. Thus "UUID  TEXT " becomes "UUID TEXT".
+	dbTypeName = strings.Join(strings.Fields(dbTypeName), " ")
+
 	switch dbTypeName {
 	case "INT", "INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "UNSIGNED BIG INT", "INT2", "INT8":
 		knd = kind.Int
@@ -169,6 +179,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		knd = kind.Text
 	case "BLOB":
 		knd = kind.Bytes
+	case "UUID", "UUID TEXT":
+		// sq creates a kind.UUID column as UUID TEXT, which has TEXT
+		// affinity. A column declared plain UUID has NUMERIC affinity.
+		knd = kind.UUID
 	case "DATETIME", "TIMESTAMP":
 		knd = kind.Datetime
 	case "DATE":
@@ -238,6 +252,12 @@ func DBTypeForKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Time:
 		return "TIME"
+	case kind.UUID:
+		// The declared type contains TEXT, so that the column has TEXT
+		// affinity, and SQLite stores a non-UUID value such as 00123
+		// unchanged, rather than as the integer 123. A declared type of
+		// plain UUID would have NUMERIC affinity.
+		return "UUID TEXT"
 	}
 }
 
