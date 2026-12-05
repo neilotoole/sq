@@ -411,7 +411,8 @@ func TestParse_IssueOrder(t *testing.T) {
 }
 
 // TestParse_LineComments verifies that a '#' comment runs to the end of the
-// line or the end of the input, whichever comes first.
+// line or the end of the input, whichever comes first, and that '#' starts a
+// comment only at the start of a line or after whitespace.
 func TestParse_LineComments(t *testing.T) {
 	for _, input := range []string{
 		"@q.a # note",
@@ -421,6 +422,10 @@ func TestParse_LineComments(t *testing.T) {
 		"@q.a # note\n| .v",
 		"@q.a # note\r\n| .v # another",
 		"# note\n@q.a",
+		"#note\n@q.a",
+		"@q.a\t# note",
+		"@q.a\n# note\n| .v",
+		"@q.a\r\n#note",
 	} {
 		t.Run(input, func(t *testing.T) {
 			a, err := Parse(lg.Discard(), input)
@@ -564,5 +569,33 @@ func TestParse_OrderByDirectionWhitespace(t *testing.T) {
 	} {
 		_, err := Parse(lg.Discard(), input)
 		require.NoError(t, err, input)
+	}
+}
+
+// TestParse_LineCommentNeedsWhitespace verifies that a '#' that touches the
+// token before it is a syntax error rather than the start of a comment, so
+// that `.v#2024` doesn't silently run as `.v`.
+func TestParse_LineCommentNeedsWhitespace(t *testing.T) {
+	testCases := []struct {
+		input string
+		start int
+	}{
+		{input: "@q.a#note", start: 4},
+		{input: "@q | .a#x", start: 7},
+		{input: "@q.a | .v#2024", start: 9},
+		{input: "@q.a;#x", start: 5},
+		{input: "@q.a | .v #ok\n| .w#bad", start: 18},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
+			require.Equal(t, "#", pe.First().Token)
+			require.Equal(t, "unexpected '#'", pe.First().Msg)
+			require.Equal(t, &Span{Start: tc.start, Stop: tc.start}, pe.First().Span)
+		})
 	}
 }

@@ -152,3 +152,39 @@ func symbol(node antlr.TerminalNode) antlr.Token {
 	}
 	return node.GetSymbol()
 }
+
+// checkComments reports a `#` comment among tokens, the lexer's output for
+// input, that doesn't start a line or follow whitespace, as in `.v#2024`: it
+// is more likely a mistake than a comment, and reading it as one would
+// silently drop the rest of the line. If noComments is true, it reports every
+// comment.
+func checkComments(tokens []antlr.Token, input string, noComments bool) []ParseIssue {
+	var issues []ParseIssue
+	var runes []rune
+	for _, tok := range tokens {
+		if tok.GetTokenType() != slq.SLQLexerLINECOMMENT || tok.GetStart() < 0 {
+			continue
+		}
+
+		start := tok.GetStart()
+		if !noComments {
+			if runes == nil {
+				runes = []rune(input)
+			}
+			if start == 0 || isBlankGap(runes, start-1, start) {
+				continue
+			}
+		}
+
+		// Report just the '#', not the rest of the line.
+		issues = append(issues, ParseIssue{
+			stage: "lexer",
+			Line:  tok.GetLine(),
+			Col:   tok.GetColumn(),
+			Token: "#",
+			Span:  &Span{Start: start, Stop: start},
+			Msg:   "unexpected '#'",
+		})
+	}
+	return issues
+}

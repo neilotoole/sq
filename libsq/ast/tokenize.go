@@ -127,6 +127,10 @@ func Tokenize(input string) []Token {
 		if ttype == antlr.TokenEOF {
 			break
 		}
+		if t.GetChannel() != antlr.TokenDefaultChannel {
+			// A comment, which the lexer sends to the hidden channel.
+			continue
+		}
 		var lit string
 		if ttype >= 0 && ttype < len(literals) {
 			lit = literals[ttype]

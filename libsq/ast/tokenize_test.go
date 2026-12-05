@@ -110,3 +110,12 @@ func TestTokenKind_String(t *testing.T) {
 	require.Equal(t, "unknown", TokenUnknown.String())
 	require.Equal(t, "TokenKind(999)", TokenKind(999).String())
 }
+
+func TestTokenize_CommentOmitted(t *testing.T) {
+	got := Tokenize(".actor # note\n| .first_name #x")
+	texts := make([]string, len(got))
+	for i, tok := range got {
+		texts[i] = tok.Text
+	}
+	require.Equal(t, []string{".actor", "|", ".first_name"}, texts)
+}

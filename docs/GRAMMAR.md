@@ -322,8 +322,12 @@ a redesigned `alias` rule.
 ### Comments and whitespace
 
 - Whitespace (`\t`, `\r`, `\n`, space) is skipped.
-- `#` starts a comment that runs to the end of the line or of the input;
-  also skipped.
+- `#` starts a comment that runs to the end of the line or of the input,
+  but only at the start of a line or after whitespace: `.v # note` is a
+  comment, `.v#2024` is a syntax error. The lexer sends comments to the
+  hidden channel, and `libsq/ast` checks the character before each one
+  (`checkComments` in `parsecheck.go`). `ParseCatalogSchema`, which parses
+  `--src.schema` values as SLQ, rejects any comment.
 - Whitespace is not allowed between the parts of a compound selector
   (`.actor.first_name`) or between a handle and its table
   (`@sakila.actor`). The lexer can't enforce this, since it skips

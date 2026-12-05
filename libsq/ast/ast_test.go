@@ -47,6 +47,24 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 			wantContain: `invalid catalog.schema "-x": unexpected '-'`,
 		},
 		{
+			// A --src.schema value can't contain a comment, so "#" is an
+			// error, with or without whitespace before it.
+			in:          "sales#2024",
+			wantContain: `invalid catalog.schema "sales#2024": unexpected '#'`,
+		},
+		{
+			in:          "sales #2024",
+			wantContain: `invalid catalog.schema "sales #2024": unexpected '#'`,
+		},
+		{
+			in:          "sakila.sales#2024",
+			wantContain: `invalid catalog.schema "sakila.sales#2024": unexpected '#'`,
+		},
+		{
+			in:          "sakila#x.public",
+			wantContain: `invalid catalog.schema "sakila#x.public": unexpected '#'`,
+		},
+		{
 			in:          "日",
 			wantContain: `invalid catalog.schema "日": unexpected '日'`,
 		},
@@ -84,6 +102,7 @@ func TestParseCatalogSchema(t *testing.T) {
 		{in: ".dbo", wantErr: true},
 		{in: "sakila.dbo", wantCatalog: "sakila", wantSchema: "dbo"},
 		{in: `"my catalog"."my schema"`, wantCatalog: "my catalog", wantSchema: "my schema"},
+		{in: `"sales#2024"`, wantCatalog: "", wantSchema: "sales#2024"}, // "#" inside quotes isn't a comment
 		{in: `"my catalog""."my schema"`, wantErr: true},
 		{in: `"my catalog"."my schema"."my table"`, wantErr: true},
 		{in: `catalog.schema.table`, wantErr: true},

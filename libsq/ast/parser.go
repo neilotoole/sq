@@ -24,8 +24,9 @@ import (
 var parseMu sync.Mutex
 
 // parseSLQ processes SLQ input text and returns a parse tree. It
-// executes both lexer and parser phases.
-func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
+// executes both lexer and parser phases. If noComments is true, a `#`
+// comment anywhere in input is a syntax error.
+func parseSLQ(log *slog.Logger, input string, noComments bool) (*slq.QueryContext, error) {
 	parseMu.Lock()
 	defer parseMu.Unlock()
 
@@ -34,7 +35,8 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 	lexErrs := &antlrErrorListener{name: "lexer", log: log, input: input}
 	lex.AddErrorListener(lexErrs)
 
-	p := slq.NewSLQParser(antlr.NewCommonTokenStream(lex, 0))
+	tokens := antlr.NewCommonTokenStream(lex, antlr.TokenDefaultChannel)
+	p := slq.NewSLQParser(tokens)
 	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
 	parseErrs := &antlrErrorListener{name: "parser", log: log, input: input}
 	p.AddErrorListener(parseErrs)
@@ -54,6 +56,7 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 	issues = append(issues, lexErrs.issues...)
 	issues = append(issues, parseErrs.issues...)
 	issues = append(issues, checkStatement(stmt, input)...)
+	issues = append(issues, checkComments(tokens.GetAllTokens(), input, noComments)...)
 	if len(issues) > 0 {
 		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
 	}

@@ -741,9 +741,13 @@ fragment Y: [yY];
 fragment Z: [zZ];
 
 // LINECOMMENT -- `#` to the end of the line or of the input, whichever
-// comes first. Skipped, like whitespace. The line break isn't part of the
-// comment: `WS` skips it.
-LINECOMMENT: '#' ~[\r\n]* -> skip;
+// comes first. The line break isn't part of the comment: `WS` skips it.
+//
+// Comments go to the hidden channel, so the parser doesn't see them, but
+// libsq/ast can: it rejects a `#` that isn't at the start of a line or after
+// whitespace, so that `.v#2024` is a syntax error rather than `.v` followed
+// by a comment. In `--src.schema`, any comment is an error.
+LINECOMMENT: '#' ~[\r\n]* -> channel(HIDDEN);
 
 //// From https://github.com/antlr/grammars-v4/blob/master/sql/sqlite/SQLiteLexer.g4
 //IDENTIFIER:

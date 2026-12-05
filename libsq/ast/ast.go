@@ -23,10 +23,16 @@ import (
 )
 
 // Parse parses the SLQ input string and builds the AST.
-func Parse(log *slog.Logger, input string) (*AST, error) { //nolint:staticcheck
+func Parse(_ *slog.Logger, input string) (*AST, error) {
+	return parse(input, false)
+}
+
+// parse implements Parse. If noComments is true, a `#` comment anywhere in
+// input is a syntax error.
+func parse(input string, noComments bool) (*AST, error) {
 	// REVISIT: We need a better solution for disabling parser logging.
-	log = lg.Discard() //nolint:staticcheck // Disable parser logging.
-	ptree, err := parseSLQ(log, input)
+	log := lg.Discard() // Disable parser logging.
+	ptree, err := parseSLQ(log, input, noComments)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +239,9 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 		sel += schemaNameHack
 	}
 
-	a, err := Parse(lg.Discard(), sel)
+	// A comment has no place in a catalog.schema value: without this,
+	// "sales#2024" would parse as "sales" followed by a comment.
+	a, err := parse(sel, true)
 	if err != nil {
 		var pe *ParseError
 		if !errors.As(err, &pe) || pe.First() == nil {
