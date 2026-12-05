@@ -67,6 +67,9 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string) kind.Ki
 		knd = kind.Decimal
 	case "CHAR", "VARCHAR", "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT":
 		knd = kind.Text
+	case "UUID":
+		// MariaDB 10.7 and later only. MySQL has no UUID column type.
+		knd = kind.UUID
 	case "ENUM", "SET":
 		knd = kind.Text
 	case "JSON":

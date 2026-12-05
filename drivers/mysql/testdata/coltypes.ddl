@@ -154,7 +154,8 @@ CREATE TABLE coltypes (
   col_gen_coll_g VARCHAR(16) COLLATE utf8mb4_bin GENERATED ALWAYS AS (CONCAT('g', row_id)) VIRTUAL,
   col_coll_bin VARCHAR(16) COLLATE utf8mb4_bin NOT NULL,
   col_coll_bin_n VARCHAR(16) COLLATE utf8mb4_bin NULL,
-  col_coll_bin_d VARCHAR(16) COLLATE utf8mb4_bin DEFAULT 'seven' NOT NULL
+  col_coll_bin_d VARCHAR(16) COLLATE utf8mb4_bin DEFAULT 'seven' NOT NULL,
+  col_expr_uuid_to_bin_d BINARY(16) DEFAULT (UUID_TO_BIN(UUID())) NOT NULL
 );
 
 INSERT INTO coltypes (

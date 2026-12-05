@@ -13,7 +13,34 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ## Unreleased
 
+### Added
+
+- [#1483]: A new `uuid` column kind. `sq` now detects a column of UUIDs when ingesting CSV, TSV,
+  JSON and XLSX data, and reads native UUID columns as `uuid`. When it creates a table, e.g. on
+  `--insert` into a new table, it uses `UUID` on Postgres, DuckDB and ClickHouse,
+  `UNIQUEIDENTIFIER` on SQL Server, `UUID TEXT COLLATE NOCASE` on SQLite and rqlite, `CHAR(36)` on
+  MySQL and MariaDB (MariaDB's own `UUID` type isn't used yet), and `VARCHAR2(36)` on Oracle. A
+  column is detected as `uuid` only if every non-empty sampled value is in the `8-4-4-4-12` hex
+  form, in either case. In SQLite, a `UUID TEXT COLLATE NOCASE` column compared with a plain `TEXT`
+  column uses the collation of the left operand: `uuid_col = text_col` ignores case, but
+  `text_col = uuid_col` does not. See [column kinds](https://sq.io/docs/detect#kinds).
+
 ### Changed
+
+- ☢️ [#1483]: [`sq inspect`](https://sq.io/docs/cmd/inspect) and the JSON `kind` field report
+  `uuid` instead of `text` for a UUID column on Postgres, SQL Server, DuckDB and ClickHouse, and
+  `uuid` instead of `unknown` for a SQLite or rqlite column declared `UUID` (or instead of `text`,
+  for one declared `UUID TEXT`), so anything that relies on the old output may need updating. On
+  MariaDB, a `UUID` column is `uuid` in `sq inspect` but still `text` in query results. MySQL and
+  Oracle have no UUID type, so those columns stay `text`. UUIDs detected on ingest are stored in
+  lowercase. Text read from a database is not changed. A SQLite or rqlite column declared `UUID`
+  is read as `uuid` whatever it holds, so copying it with `--insert` to a new table on a database
+  with a native UUID type now fails on a value that isn't a UUID (see
+  [SQLite UUID](https://sq.io/docs/drivers/sqlite#uuid) for a workaround).
+- [#1483]: An empty value inserted with `--insert` into an existing SQLite or rqlite column
+  declared `UUID` is now kept as an empty string. It was previously stored as NULL.
+- [#1483]: A CSV, TSV, JSON or XLSX source ingested by an older version of `sq` is ingested again
+  by the first query after you upgrade. A downloaded HTTP file is not fetched again.
 
 - [#947]: [`sq diff --data`](https://sq.io/docs/diff#row-matching) now matches rows by primary key
   when both tables have a non-nullable integer primary key, so an inserted or deleted row is
@@ -48,6 +75,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
+  `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
+- [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
+  stored as NULL. It is now kept as an empty string. In JSONL ingest, such a field wasn't widened
+  at all, and a query of it failed. It is now widened to text, as in JSON.
+- [#1388]: SQL Server and DuckDB UUID values were returned as raw bytes. They are now canonical
+  lowercase text, such as `01234567-89ab-cdef-0123-456789abcdef`.
+- [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
+  table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
+  output. It now inserts NULL.
+- [#1483]: In JSON ingest, a whole-number value such as `4.0` that followed integer values changed
+  the field's kind from `int` to `float`. It now stays `int`, as in JSONL.
 - [#372]: On Windows, shell completion of a file path for
   [`sq add`](https://sq.io/docs/cmd/add) stopped after the first directory: completing
   `sqlite3://data/` offered no files. The
@@ -1903,6 +1942,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1311]: https://github.com/neilotoole/sq/issues/1311
 [#1375]: https://github.com/neilotoole/sq/pull/1375
 [#1386]: https://github.com/neilotoole/sq/issues/1386
+[#1388]: https://github.com/neilotoole/sq/issues/1388
 [#1409]: https://github.com/neilotoole/sq/pull/1409
 [#1392]: https://github.com/neilotoole/sq/pull/1392
 [#1414]: https://github.com/neilotoole/sq/issues/1414
@@ -1919,6 +1959,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
 [#1478]: https://github.com/neilotoole/sq/issues/1478
+[#1483]: https://github.com/neilotoole/sq/issues/1483
 [#1487]: https://github.com/neilotoole/sq/issues/1487
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

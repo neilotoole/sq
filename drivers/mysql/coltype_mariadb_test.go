@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/typetest"
 )
@@ -23,10 +25,30 @@ import (
 var mariadbConfig = func() typetest.Config {
 	cfg := mysqlConfig
 	cfg.Handle = sakila.Maria
-	cfg.Cases = mariadbCases(mysqlTypeCases)
+	cfg.Cases = append(mariadbCases(mysqlTypeCases), mariadbUUIDCase, mariadbUUIDv7Case)
 	cfg.ImplicitChecks = mariadbImplicitChecks
 	return cfg
 }()
+
+// mariadbUUIDCase is the MariaDB UUID type (10.7 and later), which MySQL
+// lacks. Inspect reads information_schema, which reports it as uuid, so
+// inspect gives kind.UUID. A query result's kind comes from the driver's
+// ColumnType.DatabaseTypeName, and MariaDB names UUID only in extended column
+// metadata, which go-sql-driver/mysql v1.11.0 never requests, so the query
+// kind is kind.Text. Follow-up: #1429 and #1483.
+var mariadbUUIDCase = typetest.NewCase("uuid", "UUID", uuidz.Nil,
+	"77777777-7777-7777-7777-777777777777", "uuid", "uuid", kind.UUID).
+	WithMinVer("v10.7.0").
+	WithWantDefault("'77777777-7777-7777-7777-777777777777'").
+	WithWant(typetest.Want{QueryKind: typetest.Is(kind.Text)})
+
+// mariadbUUIDv7Case is UUID_v7(), added in MariaDB 11.7, as the default of a
+// UUID column. Inspect and query kinds are as for mariadbUUIDCase.
+var mariadbUUIDv7Case = typetest.NewExprCase("expr_uuid_v7", "UUID", "(UUID_v7())", typetest.NotNullOf[string](),
+	"uuid", "uuid", kind.UUID).
+	WithMinVer("v11.7.0").
+	WithWantDefault("uuid_v7()").
+	WithWant(typetest.Want{QueryKind: typetest.Is(kind.Text)})
 
 // mariadbTimestamp6Config is the typetest configuration for
 // TestColumnTypes_TIMESTAMP6 on MariaDB.

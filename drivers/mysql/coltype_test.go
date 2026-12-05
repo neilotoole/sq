@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/hex"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,12 +73,23 @@ func TestColumnTypesDDL(t *testing.T) {
 var mysqlConfig = typetest.Config{
 	Handle:          sakila.My,
 	RowIDDecl:       "INT NOT NULL PRIMARY KEY",
-	Cases:           mysqlTypeCases,
+	Cases:           slices.Concat(mysqlTypeCases, mysqlOnlyCases),
 	CheckSettings:   checkMySQLSettings,
 	Literal:         mysqlLiteral,
 	DefaultExpr:     mysqlDefaultExpr,
 	DDLPrelude:      []string{mysqlDDLPrelude},
 	DDLCheckSession: []string{mysqlCheckSession},
+}
+
+// mysqlOnlyCases are the cases that run on MySQL but not MariaDB, which
+// mariadbConfig builds from mysqlTypeCases alone.
+var mysqlOnlyCases = []typetest.Case{
+	// MySQL has no native UUID type, and sq doesn't treat BINARY(16) as a UUID:
+	// UUID_TO_BIN(UUID()) reads back as 16 bytes. MariaDB has no UUID_TO_BIN.
+	typetest.NewExprCase("expr_uuid_to_bin", "BINARY(16)", "(UUID_TO_BIN(UUID()))", typetest.NotNullOf[[]byte](),
+		"binary", "binary(16)", kind.Bytes).
+		WithMinVer("v8.0.13").
+		WithWantDefault("uuid_to_bin(uuid())"),
 }
 
 // mysqlTypeCases are the MySQL column-type cases, one per type declaration.

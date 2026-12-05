@@ -41,7 +41,7 @@ func newTestFiles(t *testing.T) (context.Context, *files.Files) {
 func populateLeaf(t *testing.T, leafDir string) (cacheDB string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(leafDir, 0o700))
-	cacheDB = filepath.Join(leafDir, "cache.sqlite.db")
+	cacheDB = filepath.Join(leafDir, "cache.v2.sqlite.db")
 	require.NoError(t, os.WriteFile(cacheDB, []byte("fake"), 0o600))
 	return cacheDB
 }

@@ -100,6 +100,7 @@ func TestDBTypeForKind(t *testing.T) {
 		kind.Datetime: "DATETIME",
 		kind.Date:     "DATE",
 		kind.Time:     "TIME",
+		kind.UUID:     "UUID TEXT",
 		kind.Unknown:  "TEXT",
 		kind.Null:     "TEXT",
 	}
@@ -117,28 +118,36 @@ func TestKindFromDBTypeName(t *testing.T) {
 	// the common direct matches, the parameterized-suffix stripping, and
 	// the fallback affinity branches.
 	testCases := map[string]kind.Kind{
-		"INTEGER":      kind.Int,
-		"BIGINT":       kind.Int,
-		"TEXT":         kind.Text,
-		"VARCHAR(45)":  kind.Text,
-		"BLOB":         kind.Bytes,
-		"DATETIME":     kind.Datetime,
-		"TIMESTAMP":    kind.Datetime,
-		"DATE":         kind.Date,
-		"TIME":         kind.Time,
-		"BOOLEAN":      kind.Bool,
-		"NUMERIC":      kind.Decimal,
-		"DECIMAL":      kind.Decimal,
-		"REAL":         kind.Float,
-		"FLOAT":        kind.Float,
-		"INT2":         kind.Int,
-		"MEDIUMINT":    kind.Int,
-		"NCHAR":        kind.Text,
-		"DOUBLE":       kind.Float,
-		"someInteger":  kind.Int,  // affinity rule: contains "INT"
-		"someText":     kind.Text, // affinity rule: contains "TEXT"
-		"longCLOB":     kind.Text, // affinity rule: contains "CLOB"
-		"weirdBLOBish": kind.Bytes,
+		"INTEGER":        kind.Int,
+		"BIGINT":         kind.Int,
+		"TEXT":           kind.Text,
+		"VARCHAR(45)":    kind.Text,
+		"BLOB":           kind.Bytes,
+		"DATETIME":       kind.Datetime,
+		"TIMESTAMP":      kind.Datetime,
+		"DATE":           kind.Date,
+		"TIME":           kind.Time,
+		"BOOLEAN":        kind.Bool,
+		"NUMERIC":        kind.Decimal,
+		"DECIMAL":        kind.Decimal,
+		"REAL":           kind.Float,
+		"FLOAT":          kind.Float,
+		"INT2":           kind.Int,
+		"MEDIUMINT":      kind.Int,
+		"NCHAR":          kind.Text,
+		"DOUBLE":         kind.Float,
+		"someInteger":    kind.Int,  // affinity rule: contains "INT"
+		"someText":       kind.Text, // affinity rule: contains "TEXT"
+		"longCLOB":       kind.Text, // affinity rule: contains "CLOB"
+		"weirdBLOBish":   kind.Bytes,
+		"UUID":           kind.UUID,
+		"uuid":           kind.UUID,
+		"UUID TEXT":      kind.UUID,
+		"uuid text":      kind.UUID,
+		"UUID  TEXT":     kind.UUID,
+		"UUID\nTEXT":     kind.UUID,
+		"DECIMAL (10,2)": kind.Decimal,
+		"DATETIME (6)":   kind.Datetime,
 	}
 	for dbType, want := range testCases {
 		t.Run(dbType, func(t *testing.T) {

@@ -920,7 +920,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, err
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta), newStmtExecFunc(stmt),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil), newStmtExecFunc(stmt),
 		destColsMeta)
 	return execer, nil
 }
@@ -1008,7 +1008,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 	// Pass nil for stmt because we bypass PrepareContext() (see above).
 	// StmtExecer.Close() is nil-safe to support this.
 	execer := driver.NewStmtExecer(nil,
-		driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+		driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil),
 		execFn, destColsMeta)
 	return execer, nil
 }

@@ -184,6 +184,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Bytes:
 		return "BLOB"
+	case kind.UUID:
+		return "VARCHAR2(36)"
 	case kind.Unknown:
 		return "VARCHAR2(4000)"
 	}
@@ -204,7 +206,8 @@ var createTblKindDefaults = map[kind.Kind]string{
 	kind.Datetime: "DEFAULT TIMESTAMP '1970-01-01 00:00:00'",
 	kind.Date:     "DEFAULT DATE '1970-01-01'",
 	kind.Time:     "DEFAULT TIMESTAMP '1970-01-01 00:00:00'",
-	kind.Bytes:    "",            // Oracle doesn't support EMPTY_BLOB() as DEFAULT; omit default
+	kind.Bytes:    "", // Oracle doesn't support EMPTY_BLOB() as DEFAULT; omit default
+	kind.UUID:     "DEFAULT '00000000-0000-0000-0000-000000000000'",
 	kind.Unknown:  "DEFAULT ' '", // Oracle treats '' as NULL, use space instead
 }
 

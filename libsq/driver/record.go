@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"text/template"
@@ -21,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/templatez"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
 // NewRecordFunc is invoked on a query result row (scanRow) to
@@ -380,10 +382,16 @@ func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (
 // source doesn't handle nil, e.g. with CSV, where nil is
 // effectively represented by "".
 //
+// Arg textKinds holds kinds, in addition to kind.Text, that the destination
+// stores as text. It may be nil. An empty string for a column of one of those kinds is
+// kept, as for kind.Text, rather than munged to nil. For example, SQLite
+// stores kind.UUID as text, so it can hold an empty string, while a native
+// UUID column, as in Postgres, can't.
+//
 // The returned InsertMungeFunc accounts for common cases, but it's
 // possible that certain databases will require a custom
 // InsertMungeFunc.
-func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta) InsertMungeFunc {
+func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta, textKinds []kind.Kind) InsertMungeFunc {
 	return func(rec record.Record) error {
 		if len(rec) != len(destMeta) {
 			return errz.Errorf("insert record has %d vals but dest table %s has %d cols (%s)",
@@ -397,7 +405,7 @@ func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta) InsertMungeFun
 				continue
 			}
 
-			if destMeta[i].Kind() == kind.Text {
+			if k := destMeta[i].Kind(); k == kind.Text || slices.Contains(textKinds, k) {
 				// text doesn't need our help
 				continue
 			}
@@ -437,8 +445,25 @@ func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta) InsertMungeFun
 func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 	// REVISIT: do we need to do special handling for kind.Datetime
 	//  and kind.Time (e.g. "00:00" for time)?
-	z := reflect.Zero(destMeta[i].ScanType()).Interface()
-	rec[i] = z
+	if destMeta[i].Kind() == kind.UUID {
+		// A UUID column known to be NOT NULL gets the nil UUID, because
+		// an empty string is not a valid value for a native UUID type.
+		if nullable, ok := destMeta[i].Nullable(); ok && !nullable {
+			rec[i] = uuidz.Nil
+			return
+		}
+	}
+
+	scanType := destMeta[i].ScanType()
+	if scanType == nil {
+		// The driver scans into any (e.g. DuckDB, whose scan type is
+		// sqlz.RTypeAny, a nil reflect.Type), so there's no zero value to
+		// use. Leave the value as NULL and let the database decide.
+		rec[i] = nil
+		return
+	}
+
+	rec[i] = reflect.Zero(scanType).Interface()
 }
 
 // OptResultColRename transforms a column name returned from the DB.

@@ -76,7 +76,7 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 		return nil, err
 	}
 
-	mungeFn := driver.DefaultInsertMungeFunc(destTbl, destColsMeta)
+	mungeFn := driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil)
 
 	// Build the INSERT query for PrepareBatch using the canonical-case
 	// column names from destColsMeta, not the (possibly mismatched-case)
