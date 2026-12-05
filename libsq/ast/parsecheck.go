@@ -11,13 +11,18 @@ import (
 // checkStatement reports problems in a parse tree that the grammar accepts,
 // but that sq rejects as syntax errors.
 //
+//   - A unary operator other than `-` and `+`, such as `!` or `~`, which sq
+//     can't render.
+//
 //   - A statement with more than one query, such as `@a.x; @b.y`. The
 //     grammar admits several queries, but sq runs only one, and would
 //     otherwise silently drop the rest. See #1497.
+//
 //   - Whitespace between the parts of a compound selector, such as `.a .b`,
 //     or between a handle and its table, such as `@q .a`. The lexer discards
 //     whitespace, so the grammar reads `.a .b` as `.a.b`, and `@q .a` as
-//     `@q.a`. Only a gap that holds nothing but whitespace and comments is
+//     `@q.a`, or between an order_by term and its direction suffix, such as
+//     `.a -`. Only a gap that holds nothing but whitespace and comments is
 //     reported: after a syntax error, the gap between two tokens of a rule
 //     that ANTLR recovered can hold anything.
 func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
@@ -30,13 +35,12 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 		}
 	}
 
-	// checkAdjacent reports whitespace between tokens prev and tok, which
-	// must be written together, such as the parts of `.actor.first_name`.
-	checkAdjacent := func(prev, tok antlr.TerminalNode) {
-		if prev == nil || tok == nil {
+	// checkAdjacent reports whitespace between tokens p and t, which must be
+	// written together, such as the parts of `.actor.first_name`.
+	checkAdjacent := func(p, t antlr.Token) {
+		if p == nil || t == nil {
 			return
 		}
-		p, t := prev.GetSymbol(), tok.GetSymbol()
 		if p.GetStart() < 0 || t.GetStart() < 0 {
 			// A token that ANTLR conjured up while recovering from a
 			// syntax error, which has no position in the input.
@@ -53,12 +57,26 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 		case *slq.SelectorContext:
 			names := ctx.AllNAME()
 			for i := 1; i < len(names); i++ {
-				checkAdjacent(names[i-1], names[i])
+				checkAdjacent(symbol(names[i-1]), symbol(names[i]))
 			}
 		case *slq.HandleTableContext:
-			checkAdjacent(ctx.HANDLE(), ctx.NAME())
+			checkAdjacent(symbol(ctx.HANDLE()), symbol(ctx.NAME()))
 		case *slq.JoinTableContext:
-			checkAdjacent(ctx.HANDLE(), ctx.NAME())
+			checkAdjacent(symbol(ctx.HANDLE()), symbol(ctx.NAME()))
+		case *slq.OrderByTermContext:
+			// The direction suffix, as in `.actor_id-`, follows the selector.
+			if sel := ctx.Selector(); sel != nil && ctx.GetChildCount() == 2 {
+				if suffix, ok := ctx.GetChild(1).(antlr.TerminalNode); ok {
+					checkAdjacent(sel.GetStop(), suffix.GetSymbol())
+				}
+			}
+		case *slq.UnaryOperatorContext:
+			// libsq/ast supports only unary minus and plus.
+			if op := ctx.GetStart(); op != nil && op.GetStart() >= 0 {
+				if text := op.GetText(); text != "-" && text != "+" {
+					issues = append(issues, newTokenIssue(op, "unsupported operator '"+text+"'"))
+				}
+			}
 		}
 	})
 
@@ -125,4 +143,12 @@ func isBlankGap(runes []rune, from, to int) bool {
 		}
 	}
 	return true
+}
+
+// symbol returns the token of node, or nil if node is nil.
+func symbol(node antlr.TerminalNode) antlr.Token {
+	if node == nil {
+		return nil
+	}
+	return node.GetSymbol()
 }

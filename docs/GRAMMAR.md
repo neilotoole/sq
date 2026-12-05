@@ -339,7 +339,7 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 ```text
 (expr)                     -- parens (tightest)
 selector / literal / arg
-unary  -x  +x  ~x  !x
+unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
 ||                          -- SQL string concat (NOT logical-or)
 *  /  %
 +  -
@@ -438,6 +438,11 @@ A non-exhaustive list of things that have bitten contributors:
 - **Rendering adjacent minus signs.** The renderer joins an expression's
   parts without whitespace, so `.v - -1` would render `"v"--1`, and `--`
   starts a SQL comment. `libsq/ast/render` separates them (#1530).
+- **Unary operators.** `-x` and `+x` work on any expression. `~x` and
+  `!x` parse, but `libsq/ast` rejects them ("unsupported operator"),
+  since ClickHouse and Oracle have no `~` operator and no database has
+  `!`. The renderer parenthesizes a unary operand that starts with a sign
+  (`- -x` renders `-(-x)`), because Oracle rejects consecutive signs.
 - **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
   or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
   negative literal is parsed as unary minus, and `libsq/ast` folds it back

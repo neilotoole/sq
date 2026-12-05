@@ -297,6 +297,8 @@ func (v *parseTreeVisitor) Visit(ctx antlr.ParseTree) any {
 		return v.VisitWhere(ctx)
 	case *slq.ArgContext:
 		return v.VisitArg(ctx)
+	case *slq.UnaryOperatorContext:
+		return v.VisitUnaryOperator(ctx)
 	}
 
 	// should never be reached
@@ -347,9 +349,17 @@ func (v *parseTreeVisitor) VisitStatement(_ *slq.StatementContext) any {
 	return nil
 }
 
-// VisitUnaryOperator implements slq.SLQVisitor.
-func (v *parseTreeVisitor) VisitUnaryOperator(_ *slq.UnaryOperatorContext) any {
-	return nil
+// VisitUnaryOperator implements slq.SLQVisitor. It adds an OperatorNode for
+// unary minus or plus to v.cur, ahead of the operand, so that `-.v` renders
+// as `-"v"`. checkStatement has already rejected the other unary operators,
+// which sq can't render.
+func (v *parseTreeVisitor) VisitUnaryOperator(ctx *slq.UnaryOperatorContext) any {
+	switch text := ctx.GetText(); text {
+	case "-", "+":
+		return v.VisitChildren(ctx)
+	default:
+		return errorf("unsupported operator '%s'", text)
+	}
 }
 
 // VisitTerminal implements slq.SLQVisitor.

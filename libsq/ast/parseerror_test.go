@@ -474,3 +474,95 @@ func TestParse_NoFalseWhitespaceIssue(t *testing.T) {
 	require.True(t, errors.As(err, &pe))
 	require.Equal(t, "unexpected whitespace before '.b'", pe.First().Msg)
 }
+
+// TestParse_UnaryOperators verifies that unary minus and plus apply to any
+// expression, and that the unary operators sq can't render, '!' and '~', are
+// reported as syntax errors at their position.
+func TestParse_UnaryOperators(t *testing.T) {
+	for _, input := range []string{
+		`@q.a | -.v`,
+		`@q.a | - .v`,
+		`@q.a | +.v`,
+		`@q.a | -(1)`,
+		`@q.a | -(.v * 2)`,
+		`@q.a | -sum(.v)`,
+		`@q.a | - -.v`,
+		`@q.a | .w - -.v`,
+		`@q.a | where(-.v < 0)`,
+		`@q.a | max(-.v)`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), input)
+			require.NoError(t, err)
+
+			var found bool
+			for _, op := range FindNodes[*OperatorNode](a) {
+				if op.Text() == "-" || op.Text() == "+" {
+					found = true
+				}
+			}
+			require.True(t, found, "expected a unary operator node")
+		})
+	}
+
+	testCases := []struct {
+		input string
+		token string
+		start int
+	}{
+		{input: `@q.a | !.v`, token: "!", start: 7},
+		{input: `@q.a | ~.v`, token: "~", start: 7},
+		{input: `@q.a | where(!(.v == 1))`, token: "!", start: 13},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
+			require.Len(t, pe.Issues, 1)
+			require.Equal(t, tc.token, pe.First().Token)
+			require.Equal(t, "unsupported operator '"+tc.token+"'", pe.First().Msg)
+			require.Equal(t, &Span{Start: tc.start, Stop: tc.start}, pe.First().Span)
+		})
+	}
+}
+
+// TestParse_OrderByDirectionWhitespace verifies that an order_by direction
+// suffix must touch its selector.
+func TestParse_OrderByDirectionWhitespace(t *testing.T) {
+	testCases := []struct {
+		input string
+		token string
+		start int
+	}{
+		{input: `@q.a | order_by(.v -)`, token: "-", start: 19},
+		{input: `@q.a | order_by(.v +)`, token: "+", start: 19},
+		{input: `@q.a | sort_by(.w, .v  -)`, token: "-", start: 23},
+		{input: `@q.a | order_by(.a.v -)`, token: "-", start: 21},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
+			require.Equal(t, tc.token, pe.First().Token)
+			require.Equal(t, "unexpected whitespace before '"+tc.token+"'", pe.First().Msg)
+			require.Equal(t, &Span{Start: tc.start, Stop: tc.start}, pe.First().Span)
+		})
+	}
+
+	for _, input := range []string{
+		`@q.a | order_by(.v-)`,
+		`@q.a | order_by(.v+)`,
+		`@q.a | order_by(.v)`,
+		`@q.a | order_by(.v-, .w+)`,
+		`@q.a | order_by(.v- , .w)`,
+	} {
+		_, err := Parse(lg.Discard(), input)
+		require.NoError(t, err, input)
+	}
+}

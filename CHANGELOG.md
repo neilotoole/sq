@@ -15,6 +15,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Added
 
+- [#1497]: SLQ supports unary minus and plus on any expression, such as `-.amount`, `-(1 + 2)` or
+  `-sum(.amount)`. Previously only a number, such as `-1`, could be negated; other uses failed with
+  `unknown node type`. The `~` and `!` unary operators are not supported, and now fail with
+  `unsupported operator`.
 - [#1483]: A new `uuid` column kind. `sq` now detects a column of UUIDs when ingesting CSV, TSV,
   JSON and XLSX data, and reads native UUID columns as `uuid`. When it creates a table, e.g. on
   `--insert` into a new table, it uses `UUID` on Postgres, DuckDB and ClickHouse,
@@ -74,6 +78,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
 - [#1520]: `sq inspect` is several times faster on a SQLite or rqlite database with many tables. On
   a 512-table database, it took about a tenth as long as before.
+
+- ☢️ [#1497]: SLQ no longer accepts whitespace inside a selector, so `.actor .first_name`, which
+  ran as `.actor.first_name`, now fails with `unexpected whitespace before '.first_name'`. A missing
+  `,` no longer goes unnoticed. The same applies to a handle and its table, such as
+  `@sakila .actor`; to an `order_by` direction suffix, such as `order_by(.actor_id -)`; and to the
+  value of [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was
+  accepted as `sakila.public`. Write these without the whitespace: `.actor.first_name`,
+  `@sakila.actor`, `order_by(.actor_id-)` and `sakila.public`.
 
 ### Fixed
 
@@ -171,12 +183,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   expression with an extra value, such as `.first_name "x"`, also fails in the parser, rather than
   producing invalid SQL. A second statement after a `;` now fails with
   `multiple statements are not supported`. A trailing `;` is still accepted.
-- [#1497]: Whitespace inside an SLQ selector was ignored, so `.actor .first_name`, perhaps missing
-  a `,`, ran as `.actor.first_name`. It now fails with
-  `unexpected whitespace before '.first_name'`. The same applies to a handle and its table, such as
-  `@sakila .actor`, and to the value of
-  [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was accepted
-  as `sakila.public`.
 - [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
   `unexpected '#'`. A comment now runs to the end of the line or of the input.
 - [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a

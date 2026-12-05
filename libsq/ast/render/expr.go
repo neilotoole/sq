@@ -19,7 +19,8 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		sb.WriteRune('(')
 	}
 
-	for _, child := range expr.Children() {
+	children := expr.Children()
+	for i, child := range children {
 		var val string
 		var err error
 
@@ -50,6 +51,13 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			return "", err
 		}
 
+		if i == 1 && isUnaryOperator(children[0]) && startsWithSign(val) {
+			// The operand of a unary operator itself starts with a sign, as
+			// in `- -.v`. Oracle rejects consecutive signs ("- -x" and "--x"
+			// alike), so parenthesize the operand: "-(-x)".
+			val = "(" + val + ")"
+		}
+
 		writeExprFragment(&sb, val)
 	}
 
@@ -70,4 +78,17 @@ func writeExprFragment(sb *strings.Builder, fragment string) {
 		sb.WriteRune(' ')
 	}
 	sb.WriteString(fragment)
+}
+
+// isUnaryOperator reports whether node, the first child of an expression, is
+// a unary operator. A binary operator is never an expression's first child.
+func isUnaryOperator(node ast.Node) bool {
+	op, ok := node.(*ast.OperatorNode)
+	return ok && (op.Text() == "-" || op.Text() == "+")
+}
+
+// startsWithSign reports whether the rendered SQL fragment starts with "-"
+// or "+".
+func startsWithSign(fragment string) bool {
+	return strings.HasPrefix(fragment, "-") || strings.HasPrefix(fragment, "+")
 }

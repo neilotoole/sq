@@ -319,6 +319,119 @@ func TestQuery_expr_literal(t *testing.T) {
 			},
 			wantRecCount: sakila.TblActorCount,
 		},
+		{
+			// Unary minus on an expression, not just a number literal.
+			name:    "unary-minus/parens",
+			in:      `@sakila | .actor | -(2*3):n`,
+			wantSQL: `SELECT -(2*3) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT -(2*3) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT -(2*3) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, -6),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "unary-minus/spaced-parens",
+			in:      `@sakila | .actor | - (2*3):n`,
+			wantSQL: `SELECT -(2*3) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT -(2*3) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT -(2*3) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, -6),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "unary-plus/parens",
+			in:      `@sakila | .actor | +(2*3):n`,
+			wantSQL: `SELECT +(2*3) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT +(2*3) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT +(2*3) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, 6),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			// Oracle rejects consecutive signs, so the operand is parenthesized.
+			// The result type varies (MySQL returns a DECIMAL), so only the SQL
+			// and record count are checked.
+			name:    "unary-minus/double",
+			in:      `@sakila | .actor | - -(2*3):n`,
+			wantSQL: `SELECT -(-(2*3)) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT -(-(2*3)) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT -(-(2*3)) AS `n` FROM `actor`",
+			},
+			sinkFns:      []SinkTestFunc{assertSinkColName(0, "n")},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "unary-minus/negative-literal",
+			in:      `@sakila | .actor | - -1:n`,
+			wantSQL: `SELECT -(-1) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT -(-1) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT -(-1) AS `n` FROM `actor`",
+			},
+			sinkFns:      []SinkTestFunc{assertSinkColName(0, "n")},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "unary-minus/subtract",
+			in:      `@sakila | .actor | (1 - -(2*3)):n`,
+			wantSQL: `SELECT (1- -(2*3)) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (1- -(2*3)) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT (1- -(2*3)) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, 7),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			// rental_rate is signed on every engine; actor_id is unsigned on MySQL.
+			name:    "unary-minus/selector-where",
+			in:      `@sakila | .film | where(-.rental_rate < 0)`,
+			wantSQL: `SELECT * FROM "film" WHERE -"rental_rate" < 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `film` WHERE -`rental_rate` < 0",
+				drivertype.ClickHouse: "SELECT * FROM `film` WHERE -`rental_rate` < 0",
+			},
+			wantRecCount: sakila.TblFilmCount,
+		},
+		{
+			name:    "unary-minus/func-arg",
+			in:      `@sakila | .film | max(-.rental_rate):n`,
+			wantSQL: `SELECT max(-"rental_rate") AS "n" FROM "film"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT max(-`rental_rate`) AS `n` FROM `film`",
+				drivertype.ClickHouse: "SELECT max(-`rental_rate`) AS `n` FROM `film`",
+			},
+			wantRecCount: 1,
+		},
+		{
+			name:    "unary-minus/func",
+			in:      `@sakila | .film | -max(.rental_rate):n`,
+			wantSQL: `SELECT -max("rental_rate") AS "n" FROM "film"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT -max(`rental_rate`) AS `n` FROM `film`",
+				drivertype.ClickHouse: "SELECT -max(`rental_rate`) AS `n` FROM `film`",
+			},
+			wantRecCount: 1,
+		},
 	}
 
 	for i, tc := range testCases {
