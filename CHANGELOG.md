@@ -121,6 +121,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
+- [#1500]: Building `sq` with `make` failed on macOS with Xcode 14 or older, with
+  `ld: unknown option: -no_warn_duplicate_libraries`. This broke the MacPorts `sq` port on macOS 12
+  and 13 from v0.48.11 on.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -1971,6 +1974,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1483]: https://github.com/neilotoole/sq/issues/1483
 [#1487]: https://github.com/neilotoole/sq/issues/1487
 [#1498]: https://github.com/neilotoole/sq/issues/1498
+[#1500]: https://github.com/neilotoole/sq/issues/1500
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
