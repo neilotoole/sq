@@ -1,0 +1,128 @@
+package ast
+
+import (
+	"slices"
+
+	antlr "github.com/antlr4-go/antlr/v4"
+
+	"github.com/neilotoole/sq/libsq/ast/internal/slq"
+)
+
+// checkStatement reports problems in a parse tree that the grammar accepts,
+// but that sq rejects as syntax errors.
+//
+//   - A statement with more than one query, such as `@a.x; @b.y`. The
+//     grammar admits several queries, but sq runs only one, and would
+//     otherwise silently drop the rest. See #1497.
+//   - Whitespace between the parts of a compound selector, such as `.a .b`,
+//     or between a handle and its table, such as `@q .a`. The lexer discards
+//     whitespace, so the grammar reads `.a .b` as `.a.b`, and `@q .a` as
+//     `@q.a`. Only a gap that holds nothing but whitespace and comments is
+//     reported: after a syntax error, the gap between two tokens of a rule
+//     that ANTLR recovered can hold anything.
+func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
+	var issues []ParseIssue
+	runes := []rune(input)
+
+	if queries := stmt.AllQuery(); len(queries) > 1 {
+		if tok := queries[1].GetStart(); tok != nil && tok.GetStart() >= 0 {
+			issues = append(issues, newTokenIssue(tok, "multiple statements are not supported"))
+		}
+	}
+
+	// checkAdjacent reports whitespace between tokens prev and tok, which
+	// must be written together, such as the parts of `.actor.first_name`.
+	checkAdjacent := func(prev, tok antlr.TerminalNode) {
+		if prev == nil || tok == nil {
+			return
+		}
+		p, t := prev.GetSymbol(), tok.GetSymbol()
+		if p.GetStart() < 0 || t.GetStart() < 0 {
+			// A token that ANTLR conjured up while recovering from a
+			// syntax error, which has no position in the input.
+			return
+		}
+		if t.GetStart() != p.GetStop()+1 && isBlankGap(runes, p.GetStop()+1, t.GetStart()) {
+			issues = append(issues, newTokenIssue(t,
+				"unexpected whitespace before '"+t.GetText()+"'"))
+		}
+	}
+
+	walkParseTree(stmt, func(tree antlr.Tree) {
+		switch ctx := tree.(type) {
+		case *slq.SelectorContext:
+			names := ctx.AllNAME()
+			for i := 1; i < len(names); i++ {
+				checkAdjacent(names[i-1], names[i])
+			}
+		case *slq.HandleTableContext:
+			checkAdjacent(ctx.HANDLE(), ctx.NAME())
+		case *slq.JoinTableContext:
+			checkAdjacent(ctx.HANDLE(), ctx.NAME())
+		}
+	})
+
+	return issues
+}
+
+// newTokenIssue returns a parser-stage ParseIssue with message msg, whose
+// position and span are those of tok.
+func newTokenIssue(tok antlr.Token, msg string) ParseIssue {
+	return ParseIssue{
+		stage: "parser",
+		Line:  tok.GetLine(),
+		Col:   tok.GetColumn(),
+		Token: tok.GetText(),
+		Span:  &Span{Start: tok.GetStart(), Stop: tok.GetStop()},
+		Msg:   msg,
+	}
+}
+
+// walkParseTree calls fn for tree and each of its descendants, depth-first,
+// in input order.
+func walkParseTree(tree antlr.Tree, fn func(antlr.Tree)) {
+	fn(tree)
+	for _, child := range tree.GetChildren() {
+		walkParseTree(child, fn)
+	}
+}
+
+// orderIssues sorts issues by position in the input, and keeps only the
+// first of several issues at the same position. The sort is stable, so of
+// issues at the same position, the one that appears first in issues is kept:
+// callers list lexer issues, then parser issues, then those of checkStatement.
+func orderIssues(issues []ParseIssue) []ParseIssue {
+	slices.SortStableFunc(issues, func(a, b ParseIssue) int {
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		return a.Col - b.Col
+	})
+
+	return slices.CompactFunc(issues, func(a, b ParseIssue) bool {
+		return a.Line == b.Line && a.Col == b.Col
+	})
+}
+
+// isBlankGap reports whether runes[from:to] holds only whitespace, as the
+// lexer's WS rule defines it, and `#` comments.
+func isBlankGap(runes []rune, from, to int) bool {
+	if from < 0 || to > len(runes) || from > to {
+		return false
+	}
+
+	for i := from; i < to; i++ {
+		switch runes[i] {
+		case ' ', '\t', '\r', '\n':
+		case '#':
+			// A comment runs to the end of the line.
+			for i < to && runes[i] != '\n' && runes[i] != '\r' {
+				i++
+			}
+			i-- // Let the loop see the line break, if any.
+		default:
+			return false
+		}
+	}
+	return true
+}

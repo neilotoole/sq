@@ -39,17 +39,30 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 	parseErrs := &antlrErrorListener{name: "parser", log: log, input: input}
 	p.AddErrorListener(parseErrs)
 
-	qCtx := p.Query()
+	// Parse from the EOF-anchored statement rule rather than from query, so
+	// that tokens after a complete query are a syntax error instead of being
+	// silently dropped. See #1497.
+	stmt := p.Statement()
 	lexErrs.logDiagnostics()
 	parseErrs.logDiagnostics()
-	if err := lexErrs.error(); err != nil {
-		return nil, errz.Err(err)
-	}
-	if err := parseErrs.error(); err != nil {
-		return nil, errz.Err(err)
+
+	// Gather the issues from every stage, so that the first issue reported is
+	// the earliest problem in the input, whichever stage found it. The
+	// post-parse checks run even when ANTLR reported errors: its recovered
+	// parse tree still holds the input's real tokens.
+	issues := make([]ParseIssue, 0, len(lexErrs.issues)+len(parseErrs.issues))
+	issues = append(issues, lexErrs.issues...)
+	issues = append(issues, parseErrs.issues...)
+	issues = append(issues, checkStatement(stmt, input)...)
+	if len(issues) > 0 {
+		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
 	}
 
-	return qCtx.(*slq.QueryContext), nil
+	qCtx, ok := stmt.Query(0).(*slq.QueryContext)
+	if !ok {
+		return nil, errorf("expected *slq.QueryContext, but got %T", stmt.Query(0))
+	}
+	return qCtx, nil
 }
 
 var _ antlr.ErrorListener = (*antlrErrorListener)(nil)
@@ -174,13 +187,6 @@ func (el *antlrErrorListener) ReportContextSensitivity(recognizer antlr.Parser, 
 ) {
 	text := fmt.Sprintf("%s: context sensitivity: [%d:%d]", el.name, startIndex, stopIndex)
 	el.warnings = append(el.warnings, text)
-}
-
-func (el *antlrErrorListener) error() error {
-	if len(el.issues) == 0 {
-		return nil
-	}
-	return &ParseError{Input: el.input, Issues: el.issues}
 }
 
 // logDiagnostics emits the listener's collected issues and warnings to its
@@ -335,9 +341,10 @@ func (v *parseTreeVisitor) VisitElement(ctx *slq.ElementContext) any {
 	return v.VisitChildren(ctx)
 }
 
-// VisitStmtList implements slq.SLQVisitor.
-func (v *parseTreeVisitor) VisitStmtList(_ *slq.StmtListContext) any {
-	return nil // not using StmtList just yet
+// VisitStatement implements slq.SLQVisitor. It is never called: parseSLQ
+// returns the statement's query, and buildAST visits that.
+func (v *parseTreeVisitor) VisitStatement(_ *slq.StatementContext) any {
+	return nil
 }
 
 // VisitUnaryOperator implements slq.SLQVisitor.

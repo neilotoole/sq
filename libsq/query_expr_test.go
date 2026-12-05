@@ -215,6 +215,110 @@ func TestQuery_expr_literal(t *testing.T) {
 			},
 			wantRecCount: sakila.TblActorCount,
 		},
+		{
+			// The lexer doesn't include the sign in a number token: -1 is unary
+			// minus applied to 1, which the parser folds into a literal. See #1497.
+			name:    "literal/negative-integer",
+			in:      `@sakila | .actor | where(.actor_id > -1)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" > -1`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` > -1",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` > -1",
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "literal/negative-float",
+			in:      `@sakila | .actor | where(.actor_id > -1.5)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" > -1.5`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` > -1.5",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` > -1.5",
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "literal/negative-exponent",
+			in:      `@sakila | .actor | where(.actor_id > -3e4)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" > -3e4`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` > -3e4",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` > -3e4",
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			// Without whitespace, "-1" must still lex as the subtraction
+			// operator followed by 1, not as the literal -1. See #1497.
+			name:    "subtraction/no-whitespace",
+			in:      `@sakila | .actor | where(.actor_id-1 == 0)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id"-1 = 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id`-1 = 0",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id`-1 = 0",
+			},
+			wantRecCount: 1,
+		},
+		{
+			// Constant operands: Sakila's actor_id is unsigned on MySQL, where
+			// actor_id*-1 is out of range.
+			name:    "multiplication/negative-operand",
+			in:      `@sakila | .actor | (2*-1):n`,
+			wantSQL: `SELECT (2*-1) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (2*-1) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT (2*-1) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, -2),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			// "2--1" would start a SQL comment, so the renderer separates the
+			// two minus signs. See #1530.
+			name:    "subtraction/negative-operand",
+			in:      `@sakila | .actor | (2 - -1):n`,
+			wantSQL: `SELECT (2- -1) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (2- -1) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT (2- -1) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, 3),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "subtraction/negative-operand-no-whitespace",
+			in:      `@sakila | .actor | (2--1):n`,
+			wantSQL: `SELECT (2- -1) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (2- -1) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT (2- -1) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, 3),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "subtraction/negative-operand-spaced",
+			in:      `@sakila | .actor | (2 - - 1):n`,
+			wantSQL: `SELECT (2- -1) AS "n" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (2- -1) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT (2- -1) AS `n` FROM `actor`",
+			},
+			sinkFns: []SinkTestFunc{
+				assertSinkColInt(0, 3),
+				assertSinkColName(0, "n"),
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
 	}
 
 	for i, tc := range testCases {
