@@ -1320,3 +1320,292 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 	require.Contains(t, out, "-10\n+20", "table %q not diffed", tblBackslash)
 	require.Contains(t, out, "-11\n+21", "table %q not diffed", tblQuote)
 }
+
+// TestDiff_Data_ListedTableNotFound verifies that when the source metadata
+// lists a table, but the table's data query then fails as not found, diff
+// reports an error (exit 2) instead of treating the table as empty. Treating
+// it as empty on both sides made the two sides compare equal, so diff reported
+// no differences and exited 0 without comparing the table's data. See #1498.
+//
+// The trigger here is a SQLite view whose underlying table was dropped: the
+// view is listed, but querying it fails with "no such table". The original
+// trigger was a quoting bug in the data query (#1497), since fixed.
+func TestDiff_Data_ListedTableNotFound(t *testing.T) {
+	dir := t.TempDir()
+	th := testh.New(t)
+
+	newSrc := func(handle string) source.Source {
+		src := source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		db := th.OpenDB(&src)
+		for _, stmt := range []string{
+			"CREATE TABLE gone (v INTEGER)",
+			"CREATE VIEW broken AS SELECT * FROM gone",
+			"DROP TABLE gone",
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			require.NoError(t, err, stmt)
+		}
+		return src
+	}
+
+	srcA := newSrc("@listed_a")
+	srcB := newSrc("@listed_b")
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+	err := tr.Exec("diff", "--data", srcA.Handle, srcB.Handle)
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err, "listed table not found must not pass as no differences")
+	require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
+	require.Contains(t, err.Error(), "broken")
+}
+
+// TestDiff_Table_MissingBothSides verifies that a table diff naming a table
+// that exists in neither source reports an error (exit 2). Previously each
+// side was treated as an empty table, so the diff compared nothing, reported
+// no differences, and exited 0. A table that exists on only one side is still
+// diffed as all removed or all added: see TestDiff_Data_MissingTable. See
+// #1498.
+func TestDiff_Table_MissingBothSides(t *testing.T) {
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "data", flags: []string{"--data"}},
+		{name: "all", flags: []string{"--all"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			th := testh.New(t)
+
+			newSrc := func(handle string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				th.ExecSQL(&src, "CREATE TABLE t (v INTEGER)")
+				return src
+			}
+
+			srcA := newSrc("@missing_a")
+			srcB := newSrc("@missing_b")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle+".nope", srcB.Handle+".nope")
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "table missing from both sources must not pass as no differences")
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
+			require.Contains(t, err.Error(), "@missing_a.nope")
+			require.Contains(t, err.Error(), "@missing_b.nope")
+		})
+	}
+}
+
+// TestDiff_Table_QueryableWithoutMeta verifies that a table data diff runs the
+// data queries even when neither side has table metadata, as long as the
+// relation can be queried. SQLite's sqlite_schema has no catalog entry of its
+// own, so its table metadata is absent, but it can be queried. A check that
+// the table exists in either source must not stop that diff.
+func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "data", flags: []string{"--data"}},
+		{name: "all", flags: []string{"--all"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			th := testh.New(t)
+
+			newSrc := func(handle, tbl string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				th.ExecSQL(&src, "CREATE TABLE "+tbl+" (v INTEGER)")
+				return src
+			}
+
+			srcA := newSrc("@nometa_a", "apple")
+			srcB := newSrc("@nometa_b", "banana")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle+".sqlite_schema", srcB.Handle+".sqlite_schema")
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences")
+
+			got := tr.OutString()
+			requireHasDiffLine(t, got, "-", "apple", "left catalog row")
+			requireHasDiffLine(t, got, "+", "banana", "right catalog row")
+		})
+	}
+}
+
+// TestDiff_Table_ListedNotFound verifies that a table diff reports an error
+// when a named table is listed by its source's metadata, but its data query
+// fails as not found. Here the left table is a SQLite view whose underlying
+// table was dropped, and the right table exists but is empty. Treating the
+// view as empty would compare two empty sides and report no differences.
+//
+// The view is named "Broken", and is also diffed as "broken" and "BROKEN":
+// SQLite resolves names case-insensitively, so each spelling names the same
+// listed view. See #1498.
+func TestDiff_Table_ListedNotFound(t *testing.T) {
+	testCases := []struct {
+		name     string
+		view     string
+		reversed bool     // the view is the right operand
+		flags    []string // defaults to --data
+	}{
+		{name: "exact", view: "Broken"},
+		{name: "lower", view: "broken"},
+		{name: "upper", view: "BROKEN"},
+		{name: "lower_reversed", view: "broken", reversed: true},
+		{name: "lower_all", view: "broken", flags: []string{"--all"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@listed_tbl_a",
+				"CREATE TABLE gone (v INTEGER)",
+				"CREATE VIEW Broken AS SELECT * FROM gone",
+				"DROP TABLE gone",
+			)
+			srcB := newSrc("@listed_tbl_b", "CREATE TABLE empty (v INTEGER)")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			viewArg, emptyArg := srcA.Handle+"."+tc.view, srcB.Handle+".empty"
+			flags := tc.flags
+			if flags == nil {
+				flags = []string{"--data"}
+			}
+			args := append([]string{"diff"}, flags...)
+			if tc.reversed {
+				args = append(args, emptyArg, viewArg)
+			} else {
+				args = append(args, viewArg, emptyArg)
+			}
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "listed table not found must not pass as no differences")
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
+			require.Contains(t, err.Error(), viewArg)
+		})
+	}
+}
+
+// TestDiff_Table_ListedMatchIsASCIIOnly verifies that, when a table diff checks
+// whether a named table is listed by its source, names are matched ignoring
+// case for ASCII letters only. SQLite folds only ASCII case, so a table named
+// with U+212A KELVIN SIGN is distinct from "K", although Unicode case folding
+// equates them. Here the left source has only the Kelvin table, so "K" on the
+// left is absent, and is diffed as empty: the right table's row is reported as
+// added (exit 1), rather than "K" being treated as listed and failing (exit 2).
+func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
+	const kelvin = "K"
+
+	testCases := []struct {
+		name     string
+		reversed bool
+		flags    []string // defaults to --data
+		wantPrfx string
+	}{
+		{name: "data", wantPrfx: "+"},
+		{name: "reversed", reversed: true, wantPrfx: "-"},
+		{name: "all", flags: []string{"--all"}, wantPrfx: "+"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@kelvin_a",
+				"CREATE TABLE "+stringz.DoubleQuote(kelvin)+" (v INTEGER)",
+				"INSERT INTO "+stringz.DoubleQuote(kelvin)+" VALUES (2)",
+			)
+			srcB := newSrc("@kelvin_b",
+				"CREATE TABLE K (v INTEGER)",
+				"INSERT INTO K VALUES (1)",
+			)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			flags := tc.flags
+			if flags == nil {
+				flags = []string{"--data"}
+			}
+			args := append([]string{"diff"}, flags...)
+			if tc.reversed {
+				args = append(args, srcB.Handle+".K", srcA.Handle+".K")
+			} else {
+				args = append(args, srcA.Handle+".K", srcB.Handle+".K")
+			}
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences: %v", err)
+			requireHasDiffLine(t, tr.OutString(), tc.wantPrfx, "1", "row of the one-sided table")
+		})
+	}
+}
