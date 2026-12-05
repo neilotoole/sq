@@ -15,10 +15,18 @@
 
 PKG             := github.com/neilotoole/sq
 VERSION_PKG     := $(PKG)/cli/buildinfo
-BUILD_VERSION   := $(shell git describe --tags --always --dirty)
-BUILD_COMMIT    := $(shell git rev-parse HEAD)
+# buildinfo panics at startup on a version that isn't valid semver, so only a
+# release tag (v0.56.0, or v0.56.0-38-gcb87b2cc past it) is stamped. A checkout
+# without one (shallow clone, --no-tags, no .git) leaves Version unset, and the
+# binary reports buildinfo.DefaultVersion (v0.0.0-dev), as a plain `go build`
+# does. See https://github.com/neilotoole/sq/issues/1503.
+BUILD_VERSION   := $(shell git describe --tags --dirty --match 'v[0-9]*' 2>/dev/null)
+BUILD_COMMIT    := $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIMESTAMP := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
-LDFLAGS         := -X $(VERSION_PKG).Version=$(BUILD_VERSION) -X $(VERSION_PKG).Commit=$(BUILD_COMMIT) -X $(VERSION_PKG).Timestamp=$(BUILD_TIMESTAMP)
+LDFLAGS         := -X $(VERSION_PKG).Commit=$(BUILD_COMMIT) -X $(VERSION_PKG).Timestamp=$(BUILD_TIMESTAMP)
+ifneq ($(BUILD_VERSION),)
+LDFLAGS         += -X $(VERSION_PKG).Version=$(BUILD_VERSION)
+endif
 
 # CGO build tags enabling the SQLite features sq depends on (vtable, FTS5, JSON,
 # math functions, etc.). Note: the CI workflows set their own BUILD_TAGS and do
