@@ -5,14 +5,22 @@ import (
 	"testing"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestSQLParser_Concurrent runs the SQLite DDL parser from many goroutines at
 // once. The ANTLR Go runtime shares its DFA cache across all parser instances
 // and isn't safe for concurrent use, so the parse functions serialize access
 // to it (#1514). Without that, this fails under -race.
+//
+// The race happens only while the shared DFA is still being built, so the test
+// runs in a fresh process: in this one, the package's other tests have already
+// warmed the DFA, and the test would pass even without the lock.
 func TestSQLParser_Concurrent(t *testing.T) {
 	t.Parallel()
+	if !tu.InFreshProcess(t) {
+		return
+	}
 
 	tables := []string{
 		`CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,

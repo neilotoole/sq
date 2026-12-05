@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // concurrentSLQ is a set of SLQ queries that exercise a range of grammar
@@ -50,8 +51,15 @@ func startTogether(n int, fn func(i int)) {
 // runtime shares its DFA cache across all parser instances and isn't safe for
 // concurrent use, so before ast.Parse serialized parsing, this failed under
 // -race (#1514).
+//
+// The race happens only while the shared DFA is still being built, so the test
+// runs in a fresh process: in this one, the package's other tests have already
+// warmed the DFA, and the test would pass even without the lock.
 func TestParse_Concurrent(t *testing.T) {
 	t.Parallel()
+	if !tu.InFreshProcess(t) {
+		return
+	}
 
 	startTogether(64, func(i int) {
 		for j := range concurrentSLQ {
@@ -68,9 +76,14 @@ func TestParse_Concurrent(t *testing.T) {
 	})
 }
 
-// TestTokenize_Concurrent runs the SLQ lexer from many goroutines at once.
+// TestTokenize_Concurrent runs the SLQ lexer from many goroutines at once. It
+// checks that Tokenize, which doesn't take the parse lock, is safe without it.
+// Like TestParse_Concurrent, it runs in a fresh process, with a cold lexer DFA.
 func TestTokenize_Concurrent(t *testing.T) {
 	t.Parallel()
+	if !tu.InFreshProcess(t) {
+		return
+	}
 
 	startTogether(64, func(i int) {
 		for j := range concurrentSLQ {
