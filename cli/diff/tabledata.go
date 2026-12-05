@@ -57,9 +57,16 @@ func differsForAllTableData(ctx context.Context, cfg *Config, src1, src2 *source
 }
 
 // tableListing reports whether each side's source metadata listed a table.
-// A table that a side listed must be queryable on that side, so a not-found
-// error from its data query is a real error, not an absent table. See
+// A not-found error from the data query for a listed table is reported as an
+// error, rather than treating the table as absent (empty). See
 // [diffTableData].
+//
+// In a source diff, a table is listed if its exact name is in the side's table
+// names, so it's expected to be queryable. In a table diff, the name the user
+// gave is matched ignoring ASCII case (see [tableListingPair]). On an engine
+// that resolves names exactly, such as Postgres, that name can count as listed
+// and still not be queryable: "ACTOR" when only "actor" exists. That's
+// reported as an error too.
 type tableListing struct {
 	left, right bool
 }
@@ -339,7 +346,7 @@ func wrapListedNotExist(err error, td source.Table) error {
 	if !errz.Has[*driver.NotExistError](err) {
 		return err
 	}
-	return errz.Wrapf(err, "table %s is listed in source metadata, but its query failed", td)
+	return errz.Wrapf(err, "table %s matches a table in source metadata, but its query failed", td)
 }
 
 // errTableNotFoundEither returns the error for a table diff of td1 and td2
