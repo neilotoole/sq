@@ -83,6 +83,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1542]: The SLQ error caret now lines up after wide characters such as CJK, and a wide token
+  is underlined across all of its columns.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2044,6 +2046,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
 [#1520]: https://github.com/neilotoole/sq/issues/1520
+[#1542]: https://github.com/neilotoole/sq/issues/1542
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
