@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
@@ -13,9 +14,21 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
+// parseMu serializes SLQ parsing. The ANTLR Go runtime shares the generated
+// parser's DFA cache across all parser instances, and isn't safe for concurrent
+// use: while one parser adds a DFA state, it rewrites ATNConfig contexts that
+// another parser may be reading. See antlr/antlr4#2040 and sq #1514.
+//
+// Lexing alone (see Tokenize) doesn't need the lock: the runtime's own locks
+// cover the lexer's DFA.
+var parseMu sync.Mutex
+
 // parseSLQ processes SLQ input text and returns a parse tree. It
 // executes both lexer and parser phases.
 func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
+	parseMu.Lock()
+	defer parseMu.Unlock()
+
 	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
 	lexErrs := &antlrErrorListener{name: "lexer", log: log, input: input}

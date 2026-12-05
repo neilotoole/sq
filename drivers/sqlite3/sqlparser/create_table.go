@@ -13,6 +13,9 @@ import (
 )
 
 func parseCreateTableStmt(input string) (*sqlite.Create_table_stmtContext, error) {
+	parseMu.Lock()
+	defer parseMu.Unlock()
+
 	lex := sqlite.NewSQLiteLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
 	lexErrs := &antlrErrorListener{name: "lexer"}
