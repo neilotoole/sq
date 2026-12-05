@@ -1538,3 +1538,74 @@ func TestDiff_Table_ListedNotFound(t *testing.T) {
 		})
 	}
 }
+
+// TestDiff_Table_ListedMatchIsASCIIOnly verifies that, when a table diff checks
+// whether a named table is listed by its source, names are matched ignoring
+// case for ASCII letters only. SQLite folds only ASCII case, so a table named
+// with U+212A KELVIN SIGN is distinct from "K", although Unicode case folding
+// equates them. Here the left source has only the Kelvin table, so "K" on the
+// left is absent, and is diffed as empty: the right table's row is reported as
+// added (exit 1), rather than "K" being treated as listed and failing (exit 2).
+func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
+	const kelvin = "K"
+
+	testCases := []struct {
+		name     string
+		reversed bool
+		flags    []string // defaults to --data
+		wantPrfx string
+	}{
+		{name: "data", wantPrfx: "+"},
+		{name: "reversed", reversed: true, wantPrfx: "-"},
+		{name: "all", flags: []string{"--all"}, wantPrfx: "+"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@kelvin_a",
+				"CREATE TABLE "+stringz.DoubleQuote(kelvin)+" (v INTEGER)",
+				"INSERT INTO "+stringz.DoubleQuote(kelvin)+" VALUES (2)",
+			)
+			srcB := newSrc("@kelvin_b",
+				"CREATE TABLE K (v INTEGER)",
+				"INSERT INTO K VALUES (1)",
+			)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			flags := tc.flags
+			if flags == nil {
+				flags = []string{"--data"}
+			}
+			args := append([]string{"diff"}, flags...)
+			if tc.reversed {
+				args = append(args, srcB.Handle+".K", srcA.Handle+".K")
+			} else {
+				args = append(args, srcA.Handle+".K", srcB.Handle+".K")
+			}
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences: %v", err)
+			requireHasDiffLine(t, tr.OutString(), tc.wantPrfx, "1", "row of the one-sided table")
+		})
+	}
+}
