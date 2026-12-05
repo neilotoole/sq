@@ -84,9 +84,20 @@ brew install sq
 ### Windows
 
 ```shell
-scoop bucket add sq https://github.com/neilotoole/sq
 scoop install sq
 ```
+
+> [!NOTE]
+> `sq` is in Scoop's default
+> [main bucket](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json). The old
+> `neilotoole/sq` bucket is deprecated and will stop receiving updates. If `scoop list sq` shows
+> `sq` in the Source column, you installed from the old bucket. Switch to `main`:
+>
+> ```shell
+> scoop uninstall sq
+> scoop bucket rm sq
+> scoop install sq
+> ```
 
 ### Source
 
