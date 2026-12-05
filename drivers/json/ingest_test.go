@@ -465,6 +465,12 @@ func TestIngest_LateValue(t *testing.T) {
 		},
 		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
 		{name: "null_then_inf", vals: []string{`null`, `null`, `"Inf"`}, wantKind: kind.Text},
+		{name: "null_then_binary_exponent", vals: []string{`null`, `null`, `"1p2"`}, wantKind: kind.Text},
+		{
+			name:     "null_then_out_of_range",
+			vals:     []string{`null`, `null`, `"` + strings.Repeat("9", 309) + `"`},
+			wantKind: kind.Text,
+		},
 		{
 			// JSON and JSONL widen the column to text when "x" arrives, so the
 			// blank after it stays blank: the insert no longer converts it as

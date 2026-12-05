@@ -132,6 +132,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     and every query of the source then failed. It is now typed as `text`, as is any column of
     numbers with an `Inf`, `Infinity` or `NaN` value. ☢️ A column such as `1e5`, `2.5e3`, `NaN` was
     typed as `float`, and is now `text`.
+  - A CSV, TSV, JSON, JSONL or JSONA column with a value such as `1p2` (a base-2 exponent, which Go
+    accepts as a number), or a number too large for a float, such as one of 309 digits, was typed
+    as `decimal`, and every query of the source then failed. It is now typed as `text`.
 - [#1487]: Quoted SLQ selectors and aliases (such as `."a\"b"` or `:"c\\d"`) now decode JSON-style
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
   `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal

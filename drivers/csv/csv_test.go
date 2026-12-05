@@ -433,6 +433,14 @@ func TestIngest_LateValue(t *testing.T) {
 		{"blank_then_int", "a,b\n,1\n42,2\n", []kind.Kind{kind.Int, kind.Int}, nil},
 		{"int_fits", "a\n1\n2\n3\n", []kind.Kind{kind.Int}, nil},
 		{"decimal_then_inf", "a\n1.5\n2.5\nInf\n", []kind.Kind{kind.Text}, nil},
+		{"int_then_binary_exponent", "a\n1\n2\n1p2\n", []kind.Kind{kind.Text}, nil},
+		{
+			// The value is inserted while the column is int, and SQLite
+			// stores a number beyond the range of a float64 as infinity.
+			"int_then_out_of_range", "a\n1\n2\n" + strings.Repeat("9", 309) + "\n",
+			[]kind.Kind{kind.Text},
+			[][]string{{"1"}, {"2"}, {"Inf"}},
+		},
 		// The UUID, inserted while the column was uuid, keeps its conversion
 		// to lowercase. 00123 is kept as text, not stored as the integer 123.
 		{

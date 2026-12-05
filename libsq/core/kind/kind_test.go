@@ -2,6 +2,7 @@ package kind_test
 
 import (
 	stdj "encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,13 @@ func TestDetector(t *testing.T) {
 		{in: []any{"1.5e3", "-inf"}, want: kind.Text},
 		{in: []any{"1", "+Infinity"}, want: kind.Text},
 		{in: []any{"1.5", "NaN"}, want: kind.Text},
+		{in: []any{"1", "1p2"}, want: kind.Text},
+		{in: []any{"1.5", "0x1p2"}, want: kind.Text},
+		{in: []any{"1.5e3", "0x1p-2"}, want: kind.Text},
+		// SQLite stores a number beyond the range of a float64 as infinity.
+		{in: []any{"1", strings.Repeat("9", 309)}, want: kind.Text},
+		{in: []any{"1.5", "-" + strings.Repeat("9", 309) + ".5"}, want: kind.Text},
+		{in: []any{"1", strings.Repeat("9", 308)}, want: kind.Decimal},
 		{in: []any{"0", "1.e+0"}, want: kind.Float},
 		{in: []any{"1.0", "1.e+0"}, want: kind.Float},
 		{in: []any{"0", "1.0", "1.e+0"}, want: kind.Float},

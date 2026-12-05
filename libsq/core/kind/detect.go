@@ -2,6 +2,7 @@ package kind
 
 import (
 	stdj "encoding/json"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -100,9 +101,9 @@ func (d *Detector) doSampleString(s string) {
 
 	var err error
 
-	if isInfOrNaN(s) {
-		// The number parsers accept "Inf" and the like, but a column of
-		// such a kind can't be read back.
+	if notStoredAsNumber(s) {
+		// The number parsers accept s, but a database doesn't store it as a
+		// number, so a column of such a kind can't be read back.
 		d.delete(Int, Decimal, Float)
 	}
 
@@ -131,7 +132,7 @@ func (d *Detector) doSampleString(s string) {
 
 	if d.has(Decimal) {
 		// If Decimal is still a candidate, check that we can parse it
-		if _, _, err = big.ParseFloat(s, 10, 64, 0); err != nil {
+		if !isDecimal(s) {
 			// If s cannot be parsed as a decimal, it also can't
 			// be int or float
 			d.delete(Decimal, Int, Float)
@@ -401,15 +402,34 @@ func (d *Detector) has(kinds ...Kind) bool {
 	return true
 }
 
-// isInfOrNaN returns true if s, ignoring case and any sign, is "inf",
-// "infinity" or "nan", which strconv.ParseFloat or big.ParseFloat accept as a
-// number.
-func isInfOrNaN(s string) bool {
+// notStoredAsNumber returns true if s is a form that strconv.ParseFloat or
+// big.ParseFloat accepts as a number, but that a database doesn't store as
+// one: "inf", "infinity" or "nan", ignoring case and any sign, or a form with
+// a hex prefix or a base-2 exponent, such as "0x1p2" or "1p2". It may also
+// return true for a string that isn't a number at all.
+func notStoredAsNumber(s string) bool {
+	if strings.ContainsAny(s, "pPxX") {
+		return true
+	}
+
 	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
 		s = s[1:]
 	}
 
 	return strings.EqualFold(s, "inf") || strings.EqualFold(s, "infinity") || strings.EqualFold(s, "nan")
+}
+
+// isDecimal returns true if s parses as a decimal within the range of a
+// float64. SQLite stores a number beyond that range as infinity, which can't
+// be read back as a decimal.
+func isDecimal(s string) bool {
+	f, _, err := big.ParseFloat(s, 10, 64, 0)
+	if err != nil {
+		return false
+	}
+
+	v, _ := f.Float64()
+	return !math.IsInf(v, 0)
 }
 
 // timeLayouts holds, for each time kind, the layouts that the detector tries,

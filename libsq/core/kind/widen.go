@@ -2,7 +2,6 @@ package kind
 
 import (
 	stdj "encoding/json"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -369,7 +368,7 @@ func (c *candidates) keepsStr(s string) bool {
 		return false
 	}
 
-	if (c.isInt || c.isDecimal || c.isFloat) && isInfOrNaN(s) {
+	if (c.isInt || c.isDecimal || c.isFloat) && notStoredAsNumber(s) {
 		return false
 	}
 
@@ -389,7 +388,7 @@ func (c *candidates) keepsStr(s string) bool {
 		if strings.ContainsAny(s, "eE") {
 			return false
 		}
-		if _, _, err := big.ParseFloat(s, 10, 64, 0); err != nil {
+		if !isDecimal(s) {
 			return false
 		}
 	}
