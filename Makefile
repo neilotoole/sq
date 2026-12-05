@@ -31,14 +31,24 @@ BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_icu sqlite_introspec
 #
 # Only the linker in Xcode 15 and later knows the flag: Xcode 14's fails the
 # link with "ld: unknown option", which broke the MacPorts port (it builds sq
-# via this Makefile) on macOS 12 and 13 (#1500). So probe the C compiler that
-# cgo links with, and add the flag only if a trivial link accepts it. Append to
-# the CGO_LDFLAGS that go would otherwise use (the caller's, or go's default),
-# rather than replacing it.
+# via this Makefile) on macOS 12 and 13 (#1500). So add the flag only if a
+# trivial link accepts it, using the compiler and linker flags the build will
+# use: the CGO_LDFLAGS go would otherwise use (the caller's, or go's default),
+# and a CC given on the make command line, which make exports to the recipes
+# but $(shell) doesn't see (GNU Make 3.81); otherwise go's own CC. Append to
+# those CGO_LDFLAGS rather than replacing them, and don't $(strip) them, which
+# would collapse spaces inside a quoted argument. A CGO_LDFLAGS given on the
+# make command line overrides this export, so the flag isn't added then.
 NO_WARN_DUP_LIBS := -Wl,-no_warn_duplicate_libraries
 ifeq ($(shell uname -s),Darwin)
-ifneq ($(shell tmp=$$(mktemp) && printf 'int main(void){return 0;}\n' | $$(go env CC) -x c - $(NO_WARN_DUP_LIBS) -o "$$tmp" 2>/dev/null && echo ok; rm -f "$$tmp"),)
-export CGO_LDFLAGS := $(strip $(shell go env CGO_LDFLAGS) $(NO_WARN_DUP_LIBS))
+ifneq ($(filter command line override,$(origin CC)),)
+PROBE_CC := $(CC)
+else
+PROBE_CC := $(shell go env CC)
+endif
+BASE_CGO_LDFLAGS := $(shell go env CGO_LDFLAGS)
+ifneq ($(shell tmp=$$(mktemp) && printf 'int main(void){return 0;}\n' | $(PROBE_CC) -x c - $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS) -o "$$tmp" 2>/dev/null && echo ok; rm -f "$$tmp"),)
+export CGO_LDFLAGS := $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS)
 endif
 endif
 
