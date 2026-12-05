@@ -112,6 +112,33 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [placeholder](https://sq.io/docs/secrets#placeholders), such as
   `postgres://alice:${env:xxxxx@db/sakila`. They now show `alice@db/sakila`, as for any other
   source.
+- [#1415], [#1481]: More ingest bugs that stored wrong values, failed the ingest, or made every query
+  of a source fail.
+  (🫡: [@lee3Q](https://github.com/lee3Q))
+  - A JSON, JSONL or JSONA integer above 2^53, such as `9007199254740993`, was silently rounded,
+    here to `9007199254740992`. It is now stored exactly in an integer column.
+  - A value after the first [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size)
+    rows that didn't fit its column, such as `1.5` in a column of integers, made every query of a
+    CSV, TSV, JSONL, JSONA or Excel source fail with a scan error. The column's type now changes to
+    fit the value. Other values in that column can still change. For CSV, TSV, JSONA and Excel, the
+    type changes once the whole source is read, so a value before or after it, such as `0001`, can
+    become `1`. For JSON and JSONL, the type changes at once, so only the values before it can
+    change: `9007199254740993` after `1.5` becomes `9007199254740992.0`. A larger
+    `ingest.sample-size` avoids that. A JSON file with more objects than the sample also no longer
+    has its integer columns typed as `float`.
+  - A CSV, TSV, JSONA or Excel column of `yes` and `no` values (or `on`/`off`, `y`/`n`) was typed as
+    `bool`, but every query of the source then failed. The values are now stored as `true` and
+    `false`.
+  - A CSV, TSV or JSONA column of dates in more than one layout, such as `2025-01-01` and
+    `2025/01/02`, failed the ingest. It is now typed as `text`.
+  - A CSV, TSV, JSON, JSONL or JSONA column of numbers with an `Inf` value was typed as `decimal`,
+    and every query of the source then failed. It is now typed as `text`, as is any column of
+    numbers with an `Inf`, `Infinity` or `NaN` value. ☢️ A column such as `1e5`, `2.5e3`, `NaN` was
+    typed as `float`, and is now `text`.
+  - A CSV, TSV, JSON, JSONL or JSONA column with a value such as `1p2` (a base-2 exponent, which Go
+    accepts as a number), or a number too large for a float, such as one of 309 digits, was typed
+    as `decimal`, and every query of the source then failed. It is now typed as `text`. ☢️ So is a
+    column such as `1e3`, `1_000e2`, with a Go digit separator, which was typed as `float`.
 - [#1487]: Quoted SLQ selectors and aliases (such as `."a\"b"` or `:"c\\d"`) now decode JSON-style
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
   `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal
@@ -1966,6 +1993,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1409]: https://github.com/neilotoole/sq/pull/1409
 [#1392]: https://github.com/neilotoole/sq/pull/1392
 [#1414]: https://github.com/neilotoole/sq/issues/1414
+[#1415]: https://github.com/neilotoole/sq/issues/1415
 [#1416]: https://github.com/neilotoole/sq/pull/1416
 [#1420]: https://github.com/neilotoole/sq/issues/1420
 [#1421]: https://github.com/neilotoole/sq/pull/1421
@@ -1979,6 +2007,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
 [#1478]: https://github.com/neilotoole/sq/issues/1478
+[#1481]: https://github.com/neilotoole/sq/pull/1481
 [#1483]: https://github.com/neilotoole/sq/issues/1483
 [#1487]: https://github.com/neilotoole/sq/issues/1487
 [#1498]: https://github.com/neilotoole/sq/issues/1498

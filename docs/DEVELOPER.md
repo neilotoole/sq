@@ -16,6 +16,7 @@ make deps        # install dev deps (bun packages: dprint, biome + Go modules)
 make all         # the full local pipeline: gen + fmt + lint + test + build + install
 make test        # run all tests (SQL-driver tests need the sakiladb/* Docker images)
 make test-short  # run tests with -short (skips long-running / container-backed tests)
+make test-race   # run tests with -short under the race detector (slower; needs cgo)
 make gen         # code generation (go generate + betteralign on generated code)
 make fmt         # format the repo: Go imports (goimports-reviser) + dprint for the rest
 make fmt-check   # dprint check, read-only (does not modify files)
@@ -36,7 +37,8 @@ make install     # build + install sq into the Go bin dir
    commit with `git commit --no-verify`.
 4. `make test-short` for the fast pass; `make test` for the full suite
    (needs Docker for the `sakiladb/*` images used by SQL-driver integration
-   tests).
+   tests). If you touched code that runs concurrently, also run `make test-race`.
+   CI runs it on master merges and nightly, not on PRs (see [`CI.md`](./CI.md#main-pipeline)).
 5. `make all` before opening a PR: it runs what the PR's fast loop runs (gen, fmt, lint,
    test, build). See [what gates what](./CI.md#what-gates-what) for how CI results are used.
 

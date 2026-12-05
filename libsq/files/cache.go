@@ -262,7 +262,9 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //
 //   - v1 (unversioned names "cache.sqlite.db" and "checksums.txt").
 //   - v2: UUID columns detected as kind.UUID, with values lowercased, and
-//     stored in columns declared "UUID TEXT COLLATE NOCASE".
+//     stored in columns declared "UUID TEXT COLLATE NOCASE" (#1483). Also
+//     columns widened for a value after the sample, and the other ingest
+//     fixes of #1481, which merged before v2 was released.
 const (
 	cacheDBName        = "cache.v2.sqlite.db"
 	cacheChecksumsName = "checksums.v2.txt"

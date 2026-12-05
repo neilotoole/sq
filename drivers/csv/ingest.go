@@ -115,8 +115,9 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	}
 
 	var (
-		kinds   []kind.Kind
-		mungers []kind.MungeFunc
+		kinds     []kind.Kind
+		mungers   []kind.MungeFunc
+		detectors []*kind.Detector
 	)
 	if len(recs) == 0 {
 		// The source holds only a header row: the sample would otherwise
@@ -128,7 +129,7 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 			kinds[i] = kind.Text
 		}
 		mungers = make([]kind.MungeFunc, len(header))
-	} else if kinds, mungers, err = detectColKinds(recs); err != nil {
+	} else if kinds, mungers, detectors, err = detectColKinds(recs); err != nil {
 		return err
 	}
 
@@ -163,7 +164,13 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		tuning.OptRecBufSize.Get(destGrip.Source().Options),
 	)
 
-	inserted, err := execInsert(ctx, insertWriter, recMeta, mungers, recs, cr)
+	widener := kind.NewWidener(kinds, detectors)
+	inserted, err := execInsert(ctx, insertWriter, recMeta, mungers, widener, recs, cr)
+	if err != nil {
+		return err
+	}
+
+	err = driver.WidenIngestColKinds(ctx, destGrip.SQLDriver(), db, tblDef.Name, tblDef.ColNames(), widener)
 	if err != nil {
 		return err
 	}
