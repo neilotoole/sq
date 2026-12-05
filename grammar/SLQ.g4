@@ -77,15 +77,18 @@ grammar SLQ;
 // below define the tree structure; the lexer rules at the bottom of the
 // file define the alphabet of tokens that the parser sees.
 
-// stmtList is the top-level entry point: zero or more queries separated by
-// semicolons. Leading and trailing semicolons are tolerated, and runs of
-// consecutive semicolons are collapsed. This permits scripts like:
+// statement is the top-level entry point: one or more queries separated
+// by semicolons, with optional trailing semicolons. The rule is anchored to
+// EOF, so the parser must consume the whole input. Without the anchor, ANTLR
+// matches the longest valid prefix and silently drops the rest:
+// `@sakila.actor garbage` would run `@sakila.actor`. See #1497.
 //
-//     ; @sakila | .actor ;; @sakila | .film ;
+//     @sakila | .actor ;
 //
-// although in practice nearly all SLQ inputs are a single query and the
-// semicolon machinery is rarely used. `libsq/ast` builds an AST per query.
-stmtList: ';'* query ( ';'+ query)* ';'*;
+// libsq/ast currently accepts only a single query, and reports a second one
+// as an error. The grammar admits several so that the parser can name the
+// problem, rather than report an unexpected token.
+statement: query (';'+ query)* ';'* EOF;
 
 // query is a sequence of segments joined by the pipe operator. The pipe
 // is the defining feature of SLQ: each segment receives "what the previous
@@ -238,8 +241,11 @@ JOIN_TYPE
 //     .actor | unique                   -- SELECT DISTINCT * FROM actor
 //
 // Note that `unique` is a *segment-level* element (sibling to `where`,
-// `group_by`, etc.), not a function call: there are no parentheses.
-uniqueFunc: 'unique' | 'uniq';
+// `group_by`, etc.), not a function call. It takes no arguments, but an
+// empty pair of parentheses is accepted, as for `count`:
+//
+//     .actor | unique()                 -- same as .actor | unique
+uniqueFunc: ('unique' | 'uniq') (LPAR RPAR)?;
 
 
 // -----------------------------------------------------------------------------
@@ -368,6 +374,10 @@ orderBy: ORDER_BY '(' orderByTerm (',' orderByTerm)* ')';
 // selector resolves to a column or a table is decided by `libsq/ast`
 // based on position in the query (see `narrowTblSel`, `narrowColSel`,
 // `narrowTblColSel` in `libsq/ast`).
+//
+// The parts of a two-part selector must be adjacent. The lexer discards
+// whitespace, so the grammar alone would read `.actor .first_name` as
+// `.actor.first_name`; `libsq/ast` rejects the whitespace after parsing.
 selector: NAME (NAME)?;
 
 // selectorElement wraps a selector so it can carry an alias when used as
@@ -523,7 +533,7 @@ expr:
 	| expr ( '+' | '-') expr
 	| expr ( '<<' | '>>' | '&') expr
 	| expr ( '<' | '<=' | '>' | '>=') expr
-	| expr ( '==' | '!=' |) expr
+	| expr ( '==' | '!=') expr
 	| expr '&&' expr
 	| func
 	;
@@ -532,7 +542,8 @@ expr:
 literal: NN | NUMBER | BOOL | STRING | NULL;
 
 // unaryOperator -- standard set, including bitwise-not (`~`) and
-// logical-not (`!`).
+// logical-not (`!`). Note that libsq/ast currently supports only `-`
+// applied to a numeric literal, such as `-3` or `-1.5`.
 unaryOperator: '-' | '+' | '~' | '!';
 
 
@@ -585,17 +596,22 @@ COLON: ':';
 // leading zeros.
 NN: INTF;
 
-// NUMBER -- signed numeric literal, possibly fractional and possibly
+// NUMBER -- unsigned numeric literal, possibly fractional and possibly
 // with exponent. Examples:
 //
-//     45         1e10       -3e4
-//     -3         1.35       -4.5
-//     0.3        1.35E-9
+//     45         1e10       3e4
+//     1.35       0.3        1.35E-9
+//
+// A leading minus is NOT part of the token: it's always lexed as the `-`
+// operator, and the parser sees `-3` as unary minus applied to `3` (which
+// libsq/ast folds back into a negative literal). If the lexer took the
+// sign, `rownum()-1` would lex as `rownum()` followed by the literal `-1`,
+// with no operator between them.
 NUMBER:
 	NN
-	| '-'? INTF '.' [0-9]+ EXP? // 1.35, 1.35E-9, 0.3, -4.5
-	| '-'? INTF EXP // 1e10 -3e4
-	| '-'? INTF ; // -3, 45
+	| INTF '.' [0-9]+ EXP? // 1.35, 1.35E-9, 0.3
+	| INTF EXP // 1e10, 3e4
+	| INTF ; // 45
 
 // INTF is a fragment used by NN and NUMBER: an integer literal with no
 // leading zeros. (`fragment` means it does not produce a token by

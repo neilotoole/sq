@@ -168,3 +168,136 @@ func TestParse_EOF_TruncatedInput(t *testing.T) {
 	require.Equal(t, "unexpected end of input", iss.Msg,
 		"<EOF> offending token should yield the canonical 'unexpected end of input' message")
 }
+
+// TestParse_TrailingTokens verifies that tokens left over after a complete
+// query are reported as a syntax error naming the first unexpected token,
+// rather than being silently dropped. See #1497.
+func TestParse_TrailingTokens(t *testing.T) {
+	testCases := []struct {
+		input string
+		token string
+	}{
+		{input: `@q.a garbage`, token: "garbage"},
+		{input: `@q.a 123`, token: "123"},
+		{input: `@q.a "b"`, token: `"b"`},
+		{input: `@q.a .b`, token: ".b"},
+		{input: `@q.a .b .c`, token: ".b"},
+		{input: `@q | .a garbage`, token: "garbage"},
+		{input: `@q.a | where(.v == 1) garbage`, token: "garbage"},
+		{input: `@q.a | .v garbage`, token: "garbage"},
+		{input: `@q.a | .v "junk"`, token: `"junk"`},
+		{input: `@q.a | .v 1`, token: "1"},
+		{input: `@q.a | .v + 1 .w`, token: ".w"},
+		{input: `@q.a | where(.v 1)`, token: "1"},
+		{input: `@q.a; garbage`, token: "garbage"},
+		{input: `@q.a | .v, garbage`, token: "garbage"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err, "trailing tokens must not be silently dropped")
+			require.Nil(t, a)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
+			first := pe.First()
+			require.NotNil(t, first)
+			require.Equal(t, "parser", first.stage)
+			require.Equal(t, tc.token, first.Token)
+			require.Equal(t, "unexpected '"+tc.token+"'", first.Msg)
+		})
+	}
+}
+
+// TestParse_TrailingSemicolons verifies that a trailing semicolon, which the
+// grammar has always tolerated, is still accepted. See #1497.
+func TestParse_TrailingSemicolons(t *testing.T) {
+	for _, input := range []string{`@q.a;`, `@q.a ;;`, `@q.a | .v;`} {
+		t.Run(input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), input)
+			require.NoError(t, err)
+		})
+	}
+}
+
+// TestParse_MultipleStatements verifies that a second statement after a
+// semicolon is rejected with a message saying so, rather than being silently
+// dropped. See #1497.
+func TestParse_MultipleStatements(t *testing.T) {
+	testCases := []struct {
+		input string
+		token string
+		start int
+	}{
+		{input: `@q.a; @q.b`, token: "@q", start: 6},
+		{input: `@q.a ;; .b | .c`, token: ".b", start: 8},
+		{input: `@q.a; @q.b; @q.c`, token: "@q", start: 6},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+			require.Nil(t, a)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
+			require.Len(t, pe.Issues, 1)
+			iss := pe.Issues[0]
+			require.Equal(t, tc.token, iss.Token)
+			require.Equal(t, "multiple statements are not supported", iss.Msg)
+			require.Equal(t, 1, iss.Line)
+			require.Equal(t, tc.start, iss.Col)
+			require.Equal(t, &Span{Start: tc.start, Stop: tc.start + len(tc.token) - 1}, iss.Span)
+		})
+	}
+}
+
+// TestParse_SelectorWhitespace verifies that whitespace between the parts of
+// a compound selector is a syntax error: `.a .b` isn't read as `.a.b`.
+func TestParse_SelectorWhitespace(t *testing.T) {
+	testCases := []struct {
+		input string
+		token string
+		start int
+	}{
+		{input: `@q | .a .b`, token: ".b", start: 8},
+		{input: `@q | .a  .b`, token: ".b", start: 9},
+		{input: "@q | .a\n.b", token: ".b", start: 8},
+		{input: `@q | .a | .v .w`, token: ".w", start: 13},
+		{input: `@q | .a | where(.v .w == 1)`, token: ".w", start: 19},
+		{input: `@q | .a | order_by(.v .w)`, token: ".w", start: 22},
+		{input: `@q | .a | group_by(.v .w)`, token: ".w", start: 22},
+		{input: `@q | .a | count(.v .w)`, token: ".w", start: 19},
+		{input: `@q | .a | .x, .v .w`, token: ".w", start: 17},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+			require.Nil(t, a)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
+			first := pe.First()
+			require.NotNil(t, first)
+			require.Equal(t, tc.token, first.Token)
+			require.Equal(t, "unexpected whitespace before '"+tc.token+"'", first.Msg)
+			require.Equal(t, &Span{Start: tc.start, Stop: tc.start + len(tc.token) - 1}, first.Span)
+		})
+	}
+
+	// Without whitespace, a compound selector is valid.
+	for _, input := range []string{
+		`@q | .a.b`,
+		`@q | .a | .v.w`,
+		`@q | .a | where(.v.w == 1)`,
+		`@q | .a | order_by(.v.w)`,
+		`@q | .a | .x, .v.w`,
+	} {
+		_, err := Parse(lg.Discard(), input)
+		require.NoError(t, err, input)
+	}
+}

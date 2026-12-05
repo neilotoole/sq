@@ -159,6 +159,16 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b --overview`, parsed both sources' table definitions at the same time, with a
   parser that isn't safe for concurrent use. This data race could corrupt the parser's shared
   state. `sq` now parses one statement at a time.
+- [#1497]: An [SLQ query](https://sq.io/docs/query) with extra tokens after a complete segment
+  ran without them and exited 0. For example, `@sakila.actor .first_name`, which is missing a
+  `|`, returned the whole `actor` table, and `@sakila.actor; garbage` ignored everything after the
+  `;`. These queries now fail with a syntax error that names the first unexpected token. An
+  expression with an extra value, such as `.first_name "x"`, also fails in the parser, rather than
+  producing invalid SQL. A second statement after a `;` now fails with
+  `multiple statements are not supported`. A trailing `;` is still accepted.
+- [#1497]: Whitespace inside an SLQ selector was ignored, so `.actor .first_name`, perhaps missing
+  a `,`, ran as `.actor.first_name`. It now fails with
+  `unexpected whitespace before '.first_name'`.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2010,6 +2020,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1481]: https://github.com/neilotoole/sq/pull/1481
 [#1483]: https://github.com/neilotoole/sq/issues/1483
 [#1487]: https://github.com/neilotoole/sq/issues/1487
+[#1497]: https://github.com/neilotoole/sq/issues/1497
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
 [#1505]: https://github.com/neilotoole/sq/issues/1505

@@ -97,8 +97,9 @@ The parser's view of a query is a small tree:
 
 ```mermaid
 flowchart TD
-    stmtList --> query1[query]
-    stmtList --> query2[query ...]
+    statement --> query1[query]
+    statement --> query2[query ...]
+    statement --> EOF
     query1 --> seg1[segment]
     query1 --> seg2[segment]
     query1 --> segN[...]
@@ -120,7 +121,10 @@ flowchart TD
     kind --> exprElement
 ```
 
-Concretely: a `stmtList` is one or more `query`s separated by `;`. A `query`
+Concretely: a `statement` is one or more `query`s separated by `;`, with
+optional trailing semicolons, and then the end of input. sq currently runs
+only one query, so `libsq/ast` rejects a second one with "multiple statements
+are not supported". A `query`
 is one or more `segment`s separated by `|`. A `segment` is one or more
 `element`s separated by `,`. An `element` is one of the thirteen kinds in
 the diagram above. The thirteen-way fan-out is where the grammar's
@@ -194,8 +198,8 @@ a `group_by` (enforced at AST verification, not parse).
 **`rowRange`**: `.[10:15]`. Maps to `LIMIT` / `OFFSET`. `jq`-style slice
 syntax; see [Row ranges](#row-ranges).
 
-**`uniqueFunc`**: `unique`. Maps to `DISTINCT`. Bare keyword, no parens.
-Alias: `uniq`.
+**`uniqueFunc`**: `unique`. Maps to `DISTINCT`. Bare keyword; empty parens
+(`unique()`) are also accepted. Alias: `uniq`.
 
 **`countFunc`**: `count`, `count(*)`, `count(.id):n`. Maps to
 `COUNT(...)`. Special-cased because of the bare form (no parens).
@@ -259,7 +263,7 @@ flowchart LR
     end
     subgraph Literals
         NN["NN<br/>natural ints"]
-        NUMBER["NUMBER<br/>signed / float / exp"]
+        NUMBER["NUMBER<br/>unsigned / float / exp"]
         STRING["STRING<br/>\"...\""]
         BOOL["BOOL: true / false"]
         NULL["NULL: null"]
@@ -415,6 +419,16 @@ A non-exhaustive list of things that have bitten contributors:
 - **Element-order ambiguity.** `handleTable` must come before `handle`
   in the `element` alternative list, or `@sakila.actor` would be parsed
   as `@sakila` followed by mystery input.
+- **The `EOF` anchor.** `libsq/ast` parses from the `statement` rule,
+  which ends in `EOF`. Parse from any other rule and ANTLR stops at the
+  longest valid prefix, silently dropping the rest of the input (#1497).
+- **Whitespace inside a selector.** `WS` is skipped, so the grammar reads
+  `.actor .first_name` as `.actor.first_name`. `libsq/ast` checks the
+  parse tree for this, and for a second statement, in `parsecheck.go`.
+- **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
+  or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
+  negative literal is parsed as unary minus, and `libsq/ast` folds it back
+  into a literal.
 - **`NN` vs `DIGITS` order.** Reordering these lexer rules silently
   changes how integer literals tokenize.
 - **`select` vs `where`.** Both spellings work for filtering. Don't

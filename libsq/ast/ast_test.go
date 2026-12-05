@@ -17,9 +17,9 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 		wantContain string // Error message should contain this substring
 	}{
 		{in: "", wantContain: "empty"},
-		{in: ".", wantContain: `"."`},                                        // Should mention the input
-		{in: ".dbo", wantContain: `".dbo"`},                                  // Should mention the input
-		{in: "catalog.schema.table", wantContain: "no valid selector found"}, // Too many components
+		{in: ".", wantContain: `"."`},                                    // Should mention the input
+		{in: ".dbo", wantContain: `".dbo"`},                              // Should mention the input
+		{in: "catalog.schema.table", wantContain: "unexpected '.table'"}, // Too many components
 	}
 
 	for i, tc := range testCases {

@@ -49,7 +49,7 @@ func slqParserInit() {
 		"LT", "GT_EQ", "GT", "NEQ", "EQ", "NAME", "HANDLE", "STRING", "LINECOMMENT",
 	}
 	staticData.RuleNames = []string{
-		"stmtList", "query", "segment", "element", "funcElement", "func", "funcName",
+		"statement", "query", "segment", "element", "funcElement", "func", "funcName",
 		"join", "joinTable", "uniqueFunc", "countFunc", "where", "groupByTerm",
 		"groupBy", "having", "orderByTerm", "orderBy", "selector", "selectorElement",
 		"alias", "arg", "handleTable", "handle", "rowRange", "exprElement",
@@ -57,140 +57,137 @@ func slqParserInit() {
 	}
 	staticData.PredictionContextCache = antlr.NewPredictionContextCache()
 	staticData.serializedATN = []int32{
-		4, 1, 65, 293, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
+		4, 1, 65, 288, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
 		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 7,
 		10, 2, 11, 7, 11, 2, 12, 7, 12, 2, 13, 7, 13, 2, 14, 7, 14, 2, 15, 7, 15,
 		2, 16, 7, 16, 2, 17, 7, 17, 2, 18, 7, 18, 2, 19, 7, 19, 2, 20, 7, 20, 2,
 		21, 7, 21, 2, 22, 7, 22, 2, 23, 7, 23, 2, 24, 7, 24, 2, 25, 7, 25, 2, 26,
-		7, 26, 2, 27, 7, 27, 1, 0, 5, 0, 58, 8, 0, 10, 0, 12, 0, 61, 9, 0, 1, 0,
-		1, 0, 4, 0, 65, 8, 0, 11, 0, 12, 0, 66, 1, 0, 5, 0, 70, 8, 0, 10, 0, 12,
-		0, 73, 9, 0, 1, 0, 5, 0, 76, 8, 0, 10, 0, 12, 0, 79, 9, 0, 1, 1, 1, 1,
-		1, 1, 5, 1, 84, 8, 1, 10, 1, 12, 1, 87, 9, 1, 1, 2, 1, 2, 1, 2, 5, 2, 92,
-		8, 2, 10, 2, 12, 2, 95, 9, 2, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3,
-		1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 3, 3, 110, 8, 3, 1, 4, 1, 4, 3, 4,
-		114, 8, 4, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5, 5, 5, 121, 8, 5, 10, 5, 12, 5,
-		124, 9, 5, 1, 5, 3, 5, 127, 8, 5, 1, 5, 1, 5, 1, 6, 1, 6, 1, 7, 1, 7, 1,
-		7, 1, 7, 1, 7, 3, 7, 138, 8, 7, 1, 7, 1, 7, 1, 8, 3, 8, 143, 8, 8, 1, 8,
-		1, 8, 3, 8, 147, 8, 8, 1, 9, 1, 9, 1, 10, 1, 10, 1, 10, 3, 10, 154, 8,
-		10, 1, 10, 3, 10, 157, 8, 10, 1, 10, 3, 10, 160, 8, 10, 1, 11, 1, 11, 1,
-		11, 3, 11, 165, 8, 11, 1, 11, 1, 11, 1, 12, 1, 12, 3, 12, 171, 8, 12, 1,
-		13, 1, 13, 1, 13, 1, 13, 1, 13, 5, 13, 178, 8, 13, 10, 13, 12, 13, 181,
-		9, 13, 1, 13, 1, 13, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 1, 15, 1, 15, 3,
-		15, 192, 8, 15, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 5, 16, 199, 8, 16, 10,
-		16, 12, 16, 202, 9, 16, 1, 16, 1, 16, 1, 17, 1, 17, 3, 17, 208, 8, 17,
-		1, 18, 1, 18, 3, 18, 212, 8, 18, 1, 19, 1, 19, 1, 19, 3, 19, 217, 8, 19,
-		1, 20, 1, 20, 1, 21, 1, 21, 1, 21, 3, 21, 224, 8, 21, 1, 22, 1, 22, 1,
-		23, 1, 23, 1, 23, 1, 23, 1, 23, 1, 23, 1, 23, 1, 23, 1, 23, 3, 23, 237,
-		8, 23, 1, 23, 1, 23, 1, 24, 1, 24, 3, 24, 243, 8, 24, 1, 25, 1, 25, 1,
-		25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 3, 25,
-		257, 8, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1,
+		7, 26, 2, 27, 7, 27, 1, 0, 1, 0, 4, 0, 59, 8, 0, 11, 0, 12, 0, 60, 1, 0,
+		5, 0, 64, 8, 0, 10, 0, 12, 0, 67, 9, 0, 1, 0, 5, 0, 70, 8, 0, 10, 0, 12,
+		0, 73, 9, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 5, 1, 80, 8, 1, 10, 1, 12, 1,
+		83, 9, 1, 1, 2, 1, 2, 1, 2, 5, 2, 88, 8, 2, 10, 2, 12, 2, 91, 9, 2, 1,
+		3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1,
+		3, 3, 3, 106, 8, 3, 1, 4, 1, 4, 3, 4, 110, 8, 4, 1, 5, 1, 5, 1, 5, 1, 5,
+		1, 5, 5, 5, 117, 8, 5, 10, 5, 12, 5, 120, 9, 5, 1, 5, 3, 5, 123, 8, 5,
+		1, 5, 1, 5, 1, 6, 1, 6, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 3, 7, 134, 8, 7,
+		1, 7, 1, 7, 1, 8, 3, 8, 139, 8, 8, 1, 8, 1, 8, 3, 8, 143, 8, 8, 1, 9, 1,
+		9, 1, 9, 3, 9, 148, 8, 9, 1, 10, 1, 10, 1, 10, 3, 10, 153, 8, 10, 1, 10,
+		3, 10, 156, 8, 10, 1, 10, 3, 10, 159, 8, 10, 1, 11, 1, 11, 1, 11, 3, 11,
+		164, 8, 11, 1, 11, 1, 11, 1, 12, 1, 12, 3, 12, 170, 8, 12, 1, 13, 1, 13,
+		1, 13, 1, 13, 1, 13, 5, 13, 177, 8, 13, 10, 13, 12, 13, 180, 9, 13, 1,
+		13, 1, 13, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 1, 15, 1, 15, 3, 15, 191,
+		8, 15, 1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 5, 16, 198, 8, 16, 10, 16, 12,
+		16, 201, 9, 16, 1, 16, 1, 16, 1, 17, 1, 17, 3, 17, 207, 8, 17, 1, 18, 1,
+		18, 3, 18, 211, 8, 18, 1, 19, 1, 19, 1, 19, 3, 19, 216, 8, 19, 1, 20, 1,
+		20, 1, 21, 1, 21, 1, 21, 3, 21, 223, 8, 21, 1, 22, 1, 22, 1, 23, 1, 23,
+		1, 23, 1, 23, 1, 23, 1, 23, 1, 23, 1, 23, 1, 23, 3, 23, 236, 8, 23, 1,
+		23, 1, 23, 1, 24, 1, 24, 3, 24, 242, 8, 24, 1, 25, 1, 25, 1, 25, 1, 25,
+		1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 3, 25, 256, 8,
 		25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25,
-		3, 25, 278, 8, 25, 1, 25, 1, 25, 1, 25, 1, 25, 5, 25, 284, 8, 25, 10, 25,
-		12, 25, 287, 9, 25, 1, 26, 1, 26, 1, 27, 1, 27, 1, 27, 0, 1, 50, 28, 0,
-		2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38,
-		40, 42, 44, 46, 48, 50, 52, 54, 0, 9, 2, 0, 3, 17, 33, 33, 1, 0, 18, 19,
-		1, 0, 21, 22, 3, 0, 40, 40, 43, 43, 64, 64, 2, 0, 2, 2, 25, 26, 1, 0, 27,
-		29, 1, 0, 56, 59, 3, 0, 41, 42, 53, 54, 64, 64, 2, 0, 21, 22, 31, 32, 320,
-		0, 59, 1, 0, 0, 0, 2, 80, 1, 0, 0, 0, 4, 88, 1, 0, 0, 0, 6, 109, 1, 0,
-		0, 0, 8, 111, 1, 0, 0, 0, 10, 115, 1, 0, 0, 0, 12, 130, 1, 0, 0, 0, 14,
-		132, 1, 0, 0, 0, 16, 142, 1, 0, 0, 0, 18, 148, 1, 0, 0, 0, 20, 150, 1,
-		0, 0, 0, 22, 161, 1, 0, 0, 0, 24, 170, 1, 0, 0, 0, 26, 172, 1, 0, 0, 0,
-		28, 184, 1, 0, 0, 0, 30, 189, 1, 0, 0, 0, 32, 193, 1, 0, 0, 0, 34, 205,
-		1, 0, 0, 0, 36, 209, 1, 0, 0, 0, 38, 216, 1, 0, 0, 0, 40, 218, 1, 0, 0,
-		0, 42, 220, 1, 0, 0, 0, 44, 225, 1, 0, 0, 0, 46, 227, 1, 0, 0, 0, 48, 240,
-		1, 0, 0, 0, 50, 256, 1, 0, 0, 0, 52, 288, 1, 0, 0, 0, 54, 290, 1, 0, 0,
-		0, 56, 58, 5, 1, 0, 0, 57, 56, 1, 0, 0, 0, 58, 61, 1, 0, 0, 0, 59, 57,
-		1, 0, 0, 0, 59, 60, 1, 0, 0, 0, 60, 62, 1, 0, 0, 0, 61, 59, 1, 0, 0, 0,
-		62, 71, 3, 2, 1, 0, 63, 65, 5, 1, 0, 0, 64, 63, 1, 0, 0, 0, 65, 66, 1,
-		0, 0, 0, 66, 64, 1, 0, 0, 0, 66, 67, 1, 0, 0, 0, 67, 68, 1, 0, 0, 0, 68,
-		70, 3, 2, 1, 0, 69, 64, 1, 0, 0, 0, 70, 73, 1, 0, 0, 0, 71, 69, 1, 0, 0,
-		0, 71, 72, 1, 0, 0, 0, 72, 77, 1, 0, 0, 0, 73, 71, 1, 0, 0, 0, 74, 76,
-		5, 1, 0, 0, 75, 74, 1, 0, 0, 0, 76, 79, 1, 0, 0, 0, 77, 75, 1, 0, 0, 0,
-		77, 78, 1, 0, 0, 0, 78, 1, 1, 0, 0, 0, 79, 77, 1, 0, 0, 0, 80, 85, 3, 4,
-		2, 0, 81, 82, 5, 51, 0, 0, 82, 84, 3, 4, 2, 0, 83, 81, 1, 0, 0, 0, 84,
-		87, 1, 0, 0, 0, 85, 83, 1, 0, 0, 0, 85, 86, 1, 0, 0, 0, 86, 3, 1, 0, 0,
-		0, 87, 85, 1, 0, 0, 0, 88, 93, 3, 6, 3, 0, 89, 90, 5, 50, 0, 0, 90, 92,
-		3, 6, 3, 0, 91, 89, 1, 0, 0, 0, 92, 95, 1, 0, 0, 0, 93, 91, 1, 0, 0, 0,
-		93, 94, 1, 0, 0, 0, 94, 5, 1, 0, 0, 0, 95, 93, 1, 0, 0, 0, 96, 110, 3,
-		42, 21, 0, 97, 110, 3, 44, 22, 0, 98, 110, 3, 36, 18, 0, 99, 110, 3, 14,
-		7, 0, 100, 110, 3, 26, 13, 0, 101, 110, 3, 28, 14, 0, 102, 110, 3, 32,
-		16, 0, 103, 110, 3, 46, 23, 0, 104, 110, 3, 18, 9, 0, 105, 110, 3, 20,
-		10, 0, 106, 110, 3, 22, 11, 0, 107, 110, 3, 8, 4, 0, 108, 110, 3, 48, 24,
-		0, 109, 96, 1, 0, 0, 0, 109, 97, 1, 0, 0, 0, 109, 98, 1, 0, 0, 0, 109,
-		99, 1, 0, 0, 0, 109, 100, 1, 0, 0, 0, 109, 101, 1, 0, 0, 0, 109, 102, 1,
-		0, 0, 0, 109, 103, 1, 0, 0, 0, 109, 104, 1, 0, 0, 0, 109, 105, 1, 0, 0,
-		0, 109, 106, 1, 0, 0, 0, 109, 107, 1, 0, 0, 0, 109, 108, 1, 0, 0, 0, 110,
-		7, 1, 0, 0, 0, 111, 113, 3, 10, 5, 0, 112, 114, 3, 38, 19, 0, 113, 112,
-		1, 0, 0, 0, 113, 114, 1, 0, 0, 0, 114, 9, 1, 0, 0, 0, 115, 116, 3, 12,
-		6, 0, 116, 126, 5, 46, 0, 0, 117, 122, 3, 50, 25, 0, 118, 119, 5, 50, 0,
-		0, 119, 121, 3, 50, 25, 0, 120, 118, 1, 0, 0, 0, 121, 124, 1, 0, 0, 0,
-		122, 120, 1, 0, 0, 0, 122, 123, 1, 0, 0, 0, 123, 127, 1, 0, 0, 0, 124,
-		122, 1, 0, 0, 0, 125, 127, 5, 2, 0, 0, 126, 117, 1, 0, 0, 0, 126, 125,
-		1, 0, 0, 0, 126, 127, 1, 0, 0, 0, 127, 128, 1, 0, 0, 0, 128, 129, 5, 47,
-		0, 0, 129, 11, 1, 0, 0, 0, 130, 131, 7, 0, 0, 0, 131, 13, 1, 0, 0, 0, 132,
-		133, 5, 34, 0, 0, 133, 134, 5, 46, 0, 0, 134, 137, 3, 16, 8, 0, 135, 136,
-		5, 50, 0, 0, 136, 138, 3, 50, 25, 0, 137, 135, 1, 0, 0, 0, 137, 138, 1,
-		0, 0, 0, 138, 139, 1, 0, 0, 0, 139, 140, 5, 47, 0, 0, 140, 15, 1, 0, 0,
-		0, 141, 143, 5, 63, 0, 0, 142, 141, 1, 0, 0, 0, 142, 143, 1, 0, 0, 0, 143,
-		144, 1, 0, 0, 0, 144, 146, 5, 62, 0, 0, 145, 147, 3, 38, 19, 0, 146, 145,
-		1, 0, 0, 0, 146, 147, 1, 0, 0, 0, 147, 17, 1, 0, 0, 0, 148, 149, 7, 1,
-		0, 0, 149, 19, 1, 0, 0, 0, 150, 156, 5, 20, 0, 0, 151, 153, 5, 46, 0, 0,
-		152, 154, 3, 34, 17, 0, 153, 152, 1, 0, 0, 0, 153, 154, 1, 0, 0, 0, 154,
-		155, 1, 0, 0, 0, 155, 157, 5, 47, 0, 0, 156, 151, 1, 0, 0, 0, 156, 157,
-		1, 0, 0, 0, 157, 159, 1, 0, 0, 0, 158, 160, 3, 38, 19, 0, 159, 158, 1,
-		0, 0, 0, 159, 160, 1, 0, 0, 0, 160, 21, 1, 0, 0, 0, 161, 162, 5, 35, 0,
-		0, 162, 164, 5, 46, 0, 0, 163, 165, 3, 50, 25, 0, 164, 163, 1, 0, 0, 0,
-		164, 165, 1, 0, 0, 0, 165, 166, 1, 0, 0, 0, 166, 167, 5, 47, 0, 0, 167,
-		23, 1, 0, 0, 0, 168, 171, 3, 34, 17, 0, 169, 171, 3, 10, 5, 0, 170, 168,
-		1, 0, 0, 0, 170, 169, 1, 0, 0, 0, 171, 25, 1, 0, 0, 0, 172, 173, 5, 36,
-		0, 0, 173, 174, 5, 46, 0, 0, 174, 179, 3, 24, 12, 0, 175, 176, 5, 50, 0,
-		0, 176, 178, 3, 24, 12, 0, 177, 175, 1, 0, 0, 0, 178, 181, 1, 0, 0, 0,
-		179, 177, 1, 0, 0, 0, 179, 180, 1, 0, 0, 0, 180, 182, 1, 0, 0, 0, 181,
-		179, 1, 0, 0, 0, 182, 183, 5, 47, 0, 0, 183, 27, 1, 0, 0, 0, 184, 185,
-		5, 37, 0, 0, 185, 186, 5, 46, 0, 0, 186, 187, 3, 50, 25, 0, 187, 188, 5,
-		47, 0, 0, 188, 29, 1, 0, 0, 0, 189, 191, 3, 34, 17, 0, 190, 192, 7, 2,
-		0, 0, 191, 190, 1, 0, 0, 0, 191, 192, 1, 0, 0, 0, 192, 31, 1, 0, 0, 0,
-		193, 194, 5, 38, 0, 0, 194, 195, 5, 46, 0, 0, 195, 200, 3, 30, 15, 0, 196,
-		197, 5, 50, 0, 0, 197, 199, 3, 30, 15, 0, 198, 196, 1, 0, 0, 0, 199, 202,
-		1, 0, 0, 0, 200, 198, 1, 0, 0, 0, 200, 201, 1, 0, 0, 0, 201, 203, 1, 0,
-		0, 0, 202, 200, 1, 0, 0, 0, 203, 204, 5, 47, 0, 0, 204, 33, 1, 0, 0, 0,
-		205, 207, 5, 62, 0, 0, 206, 208, 5, 62, 0, 0, 207, 206, 1, 0, 0, 0, 207,
-		208, 1, 0, 0, 0, 208, 35, 1, 0, 0, 0, 209, 211, 3, 34, 17, 0, 210, 212,
-		3, 38, 19, 0, 211, 210, 1, 0, 0, 0, 211, 212, 1, 0, 0, 0, 212, 37, 1, 0,
-		0, 0, 213, 217, 5, 39, 0, 0, 214, 215, 5, 52, 0, 0, 215, 217, 7, 3, 0,
-		0, 216, 213, 1, 0, 0, 0, 216, 214, 1, 0, 0, 0, 217, 39, 1, 0, 0, 0, 218,
-		219, 5, 40, 0, 0, 219, 41, 1, 0, 0, 0, 220, 221, 5, 63, 0, 0, 221, 223,
-		5, 62, 0, 0, 222, 224, 3, 38, 19, 0, 223, 222, 1, 0, 0, 0, 223, 224, 1,
-		0, 0, 0, 224, 43, 1, 0, 0, 0, 225, 226, 5, 63, 0, 0, 226, 45, 1, 0, 0,
-		0, 227, 236, 5, 23, 0, 0, 228, 229, 5, 53, 0, 0, 229, 230, 5, 52, 0, 0,
-		230, 237, 5, 53, 0, 0, 231, 232, 5, 53, 0, 0, 232, 237, 5, 52, 0, 0, 233,
-		234, 5, 52, 0, 0, 234, 237, 5, 53, 0, 0, 235, 237, 5, 53, 0, 0, 236, 228,
-		1, 0, 0, 0, 236, 231, 1, 0, 0, 0, 236, 233, 1, 0, 0, 0, 236, 235, 1, 0,
-		0, 0, 236, 237, 1, 0, 0, 0, 237, 238, 1, 0, 0, 0, 238, 239, 5, 49, 0, 0,
-		239, 47, 1, 0, 0, 0, 240, 242, 3, 50, 25, 0, 241, 243, 3, 38, 19, 0, 242,
-		241, 1, 0, 0, 0, 242, 243, 1, 0, 0, 0, 243, 49, 1, 0, 0, 0, 244, 245, 6,
-		25, -1, 0, 245, 246, 5, 46, 0, 0, 246, 247, 3, 50, 25, 0, 247, 248, 5,
-		47, 0, 0, 248, 257, 1, 0, 0, 0, 249, 257, 3, 34, 17, 0, 250, 257, 3, 52,
-		26, 0, 251, 257, 3, 40, 20, 0, 252, 253, 3, 54, 27, 0, 253, 254, 3, 50,
-		25, 9, 254, 257, 1, 0, 0, 0, 255, 257, 3, 10, 5, 0, 256, 244, 1, 0, 0,
-		0, 256, 249, 1, 0, 0, 0, 256, 250, 1, 0, 0, 0, 256, 251, 1, 0, 0, 0, 256,
-		252, 1, 0, 0, 0, 256, 255, 1, 0, 0, 0, 257, 285, 1, 0, 0, 0, 258, 259,
-		10, 8, 0, 0, 259, 260, 5, 24, 0, 0, 260, 284, 3, 50, 25, 9, 261, 262, 10,
-		7, 0, 0, 262, 263, 7, 4, 0, 0, 263, 284, 3, 50, 25, 8, 264, 265, 10, 6,
-		0, 0, 265, 266, 7, 2, 0, 0, 266, 284, 3, 50, 25, 7, 267, 268, 10, 5, 0,
-		0, 268, 269, 7, 5, 0, 0, 269, 284, 3, 50, 25, 6, 270, 271, 10, 4, 0, 0,
-		271, 272, 7, 6, 0, 0, 272, 284, 3, 50, 25, 5, 273, 277, 10, 3, 0, 0, 274,
-		278, 5, 61, 0, 0, 275, 278, 5, 60, 0, 0, 276, 278, 1, 0, 0, 0, 277, 274,
-		1, 0, 0, 0, 277, 275, 1, 0, 0, 0, 277, 276, 1, 0, 0, 0, 278, 279, 1, 0,
-		0, 0, 279, 284, 3, 50, 25, 4, 280, 281, 10, 2, 0, 0, 281, 282, 5, 30, 0,
-		0, 282, 284, 3, 50, 25, 3, 283, 258, 1, 0, 0, 0, 283, 261, 1, 0, 0, 0,
-		283, 264, 1, 0, 0, 0, 283, 267, 1, 0, 0, 0, 283, 270, 1, 0, 0, 0, 283,
-		273, 1, 0, 0, 0, 283, 280, 1, 0, 0, 0, 284, 287, 1, 0, 0, 0, 285, 283,
-		1, 0, 0, 0, 285, 286, 1, 0, 0, 0, 286, 51, 1, 0, 0, 0, 287, 285, 1, 0,
-		0, 0, 288, 289, 7, 7, 0, 0, 289, 53, 1, 0, 0, 0, 290, 291, 7, 8, 0, 0,
-		291, 55, 1, 0, 0, 0, 31, 59, 66, 71, 77, 85, 93, 109, 113, 122, 126, 137,
-		142, 146, 153, 156, 159, 164, 170, 179, 191, 200, 207, 211, 216, 223, 236,
-		242, 256, 277, 283, 285,
+		1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1, 25, 1,
+		25, 5, 25, 279, 8, 25, 10, 25, 12, 25, 282, 9, 25, 1, 26, 1, 26, 1, 27,
+		1, 27, 1, 27, 0, 1, 50, 28, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22,
+		24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 0, 10,
+		2, 0, 3, 17, 33, 33, 1, 0, 18, 19, 1, 0, 21, 22, 3, 0, 40, 40, 43, 43,
+		64, 64, 2, 0, 2, 2, 25, 26, 1, 0, 27, 29, 1, 0, 56, 59, 1, 0, 60, 61, 3,
+		0, 41, 42, 53, 54, 64, 64, 2, 0, 21, 22, 31, 32, 313, 0, 56, 1, 0, 0, 0,
+		2, 76, 1, 0, 0, 0, 4, 84, 1, 0, 0, 0, 6, 105, 1, 0, 0, 0, 8, 107, 1, 0,
+		0, 0, 10, 111, 1, 0, 0, 0, 12, 126, 1, 0, 0, 0, 14, 128, 1, 0, 0, 0, 16,
+		138, 1, 0, 0, 0, 18, 144, 1, 0, 0, 0, 20, 149, 1, 0, 0, 0, 22, 160, 1,
+		0, 0, 0, 24, 169, 1, 0, 0, 0, 26, 171, 1, 0, 0, 0, 28, 183, 1, 0, 0, 0,
+		30, 188, 1, 0, 0, 0, 32, 192, 1, 0, 0, 0, 34, 204, 1, 0, 0, 0, 36, 208,
+		1, 0, 0, 0, 38, 215, 1, 0, 0, 0, 40, 217, 1, 0, 0, 0, 42, 219, 1, 0, 0,
+		0, 44, 224, 1, 0, 0, 0, 46, 226, 1, 0, 0, 0, 48, 239, 1, 0, 0, 0, 50, 255,
+		1, 0, 0, 0, 52, 283, 1, 0, 0, 0, 54, 285, 1, 0, 0, 0, 56, 65, 3, 2, 1,
+		0, 57, 59, 5, 1, 0, 0, 58, 57, 1, 0, 0, 0, 59, 60, 1, 0, 0, 0, 60, 58,
+		1, 0, 0, 0, 60, 61, 1, 0, 0, 0, 61, 62, 1, 0, 0, 0, 62, 64, 3, 2, 1, 0,
+		63, 58, 1, 0, 0, 0, 64, 67, 1, 0, 0, 0, 65, 63, 1, 0, 0, 0, 65, 66, 1,
+		0, 0, 0, 66, 71, 1, 0, 0, 0, 67, 65, 1, 0, 0, 0, 68, 70, 5, 1, 0, 0, 69,
+		68, 1, 0, 0, 0, 70, 73, 1, 0, 0, 0, 71, 69, 1, 0, 0, 0, 71, 72, 1, 0, 0,
+		0, 72, 74, 1, 0, 0, 0, 73, 71, 1, 0, 0, 0, 74, 75, 5, 0, 0, 1, 75, 1, 1,
+		0, 0, 0, 76, 81, 3, 4, 2, 0, 77, 78, 5, 51, 0, 0, 78, 80, 3, 4, 2, 0, 79,
+		77, 1, 0, 0, 0, 80, 83, 1, 0, 0, 0, 81, 79, 1, 0, 0, 0, 81, 82, 1, 0, 0,
+		0, 82, 3, 1, 0, 0, 0, 83, 81, 1, 0, 0, 0, 84, 89, 3, 6, 3, 0, 85, 86, 5,
+		50, 0, 0, 86, 88, 3, 6, 3, 0, 87, 85, 1, 0, 0, 0, 88, 91, 1, 0, 0, 0, 89,
+		87, 1, 0, 0, 0, 89, 90, 1, 0, 0, 0, 90, 5, 1, 0, 0, 0, 91, 89, 1, 0, 0,
+		0, 92, 106, 3, 42, 21, 0, 93, 106, 3, 44, 22, 0, 94, 106, 3, 36, 18, 0,
+		95, 106, 3, 14, 7, 0, 96, 106, 3, 26, 13, 0, 97, 106, 3, 28, 14, 0, 98,
+		106, 3, 32, 16, 0, 99, 106, 3, 46, 23, 0, 100, 106, 3, 18, 9, 0, 101, 106,
+		3, 20, 10, 0, 102, 106, 3, 22, 11, 0, 103, 106, 3, 8, 4, 0, 104, 106, 3,
+		48, 24, 0, 105, 92, 1, 0, 0, 0, 105, 93, 1, 0, 0, 0, 105, 94, 1, 0, 0,
+		0, 105, 95, 1, 0, 0, 0, 105, 96, 1, 0, 0, 0, 105, 97, 1, 0, 0, 0, 105,
+		98, 1, 0, 0, 0, 105, 99, 1, 0, 0, 0, 105, 100, 1, 0, 0, 0, 105, 101, 1,
+		0, 0, 0, 105, 102, 1, 0, 0, 0, 105, 103, 1, 0, 0, 0, 105, 104, 1, 0, 0,
+		0, 106, 7, 1, 0, 0, 0, 107, 109, 3, 10, 5, 0, 108, 110, 3, 38, 19, 0, 109,
+		108, 1, 0, 0, 0, 109, 110, 1, 0, 0, 0, 110, 9, 1, 0, 0, 0, 111, 112, 3,
+		12, 6, 0, 112, 122, 5, 46, 0, 0, 113, 118, 3, 50, 25, 0, 114, 115, 5, 50,
+		0, 0, 115, 117, 3, 50, 25, 0, 116, 114, 1, 0, 0, 0, 117, 120, 1, 0, 0,
+		0, 118, 116, 1, 0, 0, 0, 118, 119, 1, 0, 0, 0, 119, 123, 1, 0, 0, 0, 120,
+		118, 1, 0, 0, 0, 121, 123, 5, 2, 0, 0, 122, 113, 1, 0, 0, 0, 122, 121,
+		1, 0, 0, 0, 122, 123, 1, 0, 0, 0, 123, 124, 1, 0, 0, 0, 124, 125, 5, 47,
+		0, 0, 125, 11, 1, 0, 0, 0, 126, 127, 7, 0, 0, 0, 127, 13, 1, 0, 0, 0, 128,
+		129, 5, 34, 0, 0, 129, 130, 5, 46, 0, 0, 130, 133, 3, 16, 8, 0, 131, 132,
+		5, 50, 0, 0, 132, 134, 3, 50, 25, 0, 133, 131, 1, 0, 0, 0, 133, 134, 1,
+		0, 0, 0, 134, 135, 1, 0, 0, 0, 135, 136, 5, 47, 0, 0, 136, 15, 1, 0, 0,
+		0, 137, 139, 5, 63, 0, 0, 138, 137, 1, 0, 0, 0, 138, 139, 1, 0, 0, 0, 139,
+		140, 1, 0, 0, 0, 140, 142, 5, 62, 0, 0, 141, 143, 3, 38, 19, 0, 142, 141,
+		1, 0, 0, 0, 142, 143, 1, 0, 0, 0, 143, 17, 1, 0, 0, 0, 144, 147, 7, 1,
+		0, 0, 145, 146, 5, 46, 0, 0, 146, 148, 5, 47, 0, 0, 147, 145, 1, 0, 0,
+		0, 147, 148, 1, 0, 0, 0, 148, 19, 1, 0, 0, 0, 149, 155, 5, 20, 0, 0, 150,
+		152, 5, 46, 0, 0, 151, 153, 3, 34, 17, 0, 152, 151, 1, 0, 0, 0, 152, 153,
+		1, 0, 0, 0, 153, 154, 1, 0, 0, 0, 154, 156, 5, 47, 0, 0, 155, 150, 1, 0,
+		0, 0, 155, 156, 1, 0, 0, 0, 156, 158, 1, 0, 0, 0, 157, 159, 3, 38, 19,
+		0, 158, 157, 1, 0, 0, 0, 158, 159, 1, 0, 0, 0, 159, 21, 1, 0, 0, 0, 160,
+		161, 5, 35, 0, 0, 161, 163, 5, 46, 0, 0, 162, 164, 3, 50, 25, 0, 163, 162,
+		1, 0, 0, 0, 163, 164, 1, 0, 0, 0, 164, 165, 1, 0, 0, 0, 165, 166, 5, 47,
+		0, 0, 166, 23, 1, 0, 0, 0, 167, 170, 3, 34, 17, 0, 168, 170, 3, 10, 5,
+		0, 169, 167, 1, 0, 0, 0, 169, 168, 1, 0, 0, 0, 170, 25, 1, 0, 0, 0, 171,
+		172, 5, 36, 0, 0, 172, 173, 5, 46, 0, 0, 173, 178, 3, 24, 12, 0, 174, 175,
+		5, 50, 0, 0, 175, 177, 3, 24, 12, 0, 176, 174, 1, 0, 0, 0, 177, 180, 1,
+		0, 0, 0, 178, 176, 1, 0, 0, 0, 178, 179, 1, 0, 0, 0, 179, 181, 1, 0, 0,
+		0, 180, 178, 1, 0, 0, 0, 181, 182, 5, 47, 0, 0, 182, 27, 1, 0, 0, 0, 183,
+		184, 5, 37, 0, 0, 184, 185, 5, 46, 0, 0, 185, 186, 3, 50, 25, 0, 186, 187,
+		5, 47, 0, 0, 187, 29, 1, 0, 0, 0, 188, 190, 3, 34, 17, 0, 189, 191, 7,
+		2, 0, 0, 190, 189, 1, 0, 0, 0, 190, 191, 1, 0, 0, 0, 191, 31, 1, 0, 0,
+		0, 192, 193, 5, 38, 0, 0, 193, 194, 5, 46, 0, 0, 194, 199, 3, 30, 15, 0,
+		195, 196, 5, 50, 0, 0, 196, 198, 3, 30, 15, 0, 197, 195, 1, 0, 0, 0, 198,
+		201, 1, 0, 0, 0, 199, 197, 1, 0, 0, 0, 199, 200, 1, 0, 0, 0, 200, 202,
+		1, 0, 0, 0, 201, 199, 1, 0, 0, 0, 202, 203, 5, 47, 0, 0, 203, 33, 1, 0,
+		0, 0, 204, 206, 5, 62, 0, 0, 205, 207, 5, 62, 0, 0, 206, 205, 1, 0, 0,
+		0, 206, 207, 1, 0, 0, 0, 207, 35, 1, 0, 0, 0, 208, 210, 3, 34, 17, 0, 209,
+		211, 3, 38, 19, 0, 210, 209, 1, 0, 0, 0, 210, 211, 1, 0, 0, 0, 211, 37,
+		1, 0, 0, 0, 212, 216, 5, 39, 0, 0, 213, 214, 5, 52, 0, 0, 214, 216, 7,
+		3, 0, 0, 215, 212, 1, 0, 0, 0, 215, 213, 1, 0, 0, 0, 216, 39, 1, 0, 0,
+		0, 217, 218, 5, 40, 0, 0, 218, 41, 1, 0, 0, 0, 219, 220, 5, 63, 0, 0, 220,
+		222, 5, 62, 0, 0, 221, 223, 3, 38, 19, 0, 222, 221, 1, 0, 0, 0, 222, 223,
+		1, 0, 0, 0, 223, 43, 1, 0, 0, 0, 224, 225, 5, 63, 0, 0, 225, 45, 1, 0,
+		0, 0, 226, 235, 5, 23, 0, 0, 227, 228, 5, 53, 0, 0, 228, 229, 5, 52, 0,
+		0, 229, 236, 5, 53, 0, 0, 230, 231, 5, 53, 0, 0, 231, 236, 5, 52, 0, 0,
+		232, 233, 5, 52, 0, 0, 233, 236, 5, 53, 0, 0, 234, 236, 5, 53, 0, 0, 235,
+		227, 1, 0, 0, 0, 235, 230, 1, 0, 0, 0, 235, 232, 1, 0, 0, 0, 235, 234,
+		1, 0, 0, 0, 235, 236, 1, 0, 0, 0, 236, 237, 1, 0, 0, 0, 237, 238, 5, 49,
+		0, 0, 238, 47, 1, 0, 0, 0, 239, 241, 3, 50, 25, 0, 240, 242, 3, 38, 19,
+		0, 241, 240, 1, 0, 0, 0, 241, 242, 1, 0, 0, 0, 242, 49, 1, 0, 0, 0, 243,
+		244, 6, 25, -1, 0, 244, 245, 5, 46, 0, 0, 245, 246, 3, 50, 25, 0, 246,
+		247, 5, 47, 0, 0, 247, 256, 1, 0, 0, 0, 248, 256, 3, 34, 17, 0, 249, 256,
+		3, 52, 26, 0, 250, 256, 3, 40, 20, 0, 251, 252, 3, 54, 27, 0, 252, 253,
+		3, 50, 25, 9, 253, 256, 1, 0, 0, 0, 254, 256, 3, 10, 5, 0, 255, 243, 1,
+		0, 0, 0, 255, 248, 1, 0, 0, 0, 255, 249, 1, 0, 0, 0, 255, 250, 1, 0, 0,
+		0, 255, 251, 1, 0, 0, 0, 255, 254, 1, 0, 0, 0, 256, 280, 1, 0, 0, 0, 257,
+		258, 10, 8, 0, 0, 258, 259, 5, 24, 0, 0, 259, 279, 3, 50, 25, 9, 260, 261,
+		10, 7, 0, 0, 261, 262, 7, 4, 0, 0, 262, 279, 3, 50, 25, 8, 263, 264, 10,
+		6, 0, 0, 264, 265, 7, 2, 0, 0, 265, 279, 3, 50, 25, 7, 266, 267, 10, 5,
+		0, 0, 267, 268, 7, 5, 0, 0, 268, 279, 3, 50, 25, 6, 269, 270, 10, 4, 0,
+		0, 270, 271, 7, 6, 0, 0, 271, 279, 3, 50, 25, 5, 272, 273, 10, 3, 0, 0,
+		273, 274, 7, 7, 0, 0, 274, 279, 3, 50, 25, 4, 275, 276, 10, 2, 0, 0, 276,
+		277, 5, 30, 0, 0, 277, 279, 3, 50, 25, 3, 278, 257, 1, 0, 0, 0, 278, 260,
+		1, 0, 0, 0, 278, 263, 1, 0, 0, 0, 278, 266, 1, 0, 0, 0, 278, 269, 1, 0,
+		0, 0, 278, 272, 1, 0, 0, 0, 278, 275, 1, 0, 0, 0, 279, 282, 1, 0, 0, 0,
+		280, 278, 1, 0, 0, 0, 280, 281, 1, 0, 0, 0, 281, 51, 1, 0, 0, 0, 282, 280,
+		1, 0, 0, 0, 283, 284, 7, 8, 0, 0, 284, 53, 1, 0, 0, 0, 285, 286, 7, 9,
+		0, 0, 286, 55, 1, 0, 0, 0, 30, 60, 65, 71, 81, 89, 105, 109, 118, 122,
+		133, 138, 142, 147, 152, 155, 158, 163, 169, 178, 190, 199, 206, 210, 215,
+		222, 235, 241, 255, 278, 280,
 	}
 	deserializer := antlr.NewATNDeserializer(nil)
 	staticData.atn = deserializer.Deserialize(staticData.serializedATN)
@@ -298,7 +295,7 @@ const (
 
 // SLQParser rules.
 const (
-	SLQParserRULE_stmtList        = 0
+	SLQParserRULE_statement       = 0
 	SLQParserRULE_query           = 1
 	SLQParserRULE_segment         = 2
 	SLQParserRULE_element         = 3
@@ -328,8 +325,8 @@ const (
 	SLQParserRULE_unaryOperator   = 27
 )
 
-// IStmtListContext is an interface to support dynamic dispatch.
-type IStmtListContext interface {
+// IStatementContext is an interface to support dynamic dispatch.
+type IStatementContext interface {
 	antlr.ParserRuleContext
 
 	// GetParser returns the parser.
@@ -338,44 +335,45 @@ type IStmtListContext interface {
 	// Getter signatures
 	AllQuery() []IQueryContext
 	Query(i int) IQueryContext
+	EOF() antlr.TerminalNode
 
-	// IsStmtListContext differentiates from other interfaces.
-	IsStmtListContext()
+	// IsStatementContext differentiates from other interfaces.
+	IsStatementContext()
 }
 
-type StmtListContext struct {
-	parser antlr.Parser
+type StatementContext struct {
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
-func NewEmptyStmtListContext() *StmtListContext {
-	var p = new(StmtListContext)
+func NewEmptyStatementContext() *StatementContext {
+	var p = new(StatementContext)
 	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SLQParserRULE_stmtList
+	p.RuleIndex = SLQParserRULE_statement
 	return p
 }
 
-func InitEmptyStmtListContext(p *StmtListContext) {
+func InitEmptyStatementContext(p *StatementContext) {
 	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = SLQParserRULE_stmtList
+	p.RuleIndex = SLQParserRULE_statement
 }
 
-func (*StmtListContext) IsStmtListContext() {}
+func (*StatementContext) IsStatementContext() {}
 
-func NewStmtListContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *StmtListContext {
-	var p = new(StmtListContext)
+func NewStatementContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *StatementContext {
+	var p = new(StatementContext)
 
 	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
 
 	p.parser = parser
-	p.RuleIndex = SLQParserRULE_stmtList
+	p.RuleIndex = SLQParserRULE_statement
 
 	return p
 }
 
-func (s *StmtListContext) GetParser() antlr.Parser { return s.parser }
+func (s *StatementContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *StmtListContext) AllQuery() []IQueryContext {
+func (s *StatementContext) AllQuery() []IQueryContext {
 	children := s.GetChildren()
 	len := 0
 	for _, ctx := range children {
@@ -396,7 +394,7 @@ func (s *StmtListContext) AllQuery() []IQueryContext {
 	return tst
 }
 
-func (s *StmtListContext) Query(i int) IQueryContext {
+func (s *StatementContext) Query(i int) IQueryContext {
 	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
@@ -416,84 +414,64 @@ func (s *StmtListContext) Query(i int) IQueryContext {
 	return t.(IQueryContext)
 }
 
-func (s *StmtListContext) GetRuleContext() antlr.RuleContext {
+func (s *StatementContext) EOF() antlr.TerminalNode {
+	return s.GetToken(SLQParserEOF, 0)
+}
+
+func (s *StatementContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
 
-func (s *StmtListContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+func (s *StatementContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
 	return antlr.TreesStringTree(s, ruleNames, recog)
 }
 
-func (s *StmtListContext) EnterRule(listener antlr.ParseTreeListener) {
+func (s *StatementContext) EnterRule(listener antlr.ParseTreeListener) {
 	if listenerT, ok := listener.(SLQListener); ok {
-		listenerT.EnterStmtList(s)
+		listenerT.EnterStatement(s)
 	}
 }
 
-func (s *StmtListContext) ExitRule(listener antlr.ParseTreeListener) {
+func (s *StatementContext) ExitRule(listener antlr.ParseTreeListener) {
 	if listenerT, ok := listener.(SLQListener); ok {
-		listenerT.ExitStmtList(s)
+		listenerT.ExitStatement(s)
 	}
 }
 
-func (s *StmtListContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
+func (s *StatementContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
 	switch t := visitor.(type) {
 	case SLQVisitor:
-		return t.VisitStmtList(s)
+		return t.VisitStatement(s)
 
 	default:
 		return t.VisitChildren(s)
 	}
 }
 
-func (p *SLQParser) StmtList() (localctx IStmtListContext) {
-	localctx = NewStmtListContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 0, SLQParserRULE_stmtList)
+func (p *SLQParser) Statement() (localctx IStatementContext) {
+	localctx = NewStatementContext(p, p.GetParserRuleContext(), p.GetState())
+	p.EnterRule(localctx, 0, SLQParserRULE_statement)
 	var _la int
 
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(59)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-	_la = p.GetTokenStream().LA(1)
-
-	for _la == SLQParserT__0 {
-		{
-			p.SetState(56)
-			p.Match(SLQParserT__0)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-		p.SetState(61)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-	}
 	{
-		p.SetState(62)
+		p.SetState(56)
 		p.Query()
 	}
-	p.SetState(71)
+	p.SetState(65)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 2, p.GetParserRuleContext())
+	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			p.SetState(64)
+			p.SetState(58)
 			p.GetErrorHandler().Sync(p)
 			if p.HasError() {
 				goto errorExit
@@ -502,7 +480,7 @@ func (p *SLQParser) StmtList() (localctx IStmtListContext) {
 
 			for ok := true; ok; ok = _la == SLQParserT__0 {
 				{
-					p.SetState(63)
+					p.SetState(57)
 					p.Match(SLQParserT__0)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -510,7 +488,7 @@ func (p *SLQParser) StmtList() (localctx IStmtListContext) {
 					}
 				}
 
-				p.SetState(66)
+				p.SetState(60)
 				p.GetErrorHandler().Sync(p)
 				if p.HasError() {
 					goto errorExit
@@ -518,22 +496,22 @@ func (p *SLQParser) StmtList() (localctx IStmtListContext) {
 				_la = p.GetTokenStream().LA(1)
 			}
 			{
-				p.SetState(68)
+				p.SetState(62)
 				p.Query()
 			}
 
 		}
-		p.SetState(73)
+		p.SetState(67)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 2, p.GetParserRuleContext())
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 1, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 	}
-	p.SetState(77)
+	p.SetState(71)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -542,7 +520,7 @@ func (p *SLQParser) StmtList() (localctx IStmtListContext) {
 
 	for _la == SLQParserT__0 {
 		{
-			p.SetState(74)
+			p.SetState(68)
 			p.Match(SLQParserT__0)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -550,12 +528,20 @@ func (p *SLQParser) StmtList() (localctx IStmtListContext) {
 			}
 		}
 
-		p.SetState(79)
+		p.SetState(73)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
 		}
 		_la = p.GetTokenStream().LA(1)
+	}
+	{
+		p.SetState(74)
+		p.Match(SLQParserEOF)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -591,8 +577,8 @@ type IQueryContext interface {
 }
 
 type QueryContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyQueryContext() *QueryContext {
@@ -708,10 +694,10 @@ func (p *SLQParser) Query() (localctx IQueryContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(80)
+		p.SetState(76)
 		p.Segment()
 	}
-	p.SetState(85)
+	p.SetState(81)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -720,7 +706,7 @@ func (p *SLQParser) Query() (localctx IQueryContext) {
 
 	for _la == SLQParserPIPE {
 		{
-			p.SetState(81)
+			p.SetState(77)
 			p.Match(SLQParserPIPE)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -728,11 +714,11 @@ func (p *SLQParser) Query() (localctx IQueryContext) {
 			}
 		}
 		{
-			p.SetState(82)
+			p.SetState(78)
 			p.Segment()
 		}
 
-		p.SetState(87)
+		p.SetState(83)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -773,8 +759,8 @@ type ISegmentContext interface {
 }
 
 type SegmentContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptySegmentContext() *SegmentContext {
@@ -890,11 +876,11 @@ func (p *SLQParser) Segment() (localctx ISegmentContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(88)
+		p.SetState(84)
 		p.Element()
 	}
 
-	p.SetState(93)
+	p.SetState(89)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -903,7 +889,7 @@ func (p *SLQParser) Segment() (localctx ISegmentContext) {
 
 	for _la == SLQParserCOMMA {
 		{
-			p.SetState(89)
+			p.SetState(85)
 			p.Match(SLQParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -911,11 +897,11 @@ func (p *SLQParser) Segment() (localctx ISegmentContext) {
 			}
 		}
 		{
-			p.SetState(90)
+			p.SetState(86)
 			p.Element()
 		}
 
-		p.SetState(95)
+		p.SetState(91)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -965,8 +951,8 @@ type IElementContext interface {
 }
 
 type ElementContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyElementContext() *ElementContext {
@@ -1237,101 +1223,101 @@ func (s *ElementContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
 func (p *SLQParser) Element() (localctx IElementContext) {
 	localctx = NewElementContext(p, p.GetParserRuleContext(), p.GetState())
 	p.EnterRule(localctx, 6, SLQParserRULE_element)
-	p.SetState(109)
+	p.SetState(105)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 6, p.GetParserRuleContext()) {
+	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(96)
+			p.SetState(92)
 			p.HandleTable()
 		}
 
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(97)
+			p.SetState(93)
 			p.Handle()
 		}
 
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(98)
+			p.SetState(94)
 			p.SelectorElement()
 		}
 
 	case 4:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(99)
+			p.SetState(95)
 			p.Join()
 		}
 
 	case 5:
 		p.EnterOuterAlt(localctx, 5)
 		{
-			p.SetState(100)
+			p.SetState(96)
 			p.GroupBy()
 		}
 
 	case 6:
 		p.EnterOuterAlt(localctx, 6)
 		{
-			p.SetState(101)
+			p.SetState(97)
 			p.Having()
 		}
 
 	case 7:
 		p.EnterOuterAlt(localctx, 7)
 		{
-			p.SetState(102)
+			p.SetState(98)
 			p.OrderBy()
 		}
 
 	case 8:
 		p.EnterOuterAlt(localctx, 8)
 		{
-			p.SetState(103)
+			p.SetState(99)
 			p.RowRange()
 		}
 
 	case 9:
 		p.EnterOuterAlt(localctx, 9)
 		{
-			p.SetState(104)
+			p.SetState(100)
 			p.UniqueFunc()
 		}
 
 	case 10:
 		p.EnterOuterAlt(localctx, 10)
 		{
-			p.SetState(105)
+			p.SetState(101)
 			p.CountFunc()
 		}
 
 	case 11:
 		p.EnterOuterAlt(localctx, 11)
 		{
-			p.SetState(106)
+			p.SetState(102)
 			p.Where()
 		}
 
 	case 12:
 		p.EnterOuterAlt(localctx, 12)
 		{
-			p.SetState(107)
+			p.SetState(103)
 			p.FuncElement()
 		}
 
 	case 13:
 		p.EnterOuterAlt(localctx, 13)
 		{
-			p.SetState(108)
+			p.SetState(104)
 			p.ExprElement()
 		}
 
@@ -1370,8 +1356,8 @@ type IFuncElementContext interface {
 }
 
 type FuncElementContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyFuncElementContext() *FuncElementContext {
@@ -1470,10 +1456,10 @@ func (p *SLQParser) FuncElement() (localctx IFuncElementContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(111)
+		p.SetState(107)
 		p.Func_()
 	}
-	p.SetState(113)
+	p.SetState(109)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1482,7 +1468,7 @@ func (p *SLQParser) FuncElement() (localctx IFuncElementContext) {
 
 	if _la == SLQParserALIAS_RESERVED || _la == SLQParserCOLON {
 		{
-			p.SetState(112)
+			p.SetState(108)
 			p.Alias()
 		}
 
@@ -1524,8 +1510,8 @@ type IFuncContext interface {
 }
 
 type FuncContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyFuncContext() *FuncContext {
@@ -1665,18 +1651,18 @@ func (p *SLQParser) Func_() (localctx IFuncContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(115)
+		p.SetState(111)
 		p.FuncName()
 	}
 	{
-		p.SetState(116)
+		p.SetState(112)
 		p.Match(SLQParserLPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(126)
+	p.SetState(122)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1684,10 +1670,10 @@ func (p *SLQParser) Func_() (localctx IFuncContext) {
 	switch p.GetTokenStream().LA(1) {
 	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserT__20, SLQParserT__21, SLQParserT__30, SLQParserT__31, SLQParserPROPRIETARY_FUNC_NAME, SLQParserARG, SLQParserBOOL, SLQParserNULL, SLQParserLPAR, SLQParserNN, SLQParserNUMBER, SLQParserNAME, SLQParserSTRING:
 		{
-			p.SetState(117)
+			p.SetState(113)
 			p.expr(0)
 		}
-		p.SetState(122)
+		p.SetState(118)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -1696,7 +1682,7 @@ func (p *SLQParser) Func_() (localctx IFuncContext) {
 
 		for _la == SLQParserCOMMA {
 			{
-				p.SetState(118)
+				p.SetState(114)
 				p.Match(SLQParserCOMMA)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -1704,11 +1690,11 @@ func (p *SLQParser) Func_() (localctx IFuncContext) {
 				}
 			}
 			{
-				p.SetState(119)
+				p.SetState(115)
 				p.expr(0)
 			}
 
-			p.SetState(124)
+			p.SetState(120)
 			p.GetErrorHandler().Sync(p)
 			if p.HasError() {
 				goto errorExit
@@ -1718,7 +1704,7 @@ func (p *SLQParser) Func_() (localctx IFuncContext) {
 
 	case SLQParserT__1:
 		{
-			p.SetState(125)
+			p.SetState(121)
 			p.Match(SLQParserT__1)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1731,7 +1717,7 @@ func (p *SLQParser) Func_() (localctx IFuncContext) {
 	default:
 	}
 	{
-		p.SetState(128)
+		p.SetState(124)
 		p.Match(SLQParserRPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1769,8 +1755,8 @@ type IFuncNameContext interface {
 }
 
 type FuncNameContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyFuncNameContext() *FuncNameContext {
@@ -1841,7 +1827,7 @@ func (p *SLQParser) FuncName() (localctx IFuncNameContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(130)
+		p.SetState(126)
 		_la = p.GetTokenStream().LA(1)
 
 		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8590196728) != 0) {
@@ -1887,8 +1873,8 @@ type IJoinContext interface {
 }
 
 type JoinContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyJoinContext() *JoinContext {
@@ -2003,7 +1989,7 @@ func (p *SLQParser) Join() (localctx IJoinContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(132)
+		p.SetState(128)
 		p.Match(SLQParserJOIN_TYPE)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2011,7 +1997,7 @@ func (p *SLQParser) Join() (localctx IJoinContext) {
 		}
 	}
 	{
-		p.SetState(133)
+		p.SetState(129)
 		p.Match(SLQParserLPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2019,10 +2005,10 @@ func (p *SLQParser) Join() (localctx IJoinContext) {
 		}
 	}
 	{
-		p.SetState(134)
+		p.SetState(130)
 		p.JoinTable()
 	}
-	p.SetState(137)
+	p.SetState(133)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2031,7 +2017,7 @@ func (p *SLQParser) Join() (localctx IJoinContext) {
 
 	if _la == SLQParserCOMMA {
 		{
-			p.SetState(135)
+			p.SetState(131)
 			p.Match(SLQParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -2039,13 +2025,13 @@ func (p *SLQParser) Join() (localctx IJoinContext) {
 			}
 		}
 		{
-			p.SetState(136)
+			p.SetState(132)
 			p.expr(0)
 		}
 
 	}
 	{
-		p.SetState(139)
+		p.SetState(135)
 		p.Match(SLQParserRPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2085,8 +2071,8 @@ type IJoinTableContext interface {
 }
 
 type JoinTableContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyJoinTableContext() *JoinTableContext {
@@ -2176,7 +2162,7 @@ func (p *SLQParser) JoinTable() (localctx IJoinTableContext) {
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(142)
+	p.SetState(138)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2185,7 +2171,7 @@ func (p *SLQParser) JoinTable() (localctx IJoinTableContext) {
 
 	if _la == SLQParserHANDLE {
 		{
-			p.SetState(141)
+			p.SetState(137)
 			p.Match(SLQParserHANDLE)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -2195,14 +2181,14 @@ func (p *SLQParser) JoinTable() (localctx IJoinTableContext) {
 
 	}
 	{
-		p.SetState(144)
+		p.SetState(140)
 		p.Match(SLQParserNAME)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(146)
+	p.SetState(142)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2211,7 +2197,7 @@ func (p *SLQParser) JoinTable() (localctx IJoinTableContext) {
 
 	if _la == SLQParserALIAS_RESERVED || _la == SLQParserCOLON {
 		{
-			p.SetState(145)
+			p.SetState(141)
 			p.Alias()
 		}
 
@@ -2238,13 +2224,18 @@ type IUniqueFuncContext interface {
 
 	// GetParser returns the parser.
 	GetParser() antlr.Parser
+
+	// Getter signatures
+	LPAR() antlr.TerminalNode
+	RPAR() antlr.TerminalNode
+
 	// IsUniqueFuncContext differentiates from other interfaces.
 	IsUniqueFuncContext()
 }
 
 type UniqueFuncContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyUniqueFuncContext() *UniqueFuncContext {
@@ -2273,6 +2264,15 @@ func NewUniqueFuncContext(parser antlr.Parser, parent antlr.ParserRuleContext, i
 }
 
 func (s *UniqueFuncContext) GetParser() antlr.Parser { return s.parser }
+
+func (s *UniqueFuncContext) LPAR() antlr.TerminalNode {
+	return s.GetToken(SLQParserLPAR, 0)
+}
+
+func (s *UniqueFuncContext) RPAR() antlr.TerminalNode {
+	return s.GetToken(SLQParserRPAR, 0)
+}
+
 func (s *UniqueFuncContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
@@ -2310,7 +2310,7 @@ func (p *SLQParser) UniqueFunc() (localctx IUniqueFuncContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(148)
+		p.SetState(144)
 		_la = p.GetTokenStream().LA(1)
 
 		if !(_la == SLQParserT__17 || _la == SLQParserT__18) {
@@ -2319,6 +2319,32 @@ func (p *SLQParser) UniqueFunc() (localctx IUniqueFuncContext) {
 			p.GetErrorHandler().ReportMatch(p)
 			p.Consume()
 		}
+	}
+	p.SetState(147)
+	p.GetErrorHandler().Sync(p)
+	if p.HasError() {
+		goto errorExit
+	}
+	_la = p.GetTokenStream().LA(1)
+
+	if _la == SLQParserLPAR {
+		{
+			p.SetState(145)
+			p.Match(SLQParserLPAR)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(146)
+			p.Match(SLQParserRPAR)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+
 	}
 
 errorExit:
@@ -2354,8 +2380,8 @@ type ICountFuncContext interface {
 }
 
 type CountFuncContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyCountFuncContext() *CountFuncContext {
@@ -2462,14 +2488,14 @@ func (p *SLQParser) CountFunc() (localctx ICountFuncContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(150)
+		p.SetState(149)
 		p.Match(SLQParserT__19)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(156)
+	p.SetState(155)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2478,14 +2504,14 @@ func (p *SLQParser) CountFunc() (localctx ICountFuncContext) {
 
 	if _la == SLQParserLPAR {
 		{
-			p.SetState(151)
+			p.SetState(150)
 			p.Match(SLQParserLPAR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		p.SetState(153)
+		p.SetState(152)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -2494,13 +2520,13 @@ func (p *SLQParser) CountFunc() (localctx ICountFuncContext) {
 
 		if _la == SLQParserNAME {
 			{
-				p.SetState(152)
+				p.SetState(151)
 				p.Selector()
 			}
 
 		}
 		{
-			p.SetState(155)
+			p.SetState(154)
 			p.Match(SLQParserRPAR)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -2509,7 +2535,7 @@ func (p *SLQParser) CountFunc() (localctx ICountFuncContext) {
 		}
 
 	}
-	p.SetState(159)
+	p.SetState(158)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2518,7 +2544,7 @@ func (p *SLQParser) CountFunc() (localctx ICountFuncContext) {
 
 	if _la == SLQParserALIAS_RESERVED || _la == SLQParserCOLON {
 		{
-			p.SetState(158)
+			p.SetState(157)
 			p.Alias()
 		}
 
@@ -2557,8 +2583,8 @@ type IWhereContext interface {
 }
 
 type WhereContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyWhereContext() *WhereContext {
@@ -2653,7 +2679,7 @@ func (p *SLQParser) Where() (localctx IWhereContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(161)
+		p.SetState(160)
 		p.Match(SLQParserWHERE)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2661,14 +2687,14 @@ func (p *SLQParser) Where() (localctx IWhereContext) {
 		}
 	}
 	{
-		p.SetState(162)
+		p.SetState(161)
 		p.Match(SLQParserLPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(164)
+	p.SetState(163)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2677,13 +2703,13 @@ func (p *SLQParser) Where() (localctx IWhereContext) {
 
 	if (int64((_la-3)) & ^0x3f) == 0 && ((int64(1)<<(_la-3))&2885691221283209215) != 0 {
 		{
-			p.SetState(163)
+			p.SetState(162)
 			p.expr(0)
 		}
 
 	}
 	{
-		p.SetState(166)
+		p.SetState(165)
 		p.Match(SLQParserRPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2722,8 +2748,8 @@ type IGroupByTermContext interface {
 }
 
 type GroupByTermContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyGroupByTermContext() *GroupByTermContext {
@@ -2818,7 +2844,7 @@ func (s *GroupByTermContext) Accept(visitor antlr.ParseTreeVisitor) interface{} 
 func (p *SLQParser) GroupByTerm() (localctx IGroupByTermContext) {
 	localctx = NewGroupByTermContext(p, p.GetParserRuleContext(), p.GetState())
 	p.EnterRule(localctx, 24, SLQParserRULE_groupByTerm)
-	p.SetState(170)
+	p.SetState(169)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2828,14 +2854,14 @@ func (p *SLQParser) GroupByTerm() (localctx IGroupByTermContext) {
 	case SLQParserNAME:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(168)
+			p.SetState(167)
 			p.Selector()
 		}
 
 	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserPROPRIETARY_FUNC_NAME:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(169)
+			p.SetState(168)
 			p.Func_()
 		}
 
@@ -2880,8 +2906,8 @@ type IGroupByContext interface {
 }
 
 type GroupByContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyGroupByContext() *GroupByContext {
@@ -3009,7 +3035,7 @@ func (p *SLQParser) GroupBy() (localctx IGroupByContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(172)
+		p.SetState(171)
 		p.Match(SLQParserGROUP_BY)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3017,7 +3043,7 @@ func (p *SLQParser) GroupBy() (localctx IGroupByContext) {
 		}
 	}
 	{
-		p.SetState(173)
+		p.SetState(172)
 		p.Match(SLQParserLPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3025,10 +3051,10 @@ func (p *SLQParser) GroupBy() (localctx IGroupByContext) {
 		}
 	}
 	{
-		p.SetState(174)
+		p.SetState(173)
 		p.GroupByTerm()
 	}
-	p.SetState(179)
+	p.SetState(178)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -3037,7 +3063,7 @@ func (p *SLQParser) GroupBy() (localctx IGroupByContext) {
 
 	for _la == SLQParserCOMMA {
 		{
-			p.SetState(175)
+			p.SetState(174)
 			p.Match(SLQParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3045,11 +3071,11 @@ func (p *SLQParser) GroupBy() (localctx IGroupByContext) {
 			}
 		}
 		{
-			p.SetState(176)
+			p.SetState(175)
 			p.GroupByTerm()
 		}
 
-		p.SetState(181)
+		p.SetState(180)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -3057,7 +3083,7 @@ func (p *SLQParser) GroupBy() (localctx IGroupByContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 	{
-		p.SetState(182)
+		p.SetState(181)
 		p.Match(SLQParserRPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3098,8 +3124,8 @@ type IHavingContext interface {
 }
 
 type HavingContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyHavingContext() *HavingContext {
@@ -3192,7 +3218,7 @@ func (p *SLQParser) Having() (localctx IHavingContext) {
 	p.EnterRule(localctx, 28, SLQParserRULE_having)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(184)
+		p.SetState(183)
 		p.Match(SLQParserHAVING)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3200,7 +3226,7 @@ func (p *SLQParser) Having() (localctx IHavingContext) {
 		}
 	}
 	{
-		p.SetState(185)
+		p.SetState(184)
 		p.Match(SLQParserLPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3208,11 +3234,11 @@ func (p *SLQParser) Having() (localctx IHavingContext) {
 		}
 	}
 	{
-		p.SetState(186)
+		p.SetState(185)
 		p.expr(0)
 	}
 	{
-		p.SetState(187)
+		p.SetState(186)
 		p.Match(SLQParserRPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3250,8 +3276,8 @@ type IOrderByTermContext interface {
 }
 
 type OrderByTermContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyOrderByTermContext() *OrderByTermContext {
@@ -3334,10 +3360,10 @@ func (p *SLQParser) OrderByTerm() (localctx IOrderByTermContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(189)
+		p.SetState(188)
 		p.Selector()
 	}
-	p.SetState(191)
+	p.SetState(190)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -3346,7 +3372,7 @@ func (p *SLQParser) OrderByTerm() (localctx IOrderByTermContext) {
 
 	if _la == SLQParserT__20 || _la == SLQParserT__21 {
 		{
-			p.SetState(190)
+			p.SetState(189)
 			_la = p.GetTokenStream().LA(1)
 
 			if !(_la == SLQParserT__20 || _la == SLQParserT__21) {
@@ -3395,8 +3421,8 @@ type IOrderByContext interface {
 }
 
 type OrderByContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyOrderByContext() *OrderByContext {
@@ -3524,7 +3550,7 @@ func (p *SLQParser) OrderBy() (localctx IOrderByContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(193)
+		p.SetState(192)
 		p.Match(SLQParserORDER_BY)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3532,7 +3558,7 @@ func (p *SLQParser) OrderBy() (localctx IOrderByContext) {
 		}
 	}
 	{
-		p.SetState(194)
+		p.SetState(193)
 		p.Match(SLQParserLPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3540,10 +3566,10 @@ func (p *SLQParser) OrderBy() (localctx IOrderByContext) {
 		}
 	}
 	{
-		p.SetState(195)
+		p.SetState(194)
 		p.OrderByTerm()
 	}
-	p.SetState(200)
+	p.SetState(199)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -3552,7 +3578,7 @@ func (p *SLQParser) OrderBy() (localctx IOrderByContext) {
 
 	for _la == SLQParserCOMMA {
 		{
-			p.SetState(196)
+			p.SetState(195)
 			p.Match(SLQParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3560,11 +3586,11 @@ func (p *SLQParser) OrderBy() (localctx IOrderByContext) {
 			}
 		}
 		{
-			p.SetState(197)
+			p.SetState(196)
 			p.OrderByTerm()
 		}
 
-		p.SetState(202)
+		p.SetState(201)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -3572,7 +3598,7 @@ func (p *SLQParser) OrderBy() (localctx IOrderByContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 	{
-		p.SetState(203)
+		p.SetState(202)
 		p.Match(SLQParserRPAR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3611,8 +3637,8 @@ type ISelectorContext interface {
 }
 
 type SelectorContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptySelectorContext() *SelectorContext {
@@ -3685,19 +3711,19 @@ func (p *SLQParser) Selector() (localctx ISelectorContext) {
 	p.EnterRule(localctx, 34, SLQParserRULE_selector)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(205)
+		p.SetState(204)
 		p.Match(SLQParserNAME)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(207)
+	p.SetState(206)
 	p.GetErrorHandler().Sync(p)
 
 	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext()) == 1 {
 		{
-			p.SetState(206)
+			p.SetState(205)
 			p.Match(SLQParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3740,8 +3766,8 @@ type ISelectorElementContext interface {
 }
 
 type SelectorElementContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptySelectorElementContext() *SelectorElementContext {
@@ -3840,11 +3866,11 @@ func (p *SLQParser) SelectorElement() (localctx ISelectorElementContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(209)
+		p.SetState(208)
 		p.Selector()
 	}
 
-	p.SetState(211)
+	p.SetState(210)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -3853,7 +3879,7 @@ func (p *SLQParser) SelectorElement() (localctx ISelectorElementContext) {
 
 	if _la == SLQParserALIAS_RESERVED || _la == SLQParserCOLON {
 		{
-			p.SetState(210)
+			p.SetState(209)
 			p.Alias()
 		}
 
@@ -3893,8 +3919,8 @@ type IAliasContext interface {
 }
 
 type AliasContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyAliasContext() *AliasContext {
@@ -3979,7 +4005,7 @@ func (p *SLQParser) Alias() (localctx IAliasContext) {
 	p.EnterRule(localctx, 38, SLQParserRULE_alias)
 	var _la int
 
-	p.SetState(216)
+	p.SetState(215)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -3989,7 +4015,7 @@ func (p *SLQParser) Alias() (localctx IAliasContext) {
 	case SLQParserALIAS_RESERVED:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(213)
+			p.SetState(212)
 			p.Match(SLQParserALIAS_RESERVED)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4000,7 +4026,7 @@ func (p *SLQParser) Alias() (localctx IAliasContext) {
 	case SLQParserCOLON:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(214)
+			p.SetState(213)
 			p.Match(SLQParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4008,7 +4034,7 @@ func (p *SLQParser) Alias() (localctx IAliasContext) {
 			}
 		}
 		{
-			p.SetState(215)
+			p.SetState(214)
 			_la = p.GetTokenStream().LA(1)
 
 			if !((int64((_la-40)) & ^0x3f) == 0 && ((int64(1)<<(_la-40))&16777225) != 0) {
@@ -4054,8 +4080,8 @@ type IArgContext interface {
 }
 
 type ArgContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyArgContext() *ArgContext {
@@ -4124,7 +4150,7 @@ func (p *SLQParser) Arg() (localctx IArgContext) {
 	p.EnterRule(localctx, 40, SLQParserRULE_arg)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(218)
+		p.SetState(217)
 		p.Match(SLQParserARG)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -4164,8 +4190,8 @@ type IHandleTableContext interface {
 }
 
 type HandleTableContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyHandleTableContext() *HandleTableContext {
@@ -4256,7 +4282,7 @@ func (p *SLQParser) HandleTable() (localctx IHandleTableContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(220)
+		p.SetState(219)
 		p.Match(SLQParserHANDLE)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -4264,14 +4290,14 @@ func (p *SLQParser) HandleTable() (localctx IHandleTableContext) {
 		}
 	}
 	{
-		p.SetState(221)
+		p.SetState(220)
 		p.Match(SLQParserNAME)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(223)
+	p.SetState(222)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -4280,7 +4306,7 @@ func (p *SLQParser) HandleTable() (localctx IHandleTableContext) {
 
 	if _la == SLQParserALIAS_RESERVED || _la == SLQParserCOLON {
 		{
-			p.SetState(222)
+			p.SetState(221)
 			p.Alias()
 		}
 
@@ -4316,8 +4342,8 @@ type IHandleContext interface {
 }
 
 type HandleContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyHandleContext() *HandleContext {
@@ -4386,7 +4412,7 @@ func (p *SLQParser) Handle() (localctx IHandleContext) {
 	p.EnterRule(localctx, 44, SLQParserRULE_handle)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(225)
+		p.SetState(224)
 		p.Match(SLQParserHANDLE)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -4427,8 +4453,8 @@ type IRowRangeContext interface {
 }
 
 type RowRangeContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyRowRangeContext() *RowRangeContext {
@@ -4509,19 +4535,19 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 	p.EnterRule(localctx, 46, SLQParserRULE_rowRange)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(227)
+		p.SetState(226)
 		p.Match(SLQParserT__22)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(236)
+	p.SetState(235)
 	p.GetErrorHandler().Sync(p)
 
 	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext()) == 1 {
 		{
-			p.SetState(228)
+			p.SetState(227)
 			p.Match(SLQParserNN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4529,7 +4555,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 			}
 		}
 		{
-			p.SetState(229)
+			p.SetState(228)
 			p.Match(SLQParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4537,7 +4563,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 			}
 		}
 		{
-			p.SetState(230)
+			p.SetState(229)
 			p.Match(SLQParserNN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4549,7 +4575,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 		goto errorExit
 	} else if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext()) == 2 {
 		{
-			p.SetState(231)
+			p.SetState(230)
 			p.Match(SLQParserNN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4557,7 +4583,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 			}
 		}
 		{
-			p.SetState(232)
+			p.SetState(231)
 			p.Match(SLQParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4569,7 +4595,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 		goto errorExit
 	} else if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext()) == 3 {
 		{
-			p.SetState(233)
+			p.SetState(232)
 			p.Match(SLQParserCOLON)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4577,7 +4603,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 			}
 		}
 		{
-			p.SetState(234)
+			p.SetState(233)
 			p.Match(SLQParserNN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4589,7 +4615,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 		goto errorExit
 	} else if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext()) == 4 {
 		{
-			p.SetState(235)
+			p.SetState(234)
 			p.Match(SLQParserNN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4601,7 +4627,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 		goto errorExit
 	}
 	{
-		p.SetState(238)
+		p.SetState(237)
 		p.Match(SLQParserRBRA)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -4640,8 +4666,8 @@ type IExprElementContext interface {
 }
 
 type ExprElementContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyExprElementContext() *ExprElementContext {
@@ -4740,10 +4766,10 @@ func (p *SLQParser) ExprElement() (localctx IExprElementContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(240)
+		p.SetState(239)
 		p.expr(0)
 	}
-	p.SetState(242)
+	p.SetState(241)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -4752,7 +4778,7 @@ func (p *SLQParser) ExprElement() (localctx IExprElementContext) {
 
 	if _la == SLQParserALIAS_RESERVED || _la == SLQParserCOLON {
 		{
-			p.SetState(241)
+			p.SetState(240)
 			p.Alias()
 		}
 
@@ -4802,8 +4828,8 @@ type IExprContext interface {
 }
 
 type ExprContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyExprContext() *ExprContext {
@@ -5034,7 +5060,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(256)
+	p.SetState(255)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -5043,7 +5069,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 	switch p.GetTokenStream().LA(1) {
 	case SLQParserLPAR:
 		{
-			p.SetState(245)
+			p.SetState(244)
 			p.Match(SLQParserLPAR)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -5051,11 +5077,11 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 			}
 		}
 		{
-			p.SetState(246)
+			p.SetState(245)
 			p.expr(0)
 		}
 		{
-			p.SetState(247)
+			p.SetState(246)
 			p.Match(SLQParserRPAR)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -5065,35 +5091,35 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 
 	case SLQParserNAME:
 		{
-			p.SetState(249)
+			p.SetState(248)
 			p.Selector()
 		}
 
 	case SLQParserBOOL, SLQParserNULL, SLQParserNN, SLQParserNUMBER, SLQParserSTRING:
 		{
-			p.SetState(250)
+			p.SetState(249)
 			p.Literal()
 		}
 
 	case SLQParserARG:
 		{
-			p.SetState(251)
+			p.SetState(250)
 			p.Arg()
 		}
 
 	case SLQParserT__20, SLQParserT__21, SLQParserT__30, SLQParserT__31:
 		{
-			p.SetState(252)
+			p.SetState(251)
 			p.UnaryOperator()
 		}
 		{
-			p.SetState(253)
+			p.SetState(252)
 			p.expr(9)
 		}
 
 	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserPROPRIETARY_FUNC_NAME:
 		{
-			p.SetState(255)
+			p.SetState(254)
 			p.Func_()
 		}
 
@@ -5102,12 +5128,12 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 		goto errorExit
 	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
-	p.SetState(285)
+	p.SetState(280)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 30, p.GetParserRuleContext())
+	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 29, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5117,24 +5143,24 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
-			p.SetState(283)
+			p.SetState(278)
 			p.GetErrorHandler().Sync(p)
 			if p.HasError() {
 				goto errorExit
 			}
 
-			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 29, p.GetParserRuleContext()) {
+			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 28, p.GetParserRuleContext()) {
 			case 1:
 				localctx = NewExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, SLQParserRULE_expr)
-				p.SetState(258)
+				p.SetState(257)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 8)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 8)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(259)
+					p.SetState(258)
 					p.Match(SLQParserT__23)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -5142,21 +5168,21 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					}
 				}
 				{
-					p.SetState(260)
+					p.SetState(259)
 					p.expr(9)
 				}
 
 			case 2:
 				localctx = NewExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, SLQParserRULE_expr)
-				p.SetState(261)
+				p.SetState(260)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 7)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 7)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(262)
+					p.SetState(261)
 					_la = p.GetTokenStream().LA(1)
 
 					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&100663300) != 0) {
@@ -5167,21 +5193,21 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					}
 				}
 				{
-					p.SetState(263)
+					p.SetState(262)
 					p.expr(8)
 				}
 
 			case 3:
 				localctx = NewExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, SLQParserRULE_expr)
-				p.SetState(264)
+				p.SetState(263)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 6)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 6)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(265)
+					p.SetState(264)
 					_la = p.GetTokenStream().LA(1)
 
 					if !(_la == SLQParserT__20 || _la == SLQParserT__21) {
@@ -5192,21 +5218,21 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					}
 				}
 				{
-					p.SetState(266)
+					p.SetState(265)
 					p.expr(7)
 				}
 
 			case 4:
 				localctx = NewExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, SLQParserRULE_expr)
-				p.SetState(267)
+				p.SetState(266)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 5)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 5)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(268)
+					p.SetState(267)
 					_la = p.GetTokenStream().LA(1)
 
 					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&939524096) != 0) {
@@ -5217,21 +5243,21 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					}
 				}
 				{
-					p.SetState(269)
+					p.SetState(268)
 					p.expr(6)
 				}
 
 			case 5:
 				localctx = NewExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, SLQParserRULE_expr)
-				p.SetState(270)
+				p.SetState(269)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 4)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 4)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(271)
+					p.SetState(270)
 					_la = p.GetTokenStream().LA(1)
 
 					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1080863910568919040) != 0) {
@@ -5242,68 +5268,46 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					}
 				}
 				{
-					p.SetState(272)
+					p.SetState(271)
 					p.expr(5)
 				}
 
 			case 6:
 				localctx = NewExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, SLQParserRULE_expr)
-				p.SetState(273)
+				p.SetState(272)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 3)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 3)", ""))
 					goto errorExit
 				}
-				p.SetState(277)
-				p.GetErrorHandler().Sync(p)
-				if p.HasError() {
-					goto errorExit
-				}
+				{
+					p.SetState(273)
+					_la = p.GetTokenStream().LA(1)
 
-				switch p.GetTokenStream().LA(1) {
-				case SLQParserEQ:
-					{
-						p.SetState(274)
-						p.Match(SLQParserEQ)
-						if p.HasError() {
-							// Recognition error - abort rule
-							goto errorExit
-						}
+					if !(_la == SLQParserNEQ || _la == SLQParserEQ) {
+						p.GetErrorHandler().RecoverInline(p)
+					} else {
+						p.GetErrorHandler().ReportMatch(p)
+						p.Consume()
 					}
-
-				case SLQParserNEQ:
-					{
-						p.SetState(275)
-						p.Match(SLQParserNEQ)
-						if p.HasError() {
-							// Recognition error - abort rule
-							goto errorExit
-						}
-					}
-
-				case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserT__20, SLQParserT__21, SLQParserT__30, SLQParserT__31, SLQParserPROPRIETARY_FUNC_NAME, SLQParserARG, SLQParserBOOL, SLQParserNULL, SLQParserLPAR, SLQParserNN, SLQParserNUMBER, SLQParserNAME, SLQParserSTRING:
-
-				default:
-					p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-					goto errorExit
 				}
 				{
-					p.SetState(279)
+					p.SetState(274)
 					p.expr(4)
 				}
 
 			case 7:
 				localctx = NewExprContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, SLQParserRULE_expr)
-				p.SetState(280)
+				p.SetState(275)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 2)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 2)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(281)
+					p.SetState(276)
 					p.Match(SLQParserT__29)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -5311,7 +5315,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					}
 				}
 				{
-					p.SetState(282)
+					p.SetState(277)
 					p.expr(3)
 				}
 
@@ -5320,12 +5324,12 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 			}
 
 		}
-		p.SetState(287)
+		p.SetState(282)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 30, p.GetParserRuleContext())
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 29, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5365,8 +5369,8 @@ type ILiteralContext interface {
 }
 
 type LiteralContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyLiteralContext() *LiteralContext {
@@ -5453,7 +5457,7 @@ func (p *SLQParser) Literal() (localctx ILiteralContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(288)
+		p.SetState(283)
 		_la = p.GetTokenStream().LA(1)
 
 		if !((int64((_la-41)) & ^0x3f) == 0 && ((int64(1)<<(_la-41))&8400899) != 0) {
@@ -5490,8 +5494,8 @@ type IUnaryOperatorContext interface {
 }
 
 type UnaryOperatorContext struct {
-	parser antlr.Parser
 	antlr.BaseParserRuleContext
+	parser antlr.Parser
 }
 
 func NewEmptyUnaryOperatorContext() *UnaryOperatorContext {
@@ -5557,7 +5561,7 @@ func (p *SLQParser) UnaryOperator() (localctx IUnaryOperatorContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(290)
+		p.SetState(285)
 		_la = p.GetTokenStream().LA(1)
 
 		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&6448742400) != 0) {

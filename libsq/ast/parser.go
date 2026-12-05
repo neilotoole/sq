@@ -39,7 +39,10 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 	parseErrs := &antlrErrorListener{name: "parser", log: log, input: input}
 	p.AddErrorListener(parseErrs)
 
-	qCtx := p.Query()
+	// Parse from the EOF-anchored statement rule rather than from query, so
+	// that tokens after a complete query are a syntax error instead of being
+	// silently dropped. See #1497.
+	stmt := p.Statement()
 	lexErrs.logDiagnostics()
 	parseErrs.logDiagnostics()
 	if err := lexErrs.error(); err != nil {
@@ -49,7 +52,15 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 		return nil, errz.Err(err)
 	}
 
-	return qCtx.(*slq.QueryContext), nil
+	if issues := checkStatement(stmt); len(issues) > 0 {
+		return nil, errz.Err(&ParseError{Input: input, Issues: issues})
+	}
+
+	qCtx, ok := stmt.Query(0).(*slq.QueryContext)
+	if !ok {
+		return nil, errorf("expected *slq.QueryContext, but got %T", stmt.Query(0))
+	}
+	return qCtx, nil
 }
 
 var _ antlr.ErrorListener = (*antlrErrorListener)(nil)
@@ -335,9 +346,10 @@ func (v *parseTreeVisitor) VisitElement(ctx *slq.ElementContext) any {
 	return v.VisitChildren(ctx)
 }
 
-// VisitStmtList implements slq.SLQVisitor.
-func (v *parseTreeVisitor) VisitStmtList(_ *slq.StmtListContext) any {
-	return nil // not using StmtList just yet
+// VisitStatement implements slq.SLQVisitor. It is never called: parseSLQ
+// returns the statement's query, and buildAST visits that.
+func (v *parseTreeVisitor) VisitStatement(_ *slq.StatementContext) any {
+	return nil
 }
 
 // VisitUnaryOperator implements slq.SLQVisitor.
