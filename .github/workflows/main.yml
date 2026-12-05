@@ -115,6 +115,69 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
 
+  test-race:
+    # The Go suite under the race detector (#1512). Data races (#1510, #1514)
+    # otherwise go unreported: a racy test usually passes. Linux only, as a
+    # separate job so test-nix keeps its speed. Like test-nix, it passes -short
+    # except on the nightly, release tags and dispatch. It doesn't gate publish:
+    # a race found at release time is fixed forward, not by holding the release.
+    runs-on: ubuntu-24.04
+
+    env:
+      FULL_RUN: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # Same DuckDB extension cache as test-nix; see there.
+      - name: Resolve DuckDB engine version
+        id: duckdb
+        shell: bash
+        run: echo "engine=$(go list -m -f '{{.Version}}' github.com/duckdb/duckdb-go/v2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache DuckDB extensions
+        uses: actions/cache@v6
+        with:
+          path: ~/.duckdb/extensions
+          key: duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-${{ hashFiles('drivers/duckdb/**/*_test.go') }}
+          restore-keys: |
+            duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-
+
+      - name: "Go tests (-race)"
+        shell: bash
+        run: |
+          # pipefail so a `go test` failure isn't masked by the `| tee` below.
+          set -eo pipefail
+
+          test_args=()
+          if [ "${FULL_RUN}" != "true" ]; then
+            test_args=(-short)
+          fi
+
+          go test -race -tags '${{ env.BUILD_TAGS }}' -timeout 30m -json \
+            "${test_args[@]}" ./... | tee gotest.out.json
+
+      - name: "Test output"
+        if: always()
+        shell: bash
+        run: |
+          set -e
+          go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
+          tparse -all -sort=elapsed -file gotest.out.json
+
+          # The race detector fails a test that races even if its assertions
+          # pass, and tparse shows that failure. Count the reports here too.
+          races="$(grep -c 'WARNING: DATA RACE' gotest.out.json || true)"
+          echo "Data race reports: ${races}"
+
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
     # CGO/SQLite breakage) and run only the focused smoke suite. Runs on every

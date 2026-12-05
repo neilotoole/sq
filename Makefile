@@ -81,6 +81,11 @@ test-short: ## Run tests with -short (skips long-running / container-backed test
 	@# See: https://pkg.go.dev/testing#Short
 	@go test -short -tags "$(BUILD_TAGS)" ./...
 
+.PHONY: test-race
+test-race: ## Run tests with -short under the race detector (slower; needs cgo).
+	@# See: https://go.dev/doc/articles/race_detector
+	@go test -race -short -tags "$(BUILD_TAGS)" ./...
+
 .PHONY: build
 build: ## Build the sq binary for the local platform to dist/sq.
 	@mkdir -p dist
