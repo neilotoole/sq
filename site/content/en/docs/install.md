@@ -57,8 +57,10 @@ go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlit
 ```
 
 A binary installed this way reports its version as `v0.0.0-dev`, so `sq version` always shows that
-an update is available. To get a stamped version, build from a clone with `make install`, which sets
-the build tags and the version ldflags.
+an update is available. To get a stamped version, build with `make install` from a clone with its
+tags, which sets the build tags and the version ldflags. If no release tag is reachable from the
+checked-out commit, as in a clone made with `--no-tags` or a shallow clone that stops before the
+last release tag, the build also reports `v0.0.0-dev`.
 
 ## Binaries
 
@@ -85,9 +87,22 @@ from source. To skip the build, download the `macos-amd64` binary from
 Requires [scoop](http://scoop.sh).
 
 ```shell
-scoop bucket add sq https://github.com/neilotoole/sq
 scoop install sq
 ```
+
+{{< alert icon="👉" >}}
+`sq` is in Scoop's default
+[main bucket](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json). The old
+`neilotoole/sq` bucket is deprecated and will stop receiving updates. If `scoop list sq` shows
+`sq` in the Source column, you installed from the old bucket. Switch to `main`:
+
+```shell
+scoop uninstall sq
+scoop bucket rm sq
+scoop install sq
+```
+
+{{< /alert >}}
 
 Scoop doesn't install shell completion. See [`sq completion powershell`](/docs/cmd/completion-powershell)
 to set it up. That page also explains why, in PowerShell, you write a handle as `` `@sakila ``

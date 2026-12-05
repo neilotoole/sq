@@ -72,6 +72,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   it`, and one to a server with a self-signed certificate, such as MySQL's auto-generated one,
   fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
   TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
+- [#1520]: `sq inspect` is several times faster on a SQLite or rqlite database with many tables. On
+  a 512-table database, it took about a tenth as long as before.
+
+- [#1446]: On Windows, install `sq` from Scoop's default `main` bucket with `scoop install sq`. The
+  `neilotoole/sq` Scoop bucket is deprecated and will stop receiving updates. If `scoop list sq`
+  shows `sq` in the Source column, you installed from that bucket. To switch, run
+  `scoop uninstall sq`, then `scoop bucket rm sq`, then `scoop install sq`. See
+  [install](https://sq.io/docs/install#windows).
 
 - [#1365]: JSON output writes an invalid UTF-8 byte in a string as the replacement character `�`
   itself, instead of the escape `\ufffd`, as Go's `encoding/json` does. Both decode to the same
@@ -155,6 +163,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1500]: Building `sq` with `make` failed on macOS with Xcode 14 or older, with
   `ld: unknown option: -no_warn_duplicate_libraries`. This broke the MacPorts `sq` port on macOS 12
   and 13 from v0.48.11 on.
+- [#1501]: [`--insert`](https://sq.io/docs/output#insert) into a ClickHouse table could fail when
+  the inserted columns' names held parentheses that the ClickHouse Go client can't read back from
+  the column list: ones that don't pair up, such as `col)q`, that nest, such as `f((x))`, or a `(`
+  after a space, such as `f (x)`. Inserting all of the table's columns, in table order, now works.
+  A partial or reordered insert of such a column list fails with an error naming a column. Names
+  such as `count(x)` already worked in any insert, and still do.
+- [#1503]: A `sq` binary built with `make` from a clone without tags, such as one made with
+  `--no-tags` or a shallow clone that stops before the last release tag, panicked on every command
+  with `panic: Invalid Info.Version value`. It now reports version `v0.0.0-dev`.
 - [#1505]: When an [`--insert`](https://sq.io/docs/output#insert) failed in the database, `sq`
   printed the database's error twice, such as
   `insert @d.t failed: NOT NULL constraint failed: t.u; NOT NULL constraint failed: t.u`. It now
@@ -2008,6 +2025,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
 [#1444]: https://github.com/neilotoole/sq/issues/1444
+[#1446]: https://github.com/neilotoole/sq/issues/1446
 [#1457]: https://github.com/neilotoole/sq/issues/1457
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
@@ -2017,9 +2035,12 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1487]: https://github.com/neilotoole/sq/issues/1487
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
+[#1501]: https://github.com/neilotoole/sq/issues/1501
+[#1503]: https://github.com/neilotoole/sq/issues/1503
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1520]: https://github.com/neilotoole/sq/issues/1520
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
