@@ -1,0 +1,92 @@
+name: Fuzz
+
+# Weekly fuzzing of the libsq parsers (gh #1537). scripts/fuzz.sh finds every
+# Go fuzz target under ./libsq and runs each for FUZZTIME. The seed corpora
+# already run as ordinary tests in the main pipeline on every PR; this
+# workflow is the only place the fuzzing engine itself runs, so it stays off
+# PRs.
+#
+# A failing target leaves its input under <package>/testdata/fuzz/<FuzzName>/.
+# Those new files are uploaded as the "fuzz-failures" artifact. To reproduce,
+# copy a file into the same path in a checkout and run `go test` on that
+# package; once the bug is fixed, commit the file as a regression case.
+#
+# The fuzzing engine's own corpus (the interesting inputs it found, kept in
+# GOCACHE/fuzz) is cached between runs, so each week continues from the last.
+on:
+  schedule:
+    - cron: "41 2 * * 0" # Weekly, Sunday.
+
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "How long to fuzz each target (go test -fuzztime), e.g. 30s or 10m"
+        default: "5m"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Locate the fuzz corpus cache
+        id: gocache
+        shell: bash
+        run: echo "dir=$(go env GOCACHE)/fuzz" >> "$GITHUB_OUTPUT"
+
+      # A cache entry is immutable, so each run saves under a new key, and
+      # the next run restores the newest one by prefix.
+      - name: Cache the fuzz corpus
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-
+
+      - name: Fuzz
+        shell: bash
+        env:
+          # Empty on a cron trigger; the script defaults it to 1m, so set the
+          # weekly value here.
+          FUZZTIME: ${{ github.event.inputs.fuzztime || '5m' }}
+        run: bash scripts/fuzz.sh
+
+      - name: Collect failing inputs
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p fuzz-failures
+          git ls-files --others --exclude-standard -- '*/testdata/fuzz/*' |
+            while read -r f; do
+              mkdir -p "fuzz-failures/$(dirname "$f")"
+              cp "$f" "fuzz-failures/$f"
+            done
+
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: fuzz-failures/
+          if-no-files-found: ignore

@@ -338,7 +338,8 @@ func Parse(loc string) (*Fields, error) {
 			var err error
 			fields.Port, err = strconv.Atoi(u.Port())
 			if err != nil {
-				return nil, errz.Wrapf(err, "parse location: invalid port {%s}: {%s}", u.Port(), loc)
+				return nil, errz.Wrapf(err, "parse location: invalid port {%s}: %s", u.Port(),
+					redactBestEffort(loc))
 			}
 		}
 
@@ -427,7 +428,8 @@ func Parse(loc string) (*Fields, error) {
 	if u.Port() != "" {
 		fields.Port, err = strconv.Atoi(u.Port())
 		if err != nil {
-			return nil, errz.Wrapf(err, "parse location: invalid port {%s}: %s", u.Port(), loc)
+			return nil, errz.Wrapf(err, "parse location: invalid port {%s}: %s", u.Port(),
+				redactBestEffort(loc))
 		}
 	}
 
@@ -439,13 +441,17 @@ func Parse(loc string) (*Fields, error) {
 
 		u2, err := url.ParseRequestURI(loc)
 		if err != nil {
-			return nil, errz.Wrapf(err, "parse location: %s", loc)
+			// url.Error embeds the raw input URL, which may carry inline
+			// credentials. See parseRqlite.
+			if uerr, ok := errors.AsType[*url.Error](err); ok {
+				err = uerr.Err
+			}
+			return nil, errz.Wrapf(err, "parse location: %s", redactBestEffort(loc))
 		}
 
 		vals, err := url.ParseQuery(u2.RawQuery)
 		if err != nil {
-			return nil,
-				errz.Wrapf(err, "parse location: %s", loc)
+			return nil, errz.Wrapf(err, "parse location: %s", redactBestEffort(loc))
 		}
 		fields.Name = vals.Get("database")
 	case "postgres":
@@ -825,16 +831,27 @@ func maskSecretQueryParams(loc string, sentinels []string) string {
 	return masked
 }
 
-// redactRawUserinfo masks the password portion of any "user:pw@host"
-// pattern, whether preceded by a scheme separator ("scheme://"), a
-// query separator, or appearing at the very start of the input.
-// Captures the leading anchor (start-of-string or one of : / @) and
-// the username separately so the replacement preserves them both.
-// The username group is optional ("*"), so a password-only userinfo
-// ("scheme://:pw@host") is masked too. The password character class
-// explicitly excludes "/" so a greedy match can't swallow a "://"
-// scheme prefix when anchored at "^".
-var redactRawUserinfo = regexp.MustCompile(`(^|[:/@])([^:/?@\s]*):[^:/?@\s]+@`)
+// redactRawURLUserinfo masks the password in the userinfo of a
+// "scheme://" URL, read the way url.Parse reads it: the userinfo runs
+// from "://" to the last '@' before the next '/', '?' or '#', and the
+// username ends at its first ':'. So a password with an unescaped ':'
+// or '@' in it ("alice:p:ss@w@db") is masked whole. Neither class
+// excludes whitespace: a userinfo with a space in it is malformed, which
+// is exactly when this fallback runs, and its password must still be
+// masked.
+var redactRawURLUserinfo = regexp.MustCompile(`(://)([^:/?#]*):[^/?#]+@`)
+
+// redactRawUserinfo masks the password portion of any other
+// "user:pw@host" pattern, whether preceded by a query separator, or
+// appearing at the very start of the input. Captures the leading anchor
+// (start-of-string or one of : / @) and the username separately so the
+// replacement preserves them both. The username group is optional
+// ("*"), so a password-only userinfo (":pw@host") is masked too. The
+// password character class excludes ':' so that the match can't start
+// at an earlier colon, such as the one in a "${file:...}" placeholder,
+// and excludes "/" so a greedy match can't swallow a "://" scheme prefix
+// when anchored at "^".
+var redactRawUserinfo = regexp.MustCompile(`(^|[:/@])([^:/?@]*):[^:/?#]+@`)
 
 // redactRawDSNPw masks "PWD=value" / "password=value" style key/value
 // pairs used in ODBC, ADO.NET, and other ;-delimited connection
@@ -850,6 +867,7 @@ var redactRawDSNPw = regexp.MustCompile(`(?i)(\b(?:pwd|password|passwd|pw)\s*=)\
 // in error messages and log lines when the loc is malformed enough
 // that the structured redactors give up".
 func redactBestEffort(loc string) string {
+	loc = redactRawURLUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
 	loc = redactRawUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
 	loc = redactRawDSNPw.ReplaceAllString(loc, "${1}xxxxx")
 	return loc

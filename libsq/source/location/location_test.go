@@ -363,6 +363,38 @@ func TestParseRqliteMalformedRedaction(t *testing.T) {
 	require.Contains(t, err.Error(), "xxxxx")
 }
 
+// TestParseErrorRedaction covers malformed locations whose inline
+// password leaked into Parse's error, or past Redact and RedactLiteral,
+// before #1537's fuzz target found them.
+func TestParseErrorRedaction(t *testing.T) {
+	const password = "s3cretpw"
+	locs := []string{
+		// Port out of int range: the dburl path echoed the raw location.
+		"postgres://alice:s3cretpw@db:99999999999999999999/sakila",
+		"https://alice:s3cretpw@db:99999999999999999999/data.csv",
+		// Whitespace in the userinfo: the best-effort redactor skipped it.
+		"postgres://alice smith:s3cretpw@db/sakila",
+		"sqlserver://alice smith:s3cretpw@db?database=sakila",
+		"postgres://alice:s3cret pw s3cretpw@db/sakila",
+		// An unescaped '@' in the password: only the part after the
+		// last '@' but one was masked.
+		"postgres://alice smith:s3cretpw@xyz@db/sakila",
+		"postgres://alice:s3cretpw@xyz@db:99999999999999999999/sakila",
+		// An unescaped ':' in the password: the part before it was shown.
+		"postgres://alice smith:s3cretpw:xyz@db/sakila",
+		"postgres://alice:xyz:s3cretpw@db:99999999999999999999/sakila",
+	}
+	for _, loc := range locs {
+		t.Run(tu.Name(location.RedactLiteral(loc)), func(t *testing.T) {
+			_, err := location.Parse(loc)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), password)
+			require.NotContains(t, location.Redact(loc), password)
+			require.NotContains(t, location.RedactLiteral(loc), password)
+		})
+	}
+}
+
 func TestMergeQuery(t *testing.T) {
 	testCases := []struct {
 		name    string

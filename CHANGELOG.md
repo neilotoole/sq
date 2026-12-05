@@ -151,6 +151,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
   `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal
   such as `"_a"` also keeps its leading underscore, rather than showing `a`.
+- [#1537]: [`sq add`](https://sq.io/docs/cmd/add) showed the password in its error message for a
+  location whose username or password contains a space, such as
+  `postgres://alice smith:pw@db/sakila`. The password is now shown as `xxxxx`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
@@ -2036,6 +2039,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
 [#1520]: https://github.com/neilotoole/sq/issues/1520
+[#1537]: https://github.com/neilotoole/sq/issues/1537
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

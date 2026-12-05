@@ -3,8 +3,11 @@ package location
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/require"
 
@@ -13,265 +16,267 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// parseTestCases seeds both TestParse and FuzzParse. The dbuser and
+// dbpass constants are the credentials in its URLs.
+const (
+	dbuser = "sakila"
+	dbpass = "p_ssW0rd"
+)
+
+var parseTestCases = []struct {
+	loc     string
+	want    Fields
+	wantErr bool
+	windows bool
+}{
+	{
+		loc:  "/path/to/sakila.xlsx",
+		want: Fields{Name: "sakila", Ext: ".xlsx"},
+	},
+	{
+		loc:  "relative/path/to/sakila.xlsx",
+		want: Fields{Name: "sakila", Ext: ".xlsx"},
+	},
+	{
+		loc:  "./relative/path/to/sakila.xlsx",
+		want: Fields{Name: "sakila", Ext: ".xlsx"},
+	},
+	{
+		loc:  "https://server:8080/path/to/sakila.xlsx",
+		want: Fields{Scheme: "https", Hostname: "server", Port: 8080, Name: "sakila", Ext: ".xlsx"},
+	},
+	{
+		loc:  "http://server/path/to/sakila.xlsx?param=val&param2=val2",
+		want: Fields{Scheme: "http", Hostname: "server", Name: "sakila", Ext: ".xlsx"},
+	},
+	{
+		loc:     "sqlite3:/path/to/sakila.db",
+		wantErr: true,
+	}, // the scheme is malformed (should be "sqlite3://...")
+	{
+		loc: "sqlite3:///path/to/sakila.sqlite",
+		want: Fields{
+			DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".sqlite",
+			DSN: "/path/to/sakila.sqlite",
+		},
+	},
+	{
+		loc:     `sqlite3://C:\path\to\sakila.sqlite`,
+		windows: true,
+		want: Fields{
+			DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".sqlite",
+			DSN: `C:\path\to\sakila.sqlite`,
+		},
+	},
+	{
+		loc:     `sqlite3://C:\path\to\sakila.sqlite?param=val`,
+		windows: true,
+		want: Fields{
+			DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".sqlite",
+			DSN: `C:\path\to\sakila.sqlite?param=val`,
+		},
+	},
+	{
+		loc: "sqlite3:///path/to/sakila",
+		want: Fields{
+			DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", DSN: "/path/to/sakila",
+		},
+	},
+	{
+		// sqlite3 with a "?param" suffix: the params are snipped off
+		// the name/ext but retained in the DSN.
+		loc: "sqlite3:///path/to/sakila.db?_auth_pass=hunter2",
+		want: Fields{
+			DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".db",
+			DSN: "/path/to/sakila.db?_auth_pass=hunter2",
+		},
+	},
+	{
+		// duckdb with a "?param" suffix.
+		loc: "duckdb:///path/to/sakila.duckdb?access_mode=READ_ONLY",
+		want: Fields{
+			DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
+			DSN: "/path/to/sakila.duckdb?access_mode=READ_ONLY",
+		},
+	},
+	{
+		loc: "sqlite3://path/to/sakila.db",
+		want: Fields{
+			DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".db", DSN: "path/to/sakila.db",
+		},
+	},
+	{
+		loc: "sqlite3:///path/to/sakila.db",
+		want: Fields{
+			DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".db", DSN: "/path/to/sakila.db",
+		},
+	},
+	{
+		loc:     "duckdb:/path/to/sakila.duckdb",
+		wantErr: true,
+	}, // the scheme is malformed (should be "duckdb://...")
+	{
+		loc: "duckdb:///path/to/sakila.duckdb",
+		want: Fields{
+			DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
+			DSN: "/path/to/sakila.duckdb",
+		},
+	},
+	{
+		loc:     `duckdb://C:\path\to\sakila.duckdb`,
+		windows: true,
+		want: Fields{
+			DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
+			DSN: `C:\path\to\sakila.duckdb`,
+		},
+	},
+	{
+		loc:     `duckdb://C:\path\to\sakila.duckdb?param=val`,
+		windows: true,
+		want: Fields{
+			DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
+			DSN: `C:\path\to\sakila.duckdb?param=val`,
+		},
+	},
+	{
+		loc: "duckdb:///path/to/sakila",
+		want: Fields{
+			DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", DSN: "/path/to/sakila",
+		},
+	},
+	{
+		loc: "duckdb://path/to/sakila.db",
+		want: Fields{
+			DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".db", DSN: "path/to/sakila.db",
+		},
+	},
+	{
+		loc: "duckdb:///path/to/sakila.db",
+		want: Fields{
+			DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".db", DSN: "/path/to/sakila.db",
+		},
+	},
+	{
+		loc: "sqlserver://sakila:p_ssW0rd@localhost?database=sakila",
+		want: Fields{
+			DriverType: drivertype.MSSQL, Scheme: "sqlserver", User: dbuser, Pass: dbpass, Hostname: "localhost",
+			Name: "sakila", DSN: "sqlserver://sakila:p_ssW0rd@localhost?database=sakila",
+		},
+	},
+	{
+		loc: "sqlserver://sakila:p_ssW0rd@server:1433?database=sakila",
+		want: Fields{
+			DriverType: drivertype.MSSQL, Scheme: "sqlserver", User: dbuser, Pass: dbpass, Hostname: "server",
+			Port: 1433, Name: "sakila",
+			DSN: "sqlserver://sakila:p_ssW0rd@server:1433?database=sakila",
+		},
+	},
+	{
+		loc: "postgres://sakila:p_ssW0rd@localhost/sakila?sslmode=disable",
+		want: Fields{
+			DriverType: drivertype.Pg, Scheme: "postgres", User: dbuser, Pass: dbpass, Hostname: "localhost",
+			Name: "sakila", DSN: "dbname=sakila host=localhost password=p_ssW0rd sslmode=disable user=sakila",
+		},
+	},
+	{
+		loc: "postgres://sakila:p_ssW0rd@server:5432/sakila?sslmode=disable",
+		want: Fields{
+			DriverType: drivertype.Pg, Scheme: "postgres", User: dbuser, Pass: dbpass, Hostname: "server", Port: 5432,
+			Name: "sakila",
+			DSN:  "dbname=sakila host=server password=p_ssW0rd port=5432 sslmode=disable user=sakila",
+		},
+	},
+	{
+		loc: "clickhouse://sakila:p_ssW0rd@server:9000/sakila",
+		want: Fields{
+			DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "server", Port: 9000,
+			Name: "sakila",
+			DSN:  "clickhouse://sakila:p_ssW0rd@server:9000/sakila",
+		},
+	},
+	{
+		loc: "mysql://sakila:p_ssW0rd@localhost/sakila",
+		want: Fields{
+			DriverType: drivertype.MySQL, Scheme: "mysql", User: dbuser, Pass: dbpass, Hostname: "localhost",
+			Name: "sakila", DSN: "sakila:p_ssW0rd@tcp(localhost:3306)/sakila",
+		},
+	},
+	{
+		loc: "mysql://sakila:p_ssW0rd@server:3306/sakila",
+		want: Fields{
+			DriverType: drivertype.MySQL, Scheme: "mysql", User: dbuser, Pass: dbpass, Hostname: "server", Port: 3306,
+			Name: "sakila", DSN: "sakila:p_ssW0rd@tcp(server:3306)/sakila",
+		},
+	},
+	{
+		loc: "oracle://sakila:p_ssW0rd@server:1521/sakila",
+		want: Fields{
+			DriverType: drivertype.Oracle, Scheme: "oracle", User: dbuser, Pass: dbpass, Hostname: "server", Port: 1521,
+			Name: "sakila", DSN: "oracle://sakila:p_ssW0rd@server:1521/sakila",
+		},
+	},
+	{
+		// ClickHouse database via the path component.
+		loc: "clickhouse://sakila:p_ssW0rd@localhost/sakila",
+		want: Fields{
+			DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "localhost",
+			Name: "sakila", DSN: "clickhouse://sakila:p_ssW0rd@localhost:9000/sakila",
+		},
+	},
+	{
+		// ClickHouse database via the ?database= query param (empty path).
+		loc: "clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb",
+		want: Fields{
+			DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "localhost",
+			Port: 9000, Name: "mydb", DSN: "clickhouse://sakila:p_ssW0rd@localhost:9000/?database=mydb",
+		},
+	},
+	{
+		// rqlite: full userinfo, port, and path.
+		loc: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
+		want: Fields{
+			DriverType: drivertype.Rqlite, Scheme: "rqlite", User: dbuser, Pass: dbpass, Hostname: "server",
+			Port: 4001, Name: "sakila", DSN: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
+		},
+	},
+	{
+		// rqlite without userinfo.
+		loc: "rqlite://server:4001",
+		want: Fields{
+			DriverType: drivertype.Rqlite, Scheme: "rqlite", Hostname: "server", Port: 4001,
+			DSN: "rqlite://server:4001",
+		},
+	},
+	{
+		// rqlite with a bad (non-numeric) port: error.
+		loc:     "rqlite://server:notaport",
+		wantErr: true,
+	},
+	{
+		// rqlite malformed (unterminated IPv6 bracket): error.
+		loc:     "rqlite://server:4001/db?x=y\x7f",
+		wantErr: true,
+	},
+	{
+		// sqlserver with a bad port: error.
+		loc:     "sqlserver://sakila:p_ssW0rd@server:notaport?database=sakila",
+		wantErr: true,
+	},
+	{
+		// HTTP URL with a non-numeric port: Atoi fails, error.
+		loc:     "http://server:notaport/data.csv",
+		wantErr: true,
+	},
+	{
+		// A scheme dburl accepts but sq does not support hits the
+		// switch default and errors (without echoing the password).
+		loc:     "cockroachdb://sakila:p_ssW0rd@server/sakila",
+		wantErr: true,
+	},
+}
+
 func TestParse(t *testing.T) {
-	const (
-		dbuser = "sakila"
-		dbpass = "p_ssW0rd"
-	)
-
-	testCases := []struct {
-		loc     string
-		want    Fields
-		wantErr bool
-		windows bool
-	}{
-		{
-			loc:  "/path/to/sakila.xlsx",
-			want: Fields{Name: "sakila", Ext: ".xlsx"},
-		},
-		{
-			loc:  "relative/path/to/sakila.xlsx",
-			want: Fields{Name: "sakila", Ext: ".xlsx"},
-		},
-		{
-			loc:  "./relative/path/to/sakila.xlsx",
-			want: Fields{Name: "sakila", Ext: ".xlsx"},
-		},
-		{
-			loc:  "https://server:8080/path/to/sakila.xlsx",
-			want: Fields{Scheme: "https", Hostname: "server", Port: 8080, Name: "sakila", Ext: ".xlsx"},
-		},
-		{
-			loc:  "http://server/path/to/sakila.xlsx?param=val&param2=val2",
-			want: Fields{Scheme: "http", Hostname: "server", Name: "sakila", Ext: ".xlsx"},
-		},
-		{
-			loc:     "sqlite3:/path/to/sakila.db",
-			wantErr: true,
-		}, // the scheme is malformed (should be "sqlite3://...")
-		{
-			loc: "sqlite3:///path/to/sakila.sqlite",
-			want: Fields{
-				DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".sqlite",
-				DSN: "/path/to/sakila.sqlite",
-			},
-		},
-		{
-			loc:     `sqlite3://C:\path\to\sakila.sqlite`,
-			windows: true,
-			want: Fields{
-				DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".sqlite",
-				DSN: `C:\path\to\sakila.sqlite`,
-			},
-		},
-		{
-			loc:     `sqlite3://C:\path\to\sakila.sqlite?param=val`,
-			windows: true,
-			want: Fields{
-				DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".sqlite",
-				DSN: `C:\path\to\sakila.sqlite?param=val`,
-			},
-		},
-		{
-			loc: "sqlite3:///path/to/sakila",
-			want: Fields{
-				DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", DSN: "/path/to/sakila",
-			},
-		},
-		{
-			// sqlite3 with a "?param" suffix: the params are snipped off
-			// the name/ext but retained in the DSN.
-			loc: "sqlite3:///path/to/sakila.db?_auth_pass=hunter2",
-			want: Fields{
-				DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".db",
-				DSN: "/path/to/sakila.db?_auth_pass=hunter2",
-			},
-		},
-		{
-			// duckdb with a "?param" suffix.
-			loc: "duckdb:///path/to/sakila.duckdb?access_mode=READ_ONLY",
-			want: Fields{
-				DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
-				DSN: "/path/to/sakila.duckdb?access_mode=READ_ONLY",
-			},
-		},
-		{
-			loc: "sqlite3://path/to/sakila.db",
-			want: Fields{
-				DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".db", DSN: "path/to/sakila.db",
-			},
-		},
-		{
-			loc: "sqlite3:///path/to/sakila.db",
-			want: Fields{
-				DriverType: drivertype.SQLite, Scheme: "sqlite3", Name: "sakila", Ext: ".db", DSN: "/path/to/sakila.db",
-			},
-		},
-		{
-			loc:     "duckdb:/path/to/sakila.duckdb",
-			wantErr: true,
-		}, // the scheme is malformed (should be "duckdb://...")
-		{
-			loc: "duckdb:///path/to/sakila.duckdb",
-			want: Fields{
-				DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
-				DSN: "/path/to/sakila.duckdb",
-			},
-		},
-		{
-			loc:     `duckdb://C:\path\to\sakila.duckdb`,
-			windows: true,
-			want: Fields{
-				DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
-				DSN: `C:\path\to\sakila.duckdb`,
-			},
-		},
-		{
-			loc:     `duckdb://C:\path\to\sakila.duckdb?param=val`,
-			windows: true,
-			want: Fields{
-				DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".duckdb",
-				DSN: `C:\path\to\sakila.duckdb?param=val`,
-			},
-		},
-		{
-			loc: "duckdb:///path/to/sakila",
-			want: Fields{
-				DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", DSN: "/path/to/sakila",
-			},
-		},
-		{
-			loc: "duckdb://path/to/sakila.db",
-			want: Fields{
-				DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".db", DSN: "path/to/sakila.db",
-			},
-		},
-		{
-			loc: "duckdb:///path/to/sakila.db",
-			want: Fields{
-				DriverType: drivertype.DuckDB, Scheme: "duckdb", Name: "sakila", Ext: ".db", DSN: "/path/to/sakila.db",
-			},
-		},
-		{
-			loc: "sqlserver://sakila:p_ssW0rd@localhost?database=sakila",
-			want: Fields{
-				DriverType: drivertype.MSSQL, Scheme: "sqlserver", User: dbuser, Pass: dbpass, Hostname: "localhost",
-				Name: "sakila", DSN: "sqlserver://sakila:p_ssW0rd@localhost?database=sakila",
-			},
-		},
-		{
-			loc: "sqlserver://sakila:p_ssW0rd@server:1433?database=sakila",
-			want: Fields{
-				DriverType: drivertype.MSSQL, Scheme: "sqlserver", User: dbuser, Pass: dbpass, Hostname: "server",
-				Port: 1433, Name: "sakila",
-				DSN: "sqlserver://sakila:p_ssW0rd@server:1433?database=sakila",
-			},
-		},
-		{
-			loc: "postgres://sakila:p_ssW0rd@localhost/sakila?sslmode=disable",
-			want: Fields{
-				DriverType: drivertype.Pg, Scheme: "postgres", User: dbuser, Pass: dbpass, Hostname: "localhost",
-				Name: "sakila", DSN: "dbname=sakila host=localhost password=p_ssW0rd sslmode=disable user=sakila",
-			},
-		},
-		{
-			loc: "postgres://sakila:p_ssW0rd@server:5432/sakila?sslmode=disable",
-			want: Fields{
-				DriverType: drivertype.Pg, Scheme: "postgres", User: dbuser, Pass: dbpass, Hostname: "server", Port: 5432,
-				Name: "sakila",
-				DSN:  "dbname=sakila host=server password=p_ssW0rd port=5432 sslmode=disable user=sakila",
-			},
-		},
-		{
-			loc: "clickhouse://sakila:p_ssW0rd@server:9000/sakila",
-			want: Fields{
-				DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "server", Port: 9000,
-				Name: "sakila",
-				DSN:  "clickhouse://sakila:p_ssW0rd@server:9000/sakila",
-			},
-		},
-		{
-			loc: "mysql://sakila:p_ssW0rd@localhost/sakila",
-			want: Fields{
-				DriverType: drivertype.MySQL, Scheme: "mysql", User: dbuser, Pass: dbpass, Hostname: "localhost",
-				Name: "sakila", DSN: "sakila:p_ssW0rd@tcp(localhost:3306)/sakila",
-			},
-		},
-		{
-			loc: "mysql://sakila:p_ssW0rd@server:3306/sakila",
-			want: Fields{
-				DriverType: drivertype.MySQL, Scheme: "mysql", User: dbuser, Pass: dbpass, Hostname: "server", Port: 3306,
-				Name: "sakila", DSN: "sakila:p_ssW0rd@tcp(server:3306)/sakila",
-			},
-		},
-		{
-			loc: "oracle://sakila:p_ssW0rd@server:1521/sakila",
-			want: Fields{
-				DriverType: drivertype.Oracle, Scheme: "oracle", User: dbuser, Pass: dbpass, Hostname: "server", Port: 1521,
-				Name: "sakila", DSN: "oracle://sakila:p_ssW0rd@server:1521/sakila",
-			},
-		},
-		{
-			// ClickHouse database via the path component.
-			loc: "clickhouse://sakila:p_ssW0rd@localhost/sakila",
-			want: Fields{
-				DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "localhost",
-				Name: "sakila", DSN: "clickhouse://sakila:p_ssW0rd@localhost:9000/sakila",
-			},
-		},
-		{
-			// ClickHouse database via the ?database= query param (empty path).
-			loc: "clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb",
-			want: Fields{
-				DriverType: drivertype.ClickHouse, Scheme: "clickhouse", User: dbuser, Pass: dbpass, Hostname: "localhost",
-				Port: 9000, Name: "mydb", DSN: "clickhouse://sakila:p_ssW0rd@localhost:9000/?database=mydb",
-			},
-		},
-		{
-			// rqlite: full userinfo, port, and path.
-			loc: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
-			want: Fields{
-				DriverType: drivertype.Rqlite, Scheme: "rqlite", User: dbuser, Pass: dbpass, Hostname: "server",
-				Port: 4001, Name: "sakila", DSN: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
-			},
-		},
-		{
-			// rqlite without userinfo.
-			loc: "rqlite://server:4001",
-			want: Fields{
-				DriverType: drivertype.Rqlite, Scheme: "rqlite", Hostname: "server", Port: 4001,
-				DSN: "rqlite://server:4001",
-			},
-		},
-		{
-			// rqlite with a bad (non-numeric) port: error.
-			loc:     "rqlite://server:notaport",
-			wantErr: true,
-		},
-		{
-			// rqlite malformed (unterminated IPv6 bracket): error.
-			loc:     "rqlite://server:4001/db?x=y\x7f",
-			wantErr: true,
-		},
-		{
-			// sqlserver with a bad port: error.
-			loc:     "sqlserver://sakila:p_ssW0rd@server:notaport?database=sakila",
-			wantErr: true,
-		},
-		{
-			// HTTP URL with a non-numeric port: Atoi fails, error.
-			loc:     "http://server:notaport/data.csv",
-			wantErr: true,
-		},
-		{
-			// A scheme dburl accepts but sq does not support hits the
-			// switch default and errors (without echoing the password).
-			loc:     "cockroachdb://sakila:p_ssW0rd@server/sakila",
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range testCases {
+	for _, tc := range parseTestCases {
 		t.Run(tu.Name(1, Redact(tc.loc)), func(t *testing.T) {
 			if tc.windows && runtime.GOOS != "windows" {
 				return
@@ -619,4 +624,114 @@ func TestRedact_BestEffortFallbackOnMalformed(t *testing.T) {
 				"Redact must mask %q in malformed inputs; got: %s", tc.notLeaked, got)
 		})
 	}
+}
+
+// FuzzParse checks Parse on arbitrary input: it returns fields or an
+// error, never both and never neither, and it doesn't panic. When loc
+// carries a URL password, neither Parse's error nor the redacted forms
+// of loc may contain it.
+func FuzzParse(f *testing.F) {
+	for _, tc := range parseTestCases {
+		f.Add(tc.loc)
+	}
+	for _, loc := range []string{
+		"rqlites://alice:s3cretpw@host",
+		"mysqlx://bob:hunter22@host:33060",
+		"rqlite://alice:s3cretpw@[::1",
+		"postgres://alice:s3cretpw@host:5432/db?sslpassword=pa55word",
+		"postgres://alice:${keyring:pw}@host/db",
+	} {
+		f.Add(loc)
+	}
+
+	f.Fuzz(func(t *testing.T, loc string) {
+		fields, err := Parse(loc)
+		require.Equal(t, err == nil, fields != nil)
+		if fields != nil {
+			require.Equal(t, loc, fields.Loc)
+		}
+
+		pw := distinctivePassword(loc)
+		if pw == "" {
+			return
+		}
+		parseErrText := func(loc string) string {
+			if _, err := Parse(loc); err != nil {
+				return err.Error()
+			}
+			return ""
+		}
+		require.False(t, leaksPassword(parseErrText, loc, pw), "Parse error leaks the password")
+		require.False(t, leaksPassword(RedactLiteral, loc, pw), "RedactLiteral leaks the password")
+		if !strings.Contains(loc, "${") {
+			require.False(t, leaksPassword(Redact, loc, pw), "Redact leaks the password")
+		}
+	})
+}
+
+// leaksPassword reports whether fn's output for loc contains pw because
+// pw is loc's password. Output can contain pw's text for other reasons:
+// percent-encoding the rest of loc can produce it, for example. So when
+// the output contains pw, the check is repeated with the password
+// swapped for a different string of the same shape: if that output
+// still contains pw, the text came from elsewhere and is not a leak.
+func leaksPassword(fn func(string) string, loc, pw string) bool {
+	if !strings.Contains(fn(loc), pw) {
+		return false
+	}
+	swapped := []byte(pw)
+	for i, c := range swapped {
+		switch {
+		case unicode.IsLetter(rune(c)):
+			swapped[i] = 'z'
+			if c == 'z' {
+				swapped[i] = 'y'
+			}
+		case unicode.IsDigit(rune(c)):
+			swapped[i] = '9'
+			if c == '9' {
+				swapped[i] = '8'
+			}
+		}
+	}
+	return !strings.Contains(fn(strings.Replace(loc, pw, string(swapped), 1)), pw)
+}
+
+// urlSchemePattern matches a URL scheme (RFC 3986 section 3.1), or empty.
+var urlSchemePattern = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*)?$`)
+
+// distinctivePassword returns the password in loc's URL userinfo, or
+// empty if loc has none. The userinfo is found textually (the text
+// between "://" and the last '@' after it, which must contain no '/',
+// '?' or '#'), not with url.Parse, so that a password is still found in
+// a location url.Parse rejects, such as one with a bad port. The text
+// before "://" must be a URL scheme, or empty: otherwise loc is more
+// likely a file path, such as "/a://b:c@d", than a URL. To keep
+// FuzzParse free of false positives, it also returns empty unless the
+// password is unlikely to appear in output for any other reason: it
+// must be at least six bytes, contain both a letter and a digit, and
+// occur exactly once in loc.
+func distinctivePassword(loc string) string {
+	scheme, rest, ok := strings.Cut(loc, "://")
+	if !ok || !urlSchemePattern.MatchString(scheme) || isFileDBScheme(scheme) {
+		// Not a URL, or a file DB location such as "sqlite3://a:b@c",
+		// which is a file path with no userinfo.
+		return ""
+	}
+	at := strings.LastIndexByte(rest, '@')
+	if at < 0 {
+		return ""
+	}
+	userinfo := rest[:at]
+	if strings.ContainsAny(userinfo, "/?#") {
+		return ""
+	}
+	_, pw, ok := strings.Cut(userinfo, ":")
+	if !ok || len(pw) < 6 || strings.Count(loc, pw) != 1 {
+		return ""
+	}
+	if !strings.ContainsFunc(pw, unicode.IsLetter) || !strings.ContainsFunc(pw, unicode.IsDigit) {
+		return ""
+	}
+	return pw
 }
