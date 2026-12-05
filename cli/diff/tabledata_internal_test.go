@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 // These tests exercise recordDiffer.exec, which is the sole consumer of the
@@ -839,4 +840,60 @@ func TestStopTrailer_Unchecked(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(out), "stopped after 2 differences; remaining rows not compared")
 	require.NotContains(t, string(out), "more exist")
+}
+
+// TestExecAndSeal_NotExistBothSides verifies that execAndSeal seals an error,
+// rather than an empty diff, when the table doesn't exist on either side. With
+// both sides treated as empty, nothing was compared, so the diff must not pass
+// as finding no differences. One missing side is not an error: that table is
+// diffed as all added or all removed. See #1498.
+func TestExecAndSeal_NotExistBothSides(t *testing.T) {
+	testCases := []struct {
+		name                 string
+		notExist1, notExist2 bool
+		wantErr              bool
+	}{
+		{name: "both_exist"},
+		{name: "left_missing", notExist1: true},
+		{name: "right_missing", notExist2: true},
+		{name: "both_missing", notExist1: true, notExist2: true, wantErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rd := &recordDiffer{
+				cfg: &Config{
+					Lines:            3,
+					HunkMaxSize:      5000,
+					RecordHunkWriter: &fakeHunkWriter{},
+				},
+				td1:       source.Table{Handle: "@left", Name: "tbl"},
+				td2:       source.Table{Handle: "@right", Name: "tbl"},
+				recMetaFn: func() (rm1, rm2 record.Meta) { return nil, nil },
+				notExistFn: func() (notExist1, notExist2 bool) {
+					return tc.notExist1, tc.notExist2
+				},
+			}
+
+			doc := diffdoc.NewHunkDoc(
+				diffdoc.Titlef(nil, "test diff"),
+				diffdoc.Headerf(nil, "left", "right"),
+			)
+
+			ch := make(chan record.Pair)
+			close(ch)
+			rd.execAndSeal(context.Background(), context.Background(), ch, doc)
+
+			_, err := io.ReadAll(doc)
+			if !tc.wantErr {
+				require.NoError(t, err)
+				require.NoError(t, doc.Err())
+				return
+			}
+
+			require.Error(t, doc.Err())
+			require.Contains(t, doc.Err().Error(), "@left.tbl")
+			require.Contains(t, doc.Err().Error(), "@right.tbl")
+		})
+	}
 }
