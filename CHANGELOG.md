@@ -104,9 +104,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `nixpkgs` channel is set up, and `nix profile` if not.
 - [#1463]: On Windows, when reading a source failed partway through a cross-source join, `sq` could
   fail to delete the join's temporary database file, because the file was still open.
-- [#1506]: When ingesting an XLSX file failed partway, or was interrupted with Ctrl-C, `sq` closed
-  the ingest database without waiting for the rows already read to stop being written. On Windows,
-  it could then fail to delete the database file, because the file was still open.
+- [#1506]: When ingesting an XLSX file failed partway, or was interrupted with Ctrl-C, `sq` could
+  close and delete the ingest database while still writing rows to it. On Windows, the delete could
+  fail because the file was still open.
 - [#1478]: [`sq add`](https://sq.io/docs/cmd/add) and [`sq ls`](https://sq.io/docs/cmd/ls) showed a
   garbled location for a source whose password is a
   [placeholder](https://sq.io/docs/secrets#placeholders), such as

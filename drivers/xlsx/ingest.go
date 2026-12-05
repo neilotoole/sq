@@ -209,10 +209,6 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 		return err
 	}
 
-	if err = iter.Error(); err != nil {
-		return errz.Wrap(err, "excel: sheet iterator")
-	}
-
 	log.Debug("Inserted rows from sheet into table",
 		lga.Count, bi.Written(),
 		laSheet, sheet.name,
@@ -255,7 +251,8 @@ func insertSheetRows(ctx context.Context, cancelFn context.CancelFunc, bi *drive
 }
 
 // sendSheetRows sends the data rows of sheetTbl from iter on bi.RecordCh,
-// skipping empty rows and the header row. It doesn't close bi.RecordCh.
+// skipping empty rows and the header row. It returns any error from iter,
+// including one that ended the iteration. It doesn't close bi.RecordCh.
 func sendSheetRows(ctx context.Context, bi *driver.BatchInsert, iter rowIter, sheetTbl *sheetTable) error {
 	var (
 		sheet        = sheetTbl.sheet
@@ -294,7 +291,7 @@ func sendSheetRows(ctx context.Context, bi *driver.BatchInsert, iter rowIter, sh
 
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return errz.Err(ctx.Err())
 		case err = <-bi.ErrCh:
 			if err != nil {
 				return err
@@ -304,6 +301,12 @@ func sendSheetRows(ctx context.Context, bi *driver.BatchInsert, iter rowIter, sh
 			return nil
 		case bi.RecordCh <- rec:
 		}
+	}
+
+	// Check the iterator here, not after bi is done: an iterator error must
+	// take the cancel path in insertSheetRows, rather than let bi flush.
+	if err = iter.Error(); err != nil {
+		return errz.Wrap(err, "excel: sheet iterator")
 	}
 
 	return nil
