@@ -1472,37 +1472,69 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 // fails as not found. Here the left table is a SQLite view whose underlying
 // table was dropped, and the right table exists but is empty. Treating the
 // view as empty would compare two empty sides and report no differences.
-// See #1498.
+//
+// The view is named "Broken", and is also diffed as "broken" and "BROKEN":
+// SQLite resolves names case-insensitively, so each spelling names the same
+// listed view. See #1498.
 func TestDiff_Table_ListedNotFound(t *testing.T) {
-	dir := t.TempDir()
-	th := testh.New(t)
-
-	newSrc := func(handle string, stmts ...string) source.Source {
-		src := source.Source{
-			Handle:   handle,
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
-		}
-		for _, stmt := range stmts {
-			th.ExecSQL(&src, stmt)
-		}
-		return src
+	testCases := []struct {
+		name     string
+		view     string
+		reversed bool     // the view is the right operand
+		flags    []string // defaults to --data
+	}{
+		{name: "exact", view: "Broken"},
+		{name: "lower", view: "broken"},
+		{name: "upper", view: "BROKEN"},
+		{name: "lower_reversed", view: "broken", reversed: true},
+		{name: "lower_all", view: "broken", flags: []string{"--all"}},
 	}
 
-	srcA := newSrc("@listed_tbl_a",
-		"CREATE TABLE gone (v INTEGER)",
-		"CREATE VIEW broken AS SELECT * FROM gone",
-		"DROP TABLE gone",
-	)
-	srcB := newSrc("@listed_tbl_b", "CREATE TABLE empty (v INTEGER)")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			th := testh.New(t)
 
-	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
-	defer cancel()
+			newSrc := func(handle string, stmts ...string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
 
-	tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
-	err := tr.Exec("diff", "--data", srcA.Handle+".broken", srcB.Handle+".empty")
-	require.NoError(t, ctx.Err(), "diff must complete, not block")
-	require.Error(t, err, "listed table not found must not pass as no differences")
-	require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
-	require.Contains(t, err.Error(), "@listed_tbl_a.broken")
+			srcA := newSrc("@listed_tbl_a",
+				"CREATE TABLE gone (v INTEGER)",
+				"CREATE VIEW Broken AS SELECT * FROM gone",
+				"DROP TABLE gone",
+			)
+			srcB := newSrc("@listed_tbl_b", "CREATE TABLE empty (v INTEGER)")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			viewArg, emptyArg := srcA.Handle+"."+tc.view, srcB.Handle+".empty"
+			flags := tc.flags
+			if flags == nil {
+				flags = []string{"--data"}
+			}
+			args := append([]string{"diff"}, flags...)
+			if tc.reversed {
+				args = append(args, emptyArg, viewArg)
+			} else {
+				args = append(args, viewArg, emptyArg)
+			}
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "listed table not found must not pass as no differences")
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
+			require.Contains(t, err.Error(), viewArg)
+		})
+	}
 }

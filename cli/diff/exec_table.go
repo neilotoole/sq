@@ -3,6 +3,7 @@ package diff
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -68,9 +69,16 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 }
 
 // tableListingPair reports whether src1's metadata lists table1, and whether
-// src2's lists table2. The names must match exactly. If the table names can't
-// be fetched, both tables are reported as unlisted, so that a table that isn't
-// found is treated as empty, as for a table that only one source has.
+// src2's lists table2. If the table names can't be fetched, both tables are
+// reported as unlisted, so that a table that isn't found is treated as empty,
+// as for a table that only one source has.
+//
+// Names are matched case-insensitively. Some engines, such as SQLite and
+// DuckDB, resolve a table name case-insensitively even when it's quoted, so
+// "broken" names a listed view "Broken". On an engine that resolves names
+// exactly, a name that differs from a listed table only in case is also
+// treated as listed: if it isn't found, that's reported as an error, rather
+// than diffing the table as empty.
 func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
@@ -82,7 +90,14 @@ func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, tab
 	}
 
 	return tableListing{
-		left:  slices.Contains(tbls1, table1),
-		right: slices.Contains(tbls2, table2),
+		left:  containsFold(tbls1, table1),
+		right: containsFold(tbls2, table2),
 	}
+}
+
+// containsFold reports whether names contains name, ignoring case.
+func containsFold(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(s string) bool {
+		return strings.EqualFold(s, name)
+	})
 }
