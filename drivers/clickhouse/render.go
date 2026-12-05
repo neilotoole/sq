@@ -19,8 +19,9 @@ import (
 // they are preserved in the output (e.g. "`mydb`.`mytable`").
 //
 // ClickHouse uses backtick quoting for identifiers, the same
-// convention as MySQL. The [stringz.BacktickQuote] function escapes
-// any embedded backticks by doubling them.
+// convention as MySQL. Unlike MySQL, ClickHouse also reads backslash
+// escapes inside a quoted identifier, so [enquoteClickHouse] escapes
+// backslashes as well as backticks.
 //
 // This helper mirrors the tblfmt functions in the postgres, mysql,
 // and sqlserver drivers, ensuring that DDL/DML operations such as
@@ -34,7 +35,32 @@ import (
 //	tblfmt(tablefq.T{Table: "actors"})            -> "`actors`"
 //	tblfmt(tablefq.T{Schema: "db", Table: "t"})   -> "`db`.`t`"
 func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.BacktickQuote)
+	return tablefq.Format(tbl, enquoteClickHouse)
+}
+
+// enquoteClickHouse backtick-quotes the identifier s for ClickHouse,
+// doubling any backtick and backslash in s.
+//
+// ClickHouse reads backslash escapes inside a quoted identifier, as it does
+// in a string literal: `a\nb` names a column containing a newline, not a
+// backslash followed by "n". So, unlike [stringz.BacktickQuote], which is
+// correct for MySQL, a backslash is doubled to keep it literal.
+//
+//	path\name  -->  `path\\name`
+//	a`b        -->  `a``b`
+func enquoteClickHouse(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s) + 2)
+	_ = sb.WriteByte('`')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '`' || c == '\\' {
+			_ = sb.WriteByte(c)
+		}
+		_ = sb.WriteByte(c)
+	}
+	_ = sb.WriteByte('`')
+	return sb.String()
 }
 
 // dbTypeNameFromKind maps sq kind.Kind values to ClickHouse type names for use
@@ -117,7 +143,7 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 //	) ENGINE = MergeTree()
 //	ORDER BY `col1`  -- or ORDER BY tuple() if all columns are nullable
 func buildCreateTableStmt(tblDef *schema.Table) string {
-	return buildCreateTableStmtName(stringz.BacktickQuote(tblDef.Name), tblDef)
+	return buildCreateTableStmtName(enquoteClickHouse(tblDef.Name), tblDef)
 }
 
 // buildCreateTableStmtName builds a CREATE TABLE statement using qtblName as the
@@ -145,7 +171,7 @@ func buildCreateTableStmtName(qtblName string, tblDef *schema.Table) string {
 
 	for i, colDef := range tblDef.Cols {
 		sb.WriteString("  ")
-		sb.WriteString(stringz.BacktickQuote(colDef.Name))
+		sb.WriteString(enquoteClickHouse(colDef.Name))
 		sb.WriteString(" ")
 
 		typeName := dbTypeNameFromKind(colDef.Kind)
@@ -180,7 +206,7 @@ func buildCreateTableStmtName(qtblName string, tblDef *schema.Table) string {
 		}
 	}
 	if orderByCol != "" {
-		sb.WriteString(stringz.BacktickQuote(orderByCol))
+		sb.WriteString(enquoteClickHouse(orderByCol))
 	} else {
 		sb.WriteString("tuple()")
 	}
@@ -235,11 +261,11 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 
 	sb := strings.Builder{}
 	sb.WriteString("ALTER TABLE ")
-	sb.WriteString(stringz.BacktickQuote(tbl))
+	sb.WriteString(enquoteClickHouse(tbl))
 	sb.WriteString(" UPDATE ")
 
 	for i, col := range cols {
-		sb.WriteString(stringz.BacktickQuote(col))
+		sb.WriteString(enquoteClickHouse(col))
 		sb.WriteString(" = ?")
 		if i < len(cols)-1 {
 			sb.WriteString(", ")

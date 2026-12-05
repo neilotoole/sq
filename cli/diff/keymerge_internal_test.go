@@ -347,10 +347,18 @@ func TestDataQueryQuoting(t *testing.T) {
 		{"a|b", `@a."t" | order_by(."a|b")`},
 		// `.` in a name is misread as table.column in unquoted form (D-2C).
 		{"a.b", `@a."t" | order_by(."a.b")`},
+		// `"` and `\` are backslash-escaped, as the SLQ parser decodes them
+		// (#1487).
+		{`a"b`, `@a."t" | order_by(."a\"b")`},
+		{`a\b`, `@a."t" | order_by(."a\\b")`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.colName, func(t *testing.T) {
 			require.Equal(t, tc.want, dataQuery(td, []string{tc.colName}))
 		})
 	}
+
+	// The table name is escaped the same way.
+	require.Equal(t, `@a."path\\name"`, dataQuery(source.Table{Handle: "@a", Name: `path\name`}, nil))
+	require.Equal(t, `@a."a\"b"`, dataQuery(source.Table{Handle: "@a", Name: `a"b`}, nil))
 }
