@@ -3,6 +3,7 @@ package libsq_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -172,6 +173,54 @@ func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, d
 			return
 		}
 		d.cancel()
+	}()
+	return driver.NewBatchInsert(recCh, errCh, atomic.NewInt64(0), nil), nil
+}
+
+// TestDBWriter_batchInsertErrReportedOnce verifies that when the batch inserter
+// fails at commit time, the error is reported once: Wait returns it once, and
+// it is sent once on the error channel (gh1505).
+func TestDBWriter_batchInsertErrReportedOnce(t *testing.T) {
+	grip := newStubGrip(t)
+	insertErr := errors.New("insert failed")
+	grip.sqlDriver = failingBatchInsertDriver{err: insertErr}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	w := libsq.NewDBWriter("test", grip, "probe", 0)
+	recCh, errCh, err := w.Open(ctx, cancel, nil)
+	require.NoError(t, err)
+	close(recCh)
+
+	_, err = w.Wait()
+	require.ErrorIs(t, err, insertErr)
+	require.Equal(t, insertErr.Error(), err.Error())
+
+	var gotErrs []error
+	for chErr := range errCh {
+		gotErrs = append(gotErrs, chErr)
+	}
+	require.Len(t, gotErrs, 1)
+	require.ErrorIs(t, gotErrs[0], insertErr)
+}
+
+// failingBatchInsertDriver is a driver.SQLDriver whose BatchInsert, once its
+// record channel is closed, reports err.
+type failingBatchInsertDriver struct {
+	driver.SQLDriver
+	err error
+}
+
+func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.DB,
+	*source.Source, string, []string,
+) (*driver.BatchInsert, error) {
+	recCh := make(chan []any)
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(errCh)
+		for range recCh { // Drain until DBWriter closes recCh.
+		}
+		errCh <- d.err
 	}()
 	return driver.NewBatchInsert(recCh, errCh, atomic.NewInt64(0), nil), nil
 }
