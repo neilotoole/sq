@@ -481,8 +481,17 @@ See: https://github.com/neilotoole/sq/issues/437`,
 			require.NoError(t, tr.Exec("src"))
 			require.Equal(t, sakila.CSVActor, tr.OutString())
 
-			// Test combination of --src and --src.schema
-			const qInfoSchemaActor = `.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor")` //nolint:lll
+			// Test combination of --src and --src.schema.
+			//
+			// The query filters on the default schema as well as the table
+			// name. Tests in other packages run concurrently against the same
+			// database, and some of them briefly create a table named "actor"
+			// in another schema, which an unscoped query would also return.
+			// See: https://github.com/neilotoole/sq/issues/1504
+			qInfoSchemaActor := fmt.Sprintf(
+				`.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor" && .table_schema == %q)`, //nolint:lll
+				tc.defaultSchema,
+			)
 			require.NoError(t, tr.Reset().Exec(
 				"--csv", "-H",
 				"--src", tc.handle,
