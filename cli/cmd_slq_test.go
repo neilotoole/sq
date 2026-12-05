@@ -324,6 +324,18 @@ func TestCmdSLQ_EmptyQueryArgs(t *testing.T) {
 		require.Contains(t, err.Error(), "@not_a_handle")
 	})
 
+	// An empty or whitespace-only arg between the pieces of a quoted
+	// literal still contributes its separating space to the query.
+	for name, mid := range map[string]string{"empty": "", "whitespace": "   "} {
+		t.Run("literal_spans_"+name+"_arg", func(t *testing.T) {
+			t.Parallel()
+
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			require.NoError(t, tr.Exec("slq", "--json", `"a`, mid, `b"`))
+			require.Contains(t, tr.OutString(), `"a  b"`)
+		})
+	}
+
 	t.Run("leading_empty_arg", func(t *testing.T) {
 		t.Parallel()
 
