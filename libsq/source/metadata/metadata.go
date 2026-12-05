@@ -426,10 +426,10 @@ type Column struct { //nolint:govet // field alignment
 	BaseType string `json:"base_type" yaml:"base_type"`
 
 	// TypeSchema is the schema of a user-defined type, raw and unquoted. It
-	// is empty for built-in types.
+	// is empty for built-in types. For a user-defined type, ColumnType is
+	// then schema-qualified, as in public.year.
 	//
-	// Drivers are moving to this definition (#1491); a driver's values may
-	// differ until its change lands. See #1365.
+	// No driver sets this yet (#1491). See #1365.
 	TypeSchema string `json:"type_schema,omitempty" yaml:"type_schema,omitempty"`
 
 	// ColumnType is the column's type as a native type expression the engine
@@ -442,11 +442,16 @@ type Column struct { //nolint:govet // field alignment
 
 	// TypeParams holds the type's parameters and modifiers as fields. It is
 	// nil or empty when there are none, and omitted from output then.
-	// ColumnType can't always be rebuilt from it: not for types outside its
-	// vocabulary, and a user-defined type also needs TypeSchema.
 	//
-	// Drivers are moving to this definition (#1491); a driver's values may
-	// differ until its change lands. See #1365.
+	// For a type in its vocabulary, ColumnType can be rebuilt from BaseType
+	// and TypeParams, plus TypeSchema for a user-defined type and Nullable
+	// for ClickHouse, as in LowCardinality(Nullable(String)). The rebuild
+	// gives the canonical spelling; SQLite and rqlite keep the declared text,
+	// so ColumnType there can be a non-canonical spelling of the same type,
+	// such as DECIMAL(05,+02) for DECIMAL(5,2). A type outside the vocabulary
+	// has no TypeParams and can't be rebuilt.
+	//
+	// No driver sets this yet (#1491). See #1365.
 	//
 	//nolint:revive // revive doesn't recognize yaml omitzero yet
 	TypeParams *sqlz.TypeParams `json:"type_params,omitzero" yaml:"type_params,omitzero"`
@@ -455,8 +460,7 @@ type Column struct { //nolint:govet // field alignment
 	// (a Postgres domain, a SQL Server alias type), that built-in type, fully
 	// resolved. It is nil otherwise.
 	//
-	// Drivers are moving to this definition (#1491); a driver's values may
-	// differ until its change lands. See #1365.
+	// No driver sets this yet (#1491). See #1365.
 	Underlying *sqlz.TypeInfo `json:"underlying,omitempty" yaml:"underlying,omitempty"`
 
 	Kind         kind.Kind `json:"kind" yaml:"kind"`

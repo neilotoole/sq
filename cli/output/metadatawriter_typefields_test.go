@@ -135,9 +135,9 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 
 			buf := &bytes.Buffer{}
 			require.NoError(t, tc.newW(buf, pr).TableMetadata(typeFieldsTable()))
-			if tc.color {
-				require.True(t, reANSI.Match(buf.Bytes()), "expected colored output")
-			}
+			// Escape codes appear exactly when color is on, so a monochrome
+			// mode can't pass by having its color stripped below.
+			require.Equal(t, tc.color, reANSI.Match(buf.Bytes()), "ANSI escape codes present")
 			out := reANSI.ReplaceAll(buf.Bytes(), nil)
 
 			cols := columnsByName(t, tc.decode(t, out))
