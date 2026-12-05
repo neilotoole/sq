@@ -3,6 +3,7 @@ package metadata_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -1698,29 +1699,90 @@ func TestSource_RecomputeTableCounts(t *testing.T) {
 }
 
 // TestColumn_Clone_AllFieldsCovered is a reflective guard: every exported
-// Column field must survive a Clone. Note: kind.Kind is int (not int64),
-// so reflect.Int is included alongside reflect.Int64 to cover it.
+// Column field, including those reached through a pointer, gets a distinct
+// non-zero value and must survive a Clone, and the clone must share no pointer
+// with the original at any depth. Note: kind.Kind is int (not int64), so
+// reflect.Int is handled alongside reflect.Int64.
 func TestColumn_Clone_AllFieldsCovered(t *testing.T) {
 	orig := &metadata.Column{}
-	v := reflect.ValueOf(orig).Elem()
-	for _, f := range v.Fields() {
-		if !f.CanSet() {
-			continue
+	var n int64
+	fillValue(t, reflect.ValueOf(orig).Elem(), "Column", &n)
+
+	got := orig.Clone()
+	require.Equal(t, orig, got, "Column.Clone missing or misplacing a field")
+	requireNoSharedPointers(t, reflect.ValueOf(orig).Elem(), reflect.ValueOf(got).Elem(), "Column")
+}
+
+// fillValue sets v, found at path, to a non-zero value, recursing into
+// structs and pointers. Each scalar gets a distinct value from the counter n.
+// A kind it doesn't handle fails the test, so a field of a new kind gets
+// handled.
+func fillValue(t *testing.T, v reflect.Value, path string, n *int64) {
+	t.Helper()
+	switch v.Kind() { //nolint:exhaustive // other kinds fail the test
+	case reflect.String:
+		*n++
+		v.SetString(fmt.Sprintf("x%d", *n))
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		*n++
+		v.SetInt(*n)
+	case reflect.Pointer:
+		p := reflect.New(v.Type().Elem())
+		fillValue(t, p.Elem(), path, n)
+		v.Set(p)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if !v.Field(i).CanSet() {
+				continue
+			}
+			fillValue(t, v.Field(i), path+"."+v.Type().Field(i).Name, n)
 		}
-		switch f.Kind() { //nolint:exhaustive // test helper, only sets kinds present in Column fields
-		case reflect.String:
-			f.SetString("x")
-		case reflect.Bool:
-			f.SetBool(true)
-		case reflect.Int64:
-			f.SetInt(7)
-		case reflect.Int: // kind.Kind is int
-			f.SetInt(7)
-		default:
-			// other kinds not exercised by this guard
-		}
+	default:
+		t.Fatalf("fillValue: %s has unhandled type %s", path, v.Type())
 	}
-	require.Equal(t, orig, orig.Clone(), "Column.Clone missing a field")
+}
+
+// requireNoSharedPointers walks orig and clone together, and fails if any
+// non-nil pointer in orig, at any depth, is the same pointer in clone.
+func requireNoSharedPointers(t *testing.T, orig, clone reflect.Value, path string) {
+	t.Helper()
+	switch orig.Kind() { //nolint:exhaustive // only pointers and structs hold pointers here
+	case reflect.Pointer:
+		if orig.IsNil() {
+			return
+		}
+		require.NotSame(t, orig.Interface(), clone.Interface(), path)
+		requireNoSharedPointers(t, orig.Elem(), clone.Elem(), path)
+	case reflect.Struct:
+		for i := range orig.NumField() {
+			if !orig.Field(i).CanInterface() {
+				continue
+			}
+			requireNoSharedPointers(t, orig.Field(i), clone.Field(i), path+"."+orig.Type().Field(i).Name)
+		}
+	default:
+	}
+}
+
+func TestColumn_Clone_TypeFieldsIsolated(t *testing.T) {
+	scale, length := int64(0), int64(11)
+	orig := &metadata.Column{
+		Name: "ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn",
+		TypeParams: &sqlz.TypeParams{Scale: &scale},
+		Underlying: &sqlz.TypeInfo{
+			BaseType: "varchar", ColumnType: "varchar(11)",
+			TypeParams: &sqlz.TypeParams{Length: &length},
+		},
+	}
+	got := orig.Clone()
+	*got.TypeParams.Scale = 2
+	*got.Underlying.TypeParams.Length = 99
+	got.Underlying.BaseType = "char"
+	require.Equal(t, int64(0), *orig.TypeParams.Scale)
+	require.Equal(t, int64(11), *orig.Underlying.TypeParams.Length)
+	require.Equal(t, "varchar", orig.Underlying.BaseType)
 }
 
 // TestTable_Clone_AllFieldsCovered constructs a Table with every field set
