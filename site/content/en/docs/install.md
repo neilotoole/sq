@@ -59,8 +59,8 @@ go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlit
 A binary installed this way reports its version as `v0.0.0-dev`, so `sq version` always shows that
 an update is available. To get a stamped version, build with `make install` from a clone with its
 tags, which sets the build tags and the version ldflags. If no release tag is reachable from the
-checked-out commit, as in a clone made with `--no-tags` or a shallow clone of `master`, the build
-also reports `v0.0.0-dev`.
+checked-out commit, as in a clone made with `--no-tags` or a shallow clone that stops before the
+last release tag, the build also reports `v0.0.0-dev`.
 
 ## Binaries
 
