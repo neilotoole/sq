@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/fatih/color"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -127,11 +128,18 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		}
 		fmt.Fprintln(w)
 
-		// Caret line.
+		// Caret line. start and stop are rune offsets, but the terminal
+		// advances by display columns, so wide runes (CJK, emoji) would
+		// otherwise pull the caret left of the offending span and a
+		// zero-width span would mark nothing.
 		if start >= 0 && stop > start {
+			caretWidth := displayWidth(srcRunes[start:stop])
+			if caretWidth < 1 {
+				caretWidth = 1
+			}
 			fmt.Fprint(w, parseErrIndent)
-			fmt.Fprint(w, strings.Repeat(" ", start))
-			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, stop-start))
+			fmt.Fprint(w, strings.Repeat(" ", displayWidth(srcRunes[:start])))
+			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, caretWidth))
 			fmt.Fprintln(w)
 		}
 
@@ -252,6 +260,13 @@ func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) 
 	if hi >= 0 && hi < len(colors) {
 		colors[hi] = faint
 	}
+}
+
+// displayWidth returns the number of terminal columns that runes occupy. It
+// differs from len(runes) for wide runes (e.g. CJK or emoji), which take two
+// columns, and for zero-width runes such as combining marks.
+func displayWidth(runes []rune) int {
+	return runewidth.StringWidth(string(runes))
 }
 
 // spanWithinLine returns the [start, stop) rune offsets within srcLine that

@@ -514,3 +514,81 @@ func TestRenderParseError_SuggestionColorized(t *testing.T) {
 	require.Contains(t, region, faintCode, "expected faint SGR around suggestion quotes")
 	require.Contains(t, region, stringCode, "expected string SGR on the suggestion text")
 }
+
+// TestRenderParseError_CaretUsesDisplayWidth verifies that the caret is placed
+// and sized by terminal columns rather than by rune count. A wide rune (CJK)
+// occupies two columns, so a rune-offset indent leaves the caret short of the
+// span it is supposed to mark.
+func TestRenderParseError_CaretUsesDisplayWidth(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		span      ast.Span
+		caretLine string
+	}{
+		{
+			name:  "narrow runes keep a rune-count indent",
+			input: `@q.a | ."ab", )`,
+			span:  ast.Span{Start: 14, Stop: 14},
+			// Every rune before the span is one column wide, so display
+			// width and rune count agree.
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			name:  "wide runes are indented by display columns",
+			input: `@q.a | ."日本", )`,
+			span:  ast.Span{Start: 14, Stop: 14},
+			// 12 narrow runes + 2 two-column runes = 16 columns, not 14.
+			caretLine: "  " + strings.Repeat(" ", 16) + "~",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			span := tt.span
+			pe := &ast.ParseError{
+				Input: tt.input,
+				Issues: []ast.ParseIssue{
+					{
+						Line:  1,
+						Col:   span.Start + 1,
+						Span:  &span,
+						Token: ")",
+						Msg:   "unexpected ')'",
+					},
+				},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
+}
+
+// TestRenderParseError_CaretCoversWideSpan verifies that a span built from
+// wide runes is underlined across all of its display columns.
+func TestRenderParseError_CaretCoversWideSpan(t *testing.T) {
+	pe := &ast.ParseError{
+		Input: `@q.a | .日本`,
+		Issues: []ast.ParseIssue{
+			{
+				Line:  1,
+				Col:   9,
+				Span:  &ast.Span{Start: 8, Stop: 9},
+				Token: "日本",
+				Msg:   "unexpected '日本'",
+			},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+	require.Equal(t, "  "+strings.Repeat(" ", 8)+"~~~~", lines[3])
+}
