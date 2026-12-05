@@ -152,11 +152,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `ld: unknown option: -no_warn_duplicate_libraries`. This broke the MacPorts `sq` port on macOS 12
   and 13 from v0.48.11 on.
 - [#1501]: [`--insert`](https://sq.io/docs/output#insert) into a ClickHouse table could fail when
-  a column name contained parentheses that don't pair up, such as `col)q`, nested parentheses,
-  such as `f((x))`, or a `(` after a space, such as `f (x)`. Inserting all of the table's columns,
-  in table order, now works. A partial or reordered insert that includes such a column fails with
-  an error naming the column. A name such as `count(x)` already worked in any insert, and still
-  does.
+  the inserted columns' names held parentheses that the ClickHouse Go client can't read back from
+  the column list: ones that don't pair up, such as `col)q`, that nest, such as `f((x))`, or a `(`
+  after a space, such as `f (x)`. Inserting all of the table's columns, in table order, now works.
+  A partial or reordered insert of such a column list fails with an error naming a column. Names
+  such as `count(x)` already worked in any insert, and still do.
 - [#1505]: When an [`--insert`](https://sq.io/docs/output#insert) failed in the database, `sq`
   printed the database's error twice, such as
   `insert @d.t failed: NOT NULL constraint failed: t.u; NOT NULL constraint failed: t.u`. It now

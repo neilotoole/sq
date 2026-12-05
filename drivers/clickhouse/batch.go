@@ -232,10 +232,10 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 	)
 }
 
-// parenListBreak reports whether clickhouse-go (v2.51.0) finds the column list
+// parenListBreak returns -1 if clickhouse-go (v2.51.0) finds the column list
 // of a batch INSERT statement whose list holds quotedCols, joined with ", ",
-// as far as the parentheses in the names go. It returns -1 if it does, and
-// otherwise the index of the name that breaks the list.
+// as far as the parentheses in the names go. Otherwise it returns the index of
+// the name that breaks the list.
 //
 // clickhouse-go finds the list with regular expressions that aren't
 // quote-aware: the list ends at the first ")" outside a pair of parentheses
