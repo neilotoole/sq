@@ -159,6 +159,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1500]: Building `sq` with `make` failed on macOS with Xcode 14 or older, with
   `ld: unknown option: -no_warn_duplicate_libraries`. This broke the MacPorts `sq` port on macOS 12
   and 13 from v0.48.11 on.
+- [#1501]: [`--insert`](https://sq.io/docs/output#insert) into a ClickHouse table could fail when
+  the inserted columns' names held parentheses that the ClickHouse Go client can't read back from
+  the column list: ones that don't pair up, such as `col)q`, that nest, such as `f((x))`, or a `(`
+  after a space, such as `f (x)`. Inserting all of the table's columns, in table order, now works.
+  A partial or reordered insert of such a column list fails with an error naming a column. Names
+  such as `count(x)` already worked in any insert, and still do.
 - [#1503]: A `sq` binary built with `make` from a clone without tags, such as one made with
   `--no-tags` or a shallow clone that stops before the last release tag, panicked on every command
   with `panic: Invalid Info.Version value`. It now reports version `v0.0.0-dev`.
@@ -2024,6 +2030,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1487]: https://github.com/neilotoole/sq/issues/1487
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
+[#1501]: https://github.com/neilotoole/sq/issues/1501
 [#1503]: https://github.com/neilotoole/sq/issues/1503
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
