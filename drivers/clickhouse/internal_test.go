@@ -607,6 +607,9 @@ func TestParenListBreak(t *testing.T) {
 		{name: "space_before", cols: []string{"f (x)"}, want: 0},
 		{name: "tab_before", cols: []string{"f\t(x)"}, want: 0},
 		{name: "newline_before", cols: []string{"f\n(x)"}, want: 0},
+		// Go's regexp \s doesn't match a vertical tab, so clickhouse-go
+		// doesn't take "\v(" for the start of the list.
+		{name: "vtab_before", cols: []string{"f\v(x)"}, want: -1},
 	}
 
 	for _, tc := range testCases {

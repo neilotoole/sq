@@ -910,9 +910,10 @@ func (d *driveri) TableColumnTypes(
 // clickhouse-go prepares the statement through the same batch path as
 // NewBatchInsert, so a destination column whose name contains a backslash or
 // backtick, or parentheses that clickhouse-go can't parse (see
-// parenListBreak), fails here (see batchInsertQuery). sq's inserts into
-// ClickHouse go through NewBatchInsert, which handles such names, not this
-// method.
+// parenListBreak), isn't handled here (see batchInsertQuery). The insert can
+// fail, or, when clickhouse-go drops a column list it can't parse, put values
+// in the wrong columns. sq's inserts into ClickHouse go through
+// NewBatchInsert, which handles such names, not this method.
 func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string, destColNames []string,
 	numRows int,
 ) (*driver.StmtExecer, error) {

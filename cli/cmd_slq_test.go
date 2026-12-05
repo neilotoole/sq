@@ -1057,25 +1057,25 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			name:     "paren_partial",
 			destCols: []string{"col)q", "plain"},
 			query:    actor1 + `.actor_id:"col)q"`,
-			wantErr:  "can't be used in a partial or reordered column list",
+			wantErr:  `column name "col)q" can't be used in a partial or reordered column list`,
 		},
 		{
 			name:     "open_paren_partial",
 			destCols: []string{"col(q", "plain"},
 			query:    actor1 + `.actor_id:"col(q"`,
-			wantErr:  "can't be used in a partial or reordered column list",
+			wantErr:  `column name "col(q" can't be used in a partial or reordered column list`,
 		},
 		{
 			name:     "nested_parens_partial",
 			destCols: []string{"f((x))", "plain"},
 			query:    actor1 + `.actor_id:"f((x))"`,
-			wantErr:  "can't be used in a partial or reordered column list",
+			wantErr:  `column name "f((x))" can't be used in a partial or reordered column list`,
 		},
 		{
 			name:     "space_paren_partial",
 			destCols: []string{"f (x)", "plain"},
 			query:    actor1 + `.actor_id:"f (x)"`,
-			wantErr:  "can't be used in a partial or reordered column list",
+			wantErr:  `column name "f (x)" can't be used in a partial or reordered column list`,
 		},
 		{
 			// A "(" in one name can pair with a ")" in the next, so the two
@@ -1085,6 +1085,20 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			extraDDL: " DEFAULT 99",
 			query:    actor1 + `.actor_id:"open(", (.actor_id + 1):"close)"`,
 			want:     []int64{1, 2, 99},
+		},
+		{
+			// A name on the backslash path (see unknown_escape_full) has its
+			// parentheses counted like any other name's.
+			name:     "unknown_escape_balanced_parens_reordered",
+			destCols: []string{`f\q(x)`, "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"f\\q(x)"`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "unknown_escape_paren_partial",
+			destCols: []string{`col\q)`, "plain"},
+			query:    actor1 + `.actor_id:"col\\q)"`,
+			wantErr:  `column name "col\\q)" can't be used in a partial or reordered column list`,
 		},
 		{
 			// clickhouse-go parses a name whose parentheses balance and nest
