@@ -1438,7 +1438,8 @@ A new kind reaches further than the drivers. Check each of these:
 - **Output writers:** the record writers under `cli/output/` that switch on kind, such as
   `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 - **Insert munging:** `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
-  `libsq/driver/record.go`.
+  `libsq/driver/record.go`. The MySQL driver has its own copies, `newInsertMungeFunc` and
+  `mungeSetZeroValue` in `drivers/mysql/metadata.go`, which need the same change.
 - **Column defaults:** the `createTblKindDefaults` map of each driver that has one.
 - **SQLite and rqlite table rebuild:** `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
   `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
