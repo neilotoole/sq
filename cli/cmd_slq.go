@@ -368,20 +368,31 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		return selector, nil
 	}
 
-	// We have at least one query arg
+	// We have at least one query arg. Trim each arg, but keep the empty
+	// ones: the args are joined with spaces, and an empty arg between the
+	// pieces of a quoted literal, as in sq '"a' '' 'b"', still adds a
+	// space to the literal. The handle check below looks at the first
+	// non-empty arg. If every arg is empty, as in sq '' or sq '   ', the
+	// query is empty.
+	trimmed := make([]string, len(args))
+	var first string
 	for i, arg := range args {
-		args[i] = strings.TrimSpace(arg)
+		trimmed[i] = strings.TrimSpace(arg)
+		if first == "" && trimmed[i] != "" {
+			first = strings.Fields(trimmed[i])[0]
+		}
 	}
+	if first == "" {
+		return "", errz.New(msgEmptyQueryString)
+	}
+	args = trimmed
 
-	start := strings.TrimSpace(args[0])
-	parts := strings.Split(start, " ")
-
-	if parts[0][0] == '@' {
+	if first[0] == '@' {
 		// The query starts with a handle, e.g. sq '@my | .person'.
 		// Let's perform some basic checks on it.
 
 		// We split on . because both @my1.person and @my1 need to be checked.
-		dsParts := strings.Split(parts[0], ".")
+		dsParts := strings.Split(first, ".")
 
 		handle := dsParts[0]
 		if len(handle) < 2 {

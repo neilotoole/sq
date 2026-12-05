@@ -281,6 +281,74 @@ func TestCmdSLQ_ActiveSrcHandle(t *testing.T) {
 	require.Equal(t, sakila.TblActorCount, len(recs))
 }
 
+// TestCmdSLQ_EmptyQueryArgs verifies that empty or whitespace-only query
+// args return an error instead of panicking, and that an empty arg ahead
+// of a real query is ignored. See:
+// https://github.com/neilotoole/sq/issues/1544
+func TestCmdSLQ_EmptyQueryArgs(t *testing.T) {
+	t.Parallel()
+
+	emptyArgs := map[string][]string{
+		"empty":            {""},
+		"whitespace":       {"   "},
+		"tab_newline":      {"\t\n"},
+		"two_empty":        {"", ""},
+		"empty_whitespace": {"", "  "},
+	}
+
+	for name, args := range emptyArgs {
+		for _, renderSQL := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/render-sql=%v", name, renderSQL), func(t *testing.T) {
+				t.Parallel()
+
+				cmdArgs := []string{"slq"}
+				if renderSQL {
+					cmdArgs = append(cmdArgs, "--render-sql")
+				}
+				cmdArgs = append(cmdArgs, args...)
+
+				tr := testrun.New(context.Background(), t, nil).Hush()
+				err := tr.Exec(cmdArgs...)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "query string is empty")
+			})
+		}
+	}
+
+	t.Run("leading_empty_arg_bad_handle", func(t *testing.T) {
+		t.Parallel()
+
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		err := tr.Exec("slq", "", "@not_a_handle.actor")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@not_a_handle")
+	})
+
+	// An empty or whitespace-only arg between the pieces of a quoted
+	// literal still contributes its separating space to the query.
+	for name, mid := range map[string]string{"empty": "", "whitespace": "   "} {
+		t.Run("literal_spans_"+name+"_arg", func(t *testing.T) {
+			t.Parallel()
+
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			require.NoError(t, tr.Exec("slq", "--json", `"a`, mid, `b"`))
+			require.Contains(t, tr.OutString(), `"a  b"`)
+		})
+	}
+
+	t.Run("leading_empty_arg", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("slq", "--header=false", "--csv", "", "  ", src.Handle+".actor")
+		require.NoError(t, err)
+		require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+	})
+}
+
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 	testCases := []struct {
 		name    string
