@@ -9,7 +9,7 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, the same
   suite under the race detector on Linux, a Windows smoke suite, a formatting gate, and a
-  dependency review. Four to five minutes.
+  dependency review. About seven minutes; the race job is the slowest.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
 - Touch `drivers/` or `libsq/files/` and the PR also runs the full Windows suite, about eight
@@ -195,7 +195,8 @@ it against a release tag; against a branch it starts and skips every job.
   as its own job so `test-nix` keeps its speed. Same `FULL_RUN` rule as `test-nix`: `-short`
   on PRs and master merges, the full suite nightly, on tags and on dispatch. A racy test usually
   passes, so without this job races such as #1510 and #1514 went unreported until someone ran
-  `-race` by hand. The race detector fails a test that races even if its assertions pass, and the
+  `-race` by hand. With `-short` it takes about seven minutes, against about three for the
+  Linux `test-nix` leg (measured on #1516). The race detector fails a test that races even if its assertions pass, and the
   `Test output` step counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race
   found at release time is fixed forward. It runs only the in-repo engines; the external SQL
   engines' tests in [DB integration](#db-integration) don't use `-race`. Run it locally with
