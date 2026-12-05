@@ -186,10 +186,14 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 //     that ClickHouse doesn't decode, such as \q.
 //   - Any other name can't be spelled so that both agree.
 //
-// If any name can't be spelled, the statement omits the column list, which is
-// possible only when cols are all of tbl's insertable columns (see
-// getInsertableColumnNames), in table order. Otherwise an error is returned. In either case the caller must check
-// each prepared batch's columns with checkBatchColumns.
+// Even when every name can be spelled, clickhouse-go can't find the list if
+// the parentheses in the names don't suit its parsing (see parenListBreak).
+//
+// If the list can't be used, the statement omits it, which is possible only
+// when cols are all of tbl's insertable columns (see
+// getInsertableColumnNames), in table order. Otherwise an error is returned.
+// In either case the caller must check each prepared batch's columns with
+// checkBatchColumns.
 func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string) (string, error) {
 	tblQuoted := enquoteClickHouse(tbl)
 	quotedCols := make([]string, len(cols))
@@ -205,6 +209,9 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 				bad = i
 			}
 		}
+	}
+	if bad < 0 {
+		bad = parenListBreak(quotedCols)
 	}
 	if bad < 0 {
 		return fmt.Sprintf("INSERT INTO %s (%s)", tblQuoted, strings.Join(quotedCols, ", ")), nil
@@ -223,6 +230,49 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 			" column list for a batch insert",
 		tbl, cols[bad],
 	)
+}
+
+// parenListBreak returns -1 if clickhouse-go (v2.51.0) finds the column list
+// of a batch INSERT statement whose list holds quotedCols, joined with ", ",
+// as far as the parentheses in the names go. Otherwise it returns the index of
+// the name that breaks the list.
+//
+// clickhouse-go finds the list with regular expressions that aren't
+// quote-aware: the list ends at the first ")" outside a pair of parentheses
+// nested one level deep, and starts at the last "(" that follows whitespace.
+// So the parentheses must balance and nest at most one level deep across the
+// whole list, and no "(" may follow whitespace. A "(" in one name can pair with
+// a ")" in a later one. So count(x), and open( followed by close), pass, while
+// col)q, f((x)) and f (x) don't. See #1501.
+func parenListBreak(quotedCols []string) int {
+	depth := 0
+	opener := -1 // Index of the name holding the unmatched "(", if any.
+	for i, quoted := range quotedCols {
+		for j := 0; j < len(quoted); j++ {
+			switch quoted[j] {
+			case '(':
+				// The first byte of a quoted name is a backtick, so j > 0 here.
+				// Go's regexp \s matches only these ASCII whitespace bytes.
+				if strings.IndexByte(" \t\n\f\r", quoted[j-1]) >= 0 {
+					return i
+				}
+				depth++
+				if depth > 1 {
+					return i
+				}
+				opener = i
+			case ')':
+				depth--
+				if depth < 0 {
+					return i
+				}
+			}
+		}
+	}
+	if depth != 0 {
+		return opener
+	}
+	return -1
 }
 
 // backslashSpellingOK reports whether the server reads the identifier col,
