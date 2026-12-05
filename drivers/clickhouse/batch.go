@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	chv2 "github.com/ClickHouse/clickhouse-go/v2"
@@ -80,15 +81,11 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 	// Build the INSERT query for PrepareBatch using the canonical-case
 	// column names from destColsMeta, not the (possibly mismatched-case)
 	// destColNames input.
-	// Format: INSERT INTO `tbl` (`c1`, `c2`)
-	canonicalCols := destColsMeta.Names()
-	quotedCols := make([]string, len(canonicalCols))
-	for i, col := range canonicalCols {
-		quotedCols[i] = enquoteClickHouse(col)
+	insertQuery, err := batchInsertQuery(ctx, db, destTbl, destColsMeta.Names())
+	if err != nil {
+		lg.WarnIfCloseError(log, "Close clickhouse native conn", conn)
+		return nil, err
 	}
-	insertQuery := fmt.Sprintf("INSERT INTO %s (%s)",
-		enquoteClickHouse(destTbl),
-		strings.Join(quotedCols, ", "))
 
 	pbar := progress.FromContext(ctx).NewUnitCounter(msg, "rec")
 	recCh := make(chan []any, min(batchSize*8, 1024))
@@ -169,4 +166,72 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 	}()
 
 	return driver.NewBatchInsert(recCh, errCh, written, mungeFn), nil
+}
+
+// batchInsertQuery returns the INSERT statement passed to clickhouse-go's
+// PrepareBatch for inserting cols into tbl.
+//
+// clickhouse-go reads the column names back out of the statement's column
+// list, without decoding escapes, and requires them to match the names the
+// server reports. A name containing a backslash or backtick can't be written
+// so that both agree: ClickHouse decodes backslash escapes inside a quoted
+// identifier (see enquoteClickHouse), while clickhouse-go only strips the
+// backticks. For such a name the statement omits the column list, which is
+// possible only when cols are all of tbl's insertable columns, in table
+// order. Otherwise an error is returned.
+func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string) (string, error) {
+	tblQuoted := enquoteClickHouse(tbl)
+	bad := slices.IndexFunc(cols, func(col string) bool {
+		return strings.ContainsAny(col, "`\\")
+	})
+	if bad < 0 {
+		quotedCols := make([]string, len(cols))
+		for i, col := range cols {
+			quotedCols[i] = enquoteClickHouse(col)
+		}
+		return fmt.Sprintf("INSERT INTO %s (%s)", tblQuoted, strings.Join(quotedCols, ", ")), nil
+	}
+
+	tblCols, err := getInsertableColumnNames(ctx, db, tbl)
+	if err != nil {
+		return "", err
+	}
+	if slices.Equal(cols, tblCols) {
+		return "INSERT INTO " + tblQuoted, nil
+	}
+
+	return "", errz.Errorf(
+		"clickhouse: insert into %q: column name %q contains a backslash or backtick,"+
+			" which the ClickHouse client can't handle in a partial or reordered column list",
+		tbl, cols[bad],
+	)
+}
+
+// getInsertableColumnNames returns the names of tbl's columns that an INSERT
+// without a column list fills, in table order. MATERIALIZED and ALIAS columns
+// are computed by the server, so they are excluded.
+func getInsertableColumnNames(ctx context.Context, db sqlz.DB, tbl string) ([]string, error) {
+	const query = `SELECT name FROM system.columns
+		WHERE database = currentDatabase() AND table = ?
+		AND default_kind NOT IN ('MATERIALIZED', 'ALIAS')
+		ORDER BY position`
+
+	rows, err := db.QueryContext(ctx, query, tbl)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	var names []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return nil, errw(err)
+		}
+		names = append(names, name)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+	return names, nil
 }

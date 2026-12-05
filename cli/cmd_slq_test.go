@@ -977,3 +977,78 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 		require.NotContains(t, out, `"20100"`)
 	})
 }
+
+// TestCmdSLQ_Insert_ClickHouseEscapedColumnNames verifies --insert into
+// ClickHouse columns whose names contain a backslash or backtick.
+// clickhouse-go reads the column names back out of the batch INSERT statement
+// without decoding escapes, so such a name can't appear in the statement's
+// column list. The driver omits the list when all of the table's columns are
+// inserted in table order, and otherwise returns an error. See #1487.
+func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	testCases := []struct {
+		name string
+		// destCols are the destination table's column names, in order.
+		destCols []string
+		// query selects the columns to insert from the origin source.
+		query   string
+		wantErr string
+		// want is the destination's only row after the insert.
+		want []int64
+	}{
+		{
+			name:     "backslash-unknown-escape",
+			destCols: []string{`col\q`},
+			query:    `.actor | .actor_id:"col\\q" | .[0:1]`,
+			want:     []int64{1},
+		},
+		{
+			name:     "backslash-known-escape-and-backtick",
+			destCols: []string{`col\name`, "a`b"},
+			query:    ".actor | .actor_id:\"col\\\\name\", .actor_id:\"a`b\" | .[0:1]",
+			want:     []int64{1, 1},
+		},
+		{
+			name:     "partial-column-list",
+			destCols: []string{"id", `col\q`},
+			query:    `.actor | .actor_id:"col\\q" | .[0:1]`,
+			wantErr:  "contains a backslash or backtick",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th, dest, drvr, _, _ := testh.NewWith(t, sakila.CH)
+			origin := th.Source(sakila.Duck)
+			enquote := drvr.Dialect().Enquote
+
+			tbl := stringz.UniqTableName(t.Name())
+			colDefs := make([]string, len(tc.destCols))
+			for i, col := range tc.destCols {
+				colDefs[i] = enquote(col) + " Int64"
+			}
+			_ = th.ExecSQL(dest, "CREATE TABLE "+enquote(tbl)+" ("+strings.Join(colDefs, ", ")+
+				") ENGINE = MergeTree ORDER BY tuple()")
+			t.Cleanup(func() { th.DropTable(dest, tablefq.From(tbl)) })
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin, *dest)
+			err := tr.Exec("slq", "--insert="+dest.Handle+"."+tbl, origin.Handle+tc.query)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			sink, err := th.QuerySQL(dest, nil, "SELECT * FROM "+enquote(tbl))
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Len(t, sink.RecMeta, len(tc.destCols))
+			for i, want := range tc.want {
+				require.Equal(t, tc.destCols[i], sink.RecMeta[i].Name())
+				require.EqualValues(t, want, stringz.Val(sink.Recs[0][i]))
+			}
+		})
+	}
+}
