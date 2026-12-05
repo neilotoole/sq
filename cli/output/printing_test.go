@@ -42,7 +42,13 @@ func TestPrinting_EnableColorIgnoresGlobalNoColor(t *testing.T) {
 
 				require.Equal(t, gotGlobalOn, gotGlobalOff,
 					"enable=%v: %s output depends on color.NoColor", enable, f.name)
-				if !enable {
+				if enable {
+					// Also catches a color that EnableColor misses when NO_COLOR is
+					// set: fatih/color.New then gives each color its own disabled
+					// flag, so the output wouldn't depend on the global.
+					require.Contains(t, gotGlobalOn, "\x1b[",
+						"enable=%v: %s is not colored", enable, f.name)
+				} else {
 					require.Equal(t, text, gotGlobalOn,
 						"enable=%v: %s is colored", enable, f.name)
 				}
