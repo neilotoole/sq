@@ -34,6 +34,22 @@ options {
     tokenVocab = SQLiteLexer;
 }
 
+@parser::members {
+// isJoinKeyword reports whether t can begin a join operator. SQLite reads
+// such a keyword after a FROM item as the start of a join, so in
+// "t LEFT JOIN u" the LEFT is not an alias for t. An alias written with AS
+// may still be a join keyword.
+func isJoinKeyword(t antlr.Token) bool {
+	switch t.GetTokenType() {
+	case SQLiteParserLEFT_, SQLiteParserRIGHT_, SQLiteParserFULL_, SQLiteParserINNER_,
+		SQLiteParserCROSS_, SQLiteParserNATURAL_, SQLiteParserOUTER_:
+		return true
+	default:
+		return false
+	}
+}
+}
+
 parse: (sql_stmt_list)* EOF
 ;
 
@@ -427,17 +443,22 @@ compound_select_stmt:
     )+ order_by_stmt? limit_stmt?
 ;
 
+// An alias written without AS cannot be a join keyword (see isJoinKeyword).
 table_or_subquery: (
-        (schema_name DOT)? table_name (AS_? table_alias)? (
+        (schema_name DOT)? table_name (AS_ table_alias | {!isJoinKeyword(p.GetTokenStream().LT(1))}? table_alias)? (
             INDEXED_ BY_ index_name
             | NOT_ INDEXED_
         )?
     )
     | (schema_name DOT)? table_function_name OPEN_PAR expr (COMMA expr)* CLOSE_PAR (
-        AS_? table_alias
+        AS_ table_alias
+        | {!isJoinKeyword(p.GetTokenStream().LT(1))}? table_alias
     )?
-    | OPEN_PAR (table_or_subquery (COMMA table_or_subquery)* | join_clause) CLOSE_PAR
-    | OPEN_PAR select_stmt CLOSE_PAR (AS_? table_alias)?
+    | OPEN_PAR (table_or_subquery (COMMA table_or_subquery)* | join_clause) CLOSE_PAR (
+        AS_ table_alias
+        | {!isJoinKeyword(p.GetTokenStream().LT(1))}? table_alias
+    )?
+    | OPEN_PAR select_stmt CLOSE_PAR (AS_ table_alias | {!isJoinKeyword(p.GetTokenStream().LT(1))}? table_alias)?
 ;
 
 result_column:
@@ -448,7 +469,7 @@ result_column:
 
 join_operator:
     COMMA
-    | NATURAL_? (LEFT_ OUTER_? | INNER_ | CROSS_)? JOIN_
+    | NATURAL_? (LEFT_ OUTER_? | RIGHT_ OUTER_? | FULL_ OUTER_? | INNER_ | CROSS_)? JOIN_
 ;
 
 join_constraint:

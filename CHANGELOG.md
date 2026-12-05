@@ -128,6 +128,30 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   printed the database's error twice, such as
   `insert @d.t failed: NOT NULL constraint failed: t.u; NOT NULL constraint failed: t.u`. It now
   prints it once.
+- [#1311]: More SQLite and [rqlite](https://sq.io/docs/drivers/rqlite) commands now resolve table
+  names as the engine does. v0.56.0 fixed `sq inspect` on SQLite.
+  - On rqlite, `sq inspect` of a table named in a different case from its definition, such as
+    `@db.Actor` for table `actor`, failed with an internal scan error.
+  - `--insert` into an existing table named in a different case failed with
+    `table "ACTOR" already exists`.
+  - [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) of a table named in a different case failed
+    with `sql: no rows in result set`.
+  - A trigger whose `ON` clause names its table in a different case is now copied by `sq tbl copy`,
+    and on rqlite is now listed with that table by `sq inspect`. It was previously omitted.
+  - A foreign key whose `REFERENCES` clause names its parent table in a different case now reports
+    the parent's own name as `ref_table` in `sq inspect`. On SQLite, it is also listed as an
+    incoming foreign key of the parent table.
+  - `sq tbl copy` ignores case only for ASCII letters, as SQLite does. A trigger or foreign key that
+    referenced a different table whose name matched the source's only under Unicode case folding,
+    such as `widget_K` (with a Kelvin sign) for `widget_k`, was retargeted at the copy.
+  - `sq tbl copy` no longer retargets a table alias or CTE in a trigger that shares the source
+    table's name. A copied trigger containing `SELECT widget.id FROM other AS widget` failed with
+    `no such column: widget_copy.id`.
+  - `sq tbl copy` now fails if a CTE or alias in a trigger has the destination table's name, so that
+    a retargeted reference would read it instead of the copy. It previously created a copied
+    trigger that silently read the CTE or alias.
+  - `sq tbl copy` of a table whose trigger aliases a parenthesized join, as in
+    `FROM (widget JOIN other ON ...) AS grp`, failed with a syntax error.
 
 ## [v0.56.0] - 2026-12-02
 
