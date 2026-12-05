@@ -1078,6 +1078,15 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			wantErr:  "can't be used in a partial or reordered column list",
 		},
 		{
+			// A "(" in one name can pair with a ")" in the next, so the two
+			// names can be listed, and plain gets its default.
+			name:     "parens_paired_across_names_partial",
+			destCols: []string{"open(", "close)", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"open(", (.actor_id + 1):"close)"`,
+			want:     []int64{1, 2, 99},
+		},
+		{
 			// clickhouse-go parses a name whose parentheses balance and nest
 			// at most one level, so it can still be listed.
 			name:     "balanced_parens_reordered",

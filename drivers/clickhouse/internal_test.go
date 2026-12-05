@@ -580,32 +580,42 @@ func TestCompareBatchColumns(t *testing.T) {
 	require.Error(t, compareBatchColumns("t", []string{`col\q`, "plain", "extra"}, want))
 }
 
-// TestParensParseable verifies which column names parensParseable accepts.
-// The integration cases in cli's TestCmdSLQ_Insert_ClickHouseEscapedColumnNames
-// check the same names against clickhouse-go. See #1501.
-func TestParensParseable(t *testing.T) {
+// TestParenListBreak verifies which column lists parenListBreak accepts, and
+// which name it blames for the others. The integration cases in cli's
+// TestCmdSLQ_Insert_ClickHouseEscapedColumnNames check the same names against
+// clickhouse-go. See #1501.
+func TestParenListBreak(t *testing.T) {
 	testCases := []struct {
-		col  string
-		want bool
+		name string
+		cols []string
+		want int
 	}{
-		{col: "plain", want: true},
-		{col: "count(x)", want: true},
-		{col: "(x)", want: true},
-		{col: "f(a)(b)", want: true},
-		{col: "f()", want: true},
-		{col: "col)q", want: false},
-		{col: "col(q", want: false},
-		{col: ")(", want: false},
-		{col: "f((x))", want: false},
-		{col: "f (x)", want: false},
-		{col: "f\t(x)", want: false},
-		{col: "f\n(x)", want: false},
-		{col: "f( x)", want: true},
+		{name: "plain", cols: []string{"a", "b"}, want: -1},
+		{name: "balanced", cols: []string{"count(x)", "plain"}, want: -1},
+		{name: "whole_name", cols: []string{"(x)"}, want: -1},
+		{name: "two_groups", cols: []string{"f(a)(b)"}, want: -1},
+		{name: "empty_parens", cols: []string{"f()"}, want: -1},
+		{name: "space_inside", cols: []string{"f( x)"}, want: -1},
+		{name: "pair_across_names", cols: []string{"open(", "close)", "plain"}, want: -1},
+		{name: "pair_across_three", cols: []string{"a(", "b", "c)"}, want: -1},
+		{name: "close_only", cols: []string{"plain", "col)q"}, want: 1},
+		{name: "open_only", cols: []string{"col(q", "plain"}, want: 0},
+		{name: "open_last", cols: []string{"plain", "col(q"}, want: 1},
+		{name: "reversed_pair", cols: []string{"close)", "open("}, want: 0},
+		{name: "nested", cols: []string{"plain", "f((x))"}, want: 1},
+		{name: "nested_across_names", cols: []string{"a(", "b(", "c))"}, want: 1},
+		{name: "space_before", cols: []string{"f (x)"}, want: 0},
+		{name: "tab_before", cols: []string{"f\t(x)"}, want: 0},
+		{name: "newline_before", cols: []string{"f\n(x)"}, want: 0},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.col, func(t *testing.T) {
-			require.Equal(t, tc.want, parensParseable(tc.col))
+		t.Run(tc.name, func(t *testing.T) {
+			quoted := make([]string, len(tc.cols))
+			for i, col := range tc.cols {
+				quoted[i] = enquoteClickHouse(col)
+			}
+			require.Equal(t, tc.want, parenListBreak(quoted))
 		})
 	}
 }
