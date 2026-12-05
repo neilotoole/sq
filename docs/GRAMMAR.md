@@ -322,7 +322,14 @@ a redesigned `alias` rule.
 ### Comments and whitespace
 
 - Whitespace (`\t`, `\r`, `\n`, space) is skipped.
-- `#` starts a comment that runs to end of line; also skipped.
+- `#` starts a comment that runs to the end of the line or of the input;
+  also skipped.
+- Whitespace is not allowed between the parts of a compound selector
+  (`.actor.first_name`) or between a handle and its table
+  (`@sakila.actor`). The lexer can't enforce this, since it skips
+  whitespace, so `libsq/ast` checks the token positions after parsing
+  (`parsecheck.go`). `.actor .first_name` is an error, not
+  `.actor.first_name`.
 
 ## Operator precedence
 
@@ -423,8 +430,14 @@ A non-exhaustive list of things that have bitten contributors:
   which ends in `EOF`. Parse from any other rule and ANTLR stops at the
   longest valid prefix, silently dropping the rest of the input (#1497).
 - **Whitespace inside a selector.** `WS` is skipped, so the grammar reads
-  `.actor .first_name` as `.actor.first_name`. `libsq/ast` checks the
-  parse tree for this, and for a second statement, in `parsecheck.go`.
+  `.actor .first_name` as `.actor.first_name`, and `@sakila .actor` as
+  `@sakila.actor`. `libsq/ast` checks the parse tree for this, and for a
+  second statement, in `parsecheck.go`.
+- **`IDNUM` vs `NUMBER` order.** `3e4` matches both at the same length, so
+  `IDNUM` must be defined after `NUMBER`, or `3e4` isn't a number.
+- **Rendering adjacent minus signs.** The renderer joins an expression's
+  parts without whitespace, so `.v - -1` would render `"v"--1`, and `--`
+  starts a SQL comment. `libsq/ast/render` separates them (#1530).
 - **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
   or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
   negative literal is parsed as unary minus, and `libsq/ast` folds it back

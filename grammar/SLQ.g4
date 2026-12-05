@@ -569,13 +569,10 @@ NULL: 'null';
 // with a digit. Examples: `actor`, `first_name`, `_private`.
 ID: [a-zA-Z_][a-zA-Z0-9_]*;
 
-// IDNUM matches numeric-prefixed identifiers: digits followed by at
-// least one letter or underscore. Examples: `123abc`, `007bond`,
-// `456_schema`. Added for issue #470 (numeric schema/catalog names).
-IDNUM: [0-9]+ [a-zA-Z_] [a-zA-Z0-9_]*;
-
-// WS -- whitespace is skipped entirely; SLQ is not whitespace-sensitive
-// (except inside quoted strings).
+// WS -- whitespace is skipped. SLQ is mostly not whitespace-sensitive. The
+// exceptions are quoted strings, and the parts of a compound selector or a
+// handle and its table, which must be adjacent (`.actor.first_name`,
+// `@sakila.actor`): libsq/ast checks this after parsing.
 WS: [ \t\r\n]+ -> skip;
 
 // Punctuation tokens. Naming these explicitly lets parser rules
@@ -628,6 +625,16 @@ fragment INTF: '0' | [1-9] [0-9]*;
 // without leading zeros (e.g. `42`) the lexer picks `NN`. ANTLR breaks
 // equal-length ties by definition order, earliest wins.
 DIGITS: [0-9]+;
+
+// IDNUM matches numeric-prefixed identifiers: digits followed by at
+// least one letter or underscore. Examples: `123abc`, `007bond`,
+// `456_schema`. Added for issue #470 (numeric schema/catalog names).
+//
+// IMPORTANT: `IDNUM` must be defined AFTER `NUMBER`. An exponent literal
+// such as `3e4` matches both at the same length, and ANTLR breaks the tie
+// by definition order, so `3e4` must lex as a `NUMBER`. After a dot, as in
+// `.3e4`, the longer `NAME` match wins, so names are unaffected.
+IDNUM: [0-9]+ [a-zA-Z_] [a-zA-Z0-9_]*;
 
 // EXP is the exponent fragment used by NUMBER. `\-` inside the bracket
 // class is needed because `-` denotes a range otherwise.
@@ -731,8 +738,10 @@ fragment X: [xX];
 fragment Y: [yY];
 fragment Z: [zZ];
 
-// LINECOMMENT -- `#` to end-of-line. Skipped, like whitespace.
-LINECOMMENT: '#' .*? '\n' -> skip;
+// LINECOMMENT -- `#` to the end of the line or of the input, whichever
+// comes first. Skipped, like whitespace. The line break isn't part of the
+// comment: `WS` skips it.
+LINECOMMENT: '#' ~[\r\n]* -> skip;
 
 //// From https://github.com/antlr/grammars-v4/blob/master/sql/sqlite/SQLiteLexer.g4
 //IDENTIFIER:

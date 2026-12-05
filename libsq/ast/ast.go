@@ -8,6 +8,7 @@
 package ast
 
 import (
+	"errors"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -232,8 +233,16 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 
 	a, err := Parse(lg.Discard(), sel)
 	if err != nil {
-		// Preserve original parse error for debugging.
-		return "", "", errz.Wrapf(err, "invalid catalog.schema %q", s)
+		var pe *ParseError
+		if !errors.As(err, &pe) || pe.First() == nil {
+			return "", "", errz.Wrapf(err, "invalid catalog.schema %q", s)
+		}
+
+		// Don't return the *ParseError itself: its position and input refer
+		// to sel, the SLQ built above, not to the value the user gave. Its
+		// message can also name schemaNameHack.
+		msg := strings.ReplaceAll(pe.First().Msg, schemaNameHack, "")
+		return "", "", errz.Errorf("invalid catalog.schema %q: %s", s, msg)
 	}
 
 	if len(a.Segments()) != 1 {

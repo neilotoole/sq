@@ -2,6 +2,7 @@ package ast
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -42,9 +43,8 @@ func TestParse_SyntaxErrorMsg_Terse(t *testing.T) {
 }
 
 func TestParse_SyntaxErrorMsg_LexerError(t *testing.T) {
-	// '#' starts a line comment per the lexer; but mid-input it's
-	// not recognized by any token rule.
-	_, err := Parse(lg.Discard(), ".actor # bad")
+	// '^' is not recognized by any token rule.
+	_, err := Parse(lg.Discard(), ".actor ^ bad")
 	require.Error(t, err)
 
 	var pe *ParseError
@@ -52,21 +52,21 @@ func TestParse_SyntaxErrorMsg_LexerError(t *testing.T) {
 	require.NotEmpty(t, pe.Issues)
 	iss := pe.Issues[0]
 	require.Equal(t, "lexer", iss.stage)
-	require.Equal(t, "#", iss.Token, "lexer errors synthesize a single-char token at the error column")
+	require.Equal(t, "^", iss.Token, "lexer errors synthesize a single-char token at the error column")
 	require.Equal(t, &Span{Start: 7, Stop: 7}, iss.Span)
-	require.Equal(t, "unexpected '#'", iss.Msg)
+	require.Equal(t, "unexpected '^'", iss.Msg)
 }
 
 func TestParse_SyntaxErrorMsg_LexerError_MultiLine(t *testing.T) {
-	// '#' is unrecognized mid-input; here it sits on line 2. ANTLR reports
-	// the error column as 0-based *within the line* (col 5), so the listener
-	// must convert (line, col) to an absolute rune offset (12) when
-	// synthesizing the span. A naive runes[col] lookup would mark the wrong
-	// rune ('r' from line 1) and emit wrong start/stop offsets.
+	// '^' is unrecognized; here it sits on line 2. ANTLR reports the error
+	// column as 0-based *within the line* (col 5), so the listener must
+	// convert (line, col) to an absolute rune offset (12) when synthesizing
+	// the span. A naive runes[col] lookup would mark the wrong rune ('r' from
+	// line 1) and emit wrong start/stop offsets.
 	//
-	//	.actor\n.foo # bad
-	//	0123456 789...   ^-- '#' is rune 12
-	_, err := Parse(lg.Discard(), ".actor\n.foo # bad")
+	//	.actor\n| .a ^ bad
+	//	0123456 789...   ^-- '^' is rune 12
+	_, err := Parse(lg.Discard(), ".actor\n| .a ^ bad")
 	require.Error(t, err)
 
 	var pe *ParseError
@@ -76,9 +76,9 @@ func TestParse_SyntaxErrorMsg_LexerError_MultiLine(t *testing.T) {
 	require.Equal(t, "lexer", iss.stage)
 	require.Equal(t, 2, iss.Line)
 	require.Equal(t, 5, iss.Col, "0-based col within line 2")
-	require.Equal(t, "#", iss.Token, "token synthesized at the absolute rune offset, not runes[col]")
-	require.Equal(t, &Span{Start: 12, Stop: 12}, iss.Span, "absolute rune span of '#' in the full input")
-	require.Equal(t, "unexpected '#'", iss.Msg)
+	require.Equal(t, "^", iss.Token, "token synthesized at the absolute rune offset, not runes[col]")
+	require.Equal(t, &Span{Start: 12, Stop: 12}, iss.Span, "absolute rune span of '^' in the full input")
+	require.Equal(t, "unexpected '^'", iss.Msg)
 }
 
 func TestRuneOffsetForLineCol(t *testing.T) {
@@ -255,7 +255,8 @@ func TestParse_MultipleStatements(t *testing.T) {
 }
 
 // TestParse_SelectorWhitespace verifies that whitespace between the parts of
-// a compound selector is a syntax error: `.a .b` isn't read as `.a.b`.
+// a compound selector, or between a handle and its table, is a syntax error:
+// `.a .b` isn't read as `.a.b`, nor `@q .a` as `@q.a`.
 func TestParse_SelectorWhitespace(t *testing.T) {
 	testCases := []struct {
 		input string
@@ -271,6 +272,10 @@ func TestParse_SelectorWhitespace(t *testing.T) {
 		{input: `@q | .a | group_by(.v .w)`, token: ".w", start: 22},
 		{input: `@q | .a | count(.v .w)`, token: ".w", start: 19},
 		{input: `@q | .a | .x, .v .w`, token: ".w", start: 17},
+		{input: `@q .a`, token: ".a", start: 3},
+		{input: `@q  .a | .v`, token: ".a", start: 4},
+		{input: `@q.a | join(@q .b, .a.v == .b.v)`, token: ".b", start: 15},
+		{input: `@q.a | join(@q .b:x, .a.v == .x.v)`, token: ".b", start: 15},
 	}
 
 	for _, tc := range testCases {
@@ -289,6 +294,17 @@ func TestParse_SelectorWhitespace(t *testing.T) {
 		})
 	}
 
+	// The whitespace can include a line break: the issue's position is on the
+	// line of the second part.
+	_, err := Parse(lg.Discard(), "@q\n| .a | .v\n  .w")
+	require.Error(t, err)
+	var pe *ParseError
+	require.True(t, errors.As(err, &pe))
+	require.Equal(t, ".w", pe.First().Token)
+	require.Equal(t, 3, pe.First().Line)
+	require.Equal(t, 2, pe.First().Col)
+	require.Equal(t, &Span{Start: 15, Stop: 16}, pe.First().Span)
+
 	// Without whitespace, a compound selector is valid.
 	for _, input := range []string{
 		`@q | .a.b`,
@@ -296,8 +312,128 @@ func TestParse_SelectorWhitespace(t *testing.T) {
 		`@q | .a | where(.v.w == 1)`,
 		`@q | .a | order_by(.v.w)`,
 		`@q | .a | .x, .v.w`,
+		`@q.a`,
+		`@q.a | join(@q.b, .a.v == .b.v)`,
+		`@q.a | join(.b, .a.v == .b.v)`,
 	} {
 		_, err := Parse(lg.Discard(), input)
 		require.NoError(t, err, input)
 	}
+}
+
+// TestParse_NumberLiterals verifies how numeric literals parse, including
+// negative numbers, which the lexer sees as the "-" operator followed by an
+// unsigned number, and which the parser folds back into a literal. See #1497.
+func TestParse_NumberLiterals(t *testing.T) {
+	testCases := []struct {
+		input   string
+		want    string
+		wantTyp LiteralType
+	}{
+		{input: `@q | 1`, want: "1", wantTyp: LiteralNaturalNumber},
+		{input: `@q | 1.5`, want: "1.5", wantTyp: LiteralAnyNumber},
+		{input: `@q | 3e4`, want: "3e4", wantTyp: LiteralAnyNumber},
+		{input: `@q | 3E4`, want: "3E4", wantTyp: LiteralAnyNumber},
+		{input: `@q | 1.35E-9`, want: "1.35E-9", wantTyp: LiteralAnyNumber},
+		{input: `@q | -1`, want: "-1", wantTyp: LiteralAnyNumber},
+		{input: `@q | - 1`, want: "-1", wantTyp: LiteralAnyNumber},
+		{input: `@q | -1.5`, want: "-1.5", wantTyp: LiteralAnyNumber},
+		{input: `@q | -3e4`, want: "-3e4", wantTyp: LiteralAnyNumber},
+		{input: `@q | -3E4`, want: "-3E4", wantTyp: LiteralAnyNumber},
+		{input: `@q | -3e-4`, want: "-3e-4", wantTyp: LiteralAnyNumber},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), tc.input)
+			require.NoError(t, err)
+
+			lits := FindNodes[*LiteralNode](a)
+			require.Len(t, lits, 1)
+			require.Equal(t, tc.want, lits[0].Text())
+			require.Equal(t, tc.wantTyp, lits[0].LiteralType())
+		})
+	}
+}
+
+// TestParse_NumericNames verifies that names that resemble numbers, such as
+// `3e4`, are still names after a dot.
+func TestParse_NumericNames(t *testing.T) {
+	for _, input := range []string{`@q.3e4`, `@q | .3e4`, `@q | .123abc`, `@q | .007bond`, `@q | .007`} {
+		t.Run(input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), input)
+			require.NoError(t, err)
+			require.Empty(t, FindNodes[*LiteralNode](a))
+			tbl := FindFirstNode[*TblSelectorNode](a)
+			require.NotNil(t, tbl)
+			require.Equal(t, input[strings.LastIndex(input, ".")+1:], tbl.Table().Table)
+		})
+	}
+}
+
+// TestParse_IssueOrder verifies that a ParseError's issues are ordered by
+// position, whichever stage (lexer, parser, or the post-parse checks) found
+// them, so that the first issue is the earliest problem in the input.
+func TestParse_IssueOrder(t *testing.T) {
+	testCases := []struct {
+		input     string
+		wantToken string
+		wantMsg   string
+		wantCount int
+	}{
+		// The lexer error at '^' comes after the parser error at 'garbage'.
+		{input: `@q.a garbage ^`, wantToken: "garbage", wantMsg: "unexpected 'garbage'", wantCount: 2},
+		// The whitespace before '.b' comes before the parser error.
+		{
+			input: `@q | .a .b garbage`, wantToken: ".b",
+			wantMsg: "unexpected whitespace before '.b'", wantCount: 2,
+		},
+		// The parser and the multiple-statements check both flag 'garbage':
+		// only the parser's issue is kept.
+		{input: `@q.a; garbage`, wantToken: "garbage", wantMsg: "unexpected 'garbage'", wantCount: 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe))
+			require.Len(t, pe.Issues, tc.wantCount, "issues: %v", pe.Issues)
+			require.Equal(t, tc.wantToken, pe.First().Token)
+			require.Equal(t, tc.wantMsg, pe.First().Msg)
+			for i := 1; i < len(pe.Issues); i++ {
+				require.Less(t, pe.Issues[i-1].Span.Start, pe.Issues[i].Span.Start)
+			}
+		})
+	}
+}
+
+// TestParse_LineComments verifies that a '#' comment runs to the end of the
+// line or the end of the input, whichever comes first.
+func TestParse_LineComments(t *testing.T) {
+	for _, input := range []string{
+		"@q.a # note",
+		"@q.a; # note",
+		"@q.a #",
+		"@q.a # note\n",
+		"@q.a # note\n| .v",
+		"@q.a # note\r\n| .v # another",
+		"# note\n@q.a",
+	} {
+		t.Run(input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), input)
+			require.NoError(t, err)
+			require.Equal(t, "@q", a.Segments()[0].Children()[0].(*TblSelectorNode).Handle())
+		})
+	}
+
+	// A comment hides the rest of its line only.
+	_, err := Parse(lg.Discard(), "@q.a # note | .v\ngarbage")
+	require.Error(t, err)
+	var pe *ParseError
+	require.True(t, errors.As(err, &pe))
+	require.Equal(t, "garbage", pe.First().Token)
+	require.Equal(t, 2, pe.First().Line)
 }

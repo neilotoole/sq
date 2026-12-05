@@ -45,15 +45,17 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 	stmt := p.Statement()
 	lexErrs.logDiagnostics()
 	parseErrs.logDiagnostics()
-	if err := lexErrs.error(); err != nil {
-		return nil, errz.Err(err)
-	}
-	if err := parseErrs.error(); err != nil {
-		return nil, errz.Err(err)
-	}
 
-	if issues := checkStatement(stmt); len(issues) > 0 {
-		return nil, errz.Err(&ParseError{Input: input, Issues: issues})
+	// Gather the issues from every stage, so that the first issue reported is
+	// the earliest problem in the input, whichever stage found it. The
+	// post-parse checks run even when ANTLR reported errors: its recovered
+	// parse tree still holds the input's real tokens.
+	issues := make([]ParseIssue, 0, len(lexErrs.issues)+len(parseErrs.issues))
+	issues = append(issues, lexErrs.issues...)
+	issues = append(issues, parseErrs.issues...)
+	issues = append(issues, checkStatement(stmt)...)
+	if len(issues) > 0 {
+		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
 	}
 
 	qCtx, ok := stmt.Query(0).(*slq.QueryContext)
@@ -185,13 +187,6 @@ func (el *antlrErrorListener) ReportContextSensitivity(recognizer antlr.Parser, 
 ) {
 	text := fmt.Sprintf("%s: context sensitivity: [%d:%d]", el.name, startIndex, stopIndex)
 	el.warnings = append(el.warnings, text)
-}
-
-func (el *antlrErrorListener) error() error {
-	if len(el.issues) == 0 {
-		return nil
-	}
-	return &ParseError{Input: el.input, Issues: el.issues}
 }
 
 // logDiagnostics emits the listener's collected issues and warnings to its

@@ -173,7 +173,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `multiple statements are not supported`. A trailing `;` is still accepted.
 - [#1497]: Whitespace inside an SLQ selector was ignored, so `.actor .first_name`, perhaps missing
   a `,`, ran as `.actor.first_name`. It now fails with
-  `unexpected whitespace before '.first_name'`.
+  `unexpected whitespace before '.first_name'`. The same applies to a handle and its table, such as
+  `@sakila .actor`, and to the value of
+  [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was accepted
+  as `sakila.public`.
+- [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
+  `unexpected '#'`. A comment now runs to the end of the line or of the input.
+- [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a
+  syntax error. A negative one, such as `-3e4`, worked.
+- [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
+  `--` in the SQL, which starts a SQL comment. The rest of the query was ignored, and `sq` returned
+  wrong results with no error.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2033,6 +2043,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
 [#1520]: https://github.com/neilotoole/sq/issues/1520
+[#1530]: https://github.com/neilotoole/sq/issues/1530
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

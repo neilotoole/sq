@@ -9,40 +9,56 @@ import (
 )
 
 // checkStatement reports problems in a parse tree that the grammar accepts,
-// but that sq rejects as syntax errors. The issues are ordered by position.
+// but that sq rejects as syntax errors.
 //
 //   - A statement with more than one query, such as `@a.x; @b.y`. The
 //     grammar admits several queries, but sq runs only one, and would
 //     otherwise silently drop the rest. See #1497.
-//   - Whitespace between the parts of a compound selector, such as `.a .b`.
-//     The lexer discards whitespace, so the grammar reads `.a .b` as `.a.b`.
+//   - Whitespace between the parts of a compound selector, such as `.a .b`,
+//     or between a handle and its table, such as `@q .a`. The lexer discards
+//     whitespace, so the grammar reads `.a .b` as `.a.b`, and `@q .a` as
+//     `@q.a`.
 func checkStatement(stmt slq.IStatementContext) []ParseIssue {
 	var issues []ParseIssue
 
 	if queries := stmt.AllQuery(); len(queries) > 1 {
-		issues = append(issues, newTokenIssue(queries[1].GetStart(),
-			"multiple statements are not supported"))
+		if tok := queries[1].GetStart(); tok != nil && tok.GetStart() >= 0 {
+			issues = append(issues, newTokenIssue(tok, "multiple statements are not supported"))
+		}
+	}
+
+	// checkAdjacent reports whitespace between tokens prev and tok, which
+	// must be written together, such as the parts of `.actor.first_name`.
+	checkAdjacent := func(prev, tok antlr.TerminalNode) {
+		if prev == nil || tok == nil {
+			return
+		}
+		p, t := prev.GetSymbol(), tok.GetSymbol()
+		if p.GetStart() < 0 || t.GetStart() < 0 {
+			// A token that ANTLR conjured up while recovering from a
+			// syntax error, which has no position in the input.
+			return
+		}
+		if t.GetStart() != p.GetStop()+1 {
+			issues = append(issues, newTokenIssue(t,
+				"unexpected whitespace before '"+t.GetText()+"'"))
+		}
 	}
 
 	walkParseTree(stmt, func(tree antlr.Tree) {
-		sel, ok := tree.(*slq.SelectorContext)
-		if !ok {
-			return
-		}
-
-		names := sel.AllNAME()
-		for i := 1; i < len(names); i++ {
-			prev, tok := names[i-1].GetSymbol(), names[i].GetSymbol()
-			if tok.GetStart() != prev.GetStop()+1 {
-				issues = append(issues, newTokenIssue(tok,
-					"unexpected whitespace before '"+tok.GetText()+"'"))
+		switch ctx := tree.(type) {
+		case *slq.SelectorContext:
+			names := ctx.AllNAME()
+			for i := 1; i < len(names); i++ {
+				checkAdjacent(names[i-1], names[i])
 			}
+		case *slq.HandleTableContext:
+			checkAdjacent(ctx.HANDLE(), ctx.NAME())
+		case *slq.JoinTableContext:
+			checkAdjacent(ctx.HANDLE(), ctx.NAME())
 		}
 	})
 
-	slices.SortStableFunc(issues, func(a, b ParseIssue) int {
-		return a.Span.Start - b.Span.Start
-	})
 	return issues
 }
 
@@ -66,4 +82,21 @@ func walkParseTree(tree antlr.Tree, fn func(antlr.Tree)) {
 	for _, child := range tree.GetChildren() {
 		walkParseTree(child, fn)
 	}
+}
+
+// orderIssues sorts issues by position in the input, and keeps only the
+// first of several issues at the same position. The sort is stable, so of
+// issues at the same position, the one that appears first in issues is kept:
+// callers list lexer issues, then parser issues, then those of checkStatement.
+func orderIssues(issues []ParseIssue) []ParseIssue {
+	slices.SortStableFunc(issues, func(a, b ParseIssue) int {
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		return a.Col - b.Col
+	})
+
+	return slices.CompactFunc(issues, func(a, b ParseIssue) bool {
+		return a.Line == b.Line && a.Col == b.Col
+	})
 }

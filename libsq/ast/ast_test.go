@@ -1,6 +1,7 @@
 package ast_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,15 +12,33 @@ import (
 
 // TestParseCatalogSchema_ErrorMessages verifies that error messages from
 // ParseCatalogSchema are informative and include context about what went wrong.
+// The errors describe the value the user gave, so they must not be a
+// *ast.ParseError, which would be rendered against the internal SLQ string
+// that ParseCatalogSchema builds from that value.
 func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 	testCases := []struct {
 		in          string
 		wantContain string // Error message should contain this substring
 	}{
 		{in: "", wantContain: "empty"},
-		{in: ".", wantContain: `"."`},                                    // Should mention the input
-		{in: ".dbo", wantContain: `".dbo"`},                              // Should mention the input
-		{in: "catalog.schema.table", wantContain: "unexpected '.table'"}, // Too many components
+		{in: ".", wantContain: `"."`},       // Should mention the input
+		{in: ".dbo", wantContain: `".dbo"`}, // Should mention the input
+		{
+			in:          "catalog.schema.table", // Too many components
+			wantContain: `invalid catalog.schema "catalog.schema.table": unexpected '.table'`,
+		},
+		{
+			in:          "catalog .schema",
+			wantContain: `invalid catalog.schema "catalog .schema": unexpected whitespace before '.schema'`,
+		},
+		{
+			in:          "catalog. schema",
+			wantContain: `invalid catalog.schema "catalog. schema": unexpected '.'`,
+		},
+		{
+			in:          "catalog .", // The default schema, but with whitespace.
+			wantContain: `invalid catalog.schema "catalog .": unexpected whitespace before '.'`,
+		},
 	}
 
 	for i, tc := range testCases {
@@ -28,6 +47,10 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.wantContain,
 				"error message should contain %q, got: %s", tc.wantContain, err.Error())
+			require.NotContains(t, err.Error(), "DEFAULT_SCHEMA_HACK")
+
+			var pe *ast.ParseError
+			require.False(t, errors.As(err, &pe), "should not be a *ast.ParseError: %v", err)
 		})
 	}
 }
