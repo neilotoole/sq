@@ -16,18 +16,20 @@
 PKG             := github.com/neilotoole/sq
 VERSION_PKG     := $(PKG)/cli/buildinfo
 # buildinfo panics at startup on a version that isn't valid semver, so only a
-# release tag (v0.56.0, or v0.56.0-38-gcb87b2cc past it) is stamped. Every v*
-# tag that isn't exactly vX.Y.Z (v1-backup, v1.2.3.4) is excluded before git
-# describe picks the nearest tag, so such a tag can't be stamped or hide a
-# release tag behind it. The tags are listed with plumbing (for-each-ref), not
-# `git tag -l`, whose output user config such as column.tag can change.
+# release tag (v0.56.0, or v0.56.0-38-gcb87b2cc past it) is stamped. Every
+# tag that isn't exactly vX.Y.Z (v1-backup, v1.2.3.4, v1/backup) is excluded
+# before git describe picks the nearest tag, so such a tag can't be stamped or
+# hide a release tag behind it. All of refs/tags is listed, since a 'v*'
+# pattern doesn't descend into v1/ but describe's --match glob does. The tags
+# are listed with plumbing (for-each-ref), not `git tag -l`, whose output user
+# config such as column.tag can change.
 #
 # A checkout with no release tag in its history (a --no-tags clone, a shallow
 # clone that stops before the last release tag, no .git) leaves Version unset,
 # and the binary reports buildinfo.DefaultVersion (v0.0.0-dev), as a plain
 # `go build` does. See https://github.com/neilotoole/sq/issues/1503.
 RELEASE_TAG_RE  := ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$
-BUILD_VERSION   := $(shell git describe --tags --dirty --match 'v[0-9]*' $$(git for-each-ref --format='%(refname:strip=2)' 'refs/tags/v*' 2>/dev/null | grep -Ev '$(RELEASE_TAG_RE)' | sed 's/^/--exclude=/') 2>/dev/null)
+BUILD_VERSION   := $(shell git describe --tags --dirty --match 'v[0-9]*' $$(git for-each-ref --format='%(refname:strip=2)' refs/tags 2>/dev/null | grep -Ev '$(RELEASE_TAG_RE)' | sed 's/^/--exclude=/') 2>/dev/null)
 BUILD_COMMIT    := $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIMESTAMP := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
 LDFLAGS         := -X $(VERSION_PKG).Commit=$(BUILD_COMMIT) -X $(VERSION_PKG).Timestamp=$(BUILD_TIMESTAMP)
