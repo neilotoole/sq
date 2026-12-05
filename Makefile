@@ -39,7 +39,14 @@ BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_icu sqlite_introspec
 # those CGO_LDFLAGS rather than replacing them, and don't $(strip) them, which
 # would collapse spaces inside a quoted argument. A CGO_LDFLAGS given on the
 # make command line overrides this export, so the flag isn't added then.
+#
+# The probe's shell would expand or act on some characters in CGO_LDFLAGS
+# (dollar signs, backslashes, globs, operators) that go passes through
+# literally, and then the probe would test different arguments than the build
+# uses. So if the caller's CGO_LDFLAGS contains any of them, skip the probe and
+# leave the flag out: it only hides a warning.
 NO_WARN_DUP_LIBS := -Wl,-no_warn_duplicate_libraries
+NOT_LITERAL_IN_SHELL := $$ ` \ * ? [ ] ~ { } ; & | < > ( ) ! \#
 ifeq ($(shell uname -s),Darwin)
 ifneq ($(filter command line override,$(origin CC)),)
 PROBE_CC := $(CC)
@@ -47,8 +54,10 @@ else
 PROBE_CC := $(shell go env CC)
 endif
 BASE_CGO_LDFLAGS := $(shell go env CGO_LDFLAGS)
+ifeq ($(strip $(foreach c,$(NOT_LITERAL_IN_SHELL),$(findstring $(c),$(BASE_CGO_LDFLAGS)))),)
 ifneq ($(shell tmp=$$(mktemp) && printf 'int main(void){return 0;}\n' | $(PROBE_CC) -x c - $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS) -o "$$tmp" 2>/dev/null && echo ok; rm -f "$$tmp"),)
 export CGO_LDFLAGS := $(BASE_CGO_LDFLAGS) $(NO_WARN_DUP_LIBS)
+endif
 endif
 endif
 
