@@ -91,10 +91,11 @@ func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int
 		preWriteHooks: preWriteHooks,
 	}
 
-	// Note: errCh has size 3 because that's the maximum number of
-	// errs that could be sent. Frequently only one err is sent,
-	// but sometimes there are additional errs, e.g. when
-	// ctx is done, we send ctx.Err, followed by any rollback err.
+	// Note: at most 2 errs are sent on errCh. Frequently only one err
+	// is sent, but a rollback sends its cause err followed by any
+	// rollback err, e.g. when ctx is done, we send ctx.Err, then the
+	// rollback err. errCh has size 3 to leave a spare slot: a send to
+	// a full errCh blocks if nothing is reading it.
 }
 
 // Open implements RecordWriter.
@@ -206,8 +207,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 
 					err = <-w.bi.ErrCh // Wait for batch inserter to complete
 					if err != nil {
-						lg.FromContext(ctx).Error(err.Error())
-						w.addErrs(err)
+						// rollback logs err and adds it to w.errs.
 						w.rollback(ctx, tx, err)
 						return
 					}
