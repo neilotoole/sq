@@ -66,6 +66,15 @@ func TestWidener(t *testing.T) {
 		{name: "float_str", vals: []any{1.5, "abc"}},
 		{name: "bool", vals: []any{true, false}},
 		{name: "bool_int", vals: []any{true, int64(1)}},
+		// A UUID column widens to text for a later value that isn't a UUID,
+		// such as 00123, or a value that isn't a string.
+		{name: "str_uuid", vals: []any{"F47AC10B-58CC-4372-A567-0E02B2C3D479", "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}},
+		{name: "str_uuid_empty", vals: []any{"f47ac10b-58cc-4372-a567-0e02b2c3d479", ""}},
+		{name: "str_uuid_text", vals: []any{"f47ac10b-58cc-4372-a567-0e02b2c3d479", "00123"}},
+		{name: "str_uuid_int", vals: []any{"f47ac10b-58cc-4372-a567-0e02b2c3d479", int64(1)}},
+		// UUID needs a MungeFunc to lowercase its values, which the values
+		// inserted before the column widens didn't get.
+		{name: "nil_str_uuid", vals: []any{nil, "f47ac10b-58cc-4372-a567-0e02b2c3d479"}, want: kind.Text},
 	}
 
 	for _, tc := range testCases {

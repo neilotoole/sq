@@ -10,6 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
 // Widener checks the values of columns whose kinds were detected from a
@@ -272,7 +273,7 @@ type candidates struct {
 	dirty       bool
 	foundString bool
 
-	isInt, isDecimal, isFloat, isBool bool
+	isInt, isDecimal, isFloat, isBool, isUUID bool
 
 	// isTime is true if any of the time kinds is a candidate.
 	isTime bool
@@ -291,6 +292,7 @@ func (d *Detector) candidates() candidates {
 		isDecimal:   d.has(Decimal),
 		isFloat:     d.has(Float),
 		isBool:      d.has(Bool),
+		isUUID:      d.has(UUID),
 		isTime:      d.has(Time) || d.has(Date) || d.has(Datetime),
 		n:           len(d.kinds),
 	}
@@ -316,7 +318,13 @@ func (c *candidates) keeps(v any) bool {
 
 	// For a non-string value, Sample retains only the kinds that the value's
 	// type can be, so the value keeps the detector unchanged if the detector
-	// has no other candidates.
+	// has no other candidates. No such value can be a UUID.
+	if c.isUUID {
+		if _, ok := v.(string); !ok {
+			return false
+		}
+	}
+
 	switch v := v.(type) {
 	case string:
 		return c.keepsStr(v)
@@ -354,6 +362,10 @@ func (c *candidates) keepsStr(s string) bool {
 
 	if c.isTime {
 		// Checking a time kind costs as much as sampling.
+		return false
+	}
+
+	if c.isUUID && !uuidz.Valid(s) {
 		return false
 	}
 
