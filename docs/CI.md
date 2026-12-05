@@ -9,6 +9,8 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
   Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes.
+- Every merge to master also runs the suite under the race detector, which is too slow for the
+  PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
 - Touch `drivers/` or `libsq/files/` and the PR also runs the full Windows suite, about eight
@@ -72,7 +74,9 @@ so a workflow-only PR skips it.
 Pushing again to the same PR cancels the in-flight Main Pipeline run: its `concurrency` group is
 keyed on workflow, event and ref, with `cancel-in-progress` evaluated to true for anything that
 is neither `master` nor a `v*` tag. Master merges and release tags therefore always run to
-completion. `db-pr.yml` cancels superseded runs too, unconditionally, since it only ever runs on
+completion. On master the group is keyed on the commit instead of the ref. A group holds one
+running and one pending run, and a newer run replaces the pending one even without
+`cancel-in-progress`, so with one group for master, a burst of merges skipped a commit. `db-pr.yml` cancels superseded runs too, unconditionally, since it only ever runs on
 a pull request.
 
 `db-pr.yml` computes its selection from the PR's changed files (see
@@ -90,7 +94,8 @@ alive.
 
 Main Pipeline runs the same fast loop it runs on a PR (lint, `test-nix` with `-short` on Linux
 and macOS, `test-windows-smoke`), but without cancel-on-push: every commit that lands on master
-is tested to completion.
+is tested to completion. It also runs `test-race`, which PRs skip (see
+[Main Pipeline](#main-pipeline)).
 
 Format, Site CI and CodeQL site run if their paths changed. Nothing else runs on a master merge:
 no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
@@ -101,17 +106,17 @@ that stays minutes rather than tens of minutes long.
 
 All times UTC.
 
-| Time                      | Workflow                   | What                                               |
-| ------------------------- | -------------------------- | -------------------------------------------------- |
-| 04:00 daily except Monday | DB integration (scheduled) | every engine at bookends, with coverage to Codecov |
-| 05:00 Monday              | DB integration (scheduled) | every engine at every version, with coverage       |
-| 06:23 Tuesday             | Dev Container              | build image; run gen, lint, `-short` tests         |
-| 07:00 daily               | Site data (nightly)        | refresh `site/data/github.toml`, commit if changed |
-| 07:15 daily               | Site Links (nightly)       | lychee external link crawl                         |
-| 09:17 daily               | Main Pipeline              | full suite (no `-short`) on Linux, macOS, Windows  |
-| 09:37 daily               | Coverage                   | full suite with coverage to Codecov                |
-| 10:36 daily               | CodeQL                     | Go analysis                                        |
-| 11:00 Friday              | CodeQL site                | JavaScript analysis                                |
+| Time                      | Workflow                   | What                                                                          |
+| ------------------------- | -------------------------- | ----------------------------------------------------------------------------- |
+| 04:00 daily except Monday | DB integration (scheduled) | every engine at bookends, with coverage to Codecov                            |
+| 05:00 Monday              | DB integration (scheduled) | every engine at every version, with coverage                                  |
+| 06:23 Tuesday             | Dev Container              | build image; run gen, lint, `-short` tests                                    |
+| 07:00 daily               | Site data (nightly)        | refresh `site/data/github.toml`, commit if changed                            |
+| 07:15 daily               | Site Links (nightly)       | lychee external link crawl                                                    |
+| 09:17 daily               | Main Pipeline              | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux |
+| 09:37 daily               | Coverage                   | full suite with coverage to Codecov                                           |
+| 10:36 daily               | CodeQL                     | Go analysis                                                                   |
+| 11:00 Friday              | CodeQL site                | JavaScript analysis                                                           |
 
 The nightly skips Monday, because the weekly run an hour later is a superset of it (the same
 legs plus every intermediate version). The Monday 05:00 run is the same workflow; `db-scheduled.yml` distinguishes
@@ -190,6 +195,20 @@ it against a release tag; against a branch it starts and skips every job.
     `tu.SkipNoNetwork` unless that envar is true. It is deliberately narrower than `FULL_RUN`:
     release tags run the full suite, and a flaky external fetch must not be able to block a
     release.
+- `test-race`: the Go suite under the race detector (`go test -race`), on `ubuntu-24.04` only.
+  A racy test usually passes, so without this job races such as #1510 and #1514 went unreported
+  until someone ran `-race` by hand. It runs on master merges, the nightly, tags and dispatch,
+  but not on PRs: with `-short` it took 6m40s, against 2m38s for the Linux `test-nix` leg and
+  4m24s for macOS (measured on #1516), so it would add about two minutes to every PR. Running
+  it on every master merge still ties a race to one commit. To run it on a branch, dispatch the
+  workflow (`gh workflow run main.yml --ref <branch>`, which runs the full suite) or run
+  `make test-race` locally. Same `FULL_RUN` rule as `test-nix`: `-short` on master merges, the
+  full suite nightly, on tags and on dispatch. It passes `-count=1`, because setup-go restores
+  the build cache, which holds test results, and a cached pass would skip the run. The race
+  detector fails a test that races even if its assertions pass, and the `Test output` step
+  counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race found at release
+  time is fixed forward. It runs only the in-repo engines; the external SQL engines' tests in
+  [DB integration](#db-integration) don't use `-race`.
 - `test-windows-smoke`: PRs and master merges only. Builds everything (catching CGO/SQLite
   breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.
@@ -618,14 +637,19 @@ a check that never runs.
 
 The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
 run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` all succeed, and `docker-publish-hub` needs `docker-publish`. `test-install`,
-`test-install-docker-ghcr`, `test-install-docker-hub` and the site publish are downstream of the
-publish jobs and gate nothing.
+`db-release` all succeed, and `docker-publish-hub` needs `docker-publish`. `test-race` is not in
+that chain. `test-install`, `test-install-docker-ghcr`, `test-install-docker-hub` and the site
+publish are downstream of the publish jobs and gate nothing.
 
 ## Troubleshooting
 
 - **`lint` fails on Go import grouping.** Run `make fmt` and commit. Build, vet and golangci-lint
   do not catch this; only the `fmt-go-imports.sh` step does.
+- **`test-race` fails with `WARNING: DATA RACE`.** The report shows two stacks: the access that
+  raced and the earlier one it conflicts with. Fix the race; don't skip the test (see the
+  flaky-test rule in [`AGENTS.md`](../AGENTS.md#flaky-tests)). The failing test is often the
+  victim, not the cause: #1510's `getOutputConfig` race surfaced in a `drivers/xlsx` test.
+  Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
 - **A DB leg dies with "no space left on device".** The `Free disk space` step should prevent
