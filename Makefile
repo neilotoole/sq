@@ -84,7 +84,8 @@ test-short: ## Run tests with -short (skips long-running / container-backed test
 .PHONY: test-race
 test-race: ## Run tests with -short under the race detector (slower; needs cgo).
 	@# See: https://go.dev/doc/articles/race_detector
-	@go test -race -short -tags "$(BUILD_TAGS)" ./...
+	@# -count=1: a cached pass would skip the run that might race.
+	@go test -race -count=1 -short -tags "$(BUILD_TAGS)" ./...
 
 .PHONY: build
 build: ## Build the sq binary for the local platform to dist/sq.

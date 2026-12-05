@@ -74,7 +74,9 @@ so a workflow-only PR skips it.
 Pushing again to the same PR cancels the in-flight Main Pipeline run: its `concurrency` group is
 keyed on workflow, event and ref, with `cancel-in-progress` evaluated to true for anything that
 is neither `master` nor a `v*` tag. Master merges and release tags therefore always run to
-completion. `db-pr.yml` cancels superseded runs too, unconditionally, since it only ever runs on
+completion. On master the group is keyed on the commit instead of the ref. A group holds one
+running and one pending run, and a newer run replaces the pending one even without
+`cancel-in-progress`, so with one group for master, a burst of merges skipped a commit. `db-pr.yml` cancels superseded runs too, unconditionally, since it only ever runs on
 a pull request.
 
 `db-pr.yml` computes its selection from the PR's changed files (see
@@ -201,11 +203,12 @@ it against a release tag; against a branch it starts and skips every job.
   it on every master merge still ties a race to one commit. To run it on a branch, dispatch the
   workflow (`gh workflow run main.yml --ref <branch>`, which runs the full suite) or run
   `make test-race` locally. Same `FULL_RUN` rule as `test-nix`: `-short` on master merges, the
-  full suite nightly, on tags and on dispatch. The race detector fails a test that races even if
-  its assertions pass, and the `Test output` step counts the `WARNING: DATA RACE` reports. It
-  doesn't gate `publish`: a race found at release time is fixed forward. It runs only the
-  in-repo engines; the external SQL engines' tests in [DB integration](#db-integration) don't
-  use `-race`.
+  full suite nightly, on tags and on dispatch. It passes `-count=1`, because setup-go restores
+  the build cache, which holds test results, and a cached pass would skip the run. The race
+  detector fails a test that races even if its assertions pass, and the `Test output` step
+  counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race found at release
+  time is fixed forward. It runs only the in-repo engines; the external SQL engines' tests in
+  [DB integration](#db-integration) don't use `-race`.
 - `test-windows-smoke`: PRs and master merges only. Builds everything (catching CGO/SQLite
   breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.

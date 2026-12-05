@@ -17,7 +17,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A group holds one running and one pending run, and a newer run replaces the
+  # pending one even without cancel-in-progress. So on master, where every
+  # commit must be tested, each commit gets its own group: a shared group let a
+  # burst of merges skip a commit (run 47081686363). Other refs keep one group
+  # per ref, so a new push to a PR cancels its superseded run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
   cancel-in-progress: >-
     ${{ github.ref != 'refs/heads/master'
         && !startsWith(github.ref, 'refs/tags/v') }}
@@ -165,7 +170,9 @@ jobs:
             test_args=(-short)
           fi
 
-          go test -race -tags '${{ env.BUILD_TAGS }}' -timeout 30m -json \
+          # -count=1: setup-go restores the build cache, which holds test
+          # results, and a cached pass would skip the run that might race.
+          go test -race -count=1 -tags '${{ env.BUILD_TAGS }}' -timeout 30m -json \
             "${test_args[@]}" ./... | tee gotest.out.json
 
       - name: "Test output"
@@ -173,13 +180,15 @@ jobs:
         shell: bash
         run: |
           set -e
-          go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
-          tparse -all -sort=elapsed -file gotest.out.json
 
           # The race detector fails a test that races even if its assertions
-          # pass, and tparse shows that failure. Count the reports here too.
+          # pass, and tparse shows that failure. Count the reports too, first:
+          # tparse exits non-zero when a test failed.
           races="$(grep -c 'WARNING: DATA RACE' gotest.out.json || true)"
           echo "Data race reports: ${races}"
+
+          go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
+          tparse -all -sort=elapsed -file gotest.out.json
 
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
