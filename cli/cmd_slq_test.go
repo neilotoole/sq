@@ -981,11 +981,15 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 // TestCmdSLQ_Insert_ClickHouseEscapedColumnNames verifies --insert into
 // ClickHouse columns whose names contain a backslash or backtick.
 // clickhouse-go reads the column names back out of the batch INSERT statement
-// without decoding escapes, so such a name can't appear in the statement's
-// column list. The driver omits the list when all of the table's columns are
-// inserted in table order, and otherwise returns an error. See #1487.
+// without decoding escapes. A name like col\q, whose backslash ClickHouse
+// doesn't decode, can still be listed, so partial and reordered inserts work.
+// A name like col\name or a`b can't be listed: the driver omits the column
+// list when all of the table's columns are inserted in table order, and
+// otherwise returns an error. See #1487.
 func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 	tu.SkipShort(t, true)
+
+	const actor1 = ".actor | where(.actor_id == 1) | "
 
 	testCases := []struct {
 		name string
@@ -994,26 +998,39 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 		// query selects the columns to insert from the origin source.
 		query   string
 		wantErr string
-		// want is the destination's only row after the insert.
+		// want is the destination's only row after the insert, in destCols
+		// order.
 		want []int64
 	}{
 		{
-			name:     "backslash-unknown-escape",
+			name:     "unknown_escape_full",
 			destCols: []string{`col\q`},
-			query:    `.actor | .actor_id:"col\\q" | .[0:1]`,
+			query:    actor1 + `.actor_id:"col\\q"`,
 			want:     []int64{1},
 		},
 		{
-			name:     "backslash-known-escape-and-backtick",
-			destCols: []string{`col\name`, "a`b"},
-			query:    ".actor | .actor_id:\"col\\\\name\", .actor_id:\"a`b\" | .[0:1]",
-			want:     []int64{1, 1},
+			name:     "unknown_escape_partial",
+			destCols: []string{`col\q`, "plain"},
+			query:    actor1 + `.actor_id:"col\\q"`,
+			want:     []int64{1, 0},
 		},
 		{
-			name:     "partial-column-list",
-			destCols: []string{"id", `col\q`},
-			query:    `.actor | .actor_id:"col\\q" | .[0:1]`,
-			wantErr:  "contains a backslash or backtick",
+			name:     "unknown_escape_reordered",
+			destCols: []string{`col\q`, "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"col\\q"`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "known_escape_and_backtick_full",
+			destCols: []string{`col\name`, "a`b"},
+			query:    actor1 + ".actor_id:\"col\\\\name\", (.actor_id + 100):\"a`b\"",
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "known_escape_partial",
+			destCols: []string{`col\name`, "plain"},
+			query:    actor1 + `.actor_id:"col\\name"`,
+			wantErr:  "can't be used in a partial or reordered column list",
 		},
 	}
 
@@ -1047,7 +1064,7 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			require.Len(t, sink.RecMeta, len(tc.destCols))
 			for i, want := range tc.want {
 				require.Equal(t, tc.destCols[i], sink.RecMeta[i].Name())
-				require.EqualValues(t, want, stringz.Val(sink.Recs[0][i]))
+				require.EqualValues(t, want, stringz.Val(sink.Recs[0][i]), tc.destCols[i])
 			}
 		})
 	}
