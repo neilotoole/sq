@@ -151,9 +151,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1500]: Building `sq` with `make` failed on macOS with Xcode 14 or older, with
   `ld: unknown option: -no_warn_duplicate_libraries`. This broke the MacPorts `sq` port on macOS 12
   and 13 from v0.48.11 on.
-- [#1503]: A `sq` binary built with `make` from a clone without tags, such as a shallow clone,
-  panicked on every command with `panic: Invalid Info.Version value`. It now reports version
-  `v0.0.0-dev`.
+- [#1503]: A `sq` binary built with `make` from a clone without tags, such as a shallow clone of
+  `master`, panicked on every command with `panic: Invalid Info.Version value`. It now reports
+  version `v0.0.0-dev`.
 - [#1505]: When an [`--insert`](https://sq.io/docs/output#insert) failed in the database, `sq`
   printed the database's error twice, such as
   `insert @d.t failed: NOT NULL constraint failed: t.u; NOT NULL constraint failed: t.u`. It now
