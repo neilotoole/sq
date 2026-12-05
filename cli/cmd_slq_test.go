@@ -979,13 +979,15 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 }
 
 // TestCmdSLQ_Insert_ClickHouseEscapedColumnNames verifies --insert into
-// ClickHouse columns whose names contain a backslash or backtick.
+// ClickHouse columns whose names contain a backslash, backtick or parenthesis.
 // clickhouse-go reads the column names back out of the batch INSERT statement
 // without decoding escapes. A name like col\q, whose backslash ClickHouse
 // doesn't decode, can still be listed, so partial and reordered inserts work.
 // A name like col\name or a`b can't be listed: the driver omits the column
 // list when all of the table's columns are inserted in table order, and
-// otherwise returns an error. See #1487.
+// otherwise returns an error. See #1487. The same goes for a name whose
+// parentheses clickhouse-go can't parse, such as col)q, while a name such as
+// count(x) can be listed. See #1501.
 func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -1043,6 +1045,45 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			destCols: []string{`col\name`, "plain"},
 			query:    actor1 + `.actor_id:"col\\name"`,
 			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			name:     "parens_full",
+			destCols: []string{"col)q", "f((x))", "f (x)", "plain"},
+			query: actor1 + `.actor_id:"col)q", (.actor_id + 1):"f((x))", ` +
+				`(.actor_id + 2):"f (x)", (.actor_id + 100):plain`,
+			want: []int64{1, 2, 3, 101},
+		},
+		{
+			name:     "paren_partial",
+			destCols: []string{"col)q", "plain"},
+			query:    actor1 + `.actor_id:"col)q"`,
+			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			name:     "open_paren_partial",
+			destCols: []string{"col(q", "plain"},
+			query:    actor1 + `.actor_id:"col(q"`,
+			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			name:     "nested_parens_partial",
+			destCols: []string{"f((x))", "plain"},
+			query:    actor1 + `.actor_id:"f((x))"`,
+			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			name:     "space_paren_partial",
+			destCols: []string{"f (x)", "plain"},
+			query:    actor1 + `.actor_id:"f (x)"`,
+			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			// clickhouse-go parses a name whose parentheses balance and nest
+			// at most one level, so it can still be listed.
+			name:     "balanced_parens_reordered",
+			destCols: []string{"count(x)", "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"count(x)"`,
+			want:     []int64{1, 101},
 		},
 	}
 

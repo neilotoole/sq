@@ -151,6 +151,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1500]: Building `sq` with `make` failed on macOS with Xcode 14 or older, with
   `ld: unknown option: -no_warn_duplicate_libraries`. This broke the MacPorts `sq` port on macOS 12
   and 13 from v0.48.11 on.
+- [#1501]: [`--insert`](https://sq.io/docs/output#insert) into a ClickHouse table could fail when
+  a column name contained parentheses that don't pair up, such as `col)q`, nested parentheses,
+  such as `f((x))`, or a `(` after a space, such as `f (x)`. Inserting all of the table's columns,
+  in table order, now works. A partial or reordered insert that includes such a column fails with
+  an error naming the column. A name such as `count(x)` already worked in any insert, and still
+  does.
 - [#1505]: When an [`--insert`](https://sq.io/docs/output#insert) failed in the database, `sq`
   printed the database's error twice, such as
   `insert @d.t failed: NOT NULL constraint failed: t.u; NOT NULL constraint failed: t.u`. It now
@@ -2012,6 +2018,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1487]: https://github.com/neilotoole/sq/issues/1487
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
+[#1501]: https://github.com/neilotoole/sq/issues/1501
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514

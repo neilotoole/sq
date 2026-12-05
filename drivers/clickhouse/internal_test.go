@@ -579,3 +579,33 @@ func TestCompareBatchColumns(t *testing.T) {
 	require.Error(t, compareBatchColumns("t", []string{`col\q`}, want))
 	require.Error(t, compareBatchColumns("t", []string{`col\q`, "plain", "extra"}, want))
 }
+
+// TestParensParseable verifies which column names parensParseable accepts.
+// The integration cases in cli's TestCmdSLQ_Insert_ClickHouseEscapedColumnNames
+// check the same names against clickhouse-go. See #1501.
+func TestParensParseable(t *testing.T) {
+	testCases := []struct {
+		col  string
+		want bool
+	}{
+		{col: "plain", want: true},
+		{col: "count(x)", want: true},
+		{col: "(x)", want: true},
+		{col: "f(a)(b)", want: true},
+		{col: "f()", want: true},
+		{col: "col)q", want: false},
+		{col: "col(q", want: false},
+		{col: ")(", want: false},
+		{col: "f((x))", want: false},
+		{col: "f (x)", want: false},
+		{col: "f\t(x)", want: false},
+		{col: "f\n(x)", want: false},
+		{col: "f( x)", want: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.col, func(t *testing.T) {
+			require.Equal(t, tc.want, parensParseable(tc.col))
+		})
+	}
+}

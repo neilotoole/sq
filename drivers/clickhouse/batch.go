@@ -179,6 +179,8 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 // identifier (see enquoteClickHouse), while clickhouse-go only strips the
 // backticks. So each name in the list is spelled as follows:
 //
+//   - A name whose parentheses clickhouse-go can't parse (see parensParseable)
+//     can't be listed at all.
 //   - A name with no backslash or backtick is quoted with enquoteClickHouse.
 //   - A name with a backslash but no backtick is spelled with its backslashes
 //     as-is, if the server reads that spelling back as the same name (see
@@ -186,16 +188,21 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 //     that ClickHouse doesn't decode, such as \q.
 //   - Any other name can't be spelled so that both agree.
 //
-// If any name can't be spelled, the statement omits the column list, which is
+// If any name can't be listed, the statement omits the column list, which is
 // possible only when cols are all of tbl's insertable columns (see
-// getInsertableColumnNames), in table order. Otherwise an error is returned. In either case the caller must check
-// each prepared batch's columns with checkBatchColumns.
+// getInsertableColumnNames), in table order. Otherwise an error is returned.
+// In either case the caller must check each prepared batch's columns with
+// checkBatchColumns.
 func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string) (string, error) {
 	tblQuoted := enquoteClickHouse(tbl)
 	quotedCols := make([]string, len(cols))
 	bad := -1
 	for i, col := range cols {
 		switch {
+		case !parensParseable(col):
+			if bad < 0 {
+				bad = i
+			}
 		case !strings.ContainsAny(col, "`\\"):
 			quotedCols[i] = enquoteClickHouse(col)
 		case !strings.Contains(col, "`") && backslashSpellingOK(ctx, db, col):
@@ -223,6 +230,37 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 			" column list for a batch insert",
 		tbl, cols[bad],
 	)
+}
+
+// parensParseable reports whether clickhouse-go (v2.51.0) reads the column
+// list of a batch INSERT statement correctly when it contains the quoted name
+// col, as far as col's parentheses go. clickhouse-go finds the list with
+// regular expressions that aren't quote-aware: the list ends at the first ")"
+// outside a pair of parentheses nested one level deep, and starts at the last
+// "(" that follows whitespace. So col's parentheses must balance and nest at
+// most one level deep, and no "(" may follow whitespace. A name such as
+// count(x) passes, while col)q, f((x)) and f (x) don't. See #1501.
+func parensParseable(col string) bool {
+	depth := 0
+	for i := 0; i < len(col); i++ {
+		switch col[i] {
+		case '(':
+			// Go's regexp \s matches only these ASCII whitespace bytes.
+			if i > 0 && strings.IndexByte(" \t\n\f\r", col[i-1]) >= 0 {
+				return false
+			}
+			depth++
+			if depth > 1 {
+				return false
+			}
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }
 
 // backslashSpellingOK reports whether the server reads the identifier col,
