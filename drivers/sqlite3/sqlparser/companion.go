@@ -18,6 +18,9 @@ import (
 // references must point at the destination table.
 
 func parseCreateIndexStmt(input string) (*sqlite.Create_index_stmtContext, error) {
+	parseMu.Lock()
+	defer parseMu.Unlock()
+
 	lex := sqlite.NewSQLiteLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
 	lexErrs := &antlrErrorListener{name: "lexer"}
@@ -42,6 +45,9 @@ func parseCreateIndexStmt(input string) (*sqlite.Create_index_stmtContext, error
 }
 
 func parseCreateTriggerStmt(input string) (*sqlite.Create_trigger_stmtContext, error) {
+	parseMu.Lock()
+	defer parseMu.Unlock()
+
 	lex := sqlite.NewSQLiteLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
 	lexErrs := &antlrErrorListener{name: "lexer"}

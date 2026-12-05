@@ -3,22 +3,11 @@ package ast
 import (
 	"testing"
 
-	antlr "github.com/antlr4-go/antlr/v4"
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/testh/tu"
 )
-
-// getSLQParser returns a parser for the given SQL input.
-func getSLQParser(input string) *slq.SLQParser {
-	is := antlr.NewInputStream(input)
-	lex := slq.NewSLQLexer(is)
-	ts := antlr.NewCommonTokenStream(lex, 0)
-	p := slq.NewSLQParser(ts)
-	return p
-}
 
 // buildInitialAST returns a new AST created by parseTreeVisitor. The AST has not
 // yet been processed.
@@ -26,12 +15,13 @@ func buildInitialAST(t *testing.T, input string) (*AST, error) {
 	t.Helper()
 	log := lgt.New(t)
 
-	p := getSLQParser(input)
-	q, _ := p.Query().(*slq.QueryContext)
-	v := &parseTreeVisitor{log: log}
-	err := q.Accept(v)
+	q, err := parseSLQ(log, input)
 	if err != nil {
-		return nil, err.(error)
+		return nil, err
+	}
+	v := &parseTreeVisitor{log: log}
+	if visitErr := q.Accept(v); visitErr != nil {
+		return nil, visitErr.(error)
 	}
 
 	return v.ast, nil

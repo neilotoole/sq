@@ -6,6 +6,7 @@ package sqlparser
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 )
@@ -48,6 +49,13 @@ func trimIdentQuotes(s string) string {
 	}
 	return s
 }
+
+// parseMu serializes SQLite statement parsing. The ANTLR Go runtime shares the
+// generated parser's DFA cache across all parser instances, and isn't safe for
+// concurrent use: while one parser adds a DFA state, it rewrites ATNConfig
+// contexts that another parser may be reading. See antlr/antlr4#2040 and sq
+// #1514.
+var parseMu sync.Mutex
 
 var _ antlr.ErrorListener = (*antlrErrorListener)(nil)
 
