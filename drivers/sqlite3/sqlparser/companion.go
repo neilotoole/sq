@@ -18,57 +18,28 @@ import (
 // references must point at the destination table.
 
 func parseCreateIndexStmt(input string) (*sqlite.Create_index_stmtContext, error) {
-	parseMu.Lock()
-	defer parseMu.Unlock()
-
-	lex := sqlite.NewSQLiteLexer(antlr.NewInputStream(input))
-	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
-	lexErrs := &antlrErrorListener{name: "lexer"}
-	lex.AddErrorListener(lexErrs)
-
-	p := sqlite.NewSQLiteParser(antlr.NewCommonTokenStream(lex, 0))
-	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
-	parseErrs := &antlrErrorListener{name: "parser"}
-	p.AddErrorListener(parseErrs)
-
-	qCtx := p.Create_index_stmt()
-
-	if err := lexErrs.error(); err != nil {
-		return nil, errz.Err(err)
+	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
+		return p.Create_index_stmt()
+	}, true)
+	if err != nil {
+		return nil, err
 	}
-
-	if err := parseErrs.error(); err != nil {
-		return nil, errz.Err(err)
-	}
-
-	return qCtx.(*sqlite.Create_index_stmtContext), nil
+	return tree.(*sqlite.Create_index_stmtContext), nil
 }
 
+// parseCreateTriggerStmt parses only in LL mode, not two-stage: trigger
+// bodies commonly fail the SLL stage, e.g. on a function call such as
+// DATETIME('NOW'), and then the SLL attempt is wasted work. Every Sakila
+// trigger takes the LL retry, and two-stage parsing made them slower. See
+// #1520.
 func parseCreateTriggerStmt(input string) (*sqlite.Create_trigger_stmtContext, error) {
-	parseMu.Lock()
-	defer parseMu.Unlock()
-
-	lex := sqlite.NewSQLiteLexer(antlr.NewInputStream(input))
-	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
-	lexErrs := &antlrErrorListener{name: "lexer"}
-	lex.AddErrorListener(lexErrs)
-
-	p := sqlite.NewSQLiteParser(antlr.NewCommonTokenStream(lex, 0))
-	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
-	parseErrs := &antlrErrorListener{name: "parser"}
-	p.AddErrorListener(parseErrs)
-
-	qCtx := p.Create_trigger_stmt()
-
-	if err := lexErrs.error(); err != nil {
-		return nil, errz.Err(err)
+	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
+		return p.Create_trigger_stmt()
+	}, false)
+	if err != nil {
+		return nil, err
 	}
-
-	if err := parseErrs.error(); err != nil {
-		return nil, errz.Err(err)
-	}
-
-	return qCtx.(*sqlite.Create_trigger_stmtContext), nil
+	return tree.(*sqlite.Create_trigger_stmtContext), nil
 }
 
 // RewriteCreateIndexStmt rewrites a CREATE INDEX statement (as read from

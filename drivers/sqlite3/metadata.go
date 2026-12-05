@@ -1105,36 +1105,32 @@ func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Ta
 	}
 	log := lg.FromContext(ctx)
 
-	if checks, err := sqlparser.ExtractCheckConstraints(ddl); err != nil {
-		log.Debug("sqlite3: failed to parse CHECK constraints from DDL; skipping",
-			lga.Table, tblMeta.Name, lga.Err, err)
-	} else {
-		for _, c := range checks {
-			tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-				Name:   c.Name,
-				Table:  tblMeta.Name,
-				Clause: c.Clause,
-			})
-		}
-	}
-
-	colInfo, err := sqlparser.ExtractColumnDDLInfo(ddl)
+	info, err := sqlparser.ExtractTableDDLInfo(ddl)
 	if err != nil {
-		log.Debug("sqlite3: failed to parse column DDL info; skipping",
+		log.Debug("sqlite3: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
 		return
 	}
+
+	for _, c := range info.Checks {
+		tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
+			Name:   c.Name,
+			Table:  tblMeta.Name,
+			Clause: c.Clause,
+		})
+	}
+
 	for _, col := range tblMeta.Columns {
-		info, ok := colInfo[col.Name]
+		colInfo, ok := info.Columns[col.Name]
 		if !ok {
 			continue
 		}
-		col.AutoIncrement = info.AutoIncrement
+		col.AutoIncrement = colInfo.AutoIncrement
 		// Only attach an expression to a column the pragma already
 		// flagged as generated, so a stray AS-clause parse can't
 		// mislabel an ordinary column.
-		if col.Generated && info.GeneratedExpr != "" {
-			col.GeneratedExpr = info.GeneratedExpr
+		if col.Generated && colInfo.GeneratedExpr != "" {
+			col.GeneratedExpr = colInfo.GeneratedExpr
 		}
 	}
 }
