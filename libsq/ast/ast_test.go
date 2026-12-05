@@ -37,7 +37,18 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 		},
 		{
 			in:          "catalog .", // The default schema, but with whitespace.
-			wantContain: `invalid catalog.schema "catalog .": unexpected whitespace before '.'`,
+			wantContain: `invalid catalog.schema "catalog .": unexpected whitespace before the trailing '.'`,
+		},
+		{
+			// The value starts with a character that can't start a name. The
+			// error names that character, not the "." that ParseCatalogSchema
+			// prepends internally.
+			in:          "-x",
+			wantContain: `invalid catalog.schema "-x": unexpected '-'`,
+		},
+		{
+			in:          "日",
+			wantContain: `invalid catalog.schema "日": unexpected '日'`,
 		},
 	}
 

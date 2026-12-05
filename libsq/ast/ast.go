@@ -9,9 +9,11 @@ package ast
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
@@ -239,10 +241,9 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 		}
 
 		// Don't return the *ParseError itself: its position and input refer
-		// to sel, the SLQ built above, not to the value the user gave. Its
-		// message can also name schemaNameHack.
-		msg := strings.ReplaceAll(pe.First().Msg, schemaNameHack, "")
-		return "", "", errz.Errorf("invalid catalog.schema %q: %s", s, msg)
+		// to sel, the SLQ built above, not to the value the user gave.
+		return "", "", errz.Errorf("invalid catalog.schema %q: %s", s,
+			catalogSchemaIssueMsg(s, pe.First(), schemaNameHack))
 	}
 
 	if len(a.Segments()) != 1 {
@@ -271,4 +272,27 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 	}
 
 	return catalog, schema, nil
+}
+
+// catalogSchemaIssueMsg returns the message of iss, an issue from parsing
+// the SLQ that ParseCatalogSchema builds from the user's value s, phrased in
+// terms of s. That SLQ prepends "." to s, and may append hack, a placeholder
+// schema name, so neither must appear in the message.
+func catalogSchemaIssueMsg(s string, iss *ParseIssue, hack string) string {
+	if iss.Span != nil && iss.Span.Start == 0 {
+		// The issue is at the prepended ".": the first character of s can't
+		// start a name.
+		r, _ := utf8.DecodeRuneInString(s)
+		return fmt.Sprintf("unexpected '%c'", r)
+	}
+
+	if strings.Contains(iss.Token, hack) {
+		// The issue is at the placeholder, so s ends with ".".
+		if strings.HasPrefix(iss.Msg, "unexpected whitespace") {
+			return "unexpected whitespace before the trailing '.'"
+		}
+		return strings.ReplaceAll(iss.Msg, hack, "")
+	}
+
+	return iss.Msg
 }

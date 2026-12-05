@@ -180,7 +180,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
   `unexpected '#'`. A comment now runs to the end of the line or of the input.
 - [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a
-  syntax error. A negative one, such as `-3e4`, worked.
+  syntax error.
 - [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
   `--` in the SQL, which starts a SQL comment. The rest of the query was ignored, and `sq` returned
   wrong results with no error.

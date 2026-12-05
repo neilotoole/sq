@@ -17,9 +17,12 @@ import (
 //   - Whitespace between the parts of a compound selector, such as `.a .b`,
 //     or between a handle and its table, such as `@q .a`. The lexer discards
 //     whitespace, so the grammar reads `.a .b` as `.a.b`, and `@q .a` as
-//     `@q.a`.
-func checkStatement(stmt slq.IStatementContext) []ParseIssue {
+//     `@q.a`. Only a gap that holds nothing but whitespace and comments is
+//     reported: after a syntax error, the gap between two tokens of a rule
+//     that ANTLR recovered can hold anything.
+func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 	var issues []ParseIssue
+	runes := []rune(input)
 
 	if queries := stmt.AllQuery(); len(queries) > 1 {
 		if tok := queries[1].GetStart(); tok != nil && tok.GetStart() >= 0 {
@@ -39,7 +42,7 @@ func checkStatement(stmt slq.IStatementContext) []ParseIssue {
 			// syntax error, which has no position in the input.
 			return
 		}
-		if t.GetStart() != p.GetStop()+1 {
+		if t.GetStart() != p.GetStop()+1 && isBlankGap(runes, p.GetStop()+1, t.GetStart()) {
 			issues = append(issues, newTokenIssue(t,
 				"unexpected whitespace before '"+t.GetText()+"'"))
 		}
@@ -99,4 +102,27 @@ func orderIssues(issues []ParseIssue) []ParseIssue {
 	return slices.CompactFunc(issues, func(a, b ParseIssue) bool {
 		return a.Line == b.Line && a.Col == b.Col
 	})
+}
+
+// isBlankGap reports whether runes[from:to] holds only whitespace, as the
+// lexer's WS rule defines it, and `#` comments.
+func isBlankGap(runes []rune, from, to int) bool {
+	if from < 0 || to > len(runes) || from > to {
+		return false
+	}
+
+	for i := from; i < to; i++ {
+		switch runes[i] {
+		case ' ', '\t', '\r', '\n':
+		case '#':
+			// A comment runs to the end of the line.
+			for i < to && runes[i] != '\n' && runes[i] != '\r' {
+				i++
+			}
+			i-- // Let the loop see the line break, if any.
+		default:
+			return false
+		}
+	}
+	return true
 }

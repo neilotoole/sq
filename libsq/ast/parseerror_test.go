@@ -437,3 +437,40 @@ func TestParse_LineComments(t *testing.T) {
 	require.Equal(t, "garbage", pe.First().Token)
 	require.Equal(t, 2, pe.First().Line)
 }
+
+// TestParse_NoFalseWhitespaceIssue verifies that the post-parse adjacency
+// check, which also runs after ANTLR reports errors, reports whitespace only
+// when the gap between two tokens really is whitespace (or a comment), not
+// when it holds a character the lexer rejected or tokens consumed by ANTLR's
+// error recovery.
+func TestParse_NoFalseWhitespaceIssue(t *testing.T) {
+	testCases := []struct {
+		input     string
+		wantFirst string
+	}{
+		{input: `@q | .a^.b`, wantFirst: "unexpected '^'"},
+		{input: `@q.a | join(@q , .a.v == .b.v)`, wantFirst: "unexpected ','"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe))
+			require.Equal(t, tc.wantFirst, pe.First().Msg)
+			for _, iss := range pe.Issues {
+				require.NotContains(t, iss.Msg, "whitespace", "issues: %v", pe.Issues)
+			}
+		})
+	}
+
+	// A comment between the parts is still reported: the gap is whitespace
+	// and a comment, nothing else.
+	_, err := Parse(lg.Discard(), "@q | .a # note\n.b")
+	require.Error(t, err)
+	var pe *ParseError
+	require.True(t, errors.As(err, &pe))
+	require.Equal(t, "unexpected whitespace before '.b'", pe.First().Msg)
+}

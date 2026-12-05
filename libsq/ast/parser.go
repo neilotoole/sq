@@ -53,7 +53,7 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 	issues := make([]ParseIssue, 0, len(lexErrs.issues)+len(parseErrs.issues))
 	issues = append(issues, lexErrs.issues...)
 	issues = append(issues, parseErrs.issues...)
-	issues = append(issues, checkStatement(stmt)...)
+	issues = append(issues, checkStatement(stmt, input)...)
 	if len(issues) > 0 {
 		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
 	}
