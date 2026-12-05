@@ -144,6 +144,8 @@ func TestDetector(t *testing.T) {
 		{in: []any{"1", "1p2"}, want: kind.Text},
 		{in: []any{"1.5", "0x1p2"}, want: kind.Text},
 		{in: []any{"1.5e3", "0x1p-2"}, want: kind.Text},
+		{in: []any{"1e3", "1_000e2"}, want: kind.Text},
+		{in: []any{"1_000"}, want: kind.Text},
 		// SQLite stores a number beyond the range of a float64 as infinity.
 		{in: []any{"1", strings.Repeat("9", 309)}, want: kind.Text},
 		{in: []any{"1.5", "-" + strings.Repeat("9", 309) + ".5"}, want: kind.Text},

@@ -405,10 +405,11 @@ func (d *Detector) has(kinds ...Kind) bool {
 // notStoredAsNumber returns true if s is a form that strconv.ParseFloat or
 // big.ParseFloat accepts as a number, but that a database doesn't store as
 // one: "inf", "infinity" or "nan", ignoring case and any sign, or a form with
-// a hex prefix or a base-2 exponent, such as "0x1p2" or "1p2". It may also
-// return true for a string that isn't a number at all.
+// a hex prefix, a base-2 exponent or a digit separator, such as "0x1p2", "1p2"
+// or "1_000e2". It may also return true for a string that isn't a number at
+// all.
 func notStoredAsNumber(s string) bool {
-	if strings.ContainsAny(s, "pPxX") {
+	if strings.ContainsAny(s, "pPxX_") {
 		return true
 	}
 

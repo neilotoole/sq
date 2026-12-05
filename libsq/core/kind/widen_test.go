@@ -42,6 +42,8 @@ func TestWidener(t *testing.T) {
 		{name: "str_decimal_text", vals: []any{"1.5", "abc"}},
 		{name: "str_int_binary_exponent", vals: []any{"1", "2", "1p2"}},
 		{name: "str_float_hex", vals: []any{"1e3", "0x1p-2"}},
+		{name: "str_float_digit_separator", vals: []any{"1e3", "1_000e2"}},
+		{name: "nil_str_digit_separator", vals: []any{nil, "1_000e2"}},
 		{name: "str_decimal_out_of_range", vals: []any{"1.5", strings.Repeat("9", 309)}},
 		{name: "nil_str_binary_exponent", vals: []any{nil, "1p2"}},
 		{name: "nil_str_out_of_range", vals: []any{nil, strings.Repeat("9", 309)}},
