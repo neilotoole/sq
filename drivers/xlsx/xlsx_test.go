@@ -600,7 +600,7 @@ func TestDatetime(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
-			src = th.Add(src)
+			src := th.Add(src)
 
 			sink, err := th.QuerySLQ(src.Handle+"."+tc.sheet, nil)
 			require.NoError(t, err)
