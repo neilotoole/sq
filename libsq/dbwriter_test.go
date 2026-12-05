@@ -3,7 +3,6 @@ package libsq_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"go.uber.org/atomic"
 
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -182,7 +182,7 @@ func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, d
 // it is sent once on the error channel (gh1505).
 func TestDBWriter_batchInsertErrReportedOnce(t *testing.T) {
 	grip := newStubGrip(t)
-	insertErr := errors.New("insert failed")
+	insertErr := errz.New("insert failed")
 	grip.sqlDriver = failingBatchInsertDriver{err: insertErr}
 
 	ctx, cancel := context.WithCancel(t.Context())
