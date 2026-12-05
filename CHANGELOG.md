@@ -72,6 +72,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   it`, and one to a server with a self-signed certificate, such as MySQL's auto-generated one,
   fails with `self-signed certificate in certificate chain`. Pass `--skip-ssl` to connect without
   TLS, or `--disable-ssl-verify-server-cert` to skip certificate verification.
+- [#1520]: `sq inspect` is several times faster on a SQLite or rqlite database with many tables. On
+  a 512-table database, it took about a tenth as long as before.
 
 ### Fixed
 
@@ -2015,6 +2017,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1520]: https://github.com/neilotoole/sq/issues/1520
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
