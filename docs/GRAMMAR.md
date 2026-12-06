@@ -329,20 +329,21 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 (expr)                     -- parens (tightest)
 selector / literal / arg
 unary  -x  +x  ~x  !x
-||                          -- SQL string concat (NOT logical-or)
+||                          -- logical-or (see note below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
 <  <=  >  >=
 ==  !=
-&&                          -- logical-and (loosest)
+&&                          -- logical-and
 func(...)                   -- function call
 ```
 
-**Watch out:** in SLQ, `||` means SQL string concatenation (as in SQLite
-and Postgres), **not** logical-or. Boolean disjunction is currently not a
-first-class operator; users typically rewrite with multiple `where`
-clauses or use database-specific tricks via `_proprietary` functions.
+**Watch out:** in SLQ, `||` means logical-or, **not** SQL string
+concatenation. Its grammar alternative is ordered before the multiplicative
+and additive alternatives as shown above, but the AST renderer emits infix
+SQL without preserving this ladder. The target database's operator
+precedence therefore applies to the rendered SQL.
 
 ## Working with the grammar
 
@@ -420,7 +421,7 @@ A non-exhaustive list of things that have bitten contributors:
 - **`select` vs `where`.** Both spellings work for filtering. Don't
   confuse `select(...)` (a `WHERE`) with a SQL `SELECT` list; the
   projection in SLQ is just a comma-separated selector list.
-- **`||` is concat, not OR.** See [Operator precedence](#operator-precedence).
+- **`||` is logical OR, not concat.** See [Operator precedence](#operator-precedence).
 - **Aliasing a keyword.** Always works via the `:keyword` form thanks to
   `ALIAS_RESERVED`, but only for the keywords listed there. New
   keywords need to be added.

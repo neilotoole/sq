@@ -498,20 +498,20 @@ exprElement: expr (alias)?;
 //     3.  literal              -- number / string / bool / null
 //     4.  arg                  -- $param reference
 //     5.  unary  -x  +x  ~x  !x
-//     6.  ||                   -- string concat (NOT logical-or)
+//     6.  ||                   -- logical-or (see note below)
 //     7.  *  /  %
 //     8.  +  -
 //     9.  <<  >>  &            -- bitwise
 //     10. <  <=  >  >=
 //     11. ==  !=
-//     12. &&                   -- logical-and (and logical-or sibling)
+//     12. &&                   -- logical-and
 //     13. func                 -- function call
 //
-// IMPORTANT: `||` here is the SQL string-concatenation operator (as in
-// SQLite/Postgres `'a' || 'b' = 'ab'`), NOT logical-or. Logical-or, if
-// needed, is generally expressed via separate `where` calls or rewritten
-// by callers; the grammar tier does not currently introduce a dedicated
-// logical-or token.
+// IMPORTANT: `||` is logical-or, matching the user documentation; it is
+// not SQL string concatenation. Its grammar alternative currently appears
+// before the multiplicative and additive alternatives as shown above, but
+// rendering emits infix SQL without preserving this ladder, so the target
+// database's precedence applies to the rendered expression.
 expr:
 	'(' expr ')'
 	| selector
