@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -116,8 +117,8 @@ func TestSourceTableListings(t *testing.T) {
 
 	got := make([][2]listing, len(listings))
 	for i, tl := range listings {
-		left, leftErr := tl.left.get()
-		right, rightErr := tl.right.get()
+		left, leftErr := tl.left.get(context.Background())
+		right, rightErr := tl.right.get(context.Background())
 		require.NoError(t, leftErr)
 		require.NoError(t, rightErr)
 		got[i] = [2]listing{left, right}

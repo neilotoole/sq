@@ -36,7 +36,7 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs []*diffdoc.Differ
 	)
 
-	listed := tableListingPair(ctx, cfg, src1, table1, src2, table2)
+	listed := tableListingPair(cfg, src1, table1, src2, table2)
 
 	// Without a data diff, nothing queries the tables, so check here that the
 	// table exists in at least one source, and that each side's table either
@@ -53,16 +53,16 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		if mdErr != nil {
 			return false, mdErr
 		}
-		if md1 == nil && md2 == nil && listed.left.absent() && listed.right.absent() {
+		if md1 == nil && md2 == nil && listed.left.absent(ctx) && listed.right.absent(ctx) {
 			return false, errTableNotFoundEither(td1, td2)
 		}
 		if md1 == nil {
-			if err = errTableNoMeta(td1, listed.left); err != nil {
+			if err = errTableNoMeta(ctx, td1, listed.left); err != nil {
 				return false, err
 			}
 		}
 		if md2 == nil {
-			if err = errTableNoMeta(td2, listed.right); err != nil {
+			if err = errTableNoMeta(ctx, td2, listed.right); err != nil {
 				return false, err
 			}
 		}
@@ -96,19 +96,20 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 //
 // A name is matched the way the source's engine resolves it: see
 // [foldsTableNameCase].
-func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
+func tableListingPair(cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
 	return tableListing{
-		left:  newSideListing(ctx, cfg, src1, table1),
-		right: newSideListing(ctx, cfg, src2, table2),
+		left:  newSideListing(cfg, src1, table1),
+		right: newSideListing(cfg, src2, table2),
 	}
 }
 
 // newSideListing returns a [sideListing] that fetches what src's metadata
-// says about table the first time it's needed.
-func newSideListing(ctx context.Context, cfg *Config, src *source.Source, table string) *sideListing {
-	return &sideListing{fetch: func() (listing, error) {
+// says about table the first time it's needed, with the context of the
+// differ that needs it.
+func newSideListing(cfg *Config, src *source.Source, table string) *sideListing {
+	return &sideListing{fetch: func(ctx context.Context) (listing, error) {
 		return tableListingOf(ctx, cfg, src, table)
 	}}
 }

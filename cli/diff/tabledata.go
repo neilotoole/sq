@@ -129,14 +129,15 @@ type tableListing struct {
 // [listedPresent] and [listedAbsent].
 type sideListing struct {
 	// fetch fetches the listing. It's nil if the listing is already known.
-	fetch func() (listing, error)
+	fetch func(ctx context.Context) (listing, error)
 
 	// err is the error from fetching the source's table names, if l is
 	// [listingUnknown].
 	err error
 
-	once sync.Once
-	l    listing
+	mu      sync.Mutex
+	fetched bool
+	l       listing
 }
 
 // The listings of a source diff, in which each side's table names are known.
@@ -146,21 +147,48 @@ var (
 	listedAbsent  = &sideListing{l: listingAbsent}
 )
 
-// get returns the side's listing, fetching it if it isn't known yet, and the
-// error from fetching the source's table names, if the listing is
-// [listingUnknown].
-func (s *sideListing) get() (listing, error) {
-	if s.fetch != nil {
-		s.once.Do(func() { s.l, s.err = s.fetch() })
+// get returns the side's listing, fetching it with ctx if it isn't known yet,
+// and the error from fetching the source's table names, if the listing is
+// [listingUnknown]. Concurrent calls wait for the one that's fetching.
+//
+// If ctx is done, as when another differ of the diff failed and canceled it,
+// the listing returned is [listingUnknown], and the error is the cause of
+// ctx: see [errInterrupted]. That result isn't kept, since it says nothing
+// about the source.
+func (s *sideListing) get(ctx context.Context) (listing, error) {
+	if s.fetch == nil {
+		return s.l, s.err
 	}
-	return s.l, s.err
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fetched {
+		return s.l, s.err
+	}
+	l, err := s.fetch(ctx)
+	if ctx.Err() != nil {
+		return listingUnknown, errz.Err(context.Cause(ctx))
+	}
+	s.l, s.err, s.fetched = l, err, true
+	return l, err
 }
 
 // absent reports whether the side's source metadata confirms that the table
 // is absent.
-func (s *sideListing) absent() bool {
-	l, _ := s.get()
+func (s *sideListing) absent(ctx context.Context) bool {
+	l, _ := s.get(ctx)
 	return l == listingAbsent
+}
+
+// errInterrupted returns the cause of ctx if ctx is done, else nil. A differ
+// whose fetch of a source's table names was interrupted reports that cause,
+// the error that canceled the diff, rather than reporting the interrupted
+// fetch as an error of its own table.
+func errInterrupted(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	return errz.Err(context.Cause(ctx))
 }
 
 func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing) *diffdoc.Differ {
@@ -308,7 +336,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query1; records will be sent to rs1.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query1, rs1); err != nil {
 			switch {
-			case errz.Has[*driver.NotExistError](err) && listed.left.absent():
+			case errz.Has[*driver.NotExistError](err) && listed.left.absent(ctx):
 				// For diffing, it's ok if an absent table is not found: it's
 				// treated as empty. The query engine never invoked rs1.Open, so
 				// signal end-of-data here, or the collation blocks forever.
@@ -325,7 +353,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// arisen even before the query was executed, and thus is not guaranteed
 			// to have been sent on errCh. Regardless, we cancel the context with
 			// the error (although it's highly likely it's already been canceled).
-			err = wrapNotExist(err, td1, listed.left)
+			err = wrapNotExist(ctx, err, td1, listed.left)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -340,7 +368,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query2; records will be sent to rs2.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query2, rs2); err != nil {
 			switch {
-			case errz.Has[*driver.NotExistError](err) && listed.right.absent():
+			case errz.Has[*driver.NotExistError](err) && listed.right.absent(ctx):
 				// For diffing, it's ok if an absent table is not found: it's
 				// treated as empty. The query engine never invoked rs2.Open, so
 				// signal end-of-data here, or the collation blocks forever.
@@ -354,7 +382,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			default:
 			}
 
-			err = wrapNotExist(err, td2, listed.right)
+			err = wrapNotExist(ctx, err, td2, listed.right)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -435,12 +463,16 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 // this function is for a table that td's source metadata listed, or for a
 // table whose source's table names couldn't be fetched (per side). In the
 // latter case, the error returned is the error from fetching the table names,
-// with context. Otherwise err is returned unchanged.
-func wrapNotExist(err error, td source.Table, side *sideListing) error {
+// with context, or if ctx is done, its cause (see [errInterrupted]).
+// Otherwise err is returned unchanged.
+func wrapNotExist(ctx context.Context, err error, td source.Table, side *sideListing) error {
 	if !errz.Has[*driver.NotExistError](err) {
 		return err
 	}
-	if l, listErr := side.get(); l == listingUnknown {
+	if l, listErr := side.get(ctx); l == listingUnknown {
+		if intErr := errInterrupted(ctx); intErr != nil {
+			return intErr
+		}
 		return errListingFailed(td, listErr)
 	}
 	return errz.Wrapf(err, "table %s matches a table in source metadata, but its query failed", td)
@@ -456,12 +488,15 @@ func wrapNotExist(err error, td source.Table, side *sideListing) error {
 // as no metadata. That error isn't necessarily for the table itself: reading
 // the metadata of a SQLite view whose underlying table was dropped fails as
 // not found too.
-func errTableNoMeta(td source.Table, side *sideListing) error {
-	l, listErr := side.get()
+func errTableNoMeta(ctx context.Context, td source.Table, side *sideListing) error {
+	l, listErr := side.get(ctx)
 	switch l {
 	case listingAbsent:
 		return nil
 	case listingUnknown:
+		if intErr := errInterrupted(ctx); intErr != nil {
+			return intErr
+		}
 		return errListingFailed(td, listErr)
 	case listingPresent:
 	}

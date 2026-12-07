@@ -71,12 +71,12 @@ func diffTableSchema(ctx context.Context, cfg *Config, showRowCounts bool,
 		return
 	}
 	if md1 == nil {
-		if err = errTableNoMeta(td1, listed.left); err != nil {
+		if err = errTableNoMeta(ctx, td1, listed.left); err != nil {
 			return
 		}
 	}
 	if md2 == nil {
-		if err = errTableNoMeta(td2, listed.right); err != nil {
+		if err = errTableNoMeta(ctx, td2, listed.right); err != nil {
 			return
 		}
 	}

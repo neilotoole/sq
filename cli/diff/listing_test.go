@@ -270,3 +270,79 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 		})
 	}
 }
+
+// TestExecTableDiff_InterruptedListingReturnsCause verifies that when a diff
+// fails while another of its differs is fetching a source's table names, the
+// fetch is interrupted, and the diff returns the failure, rather than waiting
+// for the fetch, or reporting the interrupted fetch as the error. See #1563.
+//
+// With --all, the schema and data differs run concurrently. The left source
+// has no table v, so the schema differ fetches the left source's table names,
+// which stalls until the fetch's context is canceled. The right source's v is
+// a SQLite view whose second row fails with an integer overflow: reading its
+// metadata succeeds, but its data query fails at once, which cancels the diff.
+func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
+	const stall = 10 * time.Second
+
+	dir := t.TempDir()
+	th := testh.New(t)
+
+	newSrc := func(handle string, stmts ...string) *source.Source {
+		src := &source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		for _, stmt := range stmts {
+			th.ExecSQL(src, stmt)
+		}
+		return src
+	}
+	srcA := newSrc("@stall_a", "CREATE TABLE keep (v INTEGER)")
+	srcB := newSrc("@stall_b",
+		"CREATE TABLE t (v INTEGER)",
+		"INSERT INTO t VALUES (1), (2)",
+		"CREATE VIEW v AS SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
+	)
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	ru := th.Run()
+	require.NoError(t, cli.FinishRunInit(ctx, ru))
+	require.NoError(t, ru.Config.Collection.Add(srcA))
+	require.NoError(t, ru.Config.Collection.Add(srcB))
+	ru.Out = &bytes.Buffer{}
+
+	pr := output.NewPrinting()
+	cfg := &diff.Config{
+		Run:         ru,
+		Modes:       &diff.Modes{Schema: true, RowCount: true, Data: true},
+		Lines:       3,
+		Printing:    pr,
+		Colors:      diffdoc.NewColors(),
+		Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
+	}
+	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+
+	diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
+		if handle == srcA.Handle {
+			select {
+			case <-ctx.Done():
+				return nil, errz.Err(context.Cause(ctx))
+			case <-time.After(stall):
+			}
+		}
+		return ru.MDCache.TableNames(ctx, handle)
+	})
+
+	start := time.Now()
+	_, err := diff.ExecTableDiff(ctx, cfg, srcA, "v", srcB, "v")
+	elapsed := time.Since(start)
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err)
+	require.Less(t, elapsed, stall/2, "the diff must not wait for the stalled fetch")
+	require.Contains(t, err.Error(), "integer overflow")
+	require.NotContains(t, err.Error(), "listing the tables")
+	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+}
