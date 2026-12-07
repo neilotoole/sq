@@ -91,11 +91,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was accepted
   as `sakila.public`. Write these without the whitespace: `.actor.first_name`, `@sakila.actor`,
   `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now start a line or
-  follow whitespace. `.actor#note` at the end of a line in a multi-line query, and
-  `@sakila.actor;#note`, ran with the rest of the line as a comment, and now fail with
-  `unexpected '#'`. Write `.actor #note`. Likewise, a `--src.schema` value with a trailing `;`, an alias or a
-  second element, such as `sakila;`, `sakila:x` or `sakila, .x`, ran as `sakila`, and now fails with
-  `unexpected ';'`, `unexpected ':x'` or `unexpected ','`.
+  follow whitespace. `.actor#note` at the end of a line in a multi-line query ran as `.actor`
+  followed by a comment, and `@sakila.actor;#note` ran because everything after the `;` was ignored.
+  Both now fail with `unexpected '#'`. Write `.actor #note`. Likewise, a `--src.schema` value with a
+  trailing `;`, an alias or a second element, such as `sakila;`, `sakila:x` or `sakila, .x`, ran as
+  `sakila`, and now fails with `unexpected ';'`, `unexpected ':x'` or `unexpected ','`.
 
 ### Fixed
 

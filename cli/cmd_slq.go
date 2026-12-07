@@ -370,9 +370,9 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 	}
 
 	// We have at least one query arg. Trim each arg, but keep the empty
-	// ones: the args are joined with spaces, and an empty arg between the
-	// pieces of a quoted literal, as in sq '"a' '' 'b"', still adds a
-	// space to the literal. The handle check below looks at the first
+	// ones: joinQueryArgs joins the args, usually with spaces, and an
+	// empty arg between the pieces of a quoted literal, as in
+	// sq '"a' '' 'b"', still adds a space to the literal. The handle check below looks at the first
 	// non-empty arg. If every arg is empty, as in sq '' or sq '   ', the
 	// query is empty.
 	trimmed := make([]string, len(args))
