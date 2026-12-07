@@ -41,28 +41,30 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	// Without a data diff, nothing queries the tables, so check here that the
 	// table exists in at least one source, and that each side's table either
 	// has metadata or is absent. The metadata cache returns nil metadata, and
-	// no error, for a table that isn't found. Any other error is left to the
-	// differs below, which fetch the same (cached) metadata.
+	// no error, for a table that isn't found. Any other error is returned here:
+	// fetching the pair again in the differs below would retry a fetch that
+	// the failure canceled, and wait for it.
 	//
 	// With a data diff, the data queries decide instead (see diffTableData),
 	// because a relation can be queryable without table metadata: SQLite's
 	// sqlite_schema, for example.
 	if !elems.Data {
 		md1, md2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2)
-		if mdErr == nil {
-			if md1 == nil && md2 == nil &&
-				listed.left == listingAbsent && listed.right == listingAbsent {
-				return false, errTableNotFoundEither(td1, td2)
+		if mdErr != nil {
+			return false, mdErr
+		}
+		if md1 == nil && md2 == nil &&
+			listed.left == listingAbsent && listed.right == listingAbsent {
+			return false, errTableNotFoundEither(td1, td2)
+		}
+		if md1 == nil {
+			if err = errTableNoMeta(td1, listed.left, listed.leftErr); err != nil {
+				return false, err
 			}
-			if md1 == nil {
-				if err = errTableNoMeta(td1, listed.left, listed.leftErr); err != nil {
-					return false, err
-				}
-			}
-			if md2 == nil {
-				if err = errTableNoMeta(td2, listed.right, listed.rightErr); err != nil {
-					return false, err
-				}
+		}
+		if md2 == nil {
+			if err = errTableNoMeta(td2, listed.right, listed.rightErr); err != nil {
+				return false, err
 			}
 		}
 	}

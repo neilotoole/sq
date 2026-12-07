@@ -5,6 +5,8 @@ import (
 	"context"
 	"log/slog"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/neilotoole/oncecache"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -259,21 +261,39 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 		return val1, val2, errz.Combine(err1, err2)
 	}
 
-	// We've got neither. Fetch both in parallel. A failure of one fetch doesn't
-	// cancel the other: the cache keeps each fetch's result, errors included,
-	// so a fetch canceled because its peer failed would be cached as canceled.
-	// A later fetch of that key would then return the cancellation, which
-	// masks the real error.
-	type result struct {
-		fetchErr error
-		val      V
+	// We've got neither. Fetch both in parallel. The first failure cancels the
+	// other fetch, so that the error isn't held up by it. But the cache keeps
+	// each fetch's result, errors included, and a fetch that ended because of
+	// that cancellation would stay cached as failed. Its error needn't even
+	// look like a cancellation: the context's cause is the first fetch's error,
+	// and a canceled HTTP request, for example, returns that cause. So, if a
+	// fetch fails, the other fetch's entry is removed from the cache if it
+	// failed too, and a later fetch of that key retries it.
+	var err1, err2 error
+	g, gCtx := errgroup.WithContext(ctx)
+	ch1 := make(chan V, 1)
+	g.Go(func() error {
+		v, gErr := c.Get(gCtx, key1)
+		ch1 <- v
+		err1 = gErr
+		return gErr
+	})
+	ch2 := make(chan V, 1)
+	g.Go(func() error {
+		v, gErr := c.Get(gCtx, key2)
+		ch2 <- v
+		err2 = gErr
+		return gErr
+	})
+	// g.Wait returns the first error, the one that canceled the other fetch.
+	waitErr := g.Wait()
+	if waitErr != nil && ctx.Err() == nil {
+		if err1 != nil && err1 != waitErr { //nolint:errorlint // Identity, not equivalence.
+			c.Delete(ctx, key1)
+		}
+		if err2 != nil && err2 != waitErr { //nolint:errorlint // Identity, not equivalence.
+			c.Delete(ctx, key2)
+		}
 	}
-	ch1 := make(chan result, 1)
-	go func() {
-		v, gErr := c.Get(ctx, key1)
-		ch1 <- result{val: v, fetchErr: gErr}
-	}()
-	v2, err2 := c.Get(ctx, key2)
-	r1 := <-ch1
-	return r1.val, v2, errz.Combine(r1.fetchErr, err2)
+	return <-ch1, <-ch2, waitErr
 }
