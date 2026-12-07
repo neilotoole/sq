@@ -105,3 +105,23 @@ func TestEqualFoldASCII(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceTableListings(t *testing.T) {
+	tblNames, listings := sourceTableListings(
+		[]string{"b", "a", "Both", "left"},
+		[]string{"right", "Both", "a", "B"},
+	)
+	require.Equal(t, []string{"B", "Both", "a", "b", "left", "right"}, tblNames)
+	require.Equal(t, []tableListing{
+		{left: listingAbsent, right: listingPresent},  // B
+		{left: listingPresent, right: listingPresent}, // Both
+		{left: listingPresent, right: listingPresent}, // a
+		{left: listingPresent, right: listingAbsent},  // b
+		{left: listingPresent, right: listingAbsent},  // left
+		{left: listingAbsent, right: listingPresent},  // right
+	}, listings)
+
+	tblNames, listings = sourceTableListings(nil, nil)
+	require.Empty(t, tblNames)
+	require.Empty(t, listings)
+}

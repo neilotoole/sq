@@ -166,6 +166,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell
   completion didn't offer it, and for SQLite, [`sq inspect`](https://sq.io/docs/inspect) of a table
   didn't show a foreign key declared on it. Only SQLite's own `sqlite_` tables are now left out.
+- [#1563]: Without `--data`, `sq diff` treated a table as missing when the source listed it but
+  couldn't read its metadata, such as a SQLite view whose underlying table was dropped. The table
+  was shown as all added or all removed, or not at all when both sources had it, in which case
+  `sq diff @a @b` exited 0. `--overview` also showed such a source as empty. It now reports an
+  error and exits 2, as `sq diff --data` does. And when an error stopped `sq diff`, it sometimes
+  printed only `canceled`: it now prints the error.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -2056,6 +2062,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1544]: https://github.com/neilotoole/sq/issues/1544
+[#1563]: https://github.com/neilotoole/sq/issues/1563
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

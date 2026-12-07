@@ -19,7 +19,9 @@ import (
 // table. If the table exists in neither source, an error is returned: there's
 // nothing to compare, and the diff mustn't pass as finding no differences.
 // Likewise, if a table is listed by its source's metadata, but its data query
-// fails as not found, an error is returned.
+// or its table metadata fails as not found, an error is returned. So is it if
+// a table isn't found, and its source's table names couldn't be fetched to
+// tell whether the table is absent.
 //
 // Contrast with [ExecSourceDiff], which diffs two sources.
 func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
@@ -33,18 +35,34 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs []*diffdoc.Differ
 	)
 
+	listed := tableListingPair(ctx, cfg, src1, table1, src2, table2)
+
 	// Without a data diff, nothing queries the tables, so check here that the
-	// table exists in at least one source. The metadata cache returns nil
-	// metadata, and no error, for a table that doesn't exist. Any other error is
-	// left to the differs below, which fetch the same (cached) metadata.
+	// table exists in at least one source, and that each side's table either
+	// has metadata or is absent. The metadata cache returns nil metadata, and
+	// no error, for a table that isn't found. Any other error is left to the
+	// differs below, which fetch the same (cached) metadata.
 	//
 	// With a data diff, the data queries decide instead (see diffTableData),
 	// because a relation can be queryable without table metadata: SQLite's
 	// sqlite_schema, for example.
 	if !elems.Data {
 		md1, md2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2)
-		if mdErr == nil && md1 == nil && md2 == nil {
-			return false, errTableNotFoundEither(td1, td2)
+		if mdErr == nil {
+			if md1 == nil && md2 == nil &&
+				listed.left == listingAbsent && listed.right == listingAbsent {
+				return false, errTableNotFoundEither(td1, td2)
+			}
+			if md1 == nil {
+				if err = errTableNoMeta(td1, listed.left); err != nil {
+					return false, err
+				}
+			}
+			if md2 == nil {
+				if err = errTableNoMeta(td2, listed.right); err != nil {
+					return false, err
+				}
+			}
 		}
 	}
 
@@ -54,12 +72,11 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 			getBufFactory(cfg),
 		)
 		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, _ func(error)) {
-			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, doc)
+			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, listed, doc)
 		}))
 	}
 
 	if elems.Data {
-		listed := tableListingPair(ctx, cfg, src1, table1, src2, table2)
 		differ := differForTableData(cfg, false, td1, td2, listed)
 		differs = append(differs, differ)
 	}
@@ -67,10 +84,10 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	return diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
 }
 
-// tableListingPair reports whether src1's metadata lists table1, and whether
-// src2's lists table2. If the table names can't be fetched, both tables are
-// reported as unlisted, so that a table that isn't found is treated as empty,
-// as for a table that only one source has.
+// tableListingPair reports what src1's metadata says about table1, and what
+// src2's says about table2. Each source's table names are fetched separately:
+// if the fetch fails for one source, that side is [listingUnknown], and the
+// other side is still determined from its source's table names.
 //
 // Names are matched ignoring ASCII case (see [equalFoldASCII]). Some engines,
 // such as SQLite and DuckDB, resolve a table name case-insensitively even when
@@ -81,17 +98,27 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
-	tbls1, tbls2, err := cfg.Run.MDCache.TableNamesPair(ctx, src1, src2)
-	if err != nil {
-		lg.FromContext(ctx).Warn("Diff: could not fetch table names; treating tables as unlisted",
-			lga.Left, src1.Handle, lga.Right, src2.Handle, lga.Err, err)
-		return tableListing{}
-	}
+	leftCh := make(chan listing, 1)
+	go func() {
+		leftCh <- tableListingOf(ctx, cfg, src1, table1)
+	}()
+	right := tableListingOf(ctx, cfg, src2, table2)
+	return tableListing{left: <-leftCh, right: right}
+}
 
-	return tableListing{
-		left:  containsFoldASCII(tbls1, table1),
-		right: containsFoldASCII(tbls2, table2),
+// tableListingOf reports what src's metadata says about table: see
+// [tableListingPair].
+func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string) listing {
+	names, err := cfg.tableNames(ctx, src.Handle)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Diff: could not fetch table names; table listing is unknown",
+			lga.Src, src.Handle, lga.Table, table, lga.Err, err)
+		return listingUnknown
 	}
+	if containsFoldASCII(names, table) {
+		return listingPresent
+	}
+	return listingAbsent
 }
 
 // containsFoldASCII reports whether names contains name, ignoring ASCII case.
