@@ -236,6 +236,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor | count(*)",
+    "result": "ok"
+  },
+  {
     "query": ".actor | count(.first_name)",
     "result": "ok"
   },
@@ -1480,6 +1484,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | (1+2): count_unique",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | (1+2):\"a\\tb\"",
     "result": "ok"
   },
@@ -1580,6 +1588,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | .first_name : count_unique",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | .first_name | unique",
     "result": "ok"
   },
@@ -1593,6 +1605,14 @@
   },
   {
     "query": "@sakila | .actor | .first_name, count_unique(.last_name):n | group_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name: count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name: count_unique",
     "result": "ok"
   },
   {
@@ -1613,6 +1633,10 @@
   },
   {
     "query": "@sakila | .actor | .first_name:count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:count_unique",
     "result": "ok"
   },
   {
@@ -1664,6 +1688,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | count(*): count_unique",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | count(*):quantity",
     "result": "ok"
   },
@@ -1682,6 +1710,10 @@
   {
     "query": "@sakila | .actor | count(.first_name, .last_name)",
     "result": "line 1, col 37: unexpected ','"
+  },
+  {
+    "query": "@sakila | .actor | count: count_unique",
+    "result": "ok"
   },
   {
     "query": "@sakila | .actor | count:count",
@@ -1713,6 +1745,14 @@
   },
   {
     "query": "@sakila | .actor | count_unique(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(.first_name): count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(.first_name):count_unique",
     "result": "ok"
   },
   {
@@ -1853,6 +1893,10 @@
   },
   {
     "query": "@sakila | .actor | sum(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | sum(.actor_id): count",
     "result": "ok"
   },
   {
@@ -2288,6 +2332,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor: count | .first_name",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor:\"oy vey\" | .\"oy vey\".first_name",
     "result": "ok"
   },
@@ -2501,6 +2549,10 @@
   },
   {
     "query": "@sakila.actor | where(startswith(.last_name, \"B\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor: count_unique | .first_name",
     "result": "ok"
   },
   {

@@ -98,15 +98,19 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   Both now fail with `unexpected '#'`. Write `.actor #note`. Likewise, a `--src.schema` value with a
   trailing `;`, an alias or a second element, such as `sakila;`, `sakila:x` or `sakila, .x`, ran as
   `sakila`, and now fails with `unexpected ';'`, `unexpected ':x'` or `unexpected ','`.
+- ☢️ [#1540]: A `*` argument to an SLQ function other than `count`, such as `sum(*)`, is now a
+  syntax error. Previously it was either sent to the database as invalid SQL, as for `sum(*)` and
+  `max(*)`, or ignored, as for `rownum(*)`, `schema(*)` and `catalog(*)`: write those as
+  `rownum()`, `schema()` and `catalog()`. A database-native function, such as `_count(*)`, still
+  accepts `*`.
 
 ### Fixed
 
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
-  `v0.38.0`.
-- [#1540]: A `*` argument to a function other than `count`, such as `sum(*)`, is now a syntax error.
-  Previously it was sent to the database as invalid SQL. A database-native function, such as
-  `_count(*)`, still accepts `*`.
+  `v0.36.2`.
+- [#1540]: The `count` and `count_unique` keywords can be an alias after whitespace, as in
+  `.first_name: count`, as well as right after the colon, as in `.first_name:count`.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was

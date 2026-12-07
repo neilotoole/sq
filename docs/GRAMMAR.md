@@ -320,6 +320,9 @@ pre-baked as a single token. The AST builder then strips the leading
 colon (see [`alias.go`](../libsq/ast/alias.go)). The list is small
 (`:count`, `:avg`, `:min`, `:max`, `:group_by`, `:order_by`, `:unique`,
 `:count_unique`) and needs to be kept in sync as new keywords are added.
+`ALIAS_RESERVED` covers only a keyword written right after the colon. For the
+count keywords, the `aliasKeyword` rule also accepts one after whitespace, as
+in `.first_name: count`; other keywords, such as `: unique`, still fail.
 
 This is acknowledged as a wart and could likely be refactored away with
 a redesigned `alias` rule.

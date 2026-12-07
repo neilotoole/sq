@@ -85,6 +85,42 @@ func TestAlias_ReservedWordApplied(t *testing.T) {
 	}
 }
 
+// TestAlias_CountKeywords verifies that the count keywords, count and
+// count_unique, are applied as an alias both right after the colon
+// (ALIAS_RESERVED, ":count_unique") and after whitespace (aliasKeyword,
+// ": count_unique"), in every alias position.
+func TestAlias_CountKeywords(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		in   string
+		want string
+	}{
+		{in: `@sakila | .actor | .first_name:count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | .first_name: count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | .first_name : count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | .first_name: count`, want: "count"},
+		{in: `@sakila | .actor: count | .first_name`, want: "count"},
+		{in: `@sakila.actor: count_unique | .first_name`, want: "count_unique"},
+		{in: `@sakila | .actor | (1+2): count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | sum(.actor_id): count`, want: "count"},
+		{in: `@sakila | .actor | count: count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | count(*): count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | count_unique(.first_name): count`, want: "count"},
+		{in: `@sakila | .actor | count_unique(.first_name):count_unique`, want: "count_unique"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.in), func(t *testing.T) {
+			t.Parallel()
+
+			ast, err := Parse(lgt.New(t), tc.in)
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.want}, collectAliases(ast))
+		})
+	}
+}
+
 // TestAlias_ArgRejected verifies that an argument reference used as an alias
 // (the ARG token, e.g. ":$x") is rejected with an error rather than silently
 // dropped or applied as a literal "$x" column. See issue #646.
