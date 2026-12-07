@@ -6,6 +6,7 @@ import (
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
@@ -340,6 +341,18 @@ func (n *ColSelectorNode) String() string {
 // The function removes the leading period. If the name is quoted, it removes
 // the quotes and decodes the backslash escapes inside them, as for a SLQ
 // string literal (see stringz.DecodeStringLiteralBody).
+// emptyNameError is returned by extractSelVal for a quoted name that is
+// empty, such as `.""`. ParseCatalogSchema reports it in terms of the
+// user's value, rather than the selector that it builds from that value.
+type emptyNameError struct {
+	sel string // The selector, such as `.""`.
+}
+
+// Error implements error.
+func (e *emptyNameError) Error() string {
+	return "invalid selector expression: too short: " + e.sel
+}
+
 func extractSelVal(ctx antlr.ParseTree) (string, error) {
 	if ctx == nil {
 		return "", errorf("invalid selector: is nil")
@@ -369,7 +382,7 @@ func extractSelVal(ctx antlr.ParseTree) (string, error) {
 		}
 
 		if len(wip) == 0 {
-			return "", errorf("invalid selector expression: too short: %s", original)
+			return "", errz.Err(&emptyNameError{sel: original})
 		}
 	}
 

@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -386,6 +387,10 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		return "", errz.New(msgEmptyQueryString)
 	}
 	args = trimmed
+	if ast.IsBlank(strings.Join(args, " ")) {
+		// The query is only comments, as in sq '# a note'.
+		return "", errz.New(msgEmptyQueryString)
+	}
 
 	if first[0] == '@' {
 		// The query starts with a handle, e.g. sq '@my | .person'.

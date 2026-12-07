@@ -244,6 +244,12 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 	// ("sales;") or an alias ("sales:x"), is an error rather than dropped.
 	a, err := parse(sel, true)
 	if err != nil {
+		var ene *emptyNameError
+		if errors.As(err, &ene) {
+			// The error names the selector built from s, such as `.""`.
+			return "", "", errz.Errorf("invalid catalog.schema %q: empty name", s)
+		}
+
 		var pe *ParseError
 		if !errors.As(err, &pe) || pe.First() == nil {
 			return "", "", errz.Wrapf(err, "invalid catalog.schema %q", s)

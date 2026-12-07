@@ -87,6 +87,10 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 		{in: "sales, count", wantContain: `invalid catalog.schema "sales, count": unexpected ','`},
 		{in: "sales, where(0)", wantContain: `invalid catalog.schema "sales, where(0)": unexpected ','`},
 		{in: "a,.", wantContain: `invalid catalog.schema "a,.": unexpected ','`},
+		{in: `""`, wantContain: `invalid catalog.schema "\"\"": empty name`},
+		{in: `sakila.""`, wantContain: `invalid catalog.schema "sakila.\"\"": empty name`},
+		{in: `"".public`, wantContain: `invalid catalog.schema "\"\".public": empty name`},
+		{in: `"".`, wantContain: `invalid catalog.schema "\"\".": empty name`},
 		{
 			in:          "日",
 			wantContain: `invalid catalog.schema "日": unexpected '日'`,

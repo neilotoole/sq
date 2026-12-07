@@ -294,6 +294,9 @@ func TestCmdSLQ_EmptyQueryArgs(t *testing.T) {
 		"tab_newline":      {"\t\n"},
 		"two_empty":        {"", ""},
 		"empty_whitespace": {"", "  "},
+		"comment":          {"# a note"},
+		"comments":         {"# a note\n  # another\r\n"},
+		"empty_comment":    {"", "#"},
 	}
 
 	for name, args := range emptyArgs {

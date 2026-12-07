@@ -619,3 +619,14 @@ func TestParse_LineCommentNeedsWhitespace(t *testing.T) {
 		})
 	}
 }
+
+// TestIsBlank verifies that IsBlank reports a query that holds only
+// whitespace and comments.
+func TestIsBlank(t *testing.T) {
+	for _, input := range []string{"", " ", "\t\r\n", "#", "# note", "# a\n# b\n", "  # a\r\n"} {
+		require.True(t, IsBlank(input), "%q", input)
+	}
+	for _, input := range []string{"@q", "# a\n@q", ".a # note", "^", "# a\r@q\n.b"} {
+		require.False(t, IsBlank(input), "%q", input)
+	}
+}

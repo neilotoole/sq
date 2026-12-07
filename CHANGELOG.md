@@ -91,11 +91,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was accepted
   as `sakila.public`. Write these without the whitespace: `.actor.first_name`, `@sakila.actor`,
   `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now start a line or
-  follow whitespace. In a multi-line query, `.actor#note` at the end of a line ran as `.actor`
-  followed by a comment, and now fails with `unexpected '#'`. Write `.actor #note`. Likewise, a
-  `--src.schema` value with a trailing `;`, an alias or a second element, such as `sakila;`,
-  `sakila:x` or `sakila, .x`, ran as `sakila`, and now fails with `unexpected ';'`,
-  `unexpected ':x'` or `unexpected ','`.
+  follow whitespace. `.actor#note` at the end of a line in a multi-line query, and
+  `@sakila.actor;#note`, ran with the rest of the line as a comment, and now fail with
+  `unexpected '#'`. Write `.actor #note`. Likewise, a `--src.schema` value with a trailing `;`, an alias or a
+  second element, such as `sakila;`, `sakila:x` or `sakila, .x`, ran as `sakila`, and now fails with
+  `unexpected ';'`, `unexpected ':x'` or `unexpected ','`.
 
 ### Fixed
 
@@ -208,12 +208,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   producing invalid SQL. A second statement after a `;` now fails with
   `multiple statements are not supported`. A trailing `;` is still accepted.
 - [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
-  `unexpected '#'`. A comment now runs to the end of the line or of the input.
+  `unexpected '#'`. A comment now runs to the end of the line or of the input. A query that is only
+  a comment fails with `query string is empty`.
 - [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a
   syntax error.
 - [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
-  `--` in the SQL, which starts a SQL comment. The rest of the query was ignored, and `sq` returned
-  wrong results with no error.
+  `--` in the SQL, which starts a SQL comment. The rest of the query was ignored, so `sq` could
+  return wrong results with no error.
 - [#1544]: An empty or whitespace-only query argument made `sq` panic. `sq ''` now fails with
   `query string is empty`, and an empty argument before the query, as in `sq '' '@src.actor'`, is
   ignored.

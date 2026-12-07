@@ -146,6 +146,13 @@ func isBlankGap(runes []rune, from, to int) bool {
 	return true
 }
 
+// IsBlank reports whether input, an SLQ query, holds nothing but whitespace
+// and comments, as in "# a note": such a query is empty.
+func IsBlank(input string) bool {
+	runes := []rune(input)
+	return isBlankGap(runes, 0, len(runes))
+}
+
 // symbol returns the token of node, or nil if node is nil.
 func symbol(node antlr.TerminalNode) antlr.Token {
 	if node == nil {
