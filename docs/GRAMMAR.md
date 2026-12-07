@@ -322,15 +322,17 @@ a redesigned `alias` rule.
 ### Comments and whitespace
 
 - Whitespace (`\t`, `\r`, `\n`, space) is skipped.
-- `#` starts a comment that runs to the end of the line or of the input,
-  but only at the start of a line or after whitespace: `.v # note` is a
-  comment, `.v#2024` is a syntax error. The lexer sends comments to the
-  hidden channel, and `libsq/ast` checks the character before each one
-  (`checkComments` in `parsecheck.go`). `ParseCatalogSchema`, which parses
-  `--src.schema` values as SLQ, rejects any comment.
+- `#` starts a comment that runs to the end of the line (`\n`; a lone `\r`
+  doesn't end it) or of the input, but only at the start of a line or
+  after whitespace: `.v # note` is a comment, `.v#2024` is a syntax error.
+  The lexer sends comments to the hidden channel, and `libsq/ast` checks
+  the character before each one (`checkComments` in `parsecheck.go`).
+  `ParseCatalogSchema`, which parses `--src.schema` values as SLQ, rejects
+  any comment.
 - Whitespace is not allowed between the parts of a compound selector
-  (`.actor.first_name`) or between a handle and its table
-  (`@sakila.actor`). The lexer can't enforce this, since it skips
+  (`.actor.first_name`), between a handle and its table (`@sakila.actor`),
+  or between an `order_by` term and its direction suffix
+  (`order_by(.actor_id-)`). The lexer can't enforce this, since it skips
   whitespace, so `libsq/ast` checks the token positions after parsing
   (`parsecheck.go`). `.actor .first_name` is an error, not
   `.actor.first_name`.
@@ -435,18 +437,20 @@ A non-exhaustive list of things that have bitten contributors:
   longest valid prefix, silently dropping the rest of the input (#1497).
 - **Whitespace inside a selector.** `WS` is skipped, so the grammar reads
   `.actor .first_name` as `.actor.first_name`, and `@sakila .actor` as
-  `@sakila.actor`. `libsq/ast` checks the parse tree for this, and for a
-  second statement, in `parsecheck.go`.
+  `@sakila.actor`, and `order_by(.v -)` as `order_by(.v-)`. `libsq/ast`
+  checks the parse tree for this, and for a second statement, in
+  `parsecheck.go`.
 - **`IDNUM` vs `NUMBER` order.** `3e4` matches both at the same length, so
   `IDNUM` must be defined after `NUMBER`, or `3e4` isn't a number.
 - **Rendering adjacent minus signs.** The renderer joins an expression's
   parts without whitespace, so `.v - -1` would render `"v"--1`, and `--`
   starts a SQL comment. `libsq/ast/render` separates them (#1530).
-- **Unary operators.** `-x` and `+x` work on any expression. `~x` and
-  `!x` parse, but `libsq/ast` rejects them ("unsupported operator"),
-  since ClickHouse and Oracle have no `~` operator and no database has
-  `!`. The renderer parenthesizes a unary operand that starts with a sign
-  (`- -x` renders `-(-x)`), because Oracle rejects consecutive signs.
+- **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
+  parse, but `libsq/ast` rejects them ("unsupported operator"), since
+  ClickHouse and Oracle have no `~` operator, and only some databases have
+  `!` (MySQL does, as a synonym for `NOT`; Postgres doesn't). The renderer
+  parenthesizes a unary operand that starts with a sign (`- -x` renders
+  `-(-x)`), because Oracle rejects consecutive signs.
 - **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
   or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
   negative literal is parsed as unary minus, and `libsq/ast` folds it back

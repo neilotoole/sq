@@ -19,12 +19,12 @@ import (
 //     otherwise silently drop the rest. See #1497.
 //
 //   - Whitespace between the parts of a compound selector, such as `.a .b`,
-//     or between a handle and its table, such as `@q .a`. The lexer discards
-//     whitespace, so the grammar reads `.a .b` as `.a.b`, and `@q .a` as
-//     `@q.a`, or between an order_by term and its direction suffix, such as
-//     `.a -`. Only a gap that holds nothing but whitespace and comments is
-//     reported: after a syntax error, the gap between two tokens of a rule
-//     that ANTLR recovered can hold anything.
+//     between a handle and its table, such as `@q .a`, or between an
+//     order_by term and its direction suffix, such as `.a -`. The lexer
+//     discards whitespace, so the grammar reads `.a .b` as `.a.b`, `@q .a`
+//     as `@q.a`, and `.a -` as `.a-`. Only a gap that holds nothing but
+//     whitespace and comments is reported: after a syntax error, the gap
+//     between two tokens of a rule that ANTLR recovered can hold anything.
 func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 	var issues []ParseIssue
 	runes := []rune(input)
@@ -133,8 +133,9 @@ func isBlankGap(runes []rune, from, to int) bool {
 		switch runes[i] {
 		case ' ', '\t', '\r', '\n':
 		case '#':
-			// A comment runs to the end of the line.
-			for i < to && runes[i] != '\n' && runes[i] != '\r' {
+			// A comment runs to the end of the line. As in the lexer's
+			// LINECOMMENT rule, only '\n' ends the line.
+			for i < to && runes[i] != '\n' {
 				i++
 			}
 			i-- // Let the loop see the line break, if any.

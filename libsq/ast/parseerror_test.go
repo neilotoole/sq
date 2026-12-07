@@ -441,6 +441,19 @@ func TestParse_LineComments(t *testing.T) {
 	require.True(t, errors.As(err, &pe))
 	require.Equal(t, "garbage", pe.First().Token)
 	require.Equal(t, 2, pe.First().Line)
+
+	// Only "\n" ends a comment: text after a lone "\r" is still part of it.
+	for _, input := range []string{
+		"@q.a # note\r| .v",
+		"@q.a # note\r | .v\n",
+		"@q.a # note\r.b",
+	} {
+		t.Run(input, func(t *testing.T) {
+			a, err := Parse(lg.Discard(), input)
+			require.NoError(t, err)
+			require.Len(t, a.Segments(), 1)
+		})
+	}
 }
 
 // TestParse_NoFalseWhitespaceIssue verifies that the post-parse adjacency
@@ -500,9 +513,16 @@ func TestParse_UnaryOperators(t *testing.T) {
 			a, err := Parse(lg.Discard(), input)
 			require.NoError(t, err)
 
+			// A unary operator is the first child of its expression. Any
+			// other '-' or '+', such as the binary minus in `.w - -.v`,
+			// isn't.
 			var found bool
-			for _, op := range FindNodes[*OperatorNode](a) {
-				if op.Text() == "-" || op.Text() == "+" {
+			for _, expr := range FindNodes[*ExprNode](a) {
+				children := expr.Children()
+				if len(children) < 2 {
+					continue
+				}
+				if op, ok := children[0].(*OperatorNode); ok && (op.Text() == "-" || op.Text() == "+") {
 					found = true
 				}
 			}

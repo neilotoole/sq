@@ -572,9 +572,10 @@ NULL: 'null';
 ID: [a-zA-Z_][a-zA-Z0-9_]*;
 
 // WS -- whitespace is skipped. SLQ is mostly not whitespace-sensitive. The
-// exceptions are quoted strings, and the parts of a compound selector or a
-// handle and its table, which must be adjacent (`.actor.first_name`,
-// `@sakila.actor`): libsq/ast checks this after parsing.
+// exceptions are quoted strings, and the parts of a compound selector, a
+// handle and its table, and an order_by term and its direction suffix,
+// which must be adjacent (`.actor.first_name`, `@sakila.actor`,
+// `order_by(.actor_id-)`): libsq/ast checks this after parsing.
 WS: [ \t\r\n]+ -> skip;
 
 // Punctuation tokens. Naming these explicitly lets parser rules
@@ -741,13 +742,15 @@ fragment Y: [yY];
 fragment Z: [zZ];
 
 // LINECOMMENT -- `#` to the end of the line or of the input, whichever
-// comes first. The line break isn't part of the comment: `WS` skips it.
+// comes first. Only `\n` ends the line: a lone `\r` doesn't, so it can't
+// bring text that follows it on the same line out of the comment. The `\r`
+// of a CRLF line ending is part of the comment, and `WS` skips the `\n`.
 //
 // Comments go to the hidden channel, so the parser doesn't see them, but
 // libsq/ast can: it rejects a `#` that isn't at the start of a line or after
 // whitespace, so that `.v#2024` is a syntax error rather than `.v` followed
 // by a comment. In `--src.schema`, any comment is an error.
-LINECOMMENT: '#' ~[\r\n]* -> channel(HIDDEN);
+LINECOMMENT: '#' ~[\n]* -> channel(HIDDEN);
 
 //// From https://github.com/antlr/grammars-v4/blob/master/sql/sqlite/SQLiteLexer.g4
 //IDENTIFIER:

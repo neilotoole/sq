@@ -85,7 +85,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `@sakila .actor`; to an `order_by` direction suffix, such as `order_by(.actor_id -)`; and to the
   value of [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was
   accepted as `sakila.public`. Write these without the whitespace: `.actor.first_name`,
-  `@sakila.actor`, `order_by(.actor_id-)` and `sakila.public`.
+  `@sakila.actor`, `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now
+  start a line or follow whitespace. In a multi-line query, `.actor#note` at the end of a line ran
+  as `.actor` followed by a comment, and now fails with `unexpected '#'`. Write `.actor #note`. A
+  `--src.schema` value can't contain a comment at all.
 
 ### Fixed
 
@@ -184,9 +187,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   producing invalid SQL. A second statement after a `;` now fails with
   `multiple statements are not supported`. A trailing `;` is still accepted.
 - [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
-  `unexpected '#'`. A comment now runs to the end of the line or of the input. A `#` starts a
-  comment only at the start of a line or after whitespace, so `.actor#2024` is still a syntax
-  error rather than `.actor` followed by a comment.
+  `unexpected '#'`. A comment now runs to the end of the line or of the input.
 - [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a
   syntax error.
 - [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
