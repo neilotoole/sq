@@ -84,15 +84,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   shows `sq` in the Source column, you installed from that bucket. To switch, run
   `scoop uninstall sq`, then `scoop bucket rm sq`, then `scoop install sq`. See
   [install](https://sq.io/docs/install#windows).
-- ☢️ [#1497]: SLQ no longer accepts whitespace inside a selector, so `.actor .first_name`, which
-  ran as `.actor.first_name`, now fails with `unexpected whitespace before '.first_name'`. A missing
-  `,` no longer goes unnoticed. The same applies to a handle and its table, such as
-  `@sakila .actor`; to an `order_by` direction suffix, such as `order_by(.actor_id -)`; and to the
-  value of [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was
-  accepted as `sakila.public`. Write these without the whitespace: `.actor.first_name`,
-  `@sakila.actor`, `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now
-  start a line or follow whitespace. In a multi-line query, `.actor#note` at the end of a line ran
-  as `.actor` followed by a comment, and now fails with `unexpected '#'`. Write `.actor #note`.
+- ☢️ [#1497]: SLQ no longer accepts whitespace inside a selector, so `.actor .first_name`, which ran
+  as `.actor.first_name`, now fails with `unexpected whitespace before '.first_name'`. A missing `,`
+  no longer goes unnoticed. The same applies to a handle and its table, such as `@sakila .actor`; to
+  an `order_by` direction suffix, such as `order_by(.actor_id -)`; and to the value of
+  [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was accepted
+  as `sakila.public`. Write these without the whitespace: `.actor.first_name`, `@sakila.actor`,
+  `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now start a line or
+  follow whitespace. In a multi-line query, `.actor#note` at the end of a line ran as `.actor`
+  followed by a comment, and now fails with `unexpected '#'`. Write `.actor #note`. Likewise, a
+  `--src.schema` value with a trailing `;` or an alias, such as `sakila;` or `sakila:x`, ran as
+  `sakila`, and now fails with `unexpected ';'` or `unexpected ':x'`.
 
 ### Fixed
 
