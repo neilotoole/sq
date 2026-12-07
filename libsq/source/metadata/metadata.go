@@ -425,8 +425,7 @@ type Column struct { //nolint:govet // field alignment
 
 	// PrimaryKey is true if the column is part of the table's primary key.
 	// Each column of a composite key has it set. The ClickHouse driver always
-	// reports false: a ClickHouse PRIMARY KEY sets sort order, not
-	// uniqueness.
+	// reports false: a ClickHouse primary key doesn't enforce uniqueness.
 	PrimaryKey bool `json:"primary_key" yaml:"primary_key"`
 
 	// BaseType is the engine's bare type name, with no parameters or
@@ -571,7 +570,8 @@ type Column struct { //nolint:govet // field alignment
 	GeneratedExpr string `json:"generated_expr,omitempty" yaml:"generated_expr,omitempty"`
 
 	// Collation is the column's collation name, such as utf8mb4_0900_ai_ci,
-	// where the engine reports one.
+	// where the driver reports one. The SQLite and rqlite drivers don't, even
+	// for a column declared with COLLATE.
 	Collation string `json:"collation,omitempty" yaml:"collation,omitempty"`
 }
 
