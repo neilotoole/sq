@@ -258,6 +258,11 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 	case "":
 		return "", "", errz.Errorf("invalid catalog.schema %q: schema name is required", s)
 	case schemaNameHack:
+		if catalog == "" {
+			// The only selector the parser found is the one appended
+			// above, so s named neither a catalog nor a schema.
+			return "", "", errz.Errorf("invalid catalog.schema %q: no catalog or schema name", s)
+		}
 		schema = ""
 	}
 
