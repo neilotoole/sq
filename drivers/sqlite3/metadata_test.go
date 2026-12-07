@@ -970,7 +970,8 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	require.NoError(t, err)
 	internal, err := sqlz.RowsScanColumn[string](th.Context, rows)
 	require.NoError(t, err)
-	require.Equal(t, []string{"sqlite_sequence", "sqlite_stat1"}, internal,
+	// With the sqlite_stat4 build tag, ANALYZE also creates sqlite_stat4.
+	require.Subset(t, internal, []string{"sqlite_sequence", "sqlite_stat1"},
 		"test setup must create internal tables, to check that they're filtered")
 
 	drvr := grip.SQLDriver()
