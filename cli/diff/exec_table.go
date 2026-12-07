@@ -54,12 +54,12 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 				return false, errTableNotFoundEither(td1, td2)
 			}
 			if md1 == nil {
-				if err = errTableNoMeta(td1, listed.left); err != nil {
+				if err = errTableNoMeta(td1, listed.left, listed.leftErr); err != nil {
 					return false, err
 				}
 			}
 			if md2 == nil {
-				if err = errTableNoMeta(td2, listed.right); err != nil {
+				if err = errTableNoMeta(td2, listed.right, listed.rightErr); err != nil {
 					return false, err
 				}
 			}
@@ -86,8 +86,9 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 
 // tableListingPair reports what src1's metadata says about table1, and what
 // src2's says about table2. Each source's table names are fetched separately:
-// if the fetch fails for one source, that side is [listingUnknown], and the
-// other side is still determined from its source's table names.
+// if the fetch fails for one source, that side is [listingUnknown], with the
+// error from the fetch, and the other side is still determined from its
+// source's table names.
 //
 // Names are matched ignoring ASCII case (see [equalFoldASCII]). Some engines,
 // such as SQLite and DuckDB, resolve a table name case-insensitively even when
@@ -98,27 +99,34 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
-	leftCh := make(chan listing, 1)
+	type result struct {
+		err error
+		l   listing
+	}
+	leftCh := make(chan result, 1)
 	go func() {
-		leftCh <- tableListingOf(ctx, cfg, src1, table1)
+		l, err := tableListingOf(ctx, cfg, src1, table1)
+		leftCh <- result{l: l, err: err}
 	}()
-	right := tableListingOf(ctx, cfg, src2, table2)
-	return tableListing{left: <-leftCh, right: right}
+	right, rightErr := tableListingOf(ctx, cfg, src2, table2)
+	left := <-leftCh
+	return tableListing{left: left.l, leftErr: left.err, right: right, rightErr: rightErr}
 }
 
 // tableListingOf reports what src's metadata says about table: see
-// [tableListingPair].
-func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string) listing {
+// [tableListingPair]. If src's table names can't be fetched, it returns
+// [listingUnknown] and the error.
+func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string) (listing, error) {
 	names, err := cfg.tableNames(ctx, src.Handle)
 	if err != nil {
 		lg.FromContext(ctx).Warn("Diff: could not fetch table names; table listing is unknown",
 			lga.Src, src.Handle, lga.Table, table, lga.Err, err)
-		return listingUnknown
+		return listingUnknown, err
 	}
 	if containsFoldASCII(names, table) {
-		return listingPresent
+		return listingPresent, nil
 	}
-	return listingAbsent
+	return listingAbsent, nil
 }
 
 // containsFoldASCII reports whether names contains name, ignoring ASCII case.

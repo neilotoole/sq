@@ -120,6 +120,10 @@ const (
 // and still not be queryable: "ACTOR" when only "actor" exists. That's
 // reported as an error too.
 type tableListing struct {
+	// leftErr and rightErr are the errors from fetching the left and right
+	// sources' table names, for a side that is [listingUnknown].
+	leftErr, rightErr error
+
 	left, right listing
 }
 
@@ -285,7 +289,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// arisen even before the query was executed, and thus is not guaranteed
 			// to have been sent on errCh. Regardless, we cancel the context with
 			// the error (although it's highly likely it's already been canceled).
-			err = wrapNotExist(err, td1, listed.left)
+			err = wrapNotExist(err, td1, listed.left, listed.leftErr)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -314,7 +318,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			default:
 			}
 
-			err = wrapNotExist(err, td2, listed.right)
+			err = wrapNotExist(err, td2, listed.right, listed.rightErr)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -394,36 +398,50 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 // absent table that isn't found as empty, so a not-found error that reaches
 // this function is for a table that td's source metadata listed (l is
 // [listingPresent]), or for a table whose source's table names couldn't be
-// fetched (l is [listingUnknown]). Otherwise err is returned unchanged.
-func wrapNotExist(err error, td source.Table, l listing) error {
+// fetched (l is [listingUnknown]). In the latter case, the error returned is
+// listErr, the error from fetching the table names, with context. Otherwise
+// err is returned unchanged.
+func wrapNotExist(err error, td source.Table, l listing, listErr error) error {
 	if !errz.Has[*driver.NotExistError](err) {
 		return err
 	}
 	if l == listingUnknown {
-		return errz.Wrapf(err, "table %s not found, and its source's table names couldn't be fetched", td)
+		return errListingFailed(td, listErr)
 	}
 	return errz.Wrapf(err, "table %s matches a table in source metadata, but its query failed", td)
 }
 
 // errTableNoMeta returns the error for a table td whose table metadata wasn't
-// found, given what td's source metadata says about the table (l). For a
-// listed table, or a table whose source's table names couldn't be fetched, the
-// table can't be treated as absent: an error is returned. For a table that is
-// absent, nil is returned.
+// found, given what td's source metadata says about the table (l), and the
+// error from fetching the source's table names, if l is [listingUnknown]. For
+// a listed table, or a table whose source's table names couldn't be fetched,
+// the table can't be treated as absent: an error is returned. For a table that
+// is absent, nil is returned.
 //
 // The metadata cache reports a not-found error from reading a table's metadata
 // as no metadata. That error isn't necessarily for the table itself: reading
 // the metadata of a SQLite view whose underlying table was dropped fails as
 // not found too.
-func errTableNoMeta(td source.Table, l listing) error {
+func errTableNoMeta(td source.Table, l listing, listErr error) error {
 	switch l {
 	case listingAbsent:
 		return nil
 	case listingUnknown:
-		return errz.Errorf("table %s not found, and its source's table names couldn't be fetched", td)
+		return errListingFailed(td, listErr)
 	case listingPresent:
 	}
 	return errz.Errorf("table %s matches a table in source metadata, but its table metadata wasn't found", td)
+}
+
+// errListingFailed returns the error for a table td that wasn't found, when
+// fetching the table names of td's source failed with listErr. Without the
+// table names, a table that doesn't exist can't be told apart from a listed
+// table that can't be read, so the error from fetching them is reported.
+func errListingFailed(td source.Table, listErr error) error {
+	if listErr == nil {
+		listErr = errz.New("unknown error")
+	}
+	return errz.Wrapf(listErr, "table %s not found, and listing the tables of %s failed", td, td.Handle)
 }
 
 // errTableNotFoundEither returns the error for a table diff of td1 and td2
