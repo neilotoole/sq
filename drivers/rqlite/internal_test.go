@@ -838,3 +838,56 @@ func TestParseSemver(t *testing.T) {
 		})
 	}
 }
+
+// TestListTableNames_SqlitePrefix verifies that only SQLite's internal tables,
+// whose names start with "sqlite_", are filtered from the table listing. The
+// filter was NOT LIKE 'sqlite_%', in which "_" matches any character, and
+// LIKE ignores ASCII case, so it also dropped user tables and views such as
+// "sqlite1data", "sqliteXview" and "SQLiteInfo".
+// rqlite speaks SQLite's SQL, so the listing query runs here against an
+// in-memory SQLite database, rather than a shared rqlite server. See #1534.
+func TestListTableNames_SqlitePrefix(t *testing.T) {
+	ctx := context.Background()
+
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	// Each connection to ":memory:" gets its own database, so use only one.
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		// AUTOINCREMENT, plus a row, creates the internal sqlite_sequence
+		// table, which must stay filtered.
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY AUTOINCREMENT)`,
+		`INSERT INTO parent DEFAULT VALUES`,
+		`CREATE TABLE sqlite1data (v INTEGER)`,
+		`CREATE TABLE SQLiteInfo (v INTEGER)`,
+		`CREATE VIEW sqliteXview AS SELECT 1 AS x`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	var seq int
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_sequence'`).Scan(&seq))
+	require.Equal(t, 1, seq, "test setup must create sqlite_sequence, to check that it's filtered")
+
+	d := &driveri{}
+
+	got, err := d.ListTableNames(ctx, db, "", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data", "sqliteXview"}, got)
+
+	got, err = d.ListTableNames(ctx, db, "", true, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data"}, got)
+
+	got, err = d.ListTableNames(ctx, db, "", false, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"sqliteXview"}, got)
+
+	got, err = d.ListTableNames(ctx, db, "main", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data", "sqliteXview"}, got)
+}

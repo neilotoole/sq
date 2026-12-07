@@ -1609,3 +1609,41 @@ func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
 		})
 	}
 }
+
+// TestDiff_Data_SqlitePrefixedTable verifies that a source diff compares a
+// SQLite table whose name starts with "sqlite" plus one more character, such
+// as "sqlite1data". The SQLite driver's table listing filtered internal tables
+// with NOT LIKE 'sqlite_%', in which "_" matches any character, so such a table
+// was never listed: the diff skipped it and reported no differences. See #1534.
+func TestDiff_Data_SqlitePrefixedTable(t *testing.T) {
+	dir := t.TempDir()
+	th := testh.New(t)
+
+	newSrc := func(handle string, val int) source.Source {
+		src := source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		th.ExecSQL(&src, "CREATE TABLE sqlite1data (v INTEGER)")
+		th.ExecSQL(&src, fmt.Sprintf("INSERT INTO sqlite1data VALUES (%d)", val))
+		return src
+	}
+
+	srcA := newSrc("@prefix_a", 1)
+	srcB := newSrc("@prefix_b", 2)
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+	err := tr.Exec("diff", "--data", srcA.Handle, srcB.Handle)
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err, "sqlite1data differs, so diff must report differences")
+	require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences")
+
+	got := tr.OutString()
+	require.Contains(t, got, srcA.Handle+".sqlite1data")
+	requireHasDiffLine(t, got, "-", "1", "left row of sqlite1data")
+	requireHasDiffLine(t, got, "+", "2", "right row of sqlite1data")
+}

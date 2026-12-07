@@ -165,6 +165,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   since SQLite and DuckDB resolve such names to the same table. On Postgres, for example, diffing
   `actor` when only `Actor` exists is now an error rather than an empty table. Likewise, diffing a
   table that exists in neither source, such as `sq diff @a.nope @b.nope`, exited 0, and now exits 2.
+- [#1534]: A SQLite or rqlite table or view whose name starts with `sqlite`, in any case, followed
+  by more characters, such as `SQLiteInfo` or `sqlite1data`, was left out of the source's table
+  list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell
+  completion didn't offer it, and for SQLite, [`sq inspect`](https://sq.io/docs/inspect) of a table
+  didn't show a foreign key declared on it. Only SQLite's own `sqlite_` tables are now left out.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -188,6 +193,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b --overview`, parsed both sources' table definitions at the same time, with a
   parser that isn't safe for concurrent use. This data race could corrupt the parser's shared
   state. `sq` now parses one statement at a time.
+- [#1544]: An empty or whitespace-only query argument made `sq` panic. `sq ''` now fails with
+  `query string is empty`, and an empty argument before the query, as in `sq '' '@src.actor'`, is
+  ignored.
+- [#1544]: A query that started with a source handle followed by a newline or tab, such as a
+  multi-line query with `@src` alone on the first line, failed with `unknown source`. It now runs.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2048,7 +2058,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
+[#1544]: https://github.com/neilotoole/sq/issues/1544
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
