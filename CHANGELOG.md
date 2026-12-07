@@ -213,6 +213,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
   `--` in the SQL, which starts a SQL comment. The rest of the query was ignored, and `sq` returned
   wrong results with no error.
+- [#1544]: An empty or whitespace-only query argument made `sq` panic. `sq ''` now fails with
+  `query string is empty`, and an empty argument before the query, as in `sq '' '@src.actor'`, is
+  ignored.
+- [#1544]: A query that started with a source handle followed by a newline or tab, such as a
+  multi-line query with `@src` alone on the first line, failed with `unknown source`. It now runs.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2075,6 +2080,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1514]: https://github.com/neilotoole/sq/issues/1514
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1530]: https://github.com/neilotoole/sq/issues/1530
+[#1544]: https://github.com/neilotoole/sq/issues/1544
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
