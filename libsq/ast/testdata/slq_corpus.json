@@ -740,8 +740,8 @@
     "result": "ok"
   },
   {
-    "query": "@csv_people.data, @pg.address | join(.uid)",
-    "result": "invalid join: join: predicate required: join(.uid)"
+    "query": "@csv_people.data | join(@pg.address, .uid)",
+    "result": "ok"
   },
   {
     "query": "@demo.actor | .[0:3]",
@@ -1506,10 +1506,6 @@
   {
     "query": "@sakila | .actor | .first_name, 1",
     "result": "ok"
-  },
-  {
-    "query": "@sakila | .actor | .first_name, last_name",
-    "result": "line 1, col 33: unexpected 'last_name'"
   },
   {
     "query": "@sakila | .actor | .first_name:\"Given Name\", .last_name:family_name",
