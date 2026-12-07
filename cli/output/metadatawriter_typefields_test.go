@@ -26,7 +26,7 @@ var reInteger = regexp.MustCompile(`^-?[0-9]+$`)
 func p64(v int64) *int64 { return &v }
 
 // typeFieldsTable returns a table whose columns exercise the type fields
-// (type_params, type_schema, underlying). Each column models a real engine
+// (type_params, type_schema, underlying_type). Each column models a real engine
 // type, except "everything", which sets every TypeParams field. See #1365.
 func typeFieldsTable() *metadata.Table {
 	return &metadata.Table{
@@ -55,14 +55,14 @@ func typeFieldsTable() *metadata.Table {
 			},
 			{
 				Name: "release_year", BaseType: "year", TypeSchema: "public", ColumnType: "public.year",
-				Underlying: &sqlz.TypeInfo{
+				UnderlyingType: &sqlz.TypeInfo{
 					BaseType: "integer", ColumnType: "integer",
 					TypeParams: &sqlz.TypeParams{}, // Non-nil but empty.
 				},
 			},
 			{
 				Name: "ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn",
-				Underlying: &sqlz.TypeInfo{
+				UnderlyingType: &sqlz.TypeInfo{
 					BaseType: "varchar", ColumnType: "varchar(11)",
 					TypeParams: &sqlz.TypeParams{Length: p64(11)},
 				},
@@ -143,7 +143,7 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 			cols := columnsByName(t, tc.decode(t, out))
 
 			for _, name := range []string{"notes", "rating"} {
-				for _, key := range []string{"type_params", "type_schema", "underlying"} {
+				for _, key := range []string{"type_params", "type_schema", "underlying_type"} {
 					require.NotContains(t, cols[name], key, name)
 				}
 			}
@@ -175,13 +175,13 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 				requireIntegers(t, cols[name]["type_params"], name)
 			}
 
-			wantUnderlying := map[string]string{
+			wantUnderlyingType := map[string]string{
 				"release_year": `{"base_type":"integer","column_type":"integer"}`,
 				"ssn":          `{"base_type":"varchar","column_type":"varchar(11)","type_params":{"length":11}}`,
 			}
-			for name, want := range wantUnderlying {
-				requireJSONEq(t, want, cols[name]["underlying"], name)
-				u, ok := cols[name]["underlying"].(map[string]any)
+			for name, want := range wantUnderlyingType {
+				requireJSONEq(t, want, cols[name]["underlying_type"], name)
+				u, ok := cols[name]["underlying_type"].(map[string]any)
 				require.True(t, ok, name)
 				if tp, ok := u["type_params"]; ok {
 					requireIntegers(t, tp, name)

@@ -504,19 +504,23 @@ type Column struct { //nolint:govet // field alignment
 	//nolint:revive // revive doesn't recognize yaml omitzero yet
 	TypeParams *sqlz.TypeParams `json:"type_params,omitzero" yaml:"type_params,omitzero"`
 
-	// Underlying is, for a user-defined type with an underlying built-in type
-	// (a Postgres domain, a SQL Server alias type), that built-in type, fully
-	// resolved: for a domain over another domain, it is the built-in type at
-	// the bottom. It is nil otherwise. For example:
+	// UnderlyingType is, for a user-defined type with an underlying built-in
+	// type (a Postgres domain, a SQL Server alias type), that built-in type,
+	// fully resolved: for a domain over another domain, it is the built-in
+	// type at the bottom. It is nil otherwise.
 	//
-	//	Engine      ColumnType          Underlying
+	// Unlike BaseType and ColumnType, which are strings, UnderlyingType is an
+	// object, not a type name: it has its own BaseType and ColumnType, and
+	// TypeParams when the type has parameters. For example:
+	//
+	//	Engine      ColumnType          UnderlyingType
 	//	Postgres    public.year         integer
 	//	SQL Server  dbo.ssn             varchar(11), with TypeParams Length 11
 	//	Postgres    public.mpaa_rating  nil (an enum has no underlying type)
 	//	Postgres    integer             nil (a built-in type)
 	//
 	// No driver sets this yet (#1491). See #1365.
-	Underlying *sqlz.TypeInfo `json:"underlying,omitempty" yaml:"underlying,omitempty"`
+	UnderlyingType *sqlz.TypeInfo `json:"underlying_type,omitempty" yaml:"underlying_type,omitempty"`
 
 	// Kind is sq's engine-independent kind of the column's data, such as
 	// int, text or datetime, derived from the column's type.
@@ -561,23 +565,23 @@ func (c *Column) Clone() *Column {
 	}
 
 	return &Column{
-		Name:          c.Name,
-		Position:      c.Position,
-		PrimaryKey:    c.PrimaryKey,
-		BaseType:      c.BaseType,
-		TypeSchema:    c.TypeSchema,
-		ColumnType:    c.ColumnType,
-		TypeParams:    c.TypeParams.Clone(),
-		Underlying:    c.Underlying.Clone(),
-		Kind:          c.Kind,
-		Nullable:      c.Nullable,
-		DefaultValue:  c.DefaultValue,
-		Comment:       c.Comment,
-		Identity:      c.Identity,
-		AutoIncrement: c.AutoIncrement,
-		Generated:     c.Generated,
-		GeneratedExpr: c.GeneratedExpr,
-		Collation:     c.Collation,
+		Name:           c.Name,
+		Position:       c.Position,
+		PrimaryKey:     c.PrimaryKey,
+		BaseType:       c.BaseType,
+		TypeSchema:     c.TypeSchema,
+		ColumnType:     c.ColumnType,
+		TypeParams:     c.TypeParams.Clone(),
+		UnderlyingType: c.UnderlyingType.Clone(),
+		Kind:           c.Kind,
+		Nullable:       c.Nullable,
+		DefaultValue:   c.DefaultValue,
+		Comment:        c.Comment,
+		Identity:       c.Identity,
+		AutoIncrement:  c.AutoIncrement,
+		Generated:      c.Generated,
+		GeneratedExpr:  c.GeneratedExpr,
+		Collation:      c.Collation,
 	}
 }
 

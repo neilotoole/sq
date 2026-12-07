@@ -1771,18 +1771,18 @@ func TestColumn_Clone_TypeFieldsIsolated(t *testing.T) {
 	orig := &metadata.Column{
 		Name: "ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn",
 		TypeParams: &sqlz.TypeParams{Scale: &scale},
-		Underlying: &sqlz.TypeInfo{
+		UnderlyingType: &sqlz.TypeInfo{
 			BaseType: "varchar", ColumnType: "varchar(11)",
 			TypeParams: &sqlz.TypeParams{Length: &length},
 		},
 	}
 	got := orig.Clone()
 	*got.TypeParams.Scale = 2
-	*got.Underlying.TypeParams.Length = 99
-	got.Underlying.BaseType = "char"
+	*got.UnderlyingType.TypeParams.Length = 99
+	got.UnderlyingType.BaseType = "char"
 	require.Equal(t, int64(0), *orig.TypeParams.Scale)
-	require.Equal(t, int64(11), *orig.Underlying.TypeParams.Length)
-	require.Equal(t, "varchar", orig.Underlying.BaseType)
+	require.Equal(t, int64(11), *orig.UnderlyingType.TypeParams.Length)
+	require.Equal(t, "varchar", orig.UnderlyingType.BaseType)
 }
 
 // TestTable_Clone_AllFieldsCovered constructs a Table with every field set
