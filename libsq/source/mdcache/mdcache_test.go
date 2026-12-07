@@ -407,3 +407,34 @@ func TestCache_fetch_driverError(t *testing.T) {
 	_, err = c.TableMeta(ctx, source.Table{Handle: src.Handle, Name: sakila.TblActor})
 	require.Error(t, err)
 }
+
+// TestCache_SourceMeta_brokenView verifies that SourceMeta returns an error,
+// not nil metadata, when reading the source's metadata fails as not found.
+// The source here has a SQLite view whose underlying table was dropped, so
+// reading the view's metadata fails with "no such table". The source exists,
+// so nil metadata would present it as empty. See #1563.
+func TestCache_SourceMeta_brokenView(t *testing.T) {
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@broken_view",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(t.TempDir(), "broken_view.db"),
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE gone (v INTEGER)",
+		"CREATE VIEW broken AS SELECT * FROM gone",
+		"DROP TABLE gone",
+	} {
+		th.ExecSQL(src, stmt)
+	}
+
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(src))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	md, err := c.SourceMeta(th.Context, src.Handle)
+	require.Error(t, err)
+	require.Nil(t, md)
+	require.Contains(t, err.Error(), "gone")
+}

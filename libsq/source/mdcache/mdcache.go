@@ -215,11 +215,12 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.S
 		return nil, err
 	}
 
+	// Unlike the table fetches, a not-found error isn't reported as nil
+	// metadata: the source exists, so the error is for something in it, such
+	// as a SQLite view whose underlying table was dropped. Nil metadata would
+	// present the source as empty.
 	md, err := grip.SourceMetadata(ctx, false)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil //nolint:nilnil
-		}
 		return nil, err
 	}
 	return md, nil
