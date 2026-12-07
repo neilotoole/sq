@@ -146,6 +146,52 @@ func isBlankGap(runes []rune, from, to int) bool {
 	return true
 }
 
+// placeEOFIssues moves each "unexpected end of input" issue among issues
+// that follows a trailing comment, as in "@q.a | # note", to just after the
+// last token the parser saw. Otherwise the issue is placed after the
+// comment, which the parser never sees. tokens is the lexer's output for
+// input, comments included.
+func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string) {
+	var last, lastAny antlr.Token
+	for _, tok := range tokens {
+		if tok.GetTokenType() == antlr.TokenEOF {
+			break
+		}
+		lastAny = tok
+		if tok.GetChannel() == antlr.TokenDefaultChannel {
+			last = tok
+		}
+	}
+	if last == nil || lastAny.GetTokenType() != slq.SLQLexerLINECOMMENT {
+		return
+	}
+
+	runes := []rune(input)
+	off := last.GetStop() + 1
+	if off < 1 || off > len(runes) {
+		return
+	}
+
+	// Col is 0-based within the line, as ANTLR reports it.
+	line, col := 1, 0
+	for _, r := range runes[:off] {
+		if r == '\n' {
+			line, col = line+1, 0
+		} else {
+			col++
+		}
+	}
+
+	for i := range issues {
+		if issues[i].Token != "<EOF>" {
+			continue
+		}
+		issues[i].Line, issues[i].Col = line, col
+		// An empty span marks a position: see Span.Empty.
+		issues[i].Span = &Span{Start: off, Stop: off - 1}
+	}
+}
+
 // IsBlank reports whether input, an SLQ query, holds nothing but whitespace
 // and comments, as in "# a note": such a query is empty.
 func IsBlank(input string) bool {

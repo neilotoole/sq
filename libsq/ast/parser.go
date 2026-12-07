@@ -56,6 +56,7 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 	issues := make([]ParseIssue, 0, len(lexErrs.issues)+len(parseErrs.issues))
 	issues = append(issues, lexErrs.issues...)
 	issues = append(issues, parseErrs.issues...)
+	placeEOFIssues(issues, tokens.GetAllTokens(), input)
 	issues = append(issues, checkStatement(stmt, input)...)
 	issues = append(issues, checkComments(tokens.GetAllTokens(), input, catalogSchema)...)
 	if catalogSchema {

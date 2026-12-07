@@ -208,8 +208,11 @@ func errorf(format string, v ...any) error {
 
 // ParseCatalogSchema parses a string of the form 'catalog.schema'
 // and returns the catalog and schema. It is permissible for one of the
-// components to be empty (but not both). Whitespace and quotes are handled
-// correctly.
+// components to be empty (but not both). Leading and trailing whitespace is
+// trimmed. A part may be quoted, and a quoted part may contain any
+// character. Otherwise s may contain only the catalog and schema names: no
+// whitespace between the parts, no comment, no ';', no alias such as
+// "sales:x", and no second element such as "sales, .x".
 //
 // Examples:
 //

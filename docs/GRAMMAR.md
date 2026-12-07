@@ -58,23 +58,25 @@ flowchart LR
     Q["SLQ query text<br/>(e.g. @sakila | .actor)"]
     L["ANTLR Lexer<br/>(slq_lexer.go)"]
     P["ANTLR Parser<br/>(slq_parser.go)"]
+    C["Post-parse checks<br/>(parsecheck.go)"]
     V["parseTreeVisitor<br/>(libsq/ast)"]
     N["Narrowing passes<br/>(narrowTblSel,<br/>narrowColSel, ...)"]
     A["*ast.AST"]
     R["SQL Renderer<br/>(libsq/ast/render)"]
     S["Dialect SQL<br/>(Postgres, SQLite, ...)"]
 
-    Q --> L --> P --> V --> N --> A --> R --> S
+    Q --> L --> P --> C --> V --> N --> A --> R --> S
 ```
 
-| Stage  | Input       | Output       | Where it lives                      |
-| ------ | ----------- | ------------ | ----------------------------------- |
-| Lex    | text        | token stream | `slq.SLQLexer` (generated)          |
-| Parse  | tokens      | parse tree   | `slq.SLQParser` (generated)         |
-| Build  | parse tree  | initial AST  | `parseTreeVisitor` (`libsq/ast`)    |
-| Narrow | initial AST | typed AST    | `narrow*` passes (see `process.go`) |
-| Verify | typed AST   | typed AST    | `verify`                            |
-| Render | typed AST   | SQL string   | `libsq/ast/render` (per-dialect)    |
+| Stage  | Input       | Output        | Where it lives                      |
+| ------ | ----------- | ------------- | ----------------------------------- |
+| Lex    | text        | token stream  | `slq.SLQLexer` (generated)          |
+| Parse  | tokens      | parse tree    | `slq.SLQParser` (generated)         |
+| Check  | parse tree  | syntax errors | `parsecheck.go` (`libsq/ast`)       |
+| Build  | parse tree  | initial AST   | `parseTreeVisitor` (`libsq/ast`)    |
+| Narrow | initial AST | typed AST     | `narrow*` passes (see `process.go`) |
+| Verify | typed AST   | typed AST     | `verify`                            |
+| Render | typed AST   | SQL string    | `libsq/ast/render` (per-dialect)    |
 
 The grammar is the _contract_ between lex/parse and everything downstream.
 Changing it is a downstream-ripple operation: the parser must be regenerated

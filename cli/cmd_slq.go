@@ -433,8 +433,9 @@ func joinQueryArgs(args []string) string {
 	// or after an arg that lexed cleanly. And lex only after an arg with a
 	// '#': only such an arg can leave a comment open. This is linear while
 	// the query so far lexes cleanly. After a lex error, such as a string
-	// literal still open across args, start can't advance, so each arg with
-	// a '#' lexes from there again; that takes thousands of args to matter.
+	// literal still open across args, start can't advance, so each later
+	// arg with a '#' lexes the query again from there: the cost grows with
+	// the length of that part of the query and the number of such args.
 	var start int
 	var openComment, resync bool
 	for i, arg := range args {

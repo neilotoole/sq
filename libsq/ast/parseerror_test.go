@@ -630,3 +630,35 @@ func TestIsBlank(t *testing.T) {
 		require.False(t, IsBlank(input), "%q", input)
 	}
 }
+
+// TestParse_EOFAfterComment verifies that an "unexpected end of input"
+// issue after a trailing comment is placed just after the last token, where
+// the query ends, rather than after the comment.
+func TestParse_EOFAfterComment(t *testing.T) {
+	testCases := []struct {
+		input     string
+		line, col int
+		start     int
+	}{
+		{input: "@q.a | # note", line: 1, col: 6, start: 6},
+		{input: "@q.a |\n# note\n# more", line: 1, col: 6, start: 6},
+		{input: "@q.a | where(\n  # note", line: 1, col: 13, start: 13},
+		{input: "@q.a |", line: 1, col: 6, start: 6}, // No comment: unchanged.
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe))
+			iss := pe.First()
+			require.Equal(t, "unexpected end of input", iss.Msg)
+			require.Equal(t, tc.line, iss.Line)
+			require.Equal(t, tc.col, iss.Col)
+			require.NotNil(t, iss.Span)
+			require.Equal(t, tc.start, iss.Span.Start)
+			require.True(t, iss.Span.Empty())
+		})
+	}
+}
