@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -700,9 +699,6 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 	return !strings.Contains(fn(strings.Replace(loc, pw, string(swapped), 1)), pw)
 }
 
-// urlSchemePattern matches a URL scheme (RFC 3986 section 3.1), or empty.
-var urlSchemePattern = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*)?$`)
-
 // distinctiveSecrets returns the secrets in loc, if it is a URL: the
 // password in its userinfo, and the value of each query parameter that
 // IsSecretQueryParam reports as secret. The text before "://" must be a
@@ -724,10 +720,10 @@ var urlSchemePattern = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*)?$`)
 // be at least six bytes, contain both a letter and a digit, contain no
 // percent-encoding, and occur exactly once in loc.
 func distinctiveSecrets(loc string) []string {
-	scheme, rest, ok := strings.Cut(loc, "://")
-	if !ok || !urlSchemePattern.MatchString(scheme) {
+	if !hasURLScheme(loc) {
 		return nil
 	}
+	scheme, rest, _ := strings.Cut(loc, "://")
 
 	var candidates []string
 	if at := strings.LastIndexByte(rest, '@'); at >= 0 && !isFileDBScheme(scheme) {

@@ -222,6 +222,8 @@ func TestShort(t *testing.T) {
 		{loc: "rqlites://host/data?token=ab;p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
 		{loc: "rqlites://alice:pw=p_ssW0rd@db/sakila", want: "rqlites://alice:xxxxx@db/sakila"},
 		{loc: "rqlites://host/data?caption=a?token=b", want: "rqlites://host/data?caption=a?token=b"},
+		// An ODBC-style string containing a URL is not a URL.
+		{loc: "Server=host;Password=p_ssW0rd/x;Url=http://x", want: "Server=host;Password=xxxxx;Url=http://x"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
@@ -774,6 +776,17 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			name: "password= in path masked in fallback",
 			loc:  "rqlites://host/x;password=abc12",
 			want: "rqlites://host/x;password=xxxxx",
+		},
+		{
+			// A URL inside a field doesn't make the string a URL.
+			name: "odbc string containing a URL masks the whole password",
+			loc:  "Server=host;Password=ab/cd12;Url=http://x",
+			want: "Server=host;Password=xxxxx;Url=http://x",
+		},
+		{
+			name: "odbc string containing a URL masks a secret key",
+			loc:  "Server=host;Password=hunter2;token=abc12;Url=http://x",
+			want: "Server=host;Password=xxxxx;token=xxxxx;Url=http://x",
 		},
 		{
 			name: "placeholder secret query value in DSN kept verbatim",

@@ -871,6 +871,17 @@ var redactRawDSNPw = regexp.MustCompile(`(?i)(\b(?:pwd|password|passwd|pw)\s*=)\
 // run on into the host, path, query or fragment.
 var redactRawURLPathDSNPw = regexp.MustCompile(`(?i)(\b(?:pwd|password|passwd|pw)\s*=)\s*[^;&\s/?#@]+`)
 
+// urlSchemePattern matches a URL scheme (RFC 3986 section 3.1), or empty.
+var urlSchemePattern = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*)?$`)
+
+// hasURLScheme reports whether loc starts with a URL scheme, possibly
+// empty, followed by "://". A "://" later in loc, as in the ODBC-style
+// "Server=host;Password=pw;Url=http://x", doesn't count.
+func hasURLScheme(loc string) bool {
+	scheme, _, ok := strings.Cut(loc, "://")
+	return ok && urlSchemePattern.MatchString(scheme)
+}
+
 // redactRawQueryKey matches the "key=" of a "key=value" pair after a
 // '?', '&' or ';' separator, capturing the key. It stops at the '=', so
 // it never consumes a value, and a value with an embedded "?key=" can't
@@ -906,7 +917,7 @@ func redactBestEffort(loc string) string {
 // a secret value made up entirely of sentinels is kept, so its
 // placeholders survive.
 //
-// A URL (loc contains "://") is read by URL rules, the way Redact's own
+// A URL (see hasURLScheme) is read by URL rules, the way Redact's own
 // query masking reads it: the query is the text after the first '?', up
 // to any '#', split into pairs on '&', each split at its first '='. So
 // "?caption=a?token=b" has only the key "caption", and a fragment such
@@ -915,10 +926,12 @@ func redactBestEffort(loc string) string {
 // end of a query value, and its value stops at '/', '?', '#' and '@'.
 //
 // Any other loc, such as an ODBC-style "Server=...;PWD=..." string,
-// follows no URL rules, so it gets redactBestEffort's broad scans.
+// follows no URL rules, so it gets redactBestEffort's broad scans, even
+// if it contains a URL, as in "...;PWD=a/b;Url=http://x". The URL
+// pattern for "PWD=value" would stop at the '/' in "a/b".
 func redactBestEffortDisplay(loc string, sentinels []string) string {
 	spans := redactRawUserinfoSpans(loc)
-	if !strings.Contains(loc, "://") {
+	if !hasURLScheme(loc) {
 		spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, sentinels)...)
 		spans = append(spans, redactRawDSNPasswordSpans(loc, sentinels)...)
 		return maskSpans(loc, spans)
