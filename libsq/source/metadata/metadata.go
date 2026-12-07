@@ -427,21 +427,39 @@ type Column struct { //nolint:govet // field alignment
 
 	// TypeSchema is the schema of a user-defined type, raw and unquoted. It
 	// is empty for built-in types. For a user-defined type, ColumnType is
-	// then schema-qualified, as in public.year.
+	// schema-qualified, and quoted where the engine requires it. For example:
+	//
+	//	Engine      TypeSchema  BaseType     ColumnType
+	//	Postgres    public      year         public.year         (domain)
+	//	Postgres    public      mpaa_rating  public.mpaa_rating  (enum)
+	//	SQL Server  dbo         ssn          dbo.ssn             (alias type)
 	//
 	// No driver sets this yet (#1491). See #1365.
 	TypeSchema string `json:"type_schema,omitempty" yaml:"type_schema,omitempty"`
 
 	// ColumnType is the column's type as a native type expression the engine
 	// accepts in CREATE TABLE, as the catalog stores it, spelled as the
-	// engine's own DDL export spells it.
+	// engine's own DDL export spells it. For example:
+	//
+	//	Engine      ColumnType                        BaseType
+	//	Oracle      NUMBER(5,2)                       NUMBER
+	//	Oracle      VARCHAR2(45 CHAR)                 VARCHAR2
+	//	MySQL       int(5) unsigned zerofill          int
+	//	Postgres    timestamp(3) with time zone       timestamp
+	//	Postgres    public.year                       year
+	//	SQL Server  datetime2(7)                      datetime2
+	//	SQL Server  varchar(max)                      varchar
+	//	ClickHouse  LowCardinality(Nullable(String))  String
+	//	DuckDB      UTINYINT                          UTINYINT
 	//
 	// Drivers are moving to this definition (#1491); a driver's values may
 	// differ until its change lands. See #1365.
 	ColumnType string `json:"column_type" yaml:"column_type"`
 
 	// TypeParams holds the type's parameters and modifiers as fields. It is
-	// nil or empty when there are none, and omitted from output then.
+	// nil or empty when there are none, and omitted from output then. For
+	// example, NUMBER(5,2) has Precision 5 and Scale 2, and int(5) unsigned
+	// zerofill has DisplayWidth 5, Unsigned and Zerofill.
 	//
 	// For a type in its vocabulary, ColumnType can be rebuilt from BaseType
 	// and TypeParams, plus TypeSchema for a user-defined type and Nullable
@@ -458,7 +476,10 @@ type Column struct { //nolint:govet // field alignment
 
 	// Underlying is, for a user-defined type with an underlying built-in type
 	// (a Postgres domain, a SQL Server alias type), that built-in type, fully
-	// resolved. It is nil otherwise.
+	// resolved. It is nil otherwise. For example, a column of the Postgres
+	// domain public.year has Underlying integer, and one of the SQL Server
+	// alias type dbo.ssn has Underlying varchar(11), with Length 11. An enum
+	// has no underlying built-in type, so its Underlying is nil.
 	//
 	// No driver sets this yet (#1491). See #1365.
 	Underlying *sqlz.TypeInfo `json:"underlying,omitempty" yaml:"underlying,omitempty"`
