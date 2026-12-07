@@ -74,7 +74,7 @@ sq '@sakila.film | group_by(.rating) | .rating, count'       # group
 sq '@sakila.payment | sum(.amount), avg(.amount), max(.amount)'  # aggregates
 sq '@sakila.actor | count'                                   # row count
 sq '@sakila | .actor | join(.film_actor, .actor_id)'          # join on a shared column
-sq '@csv_people.data, @pg.address | join(.uid)'             # join across sources
+sq '@csv_people.data | join(@pg.address, .uid)'             # join across sources
 sq --render-sql '@sakila.actor | .[0:2]'                     # show the SQL, don't run it
 ```
 
