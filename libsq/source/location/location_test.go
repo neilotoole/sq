@@ -216,6 +216,9 @@ func TestShort(t *testing.T) {
 		// A file name has no query, so query-shaped text in it is kept.
 		{loc: "/data/report;token=summary.csv", want: "report;token=summary.csv"},
 		{loc: "/data/a&api_key=b.csv", want: "a&api_key=b.csv"},
+		// An unknown scheme takes the best-effort fallback, which masks a
+		// literal secret query value.
+		{loc: "rqlites://host/data?token=p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
@@ -298,6 +301,13 @@ func TestShort_Placeholders(t *testing.T) {
 		{
 			loc:  "clickhouse://sakila:${env:PW}@localhost:9000?database=${env:DB}",
 			want: "sakila@localhost:9000/${env:DB}",
+		},
+		{
+			// rqlites:// is unknown to dburl, so Short takes the
+			// best-effort fallback, which keeps a secret query value
+			// made up entirely of placeholders.
+			loc:  "rqlites://host/data?token=${keyring:demo}",
+			want: "rqlites://host/data?token=${keyring:demo}",
 		},
 		{
 			loc:  "rqlite://alice:${env:RQ_PW}@localhost:4001",
@@ -706,6 +716,28 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			name: "literal secret query value masked in fallback",
 			loc:  "rqlites://host/data?token=t0kt0k",
 			want: "rqlites://host/data?token=xxxxx",
+		},
+		{
+			name: "placeholder password query value kept verbatim in fallback",
+			loc:  "rqlites://host/data?password=${keyring:demo}",
+			want: "rqlites://host/data?password=${keyring:demo}",
+		},
+		{
+			name: "literal password query value masked in fallback",
+			loc:  "rqlites://host/data?password=t0kt0k",
+			want: "rqlites://host/data?password=xxxxx",
+		},
+		{
+			// The fallback looks for secrets in the query only, not in
+			// the fragment or the path.
+			name: "query-shaped fragment unchanged in fallback",
+			loc:  "rqlites://host/data#section?token=overview",
+			want: "rqlites://host/data#section?token=overview",
+		},
+		{
+			name: "query-shaped path unchanged in fallback",
+			loc:  "rqlites://host/report;token=summary.csv",
+			want: "rqlites://host/report;token=summary.csv",
 		},
 		{
 			name: "placeholder secret query value in DSN kept verbatim",
