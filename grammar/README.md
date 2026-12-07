@@ -7,7 +7,8 @@ by [`sq`](https://sq.io):
   syntax), extensively commented.
 - [`generate.sh`](./generate.sh): regenerates the Go parser into
   `libsq/ast/internal/slq/` (also runs via `go generate ./...`).
-- `testdata/`: a corpus of valid SLQ snippets used as parser smoke tests.
+- `testdata/`: valid SLQ snippets, one query per non-empty line.
+  `TestParse_GrammarTestdata` in `libsq/ast` fails if any of them doesn't parse.
 
 The high-level guide (how SLQ becomes SQL, the element catalog, the lexical
 layer, operator precedence, and a grammar-editing checklist) lives in

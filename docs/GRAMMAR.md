@@ -425,8 +425,16 @@ Before sending a grammar change:
    does this automatically as a sanity check).
 4. Update [`libsq/ast`](../libsq/ast) visitors / narrowing passes if you
    touched any rule that produces a new shape of parse tree.
-5. Add or extend sample inputs under `testdata/`.
-6. Run `make test` (or `make test-short` to skip Docker-backed tests).
+5. Add or extend sample inputs under [`grammar/testdata/`](../grammar/testdata), one
+   query per line. `TestParse_GrammarTestdata` fails if any doesn't parse.
+6. Regenerate the parse corpus and review the diff:
+   `go test ./libsq/ast/ -run TestParse_Corpus -update`.
+   [`libsq/ast/testdata/slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json)
+   records whether each SLQ query in the repo's tests, site docs, `skills/sq`
+   and `grammar/testdata` parses, and if not, the error, so the diff shows
+   every query whose result the change alters. `TestParse_Corpus` fails when
+   a result differs from the file.
+7. Run `make test` (or `make test-short` to skip Docker-backed tests).
 
 ## Common pitfalls
 
