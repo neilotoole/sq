@@ -69,6 +69,17 @@ func TestQuery_expr_where(t *testing.T) {
 			// This is a bug in the dataset.
 			skipExec: true,
 		},
+		{
+			name:    "subtract_negative_number",
+			in:      `@sakila | .actor | where(.actor_id - -1 == 2)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id"- -1 = 2`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id`- -1 = 2",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id`- -1 = 2",
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1))},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -214,6 +225,39 @@ func TestQuery_expr_literal(t *testing.T) {
 				assertSinkColName(0, "count"),
 			},
 			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			name:    "table/subtract_negative_parens",
+			in:      `@sakila | .actor | where(.actor_id == 1) | (.actor_id - -1)`,
+			wantSQL: `SELECT ("actor_id"- -1) AS "(.actor_id--1)" FROM "actor" WHERE "actor_id" = 1`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (`actor_id`- -1) AS `(.actor_id--1)` FROM `actor` WHERE `actor_id` = 1",
+				drivertype.ClickHouse: "SELECT (`actor_id`- -1) AS `(.actor_id--1)` FROM `actor` WHERE `actor_id` = 1",
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColInt(0, 2)},
+		},
+		{
+			name:    "table/subtract_negative_precedence",
+			in:      `@sakila | .actor | where(.actor_id == 2) | (.actor_id - -1 * 3)`,
+			wantSQL: `SELECT ("actor_id"- -1*3) AS "(.actor_id--1*3)" FROM "actor" WHERE "actor_id" = 2`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT (`actor_id`- -1*3) AS `(.actor_id--1*3)` FROM `actor` WHERE `actor_id` = 2",
+				drivertype.ClickHouse: "SELECT (`actor_id`- -1*3) AS `(.actor_id--1*3)` FROM `actor` WHERE `actor_id` = 2",
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColInt(0, 5)},
+		},
+		{
+			name:    "table/subtract_negative",
+			in:      `@sakila | .actor | where(.actor_id == 1) | .actor_id - -1`,
+			wantSQL: `SELECT "actor_id"- -1 AS ".actor_id--1" FROM "actor" WHERE "actor_id" = 1`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor_id`- -1 AS `.actor_id--1` FROM `actor` WHERE `actor_id` = 1",
+				drivertype.ClickHouse: "SELECT `actor_id`- -1 AS `.actor_id--1` FROM `actor` WHERE `actor_id` = 1",
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkColInt(0, 2)},
 		},
 	}
 

@@ -24,6 +24,8 @@ func TestQuery_no_source(t *testing.T) {
 		{"(1+ 2) * 3", `SELECT (1+2)*3 AS "(1+2)*3"`, false},
 		{`1:"the number"`, `SELECT 1 AS "the number"`, false},
 		{`1:thenumber`, `SELECT 1 AS "thenumber"`, false},
+		{`1 - -1`, `SELECT 1- -1 AS "1--1"`, false},
+		{`-1 - -1`, `SELECT -1- -1 AS "-1--1"`, false},
 	}
 
 	for i, tc := range testCases {
