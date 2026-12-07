@@ -413,13 +413,30 @@ func (t *Table) PKCols() []*Column {
 // column that participates in multiple outgoing FK constraints —
 // unusual but valid SQL — keeps every entry.
 type Column struct { //nolint:govet // field alignment
-	Name       string `json:"name" yaml:"name"`
-	Position   int64  `json:"position" yaml:"position"`
-	PrimaryKey bool   `json:"primary_key" yaml:"primary_key"`
+	// Name is the column's name, unquoted.
+	Name string `json:"name" yaml:"name"`
+
+	// Position is the column's ordinal position in its table. It counts from
+	// 1, except on SQLite and rqlite, where it counts from 0. A document
+	// source, such as CSV or XLSX, is ingested into SQLite, so it counts from
+	// 0 too.
+	Position int64 `json:"position" yaml:"position"`
+
+	// PrimaryKey is true if the column is part of the table's primary key.
+	// Each column of a composite key has it set.
+	PrimaryKey bool `json:"primary_key" yaml:"primary_key"`
 
 	// BaseType is the engine's bare type name, with no parameters or
-	// modifiers (NUMBER for NUMBER(5,2)), in the same spelling and case as
-	// ColumnType. For a user-defined type, it is the type's own name.
+	// modifiers, in the same spelling and case as ColumnType. For a
+	// user-defined type, it is the type's own name. For example:
+	//
+	//	Engine      ColumnType                BaseType
+	//	Oracle      NUMBER(5,2)               NUMBER
+	//	SQL Server  varchar(16)               varchar
+	//	MySQL       tinyint unsigned          tinyint
+	//	ClickHouse  Decimal(5, 2)             Decimal
+	//	ClickHouse  LowCardinality(String)    String
+	//	Postgres    public.year               year
 	//
 	// Drivers are moving to this definition (#1491); a driver's values may
 	// differ until its change lands. See #1365.
@@ -458,8 +475,21 @@ type Column struct { //nolint:govet // field alignment
 
 	// TypeParams holds the type's parameters and modifiers as fields. It is
 	// nil or empty when there are none, and omitted from output then. For
-	// example, NUMBER(5,2) has Precision 5 and Scale 2, and int(5) unsigned
-	// zerofill has DisplayWidth 5, Unsigned and Zerofill.
+	// example:
+	//
+	//	Engine      ColumnType                   TypeParams
+	//	Oracle      NUMBER(5,2)                  Precision 5, Scale 2
+	//	Oracle      NUMBER(5,-2)                 Precision 5, Scale -2
+	//	Oracle      NUMBER(*,0)                  PrecisionMax, Scale 0
+	//	Oracle      VARCHAR2(45 CHAR)            Length 45, LengthUnit "char"
+	//	Oracle      FLOAT(126)                   BinaryPrecision 126
+	//	SQL Server  varchar(max)                 LengthMax
+	//	SQL Server  datetime2(7)                 DatetimePrecision 7
+	//	MySQL       int(5) unsigned zerofill     DisplayWidth 5, Unsigned, Zerofill
+	//	Postgres    timestamp(3) with time zone  DatetimePrecision 3, TimeZone "with"
+	//	ClickHouse  DateTime64(3, 'UTC')         DatetimePrecision 3, TZName "UTC"
+	//	ClickHouse  LowCardinality(String)       LowCardinality
+	//	Postgres    integer                      nil
 	//
 	// For a type in its vocabulary, ColumnType can be rebuilt from BaseType
 	// and TypeParams, plus TypeSchema for a user-defined type and Nullable
@@ -476,24 +506,52 @@ type Column struct { //nolint:govet // field alignment
 
 	// Underlying is, for a user-defined type with an underlying built-in type
 	// (a Postgres domain, a SQL Server alias type), that built-in type, fully
-	// resolved. It is nil otherwise. For example, a column of the Postgres
-	// domain public.year has Underlying integer, and one of the SQL Server
-	// alias type dbo.ssn has Underlying varchar(11), with Length 11. An enum
-	// has no underlying built-in type, so its Underlying is nil.
+	// resolved: for a domain over another domain, it is the built-in type at
+	// the bottom. It is nil otherwise. For example:
+	//
+	//	Engine      ColumnType          Underlying
+	//	Postgres    public.year         integer
+	//	SQL Server  dbo.ssn             varchar(11), with TypeParams Length 11
+	//	Postgres    public.mpaa_rating  nil (an enum has no underlying type)
+	//	Postgres    integer             nil (a built-in type)
 	//
 	// No driver sets this yet (#1491). See #1365.
 	Underlying *sqlz.TypeInfo `json:"underlying,omitempty" yaml:"underlying,omitempty"`
 
-	Kind         kind.Kind `json:"kind" yaml:"kind"`
-	Nullable     bool      `json:"nullable" yaml:"nullable"`
-	DefaultValue string    `json:"default_value,omitempty" yaml:"default_value,omitempty"`
-	Comment      string    `json:"comment,omitempty" yaml:"comment,omitempty"`
+	// Kind is sq's engine-independent kind of the column's data, such as
+	// int, text or datetime, derived from the column's type.
+	Kind kind.Kind `json:"kind" yaml:"kind"`
 
-	Identity      bool   `json:"identity,omitempty" yaml:"identity,omitempty"`
-	AutoIncrement bool   `json:"auto_increment,omitempty" yaml:"auto_increment,omitempty"`
-	Generated     bool   `json:"generated,omitempty" yaml:"generated,omitempty"`
+	// Nullable is true if the column accepts NULL.
+	Nullable bool `json:"nullable" yaml:"nullable"`
+
+	// DefaultValue is the column's default, as SQL text from the catalog,
+	// such as 4.99, 'G' or CURRENT_TIMESTAMP. It is empty when the column has
+	// no default. A column declared DEFAULT NULL can report NULL.
+	DefaultValue string `json:"default_value,omitempty" yaml:"default_value,omitempty"`
+
+	// Comment is the column's comment, on an engine that supports one.
+	Comment string `json:"comment,omitempty" yaml:"comment,omitempty"`
+
+	// Identity is true for an identity column: Postgres GENERATED ... AS
+	// IDENTITY, SQL Server IDENTITY, or Oracle GENERATED ... AS IDENTITY.
+	Identity bool `json:"identity,omitempty" yaml:"identity,omitempty"`
+
+	// AutoIncrement is true for a MySQL AUTO_INCREMENT column, or a SQLite or
+	// rqlite column declared with AUTOINCREMENT.
+	AutoIncrement bool `json:"auto_increment,omitempty" yaml:"auto_increment,omitempty"`
+
+	// Generated is true for a generated (computed) column, whose value is
+	// computed from GeneratedExpr.
+	Generated bool `json:"generated,omitempty" yaml:"generated,omitempty"`
+
+	// GeneratedExpr is the expression of a generated column, as SQL text,
+	// where the engine reports it.
 	GeneratedExpr string `json:"generated_expr,omitempty" yaml:"generated_expr,omitempty"`
-	Collation     string `json:"collation,omitempty" yaml:"collation,omitempty"`
+
+	// Collation is the column's collation name, such as utf8mb4_0900_ai_ci,
+	// where the engine reports one.
+	Collation string `json:"collation,omitempty" yaml:"collation,omitempty"`
 }
 
 // Clone returns a deep copy of c. If c is nil, nil is returned.
