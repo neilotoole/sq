@@ -213,6 +213,9 @@ func TestShort(t *testing.T) {
 		// Bare filepath whose final segment embeds credential-shaped
 		// text is masked best-effort.
 		{loc: "/path/to/user:p_ssW0rd@host.db", want: "user:xxxxx@host.db"},
+		// A file name has no query, so query-shaped text in it is kept.
+		{loc: "/data/report;token=summary.csv", want: "report;token=summary.csv"},
+		{loc: "/data/a&api_key=b.csv", want: "a&api_key=b.csv"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
@@ -690,6 +693,19 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			name: "placeholder secret query value kept verbatim",
 			loc:  "sqlite3:///data/app.db?_auth_user=admin&_auth_pass=${keyring:app-db}",
 			want: "sqlite3:///data/app.db?_auth_user=admin&_auth_pass=${keyring:app-db}",
+		},
+		{
+			// rqlites:// is unknown to dburl, so Redact takes the
+			// best-effort fallback, which must also keep a value made up
+			// entirely of placeholders.
+			name: "placeholder secret query value kept verbatim in fallback",
+			loc:  "rqlites://host/data?token=${keyring:demo}",
+			want: "rqlites://host/data?token=${keyring:demo}",
+		},
+		{
+			name: "literal secret query value masked in fallback",
+			loc:  "rqlites://host/data?token=t0kt0k",
+			want: "rqlites://host/data?token=xxxxx",
 		},
 		{
 			name: "placeholder secret query value in DSN kept verbatim",

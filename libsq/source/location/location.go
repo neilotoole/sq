@@ -265,7 +265,11 @@ func short(loc string) string {
 // masking a pathological name that embeds userinfo, e.g. "user:pw@x.db".
 func shortFileName(name string) string {
 	if strings.ContainsAny(name, "@=") {
-		return redactBestEffort(name)
+		// A file name has no query, so redactBestEffort's query masking
+		// doesn't apply: it would turn "report;token=summary.csv" into
+		// "report;token=xxxxx".
+		name = redactRawUserinfo.ReplaceAllString(name, "${1}${2}:xxxxx@")
+		return redactRawDSNPw.ReplaceAllString(name, "${1}xxxxx")
 	}
 	return name
 }
@@ -783,7 +787,7 @@ func redactRaw(loc string, sentinels []string) string {
 	case strings.HasPrefix(loc, "http://"), strings.HasPrefix(loc, "https://"):
 		u, err := url.ParseRequestURI(loc)
 		if err != nil {
-			redacted = redactBestEffort(loc)
+			redacted = redactBestEffortWith(loc, sentinels)
 			break
 		}
 		redacted = u.Redacted()
@@ -793,7 +797,7 @@ func redactRaw(loc string, sentinels []string) string {
 		// regex fallback below.
 		u, err := url.ParseRequestURI(loc)
 		if err != nil {
-			redacted = redactBestEffort(loc)
+			redacted = redactBestEffortWith(loc, sentinels)
 			break
 		}
 		if _, ok := u.User.Password(); ok {
@@ -804,7 +808,7 @@ func redactRaw(loc string, sentinels []string) string {
 		// At this point, we expect it's a DSN.
 		dbu, err := dburl.Parse(loc)
 		if err != nil {
-			redacted = redactBestEffort(loc)
+			redacted = redactBestEffortWith(loc, sentinels)
 			break
 		}
 		redacted = dbu.Redacted()
@@ -875,22 +879,31 @@ var redactRawQueryKey = regexp.MustCompile(`[?&;]([^=?&;#]+)=`)
 // messages and log lines when the loc is malformed enough that the
 // structured redactors give up".
 func redactBestEffort(loc string) string {
+	return redactBestEffortWith(loc, nil)
+}
+
+// redactBestEffortWith is redactBestEffort for a location in which
+// ${scheme:path} placeholders have been swapped for sentinels (see
+// withPlaceholdersPreserved). A secret query value made up entirely of
+// sentinels is kept, so its placeholders survive, as in maskSecretQueryParams.
+func redactBestEffortWith(loc string, sentinels []string) string {
 	// Order matters. The userinfo patterns go first: masking a query
 	// value can remove the '@' they need, as in "a:pw&token=x@db". The
 	// DSN pattern goes last: its match can consume the "?key=" that
 	// marks the start of a secret query value.
 	loc = redactRawURLUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
 	loc = redactRawUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
-	loc = redactRawSecretQueryValues(loc)
+	loc = redactRawSecretQueryValues(loc, sentinels)
 	loc = redactRawDSNPw.ReplaceAllString(loc, "${1}xxxxx")
 	return loc
 }
 
 // redactRawSecretQueryValues masks the value of each "key=value" pair
-// in loc whose key IsSecretQueryParam reports as secret. A value runs
-// to the next '&', ';' or '#'. The key is trimmed and unescaped before
-// the check, so "ssl%70assword" counts as "sslpassword".
-func redactRawSecretQueryValues(loc string) string {
+// in loc whose key IsSecretQueryParam reports as secret, unless the
+// value is made up entirely of sentinels. A value runs to the next '&',
+// ';' or '#'. The key is trimmed and unescaped before the check, so
+// "ssl%70assword" counts as "sslpassword".
+func redactRawSecretQueryValues(loc string, sentinels []string) string {
 	var sb strings.Builder
 	last := 0 // End of the text already copied to sb.
 	for _, m := range redactRawQueryKey.FindAllStringSubmatchIndex(loc, -1) {
@@ -909,8 +922,8 @@ func redactRawSecretQueryValues(loc string) string {
 		if i := strings.IndexAny(loc[m[1]:], "&;#"); i >= 0 {
 			valEnd = m[1] + i
 		}
-		if valEnd == m[1] {
-			continue // Empty value.
+		if valEnd == m[1] || isOnlySentinels(loc[m[1]:valEnd], sentinels) {
+			continue
 		}
 		sb.WriteString(loc[last:m[1]])
 		sb.WriteString("xxxxx")
