@@ -1,11 +1,16 @@
 package ast_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
+	"go/scanner"
+	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 )
 
@@ -43,9 +49,9 @@ type corpusEntry struct {
 
 // TestParse_Corpus parses each query in testdata/slq_corpus.json and checks
 // that the result, success or the error message, is the one recorded there.
-// The corpus is every SLQ query found in the repo's test files, site docs,
-// skills/sq and grammar/testdata, so a grammar change that alters how any of
-// them parses shows up as a diff of the golden file.
+// The corpus is the SLQ queries that extractCorpus finds in the repo's test
+// files, site docs, skills/sq and grammar/testdata, so a grammar change that
+// alters how one of them parses shows up as a diff of the golden file.
 //
 // After a change to the grammar or to libsq/ast, or to pick up new queries
 // from the repo, regenerate the file and review the diff:
@@ -61,9 +67,13 @@ func TestParse_Corpus(t *testing.T) {
 		for i, q := range queries {
 			entries[i] = corpusEntry{Query: q, Result: parseResult(q)}
 		}
-		b, err := json.MarshalIndent(entries, "", "  ")
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(corpusFile, append(b, '\n'), 0o600))
+		// SetEscapeHTML(false) keeps '<', '>' and '&' readable in the file.
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		require.NoError(t, enc.Encode(entries))
+		require.NoError(t, os.WriteFile(corpusFile, buf.Bytes(), 0o600))
 		t.Logf("Wrote %d queries to %s", len(entries), corpusFile)
 		return
 	}
@@ -127,84 +137,86 @@ func slqFileQueries(t *testing.T, file string) []string {
 	return queries
 }
 
-var (
-	// corpusTestRe matches a Go string literal assigned to a field or
-	// variable whose name suggests an SLQ query, such as `in: "@sakila.actor"`.
-	corpusTestRe = regexp.MustCompile(`\b(?:in|input|query|slq|q)\s*[:=]\s*(` +
-		"`[^`]*`" + `|"(?:[^"\\]|\\.)*")`)
+// corpusNames are the names of the fields and variables whose string value
+// is taken as a query, as in in: "@sakila.actor" or q := "@sakila.actor".
+var corpusNames = map[string]bool{"in": true, "input": true, "query": true, "slq": true, "q": true}
 
-	// corpusDocRe matches a single-quoted query in an sq command in markdown,
-	// such as sq --json '@sakila.actor | .first_name'.
-	corpusDocRe = regexp.MustCompile(`\bsq\s+(?:-[-\w.=]+\s+)*'([^']+)'`)
+var (
+	// corpusDocRe matches the first single-quoted argument of an sq command in
+	// markdown that has only flags before it, such as the query in
+	// sq --json '@sakila.actor | .first_name' or sq -o out.csv '@sakila.actor'.
+	corpusDocRe = regexp.MustCompile(`\bsq\s+(?:-[-\w.=]+(?:\s+(?:'[^']*'|[^\s'-]\S*))?\s+)*'([^']+)'`)
+
+	// corpusFuncRe matches a query that starts with a function call, such as
+	// catalog() or rownum().
+	corpusFuncRe = regexp.MustCompile(`^\w+\(`)
+
+	// corpusFmtRe matches a fmt verb, as in a query template passed to
+	// fmt.Sprintf, which isn't itself a query.
+	corpusFmtRe = regexp.MustCompile(`%[sqdv]`)
 )
 
-// extractCorpus returns the sorted, distinct SLQ queries found under root:
-// in Go test files, in the markdown under site/content and skills, in
-// README.md, and in grammar/testdata. A candidate is kept only if it starts
-// with '@' or '.', the start of most SLQ queries. The extraction is
-// heuristic: the corpus also holds strings that aren't SLQ, such as invalid
-// handles, which is fine, since their parse result is recorded too.
+// extractCorpus returns the sorted, distinct SLQ queries found in the files
+// git tracks or would track under root:
+//
+//   - Each line of grammar/testdata/*.slq.
+//   - In Go test files, a string literal assigned to a field or variable named
+//     in corpusNames, or any string literal containing '|', that starts with
+//     '@' or '.' and isn't a fmt template.
+//   - In the markdown under site/content and skills, and in README.md, the
+//     query of an sq command that starts with '@', '.' or a function call.
+//
+// The extraction is heuristic: it misses queries built at runtime, or passed
+// to a function in a literal with no '|', and it picks up strings that aren't
+// SLQ, such as invalid handles, which is fine, since their parse result is
+// recorded too.
 func extractCorpus(root string) ([]string, error) {
-	set := map[string]struct{}{}
-	add := func(q string) {
-		if trimmed := strings.TrimSpace(q); strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, ".") {
-			set[q] = struct{}{}
-		}
+	out, err := exec.Command("git", "-C", root, "ls-files", "-z",
+		"--cached", "--others", "--exclude-standard").Output()
+	if err != nil {
+		return nil, errz.Wrap(err, "list repo files")
 	}
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "dist") {
-				return filepath.SkipDir
-			}
-			return nil
+	set := map[string]struct{}{}
+	for rel := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		name := path.Base(rel)
+		var (
+			isTest = strings.HasSuffix(name, "_test.go")
+			isDoc  = strings.HasSuffix(name, ".md") && (strings.HasPrefix(rel, "site/content/") ||
+				strings.HasPrefix(rel, "skills/") || rel == "README.md")
+			isGrammar = strings.HasPrefix(rel, "grammar/testdata/") && strings.HasSuffix(name, ".slq")
+		)
+		if !isTest && !isDoc && !isGrammar {
+			continue
 		}
 
-		rel, err := filepath.Rel(root, path)
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
-			return err
+			if errors.Is(err, fs.ErrNotExist) {
+				// A tracked file deleted in the working tree.
+				continue
+			}
+			return nil, errz.Err(err)
 		}
-		rel = filepath.ToSlash(rel)
 
 		switch {
-		case strings.HasSuffix(name, "_test.go"):
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
+		case isTest:
+			for _, q := range goTestQueries(b) {
+				set[q] = struct{}{}
 			}
-			for _, m := range corpusTestRe.FindAllStringSubmatch(string(b), -1) {
-				if q, ok := unquoteGo(m[1]); ok {
-					add(q)
+		case isDoc:
+			for _, m := range corpusDocRe.FindAllSubmatch(b, -1) {
+				if q := string(m[1]); startsQuery(q) || corpusFuncRe.MatchString(strings.TrimSpace(q)) {
+					set[q] = struct{}{}
 				}
 			}
-		case strings.HasSuffix(name, ".md") &&
-			(strings.HasPrefix(rel, "site/content/") || strings.HasPrefix(rel, "skills/") || rel == "README.md"):
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			for _, m := range corpusDocRe.FindAllStringSubmatch(string(b), -1) {
-				add(m[1])
-			}
-		case strings.HasPrefix(rel, "grammar/testdata/") && strings.HasSuffix(name, ".slq"):
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
+		case isGrammar:
 			for line := range strings.Lines(string(b)) {
 				if line = strings.TrimSpace(line); line != "" {
-					add(line)
+					set[line] = struct{}{}
 				}
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 
 	queries := make([]string, 0, len(set))
@@ -215,11 +227,48 @@ func extractCorpus(root string) ([]string, error) {
 	return queries, nil
 }
 
-// unquoteGo returns the value of a Go string literal, raw or interpreted.
-func unquoteGo(lit string) (string, bool) {
-	if strings.HasPrefix(lit, "`") {
-		return strings.Trim(lit, "`"), true
+// goTestQueries returns the string literals in the Go source src that look
+// like SLQ queries: see extractCorpus.
+func goTestQueries(src []byte) []string {
+	fset := token.NewFileSet()
+	var s scanner.Scanner
+	s.Init(fset.AddFile("", fset.Base(), len(src)), src, nil, 0)
+
+	var (
+		queries []string
+		// prevTok is the token before the current one, and prevIdent the
+		// identifier before that, if any.
+		prevTok   token.Token
+		prevIdent string
+		prevLit   string
+	)
+	for {
+		_, tok, lit := s.Scan()
+		if tok == token.EOF {
+			return queries
+		}
+
+		if tok == token.STRING {
+			if q, err := strconv.Unquote(lit); err == nil && startsQuery(q) && !corpusFmtRe.MatchString(q) {
+				named := (prevTok == token.COLON || prevTok == token.ASSIGN || prevTok == token.DEFINE) &&
+					corpusNames[prevIdent]
+				if named || strings.Contains(q, "|") {
+					queries = append(queries, q)
+				}
+			}
+		}
+
+		prevIdent = ""
+		if prevTok == token.IDENT {
+			prevIdent = prevLit
+		}
+		prevTok, prevLit = tok, lit
 	}
-	s, err := strconv.Unquote(lit)
-	return s, err == nil
+}
+
+// startsQuery reports whether q, trimmed, starts with '@' or '.', as most
+// SLQ queries do.
+func startsQuery(q string) bool {
+	q = strings.TrimSpace(q)
+	return strings.HasPrefix(q, "@") || strings.HasPrefix(q, ".")
 }

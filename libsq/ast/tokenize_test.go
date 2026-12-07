@@ -154,26 +154,32 @@ func TestEndsInComment(t *testing.T) {
 	}
 }
 
-// TestJoinQueryArgs verifies JoinQueryArgs, which joins the query args with
-// a space, or with a newline after an arg that ends inside a comment. In
-// particular, an arg that doesn't lex cleanly, here because a string literal
-// is still open, mustn't be taken as a point where the lexer can restart:
-// the '#' args after it are inside the literal, not comments.
-func TestJoinQueryArgs(t *testing.T) {
-	testCases := []struct {
-		args []string
-		want string
-	}{
-		{args: []string{"@q.a", "| .b"}, want: "@q.a | .b"},
-		{args: []string{"@q.a # note", "| .b"}, want: "@q.a # note\n| .b"},
-		{args: []string{"@q.a # note", "", "| .b"}, want: "@q.a # note\n | .b"},
-		{args: []string{"@q.a", "# note", "# more", "| .b"}, want: "@q.a # note\n# more\n| .b"},
-		{args: []string{`"a #`, `b"`}, want: `"a # b"`},
-		{args: []string{`"a #`, `# b`, `c"`}, want: `"a # # b c"`},
-		{args: []string{`.x, "#"`, "# note", "| .b"}, want: ".x, \"#\" # note\n| .b"},
-	}
+// joinQueryArgsTests is the case table of TestJoinQueryArgs, and seeds
+// FuzzJoinQueryArgs. In particular, an arg that doesn't lex cleanly, here
+// because a string literal is still open, mustn't be taken as a point where
+// the lexer can restart: the '#' args after it are inside the literal, not
+// comments.
+var joinQueryArgsTests = []struct {
+	args []string
+	want string
+}{
+	{args: []string{"@q.a", "| .b"}, want: "@q.a | .b"},
+	{args: []string{"@q.a # note", "| .b"}, want: "@q.a # note\n| .b"},
+	{args: []string{"@q.a # note", "", "| .b"}, want: "@q.a # note\n | .b"},
+	{args: []string{"@q.a", "# note", "# more", "| .b"}, want: "@q.a # note\n# more\n| .b"},
+	{args: []string{`"a #`, `b"`}, want: `"a # b"`},
+	{args: []string{`"a #`, `# b`, `c"`}, want: `"a # # b c"`},
+	{args: []string{`.x, "#"`, "# note", "| .b"}, want: ".x, \"#\" # note\n| .b"},
+	{args: []string{`"a\"#`, `# b`, `"`, "# c", ".d"}, want: "\"a\\\"# # b \" # c\n.d"},
+	{args: []string{"^ # x", "# y", ".z"}, want: "^ # x # y .z"},
+	{args: []string{"@q.a # c\r", "| .b"}, want: "@q.a # c\r\n| .b"},
+	{args: []string{`."a #`, `b" # c`, ".d"}, want: ".\"a # b\" # c\n.d"},
+}
 
-	for _, tc := range testCases {
+// TestJoinQueryArgs verifies JoinQueryArgs, which joins the query args with
+// a space, or with a newline after an arg that ends inside a comment.
+func TestJoinQueryArgs(t *testing.T) {
+	for _, tc := range joinQueryArgsTests {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			require.Equal(t, tc.want, JoinQueryArgs(tc.args))
 		})
@@ -205,20 +211,8 @@ const fuzzArgSep = "\x1f"
 // query at a time, joins the args the same as naiveJoinQueryArgs, which lexes
 // all of it each time. The input is the args separated by fuzzArgSep.
 func FuzzJoinQueryArgs(f *testing.F) {
-	for _, args := range [][]string{
-		{"@q.a", "| .b"},
-		{"@q.a # note", "| .b"},
-		{"@q.a # note", "", "| .b"},
-		{"@q.a", "# note", "# more", "| .b"},
-		{`"a #`, `b"`},
-		{`"a #`, `# b`, `c"`},
-		{`.x, "#"`, "# note", "| .b"},
-		{`"a\"#`, `# b`, `"`, "# c", ".d"},
-		{"^ # x", "# y", ".z"},
-		{"@q.a # c\r", "| .b"},
-		{`."a #`, `b" # c`, ".d"},
-	} {
-		f.Add(strings.Join(args, fuzzArgSep))
+	for _, tc := range joinQueryArgsTests {
+		f.Add(strings.Join(tc.args, fuzzArgSep))
 	}
 
 	f.Fuzz(func(t *testing.T, s string) {
