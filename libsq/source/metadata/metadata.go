@@ -419,7 +419,7 @@ type Column struct { //nolint:govet // field alignment
 	// Position is the column's ordinal position in its table. It counts from
 	// 1, except on SQLite and rqlite, where it counts from 0. A document
 	// source, such as CSV or XLSX, is ingested into SQLite, so it counts from
-	// 0 too.
+	// 0 too. See #1570.
 	Position int64 `json:"position" yaml:"position"`
 
 	// PrimaryKey is true if the column is part of the table's primary key.
