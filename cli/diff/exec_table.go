@@ -53,17 +53,16 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		if mdErr != nil {
 			return false, mdErr
 		}
-		if md1 == nil && md2 == nil &&
-			listed.left == listingAbsent && listed.right == listingAbsent {
+		if md1 == nil && md2 == nil && listed.left.absent() && listed.right.absent() {
 			return false, errTableNotFoundEither(td1, td2)
 		}
 		if md1 == nil {
-			if err = errTableNoMeta(td1, listed.left, listed.leftErr); err != nil {
+			if err = errTableNoMeta(td1, listed.left); err != nil {
 				return false, err
 			}
 		}
 		if md2 == nil {
-			if err = errTableNoMeta(td2, listed.right, listed.rightErr); err != nil {
+			if err = errTableNoMeta(td2, listed.right); err != nil {
 				return false, err
 			}
 		}
@@ -87,29 +86,31 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	return diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
 }
 
-// tableListingPair reports what src1's metadata says about table1, and what
-// src2's says about table2. Each source's table names are fetched separately:
-// if the fetch fails for one source, that side is [listingUnknown], with the
-// error from the fetch, and the other side is still determined from its
-// source's table names.
+// tableListingPair returns what src1's metadata says about table1, and what
+// src2's says about table2. Neither is fetched yet: each side fetches its
+// source's table names the first time it's needed, so that a diff of tables
+// that are found and have metadata never fetches them. Each side is fetched
+// separately: if the fetch fails for one source, that side is
+// [listingUnknown], with the error from the fetch, and the other side is still
+// determined from its source's table names.
 //
 // A name is matched the way the source's engine resolves it: see
 // [foldsTableNameCase].
 func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
-	type result struct {
-		err error
-		l   listing
+	return tableListing{
+		left:  newSideListing(ctx, cfg, src1, table1),
+		right: newSideListing(ctx, cfg, src2, table2),
 	}
-	leftCh := make(chan result, 1)
-	go func() {
-		l, err := tableListingOf(ctx, cfg, src1, table1)
-		leftCh <- result{l: l, err: err}
-	}()
-	right, rightErr := tableListingOf(ctx, cfg, src2, table2)
-	left := <-leftCh
-	return tableListing{left: left.l, leftErr: left.err, right: right, rightErr: rightErr}
+}
+
+// newSideListing returns a [sideListing] that fetches what src's metadata
+// says about table the first time it's needed.
+func newSideListing(ctx context.Context, cfg *Config, src *source.Source, table string) *sideListing {
+	return &sideListing{fetch: func() (listing, error) {
+		return tableListingOf(ctx, cfg, src, table)
+	}}
 }
 
 // tableListingOf reports what src's metadata says about table: see

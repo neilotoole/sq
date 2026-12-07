@@ -113,14 +113,23 @@ func TestSourceTableListings(t *testing.T) {
 		[]string{"right", "Both", "a", "B"},
 	)
 	require.Equal(t, []string{"B", "Both", "a", "b", "left", "right"}, tblNames)
-	require.Equal(t, []tableListing{
-		{left: listingAbsent, right: listingPresent},  // B
-		{left: listingPresent, right: listingPresent}, // Both
-		{left: listingPresent, right: listingPresent}, // a
-		{left: listingPresent, right: listingAbsent},  // b
-		{left: listingPresent, right: listingAbsent},  // left
-		{left: listingAbsent, right: listingPresent},  // right
-	}, listings)
+
+	got := make([][2]listing, len(listings))
+	for i, tl := range listings {
+		left, leftErr := tl.left.get()
+		right, rightErr := tl.right.get()
+		require.NoError(t, leftErr)
+		require.NoError(t, rightErr)
+		got[i] = [2]listing{left, right}
+	}
+	require.Equal(t, [][2]listing{
+		{listingAbsent, listingPresent},  // B
+		{listingPresent, listingPresent}, // Both
+		{listingPresent, listingPresent}, // a
+		{listingPresent, listingAbsent},  // b
+		{listingPresent, listingAbsent},  // left
+		{listingAbsent, listingPresent},  // right
+	}, got)
 
 	tblNames, listings = sourceTableListings(nil, nil)
 	require.Empty(t, tblNames)

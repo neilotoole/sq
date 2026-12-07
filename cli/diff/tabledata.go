@@ -71,11 +71,11 @@ func sourceTableListings(tbls1, tbls2 []string) (tblNames []string, listings []t
 	}
 	slices.Sort(tblNames)
 
-	listingOf := func(set map[string]struct{}, name string) listing {
+	listingOf := func(set map[string]struct{}, name string) *sideListing {
 		if _, ok := set[name]; ok {
-			return listingPresent
+			return listedPresent
 		}
-		return listingAbsent
+		return listedAbsent
 	}
 
 	listings = make([]tableListing, len(tblNames))
@@ -119,11 +119,48 @@ const (
 // on SQLite, rqlite and DuckDB, and exactly elsewhere (see
 // [foldsTableNameCase]).
 type tableListing struct {
-	// leftErr and rightErr are the errors from fetching the left and right
-	// sources' table names, for a side that is [listingUnknown].
-	leftErr, rightErr error
+	left, right *sideListing
+}
 
-	left, right listing
+// sideListing reports what one side's source metadata says about a table. In
+// a table diff, the source's table names are fetched only when they're
+// needed, that is, when the table isn't found or has no metadata, and at most
+// once: see [tableListingPair]. In a source diff, they're already known: see
+// [listedPresent] and [listedAbsent].
+type sideListing struct {
+	// fetch fetches the listing. It's nil if the listing is already known.
+	fetch func() (listing, error)
+
+	// err is the error from fetching the source's table names, if l is
+	// [listingUnknown].
+	err error
+
+	once sync.Once
+	l    listing
+}
+
+// The listings of a source diff, in which each side's table names are known.
+// They're never fetched, so they can be shared.
+var (
+	listedPresent = &sideListing{l: listingPresent}
+	listedAbsent  = &sideListing{l: listingAbsent}
+)
+
+// get returns the side's listing, fetching it if it isn't known yet, and the
+// error from fetching the source's table names, if the listing is
+// [listingUnknown].
+func (s *sideListing) get() (listing, error) {
+	if s.fetch != nil {
+		s.once.Do(func() { s.l, s.err = s.fetch() })
+	}
+	return s.l, s.err
+}
+
+// absent reports whether the side's source metadata confirms that the table
+// is absent.
+func (s *sideListing) absent() bool {
+	l, _ := s.get()
+	return l == listingAbsent
 }
 
 func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing) *diffdoc.Differ {
@@ -271,7 +308,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query1; records will be sent to rs1.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query1, rs1); err != nil {
 			switch {
-			case listed.left == listingAbsent && errz.Has[*driver.NotExistError](err):
+			case errz.Has[*driver.NotExistError](err) && listed.left.absent():
 				// For diffing, it's ok if an absent table is not found: it's
 				// treated as empty. The query engine never invoked rs1.Open, so
 				// signal end-of-data here, or the collation blocks forever.
@@ -288,7 +325,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// arisen even before the query was executed, and thus is not guaranteed
 			// to have been sent on errCh. Regardless, we cancel the context with
 			// the error (although it's highly likely it's already been canceled).
-			err = wrapNotExist(err, td1, listed.left, listed.leftErr)
+			err = wrapNotExist(err, td1, listed.left)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -303,7 +340,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query2; records will be sent to rs2.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query2, rs2); err != nil {
 			switch {
-			case listed.right == listingAbsent && errz.Has[*driver.NotExistError](err):
+			case errz.Has[*driver.NotExistError](err) && listed.right.absent():
 				// For diffing, it's ok if an absent table is not found: it's
 				// treated as empty. The query engine never invoked rs2.Open, so
 				// signal end-of-data here, or the collation blocks forever.
@@ -317,7 +354,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			default:
 			}
 
-			err = wrapNotExist(err, td2, listed.right, listed.rightErr)
+			err = wrapNotExist(err, td2, listed.right)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -395,25 +432,23 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 // wrapNotExist adds context to err, the error from the data query for td, if
 // err is a not-found error. The query goroutines in [diffTableData] treat an
 // absent table that isn't found as empty, so a not-found error that reaches
-// this function is for a table that td's source metadata listed (l is
-// [listingPresent]), or for a table whose source's table names couldn't be
-// fetched (l is [listingUnknown]). In the latter case, the error returned is
-// listErr, the error from fetching the table names, with context. Otherwise
-// err is returned unchanged.
-func wrapNotExist(err error, td source.Table, l listing, listErr error) error {
+// this function is for a table that td's source metadata listed, or for a
+// table whose source's table names couldn't be fetched (per side). In the
+// latter case, the error returned is the error from fetching the table names,
+// with context. Otherwise err is returned unchanged.
+func wrapNotExist(err error, td source.Table, side *sideListing) error {
 	if !errz.Has[*driver.NotExistError](err) {
 		return err
 	}
-	if l == listingUnknown {
+	if l, listErr := side.get(); l == listingUnknown {
 		return errListingFailed(td, listErr)
 	}
 	return errz.Wrapf(err, "table %s matches a table in source metadata, but its query failed", td)
 }
 
 // errTableNoMeta returns the error for a table td whose table metadata wasn't
-// found, given what td's source metadata says about the table (l), and the
-// error from fetching the source's table names, if l is [listingUnknown]. For
-// a listed table, or a table whose source's table names couldn't be fetched,
+// found, given what td's source metadata says about the table (side). For a
+// listed table, or a table whose source's table names couldn't be fetched,
 // the table can't be treated as absent: an error is returned. For a table that
 // is absent, nil is returned.
 //
@@ -421,7 +456,8 @@ func wrapNotExist(err error, td source.Table, l listing, listErr error) error {
 // as no metadata. That error isn't necessarily for the table itself: reading
 // the metadata of a SQLite view whose underlying table was dropped fails as
 // not found too.
-func errTableNoMeta(td source.Table, l listing, listErr error) error {
+func errTableNoMeta(td source.Table, side *sideListing) error {
+	l, listErr := side.get()
 	switch l {
 	case listingAbsent:
 		return nil
