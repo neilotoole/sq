@@ -38,6 +38,10 @@ const (
 
 	// corpusOK is a corpus entry's result when its query parses.
 	corpusOK = "ok"
+
+	// corpusSelf is this file, relative to the repo root. extractCorpus skips
+	// it, since its test inputs aren't queries.
+	corpusSelf = "libsq/ast/corpus_test.go"
 )
 
 // corpusEntry is an SLQ query and the result of parsing it: corpusOK, or the
@@ -49,9 +53,10 @@ type corpusEntry struct {
 
 // TestParse_Corpus parses each query in testdata/slq_corpus.json and checks
 // that the result, success or the error message, is the one recorded there.
-// The corpus is the SLQ queries that extractCorpus finds in the repo's test
-// files, site docs, skills/sq and grammar/testdata, so a grammar change that
-// alters how one of them parses shows up as a diff of the golden file.
+// The corpus is the SLQ queries that extractCorpus finds in the repo's Go
+// test files, the markdown under site/content and skills, README.md and
+// grammar/testdata, so a grammar change that alters how one of them parses
+// shows up as a diff of the golden file.
 //
 // After a change to the grammar or to libsq/ast, or to pick up new queries
 // from the repo, regenerate the file and review the diff:
@@ -106,6 +111,71 @@ func TestParse_GrammarTestdata(t *testing.T) {
 	}
 }
 
+// TestExtractCorpus_GoTestQueries verifies which string literals in Go test
+// source goTestQueries takes as queries.
+func TestExtractCorpus_GoTestQueries(t *testing.T) {
+	const src = `package x
+
+var tests = []struct{ in string }{
+	{in: "@named.a"},
+	{Input: ".capitalized"},
+	{in: "not a query"},
+}
+
+func f() {
+	q := "@define.a"
+	query = ".assign"
+	other := "@unnamed.a"
+	_ = ".positional | .a"
+	_ = ".joined | " +
+		` + "`.tail`" + `
+	_ = src.Handle + ".suffix | .a"
+	_ = ".prefix | " + src.Handle
+	_ = "@sprintf.a | join(%s.b, .c)"
+	_ = "@like.a | where(like(.b, \"%son\"))"
+	const prefix = ".const | "
+	parse(".error |")
+}
+`
+	got := goTestQueries([]byte(src))
+	require.Equal(t, []string{
+		"@named.a",
+		".capitalized",
+		"@define.a",
+		".assign",
+		".positional | .a",
+		".joined | .tail",
+		".suffix | .a",
+		`@like.a | where(like(.b, "%son"))`,
+		".error |",
+	}, got)
+}
+
+// TestExtractCorpus_DocQueries verifies which sq commands in markdown
+// docQueries finds queries in.
+func TestExtractCorpus_DocQueries(t *testing.T) {
+	const src = "```shell\n" +
+		"$ sq '@sakila.actor'\n" +
+		"$ sq --json -o out.json '.actor | .a'\n" +
+		"$ sq --json '@sakila.actor |' '.first_name'\n" +
+		"$ sq '@sakila.actor # note' '| .a'\n" +
+		"$ sq --arg first 'Elvis \"The King\"' '.actor | where(.first_name == $first)'\n" +
+		"$ sq 'catalog()'\n" +
+		"$ sq inspect '@sakila.actor'\n" +
+		"$ sq 'not a query'\n" +
+		"```\n"
+
+	got := docQueries([]byte(src))
+	require.Equal(t, []string{
+		"@sakila.actor",
+		".actor | .a",
+		"@sakila.actor | .first_name",
+		"@sakila.actor # note\n| .a",
+		".actor | where(.first_name == $first)",
+		"catalog()",
+	}, got)
+}
+
 // parseResult parses query, and returns corpusOK, or the parse error's
 // message.
 func parseResult(query string) string {
@@ -137,23 +207,36 @@ func slqFileQueries(t *testing.T, file string) []string {
 	return queries
 }
 
-// corpusNames are the names of the fields and variables whose string value
-// is taken as a query, as in in: "@sakila.actor" or q := "@sakila.actor".
+// corpusNames are the names, lowercased, of the fields and variables whose
+// string value is taken as a query, as in in: "@sakila.actor",
+// Input: "@sakila.actor" or q := "@sakila.actor".
 var corpusNames = map[string]bool{"in": true, "input": true, "query": true, "slq": true, "q": true}
 
 var (
-	// corpusDocRe matches the first single-quoted argument of an sq command in
-	// markdown that has only flags before it, such as the query in
-	// sq --json '@sakila.actor | .first_name' or sq -o out.csv '@sakila.actor'.
-	corpusDocRe = regexp.MustCompile(`\bsq\s+(?:-[-\w.=]+(?:\s+(?:'[^']*'|[^\s'-]\S*))?\s+)*'([^']+)'`)
+	// corpusDocRe matches the single-quoted args of an sq command in markdown
+	// that has only flags before them, such as sq --json '@sakila.actor' or
+	// sq -o out.csv '@sakila.actor' '| .first_name'. Only --arg, which takes a
+	// name and a value, may have a quoted flag value, so that a quoted query
+	// arg isn't taken for one.
+	corpusDocRe = regexp.MustCompile(`\bsq\s+` +
+		`(?:(?:--arg\s+\S+\s+(?:'[^']*'|[^\s']\S*)|-[-\w.=]+(?:\s+[^\s'-]\S*)?)\s+)*` +
+		`('[^']*'(?:[ \t]+'[^']*')*)`)
+
+	// corpusDocArgRe matches one single-quoted arg in a corpusDocRe match.
+	corpusDocArgRe = regexp.MustCompile(`'([^']*)'`)
 
 	// corpusFuncRe matches a query that starts with a function call, such as
 	// catalog() or rownum().
 	corpusFuncRe = regexp.MustCompile(`^\w+\(`)
 
 	// corpusFmtRe matches a fmt verb, as in a query template passed to
-	// fmt.Sprintf, which isn't itself a query.
+	// fmt.Sprintf, which isn't itself a query. It's matched against the query
+	// with its string literals removed by corpusSLQStringRe, so that a LIKE
+	// pattern such as "%son" isn't taken for a verb.
 	corpusFmtRe = regexp.MustCompile(`%[sqdv]`)
+
+	// corpusSLQStringRe matches an SLQ string literal.
+	corpusSLQStringRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 )
 
 // extractCorpus returns the sorted, distinct SLQ queries found in the files
@@ -162,9 +245,13 @@ var (
 //   - Each line of grammar/testdata/*.slq.
 //   - In Go test files, a string literal assigned to a field or variable named
 //     in corpusNames, or any string literal containing '|', that starts with
-//     '@' or '.' and isn't a fmt template.
+//     '@' or '.' and isn't a fmt template. Literals joined with '+' count as
+//     one. A literal followed by '+' and something other than a literal, or
+//     one ending in '|' assigned to a name not in corpusNames, is skipped as
+//     the start of a query built at runtime.
 //   - In the markdown under site/content and skills, and in README.md, the
-//     query of an sq command that starts with '@', '.' or a function call.
+//     query of an sq command, its args joined as sq does, that starts with
+//     '@', '.' or a function call.
 //
 // The extraction is heuristic: it misses queries built at runtime, or passed
 // to a function in a literal with no '|', and it picks up strings that aren't
@@ -174,6 +261,10 @@ func extractCorpus(root string) ([]string, error) {
 	out, err := exec.Command("git", "-C", root, "ls-files", "-z",
 		"--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return nil, errz.Wrapf(err, "list repo files: %s", strings.TrimSpace(string(ee.Stderr)))
+		}
 		return nil, errz.Wrap(err, "list repo files")
 	}
 
@@ -186,7 +277,7 @@ func extractCorpus(root string) ([]string, error) {
 				strings.HasPrefix(rel, "skills/") || rel == "README.md")
 			isGrammar = strings.HasPrefix(rel, "grammar/testdata/") && strings.HasSuffix(name, ".slq")
 		)
-		if !isTest && !isDoc && !isGrammar {
+		if (!isTest && !isDoc && !isGrammar) || rel == corpusSelf {
 			continue
 		}
 
@@ -205,10 +296,8 @@ func extractCorpus(root string) ([]string, error) {
 				set[q] = struct{}{}
 			}
 		case isDoc:
-			for _, m := range corpusDocRe.FindAllSubmatch(b, -1) {
-				if q := string(m[1]); startsQuery(q) || corpusFuncRe.MatchString(strings.TrimSpace(q)) {
-					set[q] = struct{}{}
-				}
+			for _, q := range docQueries(b) {
+				set[q] = struct{}{}
 			}
 		case isGrammar:
 			for line := range strings.Lines(string(b)) {
@@ -230,40 +319,91 @@ func extractCorpus(root string) ([]string, error) {
 // goTestQueries returns the string literals in the Go source src that look
 // like SLQ queries: see extractCorpus.
 func goTestQueries(src []byte) []string {
+	type tokLit struct {
+		tok token.Token
+		lit string
+	}
+
 	fset := token.NewFileSet()
 	var s scanner.Scanner
 	s.Init(fset.AddFile("", fset.Base(), len(src)), src, nil, 0)
-
-	var (
-		queries []string
-		// prevTok is the token before the current one, and prevIdent the
-		// identifier before that, if any.
-		prevTok   token.Token
-		prevIdent string
-		prevLit   string
-	)
+	var toks []tokLit
 	for {
 		_, tok, lit := s.Scan()
 		if tok == token.EOF {
-			return queries
+			break
 		}
-
-		if tok == token.STRING {
-			if q, err := strconv.Unquote(lit); err == nil && startsQuery(q) && !corpusFmtRe.MatchString(q) {
-				named := (prevTok == token.COLON || prevTok == token.ASSIGN || prevTok == token.DEFINE) &&
-					corpusNames[prevIdent]
-				if named || strings.Contains(q, "|") {
-					queries = append(queries, q)
-				}
-			}
-		}
-
-		prevIdent = ""
-		if prevTok == token.IDENT {
-			prevIdent = prevLit
-		}
-		prevTok, prevLit = tok, lit
+		toks = append(toks, tokLit{tok: tok, lit: lit})
 	}
+	at := func(i int) token.Token {
+		if i < 0 || i >= len(toks) {
+			return token.ILLEGAL
+		}
+		return toks[i].tok
+	}
+
+	var queries []string
+	for i := 0; i < len(toks); i++ {
+		if toks[i].tok != token.STRING {
+			continue
+		}
+
+		// Join a run of literals concatenated with '+'.
+		start := i
+		var sb strings.Builder
+		ok := true
+		for {
+			v, err := strconv.Unquote(toks[i].lit)
+			if err != nil {
+				ok = false
+			}
+			sb.WriteString(v)
+			if at(i+1) != token.ADD || at(i+2) != token.STRING {
+				break
+			}
+			i += 2
+		}
+
+		// A run followed by '+' is the start of a query built at runtime. A run
+		// after a '+', as in src.Handle + ".actor | .a", is the rest of one,
+		// which is itself a query.
+		if !ok || at(i+1) == token.ADD {
+			continue
+		}
+
+		q := sb.String()
+		if !startsQuery(q) || corpusFmtRe.MatchString(corpusSLQStringRe.ReplaceAllString(q, `""`)) {
+			continue
+		}
+
+		assigned := at(start-1) == token.ASSIGN || at(start-1) == token.DEFINE
+		named := (assigned || at(start-1) == token.COLON) &&
+			at(start-2) == token.IDENT && corpusNames[strings.ToLower(toks[start-2].lit)]
+		// A literal ending in '|' assigned to another name, as in
+		// const prefix = ".a | ", is the start of a query built at runtime.
+		prefix := assigned && strings.HasSuffix(strings.TrimSpace(q), "|")
+		if named || (strings.Contains(q, "|") && !prefix) {
+			queries = append(queries, q)
+		}
+	}
+	return queries
+}
+
+// docQueries returns the queries of the sq commands in the markdown src: see
+// extractCorpus.
+func docQueries(src []byte) []string {
+	var queries []string
+	for _, m := range corpusDocRe.FindAllStringSubmatch(string(src), -1) {
+		var args []string
+		for _, am := range corpusDocArgRe.FindAllStringSubmatch(m[1], -1) {
+			args = append(args, am[1])
+		}
+		// Join the args as sq does.
+		if q := ast.JoinQueryArgs(args); startsQuery(q) || corpusFuncRe.MatchString(strings.TrimSpace(q)) {
+			queries = append(queries, q)
+		}
+	}
+	return queries
 }
 
 // startsQuery reports whether q, trimmed, starts with '@' or '.', as most

@@ -430,11 +430,12 @@ Before sending a grammar change:
 6. Regenerate the parse corpus and review the diff:
    `go test ./libsq/ast/ -run TestParse_Corpus -update`.
    [`libsq/ast/testdata/slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json)
-   records whether each SLQ query found in the repo's tests, site docs, `skills/sq`
-   and `grammar/testdata` parses, and if not, the error, so the diff shows
-   the queries whose result the change alters. The search is heuristic and
-   misses some queries, such as those built at runtime: see `extractCorpus`. `TestParse_Corpus` fails when
-   a result differs from the file.
+   records whether each SLQ query found in the repo's Go tests, the markdown under
+   `site/content` and `skills`, `README.md` and `grammar/testdata` parses, and if
+   not, the error, so the diff shows the queries whose result the change alters.
+   The search is heuristic and misses some queries, such as those built at
+   runtime: see `extractCorpus`. `TestParse_Corpus` fails when a result differs
+   from the file.
 7. Run `make test` (or `make test-short` to skip Docker-backed tests).
 
 ## Common pitfalls

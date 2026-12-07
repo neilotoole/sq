@@ -52,6 +52,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor # bad",
+    "result": "ok"
+  },
+  {
     "query": ".actor # note\n| .first_name #x",
     "result": "ok"
   },
@@ -396,15 +400,27 @@
     "result": "ok"
   },
   {
-    "query": ".actor | where(.actor_id == 1) | ",
-    "result": "line 1, col 34: unexpected end of input"
-  },
-  {
     "query": ".actor | where(.actor_id > 10 && .first_name == \"PENELOPE\")",
     "result": "ok"
   },
   {
     "query": ".actor | where(.first_name == \"MARY\")",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.first_name == $first && .last_name == $last)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.first_name == $first)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.first_name == $first) | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.last_name == $last)",
     "result": "ok"
   },
   {
@@ -508,10 +524,6 @@
     "result": "ok"
   },
   {
-    "query": ".data | where(.id == \"",
-    "result": "line 1, col 22: unexpected '\"'"
-  },
-  {
     "query": ".data | where(.u == \"hello\") | .n, .u",
     "result": "ok"
   },
@@ -609,6 +621,10 @@
   },
   {
     "query": ".schemata | .catalog_name | unique",
+    "result": "ok"
+  },
+  {
+    "query": ".secrets | where(.password == $pw)",
     "result": "ok"
   },
   {
@@ -2176,15 +2192,15 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | ",
-    "result": "line 1, col 74: unexpected end of input"
-  },
-  {
     "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | .a.actor_id, .fa.actor_id, .a.first_name:\"a.b\"",
     "result": "ok"
   },
   {
     "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | join(.film:f, .fa.film_id == .f.film_id) | .a.first_name, .a.last_name, .f.title",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | join(.film:f, .fa.film_id == .f.film_id) | .a.first_name, .f.title",
     "result": "ok"
   },
   {
@@ -2246,10 +2262,6 @@
   {
     "query": "@sakila | .payment | .customer_id, sum(.amount) | group_by(.customer_id) | having(sum(.amount) > 100)",
     "result": "ok"
-  },
-  {
-    "query": "@sakila | .payment | _date(\"month\", .payment_date):month, count(.payment_id):count | ",
-    "result": "line 1, col 86: unexpected end of input"
   },
   {
     "query": "@sakila | .payment | _date(\"month\", .payment_date):month, count(.payment_id):count | group_by(_date(\"month\", .payment_date))",
