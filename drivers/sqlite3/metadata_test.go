@@ -930,3 +930,68 @@ func TestColumnNullable_RowidAlias(t *testing.T) {
 		})
 	}
 }
+
+// TestListTableNames_SqlitePrefix verifies that only SQLite's internal tables,
+// whose names start with "sqlite_", are filtered from the table listing. The
+// filter was NOT LIKE 'sqlite_%', in which "_" matches any character, and
+// LIKE ignores ASCII case, so it also dropped user tables and views such as
+// "sqlite1data", "sqliteXview" and "SQLiteInfo". The incoming foreign-key lookup had the same filter, so a foreign key
+// declared on "sqlite1child" was missing from its parent's metadata. See
+// #1534.
+func TestListTableNames_SqlitePrefix(t *testing.T) {
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@sqlite_prefix_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "sqlite_prefix.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	for _, stmt := range []string{
+		// AUTOINCREMENT, plus a row, creates sqlite_sequence; ANALYZE creates
+		// sqlite_stat1. Both are internal tables that must stay filtered.
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY AUTOINCREMENT)`,
+		`INSERT INTO parent DEFAULT VALUES`,
+		`CREATE TABLE sqlite1data (v INTEGER)`,
+		`CREATE TABLE SQLiteInfo (v INTEGER)`,
+		`CREATE TABLE sqlite1child (pid INTEGER REFERENCES parent (id))`,
+		`CREATE VIEW sqliteXview AS SELECT 1 AS x`,
+		`ANALYZE`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	rows, err := db.QueryContext(th.Context,
+		`SELECT name FROM sqlite_master WHERE substr(name, 1, 7) = 'sqlite_' ORDER BY name`)
+	require.NoError(t, err)
+	internal, err := sqlz.RowsScanColumn[string](th.Context, rows)
+	require.NoError(t, err)
+	// With the sqlite_stat4 build tag, ANALYZE also creates sqlite_stat4.
+	require.Subset(t, internal, []string{"sqlite_sequence", "sqlite_stat1"},
+		"test setup must create internal tables, to check that they're filtered")
+
+	drvr := grip.SQLDriver()
+
+	got, err := drvr.ListTableNames(th.Context, db, "", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1child", "sqlite1data", "sqliteXview"}, got)
+
+	got, err = drvr.ListTableNames(th.Context, db, "", true, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1child", "sqlite1data"}, got)
+
+	got, err = drvr.ListTableNames(th.Context, db, "", false, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"sqliteXview"}, got)
+
+	md, err := grip.TableMetadata(th.Context, "parent")
+	require.NoError(t, err)
+	require.NotNil(t, md.FK, "parent must have an incoming foreign key")
+	require.Len(t, md.FK.Incoming, 1)
+	require.Equal(t, "sqlite1child", md.FK.Incoming[0].Table)
+	require.Equal(t, "parent", md.FK.Incoming[0].RefTable)
+}
