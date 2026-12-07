@@ -12,25 +12,26 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-func TestIsValidGroup(t *testing.T) {
-	testCases := []struct {
-		in    string
-		valid bool
-	}{
-		{"", true},
-		{" ", false},
-		{"/", true},
-		{"//", false},
-		{"prod", true},
-		{"/prod", false},
-		{"prod/", false},
-		{"prod/user", true},
-		{"prod/user/", false},
-		{"prod/user/pg", true},
-		{"pr_od", true},
-	}
+// isValidGroupTests seeds both TestIsValidGroup and FuzzHandle.
+var isValidGroupTests = []struct {
+	in    string
+	valid bool
+}{
+	{"", true},
+	{" ", false},
+	{"/", true},
+	{"//", false},
+	{"prod", true},
+	{"/prod", false},
+	{"prod/", false},
+	{"prod/user", true},
+	{"prod/user/", false},
+	{"prod/user/pg", true},
+	{"pr_od", true},
+}
 
-	for i, tc := range testCases {
+func TestIsValidGroup(t *testing.T) {
+	for i, tc := range isValidGroupTests {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
 			gotValid := source.IsValidGroup(tc.in)
 			require.Equal(t, tc.valid, gotValid)
@@ -38,38 +39,39 @@ func TestIsValidGroup(t *testing.T) {
 	}
 }
 
-func TestValidHandle(t *testing.T) {
-	testCases := []struct {
-		in      string
-		wantErr bool
-	}{
-		{in: "", wantErr: true},
-		{in: "  ", wantErr: true},
-		{in: "handle", wantErr: true},
-		{in: "@", wantErr: true},
-		{in: "1handle", wantErr: true},
-		{in: "@ handle", wantErr: true},
-		{in: "@handle ", wantErr: true},
-		{in: "@handle#", wantErr: true},
-		{in: "@1handle", wantErr: true},
-		{in: "@1", wantErr: true},
-		{in: "@?handle", wantErr: true},
-		{in: "@?handle#", wantErr: true},
-		{in: "@ha\nndle", wantErr: true},
-		{in: "@group/handle"},
-		{in: "@group/sub/sub2/handle"},
-		{in: "@group/handle"},
-		{in: "@group/", wantErr: true},
-		{in: "@group/wub/", wantErr: true},
-		{in: "@handle"},
-		{in: "@handle1"},
-		{in: "@h1"},
-		{in: "@h_"},
-		{in: "@h__1"},
-		{in: "@h__1__a___"},
-	}
+// validHandleTests seeds both TestValidHandle and FuzzHandle.
+var validHandleTests = []struct {
+	in      string
+	wantErr bool
+}{
+	{in: "", wantErr: true},
+	{in: "  ", wantErr: true},
+	{in: "handle", wantErr: true},
+	{in: "@", wantErr: true},
+	{in: "1handle", wantErr: true},
+	{in: "@ handle", wantErr: true},
+	{in: "@handle ", wantErr: true},
+	{in: "@handle#", wantErr: true},
+	{in: "@1handle", wantErr: true},
+	{in: "@1", wantErr: true},
+	{in: "@?handle", wantErr: true},
+	{in: "@?handle#", wantErr: true},
+	{in: "@ha\nndle", wantErr: true},
+	{in: "@group/handle"},
+	{in: "@group/sub/sub2/handle"},
+	{in: "@group/handle"},
+	{in: "@group/", wantErr: true},
+	{in: "@group/wub/", wantErr: true},
+	{in: "@handle"},
+	{in: "@handle1"},
+	{in: "@h1"},
+	{in: "@h_"},
+	{in: "@h__1"},
+	{in: "@h__1__a___"},
+}
 
-	for i, tc := range testCases {
+func TestValidHandle(t *testing.T) {
+	for i, tc := range validHandleTests {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
 			gotErr := source.ValidHandle(tc.in)
 			if tc.wantErr {
@@ -222,118 +224,120 @@ func TestSuggestHandle_FromPlaceholder(t *testing.T) {
 	}
 }
 
-func TestSuggestHandle(t *testing.T) {
-	testCases := []struct {
-		typ   drivertype.Type
-		loc   string
-		want  string
-		taken []string
-	}{
-		{
-			typ:  drivertype.CSV,
-			loc:  "/path/to/actor.csv",
-			want: "@actor",
-		},
-		{
-			typ:  drivertype.None,
-			loc:  "/path/to/actor.csv",
-			want: "@actor",
-		},
-		{
-			typ:  drivertype.XLSX,
-			loc:  "/path/to/sakila.xlsx",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.XLSX,
-			loc:  "/path/to/123_sakila.xlsx",
-			want: "@h123_sakila",
-		},
-		{
-			typ:  drivertype.XLSX,
-			loc:  "/path/to/__sakila.xlsx",
-			want: "@h__sakila",
-		},
-		{
-			typ:  drivertype.XLSX,
-			loc:  "/path/to/sakila.something.xlsx",
-			want: "@sakila_something",
-		},
-		{
-			typ:  drivertype.XLSX,
-			loc:  "/path/to/😀abc123😀",
-			want: "@h_abc123_",
-		},
-		{
-			typ:  drivertype.None,
-			loc:  "/path/to/sakila.xlsx",
-			want: "@sakila",
-		},
-		{
-			typ:   drivertype.XLSX,
-			loc:   "/path/to/sakila.xlsx",
-			want:  "@sakila2",
-			taken: []string{"@sakila", "@sakila1"},
-		},
-		{
-			typ:  drivertype.SQLite,
-			loc:  "sqlite3:///path/to/sakila.db",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.None,
-			loc:  "sqlite3:///path/to/sakila.db",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.SQLite,
-			loc:  "/path/to/sakila.db",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.MSSQL,
-			loc:  "sqlserver://sakila_p_ssW0rd@localhost?database=sakila",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.None,
-			loc:  "sqlserver://sakila_p_ssW0rd@localhost?database=sakila",
-			want: "@sakila",
-		},
-		{
-			typ:   drivertype.None,
-			loc:   "sqlserver://sakila_p_ssW0rd@localhost?database=sakila",
-			want:  "@sakila2",
-			taken: []string{"@sakila"},
-		},
-		{
-			typ:  drivertype.Pg,
-			loc:  "postgres://sakila_p_ssW0rd@localhost/sakila",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.None,
-			loc:  "postgres://sakila_p_ssW0rd@localhost/sakila",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.Pg,
-			loc:  "postgres://sakila_p_ssW0rd@localhost/sakila",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.MySQL,
-			loc:  "mysql://sakila_p_ssW0rd@localhost:3306/sakila",
-			want: "@sakila",
-		},
-		{
-			typ:  drivertype.None,
-			loc:  "mysql://sakila_p_ssW0rd@localhost:3306/sakila",
-			want: "@sakila",
-		},
-	}
+// suggestHandleTests seeds both TestSuggestHandle and
+// FuzzSuggestHandle.
+var suggestHandleTests = []struct {
+	typ   drivertype.Type
+	loc   string
+	want  string
+	taken []string
+}{
+	{
+		typ:  drivertype.CSV,
+		loc:  "/path/to/actor.csv",
+		want: "@actor",
+	},
+	{
+		typ:  drivertype.None,
+		loc:  "/path/to/actor.csv",
+		want: "@actor",
+	},
+	{
+		typ:  drivertype.XLSX,
+		loc:  "/path/to/sakila.xlsx",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.XLSX,
+		loc:  "/path/to/123_sakila.xlsx",
+		want: "@h123_sakila",
+	},
+	{
+		typ:  drivertype.XLSX,
+		loc:  "/path/to/__sakila.xlsx",
+		want: "@h__sakila",
+	},
+	{
+		typ:  drivertype.XLSX,
+		loc:  "/path/to/sakila.something.xlsx",
+		want: "@sakila_something",
+	},
+	{
+		typ:  drivertype.XLSX,
+		loc:  "/path/to/😀abc123😀",
+		want: "@h_abc123_",
+	},
+	{
+		typ:  drivertype.None,
+		loc:  "/path/to/sakila.xlsx",
+		want: "@sakila",
+	},
+	{
+		typ:   drivertype.XLSX,
+		loc:   "/path/to/sakila.xlsx",
+		want:  "@sakila2",
+		taken: []string{"@sakila", "@sakila1"},
+	},
+	{
+		typ:  drivertype.SQLite,
+		loc:  "sqlite3:///path/to/sakila.db",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.None,
+		loc:  "sqlite3:///path/to/sakila.db",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.SQLite,
+		loc:  "/path/to/sakila.db",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.MSSQL,
+		loc:  "sqlserver://sakila_p_ssW0rd@localhost?database=sakila",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.None,
+		loc:  "sqlserver://sakila_p_ssW0rd@localhost?database=sakila",
+		want: "@sakila",
+	},
+	{
+		typ:   drivertype.None,
+		loc:   "sqlserver://sakila_p_ssW0rd@localhost?database=sakila",
+		want:  "@sakila2",
+		taken: []string{"@sakila"},
+	},
+	{
+		typ:  drivertype.Pg,
+		loc:  "postgres://sakila_p_ssW0rd@localhost/sakila",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.None,
+		loc:  "postgres://sakila_p_ssW0rd@localhost/sakila",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.Pg,
+		loc:  "postgres://sakila_p_ssW0rd@localhost/sakila",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.MySQL,
+		loc:  "mysql://sakila_p_ssW0rd@localhost:3306/sakila",
+		want: "@sakila",
+	},
+	{
+		typ:  drivertype.None,
+		loc:  "mysql://sakila_p_ssW0rd@localhost:3306/sakila",
+		want: "@sakila",
+	},
+}
 
-	for i, tc := range testCases {
+func TestSuggestHandle(t *testing.T) {
+	for i, tc := range suggestHandleTests {
 		t.Run(tu.Name(i, tc.typ, tc.loc), func(t *testing.T) {
 			set := &source.Collection{}
 			for i := range tc.taken {
@@ -444,32 +448,34 @@ func TestHandle2SafePath(t *testing.T) {
 	}
 }
 
-func TestParseTableHandle(t *testing.T) {
-	testCases := []struct {
-		input  string
-		valid  bool
-		handle string
-		table  string
-	}{
-		{"@handle1", true, "@handle1", ""},
-		{"  @handle1 ", true, "@handle1", ""},
-		{"@handle1.tbl1", true, "@handle1", "tbl1"},
-		{"  @handle1.tbl1  ", true, "@handle1", "tbl1"},
-		{"@handle1 .tbl1", false, "", ""},
-		{"@handle1. tbl1", false, "", ""},
-		{"@handle1 . tbl1", false, "", ""},
-		{".tbl1", true, "", "tbl1"},
-		{" .tbl1 ", true, "", "tbl1"},
-		{" ._tbl1 ", true, "", "_tbl1"},
-		{"invalidhandle", false, "", ""},
-		{"invalidhandle.tbl1", false, "", ""},
-		{"invalidhandle.@tbl1", false, "", ""},
-		{".invalid table", false, "", ""},
-		{"", false, "", ""},
-		{"  ", false, "", ""},
-	}
+// parseTableHandleTests seeds both TestParseTableHandle and
+// FuzzHandle.
+var parseTableHandleTests = []struct {
+	input  string
+	valid  bool
+	handle string
+	table  string
+}{
+	{"@handle1", true, "@handle1", ""},
+	{"  @handle1 ", true, "@handle1", ""},
+	{"@handle1.tbl1", true, "@handle1", "tbl1"},
+	{"  @handle1.tbl1  ", true, "@handle1", "tbl1"},
+	{"@handle1 .tbl1", false, "", ""},
+	{"@handle1. tbl1", false, "", ""},
+	{"@handle1 . tbl1", false, "", ""},
+	{".tbl1", true, "", "tbl1"},
+	{" .tbl1 ", true, "", "tbl1"},
+	{" ._tbl1 ", true, "", "_tbl1"},
+	{"invalidhandle", false, "", ""},
+	{"invalidhandle.tbl1", false, "", ""},
+	{"invalidhandle.@tbl1", false, "", ""},
+	{".invalid table", false, "", ""},
+	{"", false, "", ""},
+	{"  ", false, "", ""},
+}
 
-	for i, tc := range testCases {
+func TestParseTableHandle(t *testing.T) {
+	for i, tc := range parseTableHandleTests {
 		t.Run(fmt.Sprintf("[%d]__%s", i, tc.input), func(t *testing.T) {
 			handle, table, err := source.ParseTableHandle(tc.input)
 			if tc.valid {
@@ -518,5 +524,108 @@ func TestSuggestHandle_extra(t *testing.T) {
 		got, err := source.SuggestHandle(coll, drivertype.MSSQL, "sqlserver://user:pass@localhost")
 		require.NoError(t, err)
 		require.Equal(t, "@h", got)
+	})
+}
+
+// FuzzHandle checks the handle, group and table-handle parsers on
+// arbitrary input. ValidHandle and IsValidHandle agree, as do
+// ValidGroup and IsValidGroup; a rejected handle gets a specific
+// diagnosis rather than the generic fallback message; a valid handle
+// parses as a table handle with no table; and ParseTableHandle output
+// is valid and parses back to itself.
+func FuzzHandle(f *testing.F) {
+	for _, tc := range validHandleTests {
+		f.Add(tc.in)
+	}
+	for _, tc := range isValidGroupTests {
+		f.Add(tc.in)
+	}
+	for _, tc := range parseTableHandleTests {
+		f.Add(tc.input)
+	}
+	f.Add("@h.a.b")
+	f.Add("@prod/sakila/pg.actor")
+
+	f.Fuzz(func(t *testing.T, s string) {
+		err := source.ValidHandle(s)
+		require.Equal(t, err == nil, source.IsValidHandle(s))
+		if err != nil {
+			require.NotEqual(t, "invalid handle: "+s, err.Error(),
+				"rejected handle got the generic fallback, not a specific diagnosis")
+		} else {
+			h, tbl, perr := source.ParseTableHandle(s)
+			require.NoError(t, perr)
+			require.Equal(t, s, h)
+			require.Empty(t, tbl)
+			_ = source.Handle2SafePath(s)
+		}
+
+		gerr := source.ValidGroup(s)
+		require.Equal(t, gerr == nil, source.IsValidGroup(s))
+		if gerr != nil {
+			require.NotEqual(t, "invalid group: "+s, gerr.Error(),
+				"rejected group got the generic fallback, not a specific diagnosis")
+		}
+
+		handle, table, err := source.ParseTableHandle(s)
+		if err != nil {
+			require.Empty(t, handle)
+			require.Empty(t, table)
+			return
+		}
+		require.False(t, handle == "" && table == "")
+
+		var canonical string
+		switch {
+		case handle == "":
+			canonical = "." + table
+		case table == "":
+			require.NoError(t, source.ValidHandle(handle))
+			canonical = handle
+		default:
+			require.NoError(t, source.ValidHandle(handle))
+			canonical = source.Table{Handle: handle, Name: table}.String()
+		}
+
+		handle2, table2, err := source.ParseTableHandle(canonical)
+		require.NoError(t, err)
+		require.Equal(t, handle, handle2)
+		require.Equal(t, table, table2)
+	})
+}
+
+// FuzzSuggestHandle checks that SuggestHandle, given any location,
+// either returns an error or suggests a valid handle that isn't
+// already taken.
+func FuzzSuggestHandle(f *testing.F) {
+	for _, tc := range suggestHandleTests {
+		f.Add(tc.loc)
+	}
+	f.Add("${env:PBDSN}")
+	f.Add("${keyring:@prod/dsn}")
+	f.Add("sqlserver://user:pass@localhost")
+	f.Add("://://bad")
+
+	f.Fuzz(func(t *testing.T, loc string) {
+		coll := &source.Collection{}
+		for _, h := range []string{"@h", "@sakila", "@actor", "@prod/actor"} {
+			require.NoError(t, coll.Add(&source.Source{
+				Handle:   h,
+				Type:     drivertype.SQLite,
+				Location: "/tmp/taken.db",
+			}))
+		}
+
+		for _, group := range []string{"", "prod"} {
+			require.NoError(t, coll.SetActiveGroup(group))
+			for _, typ := range []drivertype.Type{drivertype.None, drivertype.Pg} {
+				got, err := source.SuggestHandle(coll, typ, loc)
+				if err != nil {
+					continue
+				}
+				require.NoError(t, source.ValidHandle(got), "loc %q", loc)
+				require.False(t, coll.IsExistingSource(got), "suggested handle %q is taken", got)
+			}
+		}
 	})
 }
