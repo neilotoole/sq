@@ -486,3 +486,39 @@ func TestCache_TableNames_notExist(t *testing.T) {
 	require.Nil(t, names)
 	require.True(t, errz.Has[*driver.NotExistError](err), "want the driver's not-found error: %v", err)
 }
+
+// TestCache_TableMetaPair_failureDoesNotCancelPeer verifies that when one
+// fetch of a pair fails, the other fetch isn't canceled, and so isn't cached
+// as canceled. Previously, the first failure canceled the peer fetch, and the
+// cache kept the cancellation as the peer's result: a later fetch of the peer
+// returned "context canceled", and a later fetch of the pair combined the real
+// error with that cancellation, so that the CLI printed only "canceled". See
+// #1563.
+func TestCache_TableMetaPair_failureDoesNotCancelPeer(t *testing.T) {
+	th := testh.New(t)
+	good := th.Source(sakila.SL3)
+	coll := th.NewCollection(sakila.SL3)
+	bad := &source.Source{
+		Handle:   "@bad",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3:/missing-prefix/foo.db",
+	}
+	require.NoError(t, coll.Add(bad))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	badTbl := source.Table{Handle: bad.Handle, Name: sakila.TblActor}
+	goodTbl := source.Table{Handle: good.Handle, Name: sakila.TblActor}
+
+	_, _, err := c.TableMetaPair(th.Context, badTbl, goodTbl)
+	require.Error(t, err)
+	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
+
+	md, err := c.TableMeta(th.Context, goodTbl)
+	require.NoError(t, err, "the peer fetch must not be cached as canceled")
+	require.NotNil(t, md)
+
+	_, _, err = c.TableMetaPair(th.Context, badTbl, goodTbl)
+	require.Error(t, err)
+	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
+}

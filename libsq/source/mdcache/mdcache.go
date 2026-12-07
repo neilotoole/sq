@@ -5,8 +5,6 @@ import (
 	"context"
 	"log/slog"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/neilotoole/oncecache"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -261,18 +259,21 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 		return val1, val2, errz.Combine(err1, err2)
 	}
 
-	// We've got neither. Fetch both in parallel.
-	g, gCtx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		var gErr error
-		val1, gErr = c.Get(gCtx, key1)
-		return gErr
-	})
-	g.Go(func() error {
-		var mdErr error
-		val2, mdErr = c.Get(gCtx, key2)
-		return mdErr
-	})
-	err = g.Wait()
-	return val1, val2, err
+	// We've got neither. Fetch both in parallel. A failure of one fetch doesn't
+	// cancel the other: the cache keeps each fetch's result, errors included,
+	// so a fetch canceled because its peer failed would be cached as canceled.
+	// A later fetch of that key would then return the cancellation, which
+	// masks the real error.
+	type result struct {
+		fetchErr error
+		val      V
+	}
+	ch1 := make(chan result, 1)
+	go func() {
+		v, gErr := c.Get(ctx, key1)
+		ch1 <- result{val: v, fetchErr: gErr}
+	}()
+	v2, err2 := c.Get(ctx, key2)
+	r1 := <-ch1
+	return r1.val, v2, errz.Combine(r1.fetchErr, err2)
 }

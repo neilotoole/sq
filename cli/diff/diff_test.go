@@ -1659,6 +1659,33 @@ func TestDiff_Table_CaseMismatchExactEngine(t *testing.T) {
 	}
 }
 
+// TestDiff_Table_MetaErrorNotCanceled verifies that a table diff whose table
+// metadata can't be read reports that error, rather than only "canceled". A
+// CSV source's table must be named "data", so reading the metadata of "DATA"
+// fails. The two sides' metadata is fetched in parallel, and that failure
+// canceled the other side's fetch, which the metadata cache then kept: the
+// diff's error combined the CSV error with the cancellation, and the CLI
+// printed only "canceled". See #1563.
+func TestDiff_Table_MetaErrorNotCanceled(t *testing.T) {
+	dir := t.TempDir()
+	th := testh.New(t)
+
+	csvPath := filepath.Join(dir, "x.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte("a,b\n1,2\n"), 0o600))
+	src := source.Source{Handle: "@meta_err_csv", Type: drivertype.CSV, Location: csvPath}
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	tr := testrun.New(ctx, t, nil).Hush().Add(src)
+	err := tr.Exec("diff", "--schema", src.Handle+".DATA", src.Handle+".data")
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err)
+	require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+	require.Contains(t, err.Error(), "DATA")
+}
+
 // TestDiff_Table_ListedMatchIsASCIIOnly verifies that, when a table diff checks
 // whether a named table is listed by its source, names are matched ignoring
 // case for ASCII letters only. SQLite folds only ASCII case, so a table named
