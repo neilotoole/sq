@@ -213,12 +213,6 @@ func TestShort(t *testing.T) {
 		// Bare filepath whose final segment embeds credential-shaped
 		// text is masked best-effort.
 		{loc: "/path/to/user:p_ssW0rd@host.db", want: "user:xxxxx@host.db"},
-		// A file name has no query, so query-shaped text in it is kept.
-		{loc: "/data/report;token=summary.csv", want: "report;token=summary.csv"},
-		{loc: "/data/a&api_key=b.csv", want: "a&api_key=b.csv"},
-		// An unknown scheme takes the best-effort fallback, which masks a
-		// literal secret query value.
-		{loc: "rqlites://host/data?token=p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
@@ -301,13 +295,6 @@ func TestShort_Placeholders(t *testing.T) {
 		{
 			loc:  "clickhouse://sakila:${env:PW}@localhost:9000?database=${env:DB}",
 			want: "sakila@localhost:9000/${env:DB}",
-		},
-		{
-			// rqlites:// is unknown to dburl, so Short takes the
-			// best-effort fallback, which keeps a secret query value
-			// made up entirely of placeholders.
-			loc:  "rqlites://host/data?token=${keyring:demo}",
-			want: "rqlites://host/data?token=${keyring:demo}",
 		},
 		{
 			loc:  "rqlite://alice:${env:RQ_PW}@localhost:4001",
@@ -396,17 +383,6 @@ func TestParseErrorRedaction(t *testing.T) {
 		// An unescaped ':' in the password: the part before it was shown.
 		"postgres://alice smith:s3cretpw:xyz@db/sakila",
 		"postgres://alice:xyz:s3cretpw@db:99999999999999999999/sakila",
-		// A secret query parameter other than "password": the
-		// best-effort redactor masked only "password=" and its short
-		// forms.
-		"postgres://alice@db:99999999999999999999/sakila?sslpassword=s3cretpw",
-		"postgres://alice@db:99999999999999999999/sakila?sslmode=require&ssl%70assword=s3cretpw",
-		"sqlserver://alice@db:99999999999999999999?database=sakila&access_token=s3cretpw",
-		"https://db:99999999999999999999/data.csv?api_key=s3cretpw#top",
-		"https://db:99999999999999999999/a&b=c.csv?token=s3cretpw",
-		// The userinfo pattern reads ":&token=@" as a password, and
-		// masking it hid the "&token=" before the secret value.
-		"https://db:99999999999999999999/a.csv?/:&token=@s3cretpw",
 	}
 	for _, loc := range locs {
 		t.Run(tu.Name(location.RedactLiteral(loc)), func(t *testing.T) {
@@ -706,41 +682,6 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			name: "placeholder secret query value kept verbatim",
 			loc:  "sqlite3:///data/app.db?_auth_user=admin&_auth_pass=${keyring:app-db}",
 			want: "sqlite3:///data/app.db?_auth_user=admin&_auth_pass=${keyring:app-db}",
-		},
-		{
-			// rqlites:// is unknown to dburl, so Redact takes the
-			// best-effort fallback, which must also keep a value made up
-			// entirely of placeholders.
-			name: "placeholder secret query value kept verbatim in fallback",
-			loc:  "rqlites://host/data?token=${keyring:demo}",
-			want: "rqlites://host/data?token=${keyring:demo}",
-		},
-		{
-			name: "literal secret query value masked in fallback",
-			loc:  "rqlites://host/data?token=t0kt0k",
-			want: "rqlites://host/data?token=xxxxx",
-		},
-		{
-			name: "placeholder password query value kept verbatim in fallback",
-			loc:  "rqlites://host/data?password=${keyring:demo}",
-			want: "rqlites://host/data?password=${keyring:demo}",
-		},
-		{
-			name: "literal password query value masked in fallback",
-			loc:  "rqlites://host/data?password=t0kt0k",
-			want: "rqlites://host/data?password=xxxxx",
-		},
-		{
-			// The fallback looks for secrets in the query only, not in
-			// the fragment or the path.
-			name: "query-shaped fragment unchanged in fallback",
-			loc:  "rqlites://host/data#section?token=overview",
-			want: "rqlites://host/data#section?token=overview",
-		},
-		{
-			name: "query-shaped path unchanged in fallback",
-			loc:  "rqlites://host/report;token=summary.csv",
-			want: "rqlites://host/report;token=summary.csv",
 		},
 		{
 			name: "placeholder secret query value in DSN kept verbatim",

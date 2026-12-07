@@ -153,8 +153,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   such as `"_a"` also keeps its leading underscore, rather than showing `a`.
 - [#1537]: [`sq add`](https://sq.io/docs/cmd/add) could show a password in its error message for
   an invalid location: for example, when the username contains a space
-  (`postgres://alice smith:pw@db/sakila`), when the port is out of range, or when the password is
-  in a query parameter such as `sslpassword`. The password is now shown as `xxxxx`.
+  (`postgres://alice smith:pw@db/sakila`), or when the port is out of range. The password is now
+  shown as `xxxxx`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it

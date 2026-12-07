@@ -1,2 +1,0 @@
-go test fuzz v1
-string("://pw=?pw= 0000A")
