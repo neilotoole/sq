@@ -387,7 +387,7 @@ func TestCmdSLQ_CommentEndsAtArg(t *testing.T) {
 		wantRows int
 	}{
 		"filter_after_comment":         {args: []string{".actor # note", "| where(.actor_id < 0)"}, wantRows: 0},
-		"filter_after_comment_newline": {args: []string{".actor # note\n", "| where(.actor_id < 0)"}, wantRows: 0},
+		"filter_after_second_line":     {args: []string{".actor\n# note", "| where(.actor_id < 0)"}, wantRows: 0},
 		"filter_after_comment_empty":   {args: []string{".actor # note", "", "| where(.actor_id < 0)"}, wantRows: 0},
 		"comment_then_filter_then_end": {args: []string{".actor", "# note", "| where(.actor_id < 0)"}, wantRows: 0},
 		"trailing_comment_arg":         {args: []string{".actor", "# note"}, wantRows: sakila.TblActorCount},

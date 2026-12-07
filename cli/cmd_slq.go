@@ -372,9 +372,9 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 	// We have at least one query arg. Trim each arg, but keep the empty
 	// ones: joinQueryArgs joins the args, usually with spaces, and an
 	// empty arg between the pieces of a quoted literal, as in
-	// sq '"a' '' 'b"', still adds a space to the literal. The handle check below looks at the first
-	// non-empty arg. If every arg is empty, as in sq '' or sq '   ', the
-	// query is empty.
+	// sq '"a' '' 'b"', still adds a space to the literal. The handle check
+	// below looks at the first non-empty arg. If every arg is empty, as in
+	// sq '' or sq '   ', the query is empty.
 	trimmed := make([]string, len(args))
 	var first string
 	for i, arg := range args {
@@ -431,7 +431,10 @@ func joinQueryArgs(args []string) string {
 	// in the number of args. Instead, lex only from start, a point where the
 	// lexer is in its initial state: after the newline that ends a comment,
 	// or after an arg that lexed cleanly. And lex only after an arg with a
-	// '#': only such an arg can leave a comment open.
+	// '#': only such an arg can leave a comment open. This is linear while
+	// the query so far lexes cleanly. After a lex error, such as a string
+	// literal still open across args, start can't advance, so each arg with
+	// a '#' lexes from there again; that takes thousands of args to matter.
 	var start int
 	var openComment, resync bool
 	for i, arg := range args {
