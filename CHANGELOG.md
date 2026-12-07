@@ -176,8 +176,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b --overview`, parsed both sources' table definitions at the same time, with a
   parser that isn't safe for concurrent use. This data race could corrupt the parser's shared
   state. `sq` now parses one statement at a time.
-- [#1544]: An empty or whitespace-only query, such as `sq ''`, made `sq` panic. It now fails with
-  `query string is empty`.
+- [#1544]: An empty or whitespace-only query argument made `sq` panic. `sq ''` now fails with
+  `query string is empty`, and an empty argument before the query, as in `sq '' '@src.actor'`, is
+  ignored.
+- [#1544]: A query that started with a source handle followed by a newline or tab, such as a
+  multi-line query with `@src` alone on the first line, failed with `unknown source`. It now runs.
 
 ## [v0.56.0] - 2026-12-02
 

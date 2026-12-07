@@ -349,6 +349,28 @@ func TestCmdSLQ_EmptyQueryArgs(t *testing.T) {
 	})
 }
 
+// TestCmdSLQ_HandleThenWhitespace verifies that a query starting with a
+// bare handle followed by a newline or tab, rather than a space, passes
+// the handle check. Previously the check split on spaces only, so it
+// looked up a handle such as "@src\n|" and failed with "unknown source".
+func TestCmdSLQ_HandleThenWhitespace(t *testing.T) {
+	t.Parallel()
+
+	for name, sep := range map[string]string{"newline": "\n", "tab": "\t", "crlf": "\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.Duck)
+
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			err := tr.Exec("slq", "--header=false", "--csv", src.Handle+sep+"| .actor")
+			require.NoError(t, err)
+			require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+		})
+	}
+}
+
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 	testCases := []struct {
 		name    string
