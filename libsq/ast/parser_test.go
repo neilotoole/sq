@@ -67,6 +67,7 @@ var parseBuildTestCases = []struct {
 	{"select1", `@mydb1 | .user | .uid, .username`},
 	{"tbl datasource", `@mydb1.user | .uid, .username`},
 	{"count1", `@mydb1.user | count`},
+	{"count_unique", `@mydb1.user | count_unique(.uid)`},
 }
 
 // TestParseBuild performs some basic testing of the parser.
@@ -144,6 +145,7 @@ var slqFuzzSeeds = []string{
 	`@sakila | .payment | .customer_id, sum(.amount) | group_by(.customer_id) | having(sum(.amount) > 100)`,
 	`@sakila | .payment | .customer_id, sum(.amount) | gb(.customer_id)`,
 	`@sakila | .actor | .first_name | unique`,
+	`@sakila | .actor | count_unique(.first_name)`,
 	`@sakila | .actor | count(*)`,
 	`@sakila | .actor | count:quantity`,
 	`@sakila | .actor | rownum():index1, .actor_id | order_by(.actor_id)`,

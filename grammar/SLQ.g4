@@ -158,6 +158,7 @@ funcName
 	| 'avg'
 	| 'max'
 	| 'min'
+	| 'count_unique'
 	| 'schema'
 	| 'catalog'
 	| 'rownum'

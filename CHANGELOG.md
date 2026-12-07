@@ -99,6 +99,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1579]: SLQ accepts `count_unique` again, e.g. `.actor | count_unique(.first_name)`, which
+  renders as `count(DISTINCT ...)`. The function was documented and handled by the renderer, but it
+  was missing from the grammar's function list, so it failed to parse. The documented examples that
+  used the old `join` form or omitted the dot in `.last_name` are corrected too.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2093,6 +2097,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1483]: https://github.com/neilotoole/sq/issues/1483
 [#1487]: https://github.com/neilotoole/sq/issues/1487
 [#1497]: https://github.com/neilotoole/sq/issues/1497
+[#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
 [#1501]: https://github.com/neilotoole/sq/issues/1501

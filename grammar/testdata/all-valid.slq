@@ -10,3 +10,4 @@
 
 
 
+@mydb1 | .user | count_unique(.uid);

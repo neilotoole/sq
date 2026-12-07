@@ -32,21 +32,23 @@ var SLQParserStaticData struct {
 func slqParserInit() {
 	staticData := &SLQParserStaticData
 	staticData.LiteralNames = []string{
-		"", "';'", "'*'", "'sum'", "'avg'", "'max'", "'min'", "'schema'", "'catalog'",
-		"'rownum'", "'contains'", "'startswith'", "'endswith'", "'icontains'",
-		"'istartswith'", "'iendswith'", "'like'", "'ilike'", "'unique'", "'uniq'",
-		"'count'", "'+'", "'-'", "'.['", "'||'", "'/'", "'%'", "'<<'", "'>>'",
-		"'&'", "'&&'", "'~'", "'!'", "", "", "", "", "'having'", "", "", "",
-		"", "'null'", "", "", "'('", "')'", "'['", "']'", "','", "'|'", "':'",
-		"", "", "", "", "'<='", "'<'", "'>='", "'>'", "'!='", "'=='",
+		"", "';'", "'*'", "'sum'", "'avg'", "'max'", "'min'", "'count_unique'",
+		"'schema'", "'catalog'", "'rownum'", "'contains'", "'startswith'", "'endswith'",
+		"'icontains'", "'istartswith'", "'iendswith'", "'like'", "'ilike'",
+		"'unique'", "'uniq'", "'count'", "'+'", "'-'", "'.['", "'||'", "'/'",
+		"'%'", "'<<'", "'>>'", "'&'", "'&&'", "'~'", "'!'", "", "", "", "",
+		"'having'", "", "", "", "", "'null'", "", "", "'('", "')'", "'['", "']'",
+		"','", "'|'", "':'", "", "", "", "", "'<='", "'<'", "'>='", "'>'", "'!='",
+		"'=='",
 	}
 	staticData.SymbolicNames = []string{
 		"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
-		"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "PROPRIETARY_FUNC_NAME",
-		"JOIN_TYPE", "WHERE", "GROUP_BY", "HAVING", "ORDER_BY", "ALIAS_RESERVED",
-		"ARG", "BOOL", "NULL", "ID", "WS", "LPAR", "RPAR", "LBRA", "RBRA", "COMMA",
-		"PIPE", "COLON", "NN", "NUMBER", "DIGITS", "IDNUM", "LT_EQ", "LT", "GT_EQ",
-		"GT", "NEQ", "EQ", "NAME", "HANDLE", "STRING", "LINECOMMENT",
+		"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+		"PROPRIETARY_FUNC_NAME", "JOIN_TYPE", "WHERE", "GROUP_BY", "HAVING",
+		"ORDER_BY", "ALIAS_RESERVED", "ARG", "BOOL", "NULL", "ID", "WS", "LPAR",
+		"RPAR", "LBRA", "RBRA", "COMMA", "PIPE", "COLON", "NN", "NUMBER", "DIGITS",
+		"IDNUM", "LT_EQ", "LT", "GT_EQ", "GT", "NEQ", "EQ", "NAME", "HANDLE",
+		"STRING", "LINECOMMENT",
 	}
 	staticData.RuleNames = []string{
 		"statement", "query", "segment", "element", "funcElement", "func", "funcName",
@@ -57,7 +59,7 @@ func slqParserInit() {
 	}
 	staticData.PredictionContextCache = antlr.NewPredictionContextCache()
 	staticData.serializedATN = []int32{
-		4, 1, 65, 288, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
+		4, 1, 66, 288, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
 		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 7,
 		10, 2, 11, 7, 11, 2, 12, 7, 12, 2, 13, 7, 13, 2, 14, 7, 14, 2, 15, 7, 15,
 		2, 16, 7, 16, 2, 17, 7, 17, 2, 18, 7, 18, 2, 19, 7, 19, 2, 20, 7, 20, 2,
@@ -88,9 +90,9 @@ func slqParserInit() {
 		25, 5, 25, 279, 8, 25, 10, 25, 12, 25, 282, 9, 25, 1, 26, 1, 26, 1, 27,
 		1, 27, 1, 27, 0, 1, 50, 28, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22,
 		24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 0, 10,
-		2, 0, 3, 17, 33, 33, 1, 0, 18, 19, 1, 0, 21, 22, 3, 0, 40, 40, 43, 43,
-		64, 64, 2, 0, 2, 2, 25, 26, 1, 0, 27, 29, 1, 0, 56, 59, 1, 0, 60, 61, 3,
-		0, 41, 42, 52, 53, 64, 64, 2, 0, 21, 22, 31, 32, 313, 0, 56, 1, 0, 0, 0,
+		2, 0, 3, 18, 34, 34, 1, 0, 19, 20, 1, 0, 22, 23, 3, 0, 41, 41, 44, 44,
+		65, 65, 2, 0, 2, 2, 26, 27, 1, 0, 28, 30, 1, 0, 57, 60, 1, 0, 61, 62, 3,
+		0, 42, 43, 53, 54, 65, 65, 2, 0, 22, 23, 32, 33, 313, 0, 56, 1, 0, 0, 0,
 		2, 76, 1, 0, 0, 0, 4, 84, 1, 0, 0, 0, 6, 105, 1, 0, 0, 0, 8, 107, 1, 0,
 		0, 0, 10, 111, 1, 0, 0, 0, 12, 126, 1, 0, 0, 0, 14, 128, 1, 0, 0, 0, 16,
 		138, 1, 0, 0, 0, 18, 144, 1, 0, 0, 0, 20, 149, 1, 0, 0, 0, 22, 160, 1,
@@ -105,10 +107,10 @@ func slqParserInit() {
 		0, 0, 0, 66, 71, 1, 0, 0, 0, 67, 65, 1, 0, 0, 0, 68, 70, 5, 1, 0, 0, 69,
 		68, 1, 0, 0, 0, 70, 73, 1, 0, 0, 0, 71, 69, 1, 0, 0, 0, 71, 72, 1, 0, 0,
 		0, 72, 74, 1, 0, 0, 0, 73, 71, 1, 0, 0, 0, 74, 75, 5, 0, 0, 1, 75, 1, 1,
-		0, 0, 0, 76, 81, 3, 4, 2, 0, 77, 78, 5, 50, 0, 0, 78, 80, 3, 4, 2, 0, 79,
+		0, 0, 0, 76, 81, 3, 4, 2, 0, 77, 78, 5, 51, 0, 0, 78, 80, 3, 4, 2, 0, 79,
 		77, 1, 0, 0, 0, 80, 83, 1, 0, 0, 0, 81, 79, 1, 0, 0, 0, 81, 82, 1, 0, 0,
 		0, 82, 3, 1, 0, 0, 0, 83, 81, 1, 0, 0, 0, 84, 89, 3, 6, 3, 0, 85, 86, 5,
-		49, 0, 0, 86, 88, 3, 6, 3, 0, 87, 85, 1, 0, 0, 0, 88, 91, 1, 0, 0, 0, 89,
+		50, 0, 0, 86, 88, 3, 6, 3, 0, 87, 85, 1, 0, 0, 0, 88, 91, 1, 0, 0, 0, 89,
 		87, 1, 0, 0, 0, 89, 90, 1, 0, 0, 0, 90, 5, 1, 0, 0, 0, 91, 89, 1, 0, 0,
 		0, 92, 106, 3, 42, 21, 0, 93, 106, 3, 44, 22, 0, 94, 106, 3, 36, 18, 0,
 		95, 106, 3, 14, 7, 0, 96, 106, 3, 26, 13, 0, 97, 106, 3, 28, 14, 0, 98,
@@ -120,67 +122,67 @@ func slqParserInit() {
 		0, 0, 0, 105, 102, 1, 0, 0, 0, 105, 103, 1, 0, 0, 0, 105, 104, 1, 0, 0,
 		0, 106, 7, 1, 0, 0, 0, 107, 109, 3, 10, 5, 0, 108, 110, 3, 38, 19, 0, 109,
 		108, 1, 0, 0, 0, 109, 110, 1, 0, 0, 0, 110, 9, 1, 0, 0, 0, 111, 112, 3,
-		12, 6, 0, 112, 122, 5, 45, 0, 0, 113, 118, 3, 50, 25, 0, 114, 115, 5, 49,
+		12, 6, 0, 112, 122, 5, 46, 0, 0, 113, 118, 3, 50, 25, 0, 114, 115, 5, 50,
 		0, 0, 115, 117, 3, 50, 25, 0, 116, 114, 1, 0, 0, 0, 117, 120, 1, 0, 0,
 		0, 118, 116, 1, 0, 0, 0, 118, 119, 1, 0, 0, 0, 119, 123, 1, 0, 0, 0, 120,
 		118, 1, 0, 0, 0, 121, 123, 5, 2, 0, 0, 122, 113, 1, 0, 0, 0, 122, 121,
-		1, 0, 0, 0, 122, 123, 1, 0, 0, 0, 123, 124, 1, 0, 0, 0, 124, 125, 5, 46,
+		1, 0, 0, 0, 122, 123, 1, 0, 0, 0, 123, 124, 1, 0, 0, 0, 124, 125, 5, 47,
 		0, 0, 125, 11, 1, 0, 0, 0, 126, 127, 7, 0, 0, 0, 127, 13, 1, 0, 0, 0, 128,
-		129, 5, 34, 0, 0, 129, 130, 5, 45, 0, 0, 130, 133, 3, 16, 8, 0, 131, 132,
-		5, 49, 0, 0, 132, 134, 3, 50, 25, 0, 133, 131, 1, 0, 0, 0, 133, 134, 1,
-		0, 0, 0, 134, 135, 1, 0, 0, 0, 135, 136, 5, 46, 0, 0, 136, 15, 1, 0, 0,
-		0, 137, 139, 5, 63, 0, 0, 138, 137, 1, 0, 0, 0, 138, 139, 1, 0, 0, 0, 139,
-		140, 1, 0, 0, 0, 140, 142, 5, 62, 0, 0, 141, 143, 3, 38, 19, 0, 142, 141,
+		129, 5, 35, 0, 0, 129, 130, 5, 46, 0, 0, 130, 133, 3, 16, 8, 0, 131, 132,
+		5, 50, 0, 0, 132, 134, 3, 50, 25, 0, 133, 131, 1, 0, 0, 0, 133, 134, 1,
+		0, 0, 0, 134, 135, 1, 0, 0, 0, 135, 136, 5, 47, 0, 0, 136, 15, 1, 0, 0,
+		0, 137, 139, 5, 64, 0, 0, 138, 137, 1, 0, 0, 0, 138, 139, 1, 0, 0, 0, 139,
+		140, 1, 0, 0, 0, 140, 142, 5, 63, 0, 0, 141, 143, 3, 38, 19, 0, 142, 141,
 		1, 0, 0, 0, 142, 143, 1, 0, 0, 0, 143, 17, 1, 0, 0, 0, 144, 147, 7, 1,
-		0, 0, 145, 146, 5, 45, 0, 0, 146, 148, 5, 46, 0, 0, 147, 145, 1, 0, 0,
-		0, 147, 148, 1, 0, 0, 0, 148, 19, 1, 0, 0, 0, 149, 155, 5, 20, 0, 0, 150,
-		152, 5, 45, 0, 0, 151, 153, 3, 34, 17, 0, 152, 151, 1, 0, 0, 0, 152, 153,
-		1, 0, 0, 0, 153, 154, 1, 0, 0, 0, 154, 156, 5, 46, 0, 0, 155, 150, 1, 0,
+		0, 0, 145, 146, 5, 46, 0, 0, 146, 148, 5, 47, 0, 0, 147, 145, 1, 0, 0,
+		0, 147, 148, 1, 0, 0, 0, 148, 19, 1, 0, 0, 0, 149, 155, 5, 21, 0, 0, 150,
+		152, 5, 46, 0, 0, 151, 153, 3, 34, 17, 0, 152, 151, 1, 0, 0, 0, 152, 153,
+		1, 0, 0, 0, 153, 154, 1, 0, 0, 0, 154, 156, 5, 47, 0, 0, 155, 150, 1, 0,
 		0, 0, 155, 156, 1, 0, 0, 0, 156, 158, 1, 0, 0, 0, 157, 159, 3, 38, 19,
 		0, 158, 157, 1, 0, 0, 0, 158, 159, 1, 0, 0, 0, 159, 21, 1, 0, 0, 0, 160,
-		161, 5, 35, 0, 0, 161, 163, 5, 45, 0, 0, 162, 164, 3, 50, 25, 0, 163, 162,
-		1, 0, 0, 0, 163, 164, 1, 0, 0, 0, 164, 165, 1, 0, 0, 0, 165, 166, 5, 46,
+		161, 5, 36, 0, 0, 161, 163, 5, 46, 0, 0, 162, 164, 3, 50, 25, 0, 163, 162,
+		1, 0, 0, 0, 163, 164, 1, 0, 0, 0, 164, 165, 1, 0, 0, 0, 165, 166, 5, 47,
 		0, 0, 166, 23, 1, 0, 0, 0, 167, 170, 3, 34, 17, 0, 168, 170, 3, 10, 5,
 		0, 169, 167, 1, 0, 0, 0, 169, 168, 1, 0, 0, 0, 170, 25, 1, 0, 0, 0, 171,
-		172, 5, 36, 0, 0, 172, 173, 5, 45, 0, 0, 173, 178, 3, 24, 12, 0, 174, 175,
-		5, 49, 0, 0, 175, 177, 3, 24, 12, 0, 176, 174, 1, 0, 0, 0, 177, 180, 1,
+		172, 5, 37, 0, 0, 172, 173, 5, 46, 0, 0, 173, 178, 3, 24, 12, 0, 174, 175,
+		5, 50, 0, 0, 175, 177, 3, 24, 12, 0, 176, 174, 1, 0, 0, 0, 177, 180, 1,
 		0, 0, 0, 178, 176, 1, 0, 0, 0, 178, 179, 1, 0, 0, 0, 179, 181, 1, 0, 0,
-		0, 180, 178, 1, 0, 0, 0, 181, 182, 5, 46, 0, 0, 182, 27, 1, 0, 0, 0, 183,
-		184, 5, 37, 0, 0, 184, 185, 5, 45, 0, 0, 185, 186, 3, 50, 25, 0, 186, 187,
-		5, 46, 0, 0, 187, 29, 1, 0, 0, 0, 188, 190, 3, 34, 17, 0, 189, 191, 7,
+		0, 180, 178, 1, 0, 0, 0, 181, 182, 5, 47, 0, 0, 182, 27, 1, 0, 0, 0, 183,
+		184, 5, 38, 0, 0, 184, 185, 5, 46, 0, 0, 185, 186, 3, 50, 25, 0, 186, 187,
+		5, 47, 0, 0, 187, 29, 1, 0, 0, 0, 188, 190, 3, 34, 17, 0, 189, 191, 7,
 		2, 0, 0, 190, 189, 1, 0, 0, 0, 190, 191, 1, 0, 0, 0, 191, 31, 1, 0, 0,
-		0, 192, 193, 5, 38, 0, 0, 193, 194, 5, 45, 0, 0, 194, 199, 3, 30, 15, 0,
-		195, 196, 5, 49, 0, 0, 196, 198, 3, 30, 15, 0, 197, 195, 1, 0, 0, 0, 198,
+		0, 192, 193, 5, 39, 0, 0, 193, 194, 5, 46, 0, 0, 194, 199, 3, 30, 15, 0,
+		195, 196, 5, 50, 0, 0, 196, 198, 3, 30, 15, 0, 197, 195, 1, 0, 0, 0, 198,
 		201, 1, 0, 0, 0, 199, 197, 1, 0, 0, 0, 199, 200, 1, 0, 0, 0, 200, 202,
-		1, 0, 0, 0, 201, 199, 1, 0, 0, 0, 202, 203, 5, 46, 0, 0, 203, 33, 1, 0,
-		0, 0, 204, 206, 5, 62, 0, 0, 205, 207, 5, 62, 0, 0, 206, 205, 1, 0, 0,
+		1, 0, 0, 0, 201, 199, 1, 0, 0, 0, 202, 203, 5, 47, 0, 0, 203, 33, 1, 0,
+		0, 0, 204, 206, 5, 63, 0, 0, 205, 207, 5, 63, 0, 0, 206, 205, 1, 0, 0,
 		0, 206, 207, 1, 0, 0, 0, 207, 35, 1, 0, 0, 0, 208, 210, 3, 34, 17, 0, 209,
 		211, 3, 38, 19, 0, 210, 209, 1, 0, 0, 0, 210, 211, 1, 0, 0, 0, 211, 37,
-		1, 0, 0, 0, 212, 216, 5, 39, 0, 0, 213, 214, 5, 51, 0, 0, 214, 216, 7,
+		1, 0, 0, 0, 212, 216, 5, 40, 0, 0, 213, 214, 5, 52, 0, 0, 214, 216, 7,
 		3, 0, 0, 215, 212, 1, 0, 0, 0, 215, 213, 1, 0, 0, 0, 216, 39, 1, 0, 0,
-		0, 217, 218, 5, 40, 0, 0, 218, 41, 1, 0, 0, 0, 219, 220, 5, 63, 0, 0, 220,
-		222, 5, 62, 0, 0, 221, 223, 3, 38, 19, 0, 222, 221, 1, 0, 0, 0, 222, 223,
-		1, 0, 0, 0, 223, 43, 1, 0, 0, 0, 224, 225, 5, 63, 0, 0, 225, 45, 1, 0,
-		0, 0, 226, 235, 5, 23, 0, 0, 227, 228, 5, 52, 0, 0, 228, 229, 5, 51, 0,
-		0, 229, 236, 5, 52, 0, 0, 230, 231, 5, 52, 0, 0, 231, 236, 5, 51, 0, 0,
-		232, 233, 5, 51, 0, 0, 233, 236, 5, 52, 0, 0, 234, 236, 5, 52, 0, 0, 235,
+		0, 217, 218, 5, 41, 0, 0, 218, 41, 1, 0, 0, 0, 219, 220, 5, 64, 0, 0, 220,
+		222, 5, 63, 0, 0, 221, 223, 3, 38, 19, 0, 222, 221, 1, 0, 0, 0, 222, 223,
+		1, 0, 0, 0, 223, 43, 1, 0, 0, 0, 224, 225, 5, 64, 0, 0, 225, 45, 1, 0,
+		0, 0, 226, 235, 5, 24, 0, 0, 227, 228, 5, 53, 0, 0, 228, 229, 5, 52, 0,
+		0, 229, 236, 5, 53, 0, 0, 230, 231, 5, 53, 0, 0, 231, 236, 5, 52, 0, 0,
+		232, 233, 5, 52, 0, 0, 233, 236, 5, 53, 0, 0, 234, 236, 5, 53, 0, 0, 235,
 		227, 1, 0, 0, 0, 235, 230, 1, 0, 0, 0, 235, 232, 1, 0, 0, 0, 235, 234,
-		1, 0, 0, 0, 235, 236, 1, 0, 0, 0, 236, 237, 1, 0, 0, 0, 237, 238, 5, 48,
+		1, 0, 0, 0, 235, 236, 1, 0, 0, 0, 236, 237, 1, 0, 0, 0, 237, 238, 5, 49,
 		0, 0, 238, 47, 1, 0, 0, 0, 239, 241, 3, 50, 25, 0, 240, 242, 3, 38, 19,
 		0, 241, 240, 1, 0, 0, 0, 241, 242, 1, 0, 0, 0, 242, 49, 1, 0, 0, 0, 243,
-		244, 6, 25, -1, 0, 244, 245, 5, 45, 0, 0, 245, 246, 3, 50, 25, 0, 246,
-		247, 5, 46, 0, 0, 247, 256, 1, 0, 0, 0, 248, 256, 3, 34, 17, 0, 249, 256,
+		244, 6, 25, -1, 0, 244, 245, 5, 46, 0, 0, 245, 246, 3, 50, 25, 0, 246,
+		247, 5, 47, 0, 0, 247, 256, 1, 0, 0, 0, 248, 256, 3, 34, 17, 0, 249, 256,
 		3, 52, 26, 0, 250, 256, 3, 40, 20, 0, 251, 252, 3, 54, 27, 0, 252, 253,
 		3, 50, 25, 9, 253, 256, 1, 0, 0, 0, 254, 256, 3, 10, 5, 0, 255, 243, 1,
 		0, 0, 0, 255, 248, 1, 0, 0, 0, 255, 249, 1, 0, 0, 0, 255, 250, 1, 0, 0,
 		0, 255, 251, 1, 0, 0, 0, 255, 254, 1, 0, 0, 0, 256, 280, 1, 0, 0, 0, 257,
-		258, 10, 8, 0, 0, 258, 259, 5, 24, 0, 0, 259, 279, 3, 50, 25, 9, 260, 261,
+		258, 10, 8, 0, 0, 258, 259, 5, 25, 0, 0, 259, 279, 3, 50, 25, 9, 260, 261,
 		10, 7, 0, 0, 261, 262, 7, 4, 0, 0, 262, 279, 3, 50, 25, 8, 263, 264, 10,
 		6, 0, 0, 264, 265, 7, 2, 0, 0, 265, 279, 3, 50, 25, 7, 266, 267, 10, 5,
 		0, 0, 267, 268, 7, 5, 0, 0, 268, 279, 3, 50, 25, 6, 269, 270, 10, 4, 0,
 		0, 270, 271, 7, 6, 0, 0, 271, 279, 3, 50, 25, 5, 272, 273, 10, 3, 0, 0,
 		273, 274, 7, 7, 0, 0, 274, 279, 3, 50, 25, 4, 275, 276, 10, 2, 0, 0, 276,
-		277, 5, 30, 0, 0, 277, 279, 3, 50, 25, 3, 278, 257, 1, 0, 0, 0, 278, 260,
+		277, 5, 31, 0, 0, 277, 279, 3, 50, 25, 3, 278, 257, 1, 0, 0, 0, 278, 260,
 		1, 0, 0, 0, 278, 263, 1, 0, 0, 0, 278, 266, 1, 0, 0, 0, 278, 269, 1, 0,
 		0, 0, 278, 272, 1, 0, 0, 0, 278, 275, 1, 0, 0, 0, 279, 282, 1, 0, 0, 0,
 		280, 278, 1, 0, 0, 0, 280, 281, 1, 0, 0, 0, 281, 51, 1, 0, 0, 0, 282, 280,
@@ -258,39 +260,40 @@ const (
 	SLQParserT__29                 = 30
 	SLQParserT__30                 = 31
 	SLQParserT__31                 = 32
-	SLQParserPROPRIETARY_FUNC_NAME = 33
-	SLQParserJOIN_TYPE             = 34
-	SLQParserWHERE                 = 35
-	SLQParserGROUP_BY              = 36
-	SLQParserHAVING                = 37
-	SLQParserORDER_BY              = 38
-	SLQParserALIAS_RESERVED        = 39
-	SLQParserARG                   = 40
-	SLQParserBOOL                  = 41
-	SLQParserNULL                  = 42
-	SLQParserID                    = 43
-	SLQParserWS                    = 44
-	SLQParserLPAR                  = 45
-	SLQParserRPAR                  = 46
-	SLQParserLBRA                  = 47
-	SLQParserRBRA                  = 48
-	SLQParserCOMMA                 = 49
-	SLQParserPIPE                  = 50
-	SLQParserCOLON                 = 51
-	SLQParserNN                    = 52
-	SLQParserNUMBER                = 53
-	SLQParserDIGITS                = 54
-	SLQParserIDNUM                 = 55
-	SLQParserLT_EQ                 = 56
-	SLQParserLT                    = 57
-	SLQParserGT_EQ                 = 58
-	SLQParserGT                    = 59
-	SLQParserNEQ                   = 60
-	SLQParserEQ                    = 61
-	SLQParserNAME                  = 62
-	SLQParserHANDLE                = 63
-	SLQParserSTRING                = 64
-	SLQParserLINECOMMENT           = 65
+	SLQParserT__32                 = 33
+	SLQParserPROPRIETARY_FUNC_NAME = 34
+	SLQParserJOIN_TYPE             = 35
+	SLQParserWHERE                 = 36
+	SLQParserGROUP_BY              = 37
+	SLQParserHAVING                = 38
+	SLQParserORDER_BY              = 39
+	SLQParserALIAS_RESERVED        = 40
+	SLQParserARG                   = 41
+	SLQParserBOOL                  = 42
+	SLQParserNULL                  = 43
+	SLQParserID                    = 44
+	SLQParserWS                    = 45
+	SLQParserLPAR                  = 46
+	SLQParserRPAR                  = 47
+	SLQParserLBRA                  = 48
+	SLQParserRBRA                  = 49
+	SLQParserCOMMA                 = 50
+	SLQParserPIPE                  = 51
+	SLQParserCOLON                 = 52
+	SLQParserNN                    = 53
+	SLQParserNUMBER                = 54
+	SLQParserDIGITS                = 55
+	SLQParserIDNUM                 = 56
+	SLQParserLT_EQ                 = 57
+	SLQParserLT                    = 58
+	SLQParserGT_EQ                 = 59
+	SLQParserGT                    = 60
+	SLQParserNEQ                   = 61
+	SLQParserEQ                    = 62
+	SLQParserNAME                  = 63
+	SLQParserHANDLE                = 64
+	SLQParserSTRING                = 65
+	SLQParserLINECOMMENT           = 66
 )
 
 // SLQParser rules.
@@ -1668,7 +1671,7 @@ func (p *SLQParser) Func_() (localctx IFuncContext) {
 		goto errorExit
 	}
 	switch p.GetTokenStream().LA(1) {
-	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserT__20, SLQParserT__21, SLQParserT__30, SLQParserT__31, SLQParserPROPRIETARY_FUNC_NAME, SLQParserARG, SLQParserBOOL, SLQParserNULL, SLQParserLPAR, SLQParserNN, SLQParserNUMBER, SLQParserNAME, SLQParserSTRING:
+	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserT__17, SLQParserT__21, SLQParserT__22, SLQParserT__31, SLQParserT__32, SLQParserPROPRIETARY_FUNC_NAME, SLQParserARG, SLQParserBOOL, SLQParserNULL, SLQParserLPAR, SLQParserNN, SLQParserNUMBER, SLQParserNAME, SLQParserSTRING:
 		{
 			p.SetState(113)
 			p.expr(0)
@@ -1830,7 +1833,7 @@ func (p *SLQParser) FuncName() (localctx IFuncNameContext) {
 		p.SetState(126)
 		_la = p.GetTokenStream().LA(1)
 
-		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8590196728) != 0) {
+		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&17180393464) != 0) {
 			p.GetErrorHandler().RecoverInline(p)
 		} else {
 			p.GetErrorHandler().ReportMatch(p)
@@ -2313,7 +2316,7 @@ func (p *SLQParser) UniqueFunc() (localctx IUniqueFuncContext) {
 		p.SetState(144)
 		_la = p.GetTokenStream().LA(1)
 
-		if !(_la == SLQParserT__17 || _la == SLQParserT__18) {
+		if !(_la == SLQParserT__18 || _la == SLQParserT__19) {
 			p.GetErrorHandler().RecoverInline(p)
 		} else {
 			p.GetErrorHandler().ReportMatch(p)
@@ -2489,7 +2492,7 @@ func (p *SLQParser) CountFunc() (localctx ICountFuncContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(149)
-		p.Match(SLQParserT__19)
+		p.Match(SLQParserT__20)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2701,7 +2704,7 @@ func (p *SLQParser) Where() (localctx IWhereContext) {
 	}
 	_la = p.GetTokenStream().LA(1)
 
-	if (int64((_la-3)) & ^0x3f) == 0 && ((int64(1)<<(_la-3))&2883997973376434175) != 0 {
+	if (int64((_la-3)) & ^0x3f) == 0 && ((int64(1)<<(_la-3))&5767995946752868351) != 0 {
 		{
 			p.SetState(162)
 			p.expr(0)
@@ -2858,7 +2861,7 @@ func (p *SLQParser) GroupByTerm() (localctx IGroupByTermContext) {
 			p.Selector()
 		}
 
-	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserPROPRIETARY_FUNC_NAME:
+	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserT__17, SLQParserPROPRIETARY_FUNC_NAME:
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(168)
@@ -3370,12 +3373,12 @@ func (p *SLQParser) OrderByTerm() (localctx IOrderByTermContext) {
 	}
 	_la = p.GetTokenStream().LA(1)
 
-	if _la == SLQParserT__20 || _la == SLQParserT__21 {
+	if _la == SLQParserT__21 || _la == SLQParserT__22 {
 		{
 			p.SetState(189)
 			_la = p.GetTokenStream().LA(1)
 
-			if !(_la == SLQParserT__20 || _la == SLQParserT__21) {
+			if !(_la == SLQParserT__21 || _la == SLQParserT__22) {
 				p.GetErrorHandler().RecoverInline(p)
 			} else {
 				p.GetErrorHandler().ReportMatch(p)
@@ -4037,7 +4040,7 @@ func (p *SLQParser) Alias() (localctx IAliasContext) {
 			p.SetState(214)
 			_la = p.GetTokenStream().LA(1)
 
-			if !((int64((_la-40)) & ^0x3f) == 0 && ((int64(1)<<(_la-40))&16777225) != 0) {
+			if !((int64((_la-41)) & ^0x3f) == 0 && ((int64(1)<<(_la-41))&16777225) != 0) {
 				p.GetErrorHandler().RecoverInline(p)
 			} else {
 				p.GetErrorHandler().ReportMatch(p)
@@ -4536,7 +4539,7 @@ func (p *SLQParser) RowRange() (localctx IRowRangeContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(226)
-		p.Match(SLQParserT__22)
+		p.Match(SLQParserT__23)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5107,7 +5110,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 			p.Arg()
 		}
 
-	case SLQParserT__20, SLQParserT__21, SLQParserT__30, SLQParserT__31:
+	case SLQParserT__21, SLQParserT__22, SLQParserT__31, SLQParserT__32:
 		{
 			p.SetState(251)
 			p.UnaryOperator()
@@ -5117,7 +5120,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 			p.expr(9)
 		}
 
-	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserPROPRIETARY_FUNC_NAME:
+	case SLQParserT__2, SLQParserT__3, SLQParserT__4, SLQParserT__5, SLQParserT__6, SLQParserT__7, SLQParserT__8, SLQParserT__9, SLQParserT__10, SLQParserT__11, SLQParserT__12, SLQParserT__13, SLQParserT__14, SLQParserT__15, SLQParserT__16, SLQParserT__17, SLQParserPROPRIETARY_FUNC_NAME:
 		{
 			p.SetState(254)
 			p.Func_()
@@ -5161,7 +5164,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 				}
 				{
 					p.SetState(258)
-					p.Match(SLQParserT__23)
+					p.Match(SLQParserT__24)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5185,7 +5188,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(261)
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&100663300) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&201326596) != 0) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5210,7 +5213,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(264)
 					_la = p.GetTokenStream().LA(1)
 
-					if !(_la == SLQParserT__20 || _la == SLQParserT__21) {
+					if !(_la == SLQParserT__21 || _la == SLQParserT__22) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5235,7 +5238,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(267)
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&939524096) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1879048192) != 0) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5260,7 +5263,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(270)
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1080863910568919040) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&2161727821137838080) != 0) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5308,7 +5311,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 				}
 				{
 					p.SetState(276)
-					p.Match(SLQParserT__29)
+					p.Match(SLQParserT__30)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5460,7 +5463,7 @@ func (p *SLQParser) Literal() (localctx ILiteralContext) {
 		p.SetState(283)
 		_la = p.GetTokenStream().LA(1)
 
-		if !((int64((_la-41)) & ^0x3f) == 0 && ((int64(1)<<(_la-41))&8394755) != 0) {
+		if !((int64((_la-42)) & ^0x3f) == 0 && ((int64(1)<<(_la-42))&8394755) != 0) {
 			p.GetErrorHandler().RecoverInline(p)
 		} else {
 			p.GetErrorHandler().ReportMatch(p)
@@ -5564,7 +5567,7 @@ func (p *SLQParser) UnaryOperator() (localctx IUnaryOperatorContext) {
 		p.SetState(285)
 		_la = p.GetTokenStream().LA(1)
 
-		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&6448742400) != 0) {
+		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&12897484800) != 0) {
 			p.GetErrorHandler().RecoverInline(p)
 		} else {
 			p.GetErrorHandler().ReportMatch(p)

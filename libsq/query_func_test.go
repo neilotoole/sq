@@ -69,6 +69,20 @@ func TestQuery_func(t *testing.T) {
 			},
 		},
 		{
+			name:    "count_unique",
+			in:      `@sakila | .actor | count_unique(.first_name)`,
+			wantSQL: `SELECT count(DISTINCT "first_name") AS "count_unique(.first_name)" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(DISTINCT `first_name`) AS `count_unique(.first_name)` FROM `actor`",
+				drivertype.ClickHouse: "SELECT count(DISTINCT `first_name`) AS `count_unique(.first_name)` FROM `actor`",
+			},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkColName(0, "count_unique(.first_name)"),
+				assertSinkColInt(0, 128),
+			},
+		},
+		{
 			// sum() over an integer column. Harmonized to decimal across all
 			// drivers (issue #839): an exact integer sum is surfaced as a
 			// decimal, not as int64/float64. The default sum("actor_id") form
