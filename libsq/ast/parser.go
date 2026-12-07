@@ -24,8 +24,10 @@ import (
 var parseMu sync.Mutex
 
 // parseSLQ processes SLQ input text and returns a parse tree. It
-// executes both lexer and parser phases.
-func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
+// executes both lexer and parser phases. If catalogSchema is true, input is
+// a --src.schema value that ParseCatalogSchema has made into SLQ, and the
+// SLQ that has no place in one is a syntax error: see checkCatalogSchema.
+func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryContext, error) {
 	parseMu.Lock()
 	defer parseMu.Unlock()
 
@@ -34,22 +36,41 @@ func parseSLQ(log *slog.Logger, input string) (*slq.QueryContext, error) {
 	lexErrs := &antlrErrorListener{name: "lexer", log: log, input: input}
 	lex.AddErrorListener(lexErrs)
 
-	p := slq.NewSLQParser(antlr.NewCommonTokenStream(lex, 0))
+	tokens := antlr.NewCommonTokenStream(lex, antlr.TokenDefaultChannel)
+	p := slq.NewSLQParser(tokens)
 	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
 	parseErrs := &antlrErrorListener{name: "parser", log: log, input: input}
 	p.AddErrorListener(parseErrs)
 
-	qCtx := p.Query()
+	// Parse from the EOF-anchored statement rule rather than from query, so
+	// that tokens after a complete query are a syntax error instead of being
+	// silently dropped. See #1497.
+	stmt := p.Statement()
 	lexErrs.logDiagnostics()
 	parseErrs.logDiagnostics()
-	if err := lexErrs.error(); err != nil {
-		return nil, errz.Err(err)
+
+	// Gather the issues from every stage, so that the first issue reported is
+	// the earliest problem in the input, whichever stage found it. The
+	// post-parse checks run even when ANTLR reported errors: its recovered
+	// parse tree still holds the input's real tokens.
+	issues := make([]ParseIssue, 0, len(lexErrs.issues)+len(parseErrs.issues))
+	issues = append(issues, lexErrs.issues...)
+	issues = append(issues, parseErrs.issues...)
+	placeEOFIssues(issues, tokens.GetAllTokens(), input)
+	issues = append(issues, checkStatement(stmt, input)...)
+	issues = append(issues, checkComments(tokens.GetAllTokens(), input, catalogSchema)...)
+	if catalogSchema {
+		issues = append(issues, checkCatalogSchema(stmt, input)...)
 	}
-	if err := parseErrs.error(); err != nil {
-		return nil, errz.Err(err)
+	if len(issues) > 0 {
+		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
 	}
 
-	return qCtx.(*slq.QueryContext), nil
+	qCtx, ok := stmt.Query(0).(*slq.QueryContext)
+	if !ok {
+		return nil, errorf("expected *slq.QueryContext, but got %T", stmt.Query(0))
+	}
+	return qCtx, nil
 }
 
 var _ antlr.ErrorListener = (*antlrErrorListener)(nil)
@@ -176,13 +197,6 @@ func (el *antlrErrorListener) ReportContextSensitivity(recognizer antlr.Parser, 
 	el.warnings = append(el.warnings, text)
 }
 
-func (el *antlrErrorListener) error() error {
-	if len(el.issues) == 0 {
-		return nil
-	}
-	return &ParseError{Input: el.input, Issues: el.issues}
-}
-
 // logDiagnostics emits the listener's collected issues and warnings to its
 // logger at debug level. No-op when there's no logger or nothing to report.
 func (el *antlrErrorListener) logDiagnostics() {
@@ -291,6 +305,8 @@ func (v *parseTreeVisitor) Visit(ctx antlr.ParseTree) any {
 		return v.VisitWhere(ctx)
 	case *slq.ArgContext:
 		return v.VisitArg(ctx)
+	case *slq.UnaryOperatorContext:
+		return v.VisitUnaryOperator(ctx)
 	}
 
 	// should never be reached
@@ -335,14 +351,23 @@ func (v *parseTreeVisitor) VisitElement(ctx *slq.ElementContext) any {
 	return v.VisitChildren(ctx)
 }
 
-// VisitStmtList implements slq.SLQVisitor.
-func (v *parseTreeVisitor) VisitStmtList(_ *slq.StmtListContext) any {
-	return nil // not using StmtList just yet
+// VisitStatement implements slq.SLQVisitor. It is never called: parseSLQ
+// returns the statement's query, and buildAST visits that.
+func (v *parseTreeVisitor) VisitStatement(_ *slq.StatementContext) any {
+	return nil
 }
 
-// VisitUnaryOperator implements slq.SLQVisitor.
-func (v *parseTreeVisitor) VisitUnaryOperator(_ *slq.UnaryOperatorContext) any {
-	return nil
+// VisitUnaryOperator implements slq.SLQVisitor. It adds an OperatorNode for
+// unary minus or plus to v.cur, ahead of the operand, so that `-.v` renders
+// as `-"v"`. checkStatement has already rejected the other unary operators,
+// which sq can't render.
+func (v *parseTreeVisitor) VisitUnaryOperator(ctx *slq.UnaryOperatorContext) any {
+	switch text := ctx.GetText(); text {
+	case "-", "+":
+		return v.VisitChildren(ctx)
+	default:
+		return errorf("unsupported operator '%s'", text)
+	}
 }
 
 // VisitTerminal implements slq.SLQVisitor.

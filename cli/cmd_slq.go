@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -369,11 +370,11 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 	}
 
 	// We have at least one query arg. Trim each arg, but keep the empty
-	// ones: the args are joined with spaces, and an empty arg between the
-	// pieces of a quoted literal, as in sq '"a' '' 'b"', still adds a
-	// space to the literal. The handle check below looks at the first
-	// non-empty arg. If every arg is empty, as in sq '' or sq '   ', the
-	// query is empty.
+	// ones: joinQueryArgs joins the args, usually with spaces, and an
+	// empty arg between the pieces of a quoted literal, as in
+	// sq '"a' '' 'b"', still adds a space to the literal. The handle check
+	// below looks at the first non-empty arg. If every arg is empty, as in
+	// sq '' or sq '   ', the query is empty.
 	trimmed := make([]string, len(args))
 	var first string
 	for i, arg := range args {
@@ -386,6 +387,11 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		return "", errz.New(msgEmptyQueryString)
 	}
 	args = trimmed
+	query := joinQueryArgs(args)
+	if ast.IsBlank(query) {
+		// The query is only comments, as in sq '# a note'.
+		return "", errz.New(msgEmptyQueryString)
+	}
 
 	if first[0] == '@' {
 		// The query starts with a handle, e.g. sq '@my | .person'.
@@ -407,12 +413,52 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		}
 
 		// All is good, return the query.
-		query := strings.Join(args, " ")
 		return query, nil
 	}
 
-	query := strings.Join(args, " ")
 	return query, nil
+}
+
+// joinQueryArgs joins the query args, as in sq '@src.actor' '| .first_name',
+// into one query. It separates them with a space, unless the query so far
+// ends inside a `#` comment: then it uses a newline, so that the comment
+// ends at the end of its arg, rather than hiding the args after it. A space
+// is kept elsewhere, such as inside a string literal that spans args, as in
+// sq '"a' 'b"'.
+func joinQueryArgs(args []string) string {
+	var sb strings.Builder
+	// Lexing the whole query so far for every arg would take time quadratic
+	// in the number of args. Instead, lex only from start, a point where the
+	// lexer is in its initial state: after the newline that ends a comment,
+	// or after an arg that lexed cleanly. And lex only after an arg with a
+	// '#': only such an arg can leave a comment open. This is linear while
+	// the query so far lexes cleanly. After a lex error, such as a string
+	// literal still open across args, start can't advance, so each later
+	// arg with a '#' lexes the query again from there: the cost grows with
+	// the length of that part of the query and the number of such args.
+	var start int
+	var openComment, resync bool
+	for i, arg := range args {
+		if i > 0 {
+			if openComment {
+				sb.WriteByte('\n')
+			} else {
+				sb.WriteByte(' ')
+			}
+			if openComment || resync {
+				start = sb.Len()
+			}
+		}
+		sb.WriteString(arg)
+
+		openComment, resync = false, false
+		if strings.ContainsRune(arg, '#') {
+			var clean bool
+			openComment, clean = ast.EndsInComment(sb.String()[start:])
+			resync = clean && !openComment
+		}
+	}
+	return sb.String()
 }
 
 // addTextFormatFlags adds the flags for --text format.

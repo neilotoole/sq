@@ -110,3 +110,45 @@ func TestTokenKind_String(t *testing.T) {
 	require.Equal(t, "unknown", TokenUnknown.String())
 	require.Equal(t, "TokenKind(999)", TokenKind(999).String())
 }
+
+func TestTokenize_CommentOmitted(t *testing.T) {
+	got := Tokenize(".actor # note\n| .first_name #x")
+	texts := make([]string, len(got))
+	for i, tok := range got {
+		texts[i] = tok.Text
+	}
+	require.Equal(t, []string{".actor", "|", ".first_name"}, texts)
+}
+
+// TestEndsInComment verifies EndsInComment, which reports whether text
+// appended to input on the same line would be part of a comment, and
+// whether input lexed without error.
+func TestEndsInComment(t *testing.T) {
+	testCases := []struct {
+		input          string
+		comment, clean bool
+	}{
+		{input: "", clean: true},
+		{input: "#", comment: true, clean: true},
+		{input: "# note", comment: true, clean: true},
+		{input: "@q.a # note", comment: true, clean: true},
+		{input: "@q.a\n# note", comment: true, clean: true},
+		{input: "@q.a # note\r", comment: true, clean: true},
+		{input: ".a#x", comment: true, clean: true},
+		{input: "@q.a", clean: true},
+		{input: "# note\n", clean: true},
+		{input: "@q.a # note\n", clean: true},
+		{input: `"a # b"`, clean: true},
+		{input: `@q.a | where(.b == "#")`, clean: true},
+		{input: `"a #`},     // An unclosed string: not a comment.
+		{input: "^ # note"}, // After a lex error, the '#' isn't reliably a comment.
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			comment, clean := EndsInComment(tc.input)
+			require.Equal(t, tc.comment, comment, "comment")
+			require.Equal(t, tc.clean, clean, "clean")
+		})
+	}
+}

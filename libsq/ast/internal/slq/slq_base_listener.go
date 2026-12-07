@@ -20,11 +20,11 @@ func (s *BaseSLQListener) EnterEveryRule(ctx antlr.ParserRuleContext) {}
 // ExitEveryRule is called when any rule is exited.
 func (s *BaseSLQListener) ExitEveryRule(ctx antlr.ParserRuleContext) {}
 
-// EnterStmtList is called when production stmtList is entered.
-func (s *BaseSLQListener) EnterStmtList(ctx *StmtListContext) {}
+// EnterStatement is called when production statement is entered.
+func (s *BaseSLQListener) EnterStatement(ctx *StatementContext) {}
 
-// ExitStmtList is called when production stmtList is exited.
-func (s *BaseSLQListener) ExitStmtList(ctx *StmtListContext) {}
+// ExitStatement is called when production statement is exited.
+func (s *BaseSLQListener) ExitStatement(ctx *StatementContext) {}
 
 // EnterQuery is called when production query is entered.
 func (s *BaseSLQListener) EnterQuery(ctx *QueryContext) {}

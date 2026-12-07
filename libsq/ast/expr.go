@@ -201,11 +201,52 @@ func (v *parseTreeVisitor) VisitExpr(ctx *slq.ExprContext) any {
 	}
 
 	if e := v.using(node, func() any {
+		if lit := negatedNumberLiteral(ctx); lit != nil {
+			return v.visitNegativeNumber(ctx, lit)
+		}
 		return v.VisitChildren(ctx)
 	}); e != nil {
 		return e
 	}
 
+	return v.cur.AddChild(node)
+}
+
+// negatedNumberLiteral returns the numeric literal that ctx negates, if ctx
+// is unary minus applied directly to a numeric literal, such as `-3` or
+// `-1.5`. Otherwise it returns nil.
+//
+// The lexer never includes a leading minus in a number token, so that
+// `rownum()-1` lexes as subtraction. A negative number literal therefore
+// reaches the parser as unary minus applied to a positive literal. See #1497.
+func negatedNumberLiteral(ctx *slq.ExprContext) *slq.LiteralContext {
+	op := ctx.UnaryOperator()
+	if op == nil || op.GetText() != "-" {
+		return nil
+	}
+
+	inner := ctx.Expr(0)
+	if inner == nil {
+		return nil
+	}
+
+	lit, ok := inner.Literal().(*slq.LiteralContext)
+	if !ok || lit == nil || (lit.NN() == nil && lit.NUMBER() == nil) {
+		return nil
+	}
+	return lit
+}
+
+// visitNegativeNumber adds to v.cur a LiteralNode for the negative number
+// formed by unary minus expression ctx and its operand lit, as returned by
+// negatedNumberLiteral.
+func (v *parseTreeVisitor) visitNegativeNumber(ctx *slq.ExprContext, lit *slq.LiteralContext) error {
+	node := &LiteralNode{typ: LiteralAnyNumber}
+	node.ctx = ctx
+	node.text = "-" + lit.GetText()
+	if err := node.SetParent(v.cur); err != nil {
+		return err
+	}
 	return v.cur.AddChild(node)
 }
 

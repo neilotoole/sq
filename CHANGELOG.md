@@ -15,6 +15,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Added
 
+- [#1497]: SLQ supports unary minus and plus on any expression, such as `-.amount`, `-(1 + 2)` or
+  `-sum(.amount)`. Previously only a number, such as `-1`, could be negated; other uses failed with
+  `unknown node type`. The `~` and `!` unary operators are not supported, and now fail with
+  `unsupported operator`.
 - [#1483]: A new `uuid` column kind. `sq` now detects a column of UUIDs when ingesting CSV, TSV,
   JSON and XLSX data, and reads native UUID columns as `uuid`. When it creates a table, e.g. on
   `--insert` into a new table, it uses `UUID` on Postgres, DuckDB and ClickHouse,
@@ -80,6 +84,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   shows `sq` in the Source column, you installed from that bucket. To switch, run
   `scoop uninstall sq`, then `scoop bucket rm sq`, then `scoop install sq`. See
   [install](https://sq.io/docs/install#windows).
+- ☢️ [#1497]: SLQ no longer accepts whitespace inside a selector, so `.actor .first_name`, which ran
+  as `.actor.first_name`, now fails with `unexpected whitespace before '.first_name'`. A missing `,`
+  no longer goes unnoticed. The same applies to a handle and its table, such as `@sakila .actor`; to
+  an `order_by` direction suffix, such as `order_by(.actor_id -)`; and to the value of
+  [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was accepted
+  as `sakila.public`. Write these without the whitespace: `.actor.first_name`, `@sakila.actor`,
+  `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now start a line or
+  follow whitespace. `.actor#note` at the end of a line in a multi-line query ran as `.actor`
+  followed by a comment, and `@sakila.actor;#note` ran because everything after the `;` was ignored.
+  Both now fail with `unexpected '#'`. Write `.actor #note`. Likewise, a `--src.schema` value with a
+  trailing `;`, an alias or a second element, such as `sakila;`, `sakila:x` or `sakila, .x`, ran as
+  `sakila`, and now fails with `unexpected ';'`, `unexpected ':x'` or `unexpected ','`.
 
 ### Fixed
 
@@ -197,6 +213,22 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b --overview`, parsed both sources' table definitions at the same time, with a
   parser that isn't safe for concurrent use. This data race could corrupt the parser's shared
   state. `sq` now parses one statement at a time.
+- [#1497]: An [SLQ query](https://sq.io/docs/query) with extra tokens after a complete segment
+  ran without them and exited 0. For example, `@sakila.actor .first_name`, which is missing a
+  `|`, returned the whole `actor` table, and `@sakila.actor; garbage` ignored everything after the
+  `;`. These queries now fail with a syntax error that names the first unexpected token. An
+  expression with an extra value, such as `.first_name "x"`, also fails in the parser, rather than
+  producing invalid SQL. A second statement after a `;` now fails with
+  `multiple statements are not supported`. A trailing `;` is still accepted.
+- [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
+  `unexpected '#'`. A comment now runs to the end of the line or of the input. A query that is only
+  a comment fails with `query string is empty`. A comment also ends at the end of its query
+  argument, so in `sq '@sakila.actor # note' '| .first_name'`, the `| .first_name` still applies.
+- [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a
+  syntax error.
+- [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
+  `--` in the SQL, which starts a SQL comment. The rest of the query was ignored, so `sq` could
+  return wrong results with no error.
 - [#1544]: An empty or whitespace-only query argument made `sq` panic. `sq ''` now fails with
   `query string is empty`, and an empty argument before the query, as in `sq '' '@src.actor'`, is
   ignored.
@@ -2054,6 +2086,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1481]: https://github.com/neilotoole/sq/pull/1481
 [#1483]: https://github.com/neilotoole/sq/issues/1483
 [#1487]: https://github.com/neilotoole/sq/issues/1487
+[#1497]: https://github.com/neilotoole/sq/issues/1497
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
 [#1501]: https://github.com/neilotoole/sq/issues/1501
@@ -2063,6 +2096,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1514]: https://github.com/neilotoole/sq/issues/1514
 [#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
+[#1530]: https://github.com/neilotoole/sq/issues/1530
 [#1537]: https://github.com/neilotoole/sq/issues/1537
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [#1561]: https://github.com/neilotoole/sq/issues/1561
