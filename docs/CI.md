@@ -574,7 +574,7 @@ hang. Each target checks that, plus the function's own invariants:
 | ----------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
 | `libsq/ast`             | `FuzzParse`              | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query        |
 | `libsq/ast`             | `FuzzParseCatalogSchema` | `catalog.schema` round-trips when re-quoted                                          |
-| `libsq/source/location` | `FuzzParse`              | no URL password in `Parse` errors or in `Redact` / `RedactLiteral` output            |
+| `libsq/source/location` | `FuzzParse`              | no password or secret query value in `Parse` errors or in redacted output            |
 | `libsq/source`          | `FuzzHandle`             | validators agree; specific diagnoses; `ParseTableHandle` output round-trips          |
 | `libsq/source`          | `FuzzSuggestHandle`      | the handle suggested for any location is valid and not taken                         |
 | `libsq/core/secret`     | `FuzzPlaceholders`       | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders      |
