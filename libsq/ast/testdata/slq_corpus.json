@@ -144,6 +144,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor | .first_name :given_name",
+    "result": "line 1, col 22: unexpected whitespace before ':'"
+  },
+  {
     "query": ".actor | .first_name == \"BOB\"",
     "result": "ok"
   },

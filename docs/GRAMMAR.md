@@ -338,7 +338,8 @@ a redesigned `alias` rule.
 - Whitespace is not allowed between the parts of a compound selector
   (`.actor.first_name`), between a handle and its table (`@sakila.actor`),
   between an `order_by` term and its direction suffix
-  (`order_by(.actor_id-)`), or around an alias's colon (`.first_name:given`). The lexer can't enforce this, since it skips
+  (`order_by(.actor_id-)`), or around an alias's colon
+  (`.first_name:given`). The lexer can't enforce this, since it skips
   whitespace, so `libsq/ast` checks the token positions after parsing
   (`parsecheck.go`). `.actor .first_name` is an error, not
   `.actor.first_name`.
@@ -454,9 +455,8 @@ A non-exhaustive list of things that have bitten contributors:
 - **Whitespace inside a selector.** `WS` is skipped, so the grammar reads
   `.actor .first_name` as `.actor.first_name`, `@sakila .actor` as
   `@sakila.actor`, `order_by(.v -)` as `order_by(.v-)`, and `.v : x` as
-  `.v:x`. `libsq/ast`
-  checks the parse tree for this, and for a second statement, in
-  `parsecheck.go`.
+  `.v:x`. `libsq/ast` checks the parse tree for this, and for a second
+  statement, in `parsecheck.go`.
 - **`IDNUM` vs `NUMBER` order.** `3e4` matches both at the same length, so
   `IDNUM` must be defined after `NUMBER`, or `3e4` isn't a number.
 - **Rendering adjacent minus signs.** The renderer joins an expression's
