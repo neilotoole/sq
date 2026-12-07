@@ -2,8 +2,11 @@ package diff
 
 import (
 	"context"
+	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -11,6 +14,12 @@ import (
 // src2.table2.
 //
 // If differences are found, hasDiffs returns true.
+//
+// A table that exists in only one of the sources is diffed against an empty
+// table. If the table exists in neither source, an error is returned: there's
+// nothing to compare, and the diff mustn't pass as finding no differences.
+// Likewise, if a table is listed by its source's metadata, but its data query
+// fails as not found, an error is returned.
 //
 // Contrast with [ExecSourceDiff], which diffs two sources.
 func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
@@ -24,6 +33,21 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs []*diffdoc.Differ
 	)
 
+	// Without a data diff, nothing queries the tables, so check here that the
+	// table exists in at least one source. The metadata cache returns nil
+	// metadata, and no error, for a table that doesn't exist. Any other error is
+	// left to the differs below, which fetch the same (cached) metadata.
+	//
+	// With a data diff, the data queries decide instead (see diffTableData),
+	// because a relation can be queryable without table metadata: SQLite's
+	// sqlite_schema, for example.
+	if !elems.Data {
+		md1, md2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2)
+		if mdErr == nil && md1 == nil && md2 == nil {
+			return false, errTableNotFoundEither(td1, td2)
+		}
+	}
+
 	if elems.Schema {
 		doc := diffdoc.NewUnifiedDoc(
 			diffdoc.Titlef(cfg.Colors, "sq diff --schema %s %s", td1.String(), td2.String()),
@@ -35,9 +59,68 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	}
 
 	if elems.Data {
-		differ := differForTableData(cfg, false, td1, td2)
+		listed := tableListingPair(ctx, cfg, src1, table1, src2, table2)
+		differ := differForTableData(cfg, false, td1, td2, listed)
 		differs = append(differs, differ)
 	}
 
 	return diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
+}
+
+// tableListingPair reports whether src1's metadata lists table1, and whether
+// src2's lists table2. If the table names can't be fetched, both tables are
+// reported as unlisted, so that a table that isn't found is treated as empty,
+// as for a table that only one source has.
+//
+// Names are matched ignoring ASCII case (see [equalFoldASCII]). Some engines,
+// such as SQLite and DuckDB, resolve a table name case-insensitively even when
+// it's quoted, so "broken" names a listed view "Broken". On an engine that
+// resolves names exactly, a name that differs from a listed table only in
+// ASCII case is also treated as listed: if it isn't found, that's reported as
+// an error, rather than diffing the table as empty.
+func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
+	src2 *source.Source, table2 string,
+) tableListing {
+	tbls1, tbls2, err := cfg.Run.MDCache.TableNamesPair(ctx, src1, src2)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Diff: could not fetch table names; treating tables as unlisted",
+			lga.Left, src1.Handle, lga.Right, src2.Handle, lga.Err, err)
+		return tableListing{}
+	}
+
+	return tableListing{
+		left:  containsFoldASCII(tbls1, table1),
+		right: containsFoldASCII(tbls2, table2),
+	}
+}
+
+// containsFoldASCII reports whether names contains name, ignoring ASCII case.
+func containsFoldASCII(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(s string) bool {
+		return equalFoldASCII(s, name)
+	})
+}
+
+// equalFoldASCII reports whether a and b are equal, ignoring case for ASCII
+// letters only. Any other byte, including every byte of a non-ASCII rune, must
+// match exactly. This is how SQLite and DuckDB compare identifiers, and it
+// differs from [strings.EqualFold], which applies Unicode case folding: that
+// equates U+212A KELVIN SIGN with "K", which SQLite treats as distinct names.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }

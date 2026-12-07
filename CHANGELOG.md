@@ -156,6 +156,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `postgres://alice smith:pw@db/sakila`. The password is now shown as `xxxxx`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
+- [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
+  failed as not found, such as a SQLite view of a dropped table. When the other side was also empty
+  or missing, `sq diff` reported no differences and exited 0 without comparing the table. It now
+  reports an error and exits 2. This affected `sq diff @a @b --data` and `sq diff @a.t @b.t --data`.
+  For `sq diff @a.t @b.t`, a name that differs from a listed table only in case counts as listed,
+  since SQLite and DuckDB resolve such names to the same table. On Postgres, for example, diffing
+  `actor` when only `Actor` exists is now an error rather than an empty table. Likewise, diffing a
+  table that exists in neither source, such as `sq diff @a.nope @b.nope`, exited 0, and now exits 2.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
