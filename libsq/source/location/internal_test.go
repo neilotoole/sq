@@ -1,6 +1,7 @@
 package location
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -640,6 +641,8 @@ func FuzzParse(f *testing.F) {
 		"rqlite://alice:s3cretpw@[::1",
 		"postgres://alice:s3cretpw@host:5432/db?sslpassword=pa55word",
 		"postgres://alice:${keyring:pw}@host/db",
+		"postgres://alice@host:99999999999999999999/db?sslpassword=pa55word",
+		"https://host/data.csv?api_key=k3yk3yk3y&x=1",
 	} {
 		f.Add(loc)
 	}
@@ -651,20 +654,18 @@ func FuzzParse(f *testing.F) {
 			require.Equal(t, loc, fields.Loc)
 		}
 
-		pw := distinctivePassword(loc)
-		if pw == "" {
-			return
-		}
 		parseErrText := func(loc string) string {
 			if _, err := Parse(loc); err != nil {
 				return err.Error()
 			}
 			return ""
 		}
-		require.False(t, leaksPassword(parseErrText, loc, pw), "Parse error leaks the password")
-		require.False(t, leaksPassword(RedactLiteral, loc, pw), "RedactLiteral leaks the password")
-		if !strings.Contains(loc, "${") {
-			require.False(t, leaksPassword(Redact, loc, pw), "Redact leaks the password")
+		for _, secret := range distinctiveSecrets(loc) {
+			require.False(t, leaksPassword(parseErrText, loc, secret), "Parse error leaks a secret")
+			require.False(t, leaksPassword(RedactLiteral, loc, secret), "RedactLiteral leaks a secret")
+			if !strings.Contains(loc, "${") {
+				require.False(t, leaksPassword(Redact, loc, secret), "Redact leaks a secret")
+			}
 		}
 	})
 }
@@ -700,38 +701,65 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 // urlSchemePattern matches a URL scheme (RFC 3986 section 3.1), or empty.
 var urlSchemePattern = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*)?$`)
 
-// distinctivePassword returns the password in loc's URL userinfo, or
-// empty if loc has none. The userinfo is found textually (the text
-// between "://" and the last '@' after it, which must contain no '/',
-// '?' or '#'), not with url.Parse, so that a password is still found in
-// a location url.Parse rejects, such as one with a bad port. The text
-// before "://" must be a URL scheme, or empty: otherwise loc is more
-// likely a file path, such as "/a://b:c@d", than a URL. To keep
-// FuzzParse free of false positives, it also returns empty unless the
-// password is unlikely to appear in output for any other reason: it
-// must be at least six bytes, contain both a letter and a digit, and
-// occur exactly once in loc.
-func distinctivePassword(loc string) string {
+// distinctiveSecrets returns the secrets in loc, if it is a URL: the
+// password in its userinfo, and the value of each query parameter that
+// IsSecretQueryParam reports as secret. The text before "://" must be a
+// URL scheme, or empty: otherwise loc is more likely a file path, such
+// as "/a://b:c@d", than a URL.
+//
+// Both are found textually, not with url.Parse, so that a secret is
+// still found in a location url.Parse rejects, such as one with a bad
+// port. The userinfo is the text between "://" and the last '@' after
+// it, which must contain no '/', '?' or '#'; a file DB location such as
+// "sqlite3://a:b@c" is a file path, so it has none. The query is the
+// text after the first '?' that precedes any '#', up to that '#'. It is
+// split as url.ParseQuery splits it: into pairs on '&', each split at
+// its first '=', and a pair containing ';' is dropped. So in
+// "?x=a?token=b" the only key is "x".
+//
+// To keep FuzzParse free of false positives, a secret is returned only
+// if it is unlikely to appear in output for any other reason: it must
+// be at least six bytes, contain both a letter and a digit, contain no
+// percent-encoding, and occur exactly once in loc.
+func distinctiveSecrets(loc string) []string {
 	scheme, rest, ok := strings.Cut(loc, "://")
-	if !ok || !urlSchemePattern.MatchString(scheme) || isFileDBScheme(scheme) {
-		// Not a URL, or a file DB location such as "sqlite3://a:b@c",
-		// which is a file path with no userinfo.
-		return ""
+	if !ok || !urlSchemePattern.MatchString(scheme) {
+		return nil
 	}
-	at := strings.LastIndexByte(rest, '@')
-	if at < 0 {
-		return ""
+
+	var candidates []string
+	if at := strings.LastIndexByte(rest, '@'); at >= 0 && !isFileDBScheme(scheme) {
+		if userinfo := rest[:at]; !strings.ContainsAny(userinfo, "/?#") {
+			if _, pw, ok := strings.Cut(userinfo, ":"); ok {
+				candidates = append(candidates, pw)
+			}
+		}
 	}
-	userinfo := rest[:at]
-	if strings.ContainsAny(userinfo, "/?#") {
-		return ""
+	beforeFragment, _, _ := strings.Cut(rest, "#")
+	if _, query, ok := strings.Cut(beforeFragment, "?"); ok {
+		for _, kv := range strings.Split(query, "&") {
+			key, val, ok := strings.Cut(kv, "=")
+			if !ok || strings.Contains(kv, ";") {
+				continue
+			}
+			if unescaped, err := url.QueryUnescape(key); err == nil {
+				key = unescaped
+			}
+			if IsSecretQueryParam(key) {
+				candidates = append(candidates, val)
+			}
+		}
 	}
-	_, pw, ok := strings.Cut(userinfo, ":")
-	if !ok || len(pw) < 6 || strings.Count(loc, pw) != 1 {
-		return ""
+
+	var secrets []string
+	for _, c := range candidates {
+		if len(c) < 6 || strings.Count(loc, c) != 1 || strings.ContainsAny(c, "%+") {
+			continue
+		}
+		if !strings.ContainsFunc(c, unicode.IsLetter) || !strings.ContainsFunc(c, unicode.IsDigit) {
+			continue
+		}
+		secrets = append(secrets, c)
 	}
-	if !strings.ContainsFunc(pw, unicode.IsLetter) || !strings.ContainsFunc(pw, unicode.IsDigit) {
-		return ""
-	}
-	return pw
+	return secrets
 }

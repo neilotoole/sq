@@ -590,8 +590,9 @@ Each target sits next to the table test it is seeded from, sharing that test's c
 workflow (`fuzz.yml`, Sunday 02:41 UTC) runs the fuzzing engine: [`scripts/fuzz.sh`](../scripts/fuzz.sh)
 finds every `Fuzz*` under `./libsq` with `go test -list` (skipping the vendored go-udiff copy)
 and runs each for five minutes. The engine's corpus of interesting inputs (`GOCACHE/fuzz`) is
-cached between runs, so each week continues where the last left off. A manual dispatch takes the
-time per target as an input.
+cached between runs, so each week continues where the last left off. It is saved even when a
+target fails. A manual dispatch takes the time per target as an input; targets run one after
+another, so the whole run takes that times the number of targets.
 
 `make fuzz` runs the same script locally, one minute per target; `FUZZTIME=10s make fuzz`
 shortens it. To fuzz one target:

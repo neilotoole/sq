@@ -383,6 +383,14 @@ func TestParseErrorRedaction(t *testing.T) {
 		// An unescaped ':' in the password: the part before it was shown.
 		"postgres://alice smith:s3cretpw:xyz@db/sakila",
 		"postgres://alice:xyz:s3cretpw@db:99999999999999999999/sakila",
+		// A secret query parameter other than "password": the
+		// best-effort redactor masked only "password=" and its short
+		// forms.
+		"postgres://alice@db:99999999999999999999/sakila?sslpassword=s3cretpw",
+		"postgres://alice@db:99999999999999999999/sakila?sslmode=require&ssl%70assword=s3cretpw",
+		"sqlserver://alice@db:99999999999999999999?database=sakila&access_token=s3cretpw",
+		"https://db:99999999999999999999/data.csv?api_key=s3cretpw#top",
+		"https://db:99999999999999999999/a&b=c.csv?token=s3cretpw",
 	}
 	for _, loc := range locs {
 		t.Run(tu.Name(location.RedactLiteral(loc)), func(t *testing.T) {

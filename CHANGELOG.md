@@ -151,9 +151,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
   `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal
   such as `"_a"` also keeps its leading underscore, rather than showing `a`.
-- [#1537]: [`sq add`](https://sq.io/docs/cmd/add) showed the password in its error message for a
-  location whose username or password contains a space, such as
-  `postgres://alice smith:pw@db/sakila`. The password is now shown as `xxxxx`.
+- [#1537]: [`sq add`](https://sq.io/docs/cmd/add) could show a password in its error message for
+  an invalid location: for example, when the username contains a space
+  (`postgres://alice smith:pw@db/sakila`), when the port is out of range, or when the password is
+  in a query parameter such as `sslpassword`. The password is now shown as `xxxxx`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it

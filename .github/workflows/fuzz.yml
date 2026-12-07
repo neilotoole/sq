@@ -13,6 +13,8 @@ name: Fuzz
 #
 # The fuzzing engine's own corpus (the interesting inputs it found, kept in
 # GOCACHE/fuzz) is cached between runs, so each week continues from the last.
+# It is saved even when a target fails, so the other targets' progress is
+# kept.
 on:
   schedule:
     - cron: "41 2 * * 0" # Weekly, Sunday.
@@ -20,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "How long to fuzz each target (go test -fuzztime), e.g. 30s or 10m"
+        description: "How long to fuzz each target (go test -fuzztime), e.g. 30s or 10m. Targets run one after another, so the whole run takes this times the number of targets, plus a few minutes."
         default: "5m"
 
 concurrency:
@@ -36,7 +38,11 @@ env:
 jobs:
   fuzz:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # The run takes FUZZTIME times the number of targets. Go's fuzzer
+    # already fails a single input that hangs, so this only needs to stop
+    # a run that is stuck some other way; it is GitHub's maximum, leaving
+    # room for a long dispatch.
+    timeout-minutes: 360
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -54,9 +60,11 @@ jobs:
         run: echo "dir=$(go env GOCACHE)/fuzz" >> "$GITHUB_OUTPUT"
 
       # A cache entry is immutable, so each run saves under a new key, and
-      # the next run restores the newest one by prefix.
-      - name: Cache the fuzz corpus
-        uses: actions/cache@v6
+      # the next run restores the newest one by prefix. Restore and save are
+      # separate steps because actions/cache saves only when the job
+      # succeeds, which would discard a failed run's corpus.
+      - name: Restore the fuzz corpus
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.gocache.outputs.dir }}
           key: fuzz-corpus-${{ github.run_id }}
@@ -70,6 +78,13 @@ jobs:
           # weekly value here.
           FUZZTIME: ${{ github.event.inputs.fuzztime || '5m' }}
         run: bash scripts/fuzz.sh
+
+      - name: Save the fuzz corpus
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: fuzz-corpus-${{ github.run_id }}
 
       - name: Collect failing inputs
         if: failure()

@@ -310,6 +310,7 @@ func FuzzParseTime(f *testing.F) {
 		f.Add(tc.in)
 	}
 	f.Add("2023-03-01")
+	f.Add("2018-11-04") // Midnight skipped by DST in America/Sao_Paulo.
 	f.Add("0000-01-01T00:00:00Z")
 	f.Add("9999-12-31T23:59:59.999+14:00")
 
@@ -345,9 +346,13 @@ func FuzzParseTime(f *testing.F) {
 		ld, ldErr := timez.ParseLocalDate(s)
 		if ldErr == nil {
 			require.Equal(t, time.Local, ld.Location())
+			// Compare dates, not instants. In a zone where a DST change
+			// skips midnight, such as America/Sao_Paulo on 2018-11-04,
+			// the "midnight" Go returns is 23:00 the day before, and
+			// that date then parses to 00:00 on that day.
 			ld2, err := timez.ParseLocalDate(ld.Format(time.DateOnly))
 			require.NoError(t, err)
-			require.True(t, ld.Equal(ld2), "want %s, got %s", ld, ld2)
+			require.Equal(t, ld.Format(time.DateOnly), ld2.Format(time.DateOnly))
 		}
 
 		got, err := timez.ParseDateOrTimestampUTC(s)

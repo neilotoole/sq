@@ -858,19 +858,69 @@ var redactRawUserinfo = regexp.MustCompile(`(^|[:/@])([^:/?@]*):[^:/?#]+@`)
 // strings. Case-insensitive; stops at ; & or whitespace.
 var redactRawDSNPw = regexp.MustCompile(`(?i)(\b(?:pwd|password|passwd|pw)\s*=)\s*[^;&\s]+`)
 
+// redactRawQueryKey matches the "key=" of a "key=value" pair after a
+// '?', '&' or ';' separator, capturing the key. It stops at the '=', so
+// it never consumes a value, and a value with an embedded "?key=" can't
+// hide the pair that follows it.
+var redactRawQueryKey = regexp.MustCompile(`[?&;]([^=?&;#]+)=`)
+
 // redactBestEffort applies regex-based credential masking to inputs
 // that the structured parsers (url.ParseRequestURI / dburl.Parse) could
-// not handle. It catches the URL userinfo "user:pw@" pattern and the
-// common DSN/ODBC "PWD=value" form. Other credential-bearing shapes
-// will pass through unmasked — when that matters, fix the upstream
-// parser, don't rely on this. The goal is "don't leak inline passwords
-// in error messages and log lines when the loc is malformed enough
-// that the structured redactors give up".
+// not handle. It catches the URL userinfo "user:pw@" pattern, the
+// common DSN/ODBC "PWD=value" form, and the value of any query
+// parameter that IsSecretQueryParam reports as secret, such as
+// "?sslpassword=value". Other credential-bearing shapes will pass
+// through unmasked: when that matters, fix the upstream parser, don't
+// rely on this. The goal is "don't leak inline passwords in error
+// messages and log lines when the loc is malformed enough that the
+// structured redactors give up".
 func redactBestEffort(loc string) string {
+	// Order matters. The userinfo patterns go first: masking a query
+	// value can remove the '@' they need, as in "a:pw&token=x@db". The
+	// DSN pattern goes last: its match can consume the "?key=" that
+	// marks the start of a secret query value.
 	loc = redactRawURLUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
 	loc = redactRawUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
+	loc = redactRawSecretQueryValues(loc)
 	loc = redactRawDSNPw.ReplaceAllString(loc, "${1}xxxxx")
 	return loc
+}
+
+// redactRawSecretQueryValues masks the value of each "key=value" pair
+// in loc whose key IsSecretQueryParam reports as secret. A value runs
+// to the next '&', ';' or '#'. The key is trimmed and unescaped before
+// the check, so "ssl%70assword" counts as "sslpassword".
+func redactRawSecretQueryValues(loc string) string {
+	var sb strings.Builder
+	last := 0 // End of the text already copied to sb.
+	for _, m := range redactRawQueryKey.FindAllStringSubmatchIndex(loc, -1) {
+		if m[0] < last {
+			// This "key=" is inside a value that is already masked.
+			continue
+		}
+		key := strings.TrimSpace(loc[m[2]:m[3]])
+		if unescaped, err := url.QueryUnescape(key); err == nil {
+			key = unescaped
+		}
+		if !IsSecretQueryParam(key) {
+			continue
+		}
+		valEnd := len(loc)
+		if i := strings.IndexAny(loc[m[1]:], "&;#"); i >= 0 {
+			valEnd = m[1] + i
+		}
+		if valEnd == m[1] {
+			continue // Empty value.
+		}
+		sb.WriteString(loc[last:m[1]])
+		sb.WriteString("xxxxx")
+		last = valEnd
+	}
+	if last == 0 {
+		return loc
+	}
+	sb.WriteString(loc[last:])
+	return sb.String()
 }
 
 // IsSecretQueryParam reports whether the URL query parameter key
