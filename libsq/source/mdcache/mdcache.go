@@ -183,11 +183,11 @@ func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, e
 		return nil, err
 	}
 
+	// A not-found error isn't reported as an empty list: the source exists, so
+	// the error is for the catalog query, and an empty list would present every
+	// table as absent.
 	tbls, err := drvr.ListTableNames(ctx, db, "", true, true)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	return tbls, nil

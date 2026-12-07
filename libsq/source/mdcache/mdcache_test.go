@@ -2,12 +2,18 @@ package mdcache_test
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
@@ -437,4 +443,46 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	require.Error(t, err)
 	require.Nil(t, md)
 	require.Contains(t, err.Error(), "gone")
+}
+
+// TestCache_TableNames_notExist verifies that TableNames returns an error, not
+// an empty list, when listing the source's tables fails as not found. An empty
+// list would present every table in the source as absent, so that sq diff
+// would treat a table that can't be read as empty. See #1563.
+//
+// The source is rqlite, pointed at a local fake server that answers the
+// catalog query (on sqlite_master) with rqlite's "no such table" error, which
+// the rqlite driver reports as a not-found error, and answers any other query,
+// such as the ping, with a single row.
+func TestCache_TableNames_notExist(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/db/query" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(r.URL.RawQuery+string(body), "sqlite_master") {
+			_, _ = w.Write([]byte(`{"results":[{"error":"no such table: sqlite_master"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"columns":["1"],"types":["integer"],"values":[[1]]}]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@fake_rq",
+		Type:     drivertype.Rqlite,
+		Location: "rqlite://" + server.Listener.Addr().String() + "?disableClusterDiscovery=true",
+	}
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(src))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	names, err := c.TableNames(th.Context, src.Handle)
+	require.Error(t, err)
+	require.Nil(t, names)
+	require.True(t, errz.Has[*driver.NotExistError](err), "want the driver's not-found error: %v", err)
 }
