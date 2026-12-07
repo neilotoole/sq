@@ -629,8 +629,8 @@ func TestRedact_BestEffortFallbackOnMalformed(t *testing.T) {
 
 // FuzzParse checks Parse on arbitrary input: it returns fields or an
 // error, never both and never neither, and it doesn't panic. When loc
-// carries a URL password, neither Parse's error nor the redacted forms
-// of loc may contain it.
+// carries a URL password or a secret query value, neither Parse's error
+// nor the redacted or short forms of loc may contain it.
 func FuzzParse(f *testing.F) {
 	for _, tc := range parseTestCases {
 		f.Add(tc.loc)
@@ -663,8 +663,10 @@ func FuzzParse(f *testing.F) {
 		for _, secret := range distinctiveSecrets(loc) {
 			require.False(t, leaksPassword(parseErrText, loc, secret), "Parse error leaks a secret")
 			require.False(t, leaksPassword(RedactLiteral, loc, secret), "RedactLiteral leaks a secret")
+			require.False(t, leaksPassword(ShortLiteral, loc, secret), "ShortLiteral leaks a secret")
 			if !strings.Contains(loc, "${") {
 				require.False(t, leaksPassword(Redact, loc, secret), "Redact leaks a secret")
+				require.False(t, leaksPassword(Short, loc, secret), "Short leaks a secret")
 			}
 		}
 	})

@@ -219,6 +219,9 @@ func TestShort(t *testing.T) {
 		// An unknown scheme takes the best-effort fallback, which masks a
 		// literal secret query value.
 		{loc: "rqlites://host/data?token=p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
+		{loc: "rqlites://host/data?token=ab;p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
+		{loc: "rqlites://alice:pw=p_ssW0rd@db/sakila", want: "rqlites://alice:xxxxx@db/sakila"},
+		{loc: "rqlites://host/data?caption=a?token=b", want: "rqlites://host/data?caption=a?token=b"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
@@ -308,6 +311,10 @@ func TestShort_Placeholders(t *testing.T) {
 			// made up entirely of placeholders.
 			loc:  "rqlites://host/data?token=${keyring:demo}",
 			want: "rqlites://host/data?token=${keyring:demo}",
+		},
+		{
+			loc:  "rqlites://host/data?password=${keyring:demo}#section",
+			want: "rqlites://host/data?password=${keyring:demo}#section",
 		},
 		{
 			loc:  "rqlite://alice:${env:RQ_PW}@localhost:4001",
@@ -741,6 +748,32 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			name: "query-shaped path unchanged in fallback",
 			loc:  "rqlites://host/report;token=summary.csv",
 			want: "rqlites://host/report;token=summary.csv",
+		},
+		{
+			// By URL rules, the only key is "caption".
+			name: "query-shaped value unchanged in fallback",
+			loc:  "rqlites://host/data?caption=section?token=overview",
+			want: "rqlites://host/data?caption=section?token=overview",
+		},
+		{
+			name: "placeholder password query value and fragment kept in fallback",
+			loc:  "rqlites://host/data?password=${keyring:demo}#section",
+			want: "rqlites://host/data?password=${keyring:demo}#section",
+		},
+		{
+			name: "secret query value with semicolon masked whole in fallback",
+			loc:  "rqlites://host/data?token=ab;cd12",
+			want: "rqlites://host/data?token=xxxxx",
+		},
+		{
+			name: "password= in userinfo password keeps host in fallback",
+			loc:  "rqlites://alice:pw=abc@db/sakila",
+			want: "rqlites://alice:xxxxx@db/sakila",
+		},
+		{
+			name: "password= in path masked in fallback",
+			loc:  "rqlites://host/x;password=abc12",
+			want: "rqlites://host/x;password=xxxxx",
 		},
 		{
 			name: "placeholder secret query value in DSN kept verbatim",
