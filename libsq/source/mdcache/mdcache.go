@@ -4,6 +4,7 @@ package mdcache
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
@@ -183,11 +184,11 @@ func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, e
 		return nil, err
 	}
 
+	// A not-found error isn't reported as an empty list: the source exists, so
+	// the error is for the catalog query, and an empty list would present every
+	// table as absent.
 	tbls, err := drvr.ListTableNames(ctx, db, "", true, true)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	return tbls, nil
@@ -215,11 +216,12 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.S
 		return nil, err
 	}
 
+	// Unlike the table fetches, a not-found error isn't reported as nil
+	// metadata: the source exists, so the error is for something in it, such
+	// as a SQLite view whose underlying table was dropped. Nil metadata would
+	// present the source as empty.
 	md, err := grip.SourceMetadata(ctx, false)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil //nolint:nilnil
-		}
 		return nil, err
 	}
 	return md, nil
@@ -260,18 +262,61 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 		return val1, val2, errz.Combine(err1, err2)
 	}
 
-	// We've got neither. Fetch both in parallel.
+	// We've got neither. Fetch both in parallel. The first failure cancels the
+	// other fetch, so that the error isn't held up by it. But the cache keeps
+	// each fetch's result, errors included, and a fetch that ended because of
+	// that cancellation would stay cached as failed. Its error can't be told
+	// apart from a real one: the context's cause is the first fetch's error,
+	// and a canceled fetch can return that cause, wrapped or as is. So each
+	// fetch that fails claims to be first, and the first to claim it failed
+	// before any cancellation. Its error is returned, and the other fetch's
+	// entry, if that fetch failed too, is removed from the cache, so that a
+	// later fetch of that key retries it.
+	const (
+		noneFailed = iota
+		key1Failed
+		key2Failed
+	)
+	var (
+		firstFailed atomic.Int32
+		err1, err2  error
+	)
 	g, gCtx := errgroup.WithContext(ctx)
+	ch1 := make(chan V, 1)
 	g.Go(func() error {
-		var gErr error
-		val1, gErr = c.Get(gCtx, key1)
+		v, gErr := c.Get(gCtx, key1)
+		if gErr != nil {
+			firstFailed.CompareAndSwap(noneFailed, key1Failed)
+		}
+		ch1 <- v
+		err1 = gErr
 		return gErr
 	})
+	ch2 := make(chan V, 1)
 	g.Go(func() error {
-		var mdErr error
-		val2, mdErr = c.Get(gCtx, key2)
-		return mdErr
+		v, gErr := c.Get(gCtx, key2)
+		if gErr != nil {
+			firstFailed.CompareAndSwap(noneFailed, key2Failed)
+		}
+		ch2 <- v
+		err2 = gErr
+		return gErr
 	})
-	err = g.Wait()
-	return val1, val2, err
+	_ = g.Wait()
+	val1, val2 = <-ch1, <-ch2
+
+	switch firstFailed.Load() {
+	case key1Failed:
+		if err2 != nil && ctx.Err() == nil {
+			c.Delete(ctx, key2)
+		}
+		return val1, val2, err1
+	case key2Failed:
+		if err1 != nil && ctx.Err() == nil {
+			c.Delete(ctx, key1)
+		}
+		return val1, val2, err2
+	default:
+		return val1, val2, nil
+	}
 }
