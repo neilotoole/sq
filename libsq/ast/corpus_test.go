@@ -120,6 +120,9 @@ var tests = []struct{ in string }{
 	{in: "@named.a"},
 	{Input: ".capitalized"},
 	{in: "not a query"},
+	{in: "@concat" + ".named"},
+	{in: ".named.error |"},
+	{pre: "@field.prefix | "},
 }
 
 func f() {
@@ -130,9 +133,11 @@ func f() {
 	_ = ".joined | " +
 		` + "`.tail`" + `
 	_ = src.Handle + ".suffix | .a"
-	_ = ".prefix | " + src.Handle
+	parse(".prefix | " + src.Handle)
 	_ = "@sprintf.a | join(%s.b, .c)"
+	_ = fmt.Sprintf("@sprintf.a | where(.b == \"%s\")", b)
 	_ = "@like.a | where(like(.b, \"%son\"))"
+	_ = "@escape.a | where(.b == \"x\\\"%s\")"
 	const prefix = ".const | "
 	parse(".error |")
 }
@@ -141,12 +146,15 @@ func f() {
 	require.Equal(t, []string{
 		"@named.a",
 		".capitalized",
+		"@concat.named",
+		".named.error |",
 		"@define.a",
 		".assign",
 		".positional | .a",
 		".joined | .tail",
 		".suffix | .a",
 		`@like.a | where(like(.b, "%son"))`,
+		`@escape.a | where(.b == "x\"%s")`,
 		".error |",
 	}, got)
 }
@@ -160,6 +168,11 @@ func TestExtractCorpus_DocQueries(t *testing.T) {
 		"$ sq --json '@sakila.actor |' '.first_name'\n" +
 		"$ sq '@sakila.actor # note' '| .a'\n" +
 		"$ sq --arg first 'Elvis \"The King\"' '.actor | where(.first_name == $first)'\n" +
+		"$ sq --arg first TOM '.actor | .b'\n" +
+		"$ sq --src '@sakila' '.actor | .c'\n" +
+		"$ sq -o 'my file.csv' '@sakila.film'\n" +
+		"$ sq '.newline'\n" +
+		"'.next line'\n" +
 		"$ sq 'catalog()'\n" +
 		"$ sq inspect '@sakila.actor'\n" +
 		"$ sq 'not a query'\n" +
@@ -172,6 +185,10 @@ func TestExtractCorpus_DocQueries(t *testing.T) {
 		"@sakila.actor | .first_name",
 		"@sakila.actor # note\n| .a",
 		".actor | where(.first_name == $first)",
+		".actor | .b",
+		".actor | .c",
+		"@sakila.film",
+		".newline",
 		"catalog()",
 	}, got)
 }
@@ -216,11 +233,14 @@ var (
 	// corpusDocRe matches the single-quoted args of an sq command in markdown
 	// that has only flags before them, such as sq --json '@sakila.actor' or
 	// sq -o out.csv '@sakila.actor' '| .first_name'. Only --arg, which takes a
-	// name and a value, may have a quoted flag value, so that a quoted query
-	// arg isn't taken for one.
-	corpusDocRe = regexp.MustCompile(`\bsq\s+` +
-		`(?:(?:--arg\s+\S+\s+(?:'[^']*'|[^\s']\S*)|-[-\w.=]+(?:\s+[^\s'-]\S*)?)\s+)*` +
-		`('[^']*'(?:[ \t]+'[^']*')*)`)
+	// name and a value, and the flags in the second alternative may have a
+	// quoted value, so that a quoted query arg after a boolean flag isn't
+	// taken for one.
+	corpusDocRe = regexp.MustCompile(`\bsq\s+(?:(?:` +
+		`--arg\s+\S+\s+(?:'[^']*'|[^\s']\S*)|` +
+		`(?:--src|--src\.schema|-o|--output)\s+(?:'[^']*'|[^\s']\S*)|` +
+		`-[-\w.=]+(?:\s+[^\s'-]\S*)?` +
+		`)\s+)*('[^']*'(?:[ \t]+'[^']*')*)`)
 
 	// corpusDocArgRe matches one single-quoted arg in a corpusDocRe match.
 	corpusDocArgRe = regexp.MustCompile(`'([^']*)'`)
@@ -235,6 +255,10 @@ var (
 	// pattern such as "%son" isn't taken for a verb.
 	corpusFmtRe = regexp.MustCompile(`%[sqdv]`)
 
+	// corpusFmtFuncRe matches the name of a function whose first arg is a
+	// fmt format, such as Sprintf or Errorf.
+	corpusFmtFuncRe = regexp.MustCompile(`(?i)(?:printf|errorf)$`)
+
 	// corpusSLQStringRe matches an SLQ string literal.
 	corpusSLQStringRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 )
@@ -245,10 +269,10 @@ var (
 //   - Each line of grammar/testdata/*.slq.
 //   - In Go test files, a string literal assigned to a field or variable named
 //     in corpusNames, or any string literal containing '|', that starts with
-//     '@' or '.' and isn't a fmt template. Literals joined with '+' count as
+//     '@' or '.' and isn't a fmt format. Literals joined with '+' count as
 //     one. A literal followed by '+' and something other than a literal, or
-//     one ending in '|' assigned to a name not in corpusNames, is skipped as
-//     the start of a query built at runtime.
+//     one ending in '|' bound to a name not in corpusNames, is skipped as the
+//     start of a query built at runtime.
 //   - In the markdown under site/content and skills, and in README.md, the
 //     query of an sq command, its args joined as sq does, that starts with
 //     '@', '.' or a function call.
@@ -262,8 +286,8 @@ func extractCorpus(root string) ([]string, error) {
 		"--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return nil, errz.Wrapf(err, "list repo files: %s", strings.TrimSpace(string(ee.Stderr)))
+		if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+			return nil, errz.Wrapf(err, "list repo files: %s", bytes.TrimSpace(ee.Stderr))
 		}
 		return nil, errz.Wrap(err, "list repo files")
 	}
@@ -371,17 +395,22 @@ func goTestQueries(src []byte) []string {
 			continue
 		}
 
+		// A fmt format, as in fmt.Sprintf(".a | where(.b == \"%s\")", b), or
+		// a template with a verb outside SLQ strings, isn't a query.
+		fmtArg := at(start-1) == token.LPAREN && at(start-2) == token.IDENT &&
+			corpusFmtFuncRe.MatchString(toks[start-2].lit)
 		q := sb.String()
-		if !startsQuery(q) || corpusFmtRe.MatchString(corpusSLQStringRe.ReplaceAllString(q, `""`)) {
+		if !startsQuery(q) || fmtArg || corpusFmtRe.MatchString(corpusSLQStringRe.ReplaceAllString(q, `""`)) {
 			continue
 		}
 
-		assigned := at(start-1) == token.ASSIGN || at(start-1) == token.DEFINE
-		named := (assigned || at(start-1) == token.COLON) &&
-			at(start-2) == token.IDENT && corpusNames[strings.ToLower(toks[start-2].lit)]
-		// A literal ending in '|' assigned to another name, as in
+		// bound is whether the literal is assigned to a name, or is the value
+		// of a field.
+		bound := at(start-1) == token.ASSIGN || at(start-1) == token.DEFINE || at(start-1) == token.COLON
+		named := bound && at(start-2) == token.IDENT && corpusNames[strings.ToLower(toks[start-2].lit)]
+		// A literal ending in '|' bound to another name, as in
 		// const prefix = ".a | ", is the start of a query built at runtime.
-		prefix := assigned && strings.HasSuffix(strings.TrimSpace(q), "|")
+		prefix := bound && strings.HasSuffix(strings.TrimSpace(q), "|")
 		if named || (strings.Contains(q, "|") && !prefix) {
 			queries = append(queries, q)
 		}
