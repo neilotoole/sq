@@ -394,26 +394,19 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 	}
 
 	if first[0] == '@' {
-		// The query starts with a handle, e.g. sq '@my | .person'.
-		// Let's perform some basic checks on it.
-
-		// We split on . because both @my1.person and @my1 need to be checked.
-		dsParts := strings.Split(first, ".")
-
-		handle := dsParts[0]
-		if len(handle) < 2 {
+		// The query starts with a handle, e.g. sq '@my | .person' or sq '@my|.person'.
+		tokens := ast.Tokenize(query)
+		if len(tokens) > 0 && tokens[0].Kind == ast.TokenHandle {
+			// Check that the handle actually exists.
+			if _, err := coll.Get(tokens[0].Text); err != nil {
+				return "", err
+			}
+			return query, nil
+		}
+		if len(first) == 1 {
 			// handle name is too short
-			return "", errz.Errorf("invalid data source: %s", handle)
+			return "", errz.Errorf("invalid data source: %s", first)
 		}
-
-		// Check that the handle actual exists
-		_, err := coll.Get(handle)
-		if err != nil {
-			return "", err
-		}
-
-		// All is good, return the query.
-		return query, nil
 	}
 
 	return query, nil

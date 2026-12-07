@@ -430,6 +430,81 @@ func TestCmdSLQ_CommentEndsAtArg(t *testing.T) {
 	})
 }
 
+// TestCmdSLQ_HandleThenPunctuation verifies that a query starting with a
+// handle followed directly by punctuation (e.g. '|', ';', '#') resolves the
+// handle via the lexer rather than splitting on whitespace/dots. See:
+// https://github.com/neilotoole/sq/issues/1564
+func TestCmdSLQ_HandleThenPunctuation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pipe", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		for _, renderSQL := range []bool{false, true} {
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			if renderSQL {
+				err := tr.Exec("slq", "--render-sql", src.Handle+"|.actor")
+				require.NoError(t, err)
+				require.Contains(t, strings.ToLower(tr.OutString()), "select")
+				continue
+			}
+			err := tr.Exec("slq", "--header=false", "--csv", src.Handle+"|.actor")
+			require.NoError(t, err)
+			require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+		}
+	})
+
+	t.Run("group_handle_pipe", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+		grpSrc := *src
+		grpSrc.Handle = "@grp/sub"
+
+		tr := testrun.New(th.Context, t, nil).Add(grpSrc).Hush()
+		err := tr.Exec("slq", "--header=false", "--csv", grpSrc.Handle+"|.actor")
+		require.NoError(t, err)
+		require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+	})
+
+	t.Run("semicolon_after_handle", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("slq", src.Handle+"; "+src.Handle+".actor")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "multiple statements are not supported")
+	})
+
+	t.Run("hash_without_whitespace", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("slq", src.Handle+"#note")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "unexpected '#'")
+	})
+
+	t.Run("unknown_handle_pipe", func(t *testing.T) {
+		t.Parallel()
+
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		err := tr.Exec("slq", "@nosuch|.actor")
+		require.Error(t, err)
+		require.EqualError(t, err, "unknown source @nosuch")
+	})
+}
+
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 	testCases := []struct {
 		name    string

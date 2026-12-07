@@ -259,6 +259,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   ignored.
 - [#1544]: A query that started with a source handle followed by a newline or tab, such as a
   multi-line query with `@src` alone on the first line, failed with `unknown source`. It now runs.
+- [#1564]: A query starting with a handle followed directly by punctuation (such as `@src|.tbl`,
+  `@src; @src.tbl`, or `@src#note`) included the punctuation in the handle lookup and failed with
+  `unknown source`. It now lexes the leading handle before checking the collection.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2128,6 +2131,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
+[#1564]: https://github.com/neilotoole/sq/issues/1564
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
