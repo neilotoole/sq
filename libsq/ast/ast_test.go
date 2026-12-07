@@ -70,6 +70,18 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 			wantContain: `invalid catalog.schema "sakila #x\n.public": unexpected '#'`,
 		},
 		{
+			// A ';' or an alias would otherwise be silently dropped.
+			in:          "sales;",
+			wantContain: `invalid catalog.schema "sales;": unexpected ';'`,
+		},
+		{in: "sales;;", wantContain: `invalid catalog.schema "sales;;": unexpected ';'`},
+		{in: "sakila.sales;", wantContain: `invalid catalog.schema "sakila.sales;": unexpected ';'`},
+		{in: "sales:x", wantContain: `invalid catalog.schema "sales:x": unexpected ':x'`},
+		{in: "sales :x", wantContain: `invalid catalog.schema "sales :x": unexpected ':x'`},
+		{in: "sakila.sales:x", wantContain: `invalid catalog.schema "sakila.sales:x": unexpected ':x'`},
+		{in: `"sales":"x y"`, wantContain: `invalid catalog.schema "\"sales\":\"x y\"": unexpected ':"x y"'`},
+		{in: "sales:count", wantContain: `invalid catalog.schema "sales:count": unexpected ':count'`},
+		{
 			in:          "日",
 			wantContain: `invalid catalog.schema "日": unexpected '日'`,
 		},
@@ -108,6 +120,8 @@ func TestParseCatalogSchema(t *testing.T) {
 		{in: "sakila.dbo", wantCatalog: "sakila", wantSchema: "dbo"},
 		{in: `"my catalog"."my schema"`, wantCatalog: "my catalog", wantSchema: "my schema"},
 		{in: `"sales#2024"`, wantCatalog: "", wantSchema: "sales#2024"}, // "#" inside quotes isn't a comment
+		{in: `"sales;x"`, wantCatalog: "", wantSchema: "sales;x"},
+		{in: `"sales:x"`, wantCatalog: "", wantSchema: "sales:x"},
 		{in: `"my catalog""."my schema"`, wantErr: true},
 		{in: `"my catalog"."my schema"."my table"`, wantErr: true},
 		{in: `catalog.schema.table`, wantErr: true},

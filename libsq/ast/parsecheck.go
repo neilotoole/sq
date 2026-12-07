@@ -154,6 +154,38 @@ func symbol(node antlr.TerminalNode) antlr.Token {
 	return node.GetSymbol()
 }
 
+// checkCatalogSchema reports the SLQ in stmt, the parse tree of input, that
+// is valid in a query but has no place in a --src.schema value, which
+// ParseCatalogSchema parses as SLQ: a ';', as in "sales;", and an alias, as
+// in "sales:x". Otherwise the value would silently be read as "sales".
+// Comments are reported by checkComments.
+func checkCatalogSchema(stmt slq.IStatementContext, input string) []ParseIssue {
+	var issues []ParseIssue
+	walkParseTree(stmt, func(tree antlr.Tree) {
+		switch node := tree.(type) {
+		case antlr.TerminalNode:
+			if tok := node.GetSymbol(); tok.GetText() == ";" && tok.GetStart() >= 0 {
+				issues = append(issues, newTokenIssue(tok, "unexpected ';'"))
+			}
+		case *slq.AliasContext:
+			start, stop := node.GetStart(), node.GetStop()
+			if start == nil || stop == nil || start.GetStart() < 0 || stop.GetStop() < start.GetStart() {
+				return
+			}
+			iss := newTokenIssue(start, "")
+			runes := []rune(input)
+			if stop.GetStop() >= len(runes) {
+				return
+			}
+			iss.Token = string(runes[start.GetStart() : stop.GetStop()+1])
+			iss.Span.Stop = stop.GetStop()
+			iss.Msg = "unexpected '" + iss.Token + "'"
+			issues = append(issues, iss)
+		}
+	})
+	return issues
+}
+
 // checkComments reports a `#` comment among tokens, the lexer's output for
 // input, that doesn't start a line or follow whitespace, as in `.v#2024`: it
 // is more likely a mistake than a comment, and reading it as one would

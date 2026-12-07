@@ -27,12 +27,12 @@ func Parse(_ *slog.Logger, input string) (*AST, error) {
 	return parse(input, false)
 }
 
-// parse implements Parse. If noComments is true, a `#` comment anywhere in
-// input is a syntax error.
-func parse(input string, noComments bool) (*AST, error) {
+// parse implements Parse. If catalogSchema is true, input is the SLQ that
+// ParseCatalogSchema builds from a --src.schema value: see parseSLQ.
+func parse(input string, catalogSchema bool) (*AST, error) {
 	// REVISIT: We need a better solution for disabling parser logging.
 	log := lg.Discard() // Disable parser logging.
-	ptree, err := parseSLQ(log, input, noComments)
+	ptree, err := parseSLQ(log, input, catalogSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -239,8 +239,9 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 		sel += schemaNameHack
 	}
 
-	// A comment has no place in a catalog.schema value: without this,
-	// "sales#2024" would parse as "sales" followed by a comment.
+	// Parse in catalogSchema mode, so that SLQ with no place in a
+	// catalog.schema value, such as a comment ("sales #2024"), a ';'
+	// ("sales;") or an alias ("sales:x"), is an error rather than dropped.
 	a, err := parse(sel, true)
 	if err != nil {
 		var pe *ParseError

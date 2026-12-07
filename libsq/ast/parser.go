@@ -24,9 +24,10 @@ import (
 var parseMu sync.Mutex
 
 // parseSLQ processes SLQ input text and returns a parse tree. It
-// executes both lexer and parser phases. If noComments is true, a `#`
-// comment anywhere in input is a syntax error.
-func parseSLQ(log *slog.Logger, input string, noComments bool) (*slq.QueryContext, error) {
+// executes both lexer and parser phases. If catalogSchema is true, input is
+// a --src.schema value that ParseCatalogSchema has made into SLQ, and the
+// SLQ that has no place in one is a syntax error: see checkCatalogSchema.
+func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryContext, error) {
 	parseMu.Lock()
 	defer parseMu.Unlock()
 
@@ -56,7 +57,10 @@ func parseSLQ(log *slog.Logger, input string, noComments bool) (*slq.QueryContex
 	issues = append(issues, lexErrs.issues...)
 	issues = append(issues, parseErrs.issues...)
 	issues = append(issues, checkStatement(stmt, input)...)
-	issues = append(issues, checkComments(tokens.GetAllTokens(), input, noComments)...)
+	issues = append(issues, checkComments(tokens.GetAllTokens(), input, catalogSchema)...)
+	if catalogSchema {
+		issues = append(issues, checkCatalogSchema(stmt, input)...)
+	}
 	if len(issues) > 0 {
 		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
 	}

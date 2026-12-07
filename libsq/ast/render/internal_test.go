@@ -126,7 +126,8 @@ func TestWriteExprFragment(t *testing.T) {
 		{fragments: []string{"-1"}, want: "-1"},
 		{fragments: []string{"2", "-", "-1", "-", "-1"}, want: "2- -1- -1"},
 		{fragments: []string{`'x-'`, "-", "-1"}, want: `'x-'- -1`},
-		{fragments: []string{`"x-"`, " = ", "-1"}, want: `"x-" = -1`},
+		{fragments: []string{"-", "-(x)"}, want: "- -(x)"},
+		{fragments: []string{"-", "+1"}, want: "-+1"},
 	}
 
 	for _, tc := range testCases {
