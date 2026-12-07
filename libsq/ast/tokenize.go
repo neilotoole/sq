@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
@@ -210,4 +211,46 @@ func isAlphaWord(s string) bool {
 		}
 	}
 	return true
+}
+
+// EndsInComment reports whether input, the start of an SLQ query, ends
+// inside a `#` comment, so that text appended to it on the same line would
+// be part of the comment. It reports false if input doesn't lex cleanly, as
+// when it ends inside an unclosed string literal: there a `#` isn't a
+// comment, but the lexer's error recovery could make it one.
+func EndsInComment(input string) bool {
+	if input == "" {
+		return false
+	}
+
+	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
+	lex.RemoveErrorListeners()
+	errs := &lexErrorCounter{}
+	lex.AddErrorListener(errs)
+
+	var last antlr.Token
+	for {
+		t := lex.NextToken()
+		if t == nil || t.GetTokenType() == antlr.TokenEOF {
+			break
+		}
+		last = t
+	}
+
+	// The lexer skips whitespace, so last can be a comment that a line
+	// break follows: then the comment has ended.
+	return errs.count == 0 && last != nil &&
+		last.GetTokenType() == slq.SLQLexerLINECOMMENT &&
+		last.GetStop() == utf8.RuneCountInString(input)-1
+}
+
+// lexErrorCounter is an antlr.ErrorListener that counts lexer errors.
+type lexErrorCounter struct {
+	*antlr.DefaultErrorListener
+	count int
+}
+
+// SyntaxError implements antlr.ErrorListener.
+func (c *lexErrorCounter) SyntaxError(antlr.Recognizer, any, int, int, string, antlr.RecognitionException) {
+	c.count++
 }

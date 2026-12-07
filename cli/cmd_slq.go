@@ -387,7 +387,8 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		return "", errz.New(msgEmptyQueryString)
 	}
 	args = trimmed
-	if ast.IsBlank(strings.Join(args, " ")) {
+	query := joinQueryArgs(args)
+	if ast.IsBlank(query) {
 		// The query is only comments, as in sq '# a note'.
 		return "", errz.New(msgEmptyQueryString)
 	}
@@ -412,12 +413,31 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		}
 
 		// All is good, return the query.
-		query := strings.Join(args, " ")
 		return query, nil
 	}
 
-	query := strings.Join(args, " ")
 	return query, nil
+}
+
+// joinQueryArgs joins the query args, as in sq '@src.actor' '| .first_name',
+// into one query. It separates them with a space, unless the query so far
+// ends inside a `#` comment: then it uses a newline, so that the comment
+// ends at the end of its arg, rather than hiding the args after it. A space
+// is kept elsewhere, such as inside a string literal that spans args, as in
+// sq '"a' 'b"'.
+func joinQueryArgs(args []string) string {
+	var sb strings.Builder
+	for i, arg := range args {
+		if i > 0 {
+			if ast.EndsInComment(sb.String()) {
+				sb.WriteByte('\n')
+			} else {
+				sb.WriteByte(' ')
+			}
+		}
+		sb.WriteString(arg)
+	}
+	return sb.String()
 }
 
 // addTextFormatFlags adds the flags for --text format.

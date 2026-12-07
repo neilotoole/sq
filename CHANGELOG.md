@@ -209,7 +209,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `multiple statements are not supported`. A trailing `;` is still accepted.
 - [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
   `unexpected '#'`. A comment now runs to the end of the line or of the input. A query that is only
-  a comment fails with `query string is empty`.
+  a comment fails with `query string is empty`. A comment also ends at the end of its query
+  argument, so in `sq '@sakila.actor # note' '| .first_name'`, the `| .first_name` still applies.
 - [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a
   syntax error.
 - [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
