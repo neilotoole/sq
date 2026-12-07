@@ -532,9 +532,13 @@ type Column struct { //nolint:govet // field alignment
 	// DefaultValue is the column's default, as SQL text from the catalog,
 	// such as 4.99, 'G' or CURRENT_TIMESTAMP. It is empty when the column has
 	// no default. A column declared DEFAULT NULL can report NULL.
+	//
+	// The Oracle driver doesn't report defaults yet, and on ClickHouse this
+	// also holds MATERIALIZED and ALIAS expressions (#1388). Drivers are
+	// moving to one definition (#1491).
 	DefaultValue string `json:"default_value,omitempty" yaml:"default_value,omitempty"`
 
-	// Comment is the column's comment, on an engine that supports one.
+	// Comment is the column's comment, where the driver reports one.
 	Comment string `json:"comment,omitempty" yaml:"comment,omitempty"`
 
 	// Identity is true for an identity column: Postgres GENERATED ... AS
@@ -545,12 +549,14 @@ type Column struct { //nolint:govet // field alignment
 	// rqlite column declared with AUTOINCREMENT.
 	AutoIncrement bool `json:"auto_increment,omitempty" yaml:"auto_increment,omitempty"`
 
-	// Generated is true for a generated (computed) column, whose value is
-	// computed from GeneratedExpr.
+	// Generated is true for a generated (computed) column, whose value the
+	// engine computes from an expression. GeneratedExpr holds that expression
+	// where the driver reports it.
 	Generated bool `json:"generated,omitempty" yaml:"generated,omitempty"`
 
 	// GeneratedExpr is the expression of a generated column, as SQL text,
-	// where the engine reports it.
+	// where the driver reports it. It can be empty even when Generated is
+	// true.
 	GeneratedExpr string `json:"generated_expr,omitempty" yaml:"generated_expr,omitempty"`
 
 	// Collation is the column's collation name, such as utf8mb4_0900_ai_ci,
