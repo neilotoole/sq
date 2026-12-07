@@ -16,7 +16,7 @@ func buildInitialAST(t *testing.T, input string) (*AST, error) {
 	t.Helper()
 	log := lgt.New(t)
 
-	q, err := parseSLQ(log, input)
+	q, err := parseSLQ(log, input, false)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func TestSimpleQuery(t *testing.T) {
 	const q1 = `@mydb1 | .user | .uid, .username`
 	log := lgt.New(t)
 
-	ptree, err := parseSLQ(log, q1)
+	ptree, err := parseSLQ(log, q1, false)
 	require.Nil(t, err)
 	require.NotNil(t, ptree)
 
@@ -78,7 +78,7 @@ func TestParseBuild(t *testing.T) {
 			t.Log(tc.in)
 			log := lgt.New(t)
 
-			ptree, err := parseSLQ(log, tc.in)
+			ptree, err := parseSLQ(log, tc.in, false)
 			require.Nil(t, err)
 			require.NotNil(t, ptree)
 
@@ -95,7 +95,7 @@ func TestInspector_FindWhereClauses(t *testing.T) {
 	// Verify that "where(.uid > 4)" becomes a WHERE clause.
 	const input = "@my1 | .actor | where(.uid > 4) | .uid, .username"
 
-	ptree, err := parseSLQ(log, input)
+	ptree, err := parseSLQ(log, input, false)
 	require.Nil(t, err)
 	require.NotNil(t, ptree)
 
