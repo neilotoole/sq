@@ -409,10 +409,10 @@ For grammar authoring you'll want:
 
 ### Sample inputs
 
-`testdata/` contains a corpus of valid SLQ snippets. `all-valid.slq` is a
-broad smoke test; the `*.test.slq` files exercise specific element kinds
-(`join-*`, `range-*`, `column-alias`, `select-*`). When evolving the
-grammar, extend these alongside your changes.
+`testdata/` contains valid SLQ snippets, one query per non-empty line. `all-valid.slq` is a
+broad smoke test; the `*.test.slq` files exercise specific element kinds (`join-*`, `range-*`,
+`column-alias`, `select-*`). `TestParse_GrammarTestdata` in `libsq/ast` fails if any of them
+doesn't parse. When evolving the grammar, extend these alongside your changes.
 
 ### Editing checklist
 
@@ -425,8 +425,18 @@ Before sending a grammar change:
    does this automatically as a sanity check).
 4. Update [`libsq/ast`](../libsq/ast) visitors / narrowing passes if you
    touched any rule that produces a new shape of parse tree.
-5. Add or extend sample inputs under `testdata/`.
-6. Run `make test` (or `make test-short` to skip Docker-backed tests).
+5. Add or extend sample inputs under [`grammar/testdata/`](../grammar/testdata), one
+   query per line. `TestParse_GrammarTestdata` fails if any doesn't parse.
+6. Regenerate the parse corpus and review the diff:
+   `go test ./libsq/ast/ -run TestParse_Corpus -update`.
+   [`libsq/ast/testdata/slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json)
+   records whether each SLQ query found in the repo's Go tests, the markdown under
+   `site/content` and `skills`, `README.md` and `grammar/testdata` parses, and if
+   not, the error, so the diff shows the queries whose result the change alters.
+   The search is heuristic and misses some queries, such as those built at
+   runtime: see `extractCorpus`. `TestParse_Corpus` fails when a result differs
+   from the file.
+7. Run `make test` (or `make test-short` to skip Docker-backed tests).
 
 ## Common pitfalls
 
