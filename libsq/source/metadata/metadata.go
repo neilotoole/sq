@@ -418,12 +418,15 @@ type Column struct { //nolint:govet // field alignment
 
 	// Position is the column's ordinal position in its table. It counts from
 	// 1, except on SQLite and rqlite, where it counts from 0. A document
-	// source, such as CSV or XLSX, is ingested into SQLite, so it counts from
-	// 0 too. See #1570.
+	// source, such as CSV or XLSX, gets the positions of the database it's
+	// ingested into: SQLite by default, so it counts from 0 too, unless the
+	// scratch source is set to another database. See #1570.
 	Position int64 `json:"position" yaml:"position"`
 
 	// PrimaryKey is true if the column is part of the table's primary key.
-	// Each column of a composite key has it set.
+	// Each column of a composite key has it set. The ClickHouse driver always
+	// reports false: a ClickHouse PRIMARY KEY sets sort order, not
+	// uniqueness.
 	PrimaryKey bool `json:"primary_key" yaml:"primary_key"`
 
 	// BaseType is the engine's bare type name, with no parameters or
@@ -526,12 +529,19 @@ type Column struct { //nolint:govet // field alignment
 	// int, text or datetime, derived from the column's type.
 	Kind kind.Kind `json:"kind" yaml:"kind"`
 
-	// Nullable is true if the column accepts NULL.
+	// Nullable is true if the column accepts NULL. The ClickHouse driver
+	// reports a LowCardinality(Nullable(T)) column as not nullable (#1388).
 	Nullable bool `json:"nullable" yaml:"nullable"`
 
-	// DefaultValue is the column's default, as SQL text from the catalog,
-	// such as 4.99, 'G' or CURRENT_TIMESTAMP. It is empty when the column has
-	// no default. A column declared DEFAULT NULL can report NULL.
+	// DefaultValue is the column's default, as the driver reports it from the
+	// catalog. On most engines it is SQL text, such as 4.99, 'G' or
+	// CURRENT_TIMESTAMP, but MySQL, and MariaDB before 10.2.7, report a string
+	// default unquoted, as G for DEFAULT 'G'. A column declared DEFAULT NULL
+	// can report NULL.
+	//
+	// It is empty when the column has no default, and the field is then
+	// omitted from output. A MySQL string default of '' is also empty, so it
+	// looks the same as no default.
 	//
 	// The Oracle driver doesn't report defaults yet, and on ClickHouse this
 	// also holds MATERIALIZED and ALIAS expressions (#1388). Drivers are
@@ -551,7 +561,8 @@ type Column struct { //nolint:govet // field alignment
 
 	// Generated is true for a generated (computed) column, whose value the
 	// engine computes from an expression. GeneratedExpr holds that expression
-	// where the driver reports it.
+	// where the driver reports it. The ClickHouse driver doesn't set it for
+	// MATERIALIZED and ALIAS columns; see DefaultValue.
 	Generated bool `json:"generated,omitempty" yaml:"generated,omitempty"`
 
 	// GeneratedExpr is the expression of a generated column, as SQL text,
