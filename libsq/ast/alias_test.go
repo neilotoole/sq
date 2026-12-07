@@ -86,9 +86,9 @@ func TestAlias_ReservedWordApplied(t *testing.T) {
 }
 
 // TestAlias_CountKeywords verifies that the count keywords, count and
-// count_unique, are applied as an alias both right after the colon
-// (ALIAS_RESERVED, ":count_unique") and after whitespace (aliasKeyword,
-// ": count_unique"), in every alias position.
+// count_unique, are applied as an alias (ALIAS_RESERVED, as in
+// ":count_unique") in every alias position, and that count(*) and
+// count_unique take an alias.
 func TestAlias_CountKeywords(t *testing.T) {
 	t.Parallel()
 
@@ -97,16 +97,13 @@ func TestAlias_CountKeywords(t *testing.T) {
 		want string
 	}{
 		{in: `@sakila | .actor | .first_name:count_unique`, want: "count_unique"},
-		{in: `@sakila | .actor | .first_name: count_unique`, want: "count_unique"},
-		{in: `@sakila | .actor | .first_name : count_unique`, want: "count_unique"},
-		{in: `@sakila | .actor | .first_name: count`, want: "count"},
-		{in: `@sakila | .actor: count | .first_name`, want: "count"},
-		{in: `@sakila.actor: count_unique | .first_name`, want: "count_unique"},
-		{in: `@sakila | .actor | (1+2): count_unique`, want: "count_unique"},
-		{in: `@sakila | .actor | sum(.actor_id): count`, want: "count"},
-		{in: `@sakila | .actor | count: count_unique`, want: "count_unique"},
-		{in: `@sakila | .actor | count(*): count_unique`, want: "count_unique"},
-		{in: `@sakila | .actor | count_unique(.first_name): count`, want: "count"},
+		{in: `@sakila | .actor:count_unique | .first_name`, want: "count_unique"},
+		{in: `@sakila.actor:count_unique | .first_name`, want: "count_unique"},
+		{in: `@sakila | .actor | (1+2):count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | sum(.actor_id):count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | count:count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | count(*):count_unique`, want: "count_unique"},
+		{in: `@sakila | .actor | count_unique(.first_name):count`, want: "count"},
 		{in: `@sakila | .actor | count_unique(.first_name):count_unique`, want: "count_unique"},
 	}
 

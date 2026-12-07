@@ -415,15 +415,12 @@ selectorElement: (selector) (alias)?;
 //     (1+2):total                   -- expression alias
 //     .first_name:"given name"      -- alias with spaces
 //
-// `ALIAS_RESERVED` is a wart: see comment on that lexer rule below. It
-// covers only a keyword written right after the colon, as in `:count`; a
-// keyword after whitespace, as in `: count`, is `aliasKeyword`.
-alias: ALIAS_RESERVED | ':' (ARG | ID | STRING | aliasKeyword);
-
-// aliasKeyword is a keyword that may be an alias after `: `, as in
-// `.first_name: count_unique`. Only the count keywords are listed: other
-// keywords, such as `: unique`, fail as before.
-aliasKeyword: 'count' | 'count_unique';
+// `ALIAS_RESERVED` is a wart: see comment on that lexer rule below.
+//
+// The lexer skips whitespace, so the grammar also accepts whitespace around
+// the colon, as in `.first_name : given_name`. libsq/ast rejects it: an alias
+// must touch its column, and its name must touch the colon.
+alias: ALIAS_RESERVED | ':' (ARG | ID | STRING);
 
 // ALIAS_RESERVED works around an ANTLR pain point: when an alias text
 // happens to be a reserved keyword (e.g. `:count` after a `count`

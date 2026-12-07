@@ -554,6 +554,62 @@ func TestParse_UnaryOperators(t *testing.T) {
 	}
 }
 
+// TestParse_AliasWhitespace verifies that an alias must touch what it names,
+// and its name must touch the colon, in every alias position. Whitespace
+// inside a row range is still allowed.
+func TestParse_AliasWhitespace(t *testing.T) {
+	for _, input := range []string{
+		`@q.a | .v:x`,
+		`@q.a | .v:"x y"`,
+		`@q.a:t | .v`,
+		`@q | .a:t | .v`,
+		`@q.a | join(.b:t, .v)`,
+		`@q.a | count:n`,
+		`@q.a | count(*):n`,
+		`@q.a | sum(.v):n`,
+		`@q.a | (1+2):n`,
+		`@q.a | .v:x, .w:y`,
+		`@q.a | .[ 0 : 1 ]`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), input)
+			require.NoError(t, err)
+		})
+	}
+
+	testCases := []struct {
+		input string
+		token string
+		start int
+	}{
+		{input: `@q.a | .v :x`, token: ":", start: 10},
+		{input: `@q.a | .v: x`, token: "x", start: 11},
+		{input: `@q.a | .v : x`, token: ":", start: 10},
+		{input: `@q.a | .v: "x y"`, token: `"x y"`, start: 11},
+		{input: `@q.a | .v :count`, token: ":count", start: 10},
+		{input: "@q.a | .v:\nx", token: "x", start: 11},
+		{input: `@q.a :t | .v`, token: ":", start: 5},
+		{input: `@q | .a :t | .v`, token: ":", start: 8},
+		{input: `@q.a | join(.b :t, .v)`, token: ":", start: 15},
+		{input: `@q.a | count :n`, token: ":", start: 13},
+		{input: `@q.a | count(*): n`, token: "n", start: 17},
+		{input: `@q.a | count_unique(.v) :n`, token: ":", start: 24},
+		{input: `@q.a | sum(.v) :n`, token: ":", start: 15},
+		{input: `@q.a | (1+2) :n`, token: ":", start: 13},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe), "expected *ParseError, got %T: %v", err, err)
+			require.Equal(t, "unexpected whitespace before '"+tc.token+"'", pe.First().Msg)
+			require.Equal(t, tc.start, pe.First().Span.Start)
+		})
+	}
+}
+
 // TestParse_OrderByDirectionWhitespace verifies that an order_by direction
 // suffix must touch its selector.
 func TestParse_OrderByDirectionWhitespace(t *testing.T) {

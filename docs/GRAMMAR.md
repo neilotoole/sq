@@ -320,9 +320,6 @@ pre-baked as a single token. The AST builder then strips the leading
 colon (see [`alias.go`](../libsq/ast/alias.go)). The list is small
 (`:count`, `:avg`, `:min`, `:max`, `:group_by`, `:order_by`, `:unique`,
 `:count_unique`) and needs to be kept in sync as new keywords are added.
-`ALIAS_RESERVED` covers only a keyword written right after the colon. For the
-count keywords, the `aliasKeyword` rule also accepts one after whitespace, as
-in `.first_name: count`; other keywords, such as `: unique`, still fail.
 
 This is acknowledged as a wart and could likely be refactored away with
 a redesigned `alias` rule.
@@ -340,8 +337,8 @@ a redesigned `alias` rule.
   (`checkCatalogSchema`).
 - Whitespace is not allowed between the parts of a compound selector
   (`.actor.first_name`), between a handle and its table (`@sakila.actor`),
-  or between an `order_by` term and its direction suffix
-  (`order_by(.actor_id-)`). The lexer can't enforce this, since it skips
+  between an `order_by` term and its direction suffix
+  (`order_by(.actor_id-)`), or around an alias's colon (`.first_name:given`). The lexer can't enforce this, since it skips
   whitespace, so `libsq/ast` checks the token positions after parsing
   (`parsecheck.go`). `.actor .first_name` is an error, not
   `.actor.first_name`.
@@ -455,8 +452,9 @@ A non-exhaustive list of things that have bitten contributors:
   which ends in `EOF`. Parse from any other rule and ANTLR stops at the
   longest valid prefix, silently dropping the rest of the input (#1497).
 - **Whitespace inside a selector.** `WS` is skipped, so the grammar reads
-  `.actor .first_name` as `.actor.first_name`, and `@sakila .actor` as
-  `@sakila.actor`, and `order_by(.v -)` as `order_by(.v-)`. `libsq/ast`
+  `.actor .first_name` as `.actor.first_name`, `@sakila .actor` as
+  `@sakila.actor`, `order_by(.v -)` as `order_by(.v-)`, and `.v : x` as
+  `.v:x`. `libsq/ast`
   checks the parse tree for this, and for a second statement, in
   `parsecheck.go`.
 - **`IDNUM` vs `NUMBER` order.** `3e4` matches both at the same length, so

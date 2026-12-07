@@ -1012,6 +1012,10 @@
     "result": "line 1, col 9: unexpected whitespace before '.b'"
   },
   {
+    "query": "@q | .a :t | .v",
+    "result": "line 1, col 9: unexpected whitespace before ':'"
+  },
+  {
     "query": "@q | .a garbage",
     "result": "line 1, col 9: unexpected 'garbage'"
   },
@@ -1061,6 +1065,10 @@
   },
   {
     "query": "@q | .a.b",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a:t | .v",
     "result": "ok"
   },
   {
@@ -1168,6 +1176,10 @@
     "result": "line 1, col 6: unexpected '123'"
   },
   {
+    "query": "@q.a :t | .v",
+    "result": "line 1, col 6: unexpected whitespace before ':'"
+  },
+  {
     "query": "@q.a ;; .b | .c",
     "result": "line 1, col 9: multiple statements are not supported"
   },
@@ -1196,6 +1208,14 @@
     "result": "line 1, col 7: unexpected end of input"
   },
   {
+    "query": "@q.a | (1+2) :n",
+    "result": "line 1, col 14: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | (1+2):n",
+    "result": "ok"
+  },
+  {
     "query": "@q.a | +.v",
     "result": "ok"
   },
@@ -1221,6 +1241,10 @@
   },
   {
     "query": "@q.a | -sum(.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .[ 0 : 1 ]",
     "result": "ok"
   },
   {
@@ -1256,6 +1280,18 @@
     "result": "line 1, col 11: unexpected '1'"
   },
   {
+    "query": "@q.a | .v : x",
+    "result": "line 1, col 11: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | .v :count",
+    "result": "line 1, col 11: unexpected whitespace before ':count'"
+  },
+  {
+    "query": "@q.a | .v :x",
+    "result": "line 1, col 11: unexpected whitespace before ':'"
+  },
+  {
     "query": "@q.a | .v garbage",
     "result": "line 1, col 11: unexpected 'garbage'"
   },
@@ -1266,6 +1302,30 @@
   {
     "query": "@q.a | .v, garbage",
     "result": "line 1, col 12: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a | .v:\nx",
+    "result": "line 2, col 1: unexpected whitespace before 'x'"
+  },
+  {
+    "query": "@q.a | .v: \"x y\"",
+    "result": "line 1, col 12: unexpected whitespace before '\"x y\"'"
+  },
+  {
+    "query": "@q.a | .v: x",
+    "result": "line 1, col 12: unexpected whitespace before 'x'"
+  },
+  {
+    "query": "@q.a | .v:\"x y\"",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v:x",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v:x, .w:y",
+    "result": "ok"
   },
   {
     "query": "@q.a | .v;",
@@ -1288,6 +1348,10 @@
     "result": "ok"
   },
   {
+    "query": "@q.a | count :n",
+    "result": "line 1, col 14: unexpected whitespace before ':'"
+  },
+  {
     "query": "@q.a | count( * )",
     "result": "ok"
   },
@@ -1298,6 +1362,10 @@
   {
     "query": "@q.a | count(*)",
     "result": "ok"
+  },
+  {
+    "query": "@q.a | count(*): n",
+    "result": "line 1, col 18: unexpected whitespace before 'n'"
   },
   {
     "query": "@q.a | count(*):n",
@@ -1328,6 +1396,10 @@
     "result": "ok"
   },
   {
+    "query": "@q.a | count_unique(.v) :n",
+    "result": "line 1, col 25: unexpected whitespace before ':'"
+  },
+  {
     "query": "@q.a | count_unique(.v):count_unique",
     "result": "ok"
   },
@@ -1336,7 +1408,15 @@
     "result": "ok"
   },
   {
+    "query": "@q.a | join(.b :t, .v)",
+    "result": "line 1, col 16: unexpected whitespace before ':'"
+  },
+  {
     "query": "@q.a | join(.b, .a.v == .b.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | join(.b:t, .v)",
     "result": "ok"
   },
   {
@@ -1404,6 +1484,14 @@
     "result": "line 1, col 12: unexpected '*'"
   },
   {
+    "query": "@q.a | sum(.v) :n",
+    "result": "line 1, col 16: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | sum(.v):n",
+    "result": "ok"
+  },
+  {
     "query": "@q.a | where(\n  # note",
     "result": "line 1, col 14: unexpected end of input"
   },
@@ -1438,6 +1526,10 @@
   {
     "query": "@q.a#note",
     "result": "line 1, col 5: unexpected '#'"
+  },
+  {
+    "query": "@q.a:t | .v",
+    "result": "ok"
   },
   {
     "query": "@q.a; @q.b",
@@ -1484,10 +1576,6 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor | (1+2): count_unique",
-    "result": "ok"
-  },
-  {
     "query": "@sakila | .actor | (1+2):\"a\\tb\"",
     "result": "ok"
   },
@@ -1497,6 +1585,10 @@
   },
   {
     "query": "@sakila | .actor | (1+2):count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (1+2):count_unique",
     "result": "ok"
   },
   {
@@ -1588,10 +1680,6 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor | .first_name : count_unique",
-    "result": "ok"
-  },
-  {
     "query": "@sakila | .actor | .first_name | unique",
     "result": "ok"
   },
@@ -1605,14 +1693,6 @@
   },
   {
     "query": "@sakila | .actor | .first_name, count_unique(.last_name):n | group_by(.first_name)",
-    "result": "ok"
-  },
-  {
-    "query": "@sakila | .actor | .first_name: count",
-    "result": "ok"
-  },
-  {
-    "query": "@sakila | .actor | .first_name: count_unique",
     "result": "ok"
   },
   {
@@ -1688,7 +1768,7 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor | count(*): count_unique",
+    "query": "@sakila | .actor | count(*):count_unique",
     "result": "ok"
   },
   {
@@ -1712,11 +1792,11 @@
     "result": "line 1, col 37: unexpected ','"
   },
   {
-    "query": "@sakila | .actor | count: count_unique",
+    "query": "@sakila | .actor | count:count",
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor | count:count",
+    "query": "@sakila | .actor | count:count_unique",
     "result": "ok"
   },
   {
@@ -1748,7 +1828,7 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor | count_unique(.first_name): count",
+    "query": "@sakila | .actor | count_unique(.first_name):count",
     "result": "ok"
   },
   {
@@ -1896,10 +1976,6 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor | sum(.actor_id): count",
-    "result": "ok"
-  },
-  {
     "query": "@sakila | .actor | sum(.actor_id):\"\\u0061\\\"b\"",
     "result": "ok"
   },
@@ -1909,6 +1985,10 @@
   },
   {
     "query": "@sakila | .actor | sum(.actor_id):count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | sum(.actor_id):count_unique",
     "result": "ok"
   },
   {
@@ -2332,10 +2412,6 @@
     "result": "ok"
   },
   {
-    "query": "@sakila | .actor: count | .first_name",
-    "result": "ok"
-  },
-  {
     "query": "@sakila | .actor:\"oy vey\" | .\"oy vey\".first_name",
     "result": "ok"
   },
@@ -2377,6 +2453,10 @@
   },
   {
     "query": "@sakila | .actor:count | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:count_unique | .first_name",
     "result": "ok"
   },
   {
@@ -2552,10 +2632,6 @@
     "result": "ok"
   },
   {
-    "query": "@sakila.actor: count_unique | .first_name",
-    "result": "ok"
-  },
-  {
     "query": "@sakila.actor:\"oy vey\" | .\"oy vey\".first_name",
     "result": "ok"
   },
@@ -2577,6 +2653,10 @@
   },
   {
     "query": "@sakila.actor:count | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor:count_unique | .first_name",
     "result": "ok"
   },
   {

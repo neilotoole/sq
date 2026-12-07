@@ -67,9 +67,6 @@ type SLQListener interface {
 	// EnterAlias is called when entering the alias production.
 	EnterAlias(c *AliasContext)
 
-	// EnterAliasKeyword is called when entering the aliasKeyword production.
-	EnterAliasKeyword(c *AliasKeywordContext)
-
 	// EnterArg is called when entering the arg production.
 	EnterArg(c *ArgContext)
 
@@ -153,9 +150,6 @@ type SLQListener interface {
 
 	// ExitAlias is called when exiting the alias production.
 	ExitAlias(c *AliasContext)
-
-	// ExitAliasKeyword is called when exiting the aliasKeyword production.
-	ExitAliasKeyword(c *AliasKeywordContext)
 
 	// ExitArg is called when exiting the arg production.
 	ExitArg(c *ArgContext)

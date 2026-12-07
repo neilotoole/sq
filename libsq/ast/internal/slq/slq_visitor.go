@@ -67,9 +67,6 @@ type SLQVisitor interface {
 	// Visit a parse tree produced by SLQParser#alias.
 	VisitAlias(ctx *AliasContext) interface{}
 
-	// Visit a parse tree produced by SLQParser#aliasKeyword.
-	VisitAliasKeyword(ctx *AliasKeywordContext) interface{}
-
 	// Visit a parse tree produced by SLQParser#arg.
 	VisitArg(ctx *ArgContext) interface{}
 

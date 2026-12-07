@@ -87,10 +87,6 @@ func (v *BaseSLQVisitor) VisitAlias(ctx *AliasContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 
-func (v *BaseSLQVisitor) VisitAliasKeyword(ctx *AliasKeywordContext) interface{} {
-	return v.VisitChildren(ctx)
-}
-
 func (v *BaseSLQVisitor) VisitArg(ctx *ArgContext) interface{} {
 	return v.VisitChildren(ctx)
 }

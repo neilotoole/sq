@@ -57,11 +57,14 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 	issues = append(issues, lexErrs.issues...)
 	issues = append(issues, parseErrs.issues...)
 	placeEOFIssues(issues, tokens.GetAllTokens(), input)
-	issues = append(issues, checkStatement(stmt, input)...)
-	issues = append(issues, checkComments(tokens.GetAllTokens(), input, catalogSchema)...)
 	if catalogSchema {
+		// Before checkStatement, so that, of two issues at one position, the
+		// more specific one is kept: in "sales :x", the alias isn't allowed at
+		// all, which matters more than the whitespace before it.
 		issues = append(issues, checkCatalogSchema(stmt, input)...)
 	}
+	issues = append(issues, checkStatement(stmt, input)...)
+	issues = append(issues, checkComments(tokens.GetAllTokens(), input, catalogSchema)...)
 	if len(issues) > 0 {
 		return nil, errz.Err(&ParseError{Input: input, Issues: orderIssues(issues)})
 	}

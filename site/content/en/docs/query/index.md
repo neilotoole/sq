@@ -398,6 +398,16 @@ above would be rendered into SQL like this:
 SELECT "first_name" AS "given_name", "last_name" AS "family_name" FROM "actor"
 ```
 
+The alias must be written right after the column, with no whitespace around the colon:
+
+```shell
+$ sq '.actor | .first_name :given_name'
+sq: syntax error at line 1, col 22: unexpected whitespace before ':'
+
+  .actor | .first_name :given_name
+                       ~
+```
+
 This works for any type of column expression, including functions.
 
 ```shell
