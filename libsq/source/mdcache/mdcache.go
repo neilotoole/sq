@@ -4,6 +4,7 @@ package mdcache
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
@@ -264,16 +265,29 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 	// We've got neither. Fetch both in parallel. The first failure cancels the
 	// other fetch, so that the error isn't held up by it. But the cache keeps
 	// each fetch's result, errors included, and a fetch that ended because of
-	// that cancellation would stay cached as failed. Its error needn't even
-	// look like a cancellation: the context's cause is the first fetch's error,
-	// and a canceled HTTP request, for example, returns that cause. So, if a
-	// fetch fails, the other fetch's entry is removed from the cache if it
-	// failed too, and a later fetch of that key retries it.
-	var err1, err2 error
+	// that cancellation would stay cached as failed. Its error can't be told
+	// apart from a real one: the context's cause is the first fetch's error,
+	// and a canceled fetch can return that cause, wrapped or as is. So each
+	// fetch that fails claims to be first, and the first to claim it failed
+	// before any cancellation. Its error is returned, and the other fetch's
+	// entry, if that fetch failed too, is removed from the cache, so that a
+	// later fetch of that key retries it.
+	const (
+		noneFailed = iota
+		key1Failed
+		key2Failed
+	)
+	var (
+		firstFailed atomic.Int32
+		err1, err2  error
+	)
 	g, gCtx := errgroup.WithContext(ctx)
 	ch1 := make(chan V, 1)
 	g.Go(func() error {
 		v, gErr := c.Get(gCtx, key1)
+		if gErr != nil {
+			firstFailed.CompareAndSwap(noneFailed, key1Failed)
+		}
 		ch1 <- v
 		err1 = gErr
 		return gErr
@@ -281,19 +295,28 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 	ch2 := make(chan V, 1)
 	g.Go(func() error {
 		v, gErr := c.Get(gCtx, key2)
+		if gErr != nil {
+			firstFailed.CompareAndSwap(noneFailed, key2Failed)
+		}
 		ch2 <- v
 		err2 = gErr
 		return gErr
 	})
-	// g.Wait returns the first error, the one that canceled the other fetch.
-	waitErr := g.Wait()
-	if waitErr != nil && ctx.Err() == nil {
-		if err1 != nil && err1 != waitErr { //nolint:errorlint // Identity, not equivalence.
-			c.Delete(ctx, key1)
-		}
-		if err2 != nil && err2 != waitErr { //nolint:errorlint // Identity, not equivalence.
+	_ = g.Wait()
+	val1, val2 = <-ch1, <-ch2
+
+	switch firstFailed.Load() {
+	case key1Failed:
+		if err2 != nil && ctx.Err() == nil {
 			c.Delete(ctx, key2)
 		}
+		return val1, val2, err1
+	case key2Failed:
+		if err1 != nil && ctx.Err() == nil {
+			c.Delete(ctx, key1)
+		}
+		return val1, val2, err2
+	default:
+		return val1, val2, nil
 	}
-	return <-ch1, <-ch2, waitErr
 }
