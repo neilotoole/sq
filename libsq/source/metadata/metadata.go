@@ -446,7 +446,8 @@ type Column struct { //nolint:govet // field alignment
 
 	// TypeSchema is the schema of a user-defined type, raw and unquoted. It
 	// is empty for built-in types. For a user-defined type, ColumnType is
-	// schema-qualified, and quoted where the engine requires it. For example:
+	// schema-qualified, and quoted where the engine requires it, so it is
+	// valid DDL whatever the session's schema search path. For example:
 	//
 	//	Engine      TypeSchema  BaseType     ColumnType
 	//	Postgres    public      year         public.year         (domain)
