@@ -28,6 +28,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   form, in either case. In SQLite, a `UUID TEXT COLLATE NOCASE` column compared with a plain `TEXT`
   column uses the collation of the left operand: `uuid_col = text_col` ignores case, but
   `text_col = uuid_col` does not. See [column kinds](https://sq.io/docs/detect#kinds).
+- [#1540]: The SLQ [`count`](https://sq.io/docs/query#count) function accepts `count(*)`, as in SQL.
+  It's the same as `count` and `count()`.
 
 ### Changed
 
@@ -99,6 +101,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
+  the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
+  `v0.38.0`.
+- [#1540]: A `*` argument to a function other than `count`, such as `sum(*)`, is now a syntax error.
+  Previously it was sent to the database as invalid SQL. A database-native function, such as
+  `_count(*)`, still accepts `*`.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2104,9 +2112,11 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1530]: https://github.com/neilotoole/sq/issues/1530
 [#1537]: https://github.com/neilotoole/sq/issues/1537
+[#1540]: https://github.com/neilotoole/sq/issues/1540
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
+[#1579]: https://github.com/neilotoole/sq/issues/1579
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

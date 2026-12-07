@@ -203,8 +203,11 @@ syntax; see [Row ranges](#row-ranges).
 **`uniqueFunc`**: `unique`. Maps to `DISTINCT`. Bare keyword; empty parens
 (`unique()`) are also accepted. Alias: `uniq`.
 
-**`countFunc`**: `count`, `count(*)`, `count(.id):n`. Maps to
-`COUNT(...)`. Special-cased because of the bare form (no parens).
+**`countFunc`**: `count`, `count()`, `count(*)`, `count(.id):n`, and
+`count_unique(.id)`. Maps to `COUNT(...)`, or `COUNT(DISTINCT ...)` for
+`count_unique`, which takes exactly one selector. Special-cased because of the
+bare form (no parens). `*` is accepted only here and in proprietary `_fn(*)`
+calls; `libsq/ast` rejects it for other functions.
 
 **`funcElement`**: `sum(.amount):total`. Generic `<fn>(...) AS <alias>`.
 For portable functions listed in `funcName` and proprietary `_fn` calls.

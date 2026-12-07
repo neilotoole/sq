@@ -167,11 +167,13 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 }
 
 // VisitCountFunc implements antlr.ParseTreeVisitor.
-// Although the "count" func has special handling in the grammar (because
-// it has a no-arg form, e.g. ".actor | count"), a regular FuncNode is
-// inserted into the AST.
+// Although the "count" and "count_unique" funcs have special handling in the
+// grammar (because count has a no-arg form, e.g. ".actor | count"), a
+// regular FuncNode is inserted into the AST. Only the selector and the alias
+// are visited, so that the '*' of count(*) doesn't become an operator node:
+// count(*) is the same FuncNode as count().
 func (v *parseTreeVisitor) VisitCountFunc(ctx *slq.CountFuncContext) any {
-	node := &FuncNode{fnName: "count"}
+	node := &FuncNode{fnName: ctx.GetStart().GetText()}
 	node.ctx = ctx
 	node.text = ctx.GetText()
 
@@ -180,15 +182,30 @@ func (v *parseTreeVisitor) VisitCountFunc(ctx *slq.CountFuncContext) any {
 	}
 
 	if err := v.using(node, func() any {
-		return v.VisitChildren(ctx)
+		if sel := ctx.Selector(); sel != nil {
+			if err := v.Visit(sel); err != nil {
+				return err
+			}
+		}
+		if alias := ctx.Alias(); alias != nil {
+			return v.Visit(alias)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
 
-	if len(node.Children()) == 0 && ctx.Alias() == nil {
-		// If there's no children, and no alias, we explicitly set the
-		// alias to "count".
-		node.alias = "count"
+	if ctx.Alias() == nil {
+		switch {
+		case node.fnName == FuncNameCountUnique:
+			// Name the column after the SLQ, as for other funcs, e.g.
+			// "count_unique(.first_name)".
+			node.alias = ctx.GetText()
+		case len(node.Children()) == 0:
+			// If there's no children, and no alias, we explicitly set the
+			// alias to "count".
+			node.alias = "count"
+		}
 	}
 
 	return nil

@@ -144,9 +144,10 @@ element
 // `sum(.amount)` is the `func`; `:total` is the `alias`.
 funcElement: func (alias)?;
 
-// func is the syntactic form `name(arg, arg, ...)`. The single-argument
-// form `name(*)` is also accepted (e.g. `count(*)`). Empty parens are
-// permitted: `name()`.
+// func is the syntactic form `name(arg, arg, ...)`. Empty parens are
+// permitted: `name()`. The form `name(*)` parses, but libsq/ast accepts it
+// only for a proprietary function, such as `_count(*)`: `*` isn't a valid
+// argument to `sum`, `max` and the like. `count(*)` is `countFunc`.
 func: funcName '(' ( expr ( ',' expr)* | '*')? ')';
 
 // funcName is the closed set of "portable" function names known to SLQ,
@@ -258,12 +259,21 @@ uniqueFunc: ('unique' | 'uniq') (LPAR RPAR)?;
 //     .actor | count                          -- bare keyword form
 //     .actor | count:quantity                 -- bare form with alias
 //     .actor | count()                        -- empty-paren form
-//     .actor | count(*)                       -- COUNT(*)
+//     .actor | count(*)                       -- COUNT(*), as in SQL
 //     .actor | count(.first_name):quantity    -- COUNT(<col>) with alias
 //
 // In particular, the bare form `count` (no parens) is the reason this
-// can't just live under `funcName`/`func`.
-countFunc: 'count' (LPAR (selector)? RPAR)? (alias)?;
+// can't just live under `funcName`/`func`. The first three forms and
+// `count(*)` all render COUNT(*).
+//
+// `count_unique` counts the distinct non-null values of exactly one column,
+// as COUNT(DISTINCT <col>):
+//
+//     .actor | count_unique(.first_name)      -- COUNT(DISTINCT first_name)
+countFunc
+  : 'count' (LPAR (selector | '*')? RPAR)? (alias)?
+  | 'count_unique' LPAR selector RPAR (alias)?
+  ;
 
 
 // -----------------------------------------------------------------------------

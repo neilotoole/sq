@@ -14,6 +14,10 @@ import (
 //   - A unary operator other than `-` and `+`, such as `!` or `~`, which sq
 //     can't render.
 //
+//   - A `*` argument to a portable function, such as `sum(*)`, which would
+//     render invalid SQL. A proprietary function, such as `_count(*)`, may
+//     take `*`, and `count(*)` is a countFunc, not a func.
+//
 //   - A statement with more than one query, such as `@a.x; @b.y`. The
 //     grammar admits several queries, but sq runs only one, and would
 //     otherwise silently drop the rest. See #1497.
@@ -70,6 +74,8 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 					checkAdjacent(sel.GetStop(), suffix.GetSymbol())
 				}
 			}
+		case *slq.FuncContext:
+			issues = append(issues, checkFuncStarArg(ctx)...)
 		case *slq.UnaryOperatorContext:
 			// libsq/ast supports only unary minus and plus.
 			if op := ctx.GetStart(); op != nil && op.GetStart() >= 0 {
@@ -80,6 +86,24 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 		}
 	})
 
+	return issues
+}
+
+// checkFuncStarArg reports a '*' argument to the portable function ctx, such
+// as sum(*). A proprietary function, such as _count(*), may take '*'.
+func checkFuncStarArg(ctx *slq.FuncContext) []ParseIssue {
+	if ctx.FuncName().PROPRIETARY_FUNC_NAME() != nil {
+		return nil
+	}
+
+	var issues []ParseIssue
+	for _, child := range ctx.GetChildren() {
+		if term, ok := child.(antlr.TerminalNode); ok && term.GetText() == "*" {
+			if tok := symbol(term); tok != nil && tok.GetStart() >= 0 {
+				issues = append(issues, newTokenIssue(tok, "unexpected '*'"))
+			}
+		}
+	}
 	return issues
 }
 
