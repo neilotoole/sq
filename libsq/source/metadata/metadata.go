@@ -420,7 +420,7 @@ type Column struct { //nolint:govet // field alignment
 	// 1, except on SQLite and rqlite, where it counts from 0. A document
 	// source, such as CSV or XLSX, gets the positions of the database it's
 	// ingested into: SQLite by default, so it counts from 0 too, unless the
-	// scratch source is set to another database. See #1570.
+	// scratch source is set to a database that counts from 1. See #1570.
 	Position int64 `json:"position" yaml:"position"`
 
 	// PrimaryKey is true if the column is part of the table's primary key.
