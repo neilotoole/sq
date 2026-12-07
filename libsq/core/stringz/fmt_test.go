@@ -1,6 +1,7 @@
 package stringz_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -50,39 +51,66 @@ func TestDecimal(t *testing.T) {
 	}
 }
 
-func TestParseBool(t *testing.T) {
-	testCases := map[string]bool{
-		"1":     true,
-		"t":     true,
-		"true":  true,
-		"TRUE":  true,
-		"y":     true,
-		"Y":     true,
-		"yes":   true,
-		"Yes":   true,
-		"YES":   true,
-		"0":     false,
-		"f":     false,
-		"false": false,
-		"False": false,
-		"n":     false,
-		"N":     false,
-		"no":    false,
-		"No":    false,
-		"NO":    false,
-	}
+// parseBoolValid maps ParseBool input to the expected result. It also
+// seeds FuzzParseBool.
+var parseBoolValid = map[string]bool{
+	"1":     true,
+	"t":     true,
+	"true":  true,
+	"TRUE":  true,
+	"y":     true,
+	"Y":     true,
+	"yes":   true,
+	"Yes":   true,
+	"YES":   true,
+	"0":     false,
+	"f":     false,
+	"false": false,
+	"False": false,
+	"n":     false,
+	"N":     false,
+	"no":    false,
+	"No":    false,
+	"NO":    false,
+}
 
-	for input, wantBool := range testCases {
+// parseBoolInvalid is input that ParseBool must reject. It also seeds
+// FuzzParseBool.
+var parseBoolInvalid = []string{"", " ", " true ", "gibberish", "-1"}
+
+func TestParseBool(t *testing.T) {
+	for input, wantBool := range parseBoolValid {
 		gotBool, gotErr := stringz.ParseBool(input)
 		require.NoError(t, gotErr)
 		require.Equal(t, wantBool, gotBool)
 	}
 
-	invalid := []string{"", " ", " true ", "gibberish", "-1"}
-	for _, input := range invalid {
+	for _, input := range parseBoolInvalid {
 		_, gotErr := stringz.ParseBool(input)
 		require.Error(t, gotErr)
 	}
+}
+
+// FuzzParseBool checks that ParseBool never panics, and that a parsed
+// value survives a round-trip through strconv.FormatBool.
+func FuzzParseBool(f *testing.F) {
+	for input := range parseBoolValid {
+		f.Add(input)
+	}
+	for _, input := range parseBoolInvalid {
+		f.Add(input)
+	}
+
+	f.Fuzz(func(t *testing.T, s string) {
+		b, err := stringz.ParseBool(s)
+		if err != nil {
+			return
+		}
+
+		b2, err := stringz.ParseBool(strconv.FormatBool(b))
+		require.NoError(t, err)
+		require.Equal(t, b, b2)
+	})
 }
 
 func TestFormatSize(t *testing.T) {

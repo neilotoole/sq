@@ -109,6 +109,15 @@ test-race: ## Run tests with -short under the race detector (slower; needs cgo).
 	@# -count=1: a cached pass would skip the run that might race.
 	@go test -race -count=1 -short -tags "$(BUILD_TAGS)" ./...
 
+# How long `make fuzz` runs each fuzz target, in `go test -fuzztime` form.
+FUZZTIME ?= 1m
+
+.PHONY: fuzz
+fuzz: ## Fuzz each libsq fuzz target for FUZZTIME (default 1m), as the weekly CI job does.
+	@# See scripts/fuzz.sh and docs/CI.md#fuzzing. A failing input lands in the
+	@# package's testdata/fuzz/<FuzzName>/; commit it once the bug is fixed.
+	@BUILD_TAGS="$(BUILD_TAGS)" bash scripts/fuzz.sh -t "$(FUZZTIME)"
+
 .PHONY: build
 build: ## Build the sq binary for the local platform to dist/sq.
 	@mkdir -p dist
@@ -181,7 +190,7 @@ lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh
+	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh

@@ -167,6 +167,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
   `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal
   such as `"_a"` also keeps its leading underscore, rather than showing `a`.
+- [#1537]: [`sq add`](https://sq.io/docs/cmd/add) could show a password in its error message for
+  an invalid location: for example, when the username contains a space
+  (`postgres://alice smith:pw@db/sakila`), or when the port is out of range. The password is now
+  shown as `xxxxx`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
@@ -177,6 +181,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   since SQLite and DuckDB resolve such names to the same table. On Postgres, for example, diffing
   `actor` when only `Actor` exists is now an error rather than an empty table. Likewise, diffing a
   table that exists in neither source, such as `sq diff @a.nope @b.nope`, exited 0, and now exits 2.
+- [#1534]: A SQLite or rqlite table or view whose name starts with `sqlite`, in any case, followed
+  by more characters, such as `SQLiteInfo` or `sqlite1data`, was left out of the source's table
+  list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell
+  completion didn't offer it, and for SQLite, [`sq inspect`](https://sq.io/docs/inspect) of a table
+  didn't show a foreign key declared on it. Only SQLite's own `sqlite_` tables are now left out.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -2081,8 +2090,10 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1530]: https://github.com/neilotoole/sq/issues/1530
+[#1537]: https://github.com/neilotoole/sq/issues/1537
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
