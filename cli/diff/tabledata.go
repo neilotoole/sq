@@ -108,17 +108,16 @@ const (
 // ([listingAbsent]) is treated as empty when its data query, or its table
 // metadata, isn't found: then a table that only one source has diffs as all
 // added or all removed. For a listed table, not found is reported as an error,
-// rather than treating the table as empty. So is it for a table whose source's
-// table names couldn't be fetched: a missing table can't be told apart from a
-// listed table that can't be read. See [diffTableData], [diffTableSchema] and
-// [errTableNoMeta].
+// rather than treating the table as empty. The same applies to a table whose
+// source's table names couldn't be fetched: a missing table can't be told
+// apart from a listed table that can't be read. See [diffTableData],
+// [diffTableSchema] and [errTableNoMeta].
 //
 // In a source diff, a table is listed if its exact name is in the side's table
 // names, so it's expected to be queryable. In a table diff, the name the user
-// gave is matched ignoring ASCII case (see [tableListingPair]). On an engine
-// that resolves names exactly, such as Postgres, that name can count as listed
-// and still not be queryable: "ACTOR" when only "actor" exists. That's
-// reported as an error too.
+// gave is matched the way the source's engine resolves it: ignoring ASCII case
+// on SQLite, rqlite and DuckDB, and exactly elsewhere (see
+// [foldsTableNameCase]).
 type tableListing struct {
 	// leftErr and rightErr are the errors from fetching the left and right
 	// sources' table names, for a side that is [listingUnknown].

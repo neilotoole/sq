@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -124,4 +125,15 @@ func TestSourceTableListings(t *testing.T) {
 	tblNames, listings = sourceTableListings(nil, nil)
 	require.Empty(t, tblNames)
 	require.Empty(t, listings)
+}
+
+func TestFoldsTableNameCase(t *testing.T) {
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB} {
+		require.True(t, foldsTableNameCase(typ), typ)
+	}
+	for _, typ := range []drivertype.Type{
+		drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.Oracle, drivertype.ClickHouse, drivertype.CSV,
+	} {
+		require.False(t, foldsTableNameCase(typ), typ)
+	}
 }

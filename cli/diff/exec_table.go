@@ -8,6 +8,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // ExecTableDiff is the entrypoint to diff two tables, src1.table1 and
@@ -19,9 +20,9 @@ import (
 // table. If the table exists in neither source, an error is returned: there's
 // nothing to compare, and the diff mustn't pass as finding no differences.
 // Likewise, if a table is listed by its source's metadata, but its data query
-// or its table metadata fails as not found, an error is returned. So is it if
-// a table isn't found, and its source's table names couldn't be fetched to
-// tell whether the table is absent.
+// or its table metadata fails as not found, an error is returned. The same
+// applies if a table isn't found, and its source's table names couldn't be
+// fetched to tell whether the table is absent.
 //
 // Contrast with [ExecSourceDiff], which diffs two sources.
 func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
@@ -90,12 +91,8 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 // error from the fetch, and the other side is still determined from its
 // source's table names.
 //
-// Names are matched ignoring ASCII case (see [equalFoldASCII]). Some engines,
-// such as SQLite and DuckDB, resolve a table name case-insensitively even when
-// it's quoted, so "broken" names a listed view "Broken". On an engine that
-// resolves names exactly, a name that differs from a listed table only in
-// ASCII case is also treated as listed: if it isn't found, that's reported as
-// an error, rather than diffing the table as empty.
+// A name is matched the way the source's engine resolves it: see
+// [foldsTableNameCase].
 func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
@@ -123,10 +120,34 @@ func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table 
 			lga.Src, src.Handle, lga.Table, table, lga.Err, err)
 		return listingUnknown, err
 	}
-	if containsFoldASCII(names, table) {
+	if foldsTableNameCase(src.Type) {
+		if containsFoldASCII(names, table) {
+			return listingPresent, nil
+		}
+	} else if slices.Contains(names, table) {
 		return listingPresent, nil
 	}
 	return listingAbsent, nil
+}
+
+// foldsTableNameCase reports whether the engine of driver type typ resolves a
+// table name ignoring ASCII case, even when the name is quoted. SQLite, rqlite
+// and DuckDB do, so "broken" names a listed view "Broken", and a table diff
+// matches the name against the source's table names ignoring ASCII case (see
+// [equalFoldASCII]).
+//
+// Other engines resolve a quoted name exactly (Postgres, Oracle, ClickHouse),
+// or depend on server configuration (MySQL, SQL Server), so the name must
+// match a listed name exactly. Otherwise, on Postgres, "ACTOR" would match a
+// listed "actor", although no table "ACTOR" exists, and diffing it would be
+// reported as an error rather than as a missing table.
+func foldsTableNameCase(typ drivertype.Type) bool {
+	switch typ { //nolint:exhaustive
+	case drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB:
+		return true
+	default:
+		return false
+	}
 }
 
 // containsFoldASCII reports whether names contains name, ignoring ASCII case.

@@ -161,21 +161,21 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   failed as not found, such as a SQLite view of a dropped table. When the other side was also empty
   or missing, `sq diff` reported no differences and exited 0 without comparing the table. It now
   reports an error and exits 2. This affected `sq diff @a @b --data` and `sq diff @a.t @b.t --data`.
-  For `sq diff @a.t @b.t`, a name that differs from a listed table only in case counts as listed,
-  since SQLite and DuckDB resolve such names to the same table. On Postgres, for example, diffing
-  `actor` when only `Actor` exists is now an error rather than an empty table. Likewise, diffing a
-  table that exists in neither source, such as `sq diff @a.nope @b.nope`, exited 0, and now exits 2.
+  For `sq diff @a.t @b.t` on SQLite, rqlite and DuckDB, a name that differs from a listed table
+  only in case counts as listed, since those databases resolve such names to the same table.
+  Likewise, diffing a table that exists in neither source, such as `sq diff @a.nope @b.nope`,
+  exited 0, and now exits 2.
 - [#1534]: A SQLite or rqlite table or view whose name starts with `sqlite`, in any case, followed
   by more characters, such as `SQLiteInfo` or `sqlite1data`, was left out of the source's table
   list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell
   completion didn't offer it, and for SQLite, [`sq inspect`](https://sq.io/docs/inspect) of a table
   didn't show a foreign key declared on it. Only SQLite's own `sqlite_` tables are now left out.
-- [#1563]: Without `--data`, `sq diff` treated a table as missing when the source listed it but
-  couldn't read its metadata, such as a SQLite view whose underlying table was dropped. The table
-  was shown as all added or all removed, or not at all when both sources had it, in which case
-  `sq diff @a @b` exited 0. `--overview` also showed such a source as empty. It now reports an
-  error and exits 2, as `sq diff --data` does. And when an error stopped `sq diff`, it sometimes
-  printed only `canceled`: it now prints the error.
+- [#1563]: Without `--data`, `sq diff` treated a table as missing when the source listed it, but
+  `sq` couldn't read its metadata, such as a SQLite view whose underlying table was dropped. The
+  table was shown as all added or all removed, or not at all when both sources had it, in which case
+  `sq diff @a @b` exited 0. `--overview` also showed such a source as empty. It now reports an error
+  and exits 2, as `sq diff --data` does. And when an error stopped `sq diff`, it sometimes printed
+  only `canceled`: it now prints the error.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.

@@ -1621,6 +1621,44 @@ func TestDiff_Table_BothListedNoMeta(t *testing.T) {
 	}
 }
 
+// TestDiff_Table_CaseMismatchExactEngine verifies that, on an engine that
+// resolves a quoted table name exactly, a table diff naming a table that
+// differs from a listed table only in case treats it as missing. Postgres has
+// "actor", but no "ACTOR", so diffing ACTOR against actor shows actor as all
+// added (exit 1), rather than reporting ACTOR as a listed table that can't be
+// read (exit 2). See #1563.
+func TestDiff_Table_CaseMismatchExactEngine(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "data", flags: []string{"--data"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Pg)
+
+			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, src.Handle+".ACTOR", src.Handle+"."+sakila.TblActor)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences: %v", err)
+			require.NotEmpty(t, tr.OutString())
+		})
+	}
+}
+
 // TestDiff_Table_ListedMatchIsASCIIOnly verifies that, when a table diff checks
 // whether a named table is listed by its source, names are matched ignoring
 // case for ASCII letters only. SQLite folds only ASCII case, so a table named
