@@ -155,6 +155,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   an invalid location: for example, when the username contains a space
   (`postgres://alice smith:pw@db/sakila`), or when the port is out of range. The password is now
   shown as `xxxxx`.
+- [#1561]: [`sq add`](https://sq.io/docs/cmd/add) showed a password in its error message for an
+  invalid location when the password was in a query parameter such as `sslpassword` or
+  `access_token`, as in `postgres://alice@db:99999999999999999999/sakila?sslpassword=pw`. The
+  password is now shown as `xxxxx`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
@@ -2067,6 +2071,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1537]: https://github.com/neilotoole/sq/issues/1537
 [#1544]: https://github.com/neilotoole/sq/issues/1544
+[#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
