@@ -13,7 +13,7 @@ func TestWalker(t *testing.T) {
 	const q1 = `@mydb1 | .user  | join(.address, .user.uid == .address.uid) | .uid, .username, .country`
 
 	log := lgt.New(t)
-	query, err := parseSLQ(log, q1)
+	query, err := parseSLQ(log, q1, false)
 	require.NoError(t, err)
 	ast, err := buildAST(log, query)
 

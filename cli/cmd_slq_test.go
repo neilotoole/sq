@@ -294,6 +294,9 @@ func TestCmdSLQ_EmptyQueryArgs(t *testing.T) {
 		"tab_newline":      {"\t\n"},
 		"two_empty":        {"", ""},
 		"empty_whitespace": {"", "  "},
+		"comment":          {"# a note"},
+		"comments":         {"# a note\n  # another\r\n"},
+		"empty_comment":    {"", "#"},
 	}
 
 	for name, args := range emptyArgs {
@@ -369,6 +372,62 @@ func TestCmdSLQ_HandleThenWhitespace(t *testing.T) {
 			require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
 		})
 	}
+}
+
+// TestCmdSLQ_CommentEndsAtArg verifies that a `#` comment ends at the end
+// of its query arg. sq joins the args into one line, and a comment runs to
+// the end of the line, so the comment would otherwise hide the args after
+// it, such as a where clause. See:
+// https://github.com/neilotoole/sq/issues/1565
+func TestCmdSLQ_CommentEndsAtArg(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		args     []string
+		wantRows int
+	}{
+		"filter_after_comment":         {args: []string{".actor # note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"filter_after_second_line":     {args: []string{".actor\n# note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"filter_after_comment_empty":   {args: []string{".actor # note", "", "| where(.actor_id < 0)"}, wantRows: 0},
+		"comment_then_filter_then_end": {args: []string{".actor", "# note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"trailing_comment_arg":         {args: []string{".actor", "# note"}, wantRows: sakila.TblActorCount},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.Duck)
+
+			args := append([]string{"slq", "--header=false", "--csv"}, tc.args...)
+			args[3] = src.Handle + args[3]
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, tc.wantRows, len(tr.BindCSV()))
+		})
+	}
+
+	t.Run("comment_arg_then_query", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		require.NoError(t, tr.Exec("slq", "--header=false", "--csv", "# note", src.Handle+".actor"))
+		require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+	})
+
+	t.Run("hash_in_literal_spanning_args", func(t *testing.T) {
+		t.Parallel()
+
+		// The '#' is inside a string literal, not a comment, so the args
+		// are still joined with a space.
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		require.NoError(t, tr.Exec("slq", "--json", `"a #`, `b"`))
+		require.Contains(t, tr.OutString(), `"a # b"`)
+	})
 }
 
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
