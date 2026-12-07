@@ -5,12 +5,14 @@ package location
 // overlap and duplication. It should be consolidated.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -269,7 +271,8 @@ func shortFileName(name string) string {
 		// A file name has no query, so redactBestEffort's query masking
 		// doesn't apply: it would turn "report;token=summary.csv" into
 		// "report;token=xxxxx".
-		return redactRawDSNPasswords(redactRawUserinfos(name), nil)
+		spans := append(redactRawUserinfoSpans(name), redactRawDSNPasswordSpans(name, nil)...)
+		return maskSpans(name, spans)
 	}
 	return name
 }
@@ -885,13 +888,10 @@ var redactRawQueryKey = regexp.MustCompile(`[?&;]([^=?&;#]+)=`)
 // which is the safe failure for an error message. For display, use
 // redactBestEffortDisplay.
 func redactBestEffort(loc string) string {
-	// Order matters. The userinfo patterns go first: masking a query
-	// value can remove the '@' they need, as in "a:pw&token=x@db". The
-	// DSN pattern goes last: its match can consume the "?key=" that
-	// marks the start of a secret query value.
-	loc = redactRawUserinfos(loc)
-	loc = redactRawSecretQueryValues(loc, nil)
-	return redactRawDSNPasswords(loc, nil)
+	spans := redactRawUserinfoSpans(loc)
+	spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, nil)...)
+	spans = append(spans, redactRawDSNPasswordSpans(loc, nil)...)
+	return maskSpans(loc, spans)
 }
 
 // redactBestEffortDisplay is redactBestEffort for display, as in Redact
@@ -903,72 +903,113 @@ func redactBestEffort(loc string) string {
 // withPlaceholdersPreserved), sentinels holds them, and a secret value
 // made up entirely of sentinels is kept, so its placeholders survive.
 func redactBestEffortDisplay(loc string, sentinels []string) string {
-	// The order matters, as in redactBestEffort.
-	loc = redactRawUserinfos(loc)
-	head, frag, hasFrag := strings.Cut(loc, "#")
-	if base, query, ok := strings.Cut(head, "?"); ok {
-		loc = base + redactRawSecretQueryValues("?"+query, sentinels)
-		if hasFrag {
-			loc += "#" + frag
+	spans := redactRawUserinfoSpans(loc)
+	head, _, _ := strings.Cut(loc, "#")
+	if i := strings.IndexByte(head, '?'); i >= 0 {
+		spans = append(spans, redactRawSecretQueryValueSpans(head[i:], i, sentinels)...)
+	}
+	spans = append(spans, redactRawDSNPasswordSpans(loc, sentinels)...)
+	return maskSpans(loc, spans)
+}
+
+// The redactRaw*Spans functions each return the [start, end) byte
+// ranges of loc that one pattern would mask, all found in the same
+// original loc, and maskSpans masks their union. Finding them all
+// before masking any means no pattern can hide text from another: when
+// the patterns were applied one after another, masking a userinfo
+// password could remove the "&key=" that marks a secret query value, as
+// in "?/:&pw=@secret", and the DSN pattern could consume the "?key=" of
+// one, as in "pw=?pw= secret".
+
+// redactRawUserinfoSpans returns the password span of each
+// redactRawURLUserinfo and redactRawUserinfo match in loc.
+func redactRawUserinfoSpans(loc string) [][2]int {
+	var spans [][2]int
+	for _, re := range []*regexp.Regexp{redactRawURLUserinfo, redactRawUserinfo} {
+		for _, m := range re.FindAllStringSubmatchIndex(loc, -1) {
+			// Group 2 is the username. The password runs from after
+			// the ':' that follows it to before the final '@'.
+			spans = append(spans, [2]int{m[5] + 1, m[1] - 1})
 		}
 	}
-	return redactRawDSNPasswords(loc, sentinels)
+	return spans
 }
 
-// redactRawUserinfos masks the password in each "user:pw@" pattern in
-// loc.
-func redactRawUserinfos(loc string) string {
-	loc = redactRawURLUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
-	return redactRawUserinfo.ReplaceAllString(loc, "${1}${2}:xxxxx@")
-}
-
-// redactRawDSNPasswords masks the value in each redactRawDSNPw match in
-// loc, unless the value is made up entirely of sentinels.
-func redactRawDSNPasswords(loc string, sentinels []string) string {
-	return redactRawDSNPw.ReplaceAllStringFunc(loc, func(match string) string {
-		prefix := redactRawDSNPw.FindStringSubmatch(match)[1]
-		if isOnlySentinels(strings.TrimSpace(match[len(prefix):]), sentinels) {
-			return match
-		}
-		return prefix + "xxxxx"
-	})
-}
-
-// redactRawSecretQueryValues masks the value of each "key=value" pair
-// in loc whose key IsSecretQueryParam reports as secret, unless the
-// value is made up entirely of sentinels. A value runs to the next '&',
-// ';' or '#'. The key is trimmed and unescaped before the check, so
-// "ssl%70assword" counts as "sslpassword".
-func redactRawSecretQueryValues(loc string, sentinels []string) string {
-	var sb strings.Builder
-	last := 0 // End of the text already copied to sb.
-	for _, m := range redactRawQueryKey.FindAllStringSubmatchIndex(loc, -1) {
-		if m[0] < last {
-			// This "key=" is inside a value that is already masked.
+// redactRawSecretQueryValueSpans returns the value span of each
+// "key=value" pair in s whose key IsSecretQueryParam reports as secret,
+// unless the value is empty or made up entirely of sentinels. A pair
+// follows a '?', '&' or ';', and its value runs to the next '&', ';' or
+// '#'. The key is trimmed and unescaped before the check, so
+// "ssl%70assword" counts as "sslpassword". The spans are offset by
+// offset, the position of s in the string being masked.
+func redactRawSecretQueryValueSpans(s string, offset int, sentinels []string) [][2]int {
+	var spans [][2]int
+	valEnd := 0 // End of the last secret value found.
+	for _, m := range redactRawQueryKey.FindAllStringSubmatchIndex(s, -1) {
+		if m[0] < valEnd {
+			// This "key=" is inside a secret value.
 			continue
 		}
-		key := strings.TrimSpace(loc[m[2]:m[3]])
+		key := strings.TrimSpace(s[m[2]:m[3]])
 		if unescaped, err := url.QueryUnescape(key); err == nil {
 			key = unescaped
 		}
 		if !IsSecretQueryParam(key) {
 			continue
 		}
-		valEnd := len(loc)
-		if i := strings.IndexAny(loc[m[1]:], "&;#"); i >= 0 {
-			valEnd = m[1] + i
+		end := len(s)
+		if i := strings.IndexAny(s[m[1]:], "&;#"); i >= 0 {
+			end = m[1] + i
 		}
-		if valEnd == m[1] || isOnlySentinels(loc[m[1]:valEnd], sentinels) {
+		if end == m[1] || isOnlySentinels(s[m[1]:end], sentinels) {
 			continue
 		}
-		sb.WriteString(loc[last:m[1]])
+		spans = append(spans, [2]int{offset + m[1], offset + end})
+		valEnd = end
+	}
+	return spans
+}
+
+// redactRawDSNPasswordSpans returns the value span of each
+// redactRawDSNPw match in loc, unless the value is made up entirely of
+// sentinels.
+func redactRawDSNPasswordSpans(loc string, sentinels []string) [][2]int {
+	var spans [][2]int
+	for _, m := range redactRawDSNPw.FindAllStringSubmatchIndex(loc, -1) {
+		// Group 1 is the "key=" prefix; the value is the rest.
+		if isOnlySentinels(strings.TrimSpace(loc[m[3]:m[1]]), sentinels) {
+			continue
+		}
+		spans = append(spans, [2]int{m[3], m[1]})
+	}
+	return spans
+}
+
+// maskSpans returns s with each span replaced by "xxxxx". Overlapping
+// and adjacent spans are merged first, so they get a single mask.
+func maskSpans(s string, spans [][2]int) string {
+	if len(spans) == 0 {
+		return s
+	}
+	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	var sb strings.Builder
+	last := 0 // End of the text already written to sb.
+	cur := spans[0]
+	flush := func() {
+		sb.WriteString(s[last:cur[0]])
 		sb.WriteString("xxxxx")
-		last = valEnd
+		last = cur[1]
 	}
-	if last == 0 {
-		return loc
+	for _, sp := range spans[1:] {
+		if sp[0] <= cur[1] {
+			cur[1] = max(cur[1], sp[1])
+			continue
+		}
+		flush()
+		cur = sp
 	}
-	sb.WriteString(loc[last:])
+	flush()
+	sb.WriteString(s[last:])
 	return sb.String()
 }
 

@@ -404,6 +404,9 @@ func TestParseErrorRedaction(t *testing.T) {
 		"sqlserver://alice@db:99999999999999999999?database=sakila&access_token=s3cretpw",
 		"https://db:99999999999999999999/data.csv?api_key=s3cretpw#top",
 		"https://db:99999999999999999999/a&b=c.csv?token=s3cretpw",
+		// The userinfo pattern reads ":&token=@" as a password, and
+		// masking it hid the "&token=" before the secret value.
+		"https://db:99999999999999999999/a.csv?/:&token=@s3cretpw",
 	}
 	for _, loc := range locs {
 		t.Run(tu.Name(location.RedactLiteral(loc)), func(t *testing.T) {
