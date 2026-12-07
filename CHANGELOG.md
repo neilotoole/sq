@@ -92,8 +92,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   accepted as `sakila.public`. Write these without the whitespace: `.actor.first_name`,
   `@sakila.actor`, `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now
   start a line or follow whitespace. In a multi-line query, `.actor#note` at the end of a line ran
-  as `.actor` followed by a comment, and now fails with `unexpected '#'`. Write `.actor #note`. A
-  `--src.schema` value can't contain a comment at all.
+  as `.actor` followed by a comment, and now fails with `unexpected '#'`. Write `.actor #note`.
 
 ### Fixed
 

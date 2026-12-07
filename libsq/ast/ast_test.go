@@ -65,6 +65,11 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 			wantContain: `invalid catalog.schema "sakila#x.public": unexpected '#'`,
 		},
 		{
+			// A comment followed by a newline and more of the value.
+			in:          "sakila #x\n.public",
+			wantContain: `invalid catalog.schema "sakila #x\n.public": unexpected '#'`,
+		},
+		{
 			in:          "日",
 			wantContain: `invalid catalog.schema "日": unexpected '日'`,
 		},
