@@ -93,8 +93,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now start a line or
   follow whitespace. In a multi-line query, `.actor#note` at the end of a line ran as `.actor`
   followed by a comment, and now fails with `unexpected '#'`. Write `.actor #note`. Likewise, a
-  `--src.schema` value with a trailing `;` or an alias, such as `sakila;` or `sakila:x`, ran as
-  `sakila`, and now fails with `unexpected ';'` or `unexpected ':x'`.
+  `--src.schema` value with a trailing `;`, an alias or a second element, such as `sakila;`,
+  `sakila:x` or `sakila, .x`, ran as `sakila`, and now fails with `unexpected ';'`,
+  `unexpected ':x'` or `unexpected ','`.
 
 ### Fixed
 

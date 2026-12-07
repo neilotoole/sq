@@ -328,7 +328,8 @@ a redesigned `alias` rule.
   The lexer sends comments to the hidden channel, and `libsq/ast` checks
   the character before each one (`checkComments` in `parsecheck.go`).
   `ParseCatalogSchema`, which parses `--src.schema` values as SLQ, rejects
-  any comment, and also a `;` or an alias (`checkCatalogSchema`).
+  any comment, and also a `;`, an alias or a second element after a `,`
+  (`checkCatalogSchema`).
 - Whitespace is not allowed between the parts of a compound selector
   (`.actor.first_name`), between a handle and its table (`@sakila.actor`),
   or between an `order_by` term and its direction suffix
