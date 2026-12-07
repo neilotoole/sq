@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -26,6 +25,8 @@ func newColorPrinting() *output.Printing {
 }
 
 func TestRenderParseError_SingleIssue(t *testing.T) {
+	t.Parallel()
+
 	pe := &ast.ParseError{
 		Input: ".actor | this_is_invalid(.first_name)",
 		Issues: []ast.ParseIssue{
@@ -51,6 +52,8 @@ func TestRenderParseError_SingleIssue(t *testing.T) {
 }
 
 func TestRenderParseError_WithSuggestion(t *testing.T) {
+	t.Parallel()
+
 	pe := &ast.ParseError{
 		Input: ".actor | mx(.id)",
 		Issues: []ast.ParseIssue{
@@ -71,6 +74,8 @@ func TestRenderParseError_WithSuggestion(t *testing.T) {
 }
 
 func TestRenderParseError_MultipleIssues(t *testing.T) {
+	t.Parallel()
+
 	pe := &ast.ParseError{
 		Input: ".actor | bad1 | bad2",
 		Issues: []ast.ParseIssue{
@@ -110,6 +115,8 @@ func TestRenderParseError_MultipleIssues(t *testing.T) {
 }
 
 func TestRenderParseError_NoSpanFallback(t *testing.T) {
+	t.Parallel()
+
 	// Defensive: nil Span with no Token. Should still render a usable message
 	// from Line/Col. Real lexer errors now synthesize a Token and Span, but
 	// this exercises the renderer's fallback path.
@@ -132,6 +139,8 @@ func TestRenderParseError_NoSpanFallback(t *testing.T) {
 }
 
 func TestRenderParseError_MultiLineInput(t *testing.T) {
+	t.Parallel()
+
 	pe := &ast.ParseError{
 		Input: ".actor | bad\n.director | also_bad",
 		Issues: []ast.ParseIssue{
@@ -170,6 +179,8 @@ func caretLine(rendered string) string {
 }
 
 func TestRenderParseError_MultiLineCaretOnLaterLine(t *testing.T) {
+	t.Parallel()
+
 	// Short first line, error on line 2. Span carries ABSOLUTE rune offsets
 	// (Start=11), but the caret must land under the token's line-local column
 	// (9), matching the "col 10" header. Regression test for spanWithinLine
@@ -200,6 +211,8 @@ func TestRenderParseError_MultiLineCaretOnLaterLine(t *testing.T) {
 }
 
 func TestRenderParseError_NonASCIICaret(t *testing.T) {
+	t.Parallel()
+
 	// A multibyte rune ('é') precedes the offending span; the caret must be
 	// placed by rune offset so it sits directly under "gibberish".
 	pe := &ast.ParseError{
@@ -225,6 +238,8 @@ func TestRenderParseError_NonASCIICaret(t *testing.T) {
 }
 
 func TestRenderParseError_EOFCaret(t *testing.T) {
+	t.Parallel()
+
 	// The synthetic <EOF> token has a zero-width span (Stop < Start). The
 	// renderer must still emit a single caret at the end-of-input position
 	// rather than suppressing the caret line.
@@ -253,6 +268,8 @@ func TestRenderParseError_EOFCaret(t *testing.T) {
 }
 
 func TestRenderParseError_MultiLineCaret_MultibytePrecedingLine(t *testing.T) {
+	t.Parallel()
+
 	// Line 1 holds a multibyte rune ('é'); the error is on line 2. lineStart
 	// must be computed in RUNES (len([]rune("café"))+1 = 5), not bytes (6),
 	// or the line-2 caret shifts. Span.Start is the absolute rune offset (14)
@@ -282,6 +299,8 @@ func TestRenderParseError_MultiLineCaret_MultibytePrecedingLine(t *testing.T) {
 }
 
 func TestRenderParseError_EOFCaret_LaterLine(t *testing.T) {
+	t.Parallel()
+
 	// EOF on line 2: the empty span's absolute Start (10) must map to the
 	// line-local end position via lineStart (2) and still emit a single caret.
 	pe := &ast.ParseError{
@@ -307,8 +326,7 @@ func TestRenderParseError_EOFCaret_LaterLine(t *testing.T) {
 }
 
 func TestRenderParseError_MutesStringQuotes(t *testing.T) {
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = true })
+	t.Parallel()
 
 	input := `@sakila/local/sl3 | .actor | gibberish | ".first_name"`
 	pe := &ast.ParseError{
@@ -379,12 +397,11 @@ func sgrCode(s string) string {
 }
 
 func TestRenderParseError_MultiLineColorHilite(t *testing.T) {
+	t.Parallel()
+
 	// Multi-line input uses the plain-text + ErrorHilite overlay path (not
 	// per-token colorization). With color on, the offending span must be
 	// wrapped in pr.ErrorHilite's SGR codes.
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = true })
-
 	pe := &ast.ParseError{
 		Input: ".actor | bad\n.director | x",
 		Issues: []ast.ParseIssue{
@@ -411,9 +428,7 @@ func TestRenderParseError_MultiLineColorHilite(t *testing.T) {
 }
 
 func TestRenderParseError_ColorizesHandle(t *testing.T) {
-	// Force color rendering even when the env says no terminal.
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = true }) // restore for other tests
+	t.Parallel()
 
 	input := "@sakila/local/sl3 | .actor | gibberish"
 	pe := &ast.ParseError{
@@ -452,6 +467,8 @@ func TestRenderParseError_ColorizesHandle(t *testing.T) {
 }
 
 func TestRenderParseError_SuggestionNoBlankLine(t *testing.T) {
+	t.Parallel()
+
 	pe := &ast.ParseError{
 		Input: ".actor | mx(.id)",
 		Issues: []ast.ParseIssue{
@@ -478,8 +495,7 @@ func TestRenderParseError_SuggestionNoBlankLine(t *testing.T) {
 }
 
 func TestRenderParseError_SuggestionColorized(t *testing.T) {
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = true })
+	t.Parallel()
 
 	pe := &ast.ParseError{
 		Input: ".actor | mx(.id)",

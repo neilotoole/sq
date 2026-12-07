@@ -4,6 +4,9 @@ package colorz
 import (
 	"bytes"
 	"io"
+	"reflect"
+	"strconv"
+	"strings"
 
 	"github.com/fatih/color"
 	colorable "github.com/mattn/go-colorable"
@@ -268,6 +271,65 @@ func ExtractSeqs(c *color.Color) Seqs {
 	seqs.Prefix = b[:i]
 	seqs.Suffix = b[i+1:]
 	return seqs
+}
+
+// Clone returns an independent copy of c, preserving its SGR attributes and
+// per-instance enabled/disabled state, or nil if c is nil. Mutating the
+// returned Color (for example via Add) does not affect c.
+func Clone(c *color.Color) *color.Color {
+	if c == nil {
+		return nil
+	}
+
+	// Construct the struct directly rather than calling color.New, which reads
+	// NO_COLOR and sets noColor = &true when the envar is non-empty.
+	c2 := &color.Color{}
+
+	rv := reflect.ValueOf(c).Elem()
+	if paramsField := rv.FieldByName("params"); paramsField.IsValid() && paramsField.Kind() == reflect.Slice {
+		if n := paramsField.Len(); n > 0 {
+			attrs := make([]color.Attribute, n)
+			for i := range n {
+				attrs[i] = color.Attribute(paramsField.Index(i).Int())
+			}
+			c2.Add(attrs...)
+		}
+	} else {
+		seq := strings.TrimPrefix(string(ExtractSeqs(c).Prefix), "\x1b[")
+		seq = strings.TrimSuffix(seq, "m")
+		if seq != "" {
+			parts := strings.Split(seq, ";")
+			attrs := make([]color.Attribute, 0, len(parts))
+			for _, p := range parts {
+				n, err := strconv.Atoi(p)
+				if err != nil {
+					continue
+				}
+				attrs = append(attrs, color.Attribute(n))
+			}
+			if len(attrs) > 0 {
+				c2.Add(attrs...)
+			}
+		}
+	}
+
+	if noColorField := rv.FieldByName("noColor"); noColorField.IsValid() && noColorField.Kind() == reflect.Pointer {
+		if !noColorField.IsNil() {
+			if noColorField.Elem().Bool() {
+				c2.DisableColor()
+			} else {
+				c2.EnableColor()
+			}
+		}
+	} else {
+		if HasEffect(c) {
+			c2.EnableColor()
+		} else {
+			c2.DisableColor()
+		}
+	}
+
+	return c2
 }
 
 // Strip returns a copy of b with all terminal color sequences removed.
