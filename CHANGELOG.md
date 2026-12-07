@@ -79,6 +79,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1520]: `sq inspect` is several times faster on a SQLite or rqlite database with many tables. On
   a 512-table database, it took about a tenth as long as before.
 
+- [#1446]: On Windows, install `sq` from Scoop's default `main` bucket with `scoop install sq`. The
+  `neilotoole/sq` Scoop bucket is deprecated and will stop receiving updates. If `scoop list sq`
+  shows `sq` in the Source column, you installed from that bucket. To switch, run
+  `scoop uninstall sq`, then `scoop bucket rm sq`, then `scoop install sq`. See
+  [install](https://sq.io/docs/install#windows).
 - ☢️ [#1497]: SLQ no longer accepts whitespace inside a selector, so `.actor .first_name`, which
   ran as `.actor.first_name`, now fails with `unexpected whitespace before '.first_name'`. A missing
   `,` no longer goes unnoticed. The same applies to a handle and its table, such as
@@ -162,12 +167,26 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   such as `"_a"` also keeps its leading underscore, rather than showing `a`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
+- [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
+  failed as not found, such as a SQLite view of a dropped table. When the other side was also empty
+  or missing, `sq diff` reported no differences and exited 0 without comparing the table. It now
+  reports an error and exits 2. This affected `sq diff @a @b --data` and `sq diff @a.t @b.t --data`.
+  For `sq diff @a.t @b.t`, a name that differs from a listed table only in case counts as listed,
+  since SQLite and DuckDB resolve such names to the same table. On Postgres, for example, diffing
+  `actor` when only `Actor` exists is now an error rather than an empty table. Likewise, diffing a
+  table that exists in neither source, such as `sq diff @a.nope @b.nope`, exited 0, and now exits 2.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
 - [#1500]: Building `sq` with `make` failed on macOS with Xcode 14 or older, with
   `ld: unknown option: -no_warn_duplicate_libraries`. This broke the MacPorts `sq` port on macOS 12
   and 13 from v0.48.11 on.
+- [#1501]: [`--insert`](https://sq.io/docs/output#insert) into a ClickHouse table could fail when
+  the inserted columns' names held parentheses that the ClickHouse Go client can't read back from
+  the column list: ones that don't pair up, such as `col)q`, that nest, such as `f((x))`, or a `(`
+  after a space, such as `f (x)`. Inserting all of the table's columns, in table order, now works.
+  A partial or reordered insert of such a column list fails with an error naming a column. Names
+  such as `count(x)` already worked in any insert, and still do.
 - [#1503]: A `sq` binary built with `make` from a clone without tags, such as one made with
   `--no-tags` or a shallow clone that stops before the last release tag, panicked on every command
   with `panic: Invalid Info.Version value`. It now reports version `v0.0.0-dev`.
@@ -2037,6 +2056,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
 [#1444]: https://github.com/neilotoole/sq/issues/1444
+[#1446]: https://github.com/neilotoole/sq/issues/1446
 [#1457]: https://github.com/neilotoole/sq/issues/1457
 [#1459]: https://github.com/neilotoole/sq/issues/1459
 [#1463]: https://github.com/neilotoole/sq/issues/1463
@@ -2047,6 +2067,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1497]: https://github.com/neilotoole/sq/issues/1497
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
+[#1501]: https://github.com/neilotoole/sq/issues/1501
 [#1503]: https://github.com/neilotoole/sq/issues/1503
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506

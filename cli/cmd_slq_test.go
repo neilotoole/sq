@@ -481,8 +481,17 @@ See: https://github.com/neilotoole/sq/issues/437`,
 			require.NoError(t, tr.Exec("src"))
 			require.Equal(t, sakila.CSVActor, tr.OutString())
 
-			// Test combination of --src and --src.schema
-			const qInfoSchemaActor = `.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor")` //nolint:lll
+			// Test combination of --src and --src.schema.
+			//
+			// The query filters on the default schema as well as the table
+			// name. Tests in other packages run concurrently against the same
+			// database, and some of them briefly create a table named "actor"
+			// in another schema, which an unscoped query would also return.
+			// See: https://github.com/neilotoole/sq/issues/1504
+			qInfoSchemaActor := fmt.Sprintf(
+				`.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor" && .table_schema == %q)`, //nolint:lll
+				tc.defaultSchema,
+			)
 			require.NoError(t, tr.Reset().Exec(
 				"--csv", "-H",
 				"--src", tc.handle,
@@ -979,13 +988,15 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 }
 
 // TestCmdSLQ_Insert_ClickHouseEscapedColumnNames verifies --insert into
-// ClickHouse columns whose names contain a backslash or backtick.
+// ClickHouse columns whose names contain a backslash, backtick or parenthesis.
 // clickhouse-go reads the column names back out of the batch INSERT statement
 // without decoding escapes. A name like col\q, whose backslash ClickHouse
 // doesn't decode, can still be listed, so partial and reordered inserts work.
 // A name like col\name or a`b can't be listed: the driver omits the column
 // list when all of the table's columns are inserted in table order, and
-// otherwise returns an error. See #1487.
+// otherwise returns an error. See #1487. The same goes for a name whose
+// parentheses clickhouse-go can't parse, such as col)q, while a name such as
+// count(x) can be listed. See #1501.
 func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -1043,6 +1054,68 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			destCols: []string{`col\name`, "plain"},
 			query:    actor1 + `.actor_id:"col\\name"`,
 			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			name:     "parens_full",
+			destCols: []string{"col)q", "f((x))", "f (x)", "plain"},
+			query: actor1 + `.actor_id:"col)q", (.actor_id + 1):"f((x))", ` +
+				`(.actor_id + 2):"f (x)", (.actor_id + 100):plain`,
+			want: []int64{1, 2, 3, 101},
+		},
+		{
+			name:     "paren_partial",
+			destCols: []string{"col)q", "plain"},
+			query:    actor1 + `.actor_id:"col)q"`,
+			wantErr:  `column name "col)q" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "open_paren_partial",
+			destCols: []string{"col(q", "plain"},
+			query:    actor1 + `.actor_id:"col(q"`,
+			wantErr:  `column name "col(q" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "nested_parens_partial",
+			destCols: []string{"f((x))", "plain"},
+			query:    actor1 + `.actor_id:"f((x))"`,
+			wantErr:  `column name "f((x))" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "space_paren_partial",
+			destCols: []string{"f (x)", "plain"},
+			query:    actor1 + `.actor_id:"f (x)"`,
+			wantErr:  `column name "f (x)" can't be used in a partial or reordered column list`,
+		},
+		{
+			// A "(" in one name can pair with a ")" in the next, so the two
+			// names can be listed, and plain gets its default.
+			name:     "parens_paired_across_names_partial",
+			destCols: []string{"open(", "close)", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"open(", (.actor_id + 1):"close)"`,
+			want:     []int64{1, 2, 99},
+		},
+		{
+			// A name on the backslash path (see unknown_escape_full) has its
+			// parentheses counted like any other name's.
+			name:     "unknown_escape_balanced_parens_reordered",
+			destCols: []string{`f\q(x)`, "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"f\\q(x)"`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "unknown_escape_paren_partial",
+			destCols: []string{`col\q)`, "plain"},
+			query:    actor1 + `.actor_id:"col\\q)"`,
+			wantErr:  `column name "col\\q)" can't be used in a partial or reordered column list`,
+		},
+		{
+			// clickhouse-go parses a name whose parentheses balance and nest
+			// at most one level, so it can still be listed.
+			name:     "balanced_parens_reordered",
+			destCols: []string{"count(x)", "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"count(x)"`,
+			want:     []int64{1, 101},
 		},
 	}
 

@@ -87,9 +87,22 @@ from source. To skip the build, download the `macos-amd64` binary from
 Requires [scoop](http://scoop.sh).
 
 ```shell
-scoop bucket add sq https://github.com/neilotoole/sq
 scoop install sq
 ```
+
+{{< alert icon="👉" >}}
+`sq` is in Scoop's default
+[main bucket](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json). The old
+`neilotoole/sq` bucket is deprecated and will stop receiving updates. If `scoop list sq` shows
+`sq` in the Source column, you installed from the old bucket. Switch to `main`:
+
+```shell
+scoop uninstall sq
+scoop bucket rm sq
+scoop install sq
+```
+
+{{< /alert >}}
 
 Scoop doesn't install shell completion. See [`sq completion powershell`](/docs/cmd/completion-powershell)
 to set it up. That page also explains why, in PowerShell, you write a handle as `` `@sakila ``

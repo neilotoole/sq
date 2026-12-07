@@ -76,3 +76,32 @@ func Test_adjustHunkOffset(t *testing.T) {
 		})
 	}
 }
+
+func TestEqualFoldASCII(t *testing.T) {
+	testCases := []struct {
+		a, b string
+		want bool
+	}{
+		{"", "", true},
+		{"actor", "actor", true},
+		{"actor", "ACTOR", true},
+		{"Broken", "bROKEN", true},
+		{"a_b-1", "A_B-1", true},
+		{"actor", "actors", false},
+		{"actor", "act0r", false},
+		{"K", "K", false}, // KELVIN SIGN vs K
+		{"K", "k", false}, // KELVIN SIGN vs k
+		{"ſ", "s", false}, // LATIN SMALL LETTER LONG S vs s
+		{"é", "É", false}, // é vs É: non-ASCII, matched exactly
+		{"é", "é", true},
+		{"[", "{", false}, // differ by 0x20 but aren't letters
+		{"@", "`", false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.a+"_"+tc.b, func(t *testing.T) {
+			require.Equal(t, tc.want, equalFoldASCII(tc.a, tc.b))
+			require.Equal(t, tc.want, equalFoldASCII(tc.b, tc.a))
+		})
+	}
+}

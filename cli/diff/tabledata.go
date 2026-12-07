@@ -46,13 +46,32 @@ func differsForAllTableData(ctx context.Context, cfg *Config, src1, src2 *source
 	for i, tblName := range allTblNames {
 		td1 := source.Table{Handle: src1.Handle, Name: tblName}
 		td2 := source.Table{Handle: src2.Handle, Name: tblName}
-		differs[i] = differForTableData(cfg, true, td1, td2)
+		listed := tableListing{
+			left:  slices.Contains(tbls1, tblName),
+			right: slices.Contains(tbls2, tblName),
+		}
+		differs[i] = differForTableData(cfg, true, td1, td2, listed)
 	}
 
 	return differs, nil
 }
 
-func differForTableData(cfg *Config, title bool, td1, td2 source.Table) *diffdoc.Differ {
+// tableListing reports whether each side's source metadata listed a table.
+// A not-found error from the data query for a listed table is reported as an
+// error, rather than treating the table as absent (empty). See
+// [diffTableData].
+//
+// In a source diff, a table is listed if its exact name is in the side's table
+// names, so it's expected to be queryable. In a table diff, the name the user
+// gave is matched ignoring ASCII case (see [tableListingPair]). On an engine
+// that resolves names exactly, such as Postgres, that name can count as listed
+// and still not be queryable: "ACTOR" when only "actor" exists. That's
+// reported as an error too.
+type tableListing struct {
+	left, right bool
+}
+
+func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing) *diffdoc.Differ {
 	var cmdTitle diffdoc.Title
 	if title {
 		if cfg.StopAfter > 0 {
@@ -69,7 +88,7 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table) *diffdoc
 	)
 
 	differ := diffdoc.NewDiffer(doc, func(ctx context.Context, cancelFn func(error)) {
-		diffTableData(ctx, cancelFn, cfg, td1, td2, doc)
+		diffTableData(ctx, cancelFn, cfg, td1, td2, listed, doc)
 		if doc.Err() != nil {
 			cancelFn(doc.Err())
 		}
@@ -84,8 +103,16 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table) *diffdoc
 // [diffdoc.HunkDoc.Err]. Any error should also be propagated via cancelFn, to
 // cancel any peer goroutines. Note that the returned doc's [diffdoc.Doc.Read]
 // method blocks until the doc is completed (or errors out).
+//
+// If a table's data query fails as not found, the table is treated as empty on
+// that side, so that a table that only one source has diffs as all-added or
+// all-removed. That applies only to a side whose metadata didn't list the
+// table (per listed): for a listed table, not found is reported as an error.
+// Otherwise, a listed table whose query fails as not found on both sides would
+// compare as two empty sides, and diff would report no differences for data it
+// never compared.
 func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
-	cfg *Config, td1, td2 source.Table, doc *diffdoc.HunkDoc,
+	cfg *Config, td1, td2 source.Table, listed tableListing, doc *diffdoc.HunkDoc,
 ) {
 	log := lg.FromContext(ctx).With(lga.Left, td1.String(), lga.Right, td2.String())
 	log.Info("Diffing table data")
@@ -146,7 +173,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		if err := <-errCh; err != nil {
 			switch {
 			case errz.Has[*driver.NotExistError](err):
-				// For diffing, it's totally ok if a table is not found.
+				// The query goroutines below decide whether a not-found table is
+				// treated as empty or reported as an error.
 				log.Warn("Diff: table not found")
 				return
 			case errors.Is(err, context.Canceled):
@@ -188,8 +216,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query1; records will be sent to rs1.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query1, rs1); err != nil {
 			switch {
-			case errz.Has[*driver.NotExistError](err):
-				// For diffing, it's totally ok if a table is not found: it's
+			case !listed.left && errz.Has[*driver.NotExistError](err):
+				// For diffing, it's ok if an unlisted table is not found: it's
 				// treated as empty. The query engine never invoked rs1.Open, so
 				// signal end-of-data here, or the collation blocks forever.
 				log.Debug("Diff: table not found", lga.Table, td1.String())
@@ -205,6 +233,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// arisen even before the query was executed, and thus is not guaranteed
 			// to have been sent on errCh. Regardless, we cancel the context with
 			// the error (although it's highly likely it's already been canceled).
+			err = wrapListedNotExist(err, td1)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -219,8 +248,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query2; records will be sent to rs2.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query2, rs2); err != nil {
 			switch {
-			case errz.Has[*driver.NotExistError](err):
-				// For diffing, it's totally ok if a table is not found: it's
+			case !listed.right && errz.Has[*driver.NotExistError](err):
+				// For diffing, it's ok if an unlisted table is not found: it's
 				// treated as empty. The query engine never invoked rs2.Open, so
 				// signal end-of-data here, or the collation blocks forever.
 				log.Debug("Diff: table not found", lga.Table, td2.String())
@@ -233,11 +262,12 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			default:
 			}
 
+			err = wrapListedNotExist(err, td2)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
 				// logged elsewhere.
-				log.Error("Error executing query", lga.Table, td1.String(), lga.Err, err)
+				log.Error("Error executing query", lga.Table, td2.String(), lga.Err, err)
 			}
 		}
 	}()
@@ -289,8 +319,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// Read only after recPairsCh is drained: signalNotExist sets
 			// notExist before closing recCh, which happens-before the collation
 			// closes recPairsCh.
-			oneSidedFn: func() bool {
-				return rs1.notExist || rs2.notExist
+			notExistFn: func() (notExist1, notExist2 bool) {
+				return rs1.notExist, rs2.notExist
 			},
 		}
 
@@ -305,6 +335,24 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// The caller can just invoke doc.Read, which will block until the DB queries
 	// execute and return results, and the diff is generated, and the diff is
 	// written to doc.
+}
+
+// wrapListedNotExist adds context to err, the error from the data query for
+// td, if err is a not-found error. The query goroutines in [diffTableData]
+// treat an unlisted table that isn't found as empty, so a not-found error that
+// reaches this function is for a table that td's source metadata listed.
+// Otherwise err is returned unchanged.
+func wrapListedNotExist(err error, td source.Table) error {
+	if !errz.Has[*driver.NotExistError](err) {
+		return err
+	}
+	return errz.Wrapf(err, "table %s matches a table in source metadata, but its query failed", td)
+}
+
+// errTableNotFoundEither returns the error for a table diff of td1 and td2
+// when the table exists in neither source.
+func errTableNotFoundEither(td1, td2 source.Table) error {
+	return errz.Errorf("table not found in either source: %s, %s", td1, td2)
 }
 
 // collatePositional zips rs1 and rs2 by ordinal index into record.Pair values,
@@ -553,9 +601,9 @@ type recordDiffer struct {
 	// isn't guaranteed to be available at the time of recordDiffer construction).
 	recMetaFn func() (rm1, rm2 record.Meta)
 
-	// oneSidedFn reports whether one side's table doesn't exist (and so is
-	// treated as empty). If nil, both tables are assumed to exist.
-	oneSidedFn func() bool
+	// notExistFn reports, for each side, whether the table doesn't exist (and
+	// so is treated as empty). If nil, both tables are assumed to exist.
+	notExistFn func() (notExist1, notExist2 bool)
 
 	td1, td2 source.Table
 
@@ -789,6 +837,18 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 		return
 	}
 
+	var notExist1, notExist2 bool
+	if rd.notExistFn != nil {
+		notExist1, notExist2 = rd.notExistFn()
+	}
+	if notExist1 && notExist2 {
+		// Both sides were treated as empty, so nothing was compared. Reporting
+		// that as no differences would pass a diff that never looked at any
+		// data.
+		doc.Seal(errTableNotFoundEither(rd.td1, rd.td2))
+		return
+	}
+
 	// The collation goroutine stops early via dbCancel only when it found a
 	// difference beyond the --stop limit (errz.ErrStop), or when its look-ahead
 	// reached the cap without finding one (errStopUnchecked). Either way, write
@@ -805,8 +865,7 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// rows were aligned by position (inserts/deletes may cascade in the output).
 	// If one side's table doesn't exist, every row is one-sided and nothing can
 	// cascade, so the note is omitted.
-	oneSided := rd.oneSidedFn != nil && rd.oneSidedFn()
-	if rd.pkColNames == nil && rd.hadDiffs && !oneSided {
+	if rd.pkColNames == nil && rd.hadDiffs && !notExist1 && !notExist2 {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
 			_, _ = io.WriteString(h, "… (no usable primary key; rows aligned by position — inserts/deletes may cascade)\n")
 			h.Seal(nil, nil)
