@@ -97,6 +97,20 @@ func TestTypeParams_Clone_AllFieldsCovered(t *testing.T) {
 	}
 }
 
+// TestTypeParams_Clone_EachFieldAlone clones a TypeParams with one field set
+// and the rest zero, for each field. It catches a Clone that copies a field
+// from the wrong source, such as Zerofill into Unsigned, which
+// TestTypeParams_Clone_AllFieldsCovered misses because every bool there is
+// true.
+func TestTypeParams_Clone_EachFieldAlone(t *testing.T) {
+	typ := reflect.TypeFor[sqlz.TypeParams]()
+	for i := range typ.NumField() {
+		p := &sqlz.TypeParams{}
+		setField(t, reflect.ValueOf(p).Elem().Field(i), typ.Field(i).Name, int64(i+1))
+		require.Equal(t, p, p.Clone(), typ.Field(i).Name)
+	}
+}
+
 func TestTypeParams_JSONKeys(t *testing.T) {
 	b, err := json.Marshal(fillTypeParams(t))
 	require.NoError(t, err)

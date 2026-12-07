@@ -54,6 +54,10 @@ func typeFieldsTable() *metadata.Table {
 				TypeParams: &sqlz.TypeParams{DatetimePrecision: p64(3), TZName: "UTC"},
 			},
 			{
+				Name: "created0", BaseType: "timestamp", ColumnType: "timestamp(0) without time zone",
+				TypeParams: &sqlz.TypeParams{DatetimePrecision: p64(0)},
+			},
+			{
 				Name: "release_year", BaseType: "year", TypeSchema: "public", ColumnType: "public.year",
 				UnderlyingType: &sqlz.TypeInfo{
 					BaseType: "integer", ColumnType: "integer",
@@ -84,6 +88,18 @@ func typeFieldsTable() *metadata.Table {
 					LengthUnit:        "char",
 					TimeZone:          "local",
 					TZName:            "UTC",
+				},
+			},
+			{
+				// Every numeric field set to 0, which must be kept, not omitted.
+				Name: "zeros", BaseType: "x", ColumnType: "x",
+				TypeParams: &sqlz.TypeParams{
+					Length:            p64(0),
+					Precision:         p64(0),
+					Scale:             p64(0),
+					DisplayWidth:      p64(0),
+					DatetimePrecision: p64(0),
+					BinaryPrecision:   p64(0),
 				},
 			},
 		},
@@ -138,6 +154,12 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 			// Escape codes appear exactly when color is on, so a monochrome
 			// mode can't pass by having its color stripped below.
 			require.Equal(t, tc.color, reANSI.Match(buf.Bytes()), "ANSI escape codes present")
+			// The new keys and their values get their own color codes, so they
+			// can't be left uncolored while the rest of the output is colored.
+			for _, s := range []string{"type_params", "type_schema", "underlying_type", "tz_name", "UTC", "public"} {
+				re := regexp.MustCompile(`\x1b\[[0-9;]*m ?"?` + regexp.QuoteMeta(s) + `"?\x1b\[0m`)
+				require.Equal(t, tc.color, re.Match(buf.Bytes()), "%s colored", s)
+			}
 			out := reANSI.ReplaceAll(buf.Bytes(), nil)
 
 			cols := columnsByName(t, tc.decode(t, out))
@@ -149,10 +171,19 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 			}
 
 			wantParams := map[string]string{
-				"qty":     `{"precision":5,"scale":0}`,
-				"rounded": `{"precision":5,"scale":-2}`,
-				"created": `{"datetime_precision":3,"time_zone":"with"}`,
-				"logged":  `{"datetime_precision":3,"tz_name":"UTC"}`,
+				"qty":      `{"precision":5,"scale":0}`,
+				"rounded":  `{"precision":5,"scale":-2}`,
+				"created":  `{"datetime_precision":3,"time_zone":"with"}`,
+				"logged":   `{"datetime_precision":3,"tz_name":"UTC"}`,
+				"created0": `{"datetime_precision":0}`,
+				"zeros": `{
+					"length": 0,
+					"precision": 0,
+					"scale": 0,
+					"display_width": 0,
+					"datetime_precision": 0,
+					"binary_precision": 0
+				}`,
 				"everything": `{
 					"length": 1,
 					"length_max": true,

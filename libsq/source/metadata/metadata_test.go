@@ -1713,6 +1713,23 @@ func TestColumn_Clone_AllFieldsCovered(t *testing.T) {
 	requireNoSharedPointers(t, reflect.ValueOf(orig).Elem(), reflect.ValueOf(got).Elem(), "Column")
 }
 
+// TestColumn_Clone_EachFieldAlone clones a Column with one field set and the
+// rest zero, for each field. It catches a Clone that copies a field from the
+// wrong source, such as AutoIncrement into Identity, which
+// TestColumn_Clone_AllFieldsCovered misses because every bool there is true.
+func TestColumn_Clone_EachFieldAlone(t *testing.T) {
+	typ := reflect.TypeFor[metadata.Column]()
+	for i := range typ.NumField() {
+		if !typ.Field(i).IsExported() {
+			continue
+		}
+		orig := &metadata.Column{}
+		var n int64
+		fillValue(t, reflect.ValueOf(orig).Elem().Field(i), typ.Field(i).Name, &n)
+		require.Equal(t, orig, orig.Clone(), typ.Field(i).Name)
+	}
+}
+
 // fillValue sets v, found at path, to a non-zero value, recursing into
 // structs and pointers. Each scalar gets a distinct value from the counter n.
 // A kind it doesn't handle fails the test, so a field of a new kind gets
