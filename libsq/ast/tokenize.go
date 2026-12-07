@@ -215,12 +215,15 @@ func isAlphaWord(s string) bool {
 
 // EndsInComment reports whether input, the start of an SLQ query, ends
 // inside a `#` comment, so that text appended to it on the same line would
-// be part of the comment. It reports false if input doesn't lex cleanly, as
-// when it ends inside an unclosed string literal: there a `#` isn't a
-// comment, but the lexer's error recovery could make it one.
-func EndsInComment(input string) bool {
+// be part of the comment. It also reports whether input lexed without
+// error: if so, and input doesn't end in a comment, the lexer is in its
+// initial state at the end of input. If input doesn't lex cleanly, as when
+// it ends inside an unclosed string literal, comment is false: after a lex
+// error, the lexer's recovery can make a `#` that isn't one look like a
+// comment.
+func EndsInComment(input string) (comment, clean bool) {
 	if input == "" {
-		return false
+		return false, true
 	}
 
 	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
@@ -237,11 +240,15 @@ func EndsInComment(input string) bool {
 		last = t
 	}
 
+	if errs.count > 0 {
+		return false, false
+	}
+
 	// The lexer skips whitespace, so last can be a comment that a line
 	// break follows: then the comment has ended.
-	return errs.count == 0 && last != nil &&
-		last.GetTokenType() == slq.SLQLexerLINECOMMENT &&
+	comment = last != nil && last.GetTokenType() == slq.SLQLexerLINECOMMENT &&
 		last.GetStop() == utf8.RuneCountInString(input)-1
+	return comment, true
 }
 
 // lexErrorCounter is an antlr.ErrorListener that counts lexer errors.

@@ -121,14 +121,34 @@ func TestTokenize_CommentOmitted(t *testing.T) {
 }
 
 // TestEndsInComment verifies EndsInComment, which reports whether text
-// appended to input on the same line would be part of a comment.
+// appended to input on the same line would be part of a comment, and
+// whether input lexed without error.
 func TestEndsInComment(t *testing.T) {
-	for _, input := range []string{"#", "# note", "@q.a # note", "@q.a\n# note", "@q.a # note\r", ".a#x"} {
-		require.True(t, EndsInComment(input), "%q", input)
+	testCases := []struct {
+		input          string
+		comment, clean bool
+	}{
+		{input: "", clean: true},
+		{input: "#", comment: true, clean: true},
+		{input: "# note", comment: true, clean: true},
+		{input: "@q.a # note", comment: true, clean: true},
+		{input: "@q.a\n# note", comment: true, clean: true},
+		{input: "@q.a # note\r", comment: true, clean: true},
+		{input: ".a#x", comment: true, clean: true},
+		{input: "@q.a", clean: true},
+		{input: "# note\n", clean: true},
+		{input: "@q.a # note\n", clean: true},
+		{input: `"a # b"`, clean: true},
+		{input: `@q.a | where(.b == "#")`, clean: true},
+		{input: `"a #`},     // An unclosed string: not a comment.
+		{input: "^ # note"}, // After a lex error, the '#' isn't reliably a comment.
 	}
-	for _, input := range []string{
-		"", "@q.a", "# note\n", "@q.a # note\n", `"a #`, `"a # b"`, `@q.a | where(.b == "#")`, "^ # note",
-	} {
-		require.False(t, EndsInComment(input), "%q", input)
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			comment, clean := EndsInComment(tc.input)
+			require.Equal(t, tc.comment, comment, "comment")
+			require.Equal(t, tc.clean, clean, "clean")
+		})
 	}
 }

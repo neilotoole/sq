@@ -427,15 +427,32 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 // sq '"a' 'b"'.
 func joinQueryArgs(args []string) string {
 	var sb strings.Builder
+	// Lexing the whole query so far for every arg would take time quadratic
+	// in the number of args. Instead, lex only from start, a point where the
+	// lexer is in its initial state: after the newline that ends a comment,
+	// or after an arg that lexed cleanly. And lex only after an arg with a
+	// '#': only such an arg can leave a comment open.
+	var start int
+	var openComment, resync bool
 	for i, arg := range args {
 		if i > 0 {
-			if ast.EndsInComment(sb.String()) {
+			if openComment {
 				sb.WriteByte('\n')
 			} else {
 				sb.WriteByte(' ')
 			}
+			if openComment || resync {
+				start = sb.Len()
+			}
 		}
 		sb.WriteString(arg)
+
+		openComment, resync = false, false
+		if strings.ContainsRune(arg, '#') {
+			var clean bool
+			openComment, clean = ast.EndsInComment(sb.String()[start:])
+			resync = clean && !openComment
+		}
 	}
 	return sb.String()
 }
