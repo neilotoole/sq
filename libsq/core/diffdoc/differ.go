@@ -153,7 +153,8 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		// read, so the copy succeeded. But if ctx's parent was canceled after
 		// the output was complete, that isn't a failure: only a differ's
 		// cancellation that took effect is reported.
-		if dc, ok := context.Cause(ctx).(*differError); ok && dc.owner == owner { //nolint:errorlint // The cause itself, not one it wraps.
+		dc, ok := context.Cause(ctx).(*differError) //nolint:errorlint // The cause itself, not one it wraps.
+		if ok && dc.owner == owner {
 			err = dc.err
 		}
 	}
