@@ -84,17 +84,6 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(128))},
 		},
 		{
-			name:    "order-by-count",
-			in:      `@sakila | .actor | order_by(.first_name) | count`,
-			wantSQL: `SELECT count(*) AS "count" FROM (SELECT * FROM "actor") "actor"`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT count(*) AS `count` FROM (SELECT * FROM `actor`) `actor`",
-				drivertype.ClickHouse: "SELECT count(*) AS `count` FROM (SELECT * FROM `actor`) `actor`",
-			},
-			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(200))},
-		},
-		{
 			name:    "range-count",
 			in:      `@sakila | .actor | .[0:5] | count`,
 			wantSQL: `SELECT count(*) AS "count" FROM (SELECT * FROM "actor" LIMIT 5 OFFSET 0) "actor"`,
@@ -168,12 +157,12 @@ func TestQuery_subquery(t *testing.T) {
 			// which three rows it selects is up to the database.
 			name:    "range-order-by",
 			in:      `@sakila | .actor | .[0:3] | order_by(.actor_id-)`,
-			wantSQL: `SELECT * FROM (SELECT * FROM "actor" LIMIT 3 OFFSET 0) "actor" ORDER BY "actor_id" DESC`,
+			wantSQL: `SELECT * FROM (SELECT * FROM "actor" LIMIT 3 OFFSET 0) "actor" ORDER BY "actor"."actor_id" DESC`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT * FROM (SELECT * FROM `actor` LIMIT 3 OFFSET 0) `actor` ORDER BY `actor_id` DESC",
-				drivertype.ClickHouse: "SELECT * FROM (SELECT * FROM `actor` LIMIT 3 OFFSET 0) `actor` ORDER BY `actor_id` DESC",
-				drivertype.MSSQL:      `SELECT * FROM (SELECT * FROM "actor" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "actor" ORDER BY "actor_id" DESC`,
-				drivertype.Oracle:     `SELECT * FROM (SELECT * FROM "ACTOR" ORDER BY (SELECT 0 FROM DUAL) OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "ACTOR" ORDER BY "ACTOR_ID" DESC`,
+				drivertype.MySQL:      "SELECT * FROM (SELECT * FROM `actor` LIMIT 3 OFFSET 0) `actor` ORDER BY `actor`.`actor_id` DESC",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT * FROM `actor` LIMIT 3 OFFSET 0) `actor` ORDER BY `actor`.`actor_id` DESC",
+				drivertype.MSSQL:      `SELECT * FROM (SELECT * FROM "actor" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "actor" ORDER BY "actor"."actor_id" DESC`,
+				drivertype.Oracle:     `SELECT * FROM (SELECT * FROM "ACTOR" ORDER BY (SELECT 0 FROM DUAL) OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "ACTOR" ORDER BY "ACTOR"."ACTOR_ID" DESC`,
 			},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
@@ -204,18 +193,6 @@ func TestQuery_subquery(t *testing.T) {
 				drivertype.Oracle:     `SELECT "FIRST_NAME" FROM "ACTOR" ORDER BY "ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
 			wantRecCount: 3,
-		},
-		{
-			name:         "where-where",
-			in:           `@sakila | .actor | where(.actor_id < 3) | where(.actor_id > 1)`,
-			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(2))},
-		},
-		{
-			// Five customers have more than 40 payments.
-			name:         "group-by-where",
-			in:           `@sakila | .payment | .customer_id, count | group_by(.customer_id) | where(.count > 40)`,
-			wantRecCount: 5,
 		},
 		{
 			// group_by and having modify the projection before them, so the
@@ -267,14 +244,110 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(200))},
 		},
 		{
-			// A proprietary function may be an aggregate, so it reads from
-			// the rows that the range selects. SQLite's total() returns a
-			// float.
-			name:         "range-proprietary-aggregate",
-			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _total(.actor_id)`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			// Without a projection before it, group_by applies at its
+			// position: to the ten rows of the range, all customer 1's.
+			name:         "range-group-by-no-projection",
+			in:           `@sakila | .payment | order_by(.payment_id) | .[0:10] | group_by(.customer_id) | .customer_id`,
 			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, float64(6))},
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1))},
+		},
+		{
+			// group_by modifies the projection after it: no subquery.
+			name:    "order-by-group-by-project-range-no-subquery",
+			in:      `@sakila | .payment | order_by(.customer_id) | group_by(.customer_id) | .customer_id, count | .[0:3]`,
+			wantSQL: `SELECT "customer_id", count(*) AS "count" FROM "payment" GROUP BY "customer_id" ORDER BY "customer_id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `customer_id`, count(*) AS `count` FROM `payment` GROUP BY `customer_id` ORDER BY `customer_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `customer_id`, count(*) AS `count` FROM `payment` GROUP BY `customer_id` ORDER BY `customer_id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "customer_id", count(*) AS "count" FROM "payment" GROUP BY "customer_id" ORDER BY "customer_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "CUSTOMER_ID", count(*) AS "COUNT" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1)), assertSinkCellValue(0, 1, int64(32))},
+		},
+		{
+			// A proprietary function is a scalar here: no subquery, and the
+			// ordering applies.
+			name:         "order-by-proprietary-range-no-subquery",
+			in:           `@sakila | .actor | order_by(.actor_id-) | .actor_id, _lower(.first_name) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(200)), assertSinkCellValue(2, 0, int64(198))},
+		},
+		{
+			// The outer query keeps the subquery's ordering.
+			name:         "range-where-keeps-order",
+			in:           `@sakila | .actor | order_by(.actor_id-) | .[0:5] | where(.actor_id > 197)`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(200)), assertSinkCellValue(2, 0, int64(198))},
+		},
+		{
+			// The ordering moves out of the subquery, which has no row range,
+			// to the outer query, where the range applies.
+			name:         "unique-order-by-project-range-keeps-order",
+			in:           `@sakila | .actor | .first_name, .last_name | unique | order_by(.first_name) | .first_name | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "ADAM"), assertSinkCellValue(2, 0, "AL")},
+		},
+		{
+			// The where's .count is the subquery's column, not the outer
+			// count alias: ClickHouse would otherwise resolve the alias.
+			name:         "range-where-count-alias",
+			in:           `@sakila | .payment | .customer_id, count | group_by(.customer_id) | order_by(.customer_id) | .[0:600] | where(.count > 35) | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(24))},
+		},
+		{
+			// The subquery's count keeps its int kind (Oracle pins it).
+			name:         "range-unique-keeps-kind",
+			in:           `@sakila | .payment | .customer_id, count | group_by(.customer_id) | order_by(.customer_id) | .[0:2] | unique`,
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 1, int64(32))},
+		},
+		{
+			// rownum() numbers the rows that the range selects.
+			name:         "range-rownum",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[2:5] | rownum(), .actor_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
+				tb.Helper()
+				var got []string
+				for _, rec := range sink.Recs {
+					got = append(got, fmt.Sprintf("%v:%v", rec[0], rec[1]))
+				}
+				assert.ElementsMatch(tb, []string{"1:3", "2:4", "3:5"}, got)
+			}},
+		},
+		{
+			// A selector of the join's left table refers to the subquery's
+			// column. The subquery selects all columns of the join, so this
+			// runs only where duplicate column names are allowed.
+			name: "join-range-where-left-table",
+			in:   `@sakila | .film | join(.language, .language_id) | order_by(.film.film_id) | .[0:3] | where(.film.film_id > 1) | .film.title`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 2,
+		},
+		{
+			// A selector of a table other than the join's left table can't be
+			// resolved when the subquery selects all columns of the join:
+			// .b.actor_id would read a.actor_id.
+			name:            "join-range-non-left-table-ambiguous",
+			in:              `@sakila | .actor:a | join(.actor:b, .a.actor_id == .b.actor_id + 1) | order_by(.a.actor_id) | .[0:5] | sum(.b.actor_id)`,
+			wantErrContains: "{.b.actor_id} is ambiguous",
+		},
+		{
+			// A selector maps to the subquery's projected column, here
+			// aliased.
+			name:         "join-project-range-where-alias",
+			in:           `@sakila | .actor | join(.film_actor, .actor_id) | order_by(.actor.actor_id) | .actor.actor_id:aid, .film_actor.film_id | .[0:3] | where(.film_actor.film_id > 0) | .actor.actor_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, int64(1)),
+				assertSinkCellValue(1, 0, int64(1)),
+				assertSinkCellValue(2, 0, int64(1)),
+			},
 		},
 		{
 			name:            "table-after-subquery",

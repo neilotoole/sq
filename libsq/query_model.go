@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/langz"
 )
@@ -82,6 +83,97 @@ func (qm *queryModel) tableNames() []string {
 	return names
 }
 
+// aggregates returns true if qm groups its rows, or its projection holds
+// an aggregate function.
+func (qm *queryModel) aggregates() bool {
+	if qm.GroupBy != nil {
+		return true
+	}
+	for _, col := range qm.Cols {
+		if ast.HasFunc(col, (*ast.FuncNode).IsAggregate) {
+			return true
+		}
+	}
+	return false
+}
+
+// resultNames returns the names of qm's result columns, by position, or
+// nil if qm selects all columns. A name is empty if it's not known, such as
+// for an expression without an alias.
+func (qm *queryModel) resultNames() []string {
+	if len(qm.Cols) == 0 {
+		return nil
+	}
+
+	names := make([]string, len(qm.Cols))
+	for i, col := range qm.Cols {
+		switch {
+		case col.Alias() != "":
+			names[i] = col.Alias()
+		default:
+			switch col := col.(type) {
+			case *ast.ColSelectorNode:
+				names[i] = col.ColName()
+			case *ast.TblColSelectorNode:
+				names[i] = col.ColName()
+			}
+		}
+	}
+	return names
+}
+
+// subqueryCols returns a description of qm's result columns, for a query
+// that reads from qm as a subquery. The caller sets its Alias and Tables.
+func (qm *queryModel) subqueryCols() *render.SubqueryCols {
+	if len(qm.Cols) == 0 {
+		switch {
+		case len(qm.Joins) > 0:
+			return &render.SubqueryCols{SelectsJoin: true}
+		case qm.Inner != nil:
+			return qm.Inner.subqueryCols()
+		default:
+			return &render.SubqueryCols{}
+		}
+	}
+
+	names := qm.resultNames()
+	counts := map[string]int{}
+	for _, name := range names {
+		if name != "" {
+			counts[name]++
+		}
+	}
+
+	cols := map[string]string{}
+	put := func(key, name string) {
+		if counts[name] > 1 {
+			name = ""
+		}
+		if prev, ok := cols[key]; ok && prev != name {
+			name = ""
+		}
+		cols[key] = name
+	}
+
+	for i, col := range qm.Cols {
+		switch col := col.(type) {
+		case *ast.ColSelectorNode:
+			put("."+col.ColName(), names[i])
+		case *ast.TblColSelectorNode:
+			put(col.TblName()+"."+col.ColName(), names[i])
+		}
+	}
+
+	// A selector can also name a result column, e.g. ".count".
+	for _, name := range names {
+		if _, ok := cols["."+name]; name != "" && !ok {
+			put("."+name, name)
+		}
+	}
+
+	return &render.SubqueryCols{Cols: cols}
+}
+
 // isCrossSource returns true if qm, or any of its subqueries, joins tables
 // from more than one source.
 func (qm *queryModel) isCrossSource() bool {
@@ -114,6 +206,15 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		if err != nil {
 			return nil, err
 		}
+
+		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && outer.OrderBy == nil &&
+			!outer.aggregates() && (outer.Distinct == nil || len(outer.Cols) == 0) {
+			// The subquery's rows are ordered, and the outer query keeps
+			// that order: a subquery's row order isn't kept by SQL, and a
+			// subquery without a row range doesn't render its ORDER BY.
+			outer.OrderBy = inner.OrderBy
+		}
+
 		qm = outer
 	}
 

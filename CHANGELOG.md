@@ -119,18 +119,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
-- [#1583], [#1604]: SLQ segments now apply in the order they're written. Previously, a query that
-  SQL would evaluate in a different order returned a wrong result. For example,
-  `.actor | .first_name | unique | count` returned the number of rows (200), not the number of
-  distinct first names (128), and `.actor | .[0:5] | where(.actor_id > 3)` filtered the whole
-  table before taking five rows. This affected an aggregate, `unique`, `where`, `order_by` or
-  `join` that followed `unique` or a row range, and a projection that followed `unique`. Such a
-  query now reads from a subquery, which [`--render-sql`](https://sq.io/docs/cmd/sq) shows. Two
-  `where` segments, as in `.actor | where(.actor_id < 3) | where(.actor_id > 1)`, now work: they
-  previously failed. A cross-source join can't follow such a subquery. On MySQL, MariaDB and SQL
-  Server, a query that reads a join from a subquery must select the join's columns, as in
-  `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`: those
-  databases reject the duplicate column names of the join.
+- [#1583], [#1604]: An SLQ segment that followed `unique` or a row range, and that SQL would apply
+  before them, returned a wrong result. For example, `.actor | .first_name | unique | count`
+  returned the number of rows (200), not the number of distinct first names (128), and
+  `.actor | .[0:5] | where(.actor_id > 3)` filtered the whole table before taking five rows. This
+  affected an aggregate, `where`, `order_by`, `join` or `rownum()` after a row range, and an
+  aggregate or a projection after `unique`. Such a query now reads from a subquery, which
+  [`--render-sql`](https://sq.io/docs/cmd/sq) shows. A cross-source join can't follow such a
+  subquery. If the subquery selects all the columns of a join, a selector of a joined table other
+  than the first, such as `.film_actor.film_id`, is an error: select the join's columns first, as
+  in `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
+  MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column
+  names.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.

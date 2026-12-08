@@ -61,13 +61,12 @@ func (fn *FuncNode) IsAggregate() bool {
 	}
 }
 
-// MayAggregate returns true if node, or any of its descendants, is an
-// aggregate function (see FuncNode.IsAggregate) or a proprietary function,
-// which may be an aggregate, such as SQLite's _group_concat.
-func MayAggregate(node Node) bool {
+// HasFunc returns true if node, or any of its descendants, is a function
+// for which match returns true.
+func HasFunc(node Node, match func(fn *FuncNode) bool) bool {
 	var found bool
 	_ = NewWalker(node).AddVisitor(typeFuncNode, func(_ *Walker, n Node) error {
-		if fn, ok := n.(*FuncNode); ok && (fn.IsAggregate() || fn.IsProprietary()) {
+		if fn, ok := n.(*FuncNode); ok && match(fn) {
 			found = true
 		}
 		return nil
@@ -169,7 +168,6 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 	node := &FuncNode{fnName: ctx.FuncName().GetText()}
 	if node.fnName[0] == '_' {
 		node.fnName = node.fnName[1:]
-		node.proprietary = true
 	}
 
 	node.ctx = ctx

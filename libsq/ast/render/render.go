@@ -34,12 +34,9 @@ type Context struct {
 	// #839. It's nil unless at least one result column has a forced kind.
 	ResultColumnKinds map[int]kind.Kind
 
-	// TableRenames maps the name or alias of a table that's inside a
-	// subquery to the subquery's alias. A table-qualified selector, such as
-	// ".film_actor.film_id", whose table is a key, is rendered with the
-	// subquery's alias as its table. It's nil when the query doesn't read
-	// from a subquery.
-	TableRenames map[string]string
+	// SubqueryCols, if non-nil, describes the columns of the subquery that
+	// the query reads from, so that the query's selectors refer to them.
+	SubqueryCols *SubqueryCols
 
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
@@ -54,6 +51,72 @@ type Context struct {
 
 	// Dialect is the driver dialect.
 	Dialect dialect.Dialect
+}
+
+// SubqueryCols describes the columns of a subquery that a query reads from.
+// See Context.SubqueryCols.
+type SubqueryCols struct {
+	// Tables holds the names and aliases of the tables inside the subquery.
+	// A table-qualified selector, such as ".film.title", whose table is in
+	// Tables, refers to a column of the subquery.
+	Tables map[string]bool
+
+	// Cols maps a selector to the name of the subquery column it refers to.
+	// The key is "tbl.col" for a table-qualified selector, and ".col" for an
+	// unqualified one. An empty value means that the subquery has more than
+	// one column the selector could refer to. Cols is nil if the subquery
+	// selects all the columns of a single table: then ".tbl.col" refers to
+	// the subquery's column "col".
+	Cols map[string]string
+
+	// Alias is the subquery's alias.
+	Alias string
+
+	// LeftTable is the name or alias of the subquery's left table. A
+	// selector of it, such as ".film.title", refers to the subquery's
+	// column of that name: the left table's columns come first.
+	LeftTable string
+
+	// SelectsJoin is true if the subquery selects all the columns of a join.
+	// Then a selector of a table other than LeftTable can't be resolved: it
+	// would refer to the left table's column of the same name, if there's
+	// one.
+	SelectsJoin bool
+
+	// Qualify, if true, qualifies an unqualified column selector with Alias.
+	// This keeps a column of the subquery distinct from a result column
+	// alias of the same name, which ClickHouse would otherwise resolve to.
+	Qualify bool
+}
+
+// resolveCol returns the name of the subquery column that the selector
+// .tbl.col refers to. If tbl is empty, the selector is unqualified.
+func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (string, error) {
+	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable {
+		return "", errz.Errorf("invalid query: column {%s} is ambiguous: the subquery selects all columns of a join",
+			sel.Text())
+	}
+
+	if sc.Cols == nil {
+		return col, nil
+	}
+
+	out, ok := sc.Cols[tbl+"."+col]
+	if !ok && tbl != "" {
+		out, ok = sc.Cols["."+col]
+	}
+
+	switch {
+	case !ok && tbl == "":
+		// Leave it to the database: it may be a result column alias.
+		return col, nil
+	case !ok:
+		return "", errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
+	case out == "":
+		return "", errz.Errorf("invalid query: column {%s} is ambiguous in the subquery", sel.Text())
+	default:
+		return out, nil
+	}
 }
 
 // FromSubquery renders a FROM clause that reads from rc.Subquery, aliased
@@ -253,15 +316,27 @@ const (
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
+	sc := rc.SubqueryCols
 	switch node := node.(type) {
 	case *ast.ColSelectorNode:
-		return d.Enquote(node.ColName()), nil
-	case *ast.TblColSelectorNode:
-		tbl := node.TblName()
-		if renamed, ok := rc.TableRenames[tbl]; ok {
-			tbl = renamed
+		if sc == nil || !sc.Qualify {
+			return d.Enquote(node.ColName()), nil
 		}
-		return d.Enquote(tbl) + "." + d.Enquote(node.ColName()), nil
+		col, err := sc.resolveCol(node, "", node.ColName())
+		if err != nil {
+			return "", err
+		}
+		return d.Enquote(sc.Alias) + "." + d.Enquote(col), nil
+	case *ast.TblColSelectorNode:
+		tbl, col := node.TblName(), node.ColName()
+		if sc != nil && sc.Tables[tbl] {
+			var err error
+			if col, err = sc.resolveCol(node, tbl, col); err != nil {
+				return "", err
+			}
+			tbl = sc.Alias
+		}
+		return d.Enquote(tbl) + "." + d.Enquote(col), nil
 	case *ast.TblSelectorNode:
 		return node.Table().Render(d.Enquote), nil
 	default:

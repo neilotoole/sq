@@ -1066,22 +1066,23 @@ type FuncRenderer func(ctx *Context, fn *ast.FuncNode) (string, error)
 
 A query usually renders as a single `SELECT`. SQL evaluates a `SELECT`'s clauses in a fixed order
 (FROM and JOIN, WHERE, GROUP BY, HAVING, the projection, DISTINCT, ORDER BY, LIMIT), whereas SLQ
-applies its segments in pipeline order. `planQuery`
-([`libsq/query_plan.go`](../libsq/query_plan.go)) splits the segments into chunks, starting a new
-chunk when a segment must apply after the current chunk's clauses but SQL would apply it before
-them. For example, an aggregate after `unique`, or a
-`where` after a row range. Each chunk renders as a `SELECT` that reads from the previous chunk as a
-subquery (`queryModel.Inner`), which is aliased with the name of the query's table so that
-selectors such as `.actor.first_name` still resolve:
+applies its segments in pipeline order. For `unique` and row ranges, the difference changes
+results, so `planQuery` ([`libsq/query_plan.go`](../libsq/query_plan.go)) starts a new chunk
+when a segment after them must apply after them, but SQL would apply it before them: an aggregate
+or `where` after a row range, for example. Each chunk renders as a `SELECT` that reads from the
+previous chunk as a subquery (`queryModel.Inner`), which is aliased with the name of the query's
+table:
 
 ```sql
 -- .actor | .first_name | unique | count
 SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
 ```
 
-`group_by` and `having` modify the projection before them, so
-`.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. See `pipeline.renderModel`
-([`libsq/prepare.go`](../libsq/prepare.go)).
+`render.SubqueryCols` maps the outer query's selectors to the subquery's columns, and an
+`ORDER BY` moves out of a subquery to the outer query. `group_by` and `having` modify the
+projection before them, so `.customer_id, count | group_by(.customer_id)` stays a single
+`SELECT`. Queries without `unique` or a row range render as a single `SELECT`. See
+`pipeline.renderModel` ([`libsq/prepare.go`](../libsq/prepare.go)).
 
 #### Custom Rendering per Driver
 

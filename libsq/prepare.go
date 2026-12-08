@@ -3,8 +3,10 @@ package libsq
 import (
 	"context"
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 )
 
 // subqueryAlias is the alias of a subquery that has no table, such as one
@@ -27,14 +29,17 @@ func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
 // (qm.Inner), that subquery is rendered first, as the FROM clause. If isInner
 // is true, qm is itself rendered as a subquery.
 func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool) (string, error) {
-	var err error
+	var (
+		err   error
+		inner *subqueryInfo
+	)
 
 	frags := &render.Fragments{}
 
 	// After this switch, p.rc will be set.
 	switch {
 	case qm.Inner != nil:
-		if frags.From, err = p.renderFromSubquery(ctx, qm); err != nil {
+		if frags.From, inner, err = p.renderFromSubquery(ctx, qm); err != nil {
 			return "", err
 		}
 	case qm.Table == nil:
@@ -56,6 +61,16 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	rndr := p.rc.Renderer
 	if frags.Columns, err = rndr.SelectCols(p.rc, qm.Cols); err != nil {
 		return "", err
+	}
+
+	if inner != nil {
+		inner.applyKinds(p.rc, qm.Cols)
+		if len(qm.Joins) == 0 {
+			// In the clauses after the projection, qualify the subquery's
+			// columns, so that they're distinct from the projection's
+			// aliases.
+			p.rc.SubqueryCols.Qualify = true
+		}
 	}
 
 	if qm.Distinct != nil {
@@ -114,55 +129,111 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	return sql, nil
 }
 
+// subqueryInfo describes a rendered subquery: see pipeline.renderFromSubquery.
+type subqueryInfo struct {
+	// kinds is the subquery's render.Context.ResultColumnKinds.
+	kinds map[int]kind.Kind
+
+	// names holds the names of the subquery's result columns, by position.
+	// It's nil if the subquery selects all columns.
+	names []string
+}
+
+// applyKinds carries the subquery's forced result column kinds over to the
+// outer query's result columns cols, in rc.ResultColumnKinds: a column that
+// the outer query selects from the subquery keeps its kind. For example,
+// Oracle's count() is pinned to kind.Int.
+func (si *subqueryInfo) applyKinds(rc *render.Context, cols []ast.ResultColumn) {
+	if len(si.kinds) == 0 {
+		return
+	}
+
+	set := func(i int, knd kind.Kind) {
+		if rc.ResultColumnKinds == nil {
+			rc.ResultColumnKinds = map[int]kind.Kind{}
+		}
+		if _, ok := rc.ResultColumnKinds[i]; !ok {
+			rc.ResultColumnKinds[i] = knd
+		}
+	}
+
+	if len(cols) == 0 {
+		// SELECT *: the subquery's columns come first, in order.
+		for i, knd := range si.kinds {
+			set(i, knd)
+		}
+		return
+	}
+
+	for i, col := range cols {
+		var name string
+		switch col := col.(type) {
+		case *ast.ColSelectorNode:
+			name = col.ColName()
+		case *ast.TblColSelectorNode:
+			name = col.ColName()
+		default:
+			continue
+		}
+
+		for j, innerName := range si.names {
+			if knd, ok := si.kinds[j]; ok && innerName == name {
+				set(i, knd)
+				break
+			}
+		}
+	}
+}
+
 // renderFromSubquery renders qm.Inner, and returns the FROM clause, which
-// reads from it as a subquery, and joins any of qm.Joins to it.
-func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (string, error) {
+// reads from it as a subquery, and joins any of qm.Joins to it. On return,
+// p.rc.SubqueryCols describes the subquery's columns.
+func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (string, *subqueryInfo, error) {
 	// The names of the subquery's tables, before rendering: rendering a
 	// cross-source join can rename them.
 	tblNames := qm.Inner.tableNames()
 
 	innerSQL, err := p.renderModel(ctx, qm.Inner, true)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	// The kinds recorded while rendering the subquery's columns
-	// don't apply to this query's columns.
+	// The kinds recorded while rendering the subquery's columns are carried
+	// over by subqueryInfo.applyKinds.
+	inner := &subqueryInfo{kinds: p.rc.ResultColumnKinds, names: qm.Inner.resultNames()}
 	p.rc.ResultColumnKinds = nil
 
 	// The subquery is aliased with the name or alias of its left table, so
-	// that a selector such as ".actor.first_name" still refers to it. A
-	// selector of any other table that's inside the subquery is rendered
-	// with that alias as its table.
+	// that a selector such as ".actor.first_name" still refers to it.
 	alias := qm.Inner.sourceAlias()
+	sc := qm.Inner.subqueryCols()
+	sc.Alias = alias
+	sc.LeftTable = alias
+	sc.Tables = map[string]bool{}
 	for _, name := range tblNames {
-		if name == alias {
-			continue
-		}
-		if p.rc.TableRenames == nil {
-			p.rc.TableRenames = map[string]string{}
-		}
-		p.rc.TableRenames[name] = alias
+		sc.Tables[name] = true
 	}
+	p.rc.SubqueryCols = sc
 
 	p.rc.Subquery = innerSQL
 	defer func() { p.rc.Subquery = "" }()
 
 	if len(qm.Joins) == 0 {
-		return render.FromSubquery(p.rc, alias), nil
+		return render.FromSubquery(p.rc, alias), inner, nil
 	}
 
 	leftTbl := qm.Inner.sourceTable()
 	if leftTbl == nil || qm.Inner.isCrossSource() {
-		return "", errz.Errorf("invalid query: join {%s} can't follow a subquery of a cross-source join",
+		return "", nil, errz.Errorf("invalid query: join {%s} can't follow a subquery of a cross-source join",
 			qm.Joins[0].Text())
 	}
 	for _, join := range qm.Joins {
 		if h := join.Table().Handle(); h != "" && h != leftTbl.Handle() {
-			return "", errz.Errorf("invalid query: cross-source join {%s} can't follow a subquery",
+			return "", nil, errz.Errorf("invalid query: cross-source join {%s} can't follow a subquery",
 				join.Text())
 		}
 	}
 
-	return p.rc.Renderer.Join(p.rc, leftTbl, qm.Joins)
+	from, err := p.rc.Renderer.Join(p.rc, leftTbl, qm.Joins)
+	return from, inner, err
 }

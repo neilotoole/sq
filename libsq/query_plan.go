@@ -47,89 +47,49 @@ type planChunk struct {
 
 	// has records which kinds of segment the chunk holds.
 	has [segRange + 1]bool
-
-	// projAgg is true if the chunk's projection may aggregate, e.g. "count":
-	// see ast.MayAggregate.
-	projAgg bool
-
-	// projPlain is true if the chunk's projection holds only column
-	// selectors without aliases, e.g. ".first_name, .last_name".
-	projPlain bool
 }
 
 func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	c.segs = append(c.segs, seg)
 	c.has[kind] = true
-
-	if kind == segProject {
-		c.projAgg = ast.MayAggregate(seg)
-		c.projPlain = isPlainProjection(seg)
-	}
 }
 
-// onlyHas returns true if every kind in c is one of kinds.
-func (c *planChunk) onlyHas(kinds ...segKind) bool {
-	for k, has := range c.has {
-		if !has {
-			continue
-		}
-		found := false
-		for _, kind := range kinds {
-			if segKind(k) == kind {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+// narrowed returns true if c holds a unique or a row range.
+func (c *planChunk) narrowed() bool {
+	return c.has[segUnique] || c.has[segRange]
 }
 
-// accepts returns true if a segment of kind, which may aggregate if agg is
-// true (see ast.MayAggregate), can be added to c without changing the query's result. SQL evaluates
-// a SELECT's clauses in a fixed order (FROM and JOIN, WHERE, GROUP BY,
-// HAVING, the projection, DISTINCT, ORDER BY, LIMIT), whereas SLQ applies
-// its segments in pipeline order. A segment can join the current SELECT if
-// its clause comes after the clauses c already has, or if moving it before
-// them doesn't change the result.
-func (c *planChunk) accepts(kind segKind, agg bool) bool {
+// accepts returns true if seg, of kind, can be added to c without changing
+// the query's result. SQL evaluates a SELECT's clauses in a fixed order
+// (FROM and JOIN, WHERE, GROUP BY, HAVING, the projection, DISTINCT, ORDER
+// BY, LIMIT), whereas SLQ applies its segments in pipeline order. Only
+// unique and a row range are planned for: a segment after them that SQL
+// would apply before them starts a new chunk. Otherwise, segments are
+// combined into one SELECT, as they always were.
+func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
+	if !c.narrowed() {
+		return true
+	}
+
 	switch kind {
-	case segJoin:
-		// Joining before filtering gives the same rows, for the where
-		// clauses that precede a join in practice.
-		return c.onlyHas(segSource, segJoin, segWhere)
 	case segWhere:
-		// Filtering before a projection, a unique or an ordering gives the
-		// same rows. Filtering before aggregation or a row range doesn't.
-		return !c.has[segWhere] && !c.has[segRange] && (!c.has[segProject] || !c.projAgg)
+		// Filtering before a unique keeps the same distinct rows.
+		return !c.has[segRange]
 	case segProject:
 		if c.has[segUnique] {
 			// DISTINCT applies to the projected columns.
 			return false
 		}
-		if c.has[segProject] && !c.projPlain {
-			// The new projection could refer to the aliases or
-			// expressions of the existing one.
-			return false
-		}
-		if agg {
-			// An aggregate must read the rows that a row range selects.
-			// After an ordering, the ordering can't affect the aggregate,
-			// but some databases reject ORDER BY on a column that the
-			// aggregate doesn't group.
-			return !c.has[segRange] && !c.has[segOrderBy]
-		}
-		// Projecting before a row range or an ordering selects the same
-		// rows, in the same order.
-		return true
-	case segUnique:
+		// Projecting before a row range selects the same rows, unless the
+		// projection aggregates, or numbers the rows.
+		return !ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
+			return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
+		})
+	case segUnique, segOrderBy, segRange:
+		// SQL applies DISTINCT, then ORDER BY, then LIMIT.
 		return !c.has[segRange]
-	case segOrderBy:
-		return !c.has[segOrderBy] && !c.has[segRange]
-	case segRange:
-		return !c.has[segRange]
+	case segJoin:
+		return false
 	case segOther, segSource, segGroup:
 		// planQuery places these without asking.
 		return true
@@ -140,17 +100,19 @@ func (c *planChunk) accepts(kind segKind, agg bool) bool {
 
 // planQuery splits a's segments into chunks, each of which renders as one
 // SELECT. Each chunk after the first reads from the one before it, as a
-// subquery. A chunk ends where the next segment must apply after the
-// chunk's clauses, but SQL would apply it before them. For example:
+// subquery. A chunk ends where a segment that follows a unique or a row
+// range must apply after them, but SQL would apply it before them. For
+// example:
 //
 //	.actor | .first_name | unique | count
 //
 // has two chunks: ".actor | .first_name | unique" and "count". SQL applies
 // an aggregate before DISTINCT, so the count reads from a subquery.
 //
-// The group_by and having segments are an exception: they modify the most
-// recent projection, wherever it is, so that the usual form
-// ".customer_id, count | group_by(.customer_id)" is one query.
+// The group_by and having segments modify the most recent projection,
+// wherever it is, so that ".customer_id, count | group_by(.customer_id)"
+// is one query. Without a preceding projection, they apply at their
+// position.
 func planQuery(a *ast.AST) ([]*ast.AST, error) {
 	chunks := []*planChunk{{}}
 	projChunk := -1 // Index of the chunk with the most recent projection.
@@ -164,11 +126,19 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 			cur.add(seg, kind)
 			continue
 		case segGroup:
-			target := cur
-			if projChunk >= 0 {
-				target = chunks[projChunk]
+			switch {
+			case projChunk >= 0:
+				chunks[projChunk].add(seg, kind)
+			case cur.narrowed():
+				// Grouping applies to the rows that the unique or row
+				// range produce, and the projection that follows is
+				// grouped.
+				cur = &planChunk{}
+				chunks = append(chunks, cur)
+				cur.add(seg, kind)
+			default:
+				cur.add(seg, kind)
 			}
-			target.add(seg, kind)
 			continue
 		case segSource:
 			if len(chunks) > 1 {
@@ -180,7 +150,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		case segJoin, segWhere, segProject, segUnique, segOrderBy, segRange:
 		}
 
-		if !cur.accepts(kind, ast.MayAggregate(seg)) {
+		if !cur.accepts(seg, kind) {
 			cur = &planChunk{}
 			chunks = append(chunks, cur)
 		}
@@ -225,24 +195,4 @@ func classifySegment(seg *ast.SegmentNode) segKind {
 	default:
 		return segOther
 	}
-}
-
-// isPlainProjection returns true if seg holds only column selectors without
-// aliases, e.g. ".first_name, .actor.last_name".
-func isPlainProjection(seg *ast.SegmentNode) bool {
-	for _, child := range seg.Children() {
-		switch col := child.(type) {
-		case *ast.ColSelectorNode:
-			if col.Alias() != "" {
-				return false
-			}
-		case *ast.TblColSelectorNode:
-			if col.Alias() != "" {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
 }
