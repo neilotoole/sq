@@ -75,9 +75,8 @@ type SubqueryCols struct {
 	// the subquery's column "col".
 	Cols map[string]string
 
-	// Aliases holds the outer query's result column names. An unqualified
-	// selector of one of these names, that isn't a subquery column, refers
-	// to the outer query's result column. See PreferAliases.
+	// Aliases holds the outer query's result column names. See
+	// PreferAliases.
 	Aliases map[string]bool
 
 	// GroupExprs, if non-nil, maps the outer query's result column aliases
@@ -105,10 +104,11 @@ type SubqueryCols struct {
 	// one.
 	SelectsJoin bool
 
-	// PreferAliases, if true, resolves an unqualified selector to the outer
-	// query's result column of that name, before a subquery column of that
-	// name. It's set while rendering ORDER BY, GROUP BY and HAVING, which
-	// apply after the projection.
+	// PreferAliases, if true, resolves an unqualified selector that names
+	// one of Aliases to the outer query's result column, before a subquery
+	// column of that name. It's set while rendering ORDER BY, GROUP BY and
+	// HAVING, which apply after the projection. Otherwise, as in WHERE, an
+	// unqualified selector refers to a subquery column.
 	PreferAliases bool
 
 	// SingleTable is true if the subquery reads a single table: no join.
@@ -143,9 +143,6 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 
 	if sc.Cols == nil {
-		if tbl == "" && sc.Aliases[col] {
-			return col, true, nil
-		}
 		return col, false, nil
 	}
 
@@ -157,7 +154,7 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 
 	switch {
-	case !ok && tbl == "" && (sc.Aliases[col] || sc.Joined):
+	case !ok && tbl == "" && sc.Joined:
 		return col, true, nil
 	case !ok:
 		return "", false, errz.Errorf("invalid query: column {%s} isn't selected by the subquery",

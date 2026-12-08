@@ -38,10 +38,15 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 		allTbls[i+1] = joins[i].Table()
 	}
 
+	// leftName is the name that the join's predicates use for the left
+	// table.
+	leftName := leftTbl.TblAliasOrName().Render(enquote)
+
 	var sql string
 	if rc.Subquery != "" {
 		// The left table is inside the subquery.
-		sql = FromSubquery(rc, leftTbl.TblAliasOrName().Table)
+		sql = FromSubquery(rc, rc.SubqueryCols.Alias)
+		leftName = enquote(rc.SubqueryCols.Alias)
 	} else {
 		sql = AppendSQL("FROM ", leftTbl.Table().Render(enquote))
 		if leftTbl.Alias() != "" {
@@ -98,7 +103,11 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 							leftCol = name
 						}
 					}
-					text := allTbls[i].TblAliasOrName().Render(enquote) + "." + enquote(leftCol)
+					leftTblName := allTbls[i].TblAliasOrName().Render(enquote)
+					if i == 0 {
+						leftTblName = leftName
+					}
+					text := leftTblName + "." + enquote(leftCol)
 					text += " = "
 					text += allTbls[i+1].TblAliasOrName().Render(enquote) + "." + enquote(colName)
 					s = AppendSQL(s, text)

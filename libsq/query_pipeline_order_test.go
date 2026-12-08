@@ -130,8 +130,10 @@ type orderPipeline struct {
 	ordered bool
 
 	// agg is true if the pipeline has aggregated, and narrowedSinceAgg is
-	// true if a unique or row range follows the aggregation.
-	agg, narrowedSinceAgg bool
+	// true if a unique or row range follows the aggregation. aggAfterNarrow
+	// is true if the aggregation follows a unique or row range: it reads
+	// from a subquery.
+	agg, narrowedSinceAgg, aggAfterNarrow bool
 
 	// projNonPlain is true if a projection with aliases or functions
 	// follows the last unique or row range, and projRowNum is true if it
@@ -273,7 +275,9 @@ func (p *orderPipeline) step(rng *rand.Rand) bool {
 }
 
 func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
-	if p.joined || p.projNonPlain || (p.agg && !p.narrowedSinceAgg) {
+	if p.joined || p.projNonPlain || (p.agg && !p.narrowedSinceAgg && !p.aggAfterNarrow) {
+		// A join after an aggregation in the first SELECT joins before
+		// aggregating, as on master: a question for #1616.
 		return false
 	}
 	if c, ok := p.find("customer_id"); !ok || c.table != "payment" {
@@ -411,6 +415,20 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 		aliasIdx = rng.IntN(len(picked))
 	}
 
+	// After a unique or a row range, an alias may take the name of a column
+	// that the projection drops, so that it shadows that column. Before
+	// them, a where after such an alias reads the column, as on master
+	// (#1613).
+	shadow := ""
+	if aliasIdx >= 0 && p.narrowed && rng.IntN(2) == 0 {
+		for _, c := range p.cols {
+			if !slices.ContainsFunc(picked, func(pc pipeCol) bool { return pc.name == c.name }) {
+				shadow = c.name
+				break
+			}
+		}
+	}
+
 	slqCols := make([]string, len(picked))
 	refCols := make([]string, len(picked))
 	newCols := make([]pipeCol, len(picked))
@@ -420,6 +438,9 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 		nc := c
 		if i == aliasIdx {
 			nc.name = c.name + "_a"
+			if shadow != "" {
+				nc.name = shadow
+			}
 			slqCols[i] = p.sel(rng, c) + ":" + nc.name
 			refCols[i] = c.name + " AS " + nc.name
 		} else {
@@ -445,6 +466,7 @@ func (p *orderPipeline) stepAggregate(rng *rand.Rand) bool {
 	if p.agg || p.projNonPlain {
 		return false
 	}
+	p.aggAfterNarrow = p.narrowed
 
 	// The aggregate.
 	type aggFn struct{ slq, sql string }

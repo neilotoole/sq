@@ -2,6 +2,7 @@ package libsq
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,11 @@ type queryModel struct {
 	// orderFromInner is true if OrderBy is Inner's, moved out of the
 	// subquery: it refers to the subquery's columns.
 	orderFromInner bool
+
+	// orderAfterProj is true if the order_by follows the projection in the
+	// pipeline: it refers to the projection's result columns, rather than
+	// to the columns that the projection reads.
+	orderAfterProj bool
 }
 
 func (qm *queryModel) String() string {
@@ -148,34 +154,65 @@ func (qm *queryModel) resultNames() []string {
 }
 
 // selectsOrderKeys returns true if qm's result columns include the columns
-// that its OrderBy sorts on, so that a query that reads from qm can sort on
-// them too.
+// that its OrderBy sorts on, with the same meaning, so that a query that
+// reads from qm can sort on them too. An order_by that follows qm's
+// projection sorts on its result columns. Otherwise, it sorts on the
+// columns that the projection reads, which must pass through it unchanged.
 func (qm *queryModel) selectsOrderKeys() bool {
-	sc := qm.subqueryCols()
+	if len(qm.Cols) == 0 {
+		// The query selects all the columns it reads.
+		sc := qm.subqueryCols()
+		for _, term := range qm.OrderBy.Terms() {
+			sel, ok := term.Selector().(*ast.TblColSelectorNode)
+			if ok && sc.SelectsJoin && sel.TblName() != qm.sourceAlias() {
+				return false
+			}
+		}
+		return true
+	}
+
+	names := qm.resultNames()
+	byResult := qm.orderAfterProj && !qm.orderFromInner
 	for _, term := range qm.OrderBy.Terms() {
-		switch sel := term.Selector().(type) {
-		case *ast.ColSelectorNode:
-			if sc.Cols != nil && sc.Cols["."+sel.ColName()] == "" {
+		col := selectorColName(term.Selector())
+		if col == "" {
+			return false
+		}
+		if byResult {
+			if !slices.Contains(names, col) {
 				return false
 			}
-		case *ast.TblColSelectorNode:
-			if sc.Cols == nil {
-				if sc.SelectsJoin && sel.TblName() != qm.sourceAlias() {
-					return false
-				}
-				continue
-			}
-			if sc.Cols[sel.TblName()+"."+sel.ColName()] != "" {
-				continue
-			}
-			if (!sc.SingleTable && !sc.Bare[sel.ColName()]) || sc.Cols["."+sel.ColName()] == "" {
-				return false
-			}
-		default:
+			continue
+		}
+
+		tbl := ""
+		if sel, ok := term.Selector().(*ast.TblColSelectorNode); ok {
+			tbl = sel.TblName()
+		}
+		if !slices.ContainsFunc(qm.Cols, func(rc ast.ResultColumn) bool {
+			return passesThrough(rc, tbl, col) && slices.Contains(names, col)
+		}) {
 			return false
 		}
 	}
 	return true
+}
+
+// passesThrough returns true if the result column rc selects the column
+// .tbl.col unchanged: an unaliased selector of it. If tbl is empty, the
+// selector's table doesn't matter.
+func passesThrough(rc ast.ResultColumn, tbl, col string) bool {
+	if rc.Alias() != "" {
+		return false
+	}
+	switch rc := rc.(type) {
+	case *ast.ColSelectorNode:
+		return rc.ColName() == col
+	case *ast.TblColSelectorNode:
+		return rc.ColName() == col && (tbl == "" || rc.TblName() == tbl)
+	default:
+		return false
+	}
 }
 
 // renamedResultCols returns the aliases, by position, that give qm's
@@ -400,6 +437,10 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	}
 	if qm.OrderBy, err = insp.FindOrderByNode(); err != nil {
 		return nil, err
+	}
+	if qm.OrderBy != nil && seg != nil {
+		qm.orderAfterProj = slices.Index(a.Segments(), seg) <
+			slices.IndexFunc(a.Segments(), func(s *ast.SegmentNode) bool { return s == qm.OrderBy.Parent() })
 	}
 
 	return qm, nil

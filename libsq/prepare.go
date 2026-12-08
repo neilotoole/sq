@@ -2,6 +2,8 @@ package libsq
 
 import (
 	"context"
+	"strconv"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -194,6 +196,33 @@ func (p *pipeline) groupExprs(qm *queryModel) (map[string]string, error) {
 	return exprs, nil
 }
 
+// subqueryAliasFor returns the alias of qm.Inner, the subquery that qm reads
+// from: the name or alias of its left table, so that a selector such as
+// ".actor.first_name" still refers to it. If a table that qm joins has that
+// name, a suffix is added: ClickHouse would read the joined table's name as
+// the subquery's alias.
+func subqueryAliasFor(qm *queryModel) string {
+	alias := qm.Inner.sourceAlias()
+
+	used := map[string]bool{}
+	for _, join := range qm.Joins {
+		tbl := join.Table()
+		used[strings.ToLower(tbl.Table().Table)] = true
+		if tbl.Alias() != "" {
+			used[strings.ToLower(tbl.Alias())] = true
+		}
+	}
+	if !used[strings.ToLower(alias)] {
+		return alias
+	}
+
+	for n := 1; ; n++ {
+		if alt := alias + "_" + strconv.Itoa(n); !used[strings.ToLower(alt)] {
+			return alt
+		}
+	}
+}
+
 // subqueryInfo describes a rendered subquery: see pipeline.renderFromSubquery.
 type subqueryInfo struct {
 	// kinds is the subquery's render.Context.ResultColumnKinds.
@@ -267,12 +296,12 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 
 	// The subquery is aliased with the name or alias of its left table, so
 	// that a selector such as ".actor.first_name" still refers to it.
-	alias := qm.Inner.sourceAlias()
+	alias := subqueryAliasFor(qm)
 	sc := qm.Inner.subqueryCols()
 	sc.Alias = alias
-	sc.LeftTable = alias
+	sc.LeftTable = qm.Inner.sourceAlias()
 	sc.Joined = len(qm.Joins) > 0
-	sc.Tables = map[string]bool{}
+	sc.Tables = map[string]bool{alias: true}
 	for _, name := range tblNames {
 		sc.Tables[name] = true
 	}

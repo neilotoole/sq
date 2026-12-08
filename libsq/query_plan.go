@@ -43,6 +43,9 @@ const (
 
 // planChunk is a run of segments that renders as one SELECT.
 type planChunk struct {
+	// orderKeys holds the column names that the chunk's order_by sorts on.
+	orderKeys map[string]bool
+
 	segs []*ast.SegmentNode
 
 	// rangeOffset is the offset of the chunk's row range, if any.
@@ -83,7 +86,16 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		if rr, ok := seg.Children()[0].(*ast.RowRangeNode); ok {
 			c.rangeOffset = rr.Offset
 		}
-	case segOther, segSource, segJoin, segWhere, segGroup, segUnique, segOrderBy:
+	case segOrderBy:
+		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
+			c.orderKeys = map[string]bool{}
+			for _, term := range ob.Terms() {
+				if name := selectorColName(term.Selector()); name != "" {
+					c.orderKeys[name] = true
+				}
+			}
+		}
+	case segOther, segSource, segJoin, segWhere, segGroup, segUnique:
 	}
 	c.segs = append(c.segs, seg)
 	c.has[kind] = true
@@ -102,12 +114,32 @@ func (c *planChunk) narrowed() bool {
 // would apply before them starts a new chunk. Otherwise, segments are
 // combined into one SELECT, as they always were.
 func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
+	if kind == segProject && (c.narrowed() || c.readsSubquery) && aliasesAny(seg, c.orderKeys) {
+		// The chunk's order_by, which precedes the projection, sorts on a
+		// column that the projection's alias would shadow in ORDER BY.
+		return false
+	}
+
 	if !c.narrowed() {
-		// A where after a projection that has aliases or expressions may
-		// refer to them. Within the first chunk, that's left as it always
-		// was. In a chunk that reads from a subquery, the projection's
-		// columns go in a subquery first.
-		return kind != segWhere || !c.readsSubquery || !c.has[segProject] || c.projPlain
+		if !c.readsSubquery {
+			// The first chunk combines its segments into one SELECT, as
+			// they always were.
+			return true
+		}
+
+		// In a chunk that reads from a subquery, a where after a
+		// projection that has aliases or expressions may refer to them,
+		// and a join after an aggregation joins the aggregated rows: the
+		// projection goes in a subquery first.
+		switch kind {
+		case segWhere:
+			return !c.has[segProject] || c.projPlain
+		case segJoin:
+			return !c.has[segGroup] && !c.projAgg
+		case segOther, segSource, segProject, segGroup, segUnique, segOrderBy, segRange:
+			return true
+		}
+		return true
 	}
 
 	switch kind {
@@ -257,6 +289,28 @@ func nextProjectionAggregates(segs []*ast.SegmentNode, i int) bool {
 		}
 	}
 	return false
+}
+
+// aliasesAny returns true if seg's projection has a column alias in names.
+func aliasesAny(seg *ast.SegmentNode, names map[string]bool) bool {
+	for _, child := range seg.Children() {
+		if col, ok := child.(ast.ResultColumn); ok && col.Alias() != "" && names[col.Alias()] {
+			return true
+		}
+	}
+	return false
+}
+
+// selectorColName returns the column name of a column selector, or empty.
+func selectorColName(node ast.Node) string {
+	switch node := node.(type) {
+	case *ast.ColSelectorNode:
+		return node.ColName()
+	case *ast.TblColSelectorNode:
+		return node.ColName()
+	default:
+		return ""
+	}
 }
 
 // isPlainProjection returns true if seg holds only column selectors without

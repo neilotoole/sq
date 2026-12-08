@@ -563,6 +563,43 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.actor_id} isn't selected by the subquery",
 		},
 		{
+			// The join after the grouping joins the grouped rows: customer 1
+			// has 32 of the first 40 payments, and 32 rentals.
+			name:         "range-group-by-join",
+			in:           `@sakila | .payment | order_by(.payment_id) | .[0:40] | .payment.customer_id, count:n | group_by(.payment.customer_id) | join(.rental, .customer_id) | .payment.customer_id, .n`,
+			wantRecCount: 59,
+		},
+		{
+			// The count's result has no actor_id to join on.
+			name:            "range-count-join",
+			in:              `@sakila | .actor | order_by(.actor_id) | .[0:5] | count:n | join(.film_actor, .actor_id)`,
+			wantErrContains: "column {.actor_id} isn't selected by the subquery",
+		},
+		{
+			// The where reads the subquery's length, not the projection's
+			// length alias, which follows it.
+			name:         "range-where-before-shadowing-alias",
+			in:           `@sakila | .film | order_by(.film_id) | .[0:10] | where(.length > 100) | .title, .length / 60:length`,
+			wantRecCount: 4,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "AFFAIR PREJUDICE")},
+		},
+		{
+			// The ordering that moves out of the subquery sorts on its
+			// actor_id, not the projection's actor_id alias.
+			name:         "range-where-keeps-order-shadowing-alias",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:5] | where(.actor_id > 1) | .first_name:actor_id, .last_name`,
+			wantRecCount: 4,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "NICK"), assertSinkCellValue(3, 0, "JOHNNY")},
+		},
+		{
+			// A self-join after the subquery: the subquery's alias differs
+			// from the joined table's name.
+			name:         "range-self-join-same-name",
+			in:           `@sakila | .film | order_by(.film.film_id) | .[0:3] | join(.film:f2, .film.rating == .f2.rating) | count:n`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(582))},
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",
