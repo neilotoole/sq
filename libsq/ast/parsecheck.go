@@ -218,10 +218,11 @@ func skipBlank(runes []rune, from, to int) int {
 
 // placeEOFIssues moves each "unexpected end of input" issue among issues
 // that follows a trailing comment, as in "@q.a | # note", to just after the
-// last token the parser saw. Otherwise the issue is placed after the
-// comment, which the parser never sees. tokens is the lexer's output for
-// input, comments included.
-func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string) {
+// last token the parser saw, or after the last text the lexer rejected,
+// lastRejected, if that's later; lastRejected is -1 if the lexer rejected
+// nothing. Otherwise the issue is placed after the comment, which the parser
+// never sees. tokens is the lexer's output for input, comments included.
+func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string, lastRejected int) {
 	var last, lastAny antlr.Token
 	for _, tok := range tokens {
 		if tok.GetTokenType() == antlr.TokenEOF {
@@ -237,7 +238,7 @@ func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string) {
 	}
 
 	runes := []rune(input)
-	off := last.GetStop() + 1
+	off := max(last.GetStop(), lastRejected) + 1
 	if off < 1 || off > len(runes) {
 		return
 	}

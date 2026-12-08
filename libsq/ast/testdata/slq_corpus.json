@@ -2816,6 +2816,14 @@
     "result": "ok"
   },
   {
+    "query": "@x | ( .)\n)",
+    "result": "line 1, col 8: unexpected '.'"
+  },
+  {
+    "query": "@x | (.日本=)",
+    "result": "line 1, col 8: unexpected '日本'"
+  },
+  {
     "query": "@x | ) | .日本",
     "result": "line 1, col 6: unexpected ')'"
   },
@@ -2828,8 +2836,16 @@
     "result": "line 1, col 6: unexpected '.'"
   },
   {
+    "query": "@x | .\"a\\日\"",
+    "result": "line 1, col 10: unexpected '日'"
+  },
+  {
     "query": "@x | .a == (日",
     "result": "line 1, col 13: unexpected '日'"
+  },
+  {
+    "query": "@x | .a ^\r\n)",
+    "result": "line 1, col 9: unexpected '^'"
   },
   {
     "query": "@x | .a ^ # c\n)",
@@ -2849,6 +2865,10 @@
   },
   {
     "query": "@x | .a |\n  .日本",
+    "result": "line 2, col 4: unexpected '日本'"
+  },
+  {
+    "query": "@x | .a |\r\n  .日本",
     "result": "line 2, col 4: unexpected '日本'"
   },
   {
@@ -2890,6 +2910,22 @@
   {
     "query": "@x | ^.日本",
     "result": "line 1, col 6: unexpected '^'"
+  },
+  {
+    "query": "@x | where(.a == .)",
+    "result": "line 1, col 18: unexpected '.'"
+  },
+  {
+    "query": "@x | where(.a == .) )",
+    "result": "line 1, col 18: unexpected '.'"
+  },
+  {
+    "query": "@x | where(.a^ # c",
+    "result": "line 1, col 14: unexpected '^'"
+  },
+  {
+    "query": "@x | where(.日 # c",
+    "result": "line 1, col 13: unexpected '日'"
   },
   {
     "query": "@x | 日 | 本 )",

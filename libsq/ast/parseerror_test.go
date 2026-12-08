@@ -719,11 +719,11 @@ func TestParse_EOFAfterComment(t *testing.T) {
 }
 
 // TestParse_RejectedTextIssues verifies the issues reported for text the
-// lexer rejects, such as a non-ASCII bare name. A run of adjacent rejected
-// characters is one issue that names and spans the run, starting at the
-// first character no token rule accepts (not at the '.' that began the
-// failed NAME). A parser issue whose token directly follows rejected text is
-// only a consequence of the lexer dropping that text, so it is not reported.
+// lexer rejects, such as a non-ASCII bare name. A run of adjacent characters
+// that no token can begin with is one issue that names and spans the run (not
+// starting at the '.' that began the failed NAME). A parser issue that's only
+// a consequence of the lexer dropping rejected text is not reported, but one
+// that's an error of its own is kept, even directly after rejected text.
 // See #1601.
 func TestParse_RejectedTextIssues(t *testing.T) {
 	type wantIssue struct {
@@ -876,6 +876,76 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 				{"unexpected ')'", 1, 5, Span{Start: 5, Stop: 5}},
 				{"unexpected '^'", 1, 11, Span{Start: 11, Stop: 11}},
 				{"unexpected ')'", 1, 12, Span{Start: 12, Stop: 12}},
+			},
+		},
+		{
+			// The lexer rejects ".)", since the '.' needs a name after it,
+			// and drops the ')' with it, though the ')' is fine on its own.
+			// The last ')' is a real error all the same.
+			input: `@x | where(.a == .) )`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 17, Span{Start: 17, Stop: 17}},
+				{"unexpected ')'", 1, 20, Span{Start: 20, Stop: 20}},
+			},
+		},
+		{
+			input: "@x | ( .)\n)",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"unexpected ')'", 2, 0, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			// Here the end of input is only a consequence of the dropped
+			// ')'.
+			input: `@x | where(.a == .)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 17, Span{Start: 17, Stop: 17}}},
+		},
+		{
+			// The '\日' is an invalid escape, and the closing '"' then opens
+			// an unterminated string. The '"' is fine on its own, so it
+			// doesn't join the '日' in one issue.
+			input: `@x | ."a\日"`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 9, Span{Start: 9, Stop: 9}},
+				{"unexpected '\"'", 1, 10, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			// The lexer rejects ".日本", then "=)": the '=' needs another
+			// '=', and the ')' is dropped with it. The '=' doesn't join
+			// "日本", and the ')' closes the '('.
+			input: `@x | (.日本=)`,
+			want: []wantIssue{
+				{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}},
+				{"unexpected '='", 1, 9, Span{Start: 9, Stop: 9}},
+			},
+		},
+		{
+			// With a trailing comment, the end of input is placed after the
+			// rejected text, not on it.
+			input: `@x | where(.日 # c`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 12, Span{Start: 12, Stop: 12}},
+				{"unexpected end of input", 1, 13, Span{Start: 13, Stop: 12}},
+			},
+		},
+		{
+			input: `@x | where(.a^ # c`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 13, Span{Start: 13, Stop: 13}},
+				{"unexpected end of input", 1, 14, Span{Start: 14, Stop: 13}},
+			},
+		},
+		{
+			input: "@x | .a |\r\n  .日本",
+			want:  []wantIssue{{"unexpected '日本'", 2, 3, Span{Start: 14, Stop: 15}}},
+		},
+		{
+			input: "@x | .a ^\r\n)",
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected ')'", 2, 0, Span{Start: 11, Stop: 11}},
 			},
 		},
 		{
