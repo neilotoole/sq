@@ -110,9 +110,9 @@ func TestQuery_func(t *testing.T) {
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "sum(.amount)"),
 				assertSinkColDecimal(0, "67416.51", driverMap{
-					// SQLite/rqlite compute the sum in float; the value drifts.
+					// SQLite (and so rqlite) computes the sum in float; the
+					// value drifts.
 					drivertype.SQLite: "67416.51000000001",
-					drivertype.Rqlite: "67416.51000000001",
 				}),
 			},
 		},
