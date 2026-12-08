@@ -82,12 +82,13 @@ INSTALL_STATUS=$(echo "${INSTALL_HEADERS}" | awk 'NR == 1 { print $2 }')
 if [[ "${INSTALL_STATUS}" != "${WANT_STATUS}" ]]; then
 	fail "/install.sh status ${INSTALL_STATUS}, want ${WANT_STATUS}"
 fi
-INSTALL_LOCATION=$(echo "${INSTALL_HEADERS}" | grep -i '^location:' | awk '{ print $2 }')
+INSTALL_LOCATION=$(echo "${INSTALL_HEADERS}" | grep -i '^location:' | awk '{ print $2 }' || true)
 if [[ "${INSTALL_LOCATION}" != "${WANT_LOCATION}" ]]; then
 	fail "/install.sh redirects to ${INSTALL_LOCATION}, want ${WANT_LOCATION}"
 fi
 INSTALL_CACHE=$(echo "${INSTALL_HEADERS}" | grep -i '^cache-control:' || true)
-if ! echo "${INSTALL_CACHE}" | grep -qi 'max-age=0'; then
+# Match the whole directive: max-age=060 is 60 seconds, not 0.
+if ! echo "${INSTALL_CACHE}" | grep -qiE '(^|[,:[:space:]])max-age=0([,[:space:]]|$)'; then
 	fail "/install.sh Cache-Control should be max-age=0 (got: ${INSTALL_CACHE})"
 fi
 pass "/install.sh redirects (${INSTALL_STATUS}, max-age=0) to ${WANT_LOCATION}"
