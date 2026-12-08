@@ -93,10 +93,10 @@ func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int
 
 // NewLazyDBWriter is like NewDBWriter, but instead of an open destination
 // grip, it takes openDest, which the writer's Open method calls to get the
-// grip. QuerySQL calls Open only once it has built the query's first record
+// grip. QuerySQL calls Open only once it has scanned the query's first row
 // (or found that there are no rows) without error, so a query that fails
-// before then doesn't open the destination. Opening a SQLite destination whose file
-// doesn't exist creates the file, so this keeps most failed inserts from
+// before then doesn't open the destination. Opening a SQLite destination
+// whose file doesn't exist creates the file, so this keeps most failed inserts from
 // leaving an empty database file behind (gh1599). A query that fails on a
 // later row fails after Open, so the file is still created then (gh1607).
 func NewLazyDBWriter(msg string, openDest func(ctx context.Context) (driver.Grip, error),

@@ -408,12 +408,16 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	// of *string). Therefore we reuse scanRow for each call to rows.Scan.
 	scanRow := recMeta.NewScanRow()
 
-	// nextRecord scans the current row and returns it as a Record.
-	nextRecord := func() (record.Record, error) {
+	// scanCurrent scans the current row into scanRow.
+	scanCurrent := func() error {
 		if scanErr := rows.Scan(scanRow...); scanErr != nil {
-			return nil, errz.Wrapf(errw(scanErr), "query against %s", grip.Source().Handle)
+			return errz.Wrapf(errw(scanErr), "query against %s", grip.Source().Handle)
 		}
+		return nil
+	}
 
+	// toRecord returns the row in scanRow as a Record.
+	toRecord := func() (record.Record, error) {
 		// recFromScanRowFn returns a new Record with appropriate
 		// copies of scanRow's data, thus freeing up scanRow
 		// for reuse on the next call to rows.Scan.
@@ -432,14 +436,21 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		return rec, nil
 	}
 
-	// The first record is built before recw is opened, so that a query
-	// that fails on its first row fails before recw.Open. A RecordWriter
-	// may do something in Open that shouldn't happen for a failed query:
-	// an --insert writer opens its destination there, which creates a
-	// missing SQLite file (gh1599).
-	var rec record.Record
+	// The first row is scanned before recw is opened, so that a query whose
+	// first row fails to scan fails before recw.Open. A RecordWriter may do
+	// something in Open that shouldn't happen for a failed query: an
+	// --insert writer opens its destination there, which creates a missing
+	// SQLite file (gh1599).
+	//
+	// The row is only scanned here, not converted to a Record: converting a
+	// row can set the kind of a column whose kind is unknown, from the row's
+	// value (record.SetKindIfUnknown). recw.Open must get recMeta as the
+	// query result describes it, before any row: an --insert writer creates
+	// the destination table from its kinds. Given "SELECT 1 AS x UNION ALL
+	// SELECT '001'", converting first would make column x INTEGER, and store
+	// '001' as 1.
 	if hasNext {
-		if rec, err = nextRecord(); err != nil {
+		if err = scanCurrent(); err != nil {
 			return err
 		}
 	}
@@ -456,6 +467,13 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	defer close(recordCh)
 
 	for hasNext {
+		// The current row has been scanned into scanRow.
+		var rec record.Record
+		if rec, err = toRecord(); err != nil {
+			cancelFn()
+			return err
+		}
+
 		// We've got our new Record, now we need to decide
 		// what to do.
 		select {
@@ -484,7 +502,7 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 
 		if hasNext = rows.Next(); hasNext {
-			if rec, err = nextRecord(); err != nil {
+			if err = scanCurrent(); err != nil {
 				cancelFn()
 				return err
 			}

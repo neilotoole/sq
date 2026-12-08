@@ -1153,7 +1153,7 @@ func TestCmdSQL_Insert_SelfMissingFile(t *testing.T) {
 // TestCmdInsert_FirstRowScanErrorLeavesDestUntouched verifies that an
 // --insert whose query fails when scanning its first row doesn't create a
 // missing SQLite destination file. The destination is opened only once the
-// first record has been built (#1599).
+// first row has been scanned (#1599).
 func TestCmdInsert_FirstRowScanErrorLeavesDestUntouched(t *testing.T) {
 	th := testh.New(t)
 
@@ -1202,4 +1202,42 @@ func TestCmdInsert_FirstRowScanErrorLeavesDestUntouched(t *testing.T) {
 			require.NoFileExists(t, path)
 		})
 	}
+}
+
+// TestCmdSQL_Insert_UntypedColumnKeepsValues verifies that --insert into a
+// new table creates a column whose kind the query result doesn't declare as
+// TEXT, and stores the values unchanged. The destination table is created
+// when the insert writer opens, from the result's kinds before any row is
+// converted: converting a row can set the kind of such a column from its
+// value, which here would make the column INTEGER and store '001' as 1.
+func TestCmdSQL_Insert_UntypedColumnKeepsValues(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	dest := source.Source{
+		Handle:   "@dest_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
+	require.NoError(t, tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out",
+		"SELECT 1 AS x UNION ALL SELECT '001'"))
+
+	db := th.OpenDB(&dest)
+	var declType string
+	require.NoError(t, db.QueryRowContext(th.Context,
+		`SELECT type FROM pragma_table_info('out') WHERE name = 'x'`).Scan(&declType))
+	require.Equal(t, "TEXT", declType)
+
+	rows, err := db.QueryContext(th.Context, `SELECT x FROM out ORDER BY rowid`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v string
+		require.NoError(t, rows.Scan(&v))
+		got = append(got, v)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{"1", "001"}, got)
 }

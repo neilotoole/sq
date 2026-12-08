@@ -183,10 +183,10 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 
 	// The destination is opened read-write, landing in the Grips cache
 	// under the RW key (handle + ModeReadWrite). It's opened only once the
-	// query's first record has been built (or the query has returned no rows)
+	// query's first row has been scanned (or the query has returned no rows)
 	// without error, so a query that fails before then doesn't create a
-	// missing SQLite destination file (gh1599).
-	// A query that fails on a later row still leaves the file, empty (gh1607).
+	// missing SQLite destination file (gh1599). A query that fails on a
+	// later row still leaves the file, empty (gh1607).
 	//
 	// Note: We don't need to worry about closing the grips because they are
 	// closed by ru.Grips.Close, which is invoked by ru.Close, and ru is
