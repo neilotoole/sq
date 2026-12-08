@@ -978,6 +978,10 @@ func TestStopTrackerMinPairsToStop(t *testing.T) {
 	st := newStopTracker(&Config{StopAfter: 0})
 	require.Equal(t, math.MaxInt, st.minPairsToStop())
 
+	// The largest limit mustn't overflow.
+	st = newStopTracker(&Config{StopAfter: math.MaxInt})
+	require.Equal(t, math.MaxInt, st.minPairsToStop())
+
 	st = newStopTracker(&Config{StopAfter: 3, Lines: 1})
 	differ := record.NewPair(0, record.Record{int64(1)}, record.Record{int64(2)})
 	same := record.NewPair(0, record.Record{int64(1)}, record.Record{int64(1)})
@@ -1114,6 +1118,9 @@ func TestCollate_PeerError(t *testing.T) {
 		right     []int64 // Sent before the right query stalls or fails.
 		release   []int64 // If the error isn't certain: sent by the stalled query afterward.
 		wantErr   bool
+
+		// stalledUnopened is true if the stalled query never invokes Open.
+		stalledUnopened bool
 	}{
 		{
 			// The rows match, and the collation reads the right side's
@@ -1126,6 +1133,13 @@ func TestCollate_PeerError(t *testing.T) {
 			// so the error after the seventh right row is certain.
 			name: "positional/unread_within_stop", stopAfter: 3,
 			left: []int64{1, 2, 3, 4, 5}, right: []int64{1, 2, 3, 4, 5, 6, 7}, wantErr: true,
+		},
+		{
+			// While the collation waits for left row 2, right row 2 is unread.
+			// The earliest stop is at the second pair from now, after the
+			// collation reads right row 2, so the error after it is certain.
+			name: "positional/unread_at_bound", stopAfter: 1,
+			left: []int64{1}, right: []int64{1, 2}, wantErr: true,
 		},
 		{
 			// The first pair reaches the limit, so a difference at the second
@@ -1158,14 +1172,40 @@ func TestCollate_PeerError(t *testing.T) {
 			left: []int64{1}, right: []int64{5}, release: []int64{2},
 		},
 		{
+			// The merge pairs left row 1 with nothing, and right row 2 with
+			// nothing, which reaches the limit, while it holds left row 5. So
+			// it reads the right side, not the left, before its next pair, and
+			// right row 3 stops it before it reads the left side's error.
+			name: "keyed/left_held", keyed: true, failLeft: true, stopAfter: 2,
+			left: []int64{1, 5}, right: []int64{2}, release: []int64{3},
+		},
+		{
+			// The merge waits for the left side to open, and reads the right
+			// side before it pairs a record.
+			name: "keyed/left_not_opened", keyed: true, stopAfter: 1,
+			stalledUnopened: true, wantErr: true,
+		},
+		{
+			name: "keyed/right_not_opened", keyed: true, failLeft: true, stopAfter: 1,
+			stalledUnopened: true, wantErr: true,
+		},
+		{
+			// With --stop 0, the collation reads all the data, so the error is
+			// certain, although right rows 2 and 3 are unread.
 			name: "no_stop", keyed: true,
-			left: []int64{1, 2, 3}, right: []int64{1}, wantErr: true,
+			left: []int64{1}, right: []int64{1, 2, 3}, wantErr: true,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			left, right := newFakeQuery(t, tc.left...), newFakeQuery(t, tc.right...)
+			newQuery := func(ids []int64, stalled bool) *fakeQuery {
+				if stalled && tc.stalledUnopened {
+					return &fakeQuery{rs: newDBResults(1, nil)}
+				}
+				return newFakeQuery(t, ids...)
+			}
+			left, right := newQuery(tc.left, !tc.failLeft), newQuery(tc.right, tc.failLeft)
 			pairResults(left.rs, right.rs)
 			failed, stalled := right, left
 			if tc.failLeft {

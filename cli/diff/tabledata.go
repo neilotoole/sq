@@ -303,13 +303,17 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	dbCtx, dbCancel := context.WithCancelCause(ctx)
 
 	// query executes the data query for td, sending the records to rs, and then
-	// hands the query's error, if any, to rs. It doesn't cancel the diff: the
-	// collation decides whether the error is reported. It reports the error
-	// when it reads past the last record the query sent, or sooner, if it's
-	// certain to read that far (see dbResults.next). With --stop, the
-	// collation can stop before then, which makes the error moot. If the query
-	// canceled the diff itself, whether the error is reported would depend on
-	// which goroutine got there first. See #1602.
+	// hands the query's error, if any, to rs. With --stop, the collation
+	// decides whether the error is reported. It reports the error when it
+	// reads past the last record the query sent, or sooner, if it's certain to
+	// read that far (see dbResults.next). It can stop before then, which makes
+	// the error moot. If the query canceled the diff itself, whether the error
+	// is reported would depend on which goroutine got there first. See #1602.
+	//
+	// With --stop 0, the collation reads all the data, so the error is certain
+	// to be reported, and the query cancels the diff at once. Otherwise, while
+	// the collation is blocked handing a pair to the output, the error would
+	// wait for the output.
 	query := func(td source.Table, rs *dbResults, side *sideListing) {
 		err := libsq.ExecSLQ(dbCtx, newQC(), dataQuery(td, pkColNames), rs)
 		switch {
@@ -327,9 +331,16 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// stop-after limit. The collation doesn't read rs after a stop.
 			err = nil
 		default:
-			// The query failed, possibly before it executed. The collation
-			// logs the error if it reports it.
+			// The query failed, possibly before it executed.
 			err = wrapNotExist(ctx, err, td, side)
+			if cfg.StopAfter <= 0 {
+				if !errz.IsErrContext(err) {
+					log.Error("Error executing query", lga.Table, td.String(), lga.Err, err)
+				}
+				cancelFn(err)
+				break
+			}
+			// The collation logs the error if it reports it.
 			if !errz.IsErrContext(err) {
 				log.Debug("Diff: query failed", lga.Table, td.String(), lga.Err, err)
 			}
@@ -602,9 +613,13 @@ func (st *stopTracker) minPairsToStop() int {
 		return math.MaxInt
 	case st.limitReached:
 		return 1
-	default:
-		return st.stopAfter - st.diffCount + 1
 	}
+	n := st.stopAfter - st.diffCount
+	if n == math.MaxInt {
+		// n+1 would overflow, and the collation can't make that many pairs.
+		return math.MaxInt
+	}
+	return n + 1
 }
 
 // next returns what the caller should do with rp.
@@ -689,12 +704,12 @@ func collateByKey(ctx context.Context, kc collation) (err error) {
 	// last record, and it can pair the other side's records with nothing, and
 	// stop, before then. So a failed query's error is certain to be read only
 	// if the merge reads that side before it pairs another record (pending),
-	// and has no records of that side left to read. Or if it never stops.
-	// See dbResults.next.
+	// and has no records of that side left to read. Or if it never stops
+	// (--stop 0). See dbResults.next.
 	st := newStopTracker(kc.cfg)
 	needs := func(pending bool) func(unread int) bool {
 		return func(unread int) bool {
-			return st.minPairsToStop() == math.MaxInt || (pending && unread == 0)
+			return kc.cfg.StopAfter <= 0 || (pending && unread == 0)
 		}
 	}
 	needsPending, needsNotPending := needs(true), needs(false)

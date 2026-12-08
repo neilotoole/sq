@@ -302,3 +302,67 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 		})
 	}
 }
+
+// blockedHunkWriter is a [diff.RecordHunkWriter] whose WriteHunk blocks until
+// ctx is done, as a write to a pipe that nothing reads would, and then fails
+// with ctx's cause.
+type blockedHunkWriter struct{}
+
+func (blockedHunkWriter) WriteHunk(ctx context.Context, hunk *diffdoc.Hunk, _, _ record.Meta, _ []record.Pair) {
+	<-ctx.Done()
+	hunk.Seal(nil, context.Cause(ctx))
+}
+
+// TestExecTableDiff_NoStopQueryErrorWhileOutputBlocked verifies that with
+// --stop 0, a data query error is reported at once, even while the diff's
+// output is blocked. The record buffer holds one record, so the collation is
+// blocked handing a pair to the blocked output when the right query fails, on
+// its fifth row. Every error is certain to be reported with --stop 0, so the
+// query cancels the diff itself. See #1602.
+func TestExecTableDiff_NoStopQueryErrorWhileOutputBlocked(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+
+	newSrc := func(handle string, stmts ...string) *source.Source {
+		src := &source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		for _, stmt := range stmts {
+			th.ExecSQL(src, stmt)
+		}
+		return src
+	}
+	left := newSrc("@blocked_a", "CREATE TABLE v (x INTEGER)", "INSERT INTO v VALUES (11), (12), (13), (14), (15), (16)")
+	right := newSrc("@blocked_b",
+		"CREATE TABLE t (v INTEGER)",
+		"INSERT INTO t VALUES (1), (2), (3), (4), (5), (6)",
+		"CREATE VIEW v AS SELECT CASE WHEN v = 5 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
+	)
+
+	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	defer cancel()
+	ctx = options.NewContext(ctx, options.Options{tuning.OptRecBufSize.Key(): 1})
+
+	ru := th.Run()
+	require.NoError(t, cli.FinishRunInit(ctx, ru))
+	require.NoError(t, ru.Config.Collection.Add(left))
+	require.NoError(t, ru.Config.Collection.Add(right))
+	ru.Out = &bytes.Buffer{}
+
+	cfg := &diff.Config{
+		Run:              ru,
+		Modes:            &diff.Modes{Data: true},
+		HunkMaxSize:      1,
+		RecordHunkWriter: blockedHunkWriter{},
+		Colors:           diffdoc.NewColors(),
+		Concurrency:      1,
+	}
+
+	start := time.Now()
+	_, err := diff.ExecTableDiff(ctx, cfg, left, "v", right, "v")
+	require.NoError(t, ctx.Err(), "diff must complete, not wait for the blocked output")
+	require.Less(t, time.Since(start), 5*time.Second)
+	require.ErrorContains(t, err, "integer overflow")
+}
