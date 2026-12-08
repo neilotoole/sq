@@ -1108,11 +1108,21 @@ func TestDBResultsNextHandsWatchToWait(t *testing.T) {
 			_, err := rs.next(context.Background(), func(int) bool { return true })
 			errCh <- err
 		}()
+		// If next doesn't return, end rs's query, so that the goroutine
+		// exits and the test fails, rather than synctest reporting a deadlock
+		// that aborts the test binary.
+		defer rs.finish(nil)
 
 		synctest.Wait() // next is blocked waiting for rs's query to return.
 		close(peer.recCh)
 		peer.finish(errPeer)
-		require.ErrorIs(t, <-errCh, errPeer)
+		synctest.Wait()
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, errPeer)
+		default:
+			t.Fatal("next didn't return the peer's error")
+		}
 	})
 }
 
@@ -1144,6 +1154,16 @@ func (q *fakeQuery) send(ids ...int64) {
 func (q *fakeQuery) fail(err error) {
 	close(q.recCh)
 	q.rs.finish(err)
+}
+
+// end ends q's query without error, as a stalled query that finally
+// returns would. If q never invoked Open, the collation then reports that
+// the query returned no results.
+func (q *fakeQuery) end() {
+	if q.recCh != nil {
+		close(q.recCh)
+	}
+	q.rs.finish(nil)
 }
 
 // TestCollate_PeerError verifies both collations against queries whose state
@@ -1291,6 +1311,18 @@ func TestCollate_PeerError(t *testing.T) {
 						return
 					}
 					collatePositional(ctx, c)
+				}()
+				// If a check fails while the collation waits for the stalled
+				// query, end that query so that the collation returns, and the
+				// test fails, rather than synctest reporting a deadlock that
+				// aborts the test binary.
+				defer func() {
+					select {
+					case <-done:
+					default:
+						stalled.end()
+						<-done
+					}
 				}()
 
 				// Wait until the collation is blocked, or has returned. The stalled

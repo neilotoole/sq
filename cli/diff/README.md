@@ -181,7 +181,8 @@ Changes to this package must preserve these:
   query cancels the diff at once, and nothing waits.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
-  package after changing the pipeline: CI doesn't run the race detector.
+  package after changing the pipeline: CI runs the race detector on master merges and nightly,
+  but not on pull requests.
 
 ## Known limitations
 
