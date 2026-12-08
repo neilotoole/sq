@@ -221,8 +221,9 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
-	// A destination that isn't file-based is opened here, before the source,
-	// and a file-based one only once the query has scanned its first row.
+	// A destination that isn't embedded SQL (SQLite, DuckDB) is opened here,
+	// before the source, and an embedded SQL one only once the query has
+	// scanned its first row.
 	// See newInsertDestOpener.
 	//
 	// Note: We don't need to worry about closing the grips because they are

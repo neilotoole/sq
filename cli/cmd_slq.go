@@ -219,16 +219,17 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 // open destSrc read-write (see libsq.NewLazyDBWriter). The grip lands in
 // the Grips cache under the RW key (handle + ModeReadWrite).
 //
-// Opening a file-based destination (SQLite, DuckDB) whose file doesn't
-// exist creates the file. So such a destination is opened lazily, only once
+// Opening an embedded SQL destination (SQLite, DuckDB: its driver is
+// IsEmbeddedSQL) whose file doesn't exist creates the database file. So
+// such a destination is opened lazily, only once
 // the query's first row has been scanned (or the query has returned no
 // rows) without error, so that a query that fails before then doesn't leave
 // an empty database file behind (gh1599). A query that fails on a later row
 // still leaves the file, empty (gh1607).
 //
-// Any other destination is opened now, before the query runs. Opening it
-// creates nothing, and a destination that can't be opened then fails before
-// a query that writes to its source, such as "UPDATE ... RETURNING", has run.
+// Any other destination is opened now, before the query runs, as it was
+// before gh1599, so that a destination that can't be opened fails before a
+// query that writes to its source, such as "UPDATE ... RETURNING", has run.
 func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
 	func(ctx context.Context) (driver.Grip, error), error,
 ) {

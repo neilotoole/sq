@@ -1242,14 +1242,15 @@ func TestCmdSQL_Insert_UntypedColumnKeepsValues(t *testing.T) {
 	require.Equal(t, []string{"1", "001"}, got)
 }
 
-// TestCmdSQL_Insert_ServerDestOpenedBeforeQuery verifies that an --insert
-// destination that isn't file-based is opened before the query runs, so a
-// destination that can't be opened fails before a query that writes to its
-// source has run. Only a file-based destination is opened lazily, since
-// opening it can create its file (#1599). The destination's location has an
+// TestCmdInsert_ServerDestOpenedBeforeQuery verifies that an --insert
+// destination that isn't embedded SQL (SQLite, DuckDB) is opened before the
+// query runs, for both sq sql --insert and sq --insert. So a destination
+// that can't be opened fails before a query that writes to its source has
+// run. Only an embedded SQL destination is opened lazily, since opening it
+// can create its database file (#1599). The destination's location has an
 // invalid port, so opening it fails while parsing the location, without
 // connecting to a database.
-func TestCmdSQL_Insert_ServerDestOpenedBeforeQuery(t *testing.T) {
+func TestCmdInsert_ServerDestOpenedBeforeQuery(t *testing.T) {
 	th := testh.New(t)
 
 	src := source.Source{
@@ -1267,13 +1268,27 @@ func TestCmdSQL_Insert_ServerDestOpenedBeforeQuery(t *testing.T) {
 		Location: "postgres://u:p@127.0.0.1:invalid/sakila",
 	}
 
-	tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
-	err = tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out",
-		"UPDATE seed SET x = 42 RETURNING x")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "invalid port")
+	t.Run("sql", func(t *testing.T) {
+		// The query writes to the source. If it ran before the destination
+		// was opened, seed.x would be 42.
+		tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+		err := tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out",
+			"UPDATE seed SET x = 42 RETURNING x")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "invalid port")
 
-	var x int
-	require.NoError(t, db.QueryRowContext(th.Context, "SELECT x FROM seed").Scan(&x))
-	require.Equal(t, 1, x, "the source query must not have run")
+		var x int
+		require.NoError(t, db.QueryRowContext(th.Context, "SELECT x FROM seed").Scan(&x))
+		require.Equal(t, 1, x, "the source query must not have run")
+	})
+
+	t.Run("slq", func(t *testing.T) {
+		// An SLQ query can't write, so this query fails when it runs instead:
+		// the error must be the destination's, from before the query ran.
+		tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+		err := tr.Exec("slq", "--insert="+dest.Handle+".out", src.Handle+".no_such_table")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "invalid port")
+		require.NotContains(t, err.Error(), "no such table")
+	})
 }
