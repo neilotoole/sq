@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
 )
@@ -133,6 +134,9 @@ func TestHelper_Short(t *testing.T) {
 	// Point the envar at a closed port: if the source were used, the test
 	// would fail with a connection error rather than reach a real database.
 	t.Setenv("SQ_TEST_SRC__SAKILA_PG", "postgres://sakila:p_ssW0rd@localhost:1/sakila")
+	// Use the in-repo test config, which defines @sakila_pg: a custom config
+	// named by the envar might not.
+	t.Setenv(proj.EnvTestConfigFile, "")
 	// Helper.Source would otherwise connect to the source.
 	t.Setenv(envDiffDB, "false")
 	t.Setenv(envScratchSweep, "false")
