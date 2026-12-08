@@ -263,7 +263,7 @@ func TestKindUUID_Insert(t *testing.T) {
 		t.Parallel()
 
 		// The CSV holds the UUID in uppercase; ingest lowercases it.
-		csvPath := filepath.Join(t.TempDir(), "uuid.csv")
+		csvPath := filepath.Join(tu.TempDir(t), "uuid.csv")
 		csvData := "id,u,n\n1," + strings.ToUpper(uuidCanonical) + ",\n"
 		require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
 		csvSrc := &source.Source{Handle: "@uuid_csv", Type: drivertype.CSV, Location: csvPath}
@@ -297,7 +297,7 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			t.Parallel()
 			tu.SkipShort(t, !sakila.IsSQLEmbedded(handle))
 
-			csvPath := filepath.Join(t.TempDir(), "uuid_empty.csv")
+			csvPath := filepath.Join(tu.TempDir(t), "uuid_empty.csv")
 			csvData := "id,u\n1," + strings.ToUpper(uuidCanonical) + "\n2,\n"
 			require.NoError(t, os.WriteFile(csvPath, []byte(csvData), 0o600))
 			csvSrc := &source.Source{

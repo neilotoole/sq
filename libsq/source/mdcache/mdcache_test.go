@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestCache_Close_nil(t *testing.T) {
@@ -343,7 +344,7 @@ func newCacheWithCorruptSrc(t *testing.T) *mdcache.Cache {
 	th := testh.New(t)
 	_ = th.Source(sakila.SL3)
 
-	p := filepath.Join(t.TempDir(), "corrupt.db")
+	p := filepath.Join(tu.TempDir(t), "corrupt.db")
 	require.NoError(t, os.WriteFile(p,
 		[]byte("this is not a sqlite database file, just junk bytes here"), 0o600))
 
@@ -426,7 +427,7 @@ func TestCache_SourceMeta_brokenView(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@broken_view",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(t.TempDir(), "broken_view.db"),
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "broken_view.db"),
 	}
 	for _, stmt := range []string{
 		"CREATE TABLE gone (v INTEGER)",

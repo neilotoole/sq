@@ -858,7 +858,7 @@ func TestSQL_ReadOnlyWithInsert_DestStaysRW(t *testing.T) {
 	// Destination: temp-copy duckdb so we can write into it without
 	// touching the shared fixture.
 	srcPath := proj.Abs("drivers/duckdb/testdata/sakila.duckdb")
-	dstPath := filepath.Join(t.TempDir(), "dest.duckdb")
+	dstPath := filepath.Join(tu.TempDir(t), "dest.duckdb")
 	in, err := os.Open(srcPath)
 	require.NoError(t, err)
 	defer in.Close()
@@ -894,7 +894,7 @@ func TestSQL_ReadOnly_RejectsWrites(t *testing.T) {
 	th := testh.New(t)
 
 	srcPath := proj.Abs("drivers/duckdb/testdata/sakila.duckdb")
-	dstPath := filepath.Join(t.TempDir(), "sakila.duckdb")
+	dstPath := filepath.Join(tu.TempDir(t), "sakila.duckdb")
 	in, err := os.Open(srcPath)
 	require.NoError(t, err)
 	defer in.Close()
@@ -929,7 +929,7 @@ func TestSQL_ReadOnly_OverridesAutomatic(t *testing.T) {
 	th := testh.New(t)
 
 	srcPath := proj.Abs("drivers/duckdb/testdata/sakila.duckdb")
-	dstPath := filepath.Join(t.TempDir(), "sakila.duckdb")
+	dstPath := filepath.Join(tu.TempDir(t), "sakila.duckdb")
 	in, err := os.Open(srcPath)
 	require.NoError(t, err)
 	defer in.Close()
@@ -1003,7 +1003,7 @@ func TestSQL_ReadOnly_Insert_SrcSchema_SourceUntouched(t *testing.T) {
 	// Separate temp-copy DuckDB destination so the INSERT has somewhere
 	// to land without touching the shared fixture.
 	fixturePath := proj.Abs("drivers/duckdb/testdata/sakila.duckdb")
-	dstPath := filepath.Join(t.TempDir(), "dest.duckdb")
+	dstPath := filepath.Join(tu.TempDir(t), "dest.duckdb")
 	in, err := os.Open(fixturePath)
 	require.NoError(t, err)
 	defer in.Close()
@@ -1047,7 +1047,7 @@ func TestSQL_ReadOnly_Conflict_Preempted(t *testing.T) {
 	// Copy the shared fixture so we can stat its mtime without races
 	// against parallel tests using the same shared file.
 	fixturePath := proj.Abs("drivers/duckdb/testdata/sakila.duckdb")
-	tmpPath := filepath.Join(t.TempDir(), "sakila.duckdb")
+	tmpPath := filepath.Join(tu.TempDir(t), "sakila.duckdb")
 	in, err := os.Open(fixturePath)
 	require.NoError(t, err)
 	defer in.Close()

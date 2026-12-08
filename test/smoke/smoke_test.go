@@ -26,6 +26,7 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestWindowsSmoke is a fast smoke suite for Windows-fragile behavior.
@@ -68,7 +69,7 @@ func TestWindowsSmoke(t *testing.T) {
 		// Keep this hermetic: pin the env vars that config/cache resolution
 		// consults to known absolute temp paths, so an ambient (possibly
 		// relative) SQ_CONFIG or XDG_CACHE_HOME can't skew the result.
-		tmp := t.TempDir()
+		tmp := tu.TempDir(t)
 		t.Setenv(config.EnvarConfig, filepath.Join(tmp, "config"))
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "cache"))
 
@@ -82,7 +83,7 @@ func TestWindowsSmoke(t *testing.T) {
 		require.True(t, filepath.IsAbs(cacheDir), "cache dir must be absolute: %s", cacheDir)
 
 		// Exercise the rename-dir trick, which is fragile on Windows.
-		base := t.TempDir()
+		base := tu.TempDir(t)
 		oldDir := filepath.Join(base, "old")
 		newDir := filepath.Join(base, "new")
 		require.NoError(t, os.MkdirAll(filepath.Join(oldDir, "sub"), 0o700))
