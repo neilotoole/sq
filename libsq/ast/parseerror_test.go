@@ -949,6 +949,49 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
+			// The lexer rejects ".&", and the '&' is kept in the placeholder
+			// parse; it must still join the next '&' as the user wrote it,
+			// so that the "&&" isn't split into a spurious issue.
+			input: `@x | .t | (.&& .a)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.<< 2)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.|| .a)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			// The lexer rejects ".;". A ';' isn't kept in the placeholder
+			// parse, which would accept the second statement, so the
+			// parser's issue for it is kept.
+			input: "@x | .a.;\n@y | .b",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"unexpected '@y'", 2, 0, Span{Start: 10, Stop: 11}},
+			},
+		},
+		{
+			// With no token before the trailing comment, the end of input
+			// is placed after the rejected text.
+			input: ".) # c",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 0, Span{Start: 0, Stop: 0}},
+				{"unexpected end of input", 1, 2, Span{Start: 2, Stop: 1}},
+			},
+		},
+		{
+			// The rejected text ". " ends with the space the lexer failed
+			// on; the end of input is placed after the '.', not the space.
+			input: "@x | where(. # c",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected end of input", 1, 12, Span{Start: 12, Stop: 11}},
+			},
+		},
+		{
 			// Two runs of rejected text before a real error.
 			input: `@x | 日 | 本 )`,
 			want: []wantIssue{

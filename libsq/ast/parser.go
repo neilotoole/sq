@@ -50,9 +50,16 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 		parserIssues = independentParserIssues(log, lexErrs.inputRuneSlice(), parserIssues, lexErrs.rejections)
 	}
 	issues = append(issues, parserIssues...)
+	// lastRejected is the last rejected rune, less any whitespace the lexer
+	// failed on: in ". # c", the space after the '.' doesn't count.
 	lastRejected := -1
 	if n := len(lexErrs.rejections); n > 0 {
-		lastRejected = lexErrs.rejections[n-1].span.Stop
+		runes := lexErrs.inputRuneSlice()
+		span := lexErrs.rejections[n-1].span
+		lastRejected = span.Stop
+		for lastRejected > span.Start && isBlankGap(runes, lastRejected, lastRejected+1) {
+			lastRejected--
+		}
 	}
 	placeEOFIssues(issues, tokens.GetAllTokens(), input, lastRejected)
 	if catalogSchema {
@@ -144,9 +151,11 @@ type rejection struct {
 	inError bool
 
 	// keep is true when the rejection's last character, which the lexer
-	// failed on, is fine on its own as a token of its own, such as the ')'
-	// of ".)". The lexer drops it with the rest of the rejected text, but
-	// independentParserIssues keeps it in place.
+	// failed on, is a complete token by itself, such as the ')' of ".)".
+	// The lexer drops it with the rest of the rejected text, but
+	// independentParserIssues keeps it in place. A ';' isn't kept: the
+	// placeholder parse would accept a second statement after it, which
+	// only the post-parse checks reject.
 	keep bool
 }
 
@@ -250,15 +259,16 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 	bad, stop := start, start
 	var inError, keep bool
 	switch idx := lex.GetInputStream().Index(); {
-	case idx >= start && idx < len(runes):
+	case idx == start && idx < len(runes):
+		// The lexer rejected the character as soon as it saw it, so no
+		// token can begin with it.
+		bad, inError = idx, true
+	case idx > start && idx < len(runes):
 		stop = idx
-		switch lexing := el.lexRune(runes[idx]); {
-		case idx == start, !lexing.canBegin:
-			// When idx is start, the lexer rejected the character as soon
-			// as it saw it, so no token can begin with it.
+		if lexing := el.lexRune(runes[idx]); !lexing.canBegin {
 			bad, inError = idx, true
-		default:
-			keep = lexing.alone
+		} else {
+			keep = lexing.alone && runes[idx] != ';'
 		}
 	case idx >= len(runes):
 		stop = len(runes) - 1
@@ -428,10 +438,10 @@ func independentParserIssues(log *slog.Logger, runes []rune, issues []ParseIssue
 		sb.WriteString(rejectionPlaceholder)
 		runLen := placeholderLen
 		if keep {
-			// The kept rune, and a space after it.
+			// No space after the kept rune, so that it joins the text after
+			// it as the user wrote it: the '&' of ".&&" still forms "&&".
 			sb.WriteRune(runes[stop])
-			sb.WriteByte(' ')
-			runLen += 2
+			runLen++
 		}
 		prev = stop + 1
 		shift += runLen - (stop - start + 1)

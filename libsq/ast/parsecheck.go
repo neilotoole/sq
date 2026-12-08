@@ -233,12 +233,20 @@ func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string, las
 			last = tok
 		}
 	}
-	if last == nil || lastAny.GetTokenType() != slq.SLQLexerLINECOMMENT {
+	if lastAny == nil || lastAny.GetTokenType() != slq.SLQLexerLINECOMMENT {
+		return
+	}
+
+	lastSeen := lastRejected
+	if last != nil {
+		lastSeen = max(last.GetStop(), lastRejected)
+	}
+	if lastSeen < 0 {
 		return
 	}
 
 	runes := []rune(input)
-	off := max(last.GetStop(), lastRejected) + 1
+	off := lastSeen + 1
 	if off < 1 || off > len(runes) {
 		return
 	}
