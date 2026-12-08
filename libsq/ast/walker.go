@@ -69,8 +69,3 @@ func (w *Walker) visitChildren(node Node) error {
 
 	return nil
 }
-
-// walkWith is a convenience function for using Walker.
-func walkWith(ast *AST, typ reflect.Type, fn nodeVisitorFn) error {
-	return NewWalker(ast).AddVisitor(typ, fn).Walk()
-}

@@ -266,6 +266,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   ignored.
 - [#1544]: A query that started with a source handle followed by a newline or tab, such as a
   multi-line query with `@src` alone on the first line, failed with `unknown source`. It now runs.
+- [#1560]: A query that started with a source handle followed directly by `|`, such as
+  `@sakila|.actor`, failed with `unknown source @sakila|`. It now runs.
+- [#1560]: An unknown source handle that the query didn't use, such as `@nope` in
+  `@sakila.actor | @nope`, was ignored. It's now an error, `unknown source @nope`. With
+  `--render-sql`, an unknown handle is now reported as `render SQL: unknown source @nope` wherever
+  it appears in the query.
+- [#1560]: With `--insert`, a query with an unknown source in `join()` failed only after opening the
+  destination, which created an empty database file for a SQLite destination whose file didn't
+  exist. The query is now checked before the destination is opened.
+- [#1560]: A malformed source handle at the start of a query, such as `@1abc` or `@my-db`, is now
+  reported as a syntax error instead of `unknown source`.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2133,6 +2144,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1537]: https://github.com/neilotoole/sq/issues/1537
 [#1540]: https://github.com/neilotoole/sq/issues/1540
 [#1544]: https://github.com/neilotoole/sq/issues/1544
+[#1560]: https://github.com/neilotoole/sq/issues/1560
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [#1579]: https://github.com/neilotoole/sq/issues/1579
