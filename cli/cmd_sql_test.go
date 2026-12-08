@@ -1241,3 +1241,39 @@ func TestCmdSQL_Insert_UntypedColumnKeepsValues(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.Equal(t, []string{"1", "001"}, got)
 }
+
+// TestCmdSQL_Insert_ServerDestOpenedBeforeQuery verifies that an --insert
+// destination that isn't file-based is opened before the query runs, so a
+// destination that can't be opened fails before a query that writes to its
+// source has run. Only a file-based destination is opened lazily, since
+// opening it can create its file (#1599). The destination's location has an
+// invalid port, so opening it fails while parsing the location, without
+// connecting to a database.
+func TestCmdSQL_Insert_ServerDestOpenedBeforeQuery(t *testing.T) {
+	th := testh.New(t)
+
+	src := source.Source{
+		Handle:   "@seed_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "seed.db")),
+	}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, `CREATE TABLE seed (x INTEGER); INSERT INTO seed VALUES (1)`)
+	require.NoError(t, err)
+
+	dest := source.Source{
+		Handle:   "@bad_pg_" + stringz.Uniq8(),
+		Type:     drivertype.Pg,
+		Location: "postgres://u:p@127.0.0.1:invalid/sakila",
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+	err = tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out",
+		"UPDATE seed SET x = 42 RETURNING x")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid port")
+
+	var x int
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT x FROM seed").Scan(&x))
+	require.Equal(t, 1, x, "the source query must not have run")
+}

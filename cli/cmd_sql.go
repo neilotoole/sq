@@ -221,9 +221,21 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
+	// A destination that isn't file-based is opened here, before the source,
+	// and a file-based one only once the query has scanned its first row.
+	// See newInsertDestOpener.
+	//
+	// Note: We don't need to worry about closing the grips because they are
+	// closed by grips.Close, which is invoked by ru.Close, and ru is closed
+	// further up the stack.
+	openDest, err := newInsertDestOpener(ctx, grips, destSrc)
+	if err != nil {
+		return err
+	}
+
 	// The source is read: open it read-only so inserting from a read-only
 	// source works. Two exceptions: a self-insert (fromSrc shares destSrc's
-	// handle) opens read-write so the destination open below gets the same
+	// handle) opens read-write so that it and the destination share one
 	// cached grip (DuckDB can't open one file read-only and read-write at
 	// once); and --readonly forces an explicit read-only open. A self-insert
 	// from a SQLite file that doesn't exist creates the file here, even if
@@ -239,19 +251,6 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	fromGrip, err := grips.Open(ctx, fromSrc, srcMode)
 	if err != nil {
 		return err
-	}
-
-	// The destination is opened read-write, only once the query's first row
-	// has been scanned (or the query has returned no rows) without error, so
-	// a query that fails before then doesn't create a missing SQLite
-	// destination file (gh1599). A query that fails on a later row still
-	// leaves the file, empty (gh1607).
-	//
-	// Note: We don't need to worry about closing the grips because they are
-	// closed by grips.Close, which is invoked by ru.Close, and ru is closed
-	// further up the stack.
-	openDest := func(ctx context.Context) (driver.Grip, error) {
-		return grips.Open(ctx, destSrc, driver.ModeReadWrite)
 	}
 
 	inserter := libsq.NewLazyDBWriter(

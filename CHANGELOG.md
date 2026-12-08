@@ -278,13 +278,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1560]: A malformed source handle at the start of a query, such as `@1abc` or `@my-db`, is now
   reported as a syntax error instead of `unknown source`.
 - [#1599]: With `--insert`, a query that failed when it ran, such as one of a table that doesn't
-  exist, created an empty database file for a SQLite destination whose file didn't exist. This
-  affected `sq --insert` and [`sq sql --insert`](https://sq.io/docs/cmd/sql). The destination is
-  now opened only once the query's first row has been read without error, or the query has
-  returned no rows, so a query that fails before then no longer creates the file. A query with no
-  rows still creates the file, with an empty table. A query that fails on a later row still leaves
-  an empty file, and so does an insert into the source that's being queried, which creates a
-  missing file before the query runs.
+  exist, created an empty database file for a SQLite or DuckDB destination whose file didn't exist.
+  This affected `sq --insert` and [`sq sql --insert`](https://sq.io/docs/cmd/sql). Such a
+  destination is now opened only once the query's first row has been read without error, or the
+  query has returned no rows, so a query that fails before then no longer creates the file. A
+  query with no rows still creates the file, with an empty table. A query that fails on a later
+  row still leaves an empty file, and so does an insert into the source that's being queried,
+  which creates a missing file before the query runs.
 - [#1599]: A command that opens a SQLite source read-only created an empty database file when the
   source's file didn't exist. That includes an SLQ query,
   [`sq inspect`](https://sq.io/docs/cmd/inspect), [`sq ping`](https://sq.io/docs/cmd/ping), and
