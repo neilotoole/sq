@@ -78,7 +78,7 @@ func RenderFuncDefault(rc *Context, fn *ast.FuncNode) (string, error) {
 func RenderFuncArg(rc *Context, node ast.Node) (string, error) {
 	switch node := node.(type) {
 	case *ast.ColSelectorNode, *ast.TblColSelectorNode, *ast.TblSelectorNode:
-		return renderSelectorNode(rc.Dialect, node)
+		return renderSelectorNode(rc, node)
 	case *ast.OperatorNode:
 		return node.Text(), nil
 	case *ast.LiteralNode:

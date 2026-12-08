@@ -19,53 +19,101 @@ type queryModel struct {
 	Having   *ast.HavingNode
 	Distinct *ast.UniqueNode
 	// Inner, if non-nil, is the subquery that this query reads from, in place
-	// of a table. In that case, Table is nil and Joins is empty. See
-	// ast.Inspector.FindSubquerySplits.
+	// of a table. In that case, Table is nil, and any Joins join to the
+	// subquery. See planQuery.
 	Inner *queryModel
 	Joins []*ast.JoinNode
 	Cols  []ast.ResultColumn
 }
 
 func (qm *queryModel) String() string {
-	return fmt.Sprintf("%v | %v  |  %v", qm.Table, qm.Cols, qm.Range)
+	s := fmt.Sprintf("%v | %v  |  %v", qm.Table, qm.Cols, qm.Range)
+	if qm.Inner != nil {
+		s = "(" + qm.Inner.String() + ") | " + s
+	}
+	return s
+}
+
+// sourceTable returns the table that the query, or its innermost subquery,
+// reads from: the left table of any join. It returns nil if there's no table.
+func (qm *queryModel) sourceTable() *ast.TblSelectorNode {
+	if qm.Table != nil {
+		return qm.Table
+	}
+	if qm.Inner != nil {
+		return qm.Inner.sourceTable()
+	}
+	return nil
+}
+
+// sourceAlias returns the alias or name of qm.sourceTable, which is the
+// alias given to qm when it's rendered as a subquery. If there's no table, it
+// returns subqueryAlias.
+func (qm *queryModel) sourceAlias() string {
+	tbl := qm.sourceTable()
+	if tbl == nil {
+		return subqueryAlias
+	}
+	return tbl.TblAliasOrName().Table
+}
+
+// tableNames returns the names and aliases of the tables that qm, and its
+// subqueries, read from.
+func (qm *queryModel) tableNames() []string {
+	var names []string
+	if qm.Inner != nil {
+		names = qm.Inner.tableNames()
+	}
+
+	tbls := make([]*ast.TblSelectorNode, 0, len(qm.Joins)+1)
+	if qm.Table != nil {
+		tbls = append(tbls, qm.Table)
+	}
+	for _, join := range qm.Joins {
+		tbls = append(tbls, join.Table())
+	}
+
+	for _, tbl := range tbls {
+		names = append(names, tbl.Table().Table)
+		if tbl.Alias() != "" {
+			names = append(names, tbl.Alias())
+		}
+	}
+	return names
+}
+
+// isCrossSource returns true if qm, or any of its subqueries, joins tables
+// from more than one source.
+func (qm *queryModel) isCrossSource() bool {
+	if qm.Inner != nil && qm.Inner.isCrossSource() {
+		return true
+	}
+	if qm.Table == nil || len(qm.Joins) == 0 {
+		return false
+	}
+	jc := &joinClause{leftTbl: qm.Table, joins: qm.Joins}
+	return !jc.isSingleSource()
 }
 
 // buildQueryModel creates a queryModel instance from the AST. If the query
-// aggregates after a unique or a row range, the returned model reads from
-// a chain of one or more inner models: see ast.Inspector.FindSubquerySplits.
+// needs subqueries, the returned model reads from a chain of one or more
+// inner models: see planQuery.
 func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}
 
-	splits := ast.NewInspector(a).FindSubquerySplits()
-	if len(splits) == 0 {
-		return buildSingleQueryModel(qc, a)
-	}
-
-	qm, err := buildSingleQueryModel(qc, a.SegmentRange(0, splits[0]))
+	chunks, err := planQuery(a)
 	if err != nil {
 		return nil, err
 	}
 
-	for i, start := range splits {
-		end := len(a.Segments())
-		if i+1 < len(splits) {
-			end = splits[i+1]
-		}
-
-		chunk := a.SegmentRange(start, end)
-		if tbl := ast.NewInspector(chunk).FindFirstTableSelector(); tbl != nil {
-			return nil, errz.Errorf("invalid query: table selector {%s} follows an aggregation",
-				tbl.Text())
-		}
-
-		outer, err := buildSingleQueryModel(qc, chunk)
+	var qm *queryModel
+	for _, chunk := range chunks {
+		outer, err := buildSingleQueryModel(qc, chunk, qm)
 		if err != nil {
 			return nil, err
 		}
-
-		outer.Inner = qm
 		qm = outer
 	}
 
@@ -73,8 +121,8 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 }
 
 // buildSingleQueryModel creates a queryModel instance from the AST, treating
-// it as a single query.
-func buildSingleQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
+// it as a single query. If inner is non-nil, the query reads from inner.
+func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}
@@ -83,7 +131,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		ok   bool
 		err  error
 		insp = ast.NewInspector(a)
-		qm   = &queryModel{AST: a}
+		qm   = &queryModel{AST: a, Inner: inner}
 	)
 
 	qm.Table = insp.FindFirstTableSelector()
@@ -100,7 +148,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		}
 	}
 
-	if len(qm.Joins) > 0 && qm.Table == nil {
+	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
 		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
 	}
 

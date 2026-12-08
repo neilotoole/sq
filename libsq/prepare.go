@@ -4,10 +4,12 @@ import (
 	"context"
 
 	"github.com/neilotoole/sq/libsq/ast/render"
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-// subqueryAlias is the alias of the derived table that a query reads from
-// when it aggregates the output of a subquery. See queryModel.Inner.
+// subqueryAlias is the alias of a subquery that has no table, such as one
+// that selects only literals. A subquery that has a table is aliased with
+// that table's alias or name. See queryModel.Inner.
 const subqueryAlias = "sq_subquery"
 
 // prepare prepares the pipeline to execute queryModel.
@@ -32,18 +34,9 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	// After this switch, p.rc will be set.
 	switch {
 	case qm.Inner != nil:
-		var innerSQL string
-		if innerSQL, err = p.renderModel(ctx, qm.Inner, true); err != nil {
+		if frags.From, err = p.renderFromSubquery(ctx, qm); err != nil {
 			return "", err
 		}
-
-		// The derived table's alias is rendered without AS: Oracle
-		// rejects AS before a table alias.
-		frags.From = "FROM (" + innerSQL + ") " + p.rc.Dialect.Enquote(subqueryAlias)
-
-		// The kinds recorded while rendering the subquery's columns
-		// don't apply to this query's columns.
-		p.rc.ResultColumnKinds = nil
 	case qm.Table == nil:
 		if err = p.prepareNoTable(ctx, qm); err != nil {
 			return "", err
@@ -119,4 +112,57 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
 
 	return sql, nil
+}
+
+// renderFromSubquery renders qm.Inner, and returns the FROM clause, which
+// reads from it as a subquery, and joins any of qm.Joins to it.
+func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (string, error) {
+	// The names of the subquery's tables, before rendering: rendering a
+	// cross-source join can rename them.
+	tblNames := qm.Inner.tableNames()
+
+	innerSQL, err := p.renderModel(ctx, qm.Inner, true)
+	if err != nil {
+		return "", err
+	}
+
+	// The kinds recorded while rendering the subquery's columns
+	// don't apply to this query's columns.
+	p.rc.ResultColumnKinds = nil
+
+	// The subquery is aliased with the name or alias of its left table, so
+	// that a selector such as ".actor.first_name" still refers to it. A
+	// selector of any other table that's inside the subquery is rendered
+	// with that alias as its table.
+	alias := qm.Inner.sourceAlias()
+	for _, name := range tblNames {
+		if name == alias {
+			continue
+		}
+		if p.rc.TableRenames == nil {
+			p.rc.TableRenames = map[string]string{}
+		}
+		p.rc.TableRenames[name] = alias
+	}
+
+	p.rc.Subquery = innerSQL
+	defer func() { p.rc.Subquery = "" }()
+
+	if len(qm.Joins) == 0 {
+		return render.FromSubquery(p.rc, alias), nil
+	}
+
+	leftTbl := qm.Inner.sourceTable()
+	if leftTbl == nil || qm.Inner.isCrossSource() {
+		return "", errz.Errorf("invalid query: join {%s} can't follow a subquery of a cross-source join",
+			qm.Joins[0].Text())
+	}
+	for _, join := range qm.Joins {
+		if h := join.Table().Handle(); h != "" && h != leftTbl.Handle() {
+			return "", errz.Errorf("invalid query: cross-source join {%s} can't follow a subquery",
+				join.Text())
+		}
+	}
+
+	return p.rc.Renderer.Join(p.rc, leftTbl, qm.Joins)
 }

@@ -1064,13 +1064,23 @@ type FuncRenderer func(ctx *Context, fn *ast.FuncNode) (string, error)
    - Order By → `OrderBy()`
 4. **Assemble SQL** → Combine fragments into final SQL string
 
-A query usually renders as a single `SELECT`. SQL applies its clauses in a fixed order, though,
-while SLQ applies its segments in pipeline order. When an aggregate, `group_by` or `having` follows
-`unique` or a row range, the segments before it render as a subquery that the aggregation reads
-from, e.g. `.actor | .first_name | unique | count` renders as
-`SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "sq_subquery"`.
-See `ast.Inspector.FindSubquerySplits`, `queryModel.Inner`
-([`libsq/query_model.go`](../libsq/query_model.go)) and `pipeline.renderModel`
+A query usually renders as a single `SELECT`. SQL evaluates a `SELECT`'s clauses in a fixed order
+(FROM and JOIN, WHERE, GROUP BY, HAVING, the projection, DISTINCT, ORDER BY, LIMIT), whereas SLQ
+applies its segments in pipeline order. `planQuery`
+([`libsq/query_plan.go`](../libsq/query_plan.go)) splits the segments into chunks, starting a new
+chunk when a segment must apply after the current chunk's clauses but SQL would apply it before
+them. For example, an aggregate after `unique`, or a
+`where` after a row range. Each chunk renders as a `SELECT` that reads from the previous chunk as a
+subquery (`queryModel.Inner`), which is aliased with the name of the query's table so that
+selectors such as `.actor.first_name` still resolve:
+
+```sql
+-- .actor | .first_name | unique | count
+SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
+```
+
+`group_by` and `having` modify the projection before them, so
+`.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
 
 #### Custom Rendering per Driver

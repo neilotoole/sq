@@ -38,10 +38,15 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 		allTbls[i+1] = joins[i].Table()
 	}
 
-	sql := "FROM "
-	sql = AppendSQL(sql, leftTbl.Table().Render(enquote))
-	if leftTbl.Alias() != "" {
-		sql = AppendSQL(sql, "AS "+enquote(leftTbl.Alias()))
+	var sql string
+	if rc.Subquery != "" {
+		// The left table is inside the subquery.
+		sql = FromSubquery(rc, leftTbl.TblAliasOrName().Table)
+	} else {
+		sql = AppendSQL("FROM ", leftTbl.Table().Render(enquote))
+		if leftTbl.Alias() != "" {
+			sql = AppendSQL(sql, "AS "+enquote(leftTbl.Alias()))
+		}
 	}
 
 	for i, join := range joins {

@@ -193,13 +193,11 @@ func (a *AST) Text() string {
 	return a.text
 }
 
-// SegmentRange returns an AST that holds a's segments from index start up
-// to, but not including, index end. The returned AST shares its segments with
-// a, and the segments' parent remains a: it is intended for inspection, for
-// example via Inspector, and must not be modified. It panics if the range is
-// out of bounds.
-func (a *AST) SegmentRange(start, end int) *AST {
-	segs := a.segs[start:end:end]
+// WithSegments returns an AST that holds segs, which must be segments of a,
+// in the order given. The returned AST shares its segments with a, and the
+// segments' parent remains a: it is intended for inspection, for example via
+// Inspector, and must not be modified.
+func (a *AST) WithSegments(segs []*SegmentNode) *AST {
 	texts := make([]string, len(segs))
 	for i, seg := range segs {
 		texts[i] = seg.Text()

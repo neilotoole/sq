@@ -136,61 +136,6 @@ func (in *Inspector) FindColExprSegment() (*SegmentNode, error) {
 	return nil, nil //nolint:nilnil
 }
 
-// FindSubquerySplits returns the indices of the segments at which the query
-// must be split into nested queries, or nil if it renders as a single query.
-//
-// A single SELECT applies its clauses in SQL's fixed order: aggregation (and
-// GROUP BY and HAVING) before DISTINCT, and DISTINCT before LIMIT. SLQ applies
-// its segments in pipeline order. So when a segment that aggregates follows a
-// segment holding unique or a row range, the segments before it must render
-// as a subquery, which the aggregation then reads from. For example:
-//
-//	.actor | .first_name | unique | count
-//
-// splits at index 3, the count segment: count reads from the subquery
-// rendered from ".actor | .first_name | unique".
-func (in *Inspector) FindSubquerySplits() []int {
-	var (
-		splits   []int
-		narrowed bool
-	)
-
-	for i, seg := range in.ast.Segments() {
-		if narrowed && segmentAggregates(seg) {
-			splits = append(splits, i)
-			narrowed = false
-		}
-
-		children := seg.Children()
-		if len(nodesWithType(children, typeUniqueNode)) > 0 ||
-			len(nodesWithType(children, typeRowRangeNode)) > 0 {
-			narrowed = true
-		}
-	}
-
-	return splits
-}
-
-// segmentAggregates returns true if seg holds an aggregate function (at any
-// depth), a group_by, or a having.
-func segmentAggregates(seg *SegmentNode) bool {
-	children := seg.Children()
-	if len(nodesWithType(children, typeGroupByNode)) > 0 ||
-		len(nodesWithType(children, typeHavingNode)) > 0 {
-		return true
-	}
-
-	var found bool
-	w := NewWalker(seg).AddVisitor(typeFuncNode, func(_ *Walker, node Node) error {
-		if fn, ok := node.(*FuncNode); ok && fn.IsAggregate() {
-			found = true
-		}
-		return nil
-	})
-	_ = w.Walk()
-	return found
-}
-
 // FindOrderByNode returns the OrderByNode, or nil if not found.
 func (in *Inspector) FindOrderByNode() (*OrderByNode, error) {
 	segs := in.ast.Segments()

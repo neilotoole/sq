@@ -24,7 +24,7 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 			sb.WriteString(", ")
 		}
 
-		sel, err := renderSelectorNode(rc.Dialect, terms[i].Selector())
+		sel, err := renderSelectorNode(rc, terms[i].Selector())
 		if err != nil {
 			return "", err
 		}

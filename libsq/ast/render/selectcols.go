@@ -26,11 +26,11 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 
 		switch col := col.(type) {
 		case *ast.ColSelectorNode:
-			if vals[i], err = renderSelectorNode(rc.Dialect, col); err != nil {
+			if vals[i], err = renderSelectorNode(rc, col); err != nil {
 				return "", err
 			}
 		case *ast.TblColSelectorNode:
-			if vals[i], err = renderSelectorNode(rc.Dialect, col); err != nil {
+			if vals[i], err = renderSelectorNode(rc, col); err != nil {
 				return "", err
 			}
 		case *ast.FuncNode:

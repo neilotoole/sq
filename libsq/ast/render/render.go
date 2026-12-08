@@ -34,13 +34,33 @@ type Context struct {
 	// #839. It's nil unless at least one result column has a forced kind.
 	ResultColumnKinds map[int]kind.Kind
 
+	// TableRenames maps the name or alias of a table that's inside a
+	// subquery to the subquery's alias. A table-qualified selector, such as
+	// ".film_actor.film_id", whose table is a key, is rendered with the
+	// subquery's alias as its table. It's nil when the query doesn't read
+	// from a subquery.
+	TableRenames map[string]string
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.
 	DBSemver string
 
+	// Subquery, if non-empty, is the SQL of a subquery that takes the place
+	// of the left table in the rendered FROM clause. The subquery is aliased
+	// with that table's alias or name, so that selectors such as
+	// ".actor.first_name" still refer to it. See FromSubquery.
+	Subquery string
+
 	// Dialect is the driver dialect.
 	Dialect dialect.Dialect
+}
+
+// FromSubquery renders a FROM clause that reads from rc.Subquery, aliased
+// as alias. The alias is rendered without AS: Oracle rejects AS before a
+// table alias.
+func FromSubquery(rc *Context, alias string) string {
+	return "FROM (" + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
 }
 
 // Renderer is a set of functions for rendering ast elements into SQL.
@@ -231,12 +251,17 @@ const (
 
 // renderSelectorNode renders a selector such as ".actor.first_name"
 // or ".last_name".
-func renderSelectorNode(d dialect.Dialect, node ast.Node) (string, error) {
+func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
+	d := rc.Dialect
 	switch node := node.(type) {
 	case *ast.ColSelectorNode:
 		return d.Enquote(node.ColName()), nil
 	case *ast.TblColSelectorNode:
-		return d.Enquote(node.TblName()) + "." + d.Enquote(node.ColName()), nil
+		tbl := node.TblName()
+		if renamed, ok := rc.TableRenames[tbl]; ok {
+			tbl = renamed
+		}
+		return d.Enquote(tbl) + "." + d.Enquote(node.ColName()), nil
 	case *ast.TblSelectorNode:
 		return node.Table().Render(d.Enquote), nil
 	default:
