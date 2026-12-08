@@ -305,8 +305,11 @@ func catalogSchemaIssueMsg(s string, iss *ParseIssue, hack string) string {
 	if iss.Span != nil && iss.Span.Start == 0 {
 		// The issue starts at the prepended ".". Usually that's because the
 		// first character of s can't start a name. But a lexer issue for a
-		// combining mark at the start of s starts at the "." too, which the
-		// mark combines with: then the issue's text, less the ".", is s's.
+		// character at the start of s that joins the one before it, such as
+		// a combining mark, a zero-width joiner, a variation selector or a
+		// skin-tone modifier, starts at the "." too, since the two form one
+		// user-perceived character: then the issue's text, less the ".", is
+		// s's.
 		if t, ok := strings.CutPrefix(iss.Token, "."); ok && t != "" && iss.stage == "lexer" {
 			return fmt.Sprintf("unexpected '%s'", t)
 		}

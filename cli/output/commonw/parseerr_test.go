@@ -727,6 +727,14 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			span:      ast.Span{Start: 7, Stop: 7},
 			caretLine: "  " + strings.Repeat(" ", 7) + "~",
 		},
+		{
+			// The tab expands to one space, at column 7, and the terminal
+			// draws the mark on that space, so the caret steps back onto it.
+			name:      "combining mark after tab",
+			input:     "@q | .a\t́",
+			span:      ast.Span{Start: 8, Stop: 8},
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
 	}
 
 	for _, tt := range tests {

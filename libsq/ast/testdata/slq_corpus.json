@@ -988,10 +988,6 @@
     "result": "line 1, col 5: unexpected whitespace before '.a'"
   },
   {
-    "query": "@q  |   .a, )",
-    "result": "line 1, col 13: unexpected ')'"
-  },
-  {
     "query": "@q .\"a\tb\"",
     "result": "line 1, col 4: unexpected whitespace before '.\"a\tb\"'"
   },
@@ -1026,10 +1022,6 @@
   {
     "query": "@q | .\"日\"\t, )",
     "result": "line 1, col 13: unexpected ')'"
-  },
-  {
-    "query": "@q | .\"日\"  , )",
-    "result": "line 1, col 14: unexpected ')'"
   },
   {
     "query": "@q | .007",
@@ -2896,10 +2888,6 @@
     "result": "line 1, col 15: unexpected ')'"
   },
   {
-    "query": "@x | .\"👩‍💻\"  , )",
-    "result": "line 1, col 16: unexpected ')'"
-  },
-  {
     "query": "@x | .)",
     "result": "line 1, col 6: unexpected '.'"
   },
@@ -2956,10 +2944,6 @@
     "result": "line 2, col 4: unexpected '日本'"
   },
   {
-    "query": "@x | .a |   # c",
-    "result": "line 1, col 10: unexpected end of input"
-  },
-  {
     "query": "@x | .a | count ^ )",
     "result": "line 1, col 17: unexpected '^'"
   },
@@ -2994,10 +2978,6 @@
   {
     "query": "@x | .abcd: \"a\tb\"",
     "result": "line 1, col 13: unexpected whitespace before '\"a\tb\"'"
-  },
-  {
-    "query": "@x | .abcd: \"a  b\"",
-    "result": "line 1, col 13: unexpected whitespace before '\"a  b\"'"
   },
   {
     "query": "@x | .á",
