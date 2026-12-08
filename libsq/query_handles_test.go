@@ -34,10 +34,12 @@ func TestSLQ2SQL_UnknownHandleAnywhere(t *testing.T) {
 	}
 }
 
+// TestCheckSLQ tests libsq.CheckSLQ. Its QueryContext has no Grips, so the
+// test also fails if CheckSLQ opens a source.
 func TestCheckSLQ(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
-	qc := &libsq.QueryContext{Collection: th.NewCollection(sakila.SL3), Grips: th.Grips()}
+	qc := &libsq.QueryContext{Collection: th.NewCollection(sakila.SL3)}
 
 	t.Run("reports_first_unknown", func(t *testing.T) {
 		err := libsq.CheckSLQ(th.Context, qc, "@missing_first.actor | @missing_later")

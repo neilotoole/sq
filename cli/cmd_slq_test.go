@@ -1483,8 +1483,9 @@ func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 
 // TestCmdSLQ_Insert_Self verifies that inserting from a source into a table
 // of the same source still works with the pre-insert query check. DuckDB
-// takes an exclusive lock on its file, so the DuckDB case also fails if the
-// check opens the source before the insert opens it read-write (#779).
+// rejects a read-only and a read-write connection to the same file, so the
+// DuckDB case also fails if the check opens the source read-only and leaves
+// that connection cached when the insert opens it read-write (#779).
 func TestCmdSLQ_Insert_Self(t *testing.T) {
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
 		t.Run(handle, func(t *testing.T) {
