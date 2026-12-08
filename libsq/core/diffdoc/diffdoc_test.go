@@ -5,7 +5,10 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -241,4 +244,91 @@ func TestExecute_ReportsCancelCause(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, wantErr)
 	require.False(t, errz.IsErrContext(err), "want the cause, not the context error: %v", err)
+}
+
+// TestExecute_WaitsForDiffers verifies that Execute doesn't return until every
+// differ has returned, even one that keeps working after its doc is sealed and
+// read. Previously, Execute returned once it had read the docs, and a differ
+// could outlive it: in tests, its log output then arrived after the test had
+// completed, which panics.
+func TestExecute_WaitsForDiffers(t *testing.T) {
+	var returned atomic.Bool
+	doc := diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n"))
+	differ := diffdoc.NewDiffer(doc, func(_ context.Context, _ func(error)) {
+		doc.Seal(nil)
+		time.Sleep(100 * time.Millisecond)
+		returned.Store(true)
+	})
+
+	_, err := diffdoc.Execute(context.Background(), io.Discard, -1, []*diffdoc.Differ{differ})
+	require.NoError(t, err)
+	require.True(t, returned.Load(), "Execute returned before the differ did")
+}
+
+// TestExecute_CancelsDiffersOnError verifies that when a differ fails, Execute
+// cancels the other differs before waiting for them, so that a differ that
+// works until it's canceled doesn't hold up Execute indefinitely.
+func TestExecute_CancelsDiffersOnError(t *testing.T) {
+	wantErr := errz.New("the real failure")
+
+	var returned atomic.Bool
+	waitingDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("WAITING\n"))
+	waiting := diffdoc.NewDiffer(waitingDoc, func(ctx context.Context, _ func(error)) {
+		waitingDoc.Seal(nil)
+		<-ctx.Done()
+		returned.Store(true)
+	})
+
+	failingDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("FAILING\n"))
+	failing := diffdoc.NewDiffer(failingDoc, func(_ context.Context, _ func(error)) {
+		failingDoc.Seal(wantErr)
+	})
+
+	_, err := diffdoc.Execute(context.Background(), io.Discard, -1, []*diffdoc.Differ{waiting, failing})
+	require.ErrorIs(t, err, wantErr)
+	require.True(t, returned.Load(), "Execute returned before the canceled differ did")
+}
+
+// TestExecute_Streams verifies that Execute writes a doc's output while that
+// doc's differ is still running, even when the concurrency limit means the
+// next differ can't start until it returns. Here the first differ doesn't
+// return until its output has been written to w.
+func TestExecute_Streams(t *testing.T) {
+	w := &signalWriter{written: make(chan struct{})}
+
+	var sawOutput atomic.Bool
+	firstDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("FIRST\n"))
+	first := diffdoc.NewDiffer(firstDoc, func(_ context.Context, _ func(error)) {
+		_, _ = firstDoc.Write([]byte("first body\n"))
+		firstDoc.Seal(nil)
+		select {
+		case <-w.written:
+			sawOutput.Store(true)
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	secondDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("SECOND\n"))
+	second := diffdoc.NewDiffer(secondDoc, func(_ context.Context, _ func(error)) {
+		_, _ = secondDoc.Write([]byte("second body\n"))
+		secondDoc.Seal(nil)
+	})
+
+	_, err := diffdoc.Execute(context.Background(), w, 1, []*diffdoc.Differ{first, second})
+	require.NoError(t, err)
+	require.True(t, sawOutput.Load(), "the first doc's output wasn't written while its differ ran")
+	require.Equal(t, "FIRST\nfirst body\nSECOND\nsecond body\n", w.buf.String())
+}
+
+// signalWriter is an io.Writer that closes written on its first write.
+type signalWriter struct {
+	written chan struct{}
+	buf     bytes.Buffer
+	once    sync.Once
+}
+
+func (w *signalWriter) Write(p []byte) (int, error) {
+	n, err := w.buf.Write(p)
+	w.once.Do(func() { close(w.written) })
+	return n, err
 }

@@ -53,6 +53,13 @@ func (d *Differ) execute(ctx context.Context, cancelFn func(error)) func() error
 //
 // The first error encountered is returned; hasDiff returns true if differences
 // were found, and false if no differences.
+//
+// Output is written as it becomes available: Execute doesn't wait for the
+// differs before reading their docs. But it doesn't return until every differ
+// has returned, so that no differ outlives Execute, or writes to a doc after
+// Execute closes it. If a differ fails, the others are canceled first. The
+// trade-off is that a differ stuck in a call that ignores cancellation, such
+// as a driver call, holds up Execute until that call returns.
 func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Differ) (hasDiffs bool, err error) {
 	defer func() {
 		for _, differ := range differs {
@@ -77,17 +84,23 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		concurrency = 1
 	}
 	g.SetLimit(concurrency)
-	for i := range differs {
-		if differs[i] == nil {
-			continue
-		}
-		g.Go(differs[i].execute(ctx, cancelFn))
-	}
 
-	// We don't call g.Wait() here because we're using errgroup solely to limit
-	// the number of concurrent goroutines. We don't actually want to wait for all
-	// the goroutines to finish; we want to stream the output (via io.Copy below)
-	// as soon as it's available.
+	// The differs are started on a separate goroutine, because g.Go blocks
+	// while concurrency differs are running, and the output should be streamed
+	// (via io.Copy below) as soon as it's available, not once all but the last
+	// few differs have started. Every differ is started, even after ctx is
+	// canceled: a canceled differ returns promptly, and it seals its doc, which
+	// a Read below may be waiting on.
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		for i := range differs {
+			if differs[i] == nil {
+				continue
+			}
+			g.Go(differs[i].execute(ctx, cancelFn))
+		}
+	}()
 
 	rdrs := make([]io.Reader, 0, len(differs))
 	for i := range differs {
@@ -107,5 +120,14 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 			err = cause
 		}
 	}
+
+	// Wait for the differs, canceling them first if there was an error. The
+	// error from g.Wait is ignored: err, set above, is what's returned.
+	if err != nil {
+		cancelFn(err)
+	}
+	<-started
+	_ = g.Wait()
+
 	return n > 0, err
 }
