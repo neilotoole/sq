@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 )
 
 func TestTokenize_Simple(t *testing.T) {
@@ -313,6 +315,30 @@ func TestCanBeginToken_NonASCII(t *testing.T) {
 		if utf8.ValidRune(r) && lexerCanBeginToken(r) {
 			t.Fatalf("rune %U can begin a token: canBeginToken must account for it", r)
 		}
+	}
+}
+
+// TestCanBeginToken_FirstCharSet verifies canBeginToken against the lexer's
+// ATN, which gives the set of characters that any token can begin with. That
+// set must be all ASCII, as canBeginToken assumes, and match its answers.
+// Unlike TestCanBeginToken_NonASCII, it's exact for every rune with -short,
+// so a grammar change that lets a token begin with a non-ASCII character
+// fails in every test run.
+func TestCanBeginToken_FirstCharSet(t *testing.T) {
+	atn := slq.NewSLQLexer(nil).GetATN()
+	set := atn.NextTokens(atn.DecisionToState[0], nil)
+
+	var first [utf8.RuneSelf]bool
+	for _, iv := range set.GetIntervals() {
+		// An interval's Stop is exclusive.
+		require.LessOrEqual(t, iv.Stop, utf8.RuneSelf,
+			"a token can begin with a non-ASCII character, in %v", iv)
+		for c := max(iv.Start, 0); c < iv.Stop; c++ {
+			first[c] = true
+		}
+	}
+	for r := range first {
+		require.Equal(t, first[r], canBeginToken(rune(r)), "rune %q", rune(r))
 	}
 }
 

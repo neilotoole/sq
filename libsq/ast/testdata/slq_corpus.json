@@ -2940,6 +2940,10 @@
     "result": "line 1, col 12: unexpected '.'"
   },
   {
+    "query": "@x | .t | (.<= 1)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
     "query": "@x | .t | (.<= 2)",
     "result": "line 1, col 12: unexpected '.'"
   },

@@ -344,6 +344,21 @@ a redesigned `alias` rule.
   (`parsecheck.go`). `.actor .first_name` is an error, not
   `.actor.first_name`.
 
+### Characters the lexer rejects
+
+Bare names are ASCII-only, so `.日本` is a syntax error, reported as one issue,
+`unexpected '日本'`. The lexer's error listener (`lexerError` in `parser.go`)
+names the character the lexer failed on when no token can begin with it
+(`canBeginToken`), and merges a run of such characters into one issue. When
+the failed-on character can begin a token, as the `<` of `.<=`, the issue names
+the start of the failed token, and the lexer resumes at the failed-on
+character, so that `<=` still lexes as written (`resumeAtFailedOnChar`).
+`Tokenize` does the same, so that colorized error output matches what the
+parser saw. The lexer drops rejected text, so the parser can then report an
+error that's only a consequence of the gap. `independentParserIssues` drops
+such an error, after parsing again with a placeholder name in place of the
+rejected text.
+
 ## Operator precedence
 
 `expr` is a left-recursive rule. ANTLR resolves precedence by alternative
@@ -462,6 +477,9 @@ A non-exhaustive list of things that have bitten contributors:
 - **Rendering adjacent minus signs.** The renderer joins an expression's
   parts without whitespace, so `.v - -1` would render `"v"--1`, and `--`
   starts a SQL comment. `libsq/ast/render` separates them (#1530).
+- **Tokens begin with ASCII.** `canBeginToken` answers from a table of the
+  ASCII characters, and assumes that no token can begin with any other.
+  `TestCanBeginToken_FirstCharSet` fails if a lexer rule lets one.
 - **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
   parse, but `libsq/ast` rejects them ("unsupported operator"), since
   ClickHouse and Oracle have no `~` operator, and only some databases have
