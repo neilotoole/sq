@@ -41,6 +41,16 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   set -e
   printf "Using apt to install sq...\n\n"
 
+  # Debian and Ubuntu have their own "sq" (Sequoia, an OpenPGP tool). If it's
+  # installed, stop before changing anything: the pin below would otherwise
+  # freeze it, blocking its updates.
+  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
+  if [ "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null)" = "installed" ] &&
+    [ "$(dpkg-query -W -f='${Homepage}' sq)" != "https://sq.io" ]; then
+    printf "A different sq package is installed: %s\n" "$(dpkg-query -W -f='${Package} ${Version} (${Homepage})' sq)" >&2
+    exit 1
+  fi
+
   apt update -y && apt install -y --no-upgrade curl gpg
 
   # Fetch and dearmor the key into temporary files, and replace the keyring
@@ -84,10 +94,6 @@ EOF
   installed_version=""
   # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
   if [ "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null)" = "installed" ]; then
-    if [ "$(dpkg-query -W -f='${Homepage}' sq)" != "https://sq.io" ]; then
-      printf "A different sq package is installed: %s\n" "$(dpkg-query -W -f='${Package} ${Version} (${Homepage})' sq)" >&2
-      exit 1
-    fi
     installed_version=$(dpkg-query -W -f='${Version}' sq)
   fi
 
