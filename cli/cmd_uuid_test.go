@@ -97,7 +97,7 @@ func wantUUIDColType(src *source.Source) string {
 func TestKindUUID_RoundTrip(t *testing.T) {
 	t.Parallel()
 
-	handles := append(sakila.SQLLatest(), sakila.RQ)
+	handles := sakila.SQLAll()
 	for _, handle := range handles {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
@@ -291,7 +291,7 @@ func TestKindUUID_Insert(t *testing.T) {
 func TestKindUUID_InsertEmpty(t *testing.T) {
 	t.Parallel()
 
-	handles := append(sakila.SQLLatest(), sakila.RQ)
+	handles := sakila.SQLAll()
 	for _, handle := range handles {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()

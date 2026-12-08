@@ -93,35 +93,36 @@ func TestDriverMapGet(t *testing.T) {
 	require.False(t, ok)
 }
 
-// TestRunsFor verifies that a test case limited to SQLite also runs on
-// rqlite, and that other limits don't.
+// TestRunsFor verifies that a test case with no onlyFor runs on every type,
+// and that one with onlyFor runs only on the types it lists: rqlite doesn't
+// inherit SQLite's entry.
 func TestRunsFor(t *testing.T) {
 	require.True(t, runsFor(nil, drivertype.Rqlite))
-	require.True(t, runsFor([]drivertype.Type{drivertype.SQLite}, drivertype.Rqlite))
 	require.True(t, runsFor([]drivertype.Type{drivertype.Rqlite}, drivertype.Rqlite))
+	require.True(t, runsFor([]drivertype.Type{drivertype.SQLite, drivertype.Rqlite}, drivertype.SQLite))
+	require.False(t, runsFor([]drivertype.Type{drivertype.SQLite}, drivertype.Rqlite))
 	require.False(t, runsFor([]drivertype.Type{drivertype.Rqlite}, drivertype.SQLite))
 	require.False(t, runsFor([]drivertype.Type{drivertype.Pg}, drivertype.Rqlite))
-	require.False(t, runsFor([]drivertype.Type{drivertype.SQLite}, drivertype.DuckDB))
 }
 
 // inheritedDriverType maps a driver type to the type whose test expectations
-// it inherits: a test case's override, per-driver sink value or onlyFor entry
-// for the parent type also applies to the child, unless the case has an entry
-// for the child itself. rqlite runs SQLite, and renders SLQ as the sqlite3
-// driver does (see drivers/rqlite/render.go), so it inherits SQLite's.
+// it inherits: a test case's override or per-driver sink value for the parent
+// type also applies to the child, unless the case has an entry for the child
+// itself. rqlite runs SQLite, and renders SLQ as the sqlite3 driver does (see
+// drivers/rqlite/render.go), so it inherits SQLite's. A test case's onlyFor
+// isn't inherited: see runsFor.
 var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhaustive // only types that inherit
 	drivertype.Rqlite: drivertype.SQLite,
 }
 
 // runsFor reports whether a test case whose onlyFor field is onlyFor runs on
-// driver type typ: onlyFor is empty, or lists typ or the type typ inherits
-// from (see inheritedDriverType).
+// driver type typ: onlyFor is empty, or lists typ. Unlike expected values,
+// onlyFor isn't inherited (see inheritedDriverType): rqlite's SQLite build
+// differs from sq's, lacking the math functions and ICU, for example, so a
+// SQLite-only test case doesn't necessarily hold on rqlite. A case that does
+// lists both.
 func runsFor(onlyFor []drivertype.Type, typ drivertype.Type) bool {
-	if len(onlyFor) == 0 || slices.Contains(onlyFor, typ) {
-		return true
-	}
-	parent, ok := inheritedDriverType[typ]
-	return ok && slices.Contains(onlyFor, parent)
+	return len(onlyFor) == 0 || slices.Contains(onlyFor, typ)
 }
 
 // queryTestCase is used to test libsq's rendering of SLQ into SQL.
@@ -173,7 +174,7 @@ type queryTestCase struct {
 
 	// onlyFor indicates that this test should only run on sources of
 	// the specified types. When empty, the test is executed on all types.
-	// A SQLite entry also runs the test on rqlite: see inheritedDriverType.
+	// Unlike override, a SQLite entry doesn't apply to rqlite: see runsFor.
 	onlyFor []drivertype.Type
 
 	// skipExec indicates that the resulting query should not be executed.

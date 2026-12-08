@@ -724,7 +724,7 @@ func TestGrip_SourceMetadata(t *testing.T) {
 // TestSQLDriver_ListTableNames_ArgSchemaEmpty tests [driver.SQLDriver.ListTableNames]
 // with an empty schema arg.
 func TestSQLDriver_ListTableNames_ArgSchemaEmpty(t *testing.T) { //nolint:tparallel
-	for _, handle := range sakila.SQLLatest() {
+	for _, handle := range sakila.SQLAll() {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 
@@ -871,7 +871,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 func TestGrip_SourceMetadata_concurrent(t *testing.T) { //nolint:tparallel
 	const concurrency = 5
 
-	handles := sakila.SQLLatest()
+	handles := sakila.SQLAll()
 	for _, handle := range handles {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
@@ -904,7 +904,7 @@ func TestGrip_SourceMetadata_concurrent(t *testing.T) { //nolint:tparallel
 }
 
 func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
-	testCases := sakila.SQLLatest()
+	testCases := sakila.SQLAll()
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
@@ -920,7 +920,10 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 			err := drvr.AlterTableAddColumn(th.Context, db, tbl, wantCol, wantKind)
 			require.NoError(t, err)
 
-			sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+tbl)
+			// The query names the columns rather than using "SELECT *": under
+			// concurrent writes, the rqlite server can expand "*" to the
+			// columns from before the ALTER. See #1594.
+			sink, err := th.QuerySQL(src, nil, "SELECT "+strings.Join(wantCols, ", ")+" FROM "+tbl)
 			require.NoError(t, err)
 
 			gotCols := sink.RecMeta.Names()
@@ -943,7 +946,7 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 }
 
 func TestSQLDriver_AlterTableRename(t *testing.T) {
-	testCases := sakila.SQLLatest()
+	testCases := sakila.SQLAll()
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
@@ -975,7 +978,7 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 }
 
 func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
-	testCases := sakila.SQLLatest()
+	testCases := sakila.SQLAll()
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
@@ -1515,7 +1518,7 @@ func TestDriverCreateDropSchema_Numeric(t *testing.T) {
 }
 
 func TestSQLDriver_ErrWrap_IsErrNotExist(t *testing.T) {
-	for _, h := range sakila.SQLLatest() {
+	for _, h := range sakila.SQLAll() {
 		t.Run(h, func(t *testing.T) {
 			th, _, _, _, _ := testh.NewWith(t, h)
 			_, err := th.QuerySLQ(h+".does_not_exist", nil)
