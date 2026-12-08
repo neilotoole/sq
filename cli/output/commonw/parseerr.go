@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/fatih/color"
-	"github.com/mattn/go-runewidth"
+	runewidth "github.com/mattn/go-runewidth"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -131,14 +131,15 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		// Caret line. start and stop are rune offsets, but the terminal
 		// advances by display columns, so wide runes (CJK, emoji) would
 		// otherwise pull the caret left of the offending span and a
-		// zero-width span would mark nothing.
+		// zero-width span would mark nothing. The EOF span's stop sits one
+		// past the end of the line, so clamp it before slicing.
 		if start >= 0 && stop > start {
-			caretWidth := displayWidth(srcRunes[start:stop])
+			caretWidth := displayWidth(srcRunes[start:min(stop, len(srcRunes))])
 			if caretWidth < 1 {
 				caretWidth = 1
 			}
 			fmt.Fprint(w, parseErrIndent)
-			fmt.Fprint(w, strings.Repeat(" ", displayWidth(srcRunes[:start])))
+			fmt.Fprint(w, caretIndent(srcRunes[:start]))
 			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, caretWidth))
 			fmt.Fprintln(w)
 		}
@@ -267,6 +268,22 @@ func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) 
 // columns, and for zero-width runes such as combining marks.
 func displayWidth(runes []rune) int {
 	return runewidth.StringWidth(string(runes))
+}
+
+// caretIndent returns the whitespace that moves the caret line's cursor to
+// the display column where runes end on the input line. Tabs are copied
+// as-is, so the terminal expands them to the same tab stops it used for the
+// input line (both lines share the same indent prefix). Every other run of
+// runes becomes one space per display column.
+func caretIndent(runes []rune) string {
+	var sb strings.Builder
+	for i, seg := range strings.Split(string(runes), "\t") {
+		if i > 0 {
+			sb.WriteByte('\t')
+		}
+		sb.WriteString(strings.Repeat(" ", runewidth.StringWidth(seg)))
+	}
+	return sb.String()
 }
 
 // spanWithinLine returns the [start, stop) rune offsets within srcLine that

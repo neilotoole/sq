@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
@@ -591,4 +592,85 @@ func TestRenderParseError_CaretCoversWideSpan(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
 	require.Equal(t, "  "+strings.Repeat(" ", 8)+"~~~~", lines[3])
+}
+
+// TestRenderParseError_CaretTabs verifies that a tab before the span is copied
+// into the caret indent. The terminal expands it to the same tab stop it used
+// for the input line above, which a fixed count of spaces cannot match.
+func TestRenderParseError_CaretTabs(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		start     int
+		caretLine string
+	}{
+		{
+			name:      "tabs between tokens",
+			input:     "@q\t|\t.a, )",
+			start:     9,
+			caretLine: "  " + "  \t \t    " + "~",
+		},
+		{
+			name:      "tab after a wide rune",
+			input:     "@q | .\"日\"\t, )",
+			start:     12,
+			caretLine: "  " + "      " + "    " + "\t" + "  " + "~",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pe := &ast.ParseError{
+				Input: tt.input,
+				Issues: []ast.ParseIssue{
+					{
+						Line:  1,
+						Col:   tt.start + 1,
+						Span:  &ast.Span{Start: tt.start, Stop: tt.start},
+						Token: ")",
+						Msg:   "unexpected ')'",
+					},
+				},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
+}
+
+// TestRenderParseError_EOFCaret_LineLengths verifies the end-of-input caret
+// across many line lengths. The EOF span's exclusive stop sits one rune past
+// the end of the line, so slicing the line with it reads out of bounds. That
+// read panicked only when the line's rune slice had no spare capacity (for
+// example at 32 runes), which a single fixed-length input does not reliably
+// exercise.
+func TestRenderParseError_EOFCaret_LineLengths(t *testing.T) {
+	for n := 1; n <= 300; n++ {
+		input := "@q | ." + strings.Repeat("a", n) + " |"
+		lineLen := utf8.RuneCountInString(input)
+		pe := &ast.ParseError{
+			Input: input,
+			Issues: []ast.ParseIssue{
+				{
+					Line:  1,
+					Col:   lineLen,
+					Span:  &ast.Span{Start: lineLen, Stop: lineLen - 1},
+					Token: "<EOF>",
+					Msg:   "unexpected end of input",
+				},
+			},
+		}
+
+		buf := &bytes.Buffer{}
+		require.NotPanics(t, func() {
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+		}, "line of %d runes", lineLen)
+		require.Equal(t, strings.Repeat(" ", 2+lineLen)+"~", caretLine(buf.String()),
+			"line of %d runes", lineLen)
+	}
 }

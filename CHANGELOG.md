@@ -118,8 +118,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
-- [#1542]: The SLQ error caret now lines up after wide characters such as CJK, and a wide token
-  is underlined across all of its columns.
+- [#1542]: The SLQ error caret now lines up after wide characters such as CJK and after tabs, and
+  a wide token is underlined across all of its columns.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
