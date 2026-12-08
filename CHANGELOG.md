@@ -278,8 +278,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1560]: A malformed source handle at the start of a query, such as `@1abc` or `@my-db`, is now
   reported as a syntax error instead of `unknown source`.
 - [#1442]: On RPM-based systems, [`install.sh`](https://sq.io/docs/install#quick-install) now has
-  `yum` verify the signature on the `sq` package repository. It previously turned signature checks
-  off.
+  `yum` verify the signature on the `sq` package repository, and installs `sq` only from that
+  repository. It previously turned signature checks off, and on Fedora, if the repository couldn't
+  be reached, it installed Fedora's unrelated `sq` package (Sequoia's OpenPGP tool) instead.
 
 ## [v0.56.0] - 2026-12-02
 
