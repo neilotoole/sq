@@ -265,28 +265,37 @@ func TestExecute_WaitsForDiffers(t *testing.T) {
 	require.True(t, returned.Load(), "Execute returned before the differ did")
 }
 
-// TestExecute_CancelsDiffersOnError verifies that when a differ fails, Execute
-// cancels the other differs before waiting for them, so that a differ that
-// works until it's canceled doesn't hold up Execute indefinitely.
+// TestExecute_CancelsDiffersOnError verifies that when writing the output
+// fails, Execute cancels the differs before waiting for them, so that a differ
+// that works until it's canceled doesn't hold up Execute indefinitely. A
+// differ that fails cancels the others itself; a failed write doesn't.
 func TestExecute_CancelsDiffersOnError(t *testing.T) {
-	wantErr := errz.New("the real failure")
+	wantErr := errz.New("write failed")
 
 	var returned atomic.Bool
-	waitingDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("WAITING\n"))
-	waiting := diffdoc.NewDiffer(waitingDoc, func(ctx context.Context, _ func(error)) {
-		waitingDoc.Seal(nil)
-		<-ctx.Done()
-		returned.Store(true)
+	doc := diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n"))
+	differ := diffdoc.NewDiffer(doc, func(ctx context.Context, _ func(error)) {
+		_, _ = doc.Write([]byte("body\n"))
+		doc.Seal(nil)
+		select {
+		case <-ctx.Done():
+			returned.Store(true)
+		case <-time.After(5 * time.Second):
+		}
 	})
 
-	failingDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("FAILING\n"))
-	failing := diffdoc.NewDiffer(failingDoc, func(_ context.Context, _ func(error)) {
-		failingDoc.Seal(wantErr)
-	})
-
-	_, err := diffdoc.Execute(context.Background(), io.Discard, -1, []*diffdoc.Differ{waiting, failing})
+	_, err := diffdoc.Execute(context.Background(), errWriter{err: wantErr}, -1, []*diffdoc.Differ{differ})
 	require.ErrorIs(t, err, wantErr)
-	require.True(t, returned.Load(), "Execute returned before the canceled differ did")
+	require.True(t, returned.Load(), "the differ wasn't canceled before Execute waited for it")
+}
+
+// errWriter is an io.Writer whose Write always fails with err.
+type errWriter struct {
+	err error
+}
+
+func (w errWriter) Write([]byte) (int, error) {
+	return 0, w.err
 }
 
 // TestExecute_Streams verifies that Execute writes a doc's output while that
