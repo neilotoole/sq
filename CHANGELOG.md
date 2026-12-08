@@ -277,6 +277,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   exist. The query is now checked before the destination is opened.
 - [#1560]: A malformed source handle at the start of a query, such as `@1abc` or `@my-db`, is now
   reported as a syntax error instead of `unknown source`.
+- [#1442]: On RPM-based systems, [`install.sh`](https://sq.io/docs/install#quick-install) now has
+  `yum` verify the signature on the `sq` package repository. It previously turned signature checks
+  off.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2121,6 +2124,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1442]: https://github.com/neilotoole/sq/issues/1442
 [#1444]: https://github.com/neilotoole/sq/issues/1444
 [#1446]: https://github.com/neilotoole/sq/issues/1446
 [#1457]: https://github.com/neilotoole/sq/issues/1457

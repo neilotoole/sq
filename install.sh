@@ -68,13 +68,16 @@ if command_exists yum; then
   set +x
   printf "Using yum to install sq...\n\n"
 
+  # fury.io signs the repo metadata, which repo_gpgcheck verifies. The
+  # packages themselves aren't signed, so gpgcheck stays off.
   cat <<EOF > /etc/yum.repos.d/sq.repo
 [sq]
 name=sq
 baseurl=https://yum.fury.io/neilotoole/
 enabled=1
 gpgcheck=0
-gpgkey=https://apt.fury.io/neilotoole/gpg.key
+repo_gpgcheck=1
+gpgkey=https://yum.fury.io/neilotoole/gpg.key
 EOF
 
   yum install -y sq
@@ -92,8 +95,8 @@ if command_exists apk; then
   printf "Using apk to install sq...\n\n"
   apk update
 
-  # sq isn't published to an Alpine repo yet, so we download the
-  # file from GitHub, and execute "apk add" with the local apk file.
+  # Our fury.io Alpine repo isn't signed yet (#1611), so we download the
+  # release apk from GitHub, and execute "apk add" with the local apk file.
 
   # e.g. "v1.0.0"
   semver=$(wget -qO- "https://api.github.com/repos/neilotoole/sq/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
