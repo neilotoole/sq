@@ -303,17 +303,17 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	dbCtx, dbCancel := context.WithCancelCause(ctx)
 
 	// query executes the data query for td, sending the records to rs, and then
-	// hands the query's error, if any, to rs. With a --stop limit (above 0),
-	// the collation decides whether the error is reported. It reports the error when it
-	// reads past the last record the query sent, or sooner, if it's certain to
+	// hands the query's error, if any, to rs. With a --stop limit (above 0), the
+	// collation decides whether the error is reported. It reports the error when
+	// it reads past the last record the query sent, or sooner, if it's certain to
 	// read that far (see dbResults.next). It can stop before then, which makes
-	// the error moot. If the query canceled the diff itself, whether the error
-	// is reported would depend on which goroutine got there first. See #1602.
+	// the error moot. If the query canceled the diff itself, whether the error is
+	// reported would depend on which goroutine got there first. See #1602.
 	//
-	// With --stop 0, the collation reads all the data, so the error is certain
-	// to be reported, and the query cancels the diff at once. Otherwise, while
-	// the collation is blocked handing a pair to the output, the error would
-	// wait for the output.
+	// With --stop 0, the collation reads all the data, so the error is certain to
+	// be reported, and the query cancels the diff at once. Otherwise, while the
+	// collation is blocked handing a pair to the output, the error would wait for
+	// the output.
 	query := func(td source.Table, rs *dbResults, side *sideListing) {
 		err := libsq.ExecSLQ(dbCtx, newQC(), dataQuery(td, pkColNames), rs)
 		switch {
@@ -328,7 +328,9 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			err = nil
 		case errors.Is(err, errz.ErrStop) || errz.IsContextStop(dbCtx):
 			// We explicitly stopped the query, probably due to reaching the diff
-			// stop-after limit. The collation doesn't read rs after a stop.
+			// stop-after limit. The collation doesn't read rs after a stop, so
+			// the error couldn't be reported anyway: this case only keeps it
+			// out of the logs.
 			err = nil
 		default:
 			// The query failed, possibly before it executed.
