@@ -1446,39 +1446,94 @@ func TestCmdSLQ_Stdin(t *testing.T) {
 	require.Equal(t, "no query", err.Error())
 }
 
-// TestCmdSLQ_Insert_BadQueryLeavesDestUntouched verifies that --insert
-// checks the query before it opens the destination, so a query with a
-// syntax error or an unknown handle doesn't create a missing SQLite
-// destination file.
+// TestCmdSLQ_Insert_BadQueryLeavesDestUntouched verifies that a failed
+// --insert doesn't create a missing SQLite destination file. A syntax error
+// or an unknown handle is caught by the query check before the query runs
+// (#1560). A query that fails when it runs fails before the destination is
+// opened, and --src.schema with the destination as the active source opens
+// it read-only, which doesn't create the file (#1599).
 func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 
 	testCases := []struct {
-		query   string
+		name string
+		// args returns the args that follow "slq --insert=@dest.out".
+		args    func(destHandle string) []string
 		wantErr string
 	}{
-		{"@nope | " + src.Handle + ".actor", "unknown source @nope"},
-		{src.Handle + ".actor | join(@nope.film, .actor_id)", "unknown source @nope"},
-		{"@1abc.actor", "syntax error"},
+		{
+			name:    "unknown_handle_first",
+			args:    func(string) []string { return []string{"@nope | " + src.Handle + ".actor"} },
+			wantErr: "unknown source @nope",
+		},
+		{
+			name: "unknown_handle_in_join",
+			args: func(string) []string {
+				return []string{src.Handle + ".actor | join(@nope.film, .actor_id)"}
+			},
+			wantErr: "unknown source @nope",
+		},
+		{
+			name:    "syntax_error",
+			args:    func(string) []string { return []string{"@1abc.actor"} },
+			wantErr: "syntax error",
+		},
+		{
+			name:    "runtime_error",
+			args:    func(string) []string { return []string{src.Handle + ".no_such_table"} },
+			wantErr: "no such table",
+		},
+		{
+			name: "src_schema_dest_active",
+			args: func(destHandle string) []string {
+				return []string{"--src", destHandle, "--src.schema", "main", "@nope.actor"}
+			},
+			wantErr: "database file does not exist",
+		},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.query, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "dest.db")
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
 				Type:     drivertype.SQLite,
-				Location: "sqlite3://" + path,
+				Location: "sqlite3://" + filepath.ToSlash(path),
 			}
 
 			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
-			err := tr.Exec("slq", "--insert="+dest.Handle+".out", tc.query)
+			args := append([]string{"slq", "--insert=" + dest.Handle + ".out"}, tc.args(dest.Handle)...)
+			err := tr.Exec(args...)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.wantErr)
 			require.NoFileExists(t, path)
 		})
 	}
+}
+
+// TestCmdSLQ_Insert_SelfMissingFile pins the behavior of a self-insert from
+// a SQLite source whose file doesn't exist. The source is the destination,
+// so it's opened read-write before the query runs, and that creates the
+// file. This is deliberate (#1599): a query that names no table can seed a
+// new database this way.
+func TestCmdSLQ_Insert_SelfMissingFile(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "new.db")
+	src := source.Source{
+		Handle:   "@new_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(path),
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+	err := tr.Exec("slq", "--insert="+src.Handle+".out", src.Handle+" | 1+2")
+	require.NoError(t, err)
+	require.FileExists(t, path)
+
+	sink, err := th.QuerySQL(&src, nil, "SELECT * FROM out")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
 }
 
 // TestCmdSLQ_Insert_Self verifies that inserting from a source into a table

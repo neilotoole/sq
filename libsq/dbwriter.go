@@ -26,6 +26,10 @@ type DBWriter struct {
 	msg      string
 	wg       *sync.WaitGroup
 	cancelFn context.CancelFunc
+
+	// openDest returns the destination grip. Open calls it, and sets
+	// destGrip from it.
+	openDest func(ctx context.Context) (driver.Grip, error)
 	destGrip driver.Grip
 	destTbl  string
 	recordCh chan record.Record
@@ -78,12 +82,30 @@ func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook
 // The writer writes records from recordCh to destTbl
 // in destGrip. The recChSize param controls the size of recordCh
 // returned by the writer's Open method.
+//
+// See also: NewLazyDBWriter.
 func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int,
 	preWriteHooks ...DBWriterPreWriteHook,
 ) *DBWriter {
+	openDest := func(context.Context) (driver.Grip, error) { return destGrip, nil }
+	return NewLazyDBWriter(msg, openDest, destTbl, recChSize, preWriteHooks...)
+}
+
+// NewLazyDBWriter is like NewDBWriter, but instead of an open destination
+// grip, it takes openDest, which the writer's Open method calls to get the
+// grip. If openDest returns neither a grip nor an error, Open returns an
+// error. QuerySQL calls Open only once it has scanned the query's first row
+// (or found that there are no rows) without error, so a query that fails
+// before then doesn't open the destination. Opening a SQLite destination
+// whose file doesn't exist creates the file, so this keeps most failed inserts from
+// leaving an empty database file behind (gh1599). A query that fails on a
+// later row fails after Open, so the file is still created then (gh1607).
+func NewLazyDBWriter(msg string, openDest func(ctx context.Context) (driver.Grip, error),
+	destTbl string, recChSize int, preWriteHooks ...DBWriterPreWriteHook,
+) *DBWriter {
 	return &DBWriter{
 		msg:           msg,
-		destGrip:      destGrip,
+		openDest:      openDest,
 		destTbl:       destTbl,
 		recordCh:      make(chan record.Record, recChSize),
 		errCh:         make(chan error, 3),
@@ -103,6 +125,14 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	chan<- record.Record, <-chan error, error,
 ) {
 	w.cancelFn = cancelFn
+
+	var err error
+	if w.destGrip, err = w.openDest(ctx); err != nil {
+		return nil, nil, err
+	}
+	if w.destGrip == nil {
+		return nil, nil, errz.Errorf("%s: no destination grip for table %s", w.msg, w.destTbl)
+	}
 
 	db, err := w.destGrip.DB(ctx)
 	if err != nil {
