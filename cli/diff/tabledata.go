@@ -518,7 +518,8 @@ func errTableNotFoundEither(td1, td2 source.Table) error {
 // collatePositional zips rs1 and rs2 by ordinal index into record.Pair values,
 // sending them to recPairsCh. This is the legacy alignment used when no usable
 // PK is available. The --stop bookkeeping is shared with collateByKey via
-// stopTracker. It closes recPairsCh on every return path.
+// stopTracker. It closes recPairsCh on every return path except when ctx is
+// canceled, in which case the exec goroutine observes the cancellation itself.
 func collatePositional(ctx context.Context, rs1, rs2 *dbResults, recPairsCh chan<- record.Pair,
 	cfg *Config, incr func(int64), dbCancel context.CancelCauseFunc,
 ) {

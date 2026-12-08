@@ -87,9 +87,22 @@ INSERT INTO rows SELECT i, i + ? FROM seq`, shift)
 				Concurrency:      1,
 			}
 
-			_, err := diff.ExecTableDiff(ctx, cfg, left, "rows", right, "rows")
-			require.NoError(t, ctx.Err(), "diff must return, not block")
-			require.ErrorContains(t, err, "hunk write failed")
+			// The hang this guards against ignores ctx, so the diff runs on a
+			// goroutine: the test fails at the deadline, rather than blocking
+			// until the test binary times out.
+			errCh := make(chan error, 1)
+			go func() {
+				_, err := diff.ExecTableDiff(ctx, cfg, left, "rows", right, "rows")
+				errCh <- err
+			}()
+
+			select {
+			case <-time.After(15 * time.Second):
+				t.Fatal("diff didn't return")
+			case err := <-errCh:
+				require.NoError(t, ctx.Err(), "diff must return, not block")
+				require.ErrorContains(t, err, "hunk write failed")
+			}
 		})
 	}
 }

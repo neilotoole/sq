@@ -133,5 +133,14 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	<-started
 	_ = g.Wait()
 
+	if err == nil {
+		// A differ can report an error via cancelFn after its doc has been
+		// read, so the copy succeeded. A context error is ignored: ctx's parent
+		// was canceled after the output was complete, which isn't a failure.
+		if cause := context.Cause(ctx); cause != nil && !errz.IsErrContext(cause) {
+			err = cause
+		}
+	}
+
 	return n > 0, err
 }

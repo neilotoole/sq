@@ -3,6 +3,7 @@ package diffdoc_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -340,4 +341,61 @@ func (w *signalWriter) Write(p []byte) (int, error) {
 	n, err := w.buf.Write(p)
 	w.once.Do(func() { close(w.written) })
 	return n, err
+}
+
+// eofDoc wraps a [diffdoc.UnifiedDoc], and closes drained once a Read returns
+// io.EOF.
+type eofDoc struct {
+	*diffdoc.UnifiedDoc
+	drained chan struct{}
+	once    sync.Once
+}
+
+func (d *eofDoc) Read(p []byte) (int, error) {
+	n, err := d.UnifiedDoc.Read(p)
+	if errors.Is(err, io.EOF) {
+		d.once.Do(func() { close(d.drained) })
+	}
+	return n, err
+}
+
+// TestExecute_ReportsLateCancelCause verifies that Execute returns an error
+// that a differ reports via cancelFn after its doc has been read in full, and
+// so after the output was copied without error.
+func TestExecute_ReportsLateCancelCause(t *testing.T) {
+	wantErr := errz.New("late differ failure")
+	doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
+	differ := diffdoc.NewDiffer(doc, func(_ context.Context, cancelFn func(error)) {
+		doc.Seal(nil)
+		<-doc.drained
+		// Let the copy return before the error is reported.
+		time.Sleep(100 * time.Millisecond)
+		cancelFn(wantErr)
+	})
+
+	_, err := diffdoc.Execute(context.Background(), io.Discard, 1, []*diffdoc.Differ{differ})
+	require.ErrorIs(t, err, wantErr)
+}
+
+// TestExecute_LateParentCancelNotAnError verifies that when ctx's parent is
+// canceled after the output is complete, but before the differs return,
+// Execute doesn't report the cancellation: the diff was written in full.
+func TestExecute_LateParentCancelNotAnError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
+	differ := diffdoc.NewDiffer(doc, func(_ context.Context, _ func(error)) {
+		_, _ = doc.Write([]byte("body\n"))
+		doc.Seal(nil)
+		<-doc.drained
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	})
+
+	buf := &bytes.Buffer{}
+	hasDiffs, err := diffdoc.Execute(ctx, buf, 1, []*diffdoc.Differ{differ})
+	require.NoError(t, err)
+	require.True(t, hasDiffs)
+	require.Equal(t, "TITLE\nbody\n", buf.String())
 }
