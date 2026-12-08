@@ -13,6 +13,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/userdriver"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
@@ -167,12 +168,19 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle) // Will skip test if source not available
 
+			// The server-backed sources are shared by every test run on the
+			// machine, so the table gets a unique name: otherwise two runs at
+			// once, from different worktrees, say, see each other's rows. The
+			// statements below name the table test_exec_type, replaced with
+			// tbl when they're executed.
+			tbl := stringz.UniqTableName("test_exec_type")
+
 			// Belt-and-suspenders cleanup: registered before the create_table
 			// test case runs, so the table is dropped even if a subsequent
 			// test case fails before the drop_table case can execute.
 			// SQLDriver.DropTable uses ifExists=true, so this is a no-op
 			// when drop_table runs successfully.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From("test_exec_type")) })
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
 			cfg, ok := driverCfgs[handle]
 			if !ok {
@@ -195,6 +203,7 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 					if tc.name == "create_table" {
 						sql = cfg.createSQL
 					}
+					sql = strings.ReplaceAll(sql, "test_exec_type", tbl)
 
 					err := tr.Exec("sql", sql)
 					require.NoError(t, err, "failed to execute: %s", sql)
