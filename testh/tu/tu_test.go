@@ -103,6 +103,18 @@ func TestTempDir_LongName(t *testing.T) {
 	})
 }
 
+// TestTempDir_GOTMPDIR verifies that TempDir creates its dir under the dir
+// named by GOTMPDIR when it's set, as testing.T.TempDir does.
+func TestTempDir_GOTMPDIR(t *testing.T) {
+	root := TempDir(t)
+	t.Setenv("GOTMPDIR", root)
+
+	dir := TempDir(t)
+	require.True(t, strings.HasPrefix(dir, root+string(filepath.Separator)),
+		"dir %s should be under GOTMPDIR %s", dir, root)
+	require.DirExists(t, dir)
+}
+
 // TestFieldExtractionFunctions tests StructFieldValue, SliceFieldValues,
 // SliceFieldKeyValues.
 func TestFieldExtractionFunctions(t *testing.T) {

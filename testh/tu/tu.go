@@ -2,6 +2,7 @@
 package tu
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -407,7 +408,8 @@ var (
 //	# tu.TempDir(t, "foo", "bar"):
 //	/var/folders/68/qthw...0gn/T/sq/test/testh/tu/TestTempDir/69226/3_1706579687990706_efb99710/foo/bar
 //
-// The returned dir is a subdir of os.TempDir(), and includes the package path
+// The returned dir is a subdir of the dir named by envar GOTMPDIR if it's set
+// (as with testing.T.TempDir), or else of os.TempDir(). It includes the package path
 // and test name (sanitized), as well as the pid, created dir count, timestamp,
 // and random value. We use this structure to make it easier to identify the
 // calling test when debugging. The dir is created with perms 0777.
@@ -434,7 +436,7 @@ func TempDir(tb testing.TB, subs ...string) string {
 	dir = sanitizeCwdSegment(dir, proj.Dir())
 
 	callDir := filepath.Join(
-		os.TempDir(),
+		cmp.Or(os.Getenv("GOTMPDIR"), os.TempDir()),
 		"sq",
 		"test",
 		dir,
@@ -457,11 +459,13 @@ func TempDir(tb testing.TB, subs ...string) string {
 		fp = filepath.Join(fp, sub)
 	}
 
-	if err = os.MkdirAll(fp, 0o777); err != nil {
+	// gosec G703 flags GOTMPDIR flowing into fp. It's the developer's own
+	// setting, which testing.T.TempDir also honors.
+	if err = os.MkdirAll(fp, 0o777); err != nil { //nolint:gosec // G703, see above.
 		// A test whose sanitized name collides with tb's shares the <pid>
 		// parent dir, and its cleanup removes that dir when empty (see
 		// removeTempDirs). One retry covers that race.
-		err = os.MkdirAll(fp, 0o777)
+		err = os.MkdirAll(fp, 0o777) //nolint:gosec // G703, see above.
 	}
 	require.NoError(tb, err)
 	return fp

@@ -1346,9 +1346,12 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	th := testh.New(t)
 	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
-	src, clnup, err := sqlite3.NewScratchSource(th.Context, fpath)
+	// The scratch cleanup func isn't called: it would run before the helper
+	// closes the grip, and on Windows can't remove the open file. tu.TempDir
+	// removes the file. TestNewScratchSource_CleanupRemovesJournal covers the
+	// cleanup func.
+	src, _, err := sqlite3.NewScratchSource(th.Context, fpath)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = clnup() })
 
 	require.True(t, strings.HasSuffix(src.Location, "?_synchronous=OFF&_journal_mode=MEMORY"),
 		"scratch location must carry the relaxed-durability params")
