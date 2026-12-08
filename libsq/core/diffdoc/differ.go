@@ -3,6 +3,7 @@ package diffdoc
 import (
 	"context"
 	"io"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -52,7 +53,7 @@ func (d *Differ) execute(ctx context.Context, cancelFn func(error)) func() error
 // Execute executes differs concurrently, writing output sequentially to w.
 //
 // Arg concurrency specifies the maximum number of concurrent Differ executions.
-// Zero indicates sequential execution; a negative values indicates unbounded
+// Zero indicates sequential execution; a negative value indicates unbounded
 // concurrency.
 //
 // The first error encountered is returned; hasDiff returns true if differences
@@ -80,6 +81,25 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	ctx, cancelFn = context.WithCancelCause(ctx)
 	defer func() { cancelFn(err) }()
 
+	// The differs cancel ctx via differCancelFn, which records the cause as
+	// differErr if that differ's cancellation was the first: nothing else had
+	// canceled ctx, neither another differ, nor Execute, nor ctx's parent. Then
+	// the differ's error is returned even if it arrives after the output has
+	// been copied. A cancellation that comes after another one, such as a
+	// differ's context error after ctx's parent was canceled, isn't recorded.
+	var (
+		differErrMu sync.Mutex
+		differErr   error
+	)
+	differCancelFn := func(cause error) {
+		differErrMu.Lock()
+		defer differErrMu.Unlock()
+		if cause != nil && ctx.Err() == nil {
+			differErr = cause
+		}
+		cancelFn(cause)
+	}
+
 	g := &errgroup.Group{}
 	// errgroup.SetLimit(0) would deadlock: no goroutine could ever acquire a
 	// token, so g.Go would block forever. A concurrency of zero means
@@ -102,7 +122,7 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 			if differs[i] == nil {
 				continue
 			}
-			g.Go(differs[i].execute(ctx, cancelFn))
+			g.Go(differs[i].execute(ctx, differCancelFn))
 		}
 	}()
 
@@ -135,11 +155,12 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 
 	if err == nil {
 		// A differ can report an error via cancelFn after its doc has been
-		// read, so the copy succeeded. A context error is ignored: ctx's parent
-		// was canceled after the output was complete, which isn't a failure.
-		if cause := context.Cause(ctx); cause != nil && !errz.IsErrContext(cause) {
-			err = cause
-		}
+		// read, so the copy succeeded. But if ctx's parent was canceled after
+		// the output was complete, that isn't a failure: differErr is only set
+		// by a differ that canceled ctx first.
+		differErrMu.Lock()
+		err = differErr
+		differErrMu.Unlock()
 	}
 
 	return n > 0, err

@@ -361,41 +361,75 @@ func (d *eofDoc) Read(p []byte) (int, error) {
 
 // TestExecute_ReportsLateCancelCause verifies that Execute returns an error
 // that a differ reports via cancelFn after its doc has been read in full, and
-// so after the output was copied without error.
+// so after the output was copied without error. That includes an error that
+// wraps a context error, such as a differ's own timeout.
 func TestExecute_ReportsLateCancelCause(t *testing.T) {
-	wantErr := errz.New("late differ failure")
-	doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
-	differ := diffdoc.NewDiffer(doc, func(_ context.Context, cancelFn func(error)) {
-		doc.Seal(nil)
-		<-doc.drained
-		// Let the copy return before the error is reported.
-		time.Sleep(100 * time.Millisecond)
-		cancelFn(wantErr)
-	})
+	testCases := []struct {
+		name    string
+		wantErr error
+	}{
+		{name: "error", wantErr: errz.New("late differ failure")},
+		{name: "wrapped_context_error", wantErr: errz.Wrap(context.DeadlineExceeded, "late flush timed out")},
+	}
 
-	_, err := diffdoc.Execute(context.Background(), io.Discard, 1, []*diffdoc.Differ{differ})
-	require.ErrorIs(t, err, wantErr)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
+			differ := diffdoc.NewDiffer(doc, func(_ context.Context, cancelFn func(error)) {
+				doc.Seal(nil)
+				<-doc.drained
+				// Let the copy return before the error is reported.
+				time.Sleep(100 * time.Millisecond)
+				cancelFn(tc.wantErr)
+			})
+
+			_, err := diffdoc.Execute(context.Background(), io.Discard, 1, []*diffdoc.Differ{differ})
+			require.ErrorIs(t, err, tc.wantErr)
+		})
+	}
 }
 
 // TestExecute_LateParentCancelNotAnError verifies that when ctx's parent is
 // canceled after the output is complete, but before the differs return,
-// Execute doesn't report the cancellation: the diff was written in full.
+// Execute doesn't report the cancellation, whatever its cause: the diff was
+// written in full. Nor does it report an error that a differ reports after,
+// and because of, the parent's cancellation.
 func TestExecute_LateParentCancelNotAnError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	testCases := []struct {
+		cause error
+		name  string
+		// differReports, if true, has the differ report the cancellation via
+		// cancelFn after the parent is canceled.
+		differReports bool
+	}{
+		{name: "canceled"},
+		{name: "custom_cause", cause: errz.New("parent shutdown")},
+		{name: "differ_reports_cause", cause: errz.New("parent shutdown"), differReports: true},
+	}
 
-	doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
-	differ := diffdoc.NewDiffer(doc, func(_ context.Context, _ func(error)) {
-		_, _ = doc.Write([]byte("body\n"))
-		doc.Seal(nil)
-		<-doc.drained
-		time.Sleep(100 * time.Millisecond)
-		cancel()
-	})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
 
-	buf := &bytes.Buffer{}
-	hasDiffs, err := diffdoc.Execute(ctx, buf, 1, []*diffdoc.Differ{differ})
-	require.NoError(t, err)
-	require.True(t, hasDiffs)
-	require.Equal(t, "TITLE\nbody\n", buf.String())
+			doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
+			differ := diffdoc.NewDiffer(doc, func(ctx context.Context, cancelFn func(error)) {
+				_, _ = doc.Write([]byte("body\n"))
+				doc.Seal(nil)
+				<-doc.drained
+				time.Sleep(100 * time.Millisecond)
+				cancel(tc.cause)
+				if tc.differReports {
+					<-ctx.Done()
+					cancelFn(errz.Err(context.Cause(ctx)))
+				}
+			})
+
+			buf := &bytes.Buffer{}
+			hasDiffs, err := diffdoc.Execute(ctx, buf, 1, []*diffdoc.Differ{differ})
+			require.NoError(t, err)
+			require.True(t, hasDiffs)
+			require.Equal(t, "TITLE\nbody\n", buf.String())
+		})
+	}
 }
