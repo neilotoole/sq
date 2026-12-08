@@ -673,7 +673,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 			// case is separately pinned by iendswith/empty-pattern-matches-all.
 			name:         "iendswith/null-column-empty-pattern-propagates-null",
 			in:           `@sakila | .address | where(iendswith(.address2, ""))`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 0,
 		},
 		{
@@ -731,7 +731,7 @@ func TestQuery_string_like(t *testing.T) {
 			name:         "like/sqlite-ascii-ci-quirk",
 			in:           `@sakila | .actor | where(like(.first_name, "pen%"))`,
 			wantSQL:      `SELECT * FROM "actor" WHERE "first_name" LIKE 'pen%'`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 4,
 		},
 		{
