@@ -125,6 +125,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1601]: An SLQ query with characters that no token accepts, such as the non-ASCII bare name
   `.日本`, reported several errors: the first blamed the `.`, and the last was a spurious
   `unexpected end of input`. It now reports one error, `unexpected '日本'`, at those characters.
+- [#1542]: The SLQ error caret now lines up after wide characters such as CJK and after tabs, and
+  a wide token is underlined across all of its columns.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2164,6 +2166,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1530]: https://github.com/neilotoole/sq/issues/1530
 [#1537]: https://github.com/neilotoole/sq/issues/1537
 [#1540]: https://github.com/neilotoole/sq/issues/1540
+[#1542]: https://github.com/neilotoole/sq/issues/1542
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [#1560]: https://github.com/neilotoole/sq/issues/1560
 [#1561]: https://github.com/neilotoole/sq/issues/1561
