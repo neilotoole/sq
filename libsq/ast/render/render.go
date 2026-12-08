@@ -161,15 +161,15 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	var out string
 	var ok bool
 	if tbl == "" && sc.BySource {
-		out, ok = lookupFold(sc.Sources, col)
+		out, ok = sc.Sources[col]
 	} else {
-		out, ok = lookupFold(sc.Cols, tbl+"."+col)
+		out, ok = sc.Cols[tbl+"."+col]
 	}
-	if !ok && tbl != "" && (sc.SingleTable || hasFold(sc.Bare, col)) {
+	if !ok && tbl != "" && (sc.SingleTable || sc.Bare[col]) {
 		// The subquery's column that the projection selected by that
 		// column name is the table's: the subquery reads only that table,
 		// or selected the column without qualifying it.
-		out, ok = lookupFold(sc.Sources, col)
+		out, ok = sc.Sources[col]
 	}
 
 	switch {
@@ -197,33 +197,14 @@ func (sc *SubqueryCols) Resolve(sel ast.Node, tbl, col string) (string, error) {
 	return name, err
 }
 
-// lookupFold returns m's value for key, or, if m has no such key, for the
-// one key that matches key case-insensitively: databases such as SQLite
-// match column names that way.
-func lookupFold(m map[string]string, key string) (string, bool) {
-	if v, ok := m[key]; ok {
-		return v, true
-	}
-
-	var found string
-	var n int
-	for k, v := range m {
-		if strings.EqualFold(k, key) {
-			found = v
-			n++
-		}
-	}
-	return found, n == 1
-}
-
-// hasFold returns true if m holds key, matched case-insensitively.
-func hasFold(m map[string]bool, key string) bool {
-	if m[key] {
-		return true
-	}
-	for k := range m {
-		if strings.EqualFold(k, key) {
+// inFuncArgs returns true if node is inside a function's arguments.
+func inFuncArgs(node ast.Node) bool {
+	for p := node.Parent(); p != nil; p = p.Parent() {
+		switch p.(type) {
+		case *ast.FuncNode:
 			return true
+		case *ast.SegmentNode:
+			return false
 		}
 	}
 	return false
@@ -241,6 +222,13 @@ func subqueryColName(rc *Context, node ast.Node) (string, bool, error) {
 	sc := rc.SubqueryCols
 	if sc == nil {
 		return "", false, nil
+	}
+
+	if sc.PreferAliases && inFuncArgs(node) {
+		// A function's argument, as in "having(sum(.amount) > 100)", reads
+		// the rows' columns, not the result columns.
+		sc.PreferAliases = false
+		defer func() { sc.PreferAliases = true }()
 	}
 
 	var tbl, col string
@@ -460,7 +448,7 @@ const (
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
-	if sc := rc.SubqueryCols; sc != nil && sc.GroupExprs != nil {
+	if sc := rc.SubqueryCols; sc != nil && sc.GroupExprs != nil && !inFuncArgs(node) {
 		if col, ok := node.(*ast.ColSelectorNode); ok {
 			if expr, ok := sc.GroupExprs[col.ColName()]; ok {
 				return "(" + expr + ")", nil

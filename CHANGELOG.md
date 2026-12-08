@@ -126,10 +126,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   affected an aggregate, `where`, `order_by`, `join` or `rownum()` after a row range, and an
   aggregate or a projection after `unique`. Such a query now reads from a subquery, which
   [`--render-sql`](https://sq.io/docs/cmd/sq) shows. After such a subquery, a column that it doesn't
-  select is an error: `.actor | .first_name | unique | .actor_id`. A cross-source join can't follow
-  such a subquery. If the subquery selects all the columns of a join, a selector of a joined table
-  other than the first, such as `.film_actor.film_id`, is an error: select the join's columns first,
-  as in `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
+  select is an error: `.actor | .first_name | unique | .actor_id`. So is an `order_by` whose columns
+  a later segment drops before a row range, as in
+  `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
+  join can't follow such a subquery. If the subquery selects all the columns of a join, a selector
+  of a joined table other than the first, such as `.film_actor.film_id`, is an error: select the
+  join's columns first, as in
+  `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
   MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column names.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since

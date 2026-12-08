@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -48,6 +49,9 @@ type planChunk struct {
 	// orderKeys holds the column names that the chunk's order_by sorts on.
 	orderKeys map[string]bool
 
+	// projAliases holds the aliases of the chunk's most recent projection.
+	projAliases map[string]bool
+
 	segs []*ast.SegmentNode
 
 	// rangeOffset is the offset of the chunk's row range, if any.
@@ -80,6 +84,12 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	switch kind {
 	case segProject:
 		c.projPlain = isPlainProjection(seg)
+		c.projAliases = map[string]bool{}
+		for _, child := range seg.Children() {
+			if col, ok := child.(ast.ResultColumn); ok && col.Alias() != "" {
+				c.projAliases[strings.ToLower(col.Alias())] = true
+			}
+		}
 		c.projGroups = ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
 		c.projAgg = ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
 			return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
@@ -131,13 +141,12 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 			return true
 		}
 
-		// In a chunk that reads from a subquery, a where after a
-		// projection that has aliases or expressions may refer to them,
-		// and a join after an aggregation joins the aggregated rows: the
-		// projection goes in a subquery first.
+		// In a chunk that reads from a subquery, a where that refers to an
+		// alias of the projection before it, and a join after an
+		// aggregation, read from the projection as a subquery.
 		switch kind {
 		case segWhere:
-			return !c.has[segProject] || c.projPlain
+			return !refersToAny(seg, c.projAliases)
 		case segJoin:
 			return !c.has[segGroup] && !c.projAgg
 		case segOther, segSource, segProject, segGroup, segUnique, segOrderBy, segRange:
@@ -149,10 +158,11 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 	switch kind {
 	case segWhere:
 		// Filtering before a unique keeps the same distinct rows, but
-		// filtering before an aggregation, or rownum(), doesn't. And the
-		// where may refer to the projection's aliases or expressions.
-		return !c.has[segRange] && !c.has[segGroup] && !c.projAgg &&
-			(!c.has[segProject] || c.projPlain)
+		// filtering before an aggregation, or rownum(), doesn't. Nor can
+		// a where that refers to an alias of the projection filter before
+		// it.
+		return !c.has[segRange] && !c.has[segGroup] && !c.projAgg && !c.has[segWhere] &&
+			!refersToAny(seg, c.projAliases)
 	case segProject:
 		if c.has[segUnique] {
 			// DISTINCT applies to the projected columns.
@@ -293,6 +303,22 @@ func nextProjectionAggregates(segs []*ast.SegmentNode, i int) bool {
 		}
 	}
 	return false
+}
+
+// refersToAny returns true if seg holds a column selector, at any depth,
+// whose column name, lowercased, is in names.
+func refersToAny(seg *ast.SegmentNode, names map[string]bool) bool {
+	if len(names) == 0 {
+		return false
+	}
+	var found bool
+	_ = ast.NewWalker(seg).AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+		if col, ok := n.(*ast.ColSelectorNode); ok && names[strings.ToLower(col.ColName())] {
+			found = true
+		}
+		return nil
+	}).Walk()
+	return found
 }
 
 // aliasesAny returns true if seg's projection has a column alias in names.

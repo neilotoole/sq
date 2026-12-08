@@ -637,10 +637,47 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 5,
 		},
 		{
-			name:         "unique-count-case",
-			in:           `@sakila | .actor | .first_name | unique | count(.FIRST_NAME)`,
+			// Column names are matched exactly, as on databases where quoted
+			// names are case-sensitive: see #1616.
+			name:            "unique-count-case",
+			in:              `@sakila | .actor | .first_name | unique | count(.FIRST_NAME)`,
+			wantErrContains: "column {.FIRST_NAME} isn't selected by the subquery",
+		},
+		{
+			// The amount inside sum() is the payment's column, not the
+			// projection's amount alias: 46 customers paid more than 150.
+			name:         "unique-having-alias-in-function",
+			in:           `@sakila | .payment | unique | .customer_id, sum(.amount):amount | group_by(.customer_id) | having(sum(.amount) > 150)`,
+			wantRecCount: 46,
+		},
+		{
+			// The unique between the order_by and the range drops the length
+			// column that the ordering sorts on.
+			name:            "order-lost-before-range",
+			in:              `@sakila | .film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`,
+			wantErrContains: "the ordering of {order_by(.length)} can't reach the row range {.[0:3]}",
+		},
+		{
+			// The where doesn't refer to the projection's alias, so it stays
+			// with the projection, which can still sort on length.
+			name:         "unique-order-by-project-alias-where-range",
+			in:           `@sakila | .film | .title, .length | unique | order_by(.length, .title) | .title:t | where(.title > "B") | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "IRON MOON"), assertSinkCellValue(2, 0, "LABYRINTH LEAGUE")},
+		},
+		{
+			// The ordering on the count's alias reaches the output.
+			name:         "unique-order-by-aggregate-alias",
+			in:           `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | .[0:600] | unique | order_by(.n-, .customer_id) | .customer_id`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(148)), assertSinkCellValue(1, 0, int64(526))},
+		},
+		{
+			// A second where after unique filters the distinct rows.
+			name:         "where-unique-where",
+			in:           `@sakila | .film | where(.length > 100) | .rating | unique | where(.rating == "PG") | count`,
 			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(128))},
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1))},
 		},
 		{
 			name:            "table-after-subquery",

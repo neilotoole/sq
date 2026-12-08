@@ -187,6 +187,11 @@ func (qm *queryModel) selectsOrderKeys() bool {
 // projection reads, rather than on its result columns: the order_by
 // precedes the projection, or moved out of qm's subquery.
 func (qm *queryModel) orderBySource() bool {
+	if len(qm.Cols) == 0 {
+		// The query selects the columns it reads, by the same names: an
+		// ordering that moved into it keeps its meaning.
+		return qm.orderFromInner && qm.orderBySourceCols
+	}
 	return !qm.orderAfterProj || qm.orderFromInner
 }
 
@@ -318,7 +323,13 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		return nil, err
 	}
 
-	var qm *queryModel
+	var (
+		qm *queryModel
+
+		// lostOrder is an order_by whose ordering didn't reach the outer
+		// query, because a subquery doesn't select its columns.
+		lostOrder *ast.OrderByNode
+	)
 	for _, chunk := range chunks {
 		outer, err := buildSingleQueryModel(qc, chunk, qm)
 		if err != nil {
@@ -334,6 +345,24 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 			outer.OrderBy = inner.OrderBy
 			outer.orderFromInner = true
 			outer.orderBySourceCols = inner.orderBySource()
+		}
+
+		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && inner.Range == nil &&
+			outer.OrderBy != inner.OrderBy {
+			// The subquery doesn't render its ORDER BY, and the ordering
+			// didn't move out of it.
+			lostOrder = inner.OrderBy
+		}
+		switch {
+		case outer.aggregates() || (outer.OrderBy != nil && !outer.orderFromInner):
+			// The ordering no longer matters.
+			lostOrder = nil
+		case lostOrder != nil && outer.Range != nil:
+			return nil, errz.Errorf(
+				"invalid query: the ordering of {%s} can't reach the row range {%s}: "+
+					"a segment between them doesn't select its columns",
+				lostOrder.Text(), outer.Range.Text(),
+			)
 		}
 
 		qm = outer
