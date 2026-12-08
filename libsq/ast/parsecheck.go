@@ -14,13 +14,18 @@ import (
 //   - A unary operator other than `-` and `+`, such as `!` or `~`, which sq
 //     can't render.
 //
+//   - A `*` argument to a portable function, such as `sum(*)`, which would
+//     render invalid SQL. A proprietary function, such as `_count(*)`, may
+//     take `*`, and `count(*)` is a countFunc, not a func.
+//
 //   - A statement with more than one query, such as `@a.x; @b.y`. The
 //     grammar admits several queries, but sq runs only one, and would
 //     otherwise silently drop the rest. See #1497.
 //
 //   - Whitespace between the parts of a compound selector, such as `.a .b`,
-//     between a handle and its table, such as `@q .a`, or between an
-//     order_by term and its direction suffix, such as `.a -`. The lexer
+//     between a handle and its table, such as `@q .a`, between an
+//     order_by term and its direction suffix, such as `.a -`, or around an
+//     alias's colon, such as `.a : b` or `.a: b`. The lexer
 //     discards whitespace, so the grammar reads `.a .b` as `.a.b`, `@q .a`
 //     as `@q.a`, and `.a -` as `.a-`. Only a gap that holds nothing but
 //     whitespace and comments is reported: after a syntax error, the gap
@@ -70,6 +75,14 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 					checkAdjacent(sel.GetStop(), suffix.GetSymbol())
 				}
 			}
+		case *slq.AliasContext:
+			subject, colon, name := aliasTokens(ctx)
+			checkAdjacent(subject, colon)
+			if name != colon {
+				checkAdjacent(colon, name)
+			}
+		case *slq.FuncContext:
+			issues = append(issues, checkFuncStarArg(ctx)...)
 		case *slq.UnaryOperatorContext:
 			// libsq/ast supports only unary minus and plus.
 			if op := ctx.GetStart(); op != nil && op.GetStart() >= 0 {
@@ -80,6 +93,55 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 		}
 	})
 
+	return issues
+}
+
+// aliasTokens returns the last token of what the alias ctx names, such as
+// the selector of `.a:b`, and the alias's colon and name tokens. For an
+// ALIAS_RESERVED alias, such as `:count`, the colon and the name are one
+// token, which is returned as both. A token is nil if it can't be found.
+func aliasTokens(ctx *slq.AliasContext) (subject, colon, name antlr.Token) {
+	if t := ctx.ALIAS_RESERVED(); t != nil {
+		colon, name = t.GetSymbol(), t.GetSymbol()
+	} else {
+		colon, name = ctx.GetStart(), ctx.GetStop()
+	}
+
+	parent, ok := ctx.GetParent().(antlr.ParserRuleContext)
+	if !ok {
+		return nil, colon, name
+	}
+	children := parent.GetChildren()
+	for i := 1; i < len(children); i++ {
+		if children[i] != ctx {
+			continue
+		}
+		switch prev := children[i-1].(type) {
+		case antlr.TerminalNode:
+			subject = prev.GetSymbol()
+		case antlr.ParserRuleContext:
+			subject = prev.GetStop()
+		}
+		break
+	}
+	return subject, colon, name
+}
+
+// checkFuncStarArg reports a '*' argument to the portable function ctx, such
+// as sum(*). A proprietary function, such as _count(*), may take '*'.
+func checkFuncStarArg(ctx *slq.FuncContext) []ParseIssue {
+	if ctx.FuncName().PROPRIETARY_FUNC_NAME() != nil {
+		return nil
+	}
+
+	var issues []ParseIssue
+	for _, child := range ctx.GetChildren() {
+		if term, ok := child.(antlr.TerminalNode); ok && term.GetText() == "*" {
+			if tok := symbol(term); tok != nil && tok.GetStart() >= 0 {
+				issues = append(issues, newTokenIssue(tok, "unexpected '*'"))
+			}
+		}
+	}
 	return issues
 }
 
@@ -108,7 +170,8 @@ func walkParseTree(tree antlr.Tree, fn func(antlr.Tree)) {
 // orderIssues sorts issues by position in the input, and keeps only the
 // first of several issues at the same position. The sort is stable, so of
 // issues at the same position, the one that appears first in issues is kept:
-// callers list lexer issues, then parser issues, then those of checkStatement.
+// callers list lexer issues, then parser issues, then those of the post-parse
+// checks.
 func orderIssues(issues []ParseIssue) []ParseIssue {
 	slices.SortStableFunc(issues, func(a, b ParseIssue) int {
 		if a.Line != b.Line {
