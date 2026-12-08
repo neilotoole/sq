@@ -1465,7 +1465,7 @@ func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.query, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "dest.db")
+			path := filepath.Join(tu.TempDir(t), "dest.db")
 			dest := source.Source{
 				Handle:   "@dest_" + stringz.Uniq8(),
 				Type:     drivertype.SQLite,
