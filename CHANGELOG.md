@@ -96,6 +96,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   Both now fail with `unexpected '#'`. Write `.actor #note`. Likewise, a `--src.schema` value with a
   trailing `;`, an alias or a second element, such as `sakila;`, `sakila:x` or `sakila, .x`, ran as
   `sakila`, and now fails with `unexpected ';'`, `unexpected ':x'` or `unexpected ','`.
+- [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
+  schema. It used to query every table at once, so diffing two 100-table sources ran about 200
+  queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
+  to change the limit.
 
 ### Fixed
 
@@ -2107,6 +2111,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
+[#1586]: https://github.com/neilotoole/sq/pull/1586
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
