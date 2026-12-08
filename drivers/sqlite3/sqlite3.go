@@ -1247,8 +1247,13 @@ func PathFromLocation(src *source.Source) (string, error) {
 }
 
 // checkFileExists returns an error if src's database file doesn't exist.
-// An in-memory database, or a "file:" URI (whose open flags SQLite takes
-// from the URI itself), has no file to check.
+// An in-memory database has no file to check. Nor is a "file:" URI checked:
+// sq add doesn't produce that form, so a read-only open of one can still
+// create a missing file.
+//
+// The error names the source's handle, not the file's path: src's location
+// may have been resolved from a secret placeholder, and the path must not
+// show up in output that the user didn't ask to expand.
 func checkFileExists(src *source.Source) error {
 	p := filePathFromLocation(src.Location)
 	if p == "" || p == ":memory:" || strings.HasPrefix(p, "file:") {
@@ -1256,14 +1261,20 @@ func checkFileExists(src *source.Source) error {
 	}
 
 	_, err := os.Stat(p)
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case errors.Is(err, fs.ErrNotExist):
-		return errz.Errorf("database file does not exist: %s", p)
-	default:
-		return errz.Wrapf(err, "cannot open %s", src.Handle)
 	}
+
+	if errors.Is(err, fs.ErrNotExist) {
+		return errz.Errorf("%s: database file does not exist", src.Handle)
+	}
+
+	// A *fs.PathError's message includes the path, so use only its cause.
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return errz.Wrapf(err, "%s: stat database file", src.Handle)
 }
 
 // dsnFromLocation converts an sq location string

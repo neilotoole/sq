@@ -284,11 +284,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   longer creates the file. A query that fails on a later row still leaves an empty file, and so
   does an insert into the source that's being queried, which creates a missing file before the
   query runs.
-- [#1599]: A command that only reads a SQLite source, such as a query,
-  [`sq inspect`](https://sq.io/docs/cmd/inspect), [`sq ping`](https://sq.io/docs/cmd/ping) or a
-  query with [`--src.schema`](https://sq.io/docs/source#source-override), created an empty
-  database file when the source's file didn't exist. It now fails with
-  `database file does not exist`. [`sq add`](https://sq.io/docs/cmd/add) still creates the file.
+- [#1599]: A command that opens a SQLite source read-only created an empty database file when the
+  source's file didn't exist. That includes an SLQ query,
+  [`sq inspect`](https://sq.io/docs/cmd/inspect), [`sq ping`](https://sq.io/docs/cmd/ping) and
+  `sq sql --readonly`. It now fails with `@handle: database file does not exist`.
+  [`sq add`](https://sq.io/docs/cmd/add), and `sq sql` without `--readonly`, still create the file.
+  ☢️ [`--src.schema`](https://sq.io/docs/source#source-override) checks the schema read-only, so a
+  command that writes to a SQLite source whose file doesn't exist now fails this way when it's given
+  `--src.schema`, such as `sq sql --src @new --src.schema main 'CREATE TABLE t (x INT)'`. DuckDB
+  already behaved this way.
 
 ## [v0.56.0] - 2026-12-02
 

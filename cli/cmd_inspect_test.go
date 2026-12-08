@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -1323,6 +1324,35 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	out = tr.OutString()
 	require.Contains(t, out, yamlScalarPath(dbPath),
 		"--expand must cause the resolved path to appear in inspect output")
+}
+
+// TestInspect_LocationOverride_NoLeak_MissingFile is the failure-path
+// counterpart of TestInspect_LocationOverride_NoLeak: when the placeholder
+// resolves to a SQLite file that doesn't exist, the error from the
+// read-only open must not show the resolved path (#1599).
+func TestInspect_LocationOverride_NoLeak_MissingFile(t *testing.T) {
+	// Not parallel: gokeyring.MockInit() mutates a process-global keyring
+	// backend. See TestInspect_LocationOverride_NoLeak.
+
+	// tu.TempFile does not create the file, so the path doesn't exist.
+	dbPath := tu.TempFile(t, "sq_inspect_leak_missing.db")
+	const keyringID = "inspect_leak_missing_id"
+
+	gokeyring.MockInit()
+	require.NoError(t, gokeyring.Set("sq", keyringID, "sqlite3://"+dbPath))
+
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
+		Handle:   "@leak",
+		Type:     drivertype.SQLite,
+		Location: "${keyring:" + keyringID + "}",
+	}))
+	err := tr.Exec("inspect", "@leak", "--overview", "--yaml")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "@leak: database file does not exist")
+	require.NotContains(t, err.Error(), dbPath)
+	require.NotContains(t, err.Error(), filepath.Base(dbPath))
+	require.NoFileExists(t, dbPath)
 }
 
 // TestInspect_Expand_EscapedLocation verifies that `sq inspect --expand`
