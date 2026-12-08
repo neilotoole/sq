@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	antlr "github.com/antlr4-go/antlr/v4"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -879,9 +880,9 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
-			// The lexer rejects ".)", since the '.' needs a name after it,
-			// and drops the ')' with it, though the ')' is fine on its own.
-			// The last ')' is a real error all the same.
+			// The lexer rejects the '.', since it needs a name after it, and
+			// lexes the ')' after it as written. The last ')' is a real
+			// error all the same.
 			input: `@x | where(.a == .) )`,
 			want: []wantIssue{
 				{"unexpected '.'", 1, 17, Span{Start: 17, Stop: 17}},
@@ -896,8 +897,8 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
-			// Here the end of input is only a consequence of the dropped
-			// ')'.
+			// Here the parser's issue at the ')' is only a consequence of
+			// the rejected '.'.
 			input: `@x | where(.a == .)`,
 			want:  []wantIssue{{"unexpected '.'", 1, 17, Span{Start: 17, Stop: 17}}},
 		},
@@ -912,9 +913,8 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
-			// The lexer rejects ".日本", then "=)": the '=' needs another
-			// '=', and the ')' is dropped with it. The '=' doesn't join
-			// "日本", and the ')' closes the '('.
+			// The lexer rejects ".日本", then the '=', which needs another
+			// '='. The '=' doesn't join "日本", and the ')' closes the '('.
 			input: `@x | (.日本=)`,
 			want: []wantIssue{
 				{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}},
@@ -949,10 +949,18 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
-			// The lexer rejects ".&", and the '&' is kept in the placeholder
-			// parse; it must still join the next '&' as the user wrote it,
-			// so that the "&&" isn't split into a spurious issue.
+			// The lexer rejects the '.', and lexes "&&" as written, so it
+			// isn't split into a spurious issue for the second '&'. See
+			// TestParse_LexerResumesAtFailedOnChar.
 			input: `@x | .t | (.&& .a)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.<= 2)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.>= 2)`,
 			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
 		},
 		{
@@ -964,27 +972,70 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
 		},
 		{
-			// The lexer rejects ".;". A ';' isn't kept in the placeholder
-			// parse, which would accept the second statement, so the
-			// parser's issue for it is kept.
+			// The lexer rejects the '.' and lexes the ';' as written, so the
+			// second statement is reported as such.
 			input: "@x | .a.;\n@y | .b",
 			want: []wantIssue{
 				{"unexpected '.'", 1, 7, Span{Start: 7, Stop: 7}},
-				{"unexpected '@y'", 2, 0, Span{Start: 10, Stop: 11}},
+				{"multiple statements are not supported", 2, 0, Span{Start: 10, Stop: 11}},
 			},
 		},
 		{
-			// With no token before the trailing comment, the end of input
-			// is placed after the rejected text.
+			// In each of the following, the issue after the '.' is a real
+			// error of its own: a stray ')', a third '&', a '|' that ends a
+			// statement, or an '=' left over from "!=" or "<<".
+			input: `@x | .)`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected ')'", 1, 6, Span{Start: 6, Stop: 6}},
+			},
+		},
+		{
 			input: ".) # c",
 			want: []wantIssue{
 				{"unexpected '.'", 1, 0, Span{Start: 0, Stop: 0}},
-				{"unexpected end of input", 1, 2, Span{Start: 2, Stop: 1}},
+				{"unexpected ')'", 1, 1, Span{Start: 1, Stop: 1}},
 			},
 		},
 		{
-			// The rejected text ". " ends with the space the lexer failed
-			// on; the end of input is placed after the '.', not the space.
+			input: `@x | .a == .&&& .b`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected '&'", 1, 14, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			input: `@x | .a.;|`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"unexpected '|'", 1, 9, Span{Start: 9, Stop: 9}},
+			},
+		},
+		{
+			input: `@x | .a == .!== .b`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected '='", 1, 14, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			input: `@x | .a == .<<= .b`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected '='", 1, 14, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			// Each '.' needs a name after it.
+			input: `..`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 0, Span{Start: 0, Stop: 0}},
+				{"unexpected '.'", 1, 1, Span{Start: 1, Stop: 1}},
+			},
+		},
+		{
+			// The end of input is placed after the '.', not after the space
+			// or on the '#'.
 			input: "@x | where(. # c",
 			want: []wantIssue{
 				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
@@ -1057,4 +1108,22 @@ func TestParse_RejectedRunAllocs(t *testing.T) {
 	// if quadratic.
 	require.Less(t, float64(large)/float64(small), 8.0,
 		"2048 runes: %d bytes; 8192 runes: %d bytes", small, large)
+}
+
+// TestParse_LexerResumesAtFailedOnChar verifies that when the lexer fails on
+// a character that can begin a token, it drops only the text before that
+// character and lexes the rest as written: in ".<=", the '.' is rejected and
+// "<=" is still one token. This relies on ANTLR calling the error listener
+// just before the lexer's recovery drops a character. See lexerError.
+func TestParse_LexerResumesAtFailedOnChar(t *testing.T) {
+	_, tokens, lexErrs, _ := antlrParse(lg.Discard(), `@x | .t | (.<= 2)`)
+	var texts []string
+	for _, tok := range tokens.GetAllTokens() {
+		if tok.GetChannel() == antlr.TokenDefaultChannel && tok.GetTokenType() != antlr.TokenEOF {
+			texts = append(texts, tok.GetText())
+		}
+	}
+	require.Equal(t, []string{"@x", "|", ".t", "|", "(", "<=", "2", ")"}, texts)
+	require.Len(t, lexErrs.rejections, 1)
+	require.Equal(t, Span{Start: 11, Stop: 11}, lexErrs.rejections[0].span)
 }

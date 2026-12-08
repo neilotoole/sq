@@ -50,16 +50,9 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 		parserIssues = independentParserIssues(log, lexErrs.inputRuneSlice(), parserIssues, lexErrs.rejections)
 	}
 	issues = append(issues, parserIssues...)
-	// lastRejected is the last rejected rune, less any whitespace the lexer
-	// failed on: in ". # c", the space after the '.' doesn't count.
 	lastRejected := -1
 	if n := len(lexErrs.rejections); n > 0 {
-		runes := lexErrs.inputRuneSlice()
-		span := lexErrs.rejections[n-1].span
-		lastRejected = span.Stop
-		for lastRejected > span.Start && isBlankGap(runes, lastRejected, lastRejected+1) {
-			lastRejected--
-		}
+		lastRejected = lexErrs.rejections[n-1].span.Stop
 	}
 	placeEOFIssues(issues, tokens.GetAllTokens(), input, lastRejected)
 	if catalogSchema {
@@ -120,9 +113,9 @@ type antlrErrorListener struct {
 	recognizer antlr.Recognizer
 	log        *slog.Logger
 
-	// lexings caches lexRune's result for each rune it's been asked about,
-	// so that many rejections don't each build a lexer.
-	lexings map[rune]runeLexing
+	// canBegin caches canBeginToken's result for each rune it's been asked
+	// about, so that many rejections don't each build a lexer.
+	canBegin map[rune]bool
 
 	name     string // "lexer" or "parser"
 	input    string
@@ -149,14 +142,6 @@ type rejection struct {
 	// inError is true when the issue's last character is one that no token
 	// can begin with, such as '日'. Only such characters join a run.
 	inError bool
-
-	// keep is true when the rejection's last character, which the lexer
-	// failed on, is a complete token by itself, such as the ')' of ".)".
-	// The lexer drops it with the rest of the rejected text, but
-	// independentParserIssues keeps it in place. A ';' isn't kept: the
-	// placeholder parse would accept a second statement after it, which
-	// only the post-parse checks reject.
-	keep bool
 }
 
 // inputRuneSlice returns input as a rune slice, converting once and caching
@@ -224,12 +209,13 @@ func (el *antlrErrorListener) SyntaxError(recognizer antlr.Recognizer, offending
 }
 
 // lexerError records an error from the lexer, which carries no token. The
-// lexer rejects the text from where the failed token began, at (line, column),
-// through the character it failed on. It drops that text and resumes after
-// it. When the failed-on character can't begin any token, as with '日', the
-// issue names it rather than the start of the failed token: in ".日", the '.'
-// is in error only because of the '日'. Otherwise, as in ". x", the failed-on
-// character is fine on its own, and the issue names the start of the failed
+// lexer fails on a character, having read the text from where the failed
+// token began, at (line, column). When the failed-on character can't begin
+// any token, as with '日', the lexer rejects the text through that
+// character, and the issue names it rather than the start of the failed
+// token: in ".日", the '.' is in error only because of the '日'. Otherwise,
+// as in ".)", the failed-on character is fine on its own: the lexer rejects
+// only the text before it, and the issue names the start of the failed
 // token. A rejection whose named character can't begin any token, and
 // directly follows the previous issue's last character, which can't either,
 // extends that issue, so a run of such characters, such as "日本", is one
@@ -257,18 +243,32 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 	// character. When the lexer fails at the end of the input, as for an
 	// unterminated string, there's no failed-on character.
 	bad, stop := start, start
-	var inError, keep bool
+	var inError bool
 	switch idx := lex.GetInputStream().Index(); {
 	case idx == start && idx < len(runes):
 		// The lexer rejected the character as soon as it saw it, so no
 		// token can begin with it.
 		bad, inError = idx, true
 	case idx > start && idx < len(runes):
+		if !el.canBeginToken(runes[idx]) {
+			bad, stop, inError = idx, idx, true
+			break
+		}
+		// The failed-on character is fine on its own, but after this
+		// listener returns, the lexer's recovery drops the character at its
+		// input position, idx, and resumes after it. Step the input back
+		// one character, onto the already rejected runes[idx-1], so that
+		// recovery drops that instead, and the lexer resumes at idx: in
+		// ".<=", the '<' still begins "<=". The lexer's column is stepped
+		// back with it; runes[idx-1] is never '\n', since no token but a
+		// string or comment holds one, and neither fails on a character
+		// that follows it. Should that ever not hold, the character is
+		// dropped with the rest, as ANTLR does by default.
 		stop = idx
-		if lexing := el.lexRune(runes[idx]); !lexing.canBegin {
-			bad, inError = idx, true
-		} else {
-			keep = lexing.alone && runes[idx] != ';'
+		if sim, ok := lex.Interpreter.(*antlr.LexerATNSimulator); ok && runes[idx-1] != '\n' {
+			lex.GetInputStream().Seek(idx - 1)
+			sim.CharPositionInLine--
+			stop = idx - 1
 		}
 	case idx >= len(runes):
 		stop = len(runes) - 1
@@ -296,7 +296,6 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		span:    Span{Start: start, Stop: stop},
 		issue:   len(el.issues),
 		inError: inError,
-		keep:    keep,
 	})
 	el.issues = append(el.issues, ParseIssue{
 		stage: el.name,
@@ -323,61 +322,42 @@ func (el *antlrErrorListener) finishRejections() {
 	}
 }
 
-// runeLexing is how the lexer handles a rune on its own. See lexRune.
-type runeLexing struct {
-	// canBegin is true if some token rule accepts the rune as the first
-	// character of a token, even if the token needs more characters to
-	// complete. It's false for a character, such as '^' or '日', that the
-	// lexer rejects as soon as it sees it.
-	canBegin bool
-
-	// alone is true if the rune on its own is a complete token that the
-	// parser sees, such as ')' or ','. It's false for whitespace and '#',
-	// which the parser doesn't see, and for a rune, such as '"' or '.', that
-	// begins a longer token.
-	alone bool
-}
-
-// lexRune returns how the lexer handles r on its own.
-func (el *antlrErrorListener) lexRune(r rune) runeLexing {
-	if lexing, ok := el.lexings[r]; ok {
-		return lexing
+// canBeginToken reports whether some token rule of the lexer accepts r as the
+// first character of a token, even if the token needs more characters to
+// complete. It's false for a character, such as '^' or '日', that the lexer
+// rejects as soon as it sees it.
+func (el *antlrErrorListener) canBeginToken(r rune) bool {
+	if can, ok := el.canBegin[r]; ok {
+		return can
 	}
 
 	lex := slq.NewSLQLexer(antlr.NewInputStream(string(r)))
 	lex.RemoveErrorListeners()
-	errs := &runeErrListener{DefaultErrorListener: antlr.NewDefaultErrorListener()}
-	lex.AddErrorListener(errs)
-	toks := lex.GetAllTokens()
+	first := &firstCharErrListener{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lex.AddErrorListener(first)
+	lex.GetAllTokens()
 
-	lexing := runeLexing{
-		canBegin: !errs.rejectedFirst,
-		alone: !errs.failed && len(toks) == 1 &&
-			toks[0].GetChannel() == antlr.TokenDefaultChannel,
+	if el.canBegin == nil {
+		el.canBegin = make(map[rune]bool)
 	}
-	if el.lexings == nil {
-		el.lexings = make(map[rune]runeLexing)
-	}
-	el.lexings[r] = lexing
-	return lexing
+	el.canBegin[r] = !first.rejected
+	return !first.rejected
 }
 
-// runeErrListener records whether the lexer failed on its input, a single
-// rune, and whether it rejected that rune without consuming it: that is,
-// whether no token rule begins with it. See lexRune.
-type runeErrListener struct {
+// firstCharErrListener records whether the lexer rejected its input's first
+// character without consuming it: that is, whether no token rule begins
+// with that character. See canBeginToken.
+type firstCharErrListener struct {
 	*antlr.DefaultErrorListener
-	failed        bool
-	rejectedFirst bool
+	rejected bool
 }
 
 // SyntaxError implements antlr.ErrorListener.
-func (el *runeErrListener) SyntaxError(recognizer antlr.Recognizer, _ any, _, _ int, _ string,
+func (el *firstCharErrListener) SyntaxError(recognizer antlr.Recognizer, _ any, _, _ int, _ string,
 	_ antlr.RecognitionException,
 ) {
-	el.failed = true
 	if lex, ok := recognizer.(*antlr.BaseLexer); ok && lex.GetInputStream().Index() == 0 {
-		el.rejectedFirst = true
+		el.rejected = true
 	}
 }
 
@@ -409,10 +389,7 @@ const rejectionPlaceholder = " .x "
 // placeholder adds a token the original lacks, the two can diverge. So that
 // query keeps its spurious "unexpected end of input", rather than risk
 // hiding a real error elsewhere.
-//
-// A run's placeholder keeps a character that the lexer dropped although it's
-// fine on its own, such as the ')' of ".)" in "@q | where(.a == .) )", so
-// that the placeholder parse sees it as the user wrote it.
+
 func independentParserIssues(log *slog.Logger, runes []rune, issues []ParseIssue,
 	rejections []rejection,
 ) []ParseIssue {
@@ -430,21 +407,14 @@ func independentParserIssues(log *slog.Logger, runes []rune, issues []ParseIssue
 	)
 	placeholderLen := utf8.RuneCountInString(rejectionPlaceholder)
 	for i := 0; i < len(rejections); {
-		start, stop, keep := rejections[i].span.Start, rejections[i].span.Stop, rejections[i].keep
-		for i++; !keep && i < len(rejections) && rejections[i].span.Start == stop+1; i++ {
-			stop, keep = rejections[i].span.Stop, rejections[i].keep
+		start, stop := rejections[i].span.Start, rejections[i].span.Stop
+		for i++; i < len(rejections) && rejections[i].span.Start == stop+1; i++ {
+			stop = rejections[i].span.Stop
 		}
 		sb.WriteString(string(runes[prev:start]))
 		sb.WriteString(rejectionPlaceholder)
-		runLen := placeholderLen
-		if keep {
-			// No space after the kept rune, so that it joins the text after
-			// it as the user wrote it: the '&' of ".&&" still forms "&&".
-			sb.WriteRune(runes[stop])
-			runLen++
-		}
 		prev = stop + 1
-		shift += runLen - (stop - start + 1)
+		shift += placeholderLen - (stop - start + 1)
 		runs = append(runs, run{
 			stop:  stop,
 			next:  skipBlank(runes, stop+1, len(runes)),

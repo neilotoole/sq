@@ -2844,8 +2844,24 @@
     "result": "line 1, col 10: unexpected '日'"
   },
   {
+    "query": "@x | .)",
+    "result": "line 1, col 6: unexpected '.'"
+  },
+  {
     "query": "@x | .a == (日",
     "result": "line 1, col 13: unexpected '日'"
+  },
+  {
+    "query": "@x | .a == .!== .b",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .a == .&&& .b",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .a == .<<= .b",
+    "result": "line 1, col 12: unexpected '.'"
   },
   {
     "query": "@x | .a ^\r\n)",
@@ -2896,6 +2912,10 @@
     "result": "line 1, col 8: unexpected '.'"
   },
   {
+    "query": "@x | .a.;|",
+    "result": "line 1, col 8: unexpected '.'"
+  },
+  {
     "query": "@x | .a:b ^)",
     "result": "line 1, col 11: unexpected '^'"
   },
@@ -2909,6 +2929,14 @@
   },
   {
     "query": "@x | .t | (.<< 2)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .t | (.<= 2)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .t | (.>= 2)",
     "result": "line 1, col 12: unexpected '.'"
   },
   {
