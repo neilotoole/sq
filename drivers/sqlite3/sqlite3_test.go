@@ -1,6 +1,7 @@
 package sqlite3_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -373,6 +374,61 @@ func TestPlaceholderLocation_Connect(t *testing.T) {
 	// resolved location is in canonical driver form.
 	drvr := th.DriverFor(resolved)
 	require.NoError(t, drvr.Ping(ctx, resolved, driver.ModeReadWrite))
+}
+
+// TestReadOnlyOpen_MissingFile verifies that opening or pinging a SQLite
+// source whose file doesn't exist returns an error for a read-only mode,
+// and doesn't create the file. A read-write open or ping creates the file,
+// which is how "sq add" of a new file works (gh1599).
+func TestReadOnlyOpen_MissingFile(t *testing.T) {
+	// Each of Open and Ping is tested on its own file, so that one creating
+	// the file can't hide whether the other does.
+	ops := map[string]func(ctx context.Context, drvr driver.Driver, src *source.Source,
+		mode driver.AccessMode) error{
+		"open": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+			grip, err := drvr.Open(ctx, src, mode)
+			if err != nil {
+				return err
+			}
+			return grip.Close()
+		},
+		"ping": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+			return drvr.Ping(ctx, src, mode)
+		},
+	}
+
+	modes := []driver.AccessMode{driver.ModeReadOnly, driver.ModeReadOnlyExplicit, driver.ModeReadWrite}
+	for opName, op := range ops {
+		for _, mode := range modes {
+			t.Run(opName+"/"+mode.String(), func(t *testing.T) {
+				th := testh.New(t)
+				ctx := th.Context
+				path := filepath.Join(tu.TempDir(t), "missing.db")
+				src := &source.Source{
+					Handle:   "@missing_" + stringz.Uniq8(),
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.ToSlash(path),
+				}
+				drvr := th.DriverFor(src)
+
+				err := op(ctx, drvr, src, mode)
+				if mode.IsReadOnly() {
+					require.Error(t, err)
+					require.Contains(t, err.Error(), src.Handle+": database file does not exist")
+					require.NoFileExists(t, path)
+					return
+				}
+
+				require.NoError(t, err)
+				require.FileExists(t, path)
+
+				// Now that the file exists, a read-only open succeeds.
+				grip, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+				require.NoError(t, err)
+				require.NoError(t, grip.Close())
+			})
+		}
+	}
 }
 
 func TestSQLQuery_Whitespace(t *testing.T) {

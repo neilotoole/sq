@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/fatih/color"
+	runewidth "github.com/mattn/go-runewidth"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -127,11 +128,20 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		}
 		fmt.Fprintln(w)
 
-		// Caret line.
+		// Caret line. start and stop are rune offsets, but the terminal
+		// advances by display columns, so wide runes (CJK, emoji) and tabs
+		// would otherwise pull the caret left of the offending span, and a
+		// zero-width span would mark nothing. The EOF span's stop sits one
+		// past the end of the line, so clamp it before slicing.
 		if start >= 0 && stop > start {
+			startCol := advanceCol(len(parseErrIndent), srcRunes[:start])
+			caretWidth := advanceCol(startCol, srcRunes[start:min(stop, len(srcRunes))]) - startCol
+			if caretWidth < 1 {
+				caretWidth = 1
+			}
 			fmt.Fprint(w, parseErrIndent)
-			fmt.Fprint(w, strings.Repeat(" ", start))
-			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, stop-start))
+			fmt.Fprint(w, caretIndent(srcRunes[:start]))
+			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, caretWidth))
 			fmt.Fprintln(w)
 		}
 
@@ -252,6 +262,41 @@ func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) 
 	if hi >= 0 && hi < len(colors) {
 		colors[hi] = faint
 	}
+}
+
+// tabWidth is the tab stop interval assumed when measuring the width of a
+// span that contains a tab. It matches the default of common terminals.
+const tabWidth = 8
+
+// advanceCol returns the terminal column reached by writing runes starting
+// at column col. Each tab advances to the next multiple of tabWidth. Other
+// runes advance by their display width, which differs from the rune count
+// for wide runes (e.g. CJK or emoji), which take two columns, and for
+// zero-width runes such as combining marks.
+func advanceCol(col int, runes []rune) int {
+	for i, seg := range strings.Split(string(runes), "\t") {
+		if i > 0 {
+			col += tabWidth - col%tabWidth
+		}
+		col += runewidth.StringWidth(seg)
+	}
+	return col
+}
+
+// caretIndent returns the whitespace that moves the caret line's cursor to
+// the display column where runes end on the input line. Tabs are copied
+// as-is, so the terminal expands them to the same tab stops it used for the
+// input line (both lines share the same indent prefix). Every other run of
+// runes becomes one space per display column.
+func caretIndent(runes []rune) string {
+	var sb strings.Builder
+	for i, seg := range strings.Split(string(runes), "\t") {
+		if i > 0 {
+			sb.WriteByte('\t')
+		}
+		sb.WriteString(strings.Repeat(" ", runewidth.StringWidth(seg)))
+	}
+	return sb.String()
 }
 
 // spanWithinLine returns the [start, stop) rune offsets within srcLine that
