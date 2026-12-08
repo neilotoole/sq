@@ -153,7 +153,7 @@ Changes to this package must preserve these:
   Both paths share this logic in `stopTracker`.
 - **A missing table is empty.** If a table doesn't exist on one side, the query engine never
   calls `dbResults.Open`, so the query goroutine calls `signalNotExist` to signal end-of-data.
-  Without it, the collation would block forever waiting for records.
+  Without it, the collation would report that the query returned no results.
 - **Unified-diff headers follow GNU diff.** The native writers build `@@ -l,s +l,s @@` headers
   with `diffdoc.HunkRange`, using separate counts for each side and GNU diff's conventions,
   including the start line of an empty range. `TestDiff_Data_HunkHeaderCounts` checks single-hunk
@@ -162,6 +162,18 @@ Changes to this package must preserve these:
 - **Errors seal the document.** On error, the collation sets the cause before closing
   `recPairsCh`, so the consumer can't seal the diff document with a nil error while the real
   error is still in flight.
+- **A query error is reported if and only if the diff reads that far.** The query engine closes
+  a query's record channel before it returns the query's error, so the collation reads each side
+  via `dbResults.next`, which treats a closed channel as the end of the data only once the query
+  has returned without error. A query never cancels the diff itself: with `--stop`, the diff can
+  stop before it reaches the row that failed, which makes the error moot, and if the query
+  canceled the diff, the outcome would depend on timing
+  ([#1602](https://github.com/neilotoole/sq/issues/1602)). So that a slow other side doesn't
+  delay an error the diff is certain to report, `next` also watches the other side's query. If
+  that query failed, and the collation is certain to read its error before it could stop, given
+  how far it has got, `next` returns the error at once. The positional collation works that out
+  from `stopTracker.minPairsToStop`; the key merge only when it must read that side before it
+  pairs another record, and has none of its records left to read.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI doesn't run the race detector.

@@ -97,7 +97,9 @@ func pkColIndexes(recMeta record.Meta, pkColNames []string) (idxs []int, ok bool
 // record.Pair values in key order. Each of left and right returns the next
 // record of its side, which must be sorted ascending by the PK columns (the
 // caller guarantees this via an ORDER BY query). A nil record signals that
-// side is exhausted, and an error stops the merge and is returned.
+// side is exhausted, and an error stops the merge and is returned. Each is
+// passed whether the merge reads the other side too before it pairs another
+// record.
 //
 // keyIdxs1 and keyIdxs2 are the PK column positions within a left and right
 // record, respectively. They must have the same length (one entry per PK
@@ -110,7 +112,7 @@ func pkColIndexes(recMeta record.Meta, pkColNames []string) (idxs []int, ok bool
 // (nil, rec) (added). emit is called once per pair; if it returns false the
 // merge stops and returns nil. row is a monotonic counter used as the pair's
 // nominal row index, matching the positional path's semantics.
-func mergeRecordsByKey(ctx context.Context, left, right func(context.Context) (record.Record, error),
+func mergeRecordsByKey(ctx context.Context, left, right func(context.Context, bool) (record.Record, error),
 	keyIdxs1, keyIdxs2 []int, emit func(rp record.Pair) bool,
 ) error {
 	var (
@@ -121,8 +123,9 @@ func mergeRecordsByKey(ctx context.Context, left, right func(context.Context) (r
 		row          int
 	)
 
-	recv := func(next func(context.Context) (record.Record, error)) (record.Record, bool, error) {
-		r, err := next(ctx)
+	recv := func(next func(context.Context, bool) (record.Record, error), otherPending bool,
+	) (record.Record, bool, error) {
+		r, err := next(ctx, otherPending)
 		return r, r != nil, err
 	}
 
@@ -133,13 +136,14 @@ func mergeRecordsByKey(ctx context.Context, left, right func(context.Context) (r
 
 		var err error
 		if advance1 {
-			if rec1, have1, err = recv(left); err != nil {
+			if rec1, have1, err = recv(left, advance2); err != nil {
 				return err
 			}
 			advance1 = false
 		}
 		if advance2 {
-			if rec2, have2, err = recv(right); err != nil {
+			// The left side was read, if it needed to be, before this.
+			if rec2, have2, err = recv(right, false); err != nil {
 				return err
 			}
 			advance2 = false

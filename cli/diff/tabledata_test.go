@@ -281,6 +281,11 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 			}
 			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
 
+			keyed, err := diff.UsesKeyMerge(ctx, ru,
+				source.Table{Handle: left.Handle, Name: "v"}, source.Table{Handle: right.Handle, Name: "v"})
+			require.NoError(t, err)
+			require.Equal(t, strings.HasPrefix(tc.name, "keyed/"), keyed, "collation path")
+
 			for i := range 1000 {
 				out := &bytes.Buffer{}
 				ru.Out = out
@@ -293,8 +298,6 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 				require.NoError(t, err, "attempt %d", i)
 				require.True(t, hasDiffs, "attempt %d", i)
 				require.Contains(t, out.String(), "stopped after 1 difference; more exist", "attempt %d", i)
-				require.Equal(t, strings.HasPrefix(tc.name, "positional/"),
-					strings.Contains(out.String(), "no usable primary key"), "attempt %d: collation path", i)
 			}
 		})
 	}

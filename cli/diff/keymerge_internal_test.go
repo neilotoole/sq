@@ -220,8 +220,8 @@ func drainMerge(t *testing.T, keyIdxs1, keyIdxs2 []int, leftRows, rightRows []re
 
 // chanNext returns a function, for mergeRecordsByKey, that returns the next
 // record from ch, or nil once ch is closed.
-func chanNext(ch <-chan record.Record) func(context.Context) (record.Record, error) {
-	return func(context.Context) (record.Record, error) {
+func chanNext(ch <-chan record.Record) func(context.Context, bool) (record.Record, error) {
+	return func(context.Context, bool) (record.Record, error) {
 		return <-ch, nil
 	}
 }
