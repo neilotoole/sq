@@ -148,7 +148,7 @@ func TestQuery_subquery(t *testing.T) {
 		},
 		{
 			name:            "table-after-subquery",
-			in:              `@sakila.actor | .[0:5] | count | @other.film`,
+			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "table selector {.film} follows an aggregation",
 		},
 	}
