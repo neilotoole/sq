@@ -87,7 +87,7 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	// parent, or Execute's: see below.
 	differCancelFn := func(cause error) {
 		if cause != nil {
-			cause = &differCause{err: cause}
+			cause = &differError{err: cause}
 		}
 		cancelFn(cause)
 	}
@@ -133,7 +133,7 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		// the cancellation can seal the context error into its doc. If that doc
 		// is read first, err is the context error: report the cause instead.
 		if cause := context.Cause(ctx); cause != nil {
-			err = untagDifferCause(cause)
+			err = untagDifferError(cause)
 		}
 	}
 
@@ -150,7 +150,7 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		// read, so the copy succeeded. But if ctx's parent was canceled after
 		// the output was complete, that isn't a failure: only a differ's
 		// cancellation that took effect is reported.
-		if dc, ok := context.Cause(ctx).(*differCause); ok { //nolint:errorlint // The cause itself, not one it wraps.
+		if dc, ok := context.Cause(ctx).(*differError); ok { //nolint:errorlint // The cause itself, not one it wraps.
 			err = dc.err
 		}
 	}
@@ -158,20 +158,20 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	return n > 0, err
 }
 
-// differCause wraps the cause of a differ's cancellation of the context that
+// differError wraps the cause of a differ's cancellation of the context that
 // [Execute] passes to the differs. It reads as the cause it wraps.
-type differCause struct {
+type differError struct {
 	err error
 }
 
-func (c *differCause) Error() string { return c.err.Error() }
+func (c *differError) Error() string { return c.err.Error() }
 
-func (c *differCause) Unwrap() error { return c.err }
+func (c *differError) Unwrap() error { return c.err }
 
-// untagDifferCause returns the cause that err wraps, if err is a
-// [differCause], or else err.
-func untagDifferCause(err error) error {
-	if dc, ok := err.(*differCause); ok { //nolint:errorlint // The cause itself, not one it wraps.
+// untagDifferError returns the cause that err wraps, if err is a
+// [differError], or else err.
+func untagDifferError(err error) error {
+	if dc, ok := err.(*differError); ok { //nolint:errorlint // The cause itself, not one it wraps.
 		return dc.err
 	}
 	return err
