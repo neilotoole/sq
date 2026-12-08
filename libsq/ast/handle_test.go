@@ -42,6 +42,14 @@ func TestExtractHandles(t *testing.T) {
 			input: "@sakila_pg | .actor | join(@sakila_ms.film_actor, .actor_id)",
 			want:  []string{"@sakila_ms", "@sakila_pg"},
 		},
+		{
+			input: "@missing_first.actor | @missing_later",
+			want:  []string{"@missing_first", "@missing_later"},
+		},
+		{
+			input: "@b.actor | join(@a.film_actor, .actor_id)",
+			want:  []string{"@a", "@b"},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -51,4 +59,10 @@ func TestExtractHandles(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestExtractHandles_Nil verifies that a nil AST has no handles, rather than
+// panicking in the walker.
+func TestExtractHandles_Nil(t *testing.T) {
+	require.Empty(t, ExtractHandles(nil))
 }

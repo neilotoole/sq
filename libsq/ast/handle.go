@@ -3,8 +3,6 @@ package ast
 import (
 	"slices"
 
-	"github.com/samber/lo"
-
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
@@ -74,29 +72,10 @@ func (v *parseTreeVisitor) VisitHandleTable(ctx *slq.HandleTableContext) any {
 }
 
 // ExtractHandles returns a sorted slice of all handles mentioned
-// in the AST. Duplicate mentions are removed.
+// in the AST. Duplicate mentions are removed. It returns nil for a nil AST.
 func ExtractHandles(ast *AST) []string {
-	var handles []string
-	handleNodes := FindNodes[*HandleNode](ast)
-	for _, n := range handleNodes {
-		handles = append(handles, n.Handle())
+	if ast == nil {
+		return nil
 	}
-
-	joinNodes := FindNodes[*JoinNode](ast)
-	for _, n := range joinNodes {
-		if n != nil && n.Table().Handle() != "" {
-			handles = append(handles, n.Table().Handle())
-		}
-	}
-
-	tblSelNodes := FindNodes[*TblSelectorNode](ast)
-	for _, n := range tblSelNodes {
-		if n.Handle() != "" {
-			handles = append(handles, n.Handle())
-		}
-	}
-
-	handles = lo.Uniq(handles)
-	slices.Sort(handles)
-	return handles
+	return slices.Sorted(slices.Values(NewInspector(ast).FindHandles()))
 }
