@@ -92,6 +92,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor | .[0:1]",
+    "result": "ok"
+  },
+  {
     "query": ".actor | .[0:2]",
     "result": "ok"
   },
@@ -204,6 +208,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor | @nope",
+    "result": "ok"
+  },
+  {
     "query": ".actor | avg(.actor_id)",
     "result": "ok"
   },
@@ -301,6 +309,10 @@
   },
   {
     "query": ".actor | join(.film_actor, .actor_id) | join(@film_csv.data, .film_id) | .first_name, .last_name, .title | .[0:5]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(@nope.film, .actor_id)",
     "result": "ok"
   },
   {
@@ -664,6 +676,10 @@
     "result": "line 1, col 1: unexpected '@'"
   },
   {
+    "query": "@ | .actor",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
     "query": "@1",
     "result": "line 1, col 1: unexpected '@'"
   },
@@ -744,6 +760,10 @@
     "result": "ok"
   },
   {
+    "query": "@b.actor | join(@a.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
     "query": "@chat | .message | where(.is_from_me > 0) | count",
     "result": "ok"
   },
@@ -809,6 +829,10 @@
   },
   {
     "query": "@handle1",
+    "result": "ok"
+  },
+  {
+    "query": "@missing_first.actor | @missing_later",
     "result": "ok"
   },
   {
@@ -2580,6 +2604,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | @sakila.actor",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | catalog()",
     "result": "ok"
   },
@@ -2781,6 +2809,10 @@
   },
   {
     "query": "@src1.actor:x | join(@src2.actor:x, .x.actor_id == .x.actor_id) | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@x.actor | join(.film_actor, .actor_id)",
     "result": "ok"
   },
   {

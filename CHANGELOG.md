@@ -108,6 +108,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `unexpected whitespace before ':'`. This applies to every alias, such as on a table
   (`.actor:a`), a join table or a function (`count:n`). Write the alias without the whitespace.
   Whitespace inside a row range, such as `.[ 0 : 1 ]`, is still allowed.
+- [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
+  schema. It used to query every table at once, so diffing two 100-table sources ran about 200
+  queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
+  to change the limit.
 
 - [#1365]: JSON output writes an invalid UTF-8 byte in a string as the replacement character `�`
   itself, instead of the escape `\ufffd`, as Go's `encoding/json` does. Both decode to the same
@@ -223,6 +227,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b` exited 0. `--overview` also showed such a source as empty. It now reports an error
   and exits 2, as `sq diff --data` does. And when an error stopped `sq diff`, it sometimes printed
   only `canceled`: it now prints the error.
+- [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
+  partway through, after the rows read so far had matched: for example, a SQLite view whose second
+  row fails to compute. It now reports the error and exits 2.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -267,6 +274,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   ignored.
 - [#1544]: A query that started with a source handle followed by a newline or tab, such as a
   multi-line query with `@src` alone on the first line, failed with `unknown source`. It now runs.
+- [#1560]: A query that started with a source handle followed directly by `|`, such as
+  `@sakila|.actor`, failed with `unknown source @sakila|`. It now runs.
+- [#1560]: An unknown source handle that the query didn't use, such as `@nope` in
+  `@sakila.actor | @nope`, was ignored. It's now an error, `unknown source @nope`. With
+  `--render-sql`, an unknown handle is now reported as `render SQL: unknown source @nope` wherever
+  it appears in the query.
+- [#1560]: With `--insert`, a query with an unknown source in `join()` failed only after opening the
+  destination, which created an empty database file for a SQLite destination whose file didn't
+  exist. The query is now checked before the destination is opened.
+- [#1560]: A malformed source handle at the start of a query, such as `@1abc` or `@my-db`, is now
+  reported as a syntax error instead of `unknown source`.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2134,11 +2152,13 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1537]: https://github.com/neilotoole/sq/issues/1537
 [#1540]: https://github.com/neilotoole/sq/issues/1540
 [#1544]: https://github.com/neilotoole/sq/issues/1544
+[#1560]: https://github.com/neilotoole/sq/issues/1560
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1583]: https://github.com/neilotoole/sq/issues/1583
 [#1584]: https://github.com/neilotoole/sq/pull/1584
+[#1586]: https://github.com/neilotoole/sq/pull/1586
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

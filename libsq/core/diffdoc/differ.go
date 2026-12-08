@@ -24,6 +24,10 @@ type Differ struct {
 // the [Doc] to be populated, and fn populates the [Doc]. The cancelFn arg to fn
 // must only be invoked in the event of an error; it must not be invoked on the
 // happy path.
+//
+// [Execute] waits for fn to return, so fn must not leave work running when it
+// returns, and on the happy path it must return without waiting for ctx to be
+// canceled: Execute cancels ctx only if there's an error.
 func NewDiffer(doc Doc, fn func(ctx context.Context, cancelFn func(error))) *Differ {
 	return &Differ{doc: doc, fn: fn}
 }
@@ -48,11 +52,18 @@ func (d *Differ) execute(ctx context.Context, cancelFn func(error)) func() error
 // Execute executes differs concurrently, writing output sequentially to w.
 //
 // Arg concurrency specifies the maximum number of concurrent Differ executions.
-// Zero indicates sequential execution; a negative values indicates unbounded
+// Zero indicates sequential execution; a negative value indicates unbounded
 // concurrency.
 //
 // The first error encountered is returned; hasDiff returns true if differences
 // were found, and false if no differences.
+//
+// Output is written as it becomes available: Execute doesn't wait for the
+// differs before reading their docs. But it doesn't return until every differ
+// has returned, so that no differ outlives Execute, or writes to a doc after
+// Execute closes it. If a differ fails, the others are canceled first. The
+// trade-off is that a differ stuck in a call that ignores cancellation, such
+// as a driver call, holds up Execute until that call returns.
 func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Differ) (hasDiffs bool, err error) {
 	defer func() {
 		for _, differ := range differs {
@@ -69,6 +80,21 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	ctx, cancelFn = context.WithCancelCause(ctx)
 	defer func() { cancelFn(err) }()
 
+	// The differs cancel ctx via differCancelFn, which tags the cause as that
+	// of one of this Execute's differs. Only the first cancellation of ctx takes
+	// effect, so after the differs return, the tag on context.Cause(ctx) tells
+	// whether one of this Execute's differs made the cancellation that took
+	// effect, rather than ctx's parent, or Execute itself: see below. The
+	// parent's cause can be tagged too, by an outer Execute, so the tag names
+	// its owner.
+	owner := new(byte)
+	differCancelFn := func(cause error) {
+		if cause != nil {
+			cause = &differError{err: cause, owner: owner}
+		}
+		cancelFn(cause)
+	}
+
 	g := &errgroup.Group{}
 	// errgroup.SetLimit(0) would deadlock: no goroutine could ever acquire a
 	// token, so g.Go would block forever. A concurrency of zero means
@@ -77,17 +103,23 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		concurrency = 1
 	}
 	g.SetLimit(concurrency)
-	for i := range differs {
-		if differs[i] == nil {
-			continue
-		}
-		g.Go(differs[i].execute(ctx, cancelFn))
-	}
 
-	// We don't call g.Wait() here because we're using errgroup solely to limit
-	// the number of concurrent goroutines. We don't actually want to wait for all
-	// the goroutines to finish; we want to stream the output (via io.Copy below)
-	// as soon as it's available.
+	// The differs are started on a separate goroutine, because g.Go blocks
+	// while concurrency differs are running, and the output should be streamed
+	// (via io.Copy below) as soon as it's available, not once all but the last
+	// few differs have started. Every differ is started, even after ctx is
+	// canceled: a canceled differ returns promptly, and it seals its doc, which
+	// a Read below may be waiting on.
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		for i := range differs {
+			if differs[i] == nil {
+				continue
+			}
+			g.Go(differs[i].execute(ctx, differCancelFn))
+		}
+	}()
 
 	rdrs := make([]io.Reader, 0, len(differs))
 	for i := range differs {
@@ -107,5 +139,50 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 			err = cause
 		}
 	}
-	return n > 0, err
+
+	// Wait for the differs, canceling them first if there was an error. The
+	// error from g.Wait is ignored: err, set above, is what's returned.
+	if err != nil {
+		cancelFn(err)
+	}
+	<-started
+	_ = g.Wait()
+
+	if err == nil {
+		// A differ can report an error via cancelFn after its doc has been
+		// read, so the copy succeeded. But if ctx's parent was canceled after
+		// the output was complete, that isn't a failure: only a differ's
+		// cancellation that took effect is reported.
+		dc, ok := context.Cause(ctx).(*differError) //nolint:errorlint // The cause itself, not one it wraps.
+		if ok && dc.owner == owner {
+			err = dc.err
+		}
+	}
+
+	// The tag is private: the copy can return a tagged cause, directly or via
+	// context.Cause above, so remove it.
+	return n > 0, untagDifferError(err)
+}
+
+// differError wraps the cause of a differ's cancellation of the context that
+// [Execute] passes to the differs. It reads as the cause it wraps.
+type differError struct {
+	err error
+
+	// owner identifies the Execute whose differ canceled the context. It
+	// points to a byte, not a zero-size value, so that each is distinct.
+	owner *byte
+}
+
+func (c *differError) Error() string { return c.err.Error() }
+
+func (c *differError) Unwrap() error { return c.err }
+
+// untagDifferError returns the cause that err wraps, if err is a
+// [differError], or else err.
+func untagDifferError(err error) error {
+	if dc, ok := err.(*differError); ok { //nolint:errorlint // The cause itself, not one it wraps.
+		return dc.err
+	}
+	return err
 }
