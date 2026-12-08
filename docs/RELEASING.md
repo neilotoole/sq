@@ -120,6 +120,25 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
 `autoupdate` block when the release ships.
 
+### `install.sh`
+
+[sq.io/install.sh](https://sq.io/install.sh) redirects
+([`site/static/_redirects`](../site/static/_redirects)) to
+`https://github.com/neilotoole/sq/releases/latest/download/install.sh`: the `install.sh` that
+GoReleaser attaches to each release (`release.extra_files` in `.goreleaser.yml`). So a change to
+`install.sh` reaches users with the next release, not when it merges, and `test-install` checks
+the script that shipped. GoReleaser uploads it while the release is still a draft, so `latest`
+never points at a release without it. Renaming or dropping that asset breaks the install command.
+
+To fix a broken `install.sh` without cutting a release, merge the fix, then replace the asset on
+the latest release:
+
+```shell
+gh release upload vX.Y.Z install.sh --clobber -R neilotoole/sq
+```
+
+`install.sh` isn't listed in `checksums.txt`, so replacing it doesn't leave a stale checksum.
+
 ### No prereleases
 
 sq does not cut prerelease tags (`-rc.1`, `-dev` and the like). Every release tag is a plain

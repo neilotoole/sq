@@ -34,7 +34,9 @@ The following have been tested:
 | `brew`          | Linux                                | `arm64`         |
 | `nix`           | Linux with Nix installed             | `arm64` `amd64` |
 
-You can view the source for `install.sh` on [GitHub](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
+`sq.io/install.sh` serves the copy of `install.sh` attached to the
+[latest release](https://github.com/neilotoole/sq/releases/latest). You can view its source on
+[GitHub](https://github.com/neilotoole/sq/blob/master/install.sh).
 
 ## Shell completion
 

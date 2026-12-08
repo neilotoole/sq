@@ -116,6 +116,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1365]: JSON output writes an invalid UTF-8 byte in a string as the replacement character `�`
   itself, instead of the escape `\ufffd`, as Go's `encoding/json` does. Both decode to the same
   string.
+- [#1442]: [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the
+  `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
+  changes to the script ship with a release.
 
 ### Fixed
 
@@ -2121,6 +2124,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1442]: https://github.com/neilotoole/sq/issues/1442
 [#1444]: https://github.com/neilotoole/sq/issues/1444
 [#1446]: https://github.com/neilotoole/sq/issues/1446
 [#1457]: https://github.com/neilotoole/sq/issues/1457
