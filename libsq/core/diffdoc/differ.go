@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/contextio"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -98,5 +99,13 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 
 	var n int64
 	n, err = io.Copy(w, contextio.NewReader(ctx, io.MultiReader(rdrs...)))
+	if errz.IsErrContext(err) {
+		// When a differ fails, it cancels ctx, and a peer differ that observes
+		// the cancellation can seal the context error into its doc. If that doc
+		// is read first, err is the context error: report the cause instead.
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+	}
 	return n > 0, err
 }

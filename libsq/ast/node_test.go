@@ -11,9 +11,10 @@ import (
 func TestChildIndex(t *testing.T) {
 	const q1 = `@mydb1 | .user  | join(.address, .user.uid == .address.uid) | .uid, .username, .country`
 
-	p := getSLQParser(q1)
-	query := p.Query()
-	ast, err := buildAST(lgt.New(t), query)
+	log := lgt.New(t)
+	query, err := parseSLQ(log, q1, false)
+	require.NoError(t, err)
+	ast, err := buildAST(log, query)
 	require.Nil(t, err)
 	require.NotNil(t, ast)
 	require.Equal(t, 4, len(ast.Segments()))

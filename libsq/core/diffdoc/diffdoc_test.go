@@ -215,3 +215,30 @@ func TestExecute_NilDiffer(t *testing.T) {
 	require.True(t, hasDiffs)
 	require.Equal(t, "TITLE\nbody\n", buf.String())
 }
+
+// TestExecute_ReportsCancelCause verifies that when one differ fails, and so
+// cancels the others, Execute returns the failing differ's error, rather than
+// the context error that a canceled differ sealed into its doc. The canceled
+// differ's doc comes first in the output, so it's read first. Previously,
+// Execute returned that doc's context error, and the CLI printed "canceled"
+// instead of the cause. See #1563.
+func TestExecute_ReportsCancelCause(t *testing.T) {
+	wantErr := errz.New("the real failure")
+
+	canceledDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("CANCELED\n"))
+	canceled := diffdoc.NewDiffer(canceledDoc, func(ctx context.Context, _ func(error)) {
+		<-ctx.Done()
+		canceledDoc.Seal(errz.Err(ctx.Err()))
+	})
+
+	failingDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("FAILING\n"))
+	failing := diffdoc.NewDiffer(failingDoc, func(_ context.Context, _ func(error)) {
+		failingDoc.Seal(wantErr)
+	})
+
+	buf := &bytes.Buffer{}
+	_, err := diffdoc.Execute(context.Background(), buf, -1, []*diffdoc.Differ{canceled, failing})
+	require.Error(t, err)
+	require.ErrorIs(t, err, wantErr)
+	require.False(t, errz.IsErrContext(err), "want the cause, not the context error: %v", err)
+}

@@ -15,10 +15,32 @@
 
 PKG             := github.com/neilotoole/sq
 VERSION_PKG     := $(PKG)/cli/buildinfo
-BUILD_VERSION   := $(shell git describe --tags --always --dirty)
-BUILD_COMMIT    := $(shell git rev-parse HEAD)
+# buildinfo panics at startup on a version that isn't valid semver, so only a
+# release tag (v0.56.0, or v0.56.0-38-gcb87b2cc past it) is stamped. Every
+# tag that isn't exactly vX.Y.Z (v1-backup, v1.2.3.4, v1/backup) is excluded
+# before git describe picks the nearest tag, so such a tag can't be stamped or
+# hide a release tag behind it. All of refs/tags is listed, since a 'v*'
+# pattern doesn't descend into v1/ but describe's --match glob does. The tags
+# are listed with plumbing (for-each-ref), not `git tag -l`, whose output user
+# config such as column.tag can change. Last, the output must have the exact
+# vX.Y.Z[-N-gHASH][-dirty] form: describe prints an annotated tag's own name,
+# which can differ from its ref name, and anything else git might print
+# shouldn't reach buildinfo either.
+#
+# A checkout with no release tag in its history (a --no-tags clone, a shallow
+# clone that stops before the last release tag, no .git) leaves Version unset,
+# and the binary reports buildinfo.DefaultVersion (v0.0.0-dev), as a plain
+# `go build` does. See https://github.com/neilotoole/sq/issues/1503.
+RELEASE_RE      := v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)
+RELEASE_TAG_RE  := ^$(RELEASE_RE)$$
+DESCRIBE_RE     := ^$(RELEASE_RE)(-[0-9]+-g[0-9a-f]+)?(-dirty)?$$
+BUILD_VERSION   := $(shell git describe --tags --dirty --match 'v[0-9]*' $$(git for-each-ref --format='%(refname:strip=2)' refs/tags 2>/dev/null | grep -Ev '$(RELEASE_TAG_RE)' | sed 's/^/--exclude=/') 2>/dev/null | grep -E '$(DESCRIBE_RE)')
+BUILD_COMMIT    := $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIMESTAMP := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
-LDFLAGS         := -X $(VERSION_PKG).Version=$(BUILD_VERSION) -X $(VERSION_PKG).Commit=$(BUILD_COMMIT) -X $(VERSION_PKG).Timestamp=$(BUILD_TIMESTAMP)
+LDFLAGS         := -X $(VERSION_PKG).Commit=$(BUILD_COMMIT) -X $(VERSION_PKG).Timestamp=$(BUILD_TIMESTAMP)
+ifneq ($(BUILD_VERSION),)
+LDFLAGS         += -X $(VERSION_PKG).Version=$(BUILD_VERSION)
+endif
 
 # CGO build tags enabling the SQLite features sq depends on (vtable, FTS5, JSON,
 # math functions, etc.). Note: the CI workflows set their own BUILD_TAGS and do
@@ -80,6 +102,21 @@ test: ## Run all tests (SQL-driver tests need the sakiladb/* Docker images).
 test-short: ## Run tests with -short (skips long-running / container-backed tests).
 	@# See: https://pkg.go.dev/testing#Short
 	@go test -short -tags "$(BUILD_TAGS)" ./...
+
+.PHONY: test-race
+test-race: ## Run tests with -short under the race detector (slower; needs cgo).
+	@# See: https://go.dev/doc/articles/race_detector
+	@# -count=1: a cached pass would skip the run that might race.
+	@go test -race -count=1 -short -tags "$(BUILD_TAGS)" ./...
+
+# How long `make fuzz` runs each fuzz target, in `go test -fuzztime` form.
+FUZZTIME ?= 1m
+
+.PHONY: fuzz
+fuzz: ## Fuzz each libsq fuzz target for FUZZTIME (default 1m), as the weekly CI job does.
+	@# See scripts/fuzz.sh and docs/CI.md#fuzzing. A failing input lands in the
+	@# package's testdata/fuzz/<FuzzName>/; commit it once the bug is fixed.
+	@BUILD_TAGS="$(BUILD_TAGS)" bash scripts/fuzz.sh -t "$(FUZZTIME)"
 
 .PHONY: build
 build: ## Build the sq binary for the local platform to dist/sq.
@@ -153,7 +190,7 @@ lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh
+	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh

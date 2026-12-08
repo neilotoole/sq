@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -388,6 +389,157 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestIngest_LateValue verifies that a value after the sample that doesn't fit
+// its column's detected kind changes the column's kind, instead of being stored
+// in a column it doesn't fit, which made every query of the source fail with a
+// scan error. Each case is ingested with ingest.sample-size set to 1, so that
+// only the first row is sampled, and must produce the same kinds as when every
+// row is sampled, and the same data, unless the case sets lossyData.
+func TestIngest_LateValue(t *testing.T) {
+	testCases := []struct {
+		name      string
+		content   string
+		wantKinds []kind.Kind
+		// lossyData, if set, is the data ingested with sample size 1, where
+		// it differs from the data ingested with every row sampled. The
+		// input is read once, so values inserted before the column widened
+		// keep their conversion to the sampled kind.
+		lossyData [][]string
+	}{
+		{"int_then_decimal", "a\n1\n2\n1.5\n", []kind.Kind{kind.Decimal}, nil},
+		{"int_then_exponent", "a\n1\n2\n1e3\n", []kind.Kind{kind.Float}, nil},
+		{"int_then_text", "a\n1\n2\nabc\n", []kind.Kind{kind.Text}, nil},
+		{"leading_zero_then_text", "a\n0001\nfoo\n", []kind.Kind{kind.Text}, [][]string{{"1"}, {"foo"}}},
+		{"decimal_then_text", "a\n1.5\n2.5\nabc\n", []kind.Kind{kind.Text}, nil},
+		{"bool_then_text", "a\ntrue\nfalse\nabc\n", []kind.Kind{kind.Text}, nil},
+		// "yes" and "no" are inserted as "true" and "false", which a bool
+		// column can be read as.
+		{"bool_spelled_yes", "a\nyes\nno\n", []kind.Kind{kind.Bool}, nil},
+		{
+			"bool_spelled_yes_then_text", "a\nyes\nno\nmaybe\n",
+			[]kind.Kind{kind.Text},
+			[][]string{{"true"}, {"false"}, {"maybe"}},
+		},
+		{"date_then_text", "a\n2025-01-01\nunknown\n", []kind.Kind{kind.Text}, nil},
+		// The sampled value fits a layout that requires "Z", and the later
+		// one a more general layout that parses both.
+		{
+			"datetime_offset", "a\n2025-01-01T00:00:00Z\n2025-01-02T01:00:00+01:00\n",
+			[]kind.Kind{kind.Datetime},
+			nil,
+		},
+		{"blank_then_int", "a,b\n,1\n42,2\n", []kind.Kind{kind.Int, kind.Int}, nil},
+		{"int_fits", "a\n1\n2\n3\n", []kind.Kind{kind.Int}, nil},
+		{"decimal_then_inf", "a\n1.5\n2.5\nInf\n", []kind.Kind{kind.Text}, nil},
+		{"int_then_binary_exponent", "a\n1\n2\n1p2\n", []kind.Kind{kind.Text}, nil},
+		{
+			// The value is inserted while the column is int, and SQLite
+			// stores a number beyond the range of a float64 as infinity.
+			"int_then_out_of_range", "a\n1\n2\n" + strings.Repeat("9", 309) + "\n",
+			[]kind.Kind{kind.Text},
+			[][]string{{"1"}, {"2"}, {"Inf"}},
+		},
+		// The UUID, inserted while the column was uuid, keeps its conversion
+		// to lowercase. 00123 is kept as text, not stored as the integer 123.
+		{
+			"uuid_then_text", "a\nF47AC10B-58CC-4372-A567-0E02B2C3D479\n00123\n",
+			[]kind.Kind{kind.Text},
+			[][]string{{"f47ac10b-58cc-4372-a567-0e02b2c3d479"}, {"00123"}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantKinds, wantData := ingestCSVKindsData(t, tc.content, 0)
+			require.Equal(t, tc.wantKinds, wantKinds)
+
+			gotKinds, gotData := ingestCSVKindsData(t, tc.content, 1)
+			require.Equal(t, wantKinds, gotKinds)
+			if tc.lossyData != nil {
+				require.NotEqual(t, wantData, tc.lossyData)
+				wantData = tc.lossyData
+			}
+			require.Equal(t, wantData, gotData)
+		})
+	}
+}
+
+// TestIngest_LateValueBlankNotNull verifies that with empty-as-null off, a
+// column of blanks that widens to int after the sample holds null for each
+// blank, as when every row is sampled. Otherwise the blanks, inserted while
+// the column was text, couldn't be read as int.
+func TestIngest_LateValueBlankNotNull(t *testing.T) {
+	const content = "a,b\n1,\n2,\n3,42\n"
+	optArg := "--" + csv.OptEmptyAsNull.Key() + "=false"
+
+	wantKinds, wantData := ingestCSVKindsData(t, content, 0, optArg)
+	require.Equal(t, []kind.Kind{kind.Int, kind.Int}, wantKinds)
+
+	gotKinds, gotData := ingestCSVKindsData(t, content, 1, optArg)
+	require.Equal(t, wantKinds, gotKinds)
+	require.Equal(t, wantData, gotData)
+}
+
+// TestIngest_LateValueStdin verifies that a source piped on stdin, which is
+// read once, ingests when a value after the sample changes a column's kind.
+// The values inserted before the change keep their conversion to the sampled
+// kind: "0001" becomes "1".
+func TestIngest_LateValueStdin(t *testing.T) {
+	ctx := context.Background()
+
+	var sb strings.Builder
+	sb.WriteString("name,code,n\n")
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&sb, "n%d,%04d,%d\n", i, i, i)
+	}
+	sb.WriteString("n11,foo,11\n")
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr).Hush().PipeStdin(sb.String())
+	require.NoError(t, tr.Exec("--ingest.header", "--csv", "--header=false", ".data | .code"))
+
+	got := tr.BindCSV()
+	require.Len(t, got, 11)
+	require.Equal(t, []string{"1"}, got[0])
+	require.Equal(t, []string{"foo"}, got[10])
+}
+
+// ingestCSVKindsData ingests content as a CSV source with a header row, and
+// returns the kinds of its columns, and its data as CSV records. If sampleSize
+// is non-zero, it sets ingest.sample-size on the source.
+func ingestCSVKindsData(t *testing.T, content string, sampleSize int, addArgs ...string) ([]kind.Kind, [][]string) {
+	t.Helper()
+	ctx := context.Background()
+	// A distinct handle per ingest keeps one ingest from reusing another's
+	// cached result.
+	handle := "@late_" + stringz.Uniq8()
+	fp := filepath.Join(t.TempDir(), "data.csv")
+	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec(append([]string{"add", fp, "--handle", handle, "--ingest.header"}, addArgs...)...))
+	if sampleSize != 0 {
+		tr = testrun.New(ctx, t, tr)
+		require.NoError(t, tr.Exec("config", "set", "--src", handle,
+			driver.OptIngestSampleSize.Key(), strconv.Itoa(sampleSize)))
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", "--json", handle+".data"))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	kinds := make([]kind.Kind, len(tblMeta.Columns))
+	for i, col := range tblMeta.Columns {
+		kinds[i] = col.Kind
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", "--header=false", handle+".data"))
+	return kinds, tr.BindCSV()
 }
 
 // TestIngest_SampleSizeMax verifies that the largest accepted
@@ -772,35 +924,6 @@ func TestIngest_Kind_UUID_EmptyAsNull(t *testing.T) {
 			require.Equal(t, tc.want, tr.JQ(".[1].id"))
 		})
 	}
-}
-
-// TestIngest_Kind_UUID_LateInvalid verifies that a non-UUID value that appears
-// after the detection sample, in a column detected as kind.UUID, fails the
-// ingest with an error that names the column and the data row.
-func TestIngest_Kind_UUID_LateInvalid(t *testing.T) {
-	const handle = "@uuid_late"
-	content := "id,name\n" +
-		"f47ac10b-58cc-4372-a567-0e02b2c3d479,a\n" +
-		"6ba7b810-9dad-11d1-80b4-00c04fd430c8,b\n" +
-		"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11,c\n" +
-		"f47ac10b-58cc-4372-a567-0e02b2c3d480,d\n" +
-		"f47ac10b-58cc-4372-a567-0e02b2c3d481,e\n" +
-		"N/A,f\n"
-
-	ctx := context.Background()
-	fp := filepath.Join(t.TempDir(), "uuid_late.csv")
-	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
-
-	tr := testrun.New(ctx, t, nil).Hush()
-	require.NoError(t, tr.Exec("add", fp, "--handle", handle, "--ingest.header"))
-	tr = testrun.New(ctx, t, tr)
-	require.NoError(t, tr.Exec("config", "set", "--src", handle, driver.OptIngestSampleSize.Key(), "3"))
-
-	tr = testrun.New(ctx, t, tr).Hush()
-	err := tr.Exec("--json", handle+".data")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), `column "id", row 6`)
-	require.Contains(t, err.Error(), `invalid text "N/A"`)
 }
 
 // TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a

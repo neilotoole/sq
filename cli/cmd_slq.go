@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -368,20 +369,36 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		return selector, nil
 	}
 
-	// We have at least one query arg
+	// We have at least one query arg. Trim each arg, but keep the empty
+	// ones: ast.JoinQueryArgs joins the args, usually with spaces, and an
+	// empty arg between the pieces of a quoted literal, as in
+	// sq '"a' '' 'b"', still adds a space to the literal. The handle check
+	// below looks at the first non-empty arg. If every arg is empty, as in
+	// sq '' or sq '   ', the query is empty.
+	trimmed := make([]string, len(args))
+	var first string
 	for i, arg := range args {
-		args[i] = strings.TrimSpace(arg)
+		trimmed[i] = strings.TrimSpace(arg)
+		if first == "" && trimmed[i] != "" {
+			first = strings.Fields(trimmed[i])[0]
+		}
+	}
+	if first == "" {
+		return "", errz.New(msgEmptyQueryString)
+	}
+	args = trimmed
+	query := ast.JoinQueryArgs(args)
+	if ast.IsBlank(query) {
+		// The query is only comments, as in sq '# a note'.
+		return "", errz.New(msgEmptyQueryString)
 	}
 
-	start := strings.TrimSpace(args[0])
-	parts := strings.Split(start, " ")
-
-	if parts[0][0] == '@' {
+	if first[0] == '@' {
 		// The query starts with a handle, e.g. sq '@my | .person'.
 		// Let's perform some basic checks on it.
 
 		// We split on . because both @my1.person and @my1 need to be checked.
-		dsParts := strings.Split(parts[0], ".")
+		dsParts := strings.Split(first, ".")
 
 		handle := dsParts[0]
 		if len(handle) < 2 {
@@ -396,11 +413,9 @@ func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string,
 		}
 
 		// All is good, return the query.
-		query := strings.Join(args, " ")
 		return query, nil
 	}
 
-	query := strings.Join(args, " ")
 	return query, nil
 }
 

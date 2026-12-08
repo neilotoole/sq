@@ -3,6 +3,8 @@
 package diff
 
 import (
+	"context"
+
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
@@ -28,6 +30,10 @@ type Config struct {
 	// modified.
 	Colors *diffdoc.Colors
 
+	// tableNamesFn, if non-nil, fetches a source's table names in place of
+	// Run.MDCache. Tests set it to make the fetch fail for one source.
+	tableNamesFn func(ctx context.Context, handle string) ([]string, error)
+
 	// Lines specifies the number of lines of context surrounding a diff.
 	Lines int
 
@@ -41,6 +47,14 @@ type Config struct {
 
 	// StopAfter specifies the number of diffs to execute before stopping.
 	StopAfter int
+}
+
+// tableNames returns the table names of the source with handle.
+func (cfg *Config) tableNames(ctx context.Context, handle string) ([]string, error) {
+	if cfg.tableNamesFn != nil {
+		return cfg.tableNamesFn(ctx, handle)
+	}
+	return cfg.Run.MDCache.TableNames(ctx, handle)
 }
 
 // Modes determines what diff modes to execute.

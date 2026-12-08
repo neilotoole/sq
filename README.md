@@ -84,15 +84,26 @@ brew install sq
 ### Windows
 
 ```shell
-scoop bucket add sq https://github.com/neilotoole/sq
 scoop install sq
 ```
+
+> [!NOTE]
+> `sq` is in Scoop's default
+> [main bucket](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json). The old
+> `neilotoole/sq` bucket is deprecated and will stop receiving updates. If `scoop list sq` shows
+> `sq` in the Source column, you installed from the old bucket. Switch to `main`:
+>
+> ```shell
+> scoop uninstall sq
+> scoop bucket rm sq
+> scoop install sq
+> ```
 
 ### Source
 
 Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
 `go install` needs the SQLite build tags, and its binary reports version `v0.0.0-dev`; use
-`make install` from a clone for a version-stamped build.
+`make install` from a clone with its tags for a version-stamped build.
 
 ```shell
 go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \

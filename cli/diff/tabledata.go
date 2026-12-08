@@ -8,15 +8,12 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/samber/lo"
-
 	"github.com/neilotoole/tailbuf"
 
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -39,20 +36,162 @@ func differsForAllTableData(ctx context.Context, cfg *Config, src1, src2 *source
 		return nil, err
 	}
 
-	allTblNames := lo.Uniq(langz.JoinSlices(tbls1, tbls2))
-	slices.Sort(allTblNames)
-
-	differs = make([]*diffdoc.Differ, len(allTblNames))
-	for i, tblName := range allTblNames {
+	tblNames, listings := sourceTableListings(tbls1, tbls2)
+	differs = make([]*diffdoc.Differ, len(tblNames))
+	for i, tblName := range tblNames {
 		td1 := source.Table{Handle: src1.Handle, Name: tblName}
 		td2 := source.Table{Handle: src2.Handle, Name: tblName}
-		differs[i] = differForTableData(cfg, true, td1, td2)
+		differs[i] = differForTableData(cfg, true, td1, td2, listings[i])
 	}
 
 	return differs, nil
 }
 
-func differForTableData(cfg *Config, title bool, td1, td2 source.Table) *diffdoc.Differ {
+// sourceTableListings returns the sorted union of tbls1 and tbls2, the table
+// names of two sources, and for each name in it, the [tableListing] of that
+// exact name in each source.
+func sourceTableListings(tbls1, tbls2 []string) (tblNames []string, listings []tableListing) {
+	set1 := make(map[string]struct{}, len(tbls1))
+	for _, name := range tbls1 {
+		set1[name] = struct{}{}
+	}
+	set2 := make(map[string]struct{}, len(tbls2))
+	for _, name := range tbls2 {
+		set2[name] = struct{}{}
+	}
+
+	tblNames = make([]string, 0, len(set1)+len(set2))
+	for name := range set1 {
+		tblNames = append(tblNames, name)
+	}
+	for name := range set2 {
+		if _, ok := set1[name]; !ok {
+			tblNames = append(tblNames, name)
+		}
+	}
+	slices.Sort(tblNames)
+
+	listingOf := func(set map[string]struct{}, name string) *sideListing {
+		if _, ok := set[name]; ok {
+			return listedPresent
+		}
+		return listedAbsent
+	}
+
+	listings = make([]tableListing, len(tblNames))
+	for i, name := range tblNames {
+		listings[i] = tableListing{left: listingOf(set1, name), right: listingOf(set2, name)}
+	}
+
+	return tblNames, listings
+}
+
+// listing reports what a source's table names say about a table.
+type listing uint8
+
+const (
+	// listingUnknown means that the source's table names couldn't be fetched.
+	// It's the zero value, so that a listing that wasn't determined is never
+	// taken as proof that a table is absent.
+	listingUnknown listing = iota
+
+	// listingAbsent means that the source's table names don't include the
+	// table.
+	listingAbsent
+
+	// listingPresent means that the source's table names include the table.
+	listingPresent
+)
+
+// tableListing reports, for each side of a table diff, what the side's source
+// metadata says about the table. Only a table that is confirmed absent
+// ([listingAbsent]) is treated as empty when its data query, or its table
+// metadata, isn't found: then a table that only one source has diffs as all
+// added or all removed. For a listed table, not found is reported as an error,
+// rather than treating the table as empty. The same applies to a table whose
+// source's table names couldn't be fetched: a missing table can't be told
+// apart from a listed table that can't be read. See [diffTableData],
+// [diffTableSchema] and [errTableNoMeta].
+//
+// In a source diff, a table is listed if its exact name is in the side's table
+// names, so it's expected to be queryable. In a table diff, the name the user
+// gave is matched the way the source's engine resolves it: ignoring ASCII case
+// on SQLite, rqlite and DuckDB, and exactly elsewhere (see
+// [foldsTableNameCase]).
+type tableListing struct {
+	left, right *sideListing
+}
+
+// sideListing reports what one side's source metadata says about a table. In
+// a table diff, the source's table names are fetched only when they're
+// needed, that is, when the table isn't found or has no metadata, and at most
+// once: see [tableListingPair]. In a source diff, they're already known: see
+// [listedPresent] and [listedAbsent].
+type sideListing struct {
+	// fetch fetches the listing. It's nil if the listing is already known.
+	fetch func(ctx context.Context) (listing, error)
+
+	// err is the error from fetching the source's table names, if l is
+	// [listingUnknown].
+	err error
+
+	mu      sync.Mutex
+	fetched bool
+	l       listing
+}
+
+// The listings of a source diff, in which each side's table names are known.
+// They're never fetched, so they can be shared.
+var (
+	listedPresent = &sideListing{l: listingPresent}
+	listedAbsent  = &sideListing{l: listingAbsent}
+)
+
+// get returns the side's listing, fetching it with ctx if it isn't known yet,
+// and the error from fetching the source's table names, if the listing is
+// [listingUnknown]. Concurrent calls wait for the one that's fetching.
+//
+// If ctx is done, as when another differ of the diff failed and canceled it,
+// the listing returned is [listingUnknown], and the error is the cause of
+// ctx: see [errInterrupted]. That result isn't kept, since it says nothing
+// about the source.
+func (s *sideListing) get(ctx context.Context) (listing, error) {
+	if s.fetch == nil {
+		return s.l, s.err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fetched {
+		return s.l, s.err
+	}
+	l, err := s.fetch(ctx)
+	if ctx.Err() != nil {
+		return listingUnknown, errz.Err(context.Cause(ctx))
+	}
+	s.l, s.err, s.fetched = l, err, true
+	return l, err
+}
+
+// absent reports whether the side's source metadata confirms that the table
+// is absent.
+func (s *sideListing) absent(ctx context.Context) bool {
+	l, _ := s.get(ctx)
+	return l == listingAbsent
+}
+
+// errInterrupted returns the cause of ctx if ctx is done, else nil. A differ
+// whose fetch of a source's table names was interrupted reports that cause,
+// the error that canceled the diff, rather than reporting the interrupted
+// fetch as an error of its own table.
+func errInterrupted(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	return errz.Err(context.Cause(ctx))
+}
+
+func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing) *diffdoc.Differ {
 	var cmdTitle diffdoc.Title
 	if title {
 		if cfg.StopAfter > 0 {
@@ -69,7 +208,7 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table) *diffdoc
 	)
 
 	differ := diffdoc.NewDiffer(doc, func(ctx context.Context, cancelFn func(error)) {
-		diffTableData(ctx, cancelFn, cfg, td1, td2, doc)
+		diffTableData(ctx, cancelFn, cfg, td1, td2, listed, doc)
 		if doc.Err() != nil {
 			cancelFn(doc.Err())
 		}
@@ -84,8 +223,16 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table) *diffdoc
 // [diffdoc.HunkDoc.Err]. Any error should also be propagated via cancelFn, to
 // cancel any peer goroutines. Note that the returned doc's [diffdoc.Doc.Read]
 // method blocks until the doc is completed (or errors out).
+//
+// If a table's data query fails as not found, the table is treated as empty on
+// that side, so that a table that only one source has diffs as all-added or
+// all-removed. That applies only to a side whose metadata confirms that the
+// table is absent (per listed): otherwise, not found is reported as an error.
+// Else a listed table whose query fails as not found on both sides would
+// compare as two empty sides, and diff would report no differences for data it
+// never compared.
 func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
-	cfg *Config, td1, td2 source.Table, doc *diffdoc.HunkDoc,
+	cfg *Config, td1, td2 source.Table, listed tableListing, doc *diffdoc.HunkDoc,
 ) {
 	log := lg.FromContext(ctx).With(lga.Left, td1.String(), lga.Right, td2.String())
 	log.Info("Diffing table data")
@@ -146,7 +293,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		if err := <-errCh; err != nil {
 			switch {
 			case errz.Has[*driver.NotExistError](err):
-				// For diffing, it's totally ok if a table is not found.
+				// The query goroutines below decide whether a not-found table is
+				// treated as empty or reported as an error.
 				log.Warn("Diff: table not found")
 				return
 			case errors.Is(err, context.Canceled):
@@ -188,8 +336,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query1; records will be sent to rs1.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query1, rs1); err != nil {
 			switch {
-			case errz.Has[*driver.NotExistError](err):
-				// For diffing, it's totally ok if a table is not found: it's
+			case errz.Has[*driver.NotExistError](err) && listed.left.absent(ctx):
+				// For diffing, it's ok if an absent table is not found: it's
 				// treated as empty. The query engine never invoked rs1.Open, so
 				// signal end-of-data here, or the collation blocks forever.
 				log.Debug("Diff: table not found", lga.Table, td1.String())
@@ -205,6 +353,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// arisen even before the query was executed, and thus is not guaranteed
 			// to have been sent on errCh. Regardless, we cancel the context with
 			// the error (although it's highly likely it's already been canceled).
+			err = wrapNotExist(ctx, err, td1, listed.left)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -219,8 +368,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// Execute DB query2; records will be sent to rs2.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query2, rs2); err != nil {
 			switch {
-			case errz.Has[*driver.NotExistError](err):
-				// For diffing, it's totally ok if a table is not found: it's
+			case errz.Has[*driver.NotExistError](err) && listed.right.absent(ctx):
+				// For diffing, it's ok if an absent table is not found: it's
 				// treated as empty. The query engine never invoked rs2.Open, so
 				// signal end-of-data here, or the collation blocks forever.
 				log.Debug("Diff: table not found", lga.Table, td2.String())
@@ -233,11 +382,12 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			default:
 			}
 
+			err = wrapNotExist(ctx, err, td2, listed.right)
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
 				// logged elsewhere.
-				log.Error("Error executing query", lga.Table, td1.String(), lga.Err, err)
+				log.Error("Error executing query", lga.Table, td2.String(), lga.Err, err)
 			}
 		}
 	}()
@@ -289,8 +439,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// Read only after recPairsCh is drained: signalNotExist sets
 			// notExist before closing recCh, which happens-before the collation
 			// closes recPairsCh.
-			oneSidedFn: func() bool {
-				return rs1.notExist || rs2.notExist
+			notExistFn: func() (notExist1, notExist2 bool) {
+				return rs1.notExist, rs2.notExist
 			},
 		}
 
@@ -305,6 +455,69 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// The caller can just invoke doc.Read, which will block until the DB queries
 	// execute and return results, and the diff is generated, and the diff is
 	// written to doc.
+}
+
+// wrapNotExist adds context to err, the error from the data query for td, if
+// err is a not-found error. The query goroutines in [diffTableData] treat an
+// absent table that isn't found as empty, so a not-found error that reaches
+// this function is for a table that td's source metadata listed, or for a
+// table whose source's table names couldn't be fetched (per side). In the
+// latter case, the error returned is the error from fetching the table names,
+// with context, or if ctx is done, its cause (see [errInterrupted]).
+// Otherwise err is returned unchanged.
+func wrapNotExist(ctx context.Context, err error, td source.Table, side *sideListing) error {
+	if !errz.Has[*driver.NotExistError](err) {
+		return err
+	}
+	if l, listErr := side.get(ctx); l == listingUnknown {
+		if intErr := errInterrupted(ctx); intErr != nil {
+			return intErr
+		}
+		return errListingFailed(td, listErr)
+	}
+	return errz.Wrapf(err, "table %s matches a table in source metadata, but its query failed", td)
+}
+
+// errTableNoMeta returns the error for a table td whose table metadata wasn't
+// found, given what td's source metadata says about the table (side). For a
+// listed table, or a table whose source's table names couldn't be fetched,
+// the table can't be treated as absent: an error is returned. For a table that
+// is absent, nil is returned.
+//
+// The metadata cache reports a not-found error from reading a table's metadata
+// as no metadata. That error isn't necessarily for the table itself: reading
+// the metadata of a SQLite view whose underlying table was dropped fails as
+// not found too.
+func errTableNoMeta(ctx context.Context, td source.Table, side *sideListing) error {
+	l, listErr := side.get(ctx)
+	switch l {
+	case listingAbsent:
+		return nil
+	case listingUnknown:
+		if intErr := errInterrupted(ctx); intErr != nil {
+			return intErr
+		}
+		return errListingFailed(td, listErr)
+	case listingPresent:
+	}
+	return errz.Errorf("table %s matches a table in source metadata, but its table metadata wasn't found", td)
+}
+
+// errListingFailed returns the error for a table td that wasn't found, when
+// fetching the table names of td's source failed with listErr. Without the
+// table names, a table that doesn't exist can't be told apart from a listed
+// table that can't be read, so the error from fetching them is reported.
+func errListingFailed(td source.Table, listErr error) error {
+	if listErr == nil {
+		listErr = errz.New("unknown error")
+	}
+	return errz.Wrapf(listErr, "table %s not found, and listing the tables of %s failed", td, td.Handle)
+}
+
+// errTableNotFoundEither returns the error for a table diff of td1 and td2
+// when the table exists in neither source.
+func errTableNotFoundEither(td1, td2 source.Table) error {
+	return errz.Errorf("table not found in either source: %s, %s", td1, td2)
 }
 
 // collatePositional zips rs1 and rs2 by ordinal index into record.Pair values,
@@ -553,9 +766,9 @@ type recordDiffer struct {
 	// isn't guaranteed to be available at the time of recordDiffer construction).
 	recMetaFn func() (rm1, rm2 record.Meta)
 
-	// oneSidedFn reports whether one side's table doesn't exist (and so is
-	// treated as empty). If nil, both tables are assumed to exist.
-	oneSidedFn func() bool
+	// notExistFn reports, for each side, whether the table doesn't exist (and
+	// so is treated as empty). If nil, both tables are assumed to exist.
+	notExistFn func() (notExist1, notExist2 bool)
 
 	td1, td2 source.Table
 
@@ -789,6 +1002,18 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 		return
 	}
 
+	var notExist1, notExist2 bool
+	if rd.notExistFn != nil {
+		notExist1, notExist2 = rd.notExistFn()
+	}
+	if notExist1 && notExist2 {
+		// Both sides were treated as empty, so nothing was compared. Reporting
+		// that as no differences would pass a diff that never looked at any
+		// data.
+		doc.Seal(errTableNotFoundEither(rd.td1, rd.td2))
+		return
+	}
+
 	// The collation goroutine stops early via dbCancel only when it found a
 	// difference beyond the --stop limit (errz.ErrStop), or when its look-ahead
 	// reached the cap without finding one (errStopUnchecked). Either way, write
@@ -805,8 +1030,7 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// rows were aligned by position (inserts/deletes may cascade in the output).
 	// If one side's table doesn't exist, every row is one-sided and nothing can
 	// cascade, so the note is omitted.
-	oneSided := rd.oneSidedFn != nil && rd.oneSidedFn()
-	if rd.pkColNames == nil && rd.hadDiffs && !oneSided {
+	if rd.pkColNames == nil && rd.hadDiffs && !notExist1 && !notExist2 {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
 			_, _ = io.WriteString(h, "… (no usable primary key; rows aligned by position — inserts/deletes may cascade)\n")
 			h.Seal(nil, nil)

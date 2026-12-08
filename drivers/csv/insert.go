@@ -19,7 +19,8 @@ import (
 
 // execInsert inserts the CSV records in readAheadRecs (followed by records
 // from the csv.Reader) via recw, waits for recw to complete, and returns the
-// number of records written.
+// number of records written. Each record is also checked by widener, before
+// it is munged.
 //
 // On failure, execInsert cancels recw before it closes the record channel, so
 // that recw rolls back rather than commits the records sent so far. And it
@@ -27,7 +28,7 @@ import (
 // close the DB and delete its file next, which must not happen while recw's
 // tx is still open (gh1463).
 func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Meta,
-	mungers []kind.MungeFunc, readAheadRecs [][]string, r *csv.Reader,
+	mungers []kind.MungeFunc, widener *kind.Widener, readAheadRecs [][]string, r *csv.Reader,
 ) (written int64, err error) {
 	ctx, cancelFn := context.WithCancel(ctx)
 	// We don't do "defer cancelFn" here. The cancelFn is passed
@@ -39,7 +40,8 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 		return 0, err
 	}
 
-	if err = sendCSVRecords(ctx, recordCh, errCh, recMeta.Names(), mungers, readAheadRecs, r); err != nil {
+	m := &csvMunger{colNames: recMeta.Names(), mungers: mungers, widener: widener}
+	if err = sendCSVRecords(ctx, recordCh, errCh, m, readAheadRecs, r); err != nil {
 		// Cancel before closing recordCh: a closed recordCh with ctx not
 		// canceled tells recw to commit.
 		cancelFn()
@@ -53,9 +55,10 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 }
 
 // sendCSVRecords sends the CSV records in readAheadRecs (followed by records
-// from the csv.Reader) on recordCh. It doesn't close recordCh.
+// from the csv.Reader) on recordCh, each munged by m. It doesn't close
+// recordCh.
 func sendCSVRecords(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error,
-	colNames []string, mungers []kind.MungeFunc, readAheadRecs [][]string, r *csv.Reader,
+	m *csvMunger, readAheadRecs [][]string, r *csv.Reader,
 ) error {
 	var err error
 
@@ -63,7 +66,7 @@ func sendCSVRecords(ctx context.Context, recordCh chan<- record.Record, errCh <-
 	// any CSV records we read earlier.
 	for i := range readAheadRecs {
 		var rec []any
-		if rec, err = mungeCSV2InsertRecord(ctx, mungers, colNames, i+1, readAheadRecs[i]); err != nil {
+		if rec, err = m.munge(ctx, i+1, readAheadRecs[i]); err != nil {
 			return err
 		}
 
@@ -90,7 +93,7 @@ func sendCSVRecords(ctx context.Context, recordCh chan<- record.Record, errCh <-
 
 		rowNum++
 		var rec []any
-		if rec, err = mungeCSV2InsertRecord(ctx, mungers, colNames, rowNum, csvRecord); err != nil {
+		if rec, err = m.munge(ctx, rowNum, csvRecord); err != nil {
 			return err
 		}
 
@@ -104,17 +107,33 @@ func sendCSVRecords(ctx context.Context, recordCh chan<- record.Record, errCh <-
 	}
 }
 
-// mungeCSV2InsertRecord returns a new []any containing
-// the values of the csvRec []string. On a munge failure, the returned error
-// names the column (from colNames) and rowNum, the 1-based number of the data
-// record, not counting any header row.
-func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, colNames []string, rowNum int,
-	csvRec []string,
-) ([]any, error) {
+// csvMunger munges CSV records for insert.
+type csvMunger struct {
+	// widener checks each record before it is munged. It may be nil.
+	widener *kind.Widener
+
+	// colNames names the columns in a munge error.
+	colNames []string
+
+	// mungers holds a munge func, or nil, for each column.
+	mungers []kind.MungeFunc
+}
+
+// munge checks csvRec with m.widener, and returns a new []any containing the
+// values of csvRec, munged by m.mungers.
+//
+// Each munger is applied via widener.Munge: if a munger fails, and the field's
+// column widens as a result, the field is inserted as it is, to be kept when
+// the caller alters the column. Otherwise the returned error names the column
+// and rowNum, the 1-based number of the data record, not counting any header
+// row.
+func (m *csvMunger) munge(ctx context.Context, rowNum int, csvRec []string) ([]any, error) {
+	m.widener.CheckStrings(csvRec)
+
 	var err error
 	a := make([]any, len(csvRec))
 	for i := range csvRec {
-		if i >= len(mungers) {
+		if i >= len(m.mungers) {
 			lg.FromContext(ctx).Error("no munger for field", lga.Index, i, lga.Val, csvRec[i])
 			// Maybe should panic here, or return an error?
 			// But, in future we may be able to handle ragged-edge records,
@@ -122,12 +141,11 @@ func mungeCSV2InsertRecord(ctx context.Context, mungers []kind.MungeFunc, colNam
 			continue
 		}
 
-		if mungers[i] != nil {
-			a[i], err = mungers[i](csvRec[i])
-			if err != nil {
+		if m.mungers[i] != nil {
+			if a[i], err = m.widener.Munge(m.mungers, i, csvRec[i], csvRec[i]); err != nil {
 				colName := strconv.Itoa(i)
-				if i < len(colNames) {
-					colName = colNames[i]
+				if i < len(m.colNames) {
+					colName = m.colNames[i]
 				}
 				return nil, errz.Wrapf(err, "column %q, row %d", colName, rowNum)
 			}

@@ -99,7 +99,7 @@ func DetectJSONL(sampleSize int) files.TypeDetectFunc {
 	}
 }
 
-func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
+func ingestJSONL(ctx context.Context, job *ingestJob) error {
 	log := lg.FromContext(ctx)
 	defer lg.WarnIfCloseError(log, "Close JSONL ingest job", job)
 	bar := progress.FromContext(ctx).NewUnitCounter("Ingest JSONL", "object")
@@ -144,7 +144,6 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 		hasMore        bool
 		schemaModified bool
 		line           []byte
-		insertions     []*insertion
 	)
 
 	for {
@@ -157,65 +156,27 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 			bar.Incr(1)
 		}
 
-		if schemaModified {
-			if !hasMore || scan.validLineCount >= job.sampleSize {
-				log.Debug("Time to (re)build the schema", lga.Line, scan.totalLineCount)
-				if proc.curSchema == nil {
-					log.Debug("First time building the schema")
-				}
-
-				var newSchema *ingestSchema
-				if newSchema, err = proc.buildSchemaFlat(); err != nil {
-					return err
-				}
-
-				if err = job.execSchemaDelta(ctx, drvr, tx, proc.curSchema, newSchema); err != nil {
-					return err
-				}
-
-				// The DB has been updated with the current schema,
-				// so we mark it as clean.
-				proc.markSchemaClean()
-
-				// The schema lives on proc (not in a local), because
-				// proc.getColDef reads it: once a column is defined, a
-				// value that doesn't fit its kind marks the schema dirty,
-				// and the column is altered before the value is inserted.
-				proc.curSchema = newSchema
-				newSchema = nil //nolint:wastedassign
-
-				if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
-					return err
-				}
-
-				if err = job.execInsertions(ctx, drvr, tx, insertions); err != nil {
-					return err
-				}
+		// scan.validLineCount includes line, which hasn't been processed yet.
+		if schemaModified && (!hasMore || scan.validLineCount > job.sampleSize) {
+			log.Debug("Time to (re)build the schema", lga.Line, scan.totalLineCount)
+			if proc.curSchema == nil {
+				log.Debug("First time building the schema")
 			}
 
-			if !hasMore {
-				// We're done
-				break
+			if err = job.flushSchemaFlat(ctx, drvr, tx, proc); err != nil {
+				return err
 			}
+		}
+
+		if !hasMore {
+			// We're done
+			break
 		}
 
 		var m map[string]any
-		dec := stdj.NewDecoder(bytes.NewReader(line))
-		dec.UseNumber()
-
-		err = dec.Decode(&m)
-		if err != nil {
-			if err == io.EOF { //nolint:errorlint
-				break
-			}
-			return errz.Err(err)
+		if m, err = decodeJSONLLine(line); err != nil {
+			return err
 		}
-		var normalized any
-		normalized, err = normalizeNumbers(m)
-		if err != nil {
-			return errz.Err(err)
-		}
-		m = normalized.(map[string]any)
 
 		schemaModified, err = proc.processObject(m, line)
 		if err != nil {
@@ -237,11 +198,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 
 		// The schema exists in the DB, and the current JSON chunk hasn't
 		// dirtied the schema, so it's safe to insert the recent rows.
-		if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
-			return err
-		}
-
-		if err = job.execInsertions(ctx, drvr, tx, insertions); err != nil {
+		if err = job.insertPendingFlat(ctx, drvr, tx, proc); err != nil {
 			return err
 		}
 	}
@@ -257,6 +214,22 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 		return errz.Err(err)
 	}
 	return nil
+}
+
+// decodeJSONLLine decodes a line of JSONL, which holds one JSON object.
+func decodeJSONLLine(line []byte) (map[string]any, error) {
+	var m map[string]any
+	dec := stdj.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
+	if err := dec.Decode(&m); err != nil {
+		return nil, errz.Err(err)
+	}
+
+	if err := normalizeObject(m); err != nil {
+		return nil, err
+	}
+
+	return m, nil
 }
 
 // lineScanner scans lines of JSON. Empty lines are skipped. Thus

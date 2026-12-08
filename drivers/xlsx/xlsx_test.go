@@ -600,7 +600,7 @@ func TestDatetime(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
-			src = th.Add(src)
+			src := th.Add(src)
 
 			sink, err := th.QuerySLQ(src.Handle+"."+tc.sheet, nil)
 			require.NoError(t, err)
@@ -686,6 +686,113 @@ func TestIngestSampleSkipsBlankRows(t *testing.T) {
 	col := tblMeta.Column("num")
 	require.NotNil(t, col)
 	require.Equal(t, kind.Int, col.Kind)
+}
+
+// TestIngestLateValue verifies that a cell value after the sample that doesn't
+// fit its column's detected kind changes the column's kind, instead of being
+// stored in a column it doesn't fit, which made every query of the sheet fail
+// with a scan error. Each case is ingested with ingest.sample-size set to 1, so
+// that only the first data row is sampled, and must produce the same kinds as
+// when every row is sampled, and the same data, unless the case sets lossyData.
+func TestIngestLateValue(t *testing.T) {
+	testCases := []struct {
+		name      string
+		header    []any
+		rows      [][]any
+		wantKinds []kind.Kind
+		// lossyData, if set, is the data ingested with sample size 1, where
+		// it differs from the data ingested with every row sampled. The
+		// sheet is read once, so values inserted before the column widened
+		// keep their conversion to the sampled kind.
+		lossyData [][]string
+	}{
+		{"int_then_decimal", []any{"a"}, [][]any{{1}, {2}, {1.5}}, []kind.Kind{kind.Decimal}, nil},
+		{"int_then_text", []any{"a"}, [][]any{{1}, {2}, {"abc"}}, []kind.Kind{kind.Text}, nil},
+		{
+			"leading_zero_then_text",
+			[]any{"a"},
+			[][]any{{"0001"}, {"foo"}},
+			[]kind.Kind{kind.Text},
+			[][]string{{"1"}, {"foo"}},
+		},
+		{"bool_then_text", []any{"a"}, [][]any{{true}, {false}, {"abc"}}, []kind.Kind{kind.Text}, nil},
+		{"date_then_text", []any{"a"}, [][]any{{"2025-01-01"}, {"unknown"}}, []kind.Kind{kind.Text}, nil},
+		{
+			// The sampled value fits a layout that requires "Z", and the
+			// later one a more general layout that parses both.
+			"datetime_offset",
+			[]any{"a"},
+			[][]any{{"2025-01-01T00:00:00Z"}, {"2025-01-02T01:00:00+01:00"}},
+			[]kind.Kind{kind.Datetime},
+			nil,
+		},
+		{"blank_then_int", []any{"a", "b"}, [][]any{{nil, 1}, {42, 2}}, []kind.Kind{kind.Int, kind.Int}, nil},
+		{"int_fits", []any{"a"}, [][]any{{1}, {2}, {3}}, []kind.Kind{kind.Int}, nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			const sheet = "Sheet1"
+			require.NoError(t, xf.SetSheetRow(sheet, "A1", &tc.header))
+			for i, row := range tc.rows {
+				for j, v := range row {
+					if v == nil {
+						continue
+					}
+					cell, err := excelize.CoordinatesToCellName(j+1, i+2)
+					require.NoError(t, err)
+					require.NoError(t, xf.SetCellValue(sheet, cell, v))
+				}
+			}
+			fp := filepath.Join(t.TempDir(), "late.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			wantKinds, wantData := ingestXLSXKindsData(t, fp, sheet, 0)
+			require.Equal(t, tc.wantKinds, wantKinds)
+
+			gotKinds, gotData := ingestXLSXKindsData(t, fp, sheet, 1)
+			require.Equal(t, wantKinds, gotKinds)
+			if tc.lossyData != nil {
+				require.NotEqual(t, wantData, tc.lossyData)
+				wantData = tc.lossyData
+			}
+			require.Equal(t, wantData, gotData)
+		})
+	}
+}
+
+// ingestXLSXKindsData ingests the file at fp, which has a header row, and
+// returns the kinds of sheet's columns, and its data as CSV records. If
+// sampleSize is non-zero, it sets ingest.sample-size on the source.
+func ingestXLSXKindsData(t *testing.T, fp, sheet string, sampleSize int) ([]kind.Kind, [][]string) {
+	t.Helper()
+	ctx := context.Background()
+	// A distinct handle per ingest keeps one ingest from reusing another's
+	// cached result.
+	handle := "@late_" + strconv.Itoa(sampleSize)
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, "--ingest.header=true", fp))
+	if sampleSize != 0 {
+		tr = testrun.New(ctx, t, tr)
+		require.NoError(t, tr.Exec("config", "set", "--src", handle,
+			driver.OptIngestSampleSize.Key(), strconv.Itoa(sampleSize)))
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	kinds := make([]kind.Kind, len(tblMeta.Columns))
+	for i, col := range tblMeta.Columns {
+		kinds[i] = col.Kind
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", "--header=false", handle+"."+sheet))
+	return kinds, tr.BindCSV()
 }
 
 // TestIngestSampleSizeMax verifies that the largest accepted
@@ -900,9 +1007,10 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 }
 
 // TestIngestKindUUIDNonUUIDText verifies that a non-UUID cell beyond the
-// sample, in a column detected as kind.UUID, is stored unchanged. The cell
-// 00123 looks like a number: the UUID column in the ingest cache must have
-// TEXT affinity, or SQLite would store it as the integer 123.
+// sample, in a column detected as kind.UUID, widens the column to text, and
+// is stored unchanged. The cell 00123 looks like a number: the UUID column in
+// the ingest cache must have TEXT affinity, or SQLite would store it as the
+// integer 123 before the column widens.
 func TestIngestKindUUIDNonUUIDText(t *testing.T) {
 	const (
 		sheet  = "Sheet1"
@@ -933,7 +1041,7 @@ func TestIngestKindUUIDNonUUIDText(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
 	col := tblMeta.Column("A")
 	require.NotNil(t, col)
-	require.Equal(t, kind.UUID, col.Kind)
+	require.Equal(t, kind.Text, col.Kind)
 
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, tr.Exec("--json", handle+"."+sheet))

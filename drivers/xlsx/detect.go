@@ -152,11 +152,11 @@ func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err er
 		return false, nil
 	}
 
-	kinds1, _, err := detectSheetColumnKinds(sheet, 0)
+	kinds1, _, _, err := detectSheetColumnKinds(sheet, 0)
 	if err != nil {
 		return false, err
 	}
-	kinds2, _, err := detectSheetColumnKinds(sheet, 1)
+	kinds2, _, _, err := detectSheetColumnKinds(sheet, 1)
 	if err != nil {
 		return false, err
 	}
@@ -189,13 +189,14 @@ func uuidAsText(kinds []kind.Kind) {
 
 // detectSheetColumnKinds calculates the lowest-common-denominator kind
 // for the columns of sheet. It also returns munge funcs for ingesting
-// each column's data (the munge func may be nil for any column).
-func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.MungeFunc, error) {
+// each column's data (the munge func may be nil for any column), and the
+// detectors, which hold the samples, for use with kind.NewWidener.
+func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	rows := sheet.sampleRows
 
 	if rangeStart > len(rows) {
 		// Shouldn't happen
-		return nil, nil, errz.Errorf("excel: sheet {%s} is empty", sheet.name)
+		return nil, nil, nil, errz.Errorf("excel: sheet {%s} is empty", sheet.name)
 	}
 
 	var detectors []*kind.Detector
@@ -221,9 +222,9 @@ func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.
 
 	for j := range detectors {
 		if kinds[j], mungeFns[j], err = detectors[j].Detect(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 
-	return kinds, mungeFns, nil
+	return kinds, mungeFns, detectors, nil
 }

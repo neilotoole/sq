@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -48,6 +49,31 @@ func TestRowRange(t *testing.T) {
 
 			require.Equal(t, tc.wantOffset, rr.Offset)
 			require.Equal(t, tc.wantLimit, rr.Limit)
+		})
+	}
+}
+
+// TestRowRange_LeadingZeros verifies that a row range number with a leading
+// zero, such as 01, is an error.
+func TestRowRange_LeadingZeros(t *testing.T) {
+	testCases := []struct {
+		in      string
+		wantMsg string
+	}{
+		{in: ".actor | .[01]", wantMsg: "unexpected '01'"},
+		{in: ".actor | .[01:002]", wantMsg: "unexpected '01'"},
+		{in: ".actor | .[1:02]", wantMsg: "unexpected '02'"},
+		{in: ".actor | .[:02]", wantMsg: "unexpected '02'"},
+		{in: ".actor | .[00]", wantMsg: "unexpected '00'"},
+	}
+
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.in)
+			require.Error(t, err)
+			var pe *ParseError
+			require.ErrorAs(t, err, &pe)
+			require.Equal(t, tc.wantMsg, pe.First().Msg)
 		})
 	}
 }

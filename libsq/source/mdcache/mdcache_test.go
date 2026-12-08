@@ -2,12 +2,20 @@ package mdcache_test
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
@@ -332,10 +340,13 @@ func TestCache_fetch_openError(t *testing.T) {
 // non-NotExist error branches of the fetch functions.
 func newCacheWithCorruptSrc(t *testing.T) *mdcache.Cache {
 	t.Helper()
+	// Create the temp dir before the helper: cleanups run last-registered
+	// first, so the helper closes its grips before the dir is removed.
+	// Windows can't remove a file that is still open.
+	p := filepath.Join(t.TempDir(), "corrupt.db")
 	th := testh.New(t)
 	_ = th.Source(sakila.SL3)
 
-	p := filepath.Join(t.TempDir(), "corrupt.db")
 	require.NoError(t, os.WriteFile(p,
 		[]byte("this is not a sqlite database file, just junk bytes here"), 0o600))
 
@@ -406,4 +417,170 @@ func TestCache_fetch_driverError(t *testing.T) {
 
 	_, err = c.TableMeta(ctx, source.Table{Handle: src.Handle, Name: sakila.TblActor})
 	require.Error(t, err)
+}
+
+// TestCache_SourceMeta_brokenView verifies that SourceMeta returns an error,
+// not nil metadata, when reading the source's metadata fails as not found.
+// The source here has a SQLite view whose underlying table was dropped, so
+// reading the view's metadata fails with "no such table". The source exists,
+// so nil metadata would present it as empty. See #1563.
+func TestCache_SourceMeta_brokenView(t *testing.T) {
+	// Create the temp dir before the helper, so that the helper's grips are
+	// closed before the dir is removed. See newCacheWithCorruptSrc.
+	dir := t.TempDir()
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@broken_view",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "broken_view.db"),
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE gone (v INTEGER)",
+		"CREATE VIEW broken AS SELECT * FROM gone",
+		"DROP TABLE gone",
+	} {
+		th.ExecSQL(src, stmt)
+	}
+
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(src))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	md, err := c.SourceMeta(th.Context, src.Handle)
+	require.Error(t, err)
+	require.Nil(t, md)
+	require.Contains(t, err.Error(), "gone")
+}
+
+// TestCache_TableNames_notExist verifies that TableNames returns an error, not
+// an empty list, when listing the source's tables fails as not found. An empty
+// list would present every table in the source as absent, so that sq diff
+// would treat a table that can't be read as empty. See #1563.
+func TestCache_TableNames_notExist(t *testing.T) {
+	th := testh.New(t)
+	src := newFakeRqliteSrc(t, "@fake_rq", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"error":"no such table: sqlite_master"}]}`))
+	})
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(src))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	names, err := c.TableNames(th.Context, src.Handle)
+	require.Error(t, err)
+	require.Nil(t, names)
+	require.True(t, errz.Has[*driver.NotExistError](err), "want the driver's not-found error: %v", err)
+}
+
+// TestCache_TableNamesPair_failsFast verifies that when one fetch of a pair
+// fails, the pair returns that error without waiting for the other fetch,
+// and that the other fetch, canceled by the failure, isn't cached as failed.
+// Here the left source's catalog query fails at once, and the right source's
+// stalls until its request is canceled. The canceled request's error is the
+// left source's error (the context's cause), not a context error, so it would
+// otherwise be cached as the right source's result. See #1563.
+func TestCache_TableNamesPair_failsFast(t *testing.T) {
+	const stall = 10 * time.Second
+
+	th := testh.New(t)
+	bad := newFakeRqliteSrc(t, "@fake_rq_bad", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"error":"permission denied: sqlite_master"}]}`))
+	})
+	// The slow source's catalog query stalls until the pair has returned.
+	var stalling atomic.Bool
+	stalling.Store(true)
+	slow := newFakeRqliteSrc(t, "@fake_rq_slow", func(w http.ResponseWriter, r *http.Request) {
+		if stalling.Load() {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(stall):
+			}
+		}
+		_, _ = w.Write([]byte(`{"results":[{"columns":["name"],"types":["text"],"values":[["t"]]}]}`))
+	})
+
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(bad))
+	require.NoError(t, coll.Add(slow))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	start := time.Now()
+	_, _, err := c.TableNamesPair(th.Context, bad, slow)
+	elapsed := time.Since(start)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "permission denied")
+	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
+	require.Less(t, elapsed, stall/2, "the failure must not wait for the stalled fetch")
+	stalling.Store(false)
+
+	names, err := c.TableNames(th.Context, slow.Handle)
+	require.NoError(t, err, "the canceled fetch must not be cached as failed")
+	require.Equal(t, []string{"t"}, names)
+}
+
+// newFakeRqliteSrc returns an rqlite source with handle, pointed at a local
+// fake rqlite server. The server answers a catalog query (one on
+// sqlite_master) with catalogFn, and any other query, such as the ping, with a
+// single row.
+func newFakeRqliteSrc(t *testing.T, handle string, catalogFn http.HandlerFunc) *source.Source {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/db/query" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(r.URL.RawQuery+string(body), "sqlite_master") {
+			catalogFn(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"columns":["1"],"types":["integer"],"values":[[1]]}]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	return &source.Source{
+		Handle:   handle,
+		Type:     drivertype.Rqlite,
+		Location: "rqlite://" + server.Listener.Addr().String() + "?disableClusterDiscovery=true",
+	}
+}
+
+// TestCache_TableMetaPair_failureDoesNotCancelPeer verifies that when one
+// fetch of a pair fails, the other fetch isn't canceled, and so isn't cached
+// as canceled. Previously, the first failure canceled the peer fetch, and the
+// cache kept the cancellation as the peer's result: a later fetch of the peer
+// returned "context canceled", and a later fetch of the pair combined the real
+// error with that cancellation, so that the CLI printed only "canceled". See
+// #1563.
+func TestCache_TableMetaPair_failureDoesNotCancelPeer(t *testing.T) {
+	th := testh.New(t)
+	good := th.Source(sakila.SL3)
+	coll := th.NewCollection(sakila.SL3)
+	bad := &source.Source{
+		Handle:   "@bad",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3:/missing-prefix/foo.db",
+	}
+	require.NoError(t, coll.Add(bad))
+	c := mdcache.New(th.Log(), coll, th.Grips())
+	t.Cleanup(func() { _ = c.Close() })
+
+	badTbl := source.Table{Handle: bad.Handle, Name: sakila.TblActor}
+	goodTbl := source.Table{Handle: good.Handle, Name: sakila.TblActor}
+
+	_, _, err := c.TableMetaPair(th.Context, badTbl, goodTbl)
+	require.Error(t, err)
+	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
+
+	md, err := c.TableMeta(th.Context, goodTbl)
+	require.NoError(t, err, "the peer fetch must not be cached as canceled")
+	require.NotNil(t, md)
+
+	_, _, err = c.TableMetaPair(th.Context, badTbl, goodTbl)
+	require.Error(t, err)
+	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
 }

@@ -281,6 +281,155 @@ func TestCmdSLQ_ActiveSrcHandle(t *testing.T) {
 	require.Equal(t, sakila.TblActorCount, len(recs))
 }
 
+// TestCmdSLQ_EmptyQueryArgs verifies that empty or whitespace-only query
+// args return an error instead of panicking, and that an empty arg ahead
+// of a real query is ignored. See:
+// https://github.com/neilotoole/sq/issues/1544
+func TestCmdSLQ_EmptyQueryArgs(t *testing.T) {
+	t.Parallel()
+
+	emptyArgs := map[string][]string{
+		"empty":            {""},
+		"whitespace":       {"   "},
+		"tab_newline":      {"\t\n"},
+		"two_empty":        {"", ""},
+		"empty_whitespace": {"", "  "},
+		"comment":          {"# a note"},
+		"comments":         {"# a note\n  # another\r\n"},
+		"empty_comment":    {"", "#"},
+	}
+
+	for name, args := range emptyArgs {
+		for _, renderSQL := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/render-sql=%v", name, renderSQL), func(t *testing.T) {
+				t.Parallel()
+
+				cmdArgs := []string{"slq"}
+				if renderSQL {
+					cmdArgs = append(cmdArgs, "--render-sql")
+				}
+				cmdArgs = append(cmdArgs, args...)
+
+				tr := testrun.New(context.Background(), t, nil).Hush()
+				err := tr.Exec(cmdArgs...)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "query string is empty")
+			})
+		}
+	}
+
+	t.Run("leading_empty_arg_bad_handle", func(t *testing.T) {
+		t.Parallel()
+
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		err := tr.Exec("slq", "", "@not_a_handle.actor")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@not_a_handle")
+	})
+
+	// An empty or whitespace-only arg between the pieces of a quoted
+	// literal still contributes its separating space to the query.
+	for name, mid := range map[string]string{"empty": "", "whitespace": "   "} {
+		t.Run("literal_spans_"+name+"_arg", func(t *testing.T) {
+			t.Parallel()
+
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			require.NoError(t, tr.Exec("slq", "--json", `"a`, mid, `b"`))
+			require.Contains(t, tr.OutString(), `"a  b"`)
+		})
+	}
+
+	t.Run("leading_empty_arg", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("slq", "--header=false", "--csv", "", "  ", src.Handle+".actor")
+		require.NoError(t, err)
+		require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+	})
+}
+
+// TestCmdSLQ_HandleThenWhitespace verifies that a query starting with a
+// bare handle followed by a newline or tab, rather than a space, passes
+// the handle check. Previously the check split on spaces only, so it
+// looked up a handle such as "@src\n|" and failed with "unknown source".
+func TestCmdSLQ_HandleThenWhitespace(t *testing.T) {
+	t.Parallel()
+
+	for name, sep := range map[string]string{"newline": "\n", "tab": "\t", "crlf": "\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.Duck)
+
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			err := tr.Exec("slq", "--header=false", "--csv", src.Handle+sep+"| .actor")
+			require.NoError(t, err)
+			require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+		})
+	}
+}
+
+// TestCmdSLQ_CommentEndsAtArg verifies that a `#` comment ends at the end
+// of its query arg. sq joins the args into one line, and a comment runs to
+// the end of the line, so the comment would otherwise hide the args after
+// it, such as a where clause. See:
+// https://github.com/neilotoole/sq/issues/1565
+func TestCmdSLQ_CommentEndsAtArg(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		args     []string
+		wantRows int
+	}{
+		"filter_after_comment":         {args: []string{".actor # note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"filter_after_second_line":     {args: []string{".actor\n# note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"filter_after_comment_empty":   {args: []string{".actor # note", "", "| where(.actor_id < 0)"}, wantRows: 0},
+		"comment_then_filter_then_end": {args: []string{".actor", "# note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"trailing_comment_arg":         {args: []string{".actor", "# note"}, wantRows: sakila.TblActorCount},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.Duck)
+
+			args := append([]string{"slq", "--header=false", "--csv"}, tc.args...)
+			args[3] = src.Handle + args[3]
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, tc.wantRows, len(tr.BindCSV()))
+		})
+	}
+
+	t.Run("comment_arg_then_query", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		require.NoError(t, tr.Exec("slq", "--header=false", "--csv", "# note", src.Handle+".actor"))
+		require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+	})
+
+	t.Run("hash_in_literal_spanning_args", func(t *testing.T) {
+		t.Parallel()
+
+		// The '#' is inside a string literal, not a comment, so the args
+		// are still joined with a space.
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		require.NoError(t, tr.Exec("slq", "--json", `"a #`, `b"`))
+		require.Contains(t, tr.OutString(), `"a # b"`)
+	})
+}
+
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -481,8 +630,17 @@ See: https://github.com/neilotoole/sq/issues/437`,
 			require.NoError(t, tr.Exec("src"))
 			require.Equal(t, sakila.CSVActor, tr.OutString())
 
-			// Test combination of --src and --src.schema
-			const qInfoSchemaActor = `.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor")` //nolint:lll
+			// Test combination of --src and --src.schema.
+			//
+			// The query filters on the default schema as well as the table
+			// name. Tests in other packages run concurrently against the same
+			// database, and some of them briefly create a table named "actor"
+			// in another schema, which an unscoped query would also return.
+			// See: https://github.com/neilotoole/sq/issues/1504
+			qInfoSchemaActor := fmt.Sprintf(
+				`.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor" && .table_schema == %q)`, //nolint:lll
+				tc.defaultSchema,
+			)
 			require.NoError(t, tr.Reset().Exec(
 				"--csv", "-H",
 				"--src", tc.handle,
@@ -979,13 +1137,15 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 }
 
 // TestCmdSLQ_Insert_ClickHouseEscapedColumnNames verifies --insert into
-// ClickHouse columns whose names contain a backslash or backtick.
+// ClickHouse columns whose names contain a backslash, backtick or parenthesis.
 // clickhouse-go reads the column names back out of the batch INSERT statement
 // without decoding escapes. A name like col\q, whose backslash ClickHouse
 // doesn't decode, can still be listed, so partial and reordered inserts work.
 // A name like col\name or a`b can't be listed: the driver omits the column
 // list when all of the table's columns are inserted in table order, and
-// otherwise returns an error. See #1487.
+// otherwise returns an error. See #1487. The same goes for a name whose
+// parentheses clickhouse-go can't parse, such as col)q, while a name such as
+// count(x) can be listed. See #1501.
 func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -1043,6 +1203,68 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			destCols: []string{`col\name`, "plain"},
 			query:    actor1 + `.actor_id:"col\\name"`,
 			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			name:     "parens_full",
+			destCols: []string{"col)q", "f((x))", "f (x)", "plain"},
+			query: actor1 + `.actor_id:"col)q", (.actor_id + 1):"f((x))", ` +
+				`(.actor_id + 2):"f (x)", (.actor_id + 100):plain`,
+			want: []int64{1, 2, 3, 101},
+		},
+		{
+			name:     "paren_partial",
+			destCols: []string{"col)q", "plain"},
+			query:    actor1 + `.actor_id:"col)q"`,
+			wantErr:  `column name "col)q" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "open_paren_partial",
+			destCols: []string{"col(q", "plain"},
+			query:    actor1 + `.actor_id:"col(q"`,
+			wantErr:  `column name "col(q" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "nested_parens_partial",
+			destCols: []string{"f((x))", "plain"},
+			query:    actor1 + `.actor_id:"f((x))"`,
+			wantErr:  `column name "f((x))" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "space_paren_partial",
+			destCols: []string{"f (x)", "plain"},
+			query:    actor1 + `.actor_id:"f (x)"`,
+			wantErr:  `column name "f (x)" can't be used in a partial or reordered column list`,
+		},
+		{
+			// A "(" in one name can pair with a ")" in the next, so the two
+			// names can be listed, and plain gets its default.
+			name:     "parens_paired_across_names_partial",
+			destCols: []string{"open(", "close)", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"open(", (.actor_id + 1):"close)"`,
+			want:     []int64{1, 2, 99},
+		},
+		{
+			// A name on the backslash path (see unknown_escape_full) has its
+			// parentheses counted like any other name's.
+			name:     "unknown_escape_balanced_parens_reordered",
+			destCols: []string{`f\q(x)`, "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"f\\q(x)"`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "unknown_escape_paren_partial",
+			destCols: []string{`col\q)`, "plain"},
+			query:    actor1 + `.actor_id:"col\\q)"`,
+			wantErr:  `column name "col\\q)" can't be used in a partial or reordered column list`,
+		},
+		{
+			// clickhouse-go parses a name whose parentheses balance and nest
+			// at most one level, so it can still be listed.
+			name:     "balanced_parens_reordered",
+			destCols: []string{"count(x)", "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"count(x)"`,
+			want:     []int64{1, 101},
 		},
 	}
 

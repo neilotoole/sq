@@ -8,7 +8,7 @@ import (
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 )
 
-func TestExtractCheckConstraints(t *testing.T) {
+func TestExtractTableDDLInfo_Checks(t *testing.T) {
 	testCases := []struct {
 		name string
 		stmt string
@@ -46,16 +46,21 @@ func TestExtractCheckConstraints(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := sqlparser.ExtractCheckConstraints(tc.stmt)
+			got, err := sqlparser.ExtractTableDDLInfo(tc.stmt)
 			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.want, got.Checks)
 		})
 	}
 }
 
-func TestExtractCheckConstraints_Malformed(t *testing.T) {
-	_, err := sqlparser.ExtractCheckConstraints(`CREATE TABLE this is not valid (((`)
-	require.Error(t, err)
+func TestExtractTableDDLInfo_Malformed(t *testing.T) {
+	for _, stmt := range []string{
+		`CREATE TABLE this is not valid (((`,
+		`NOT A CREATE TABLE`,
+	} {
+		_, err := sqlparser.ExtractTableDDLInfo(stmt)
+		require.Error(t, err, stmt)
+	}
 }
 
 func TestExtractTriggerTimingEvents(t *testing.T) {
@@ -112,12 +117,19 @@ func TestExtractTriggerTimingEvents_Malformed(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestExtractColumnDDLInfo(t *testing.T) {
+func TestExtractTableDDLInfo_Columns(t *testing.T) {
+	// columns returns the Columns of stmt's TableDDLInfo.
+	columns := func(t *testing.T, stmt string) map[string]sqlparser.ColumnDDLInfo {
+		t.Helper()
+		info, err := sqlparser.ExtractTableDDLInfo(stmt)
+		require.NoError(t, err)
+		return info.Columns
+	}
+
 	t.Run("autoincrement", func(t *testing.T) {
-		got, err := sqlparser.ExtractColumnDDLInfo(
+		got := columns(t,
 			`CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)`,
 		)
-		require.NoError(t, err)
 		require.True(t, got["id"].AutoIncrement)
 		require.Empty(t, got["id"].GeneratedExpr)
 		_, hasName := got["name"]
@@ -125,42 +137,34 @@ func TestExtractColumnDDLInfo(t *testing.T) {
 	})
 
 	t.Run("generated_stored", func(t *testing.T) {
-		got, err := sqlparser.ExtractColumnDDLInfo(
+		got := columns(t,
 			`CREATE TABLE t (a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) STORED)`,
 		)
-		require.NoError(t, err)
 		require.Equal(t, "a * 2", got["b"].GeneratedExpr)
 		require.False(t, got["b"].AutoIncrement)
 	})
 
 	t.Run("generated_virtual_short_form", func(t *testing.T) {
-		got, err := sqlparser.ExtractColumnDDLInfo(
+		got := columns(t,
 			`CREATE TABLE t (a INTEGER, b INTEGER AS (a + 1) VIRTUAL)`,
 		)
-		require.NoError(t, err)
 		require.Equal(t, "a + 1", got["b"].GeneratedExpr)
 	})
 
 	t.Run("pk_no_autoincrement", func(t *testing.T) {
 		// A bare INTEGER PRIMARY KEY is a rowid alias, NOT an explicit
 		// AUTOINCREMENT column; it must not be flagged AutoIncrement.
-		got, err := sqlparser.ExtractColumnDDLInfo(
+		got := columns(t,
 			`CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
 		)
-		require.NoError(t, err)
 		require.False(t, got["id"].AutoIncrement, "bare INTEGER PRIMARY KEY is not AUTOINCREMENT")
 		_, hasID := got["id"]
 		require.False(t, hasID, "a column with no DDL-only attributes is omitted from the map")
 	})
 
 	t.Run("none", func(t *testing.T) {
-		got, err := sqlparser.ExtractColumnDDLInfo(`CREATE TABLE t (a INTEGER, b TEXT)`)
-		require.NoError(t, err)
+		got := columns(t, `CREATE TABLE t (a INTEGER, b TEXT)`)
+		require.NotNil(t, got)
 		require.Empty(t, got)
 	})
-}
-
-func TestExtractColumnDDLInfo_Malformed(t *testing.T) {
-	_, err := sqlparser.ExtractColumnDDLInfo(`NOT A CREATE TABLE`)
-	require.Error(t, err)
 }

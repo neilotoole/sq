@@ -1,6 +1,7 @@
 package render
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -108,4 +109,34 @@ func TestRenderQuotedEscapedSelectorsAndAliases(t *testing.T) {
 	orderSQL, err := rc.Renderer.OrderBy(rc, ob)
 	require.NoError(t, err)
 	require.Equal(t, `ORDER BY "a""b"`, orderSQL)
+}
+
+// TestWriteExprFragment verifies that writeExprFragment separates a "-" at
+// the end of the builder from a fragment that starts with "-", since "--"
+// starts a SQL comment. See #1530.
+func TestWriteExprFragment(t *testing.T) {
+	testCases := []struct {
+		fragments []string
+		want      string
+	}{
+		{fragments: []string{`"v"`, "-", "-1"}, want: `"v"- -1`},
+		{fragments: []string{`"v"`, "-", "1"}, want: `"v"-1`},
+		{fragments: []string{`"v"`, "+", "-1"}, want: `"v"+-1`},
+		{fragments: []string{`"v"`, "*", "-1"}, want: `"v"*-1`},
+		{fragments: []string{"-1"}, want: "-1"},
+		{fragments: []string{"2", "-", "-1", "-", "-1"}, want: "2- -1- -1"},
+		{fragments: []string{`'x-'`, "-", "-1"}, want: `'x-'- -1`},
+		{fragments: []string{"-", "-(x)"}, want: "- -(x)"},
+		{fragments: []string{"-", "+1"}, want: "-+1"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(strings.Join(tc.fragments, " "), func(t *testing.T) {
+			var sb strings.Builder
+			for _, frag := range tc.fragments {
+				writeExprFragment(&sb, frag)
+			}
+			require.Equal(t, tc.want, sb.String())
+		})
+	}
 }

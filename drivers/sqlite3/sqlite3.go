@@ -929,7 +929,10 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 		return []string{}, nil
 	}
 
-	tblClause += " AND name NOT LIKE 'sqlite_%'"
+	// SQLite reserves names that start with "sqlite_" for its internal
+	// tables. In LIKE, "_" matches any character, so it's escaped: otherwise
+	// the filter also drops user tables such as "sqlite1data".
+	tblClause += ` AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`
 
 	q := "SELECT name FROM "
 	if schma == "" {

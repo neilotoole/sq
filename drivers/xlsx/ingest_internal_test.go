@@ -180,7 +180,7 @@ func TestInsertSheetRows_Error(t *testing.T) {
 				colIngestMungeFns: []kind.MungeFunc{nil},
 			}
 
-			err := insertSheetRows(ctx, cancelBI, f.bi, tc.iter, sheetTbl)
+			err := insertSheetRows(ctx, cancelBI, f.bi, tc.iter, sheetTbl, nil)
 			require.ErrorIs(t, err, tc.wantErr)
 			require.False(t, f.flushed.Load(), "the inserter must be canceled, not told the input is complete")
 			require.True(t, f.done.Load(), "insertSheetRows must wait for the inserter before returning")

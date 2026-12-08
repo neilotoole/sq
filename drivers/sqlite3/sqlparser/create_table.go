@@ -13,27 +13,13 @@ import (
 )
 
 func parseCreateTableStmt(input string) (*sqlite.Create_table_stmtContext, error) {
-	lex := sqlite.NewSQLiteLexer(antlr.NewInputStream(input))
-	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
-	lexErrs := &antlrErrorListener{name: "lexer"}
-	lex.AddErrorListener(lexErrs)
-
-	p := sqlite.NewSQLiteParser(antlr.NewCommonTokenStream(lex, 0))
-	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
-	parseErrs := &antlrErrorListener{name: "parser"}
-	p.AddErrorListener(parseErrs)
-
-	qCtx := p.Create_table_stmt()
-
-	if err := lexErrs.error(); err != nil {
-		return nil, errz.Err(err)
+	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
+		return p.Create_table_stmt()
+	}, true)
+	if err != nil {
+		return nil, err
 	}
-
-	if err := parseErrs.error(); err != nil {
-		return nil, errz.Err(err)
-	}
-
-	return qCtx.(*sqlite.Create_table_stmtContext), nil
+	return tree.(*sqlite.Create_table_stmtContext), nil
 }
 
 // TableIdent holds an extracted table identifier from a CREATE TABLE

@@ -9,6 +9,8 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
   Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes.
+- Every merge to master also runs the suite under the race detector, which is too slow for the
+  PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
 - Touch `drivers/` or `libsq/files/` and the PR also runs the full Windows suite, about eight
@@ -32,6 +34,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | DB integration (scheduled) | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch      | Every engine at bookends nightly, every version weekly, with coverage | nothing                                           |
 | DB integration (PR)        | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)                                |
 | Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                                           |
+| Fuzz                       | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                     | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                           |
 | CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                                           |
 | CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                           |
 | Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on eight platforms (eleven legs)       | nothing (post-publish canary)                     |
@@ -72,7 +75,9 @@ so a workflow-only PR skips it.
 Pushing again to the same PR cancels the in-flight Main Pipeline run: its `concurrency` group is
 keyed on workflow, event and ref, with `cancel-in-progress` evaluated to true for anything that
 is neither `master` nor a `v*` tag. Master merges and release tags therefore always run to
-completion. `db-pr.yml` cancels superseded runs too, unconditionally, since it only ever runs on
+completion. On master the group is keyed on the commit instead of the ref. A group holds one
+running and one pending run, and a newer run replaces the pending one even without
+`cancel-in-progress`, so with one group for master, a burst of merges skipped a commit. `db-pr.yml` cancels superseded runs too, unconditionally, since it only ever runs on
 a pull request.
 
 `db-pr.yml` computes its selection from the PR's changed files (see
@@ -90,7 +95,8 @@ alive.
 
 Main Pipeline runs the same fast loop it runs on a PR (lint, `test-nix` with `-short` on Linux
 and macOS, `test-windows-smoke`), but without cancel-on-push: every commit that lands on master
-is tested to completion.
+is tested to completion. It also runs `test-race`, which PRs skip (see
+[Main Pipeline](#main-pipeline)).
 
 Format, Site CI and CodeQL site run if their paths changed. Nothing else runs on a master merge:
 no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
@@ -101,17 +107,18 @@ that stays minutes rather than tens of minutes long.
 
 All times UTC.
 
-| Time                      | Workflow                   | What                                               |
-| ------------------------- | -------------------------- | -------------------------------------------------- |
-| 04:00 daily except Monday | DB integration (scheduled) | every engine at bookends, with coverage to Codecov |
-| 05:00 Monday              | DB integration (scheduled) | every engine at every version, with coverage       |
-| 06:23 Tuesday             | Dev Container              | build image; run gen, lint, `-short` tests         |
-| 07:00 daily               | Site data (nightly)        | refresh `site/data/github.toml`, commit if changed |
-| 07:15 daily               | Site Links (nightly)       | lychee external link crawl                         |
-| 09:17 daily               | Main Pipeline              | full suite (no `-short`) on Linux, macOS, Windows  |
-| 09:37 daily               | Coverage                   | full suite with coverage to Codecov                |
-| 10:36 daily               | CodeQL                     | Go analysis                                        |
-| 11:00 Friday              | CodeQL site                | JavaScript analysis                                |
+| Time                      | Workflow                   | What                                                                          |
+| ------------------------- | -------------------------- | ----------------------------------------------------------------------------- |
+| 02:41 Sunday              | Fuzz                       | each `libsq` fuzz target for five minutes                                     |
+| 04:00 daily except Monday | DB integration (scheduled) | every engine at bookends, with coverage to Codecov                            |
+| 05:00 Monday              | DB integration (scheduled) | every engine at every version, with coverage                                  |
+| 06:23 Tuesday             | Dev Container              | build image; run gen, lint, `-short` tests                                    |
+| 07:00 daily               | Site data (nightly)        | refresh `site/data/github.toml`, commit if changed                            |
+| 07:15 daily               | Site Links (nightly)       | lychee external link crawl                                                    |
+| 09:17 daily               | Main Pipeline              | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux |
+| 09:37 daily               | Coverage                   | full suite with coverage to Codecov                                           |
+| 10:36 daily               | CodeQL                     | Go analysis                                                                   |
+| 11:00 Friday              | CodeQL site                | JavaScript analysis                                                           |
 
 The nightly skips Monday, because the weekly run an hour later is a superset of it (the same
 legs plus every intermediate version). The Monday 05:00 run is the same workflow; `db-scheduled.yml` distinguishes
@@ -190,6 +197,20 @@ it against a release tag; against a branch it starts and skips every job.
     `tu.SkipNoNetwork` unless that envar is true. It is deliberately narrower than `FULL_RUN`:
     release tags run the full suite, and a flaky external fetch must not be able to block a
     release.
+- `test-race`: the Go suite under the race detector (`go test -race`), on `ubuntu-24.04` only.
+  A racy test usually passes, so without this job races such as #1510 and #1514 went unreported
+  until someone ran `-race` by hand. It runs on master merges, the nightly, tags and dispatch,
+  but not on PRs: with `-short` it took 6m40s, against 2m38s for the Linux `test-nix` leg and
+  4m24s for macOS (measured on #1516), so it would add about two minutes to every PR. Running
+  it on every master merge still ties a race to one commit. To run it on a branch, dispatch the
+  workflow (`gh workflow run main.yml --ref <branch>`, which runs the full suite) or run
+  `make test-race` locally. Same `FULL_RUN` rule as `test-nix`: `-short` on master merges, the
+  full suite nightly, on tags and on dispatch. It passes `-count=1`, because setup-go restores
+  the build cache, which holds test results, and a cached pass would skip the run. The race
+  detector fails a test that races even if its assertions pass, and the `Test output` step
+  counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race found at release
+  time is fixed forward. It runs only the in-repo engines; the external SQL engines' tests in
+  [DB integration](#db-integration) don't use `-race`.
 - `test-windows-smoke`: PRs and master merges only. Builds everything (catching CGO/SQLite
   breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.
@@ -410,7 +431,7 @@ run `sq` on older macOS versions.
 | Channel                                                                                                                                     | Config                       | Job                                    | Secret                                                                      |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
 | GitHub release with archives and checksums                                                                                                  | `.goreleaser.yml` `release:` | `publish`                              | `GH_PAT`                                                                    |
-| Scoop bucket (`neilotoole/sq`)                                                                                                              | `.goreleaser.yml` `scoops:`  | `publish`                              | `GH_PAT`                                                                    |
+| Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`                              | `GH_PAT`                                                                    |
 | apk, deb, rpm, termux.deb, archlinux packages                                                                                               | `.goreleaser.yml` `nfpms:`   | `publish`                              |                                                                             |
 | Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`                              | `FURY_TOKEN`                                                                |
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`                              | `AUR_PRIVATE_KEY`                                                           |
@@ -468,12 +489,13 @@ Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq vers
 tag. The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
 Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
 check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
-which Homebrew's maintainers bump some time after the release. Void Linux and Nix are the two
-exceptions to the version check: Void's package is updated by hand, and nixpkgs packages a
-release some time after it ships, so those legs only assert that `sq` runs. The Nix leg runs in
-`nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path. The
-Scoop job retries for up to 20 minutes, because the bucket manifest is bumped by `publish` in the
-same pipeline.
+which Homebrew's maintainers bump some time after the release. Void Linux, Nix and Scoop are the
+three exceptions to the version check: Void's package is updated by hand, nixpkgs packages a
+release some time after it ships, and the Scoop job installs from Scoop's `main` bucket, which
+Scoop's Excavator workflow updates by polling our GitHub releases every 4 hours, so it can lag a
+release by up to about 4 hours. Those legs only assert that `sq` runs. The Nix leg
+runs in `nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path.
+The deprecated `neilotoole/sq` Scoop bucket that `publish` still bumps is not tested.
 
 `main.yml` calls it three times, with the `channels` and `registry` inputs: `test-install`
 (`packages`, every job but the Docker one) after `publish`; `test-install-docker-ghcr` (`docker`,
@@ -501,6 +523,7 @@ blocked release. A manual dispatch runs every job.
   provenance and an SPDX SBOM on both registries, verified in the same job that pushes them.
   See [Channels](#channels).
 - **Coverage**: see [Coverage](#coverage).
+- **Fuzzing**: see [Fuzzing](#fuzzing).
 
 ## Coverage
 
@@ -539,6 +562,53 @@ never a gate and never runs on PRs: the Codecov checks are informational.
 - **Code built only for other platforms.** Coverage runs on Linux, where files such as
   `libsq/core/termz/termz_windows.go` are not compiled. They are absent from the report rather
   than counted as missed.
+
+## Fuzzing
+
+The `libsq` functions that parse user-supplied strings have Go native fuzz tests (`testing.F`,
+[#1537](https://github.com/neilotoole/sq/issues/1537)). `libsq` is meant to be usable as a
+library, so these parsers must return a result or an error for any input string, never panic or
+hang. Each target checks that, plus the function's own invariants:
+
+| Package                 | Target                   | Checks, beyond no panic                                                              |
+| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
+| `libsq/ast`             | `FuzzParse`              | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query        |
+| `libsq/ast`             | `FuzzParseCatalogSchema` | `catalog.schema` round-trips when re-quoted                                          |
+| `libsq/ast`             | `FuzzJoinQueryArgs`      | joining query args matches re-lexing the whole query for each arg                    |
+| `libsq/source/location` | `FuzzParse`              | no password or secret query value in `Parse` errors or in redacted output            |
+| `libsq/source`          | `FuzzHandle`             | validators agree; specific diagnoses; `ParseTableHandle` output round-trips          |
+| `libsq/source`          | `FuzzSuggestHandle`      | the handle suggested for any location is valid and not taken                         |
+| `libsq/core/secret`     | `FuzzPlaceholders`       | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders      |
+| `libsq/core/secret`     | `FuzzExpand`             | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact |
+| `libsq/core/stringz`    | `FuzzStringLiteral`      | SLQ string literal encoding round-trips                                              |
+| `libsq/core/stringz`    | `FuzzParseBool`          | round-trips                                                                          |
+| `libsq/core/timez`      | `FuzzParseTime`          | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to        |
+| `libsq/core/datasize`   | `FuzzParseString`        | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                |
+| `libsq/core/options`    | `FuzzOptProcess`         | `Get` agrees on raw and processed values; processing again changes nothing           |
+
+Each target sits next to the table test it is seeded from, sharing that test's case table, so
+`go test` runs every seed as an ordinary test case on every PR. Only the scheduled **Fuzz**
+workflow (`fuzz.yml`, Sunday 02:41 UTC) runs the fuzzing engine: [`scripts/fuzz.sh`](../scripts/fuzz.sh)
+finds every `Fuzz*` under `./libsq` with `go test -list` (skipping the vendored go-udiff copy)
+and runs each for five minutes. The engine's corpus of interesting inputs (`GOCACHE/fuzz`) is
+cached between runs, so each week continues where the last left off. It is saved even when a
+target fails. A manual dispatch takes the time per target as an input; targets run one after
+another, so the whole run takes that times the number of targets.
+
+`make fuzz` runs the same script locally, one minute per target; `FUZZTIME=10s make fuzz`
+shortens it. To fuzz one target:
+
+```sh
+go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 2m ./libsq/ast
+```
+
+When a target fails, Go writes the input to `<package>/testdata/fuzz/<FuzzName>/`, and the
+workflow uploads the new files as the `fuzz-failures` artifact. Copy the file into the same path
+in a checkout and `go test` on that package reproduces the failure. Fix the bug and commit the
+file with the fix: from then on it runs as a regression case in every `go test`.
+
+To add a target, put the `Fuzz*` function in the package that owns the parser, next to its table
+test, and seed it from that table. The script and the workflow pick it up without changes.
 
 ## Site CI
 
@@ -618,14 +688,19 @@ a check that never runs.
 
 The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
 run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` all succeed, and `docker-publish-hub` needs `docker-publish`. `test-install`,
-`test-install-docker-ghcr`, `test-install-docker-hub` and the site publish are downstream of the
-publish jobs and gate nothing.
+`db-release` all succeed, and `docker-publish-hub` needs `docker-publish`. `test-race` is not in
+that chain. `test-install`, `test-install-docker-ghcr`, `test-install-docker-hub` and the site
+publish are downstream of the publish jobs and gate nothing.
 
 ## Troubleshooting
 
 - **`lint` fails on Go import grouping.** Run `make fmt` and commit. Build, vet and golangci-lint
   do not catch this; only the `fmt-go-imports.sh` step does.
+- **`test-race` fails with `WARNING: DATA RACE`.** The report shows two stacks: the access that
+  raced and the earlier one it conflicts with. Fix the race; don't skip the test (see the
+  flaky-test rule in [`AGENTS.md`](../AGENTS.md#flaky-tests)). The failing test is often the
+  victim, not the cause: #1510's `getOutputConfig` race surfaced in a `drivers/xlsx` test.
+  Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
 - **A DB leg dies with "no space left on device".** The `Free disk space` step should prevent

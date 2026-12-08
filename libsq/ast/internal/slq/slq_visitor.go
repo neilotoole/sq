@@ -7,8 +7,8 @@ import "github.com/antlr4-go/antlr/v4"
 type SLQVisitor interface {
 	antlr.ParseTreeVisitor
 
-	// Visit a parse tree produced by SLQParser#stmtList.
-	VisitStmtList(ctx *StmtListContext) interface{}
+	// Visit a parse tree produced by SLQParser#statement.
+	VisitStatement(ctx *StatementContext) interface{}
 
 	// Visit a parse tree produced by SLQParser#query.
 	VisitQuery(ctx *QueryContext) interface{}

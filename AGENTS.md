@@ -64,6 +64,8 @@ make deps        # install dev deps (bun packages + Go modules)
 make all         # gen + fmt + lint + test + build + install
 make test        # run all tests (may require Docker for SQL driver tests)
 make test-short  # skip long-running / container-backed tests
+make test-race   # -short tests under the race detector (CI: master merges + nightly, not PRs)
+make fuzz        # fuzz each libsq parser for FUZZTIME (default 1m); CI: weekly
 make fmt         # goimports-reviser (Go imports) + dprint fmt (everything else)
 make fmt-check   # dprint check (read-only; verify formatting)
 make lint        # golangci-lint + shellcheck + dprint check + biome (site JS)
