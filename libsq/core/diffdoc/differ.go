@@ -24,6 +24,10 @@ type Differ struct {
 // the [Doc] to be populated, and fn populates the [Doc]. The cancelFn arg to fn
 // must only be invoked in the event of an error; it must not be invoked on the
 // happy path.
+//
+// [Execute] waits for fn to return, so fn must not leave work running when it
+// returns, and on the happy path it must return without waiting for ctx to be
+// canceled: Execute cancels ctx only if there's an error.
 func NewDiffer(doc Doc, fn func(ctx context.Context, cancelFn func(error))) *Differ {
 	return &Differ{doc: doc, fn: fn}
 }
