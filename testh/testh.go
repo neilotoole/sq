@@ -5,6 +5,7 @@ package testh
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -332,7 +333,8 @@ func (h *Helper) Add(src *source.Source) *source.Source {
 // which should be set to a value like postgres://sakila:p_ssW0rd@localhost:5432/sakila.
 // Similarly, @sakila_or reads from SQ_TEST_SRC__SAKILA_OR, set to a value
 // like oracle://sakila:p_ssW0rd@localhost:1521/SAKILA.
-// If the envar is not set, the test calling this method will be skipped.
+// If the envar is not set, or under go test -short, the test calling this
+// method will be skipped.
 //
 // If envar SQ_TEST_DIFFDB is true, DiffDB is run on each shared
 // container-backed source returned by Source (see externalHandles).
@@ -379,16 +381,10 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	// databases, etc.).
 	h.init()
 
-	// If the handle refers to an external database, we will skip
-	// the test if the envar for the handle is not set.
-	// This includes sakila external sources and other external test sources like ClickHouse.
-	if stringz.InSlice(externalHandles(), handle) {
-		// Skip the test if the envar for the handle is not set
-		handleEnvar := "SQ_TEST_SRC__" + strings.ToUpper(strings.TrimPrefix(handle, "@"))
-		if envar, ok := os.LookupEnv(handleEnvar); !ok || strings.TrimSpace(envar) == "" {
-			h.T.Skipf("Skip test %s because envar {%s} for {%s} is not set",
-				h.T.Name(), handleEnvar, handle)
-		}
+	// Skip the test if handle refers to an external database that isn't
+	// available to this run: under -short, or when its envar is unset.
+	if reason := externalSkipReason(handle, testing.Short()); reason != "" {
+		h.T.Skipf("Skip test %s because %s", h.T.Name(), reason)
 	}
 
 	if h.coll == nil {
@@ -481,6 +477,28 @@ func externalHandles() []string {
 	return append(sakila.SQLAllExternal(), "@clickhouse_test")
 }
 
+// externalSkipReason returns why the external test source handle is
+// unavailable to the test run, or empty if it is available. A handle that
+// isn't one of externalHandles is always available. An external handle is
+// unavailable if short is true (that is, under go test -short), or if the
+// handle's SQ_TEST_SRC__* envar is unset or blank.
+func externalSkipReason(handle string, short bool) string {
+	if !stringz.InSlice(externalHandles(), handle) {
+		return ""
+	}
+
+	if short {
+		return fmt.Sprintf("{%s} is an external database and -short is true", handle)
+	}
+
+	handleEnvar := "SQ_TEST_SRC__" + strings.ToUpper(strings.TrimPrefix(handle, "@"))
+	if envar, ok := os.LookupEnv(handleEnvar); !ok || strings.TrimSpace(envar) == "" {
+		return fmt.Sprintf("envar {%s} for {%s} is not set", handleEnvar, handle)
+	}
+
+	return ""
+}
+
 // envDiffDB is the envar that, if true, makes Helper.Source run DiffDB on
 // each shared container-backed test source (see externalHandles).
 const envDiffDB = "SQ_TEST_DIFFDB"
@@ -497,27 +515,14 @@ func (h *Helper) maybeDiffDB(src *source.Source) {
 	h.DiffDB(src)
 }
 
-// SourceConfigured returns true if the source is configured. Note
-// that Helper.Source skips the test if the source is not configured: that
-// is to say, if the source location requires population via an envar, and
-// the envar is not set. For example, for the PostgreSQL source @sakila_pg,
-// the envar SQ_TEST_SRC__SAKILA_PG is required. SourceConfigured tests
-// if that envar is set.
+// SourceConfigured returns true if the source is available to the test
+// run. Helper.Source skips the test if it is not. Embedded and file-based
+// sources are always available. An external database source is not
+// available under go test -short, or if its location envar is not set. For
+// example, the PostgreSQL source @sakila_pg requires the envar
+// SQ_TEST_SRC__SAKILA_PG.
 func (h *Helper) SourceConfigured(handle string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if !stringz.InSlice(externalHandles(), handle) {
-		// Non-SQL and SQLite sources are always available.
-		return true
-	}
-
-	handleEnvar := "SQ_TEST_SRC__" + strings.ToUpper(strings.TrimPrefix(handle, "@"))
-	if envar, ok := os.LookupEnv(handleEnvar); !ok || strings.TrimSpace(envar) == "" {
-		return false
-	}
-
-	return true
+	return externalSkipReason(handle, testing.Short()) == ""
 }
 
 // NewCollection is a convenience function for building a

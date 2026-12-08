@@ -1,6 +1,8 @@
 package testh
 
 import (
+	"flag"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -100,4 +102,49 @@ func TestSweepStaleScratchTables_OffByDefault(t *testing.T) {
 			require.False(t, registered, "sweep ran with %s=%q", envScratchSweep, val)
 		})
 	}
+}
+
+// TestExternalSkipReason verifies that an external test source is unavailable
+// under -short even when its envar is set, so that go test -short never
+// reaches the container-backed databases. See gh #1596.
+func TestExternalSkipReason(t *testing.T) {
+	const envar = "SQ_TEST_SRC__SAKILA_PG"
+
+	t.Setenv(envar, "postgres://sakila:p_ssW0rd@localhost:1/sakila")
+	require.Empty(t, externalSkipReason(sakila.Pg, false))
+	require.Contains(t, externalSkipReason(sakila.Pg, true), "-short")
+
+	t.Setenv(envar, " ")
+	require.Contains(t, externalSkipReason(sakila.Pg, false), envar)
+	require.Contains(t, externalSkipReason(sakila.Pg, true), "-short")
+
+	// Embedded and file-based sources are always available.
+	for _, handle := range []string{sakila.SL3, sakila.Duck, sakila.CSVActor} {
+		require.Empty(t, externalSkipReason(handle, false), handle)
+		require.Empty(t, externalSkipReason(handle, true), handle)
+	}
+}
+
+// TestHelper_SourceConfigured_Short verifies that Helper.SourceConfigured
+// reports an external source as unavailable under -short, even when its
+// envar is set. See gh #1596.
+func TestHelper_SourceConfigured_Short(t *testing.T) {
+	// Point the envar at a closed port: if the source were used, the test
+	// would fail with a connection error rather than reach a real database.
+	t.Setenv("SQ_TEST_SRC__SAKILA_PG", "postgres://sakila:p_ssW0rd@localhost:1/sakila")
+
+	setShort := func(v bool) {
+		require.NoError(t, flag.Set("test.short", strconv.FormatBool(v)))
+	}
+	wasShort := testing.Short()
+	t.Cleanup(func() { setShort(wasShort) })
+
+	th := New(t)
+
+	setShort(false)
+	require.True(t, th.SourceConfigured(sakila.Pg))
+
+	setShort(true)
+	require.False(t, th.SourceConfigured(sakila.Pg))
+	require.True(t, th.SourceConfigured(sakila.SL3))
 }

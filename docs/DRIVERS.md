@@ -186,18 +186,19 @@ A handle names an engine, not a driver. If your driver serves more than one engi
 own handle, as the `mysql` driver's MySQL and MariaDB have `sakila.My` and `sakila.Maria`, and run
 the driver's tests as a subtest per handle.
 
-Integration tests that require a running database should use [`tu.SkipShort(t, true)`](../testh/tu/skip.go)
-to skip when running in short mode (`go test -short`):
+An integration test gets its database from `th.Source`, which skips the test when running in short
+mode (`go test -short`), or when the handle's `SQ_TEST_SRC__*` envar is unset. Use
+`th.SourceConfigured` to check first, for example to build the list of handles a test runs against:
 
 ```go
 func TestSmoke(t *testing.T) {
-    tu.SkipShort(t, true)
-
     th := testh.New(t)
-    src := th.Source(sakila.CH)
+    src := th.Source(sakila.CH) // Skips under -short, or if SQ_TEST_SRC__SAKILA_CH is unset.
     // ... test code
 }
 ```
+
+Mark other long-running tests with [`tu.SkipShort(t, true)`](../testh/tu/skip.go).
 
 #### Oracle (optional)
 
@@ -217,7 +218,7 @@ regression runs, for example:
 
 ```shell
 go test ./libsq/driver/... -run 'Oracle|SourceMetadata_Oracle'
-go test ./drivers/oracle/... -short
+go test ./drivers/oracle/...
 ```
 
 ### SQL drivers
