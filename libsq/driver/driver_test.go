@@ -908,7 +908,7 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
-			th, src, drvr, _, db := testh.NewWith(t, handle)
+			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
@@ -920,27 +920,39 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 			err := drvr.AlterTableAddColumn(th.Context, db, tbl, wantCol, wantKind)
 			require.NoError(t, err)
 
-			// The query names the columns rather than using "SELECT *": under
-			// concurrent writes, the rqlite server can expand "*" to the
-			// columns from before the ALTER. See #1594.
-			sink, err := th.QuerySQL(src, nil, "SELECT "+strings.Join(wantCols, ", ")+" FROM "+tbl)
-			require.NoError(t, err)
-
-			gotCols := sink.RecMeta.Names()
-			// Oracle returns identifier names in their stored case (upper for
-			// unquoted), so column-name comparisons are case-insensitive.
-			if drvr.DriverMetadata().Type == drivertype.Oracle {
-				require.Len(t, gotCols, len(wantCols))
-				for i := range gotCols {
-					require.True(t, strings.EqualFold(wantCols[i], gotCols[i]),
-						"col name got %q want ~%q", gotCols[i], wantCols[i])
+			// requireColNames requires that got is wantCols. Oracle returns
+			// identifier names in their stored case (upper for unquoted), so
+			// the comparison is case-insensitive there.
+			requireColNames := func(got []string) {
+				t.Helper()
+				if drvr.DriverMetadata().Type != drivertype.Oracle {
+					require.Equal(t, wantCols, got)
+					return
 				}
-			} else {
-				require.Equal(t, wantCols, gotCols)
+				require.Len(t, got, len(wantCols))
+				for i := range got {
+					require.True(t, strings.EqualFold(wantCols[i], got[i]),
+						"col name got %q want ~%q", got[i], wantCols[i])
+				}
 			}
 
-			gotKinds := sink.RecMeta.Kinds()
-			require.Equal(t, wantKinds, gotKinds)
+			// The table's columns, in order, with no others, from its
+			// metadata. It's not read with "SELECT *": under concurrent
+			// writes, the rqlite server can expand "*" to the columns from
+			// before the ALTER. See #1594.
+			md, err := grip.TableMetadata(th.Context, tbl)
+			require.NoError(t, err)
+			mdCols := make([]string, len(md.Columns))
+			for i, col := range md.Columns {
+				mdCols[i] = col.Name
+			}
+			requireColNames(mdCols)
+
+			// The new column's kind, as the driver reads it from a query.
+			sink, err := th.QuerySQL(src, nil, "SELECT "+strings.Join(wantCols, ", ")+" FROM "+tbl)
+			require.NoError(t, err)
+			requireColNames(sink.RecMeta.Names())
+			require.Equal(t, wantKinds, sink.RecMeta.Kinds())
 		})
 	}
 }
