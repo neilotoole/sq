@@ -131,8 +131,9 @@ func TestExternalSkipReason(t *testing.T) {
 // -short, even when its envar is set, and that Helper.Source skips the test.
 // See gh #1596.
 func TestHelper_Short(t *testing.T) {
-	// Point the envar at a closed port: if the source were used, the test
-	// would fail with a connection error rather than reach a real database.
+	// Configure @sakila_pg. The test never connects to it, so the DSN only
+	// needs to be non-empty; the closed port 1 keeps it from reaching a real
+	// database if that ever changes.
 	t.Setenv("SQ_TEST_SRC__SAKILA_PG", "postgres://sakila:p_ssW0rd@localhost:1/sakila")
 	// Use the in-repo test config, which defines @sakila_pg: a custom config
 	// named by the envar might not.
