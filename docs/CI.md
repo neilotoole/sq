@@ -487,7 +487,9 @@ runs that tag's own, older workflow.
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
 on eight platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
 Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq version` reports the
-tag. The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+tag. The `install.sh` jobs run the `install.sh` attached to the tag's release, the file
+`sq.io/install.sh` serves once that release is the latest (see
+[`docs/RELEASING.md`](./RELEASING.md#installsh)). The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
 Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
 check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
 which Homebrew's maintainers bump some time after the release. Void Linux, Nix and Scoop are the

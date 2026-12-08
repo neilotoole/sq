@@ -116,6 +116,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1365]: JSON output writes an invalid UTF-8 byte in a string as the replacement character `�`
   itself, instead of the escape `\ufffd`, as Go's `encoding/json` does. Both decode to the same
   string.
+- [#1442]: [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the
+  `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
+  changes to the script ship with a release.
 
 ### Fixed
 
@@ -125,6 +128,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1601]: An SLQ query with characters that no token accepts, such as the non-ASCII bare name
   `.日本`, reported several errors: the first blamed the `.`, and the last was a spurious
   `unexpected end of input`. It now reports one error, `unexpected '日本'`, at those characters.
+- [#1542]: The SLQ error caret now lines up after wide characters such as CJK and after tabs, and
+  a wide token is underlined across all of its columns.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -304,6 +309,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   command that writes to a SQLite source whose file doesn't exist now fails this way when it's given
   `--src.schema`, such as `sq sql --src @new --src.schema main 'CREATE TABLE t (x INT)'`. DuckDB
   already behaved this way.
+- [#1442]: On Debian-based and RPM-based systems,
+  [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` only from the `sq`
+  package repository, and on RPM-based systems `yum` now verifies the repository's signature.
+  Previously, if the repository couldn't be reached, it could install the distribution's unrelated
+  `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures. Rerunning
+  `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
+  signing key.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2148,6 +2160,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1442]: https://github.com/neilotoole/sq/issues/1442
 [#1444]: https://github.com/neilotoole/sq/issues/1444
 [#1446]: https://github.com/neilotoole/sq/issues/1446
 [#1457]: https://github.com/neilotoole/sq/issues/1457
@@ -2170,6 +2183,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1530]: https://github.com/neilotoole/sq/issues/1530
 [#1537]: https://github.com/neilotoole/sq/issues/1537
 [#1540]: https://github.com/neilotoole/sq/issues/1540
+[#1542]: https://github.com/neilotoole/sq/issues/1542
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [#1560]: https://github.com/neilotoole/sq/issues/1560
 [#1561]: https://github.com/neilotoole/sq/issues/1561
