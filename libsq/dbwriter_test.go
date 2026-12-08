@@ -15,8 +15,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -235,15 +237,32 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 	src := th.Source(sakila.SL3)
 	srcGrip := th.Open(src)
 
+	// badSrc has an INTEGER column holding a text value, so a query of it
+	// runs, and its first row then fails to scan into an int64. The query
+	// fails after it has returned a row, unlike a query of a table that
+	// doesn't exist, so this case fails if QuerySQL opens the writer before
+	// it scans the first row.
+	badSrc := &source.Source{
+		Handle:   "@bad_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+	}
+	_, err := th.OpenDB(badSrc).ExecContext(ctx,
+		`CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
+	require.NoError(t, err)
+	badGrip := th.Open(badSrc)
+
 	testCases := []struct {
 		name     string
+		grip     driver.Grip
 		query    string
 		wantErr  bool
 		wantRows int64
 	}{
-		{name: "query_error", query: "SELECT * FROM no_such_table", wantErr: true},
-		{name: "rows", query: "SELECT * FROM actor LIMIT 3", wantRows: 3},
-		{name: "no_rows", query: "SELECT * FROM actor WHERE 1 = 0"},
+		{name: "query_error", grip: srcGrip, query: "SELECT * FROM no_such_table", wantErr: true},
+		{name: "first_row_scan_error", grip: badGrip, query: "SELECT x FROM src", wantErr: true},
+		{name: "rows", grip: srcGrip, query: "SELECT * FROM actor LIMIT 3", wantRows: 3},
+		{name: "no_rows", grip: srcGrip, query: "SELECT * FROM actor WHERE 1 = 0"},
 	}
 
 	for _, tc := range testCases {
@@ -259,7 +278,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 
 			w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16,
 				libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
-			err = libsq.QuerySQL(ctx, srcGrip, nil, w, nil, tc.query)
+			err = libsq.QuerySQL(ctx, tc.grip, nil, w, nil, tc.query)
 			if tc.wantErr {
 				require.Error(t, err)
 				require.Zero(t, opens, "dest must not be opened when the query fails")
@@ -273,4 +292,19 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 			require.Equal(t, tc.wantRows, written)
 		})
 	}
+}
+
+// TestLazyDBWriter_nilGrip verifies that DBWriter.Open returns an error,
+// rather than panicking, when openDest returns neither a grip nor an error.
+func TestLazyDBWriter_nilGrip(t *testing.T) {
+	th := testh.New(t)
+	srcGrip := th.Open(th.Source(sakila.SL3))
+
+	openDest := func(context.Context) (driver.Grip, error) { return nil, nil } //nolint:nilnil
+	w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16)
+	err := libsq.QuerySQL(th.Context, srcGrip, nil, w, nil, "SELECT * FROM actor LIMIT 1")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no destination grip")
+	_, err = w.Wait()
+	require.NoError(t, err)
 }
