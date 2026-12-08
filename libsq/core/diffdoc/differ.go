@@ -3,7 +3,6 @@ package diffdoc
 import (
 	"context"
 	"io"
-	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -81,21 +80,14 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	ctx, cancelFn = context.WithCancelCause(ctx)
 	defer func() { cancelFn(err) }()
 
-	// The differs cancel ctx via differCancelFn, which records the cause as
-	// differErr if that differ's cancellation was the first: nothing else had
-	// canceled ctx, neither another differ, nor Execute, nor ctx's parent. Then
-	// the differ's error is returned even if it arrives after the output has
-	// been copied. A cancellation that comes after another one, such as a
-	// differ's context error after ctx's parent was canceled, isn't recorded.
-	var (
-		differErrMu sync.Mutex
-		differErr   error
-	)
+	// The differs cancel ctx via differCancelFn, which tags the cause as a
+	// differ's. Only the first cancellation of ctx takes effect, so after the
+	// differs return, the tag on context.Cause(ctx) tells whether a differ's
+	// cancellation was the one that took effect, rather than that of ctx's
+	// parent, or Execute's: see below.
 	differCancelFn := func(cause error) {
-		differErrMu.Lock()
-		defer differErrMu.Unlock()
-		if cause != nil && ctx.Err() == nil {
-			differErr = cause
+		if cause != nil {
+			cause = &differCause{err: cause}
 		}
 		cancelFn(cause)
 	}
@@ -141,7 +133,7 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		// the cancellation can seal the context error into its doc. If that doc
 		// is read first, err is the context error: report the cause instead.
 		if cause := context.Cause(ctx); cause != nil {
-			err = cause
+			err = untagDifferCause(cause)
 		}
 	}
 
@@ -156,12 +148,31 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	if err == nil {
 		// A differ can report an error via cancelFn after its doc has been
 		// read, so the copy succeeded. But if ctx's parent was canceled after
-		// the output was complete, that isn't a failure: differErr is only set
-		// by a differ that canceled ctx first.
-		differErrMu.Lock()
-		err = differErr
-		differErrMu.Unlock()
+		// the output was complete, that isn't a failure: only a differ's
+		// cancellation that took effect is reported.
+		if dc, ok := context.Cause(ctx).(*differCause); ok { //nolint:errorlint // The cause itself, not one it wraps.
+			err = dc.err
+		}
 	}
 
 	return n > 0, err
+}
+
+// differCause wraps the cause of a differ's cancellation of the context that
+// [Execute] passes to the differs. It reads as the cause it wraps.
+type differCause struct {
+	err error
+}
+
+func (c *differCause) Error() string { return c.err.Error() }
+
+func (c *differCause) Unwrap() error { return c.err }
+
+// untagDifferCause returns the cause that err wraps, if err is a
+// [differCause], or else err.
+func untagDifferCause(err error) error {
+	if dc, ok := err.(*differCause); ok { //nolint:errorlint // The cause itself, not one it wraps.
+		return dc.err
+	}
+	return err
 }
