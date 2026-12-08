@@ -17,7 +17,7 @@ import (
 	_ "github.com/mattn/go-sqlite3" // Import for side effect of loading the driver
 	"github.com/shopspring/decimal"
 
-	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
+	"github.com/neilotoole/sq/drivers/sqlite3/sl3shared"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -309,22 +309,12 @@ func (d *driveri) Renderer() *render.Renderer {
 
 // CopyTable implements driver.SQLDriver.
 //
-// The implementation reads the source table's CREATE statement from
-// sqlite_master, extracts the table identifier (with byte offsets) via
-// the shared sqlparser package, and substitutes the destination name in
-// place. Self-referential foreign keys (REFERENCES <src>(...) inside
-// the same CREATE TABLE) are also rewritten to point at the destination
-// so the destination's FKs resolve against itself rather than the
-// source. Cross-table FKs (REFERENCES other(...) where other != src)
-// are left untouched.
-//
-// The source table's companion objects (indexes and triggers, which
-// live as separate sqlite_master rows) are also copied (gh758), with
-// each companion renamed to "<orig-name>_<dest-table>" because index
-// and trigger names are schema-global in SQLite. Companions are created
-// after the data copy so that copied triggers don't fire on (or mutate)
-// the rows being copied. See copyTableCompanionDDL for the rewrite
-// details and limitations.
+// The destination is created from the source table's own CREATE TABLE
+// statement, with the source's indexes and triggers (gh758) renamed to
+// "<orig-name>_<dest-table>". The companions are created after the data
+// copy so that copied triggers don't fire on (or mutate) the rows being
+// copied. All the DDL is built before the first write, so a failure to
+// build it leaves nothing behind. See sl3shared.BuildCopyTableDDL.
 func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	fromTbl, toTbl tablefq.T, copyData bool,
 ) (int64, error) {
@@ -333,76 +323,12 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 	//  CREATE TABLE copied AS SELECT * FROM mytable WHERE 0
 	// However, this does not keep the type information as desired. Thus
 	// we need to do something more complicated.
-
-	// First we get the original CREATE TABLE statement. The name is
-	// matched case-insensitively, as SQLite resolves identifiers (gh1311).
-	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT sql FROM %s WHERE type='table' AND name = ? COLLATE NOCASE",
-		masterTbl.Render(stringz.DoubleQuote))
-	var ogTblCreateStmt string
-	err := db.QueryRowContext(ctx, q, fromTbl.Table).Scan(&ogTblCreateStmt)
+	ddl, err := sl3shared.BuildCopyTableDDL(ctx, db, fromTbl, toTbl)
 	if err != nil {
-		return 0, errw(err)
+		return 0, errz.Wrap(errw(err), "sqlite3: copy table")
 	}
 
-	// Extract the table identifier (with byte offsets) from the
-	// CREATE TABLE statement. Offsets let us splice the new identifier
-	// without strings.Replace, which is fragile when the identifier
-	// recurs elsewhere in the DDL (CHECK exprs, default literals, etc.).
-	ogIdent, err := sqlparser.ExtractTableIdentFromCreateTableStmt(ogTblCreateStmt)
-	if err != nil {
-		return 0, errz.Wrap(err, "sqlite3: copy table")
-	}
-
-	identStart := ogIdent.TableOffset
-	if ogIdent.SchemaOffset >= 0 {
-		identStart = ogIdent.SchemaOffset
-	}
-	identEnd := ogIdent.TableOffset + len(ogIdent.RawTable)
-	destQuoted := toTbl.Render(stringz.DoubleQuote)
-
-	edits := []sqlparser.Edit{{
-		Start:       identStart,
-		End:         identEnd,
-		Replacement: destQuoted,
-	}}
-
-	// Rewrite self-FKs so the destination's REFERENCES point at itself
-	// rather than the source (gh759). Cross-table FKs are left alone.
-	// SQLite's foreign_table grammar rule is a single any_name (no
-	// schema qualification permitted), so the replacement here is the
-	// destination's bare table token even when destQuoted carries a
-	// "schema"."table" prefix for the CREATE TABLE identifier edit.
-	destTableQuoted := stringz.DoubleQuote(toTbl.Table)
-	fkRefs, err := sqlparser.ExtractForeignTableRefsFromCreateTableStmt(ogTblCreateStmt)
-	if err != nil {
-		return 0, errz.Wrap(err, "sqlite3: copy table")
-	}
-	for _, r := range fkRefs {
-		if !sqlparser.EqualIdent(r.Table, ogIdent.Table) {
-			continue
-		}
-		edits = append(edits, sqlparser.Edit{
-			Start:       r.TableOffset,
-			End:         r.TableOffset + len(r.RawTable),
-			Replacement: destTableQuoted,
-		})
-	}
-
-	destTblCreateStmt, err := sqlparser.ApplyEdits(ogTblCreateStmt, edits)
-	if err != nil {
-		return 0, errz.Wrap(err, "sqlite3: copy table: failed to apply DDL rewrites")
-	}
-
-	// Read and rewrite the companion (index and trigger) DDL up front,
-	// before any writes, so a rewrite failure aborts the copy cleanly.
-	companionStmts, err := copyTableCompanionDDL(ctx, db, fromTbl, toTbl)
-	if err != nil {
-		return 0, err
-	}
-
-	_, err = db.ExecContext(ctx, destTblCreateStmt)
-	if err != nil {
+	if _, err = db.ExecContext(ctx, ddl.CreateTable); err != nil {
 		return 0, errw(err)
 	}
 
@@ -416,76 +342,13 @@ func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB,
 
 	// Companions are created after the data copy: a copied trigger must
 	// not fire on the rows being copied.
-	for _, stmt := range companionStmts {
+	for _, stmt := range ddl.Companions {
 		if _, err = db.ExecContext(ctx, stmt); err != nil {
 			return 0, errw(err)
 		}
 	}
 
 	return affected, nil
-}
-
-// copyTableCompanionDDL reads the DDL of fromTbl's companion objects
-// (indexes and triggers) from sqlite_master and returns each statement
-// rewritten to apply to toTbl. Rows with NULL sql are automatic indexes
-// (e.g. backing a UNIQUE constraint or PRIMARY KEY) that the rewritten
-// CREATE TABLE already recreates, so the query excludes them.
-//
-// Index and trigger names are schema-global in SQLite, so each
-// companion is renamed by appending the destination table name:
-// "<orig-name>_<dest-table>". A trigger's ON <table> target, and any
-// table references in its body that name the source table, are
-// rewritten to the destination; references to other tables are left
-// untouched. See sqlparser.RewriteCreateIndexStmt and
-// sqlparser.RewriteCreateTriggerStmt.
-//
-// The tbl_name match is case-insensitive: a trigger's tbl_name holds the
-// table name as spelled in its ON clause, which may differ in case from
-// fromTbl (gh1311).
-func copyTableCompanionDDL(ctx context.Context, db sqlz.DB,
-	fromTbl, toTbl tablefq.T,
-) ([]string, error) {
-	masterTbl := tablefq.T{Schema: fromTbl.Schema, Table: "sqlite_master"}
-	q := fmt.Sprintf("SELECT name, type, sql FROM %s WHERE tbl_name = ? COLLATE NOCASE "+
-		"AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name",
-		masterTbl.Render(stringz.DoubleQuote))
-	rows, err := db.QueryContext(ctx, q, fromTbl.Table)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
-
-	destTblIdent := stringz.DoubleQuote(toTbl.Table)
-	var stmts []string
-	for rows.Next() {
-		var name, typ, ddl string
-		if err = rows.Scan(&name, &typ, &ddl); err != nil {
-			return nil, errw(err)
-		}
-
-		// The companion lives in the destination table's schema.
-		newIdent := tablefq.T{Schema: toTbl.Schema, Table: name + "_" + toTbl.Table}.
-			Render(stringz.DoubleQuote)
-
-		var rewritten string
-		switch typ {
-		case "index":
-			rewritten, err = sqlparser.RewriteCreateIndexStmt(ddl, newIdent, destTblIdent)
-		case "trigger":
-			rewritten, err = sqlparser.RewriteCreateTriggerStmt(ddl, newIdent, destTblIdent)
-		default:
-			// Unreachable given the query predicate.
-			continue
-		}
-		if err != nil {
-			return nil, errz.Wrapf(err, "sqlite3: copy table: rewrite %s {%s}", typ, name)
-		}
-		stmts = append(stmts, rewritten)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	return stmts, nil
 }
 
 // RecordMeta implements driver.SQLDriver.

@@ -1774,7 +1774,14 @@ func TestDriveri_CopyTable_TriggerDestNameCaptured(t *testing.T) {
 
 	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "cannot retarget at {dst}")
+	require.Contains(t, err.Error(), "a CTE or alias named {dst} would hide the copied table")
+
+	// The DDL is built before the first write, so the failed copy leaves no
+	// destination table.
+	var n int64
+	require.NoError(t, db.QueryRowContext(th.Context,
+		`SELECT count(*) FROM sqlite_master WHERE name = 'dst'`).Scan(&n))
+	require.Zero(t, n)
 }
 
 func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
