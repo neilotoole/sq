@@ -43,8 +43,17 @@ if [ -r /etc/debian_version ] && command_exists apt; then
 
   apt update -y && apt install -y --no-upgrade curl gpg
 
-  # --yes: on a rerun, overwrite the keyring rather than prompt (and fail).
-  curl -fsSL https://apt.fury.io/neilotoole/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/sq.gpg
+  # Fetch and dearmor the key into temporary files, and replace the keyring
+  # only once both steps succeed: on a rerun, a failed download must not leave
+  # an empty keyring, which would break apt update for our repo. The keyring
+  # must be readable by apt (0644); mv within the directory is atomic.
+  key_tmp=$(mktemp)
+  keyring_tmp=$(mktemp /usr/share/keyrings/.sq.gpg.XXXXXX)
+  trap 'rm -f "$key_tmp" "$keyring_tmp"' EXIT
+  curl -fsSL -o "$key_tmp" https://apt.fury.io/neilotoole/gpg.key
+  gpg --dearmor < "$key_tmp" > "$keyring_tmp"
+  chmod 0644 "$keyring_tmp"
+  mv -f "$keyring_tmp" /usr/share/keyrings/sq.gpg
 
   echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *" > /etc/apt/sources.list.d/sq.list
 
