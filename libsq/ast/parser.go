@@ -331,36 +331,41 @@ func resumeAtFailedOnChar(lex *antlr.BaseLexer) bool {
 	return true
 }
 
-// tokenStartCache caches canBeginToken's answer for each rune it's been asked
-// about, so that many lexer errors don't each build a lexer. The answer
-// depends only on the rune, so the cache is shared, and safe for concurrent
-// use.
-var tokenStartCache sync.Map // rune -> bool
-
 // canBeginToken reports whether some token rule of the lexer accepts r as the
 // first character of a token, even if the token needs more characters to
 // complete. It's false for a character, such as '^' or '日', that the lexer
-// rejects as soon as it sees it.
+// rejects as soon as it sees it. Every token of the grammar begins with an
+// ASCII character, so the answer for each is worked out once, by the lexer,
+// and it's false for every other rune: TestCanBeginToken_NonASCII checks
+// that against the lexer.
 func canBeginToken(r rune) bool {
-	if v, ok := tokenStartCache.Load(r); ok {
-		if can, ok := v.(bool); ok {
-			return can
-		}
-	}
+	return r >= 0 && r < utf8.RuneSelf && asciiTokenStarts()[r]
+}
 
+// asciiTokenStarts returns, for each ASCII rune, whether it can begin a
+// token. See canBeginToken.
+var asciiTokenStarts = sync.OnceValue(func() *[utf8.RuneSelf]bool {
+	var starts [utf8.RuneSelf]bool
+	for r := range starts {
+		starts[r] = lexerCanBeginToken(rune(r))
+	}
+	return &starts
+})
+
+// lexerCanBeginToken reports whether the lexer, given r alone, accepts it as
+// the first character of a token. See canBeginToken.
+func lexerCanBeginToken(r rune) bool {
 	lex := slq.NewSLQLexer(antlr.NewInputStream(string(r)))
 	lex.RemoveErrorListeners()
 	first := &firstCharErrListener{DefaultErrorListener: antlr.NewDefaultErrorListener()}
 	lex.AddErrorListener(first)
 	lex.GetAllTokens()
-
-	tokenStartCache.Store(r, !first.rejected)
 	return !first.rejected
 }
 
 // firstCharErrListener records whether the lexer rejected its input's first
 // character without consuming it: that is, whether no token rule begins
-// with that character. See canBeginToken.
+// with that character. See lexerCanBeginToken.
 type firstCharErrListener struct {
 	*antlr.DefaultErrorListener
 	rejected bool

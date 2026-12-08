@@ -4,6 +4,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -242,6 +244,7 @@ func TestTokenize_ResumesAtFailedOnChar(t *testing.T) {
 // allocations are about those for the same input without the error.
 func TestTokenize_LexErrorAllocs(t *testing.T) {
 	big := "@x | .a # " + strings.Repeat("a", 1<<20)
+	_ = Tokenize("^ " + big) // Warm up, so that one-time costs aren't measured.
 	allocs := func(input string) uint64 {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -255,6 +258,8 @@ func TestTokenize_LexErrorAllocs(t *testing.T) {
 		"without error: %d bytes; with error: %d bytes", clean, withErr)
 }
 
+// TestCanBeginToken verifies canBeginToken for runes that begin a token,
+// complete or not, and for runes that no token can begin with.
 func TestCanBeginToken(t *testing.T) {
 	testCases := []struct {
 		r    rune
@@ -273,14 +278,52 @@ func TestCanBeginToken(t *testing.T) {
 		{'1', true},
 		{'=', true},
 		{'!', true},
+		{'\n', true},
+		{'\t', true},
+		{'\r', true},
 		{'^', false},
 		{'?', false},
+		{0, false},
 		{'日', false},
 		{'\u0301', false},
+		{'\u00a0', false},
+		{'\ufffd', false},
+		{'\U0001f600', false},
+		{-1, false},
+		{unicode.MaxRune + 1, false},
 	}
 	for _, tc := range testCases {
 		require.Equal(t, tc.want, canBeginToken(tc.r), "rune %q", tc.r)
-		// Again, from the cache.
-		require.Equal(t, tc.want, canBeginToken(tc.r), "rune %q", tc.r)
 	}
+}
+
+// TestCanBeginToken_NonASCII verifies, against the lexer itself, that no
+// non-ASCII rune can begin a token, which canBeginToken assumes. The grammar
+// would have to change for one to. With -short, it checks a sample: all of
+// Latin-1, and every 97th rune beyond.
+func TestCanBeginToken_NonASCII(t *testing.T) {
+	stride := rune(1)
+	if testing.Short() {
+		stride = 97
+	}
+	for r := rune(utf8.RuneSelf); r <= unicode.MaxRune; r++ {
+		if r > 0xff && (r-0x100)%stride != 0 {
+			continue
+		}
+		if utf8.ValidRune(r) && lexerCanBeginToken(r) {
+			t.Fatalf("rune %U can begin a token: canBeginToken must account for it", r)
+		}
+	}
+}
+
+// TestCanBeginToken_NoAllocs verifies that canBeginToken neither builds a
+// lexer nor keeps anything for a rune it hasn't seen, so that input with many
+// distinct runes doesn't grow a cache.
+func TestCanBeginToken_NoAllocs(t *testing.T) {
+	r := rune(0x4e00)
+	allocs := testing.AllocsPerRun(1000, func() {
+		_ = canBeginToken(r)
+		r++
+	})
+	require.Zero(t, allocs)
 }
