@@ -1078,3 +1078,217 @@ func TestSQL_ReadOnly_Conflict_Preempted(t *testing.T) {
 	require.Equal(t, statBefore.ModTime(), statAfter.ModTime(),
 		"mtime must not change: conflict must be preempted before any open")
 }
+
+// TestCmdSQL_Insert_BadQueryLeavesDestUntouched verifies that a failed
+// "sq sql --insert" doesn't create a missing SQLite destination file
+// (#1599). A query that fails when it runs fails before the destination is
+// opened, and --src.schema with the destination as the source opens it
+// read-only, which doesn't create the file.
+func TestCmdSQL_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	testCases := []struct {
+		name string
+		// args returns the args that follow "sql --insert=@dest.out".
+		args    func(destHandle string) []string
+		wantErr string
+	}{
+		{
+			name:    "runtime_error",
+			args:    func(string) []string { return []string{"--src", src.Handle, "SELECT * FROM no_such_table"} },
+			wantErr: "no such table",
+		},
+		{
+			name: "src_schema_dest_is_src",
+			args: func(destHandle string) []string {
+				return []string{"--src", destHandle, "--src.schema", "main", "SELECT * FROM actor"}
+			},
+			wantErr: "database file does not exist",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(tu.TempDir(t), "dest.db")
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(path),
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
+			args := append([]string{"sql", "--insert=" + dest.Handle + ".out"}, tc.args(dest.Handle)...)
+			err := tr.Exec(args...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantErr)
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestCmdSQL_Insert_SelfMissingFile pins the behavior of a self-insert from
+// a SQLite source whose file doesn't exist: the source is the destination,
+// so it's opened read-write, which creates the file. A query that names no
+// table can seed a new database this way (#1599).
+func TestCmdSQL_Insert_SelfMissingFile(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "new.db")
+	src := source.Source{
+		Handle:   "@new_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(path),
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+	err := tr.Exec("sql", "--src", src.Handle, "--insert="+src.Handle+".out", "SELECT 1 AS x")
+	require.NoError(t, err)
+	require.FileExists(t, path)
+
+	sink, err := th.QuerySQL(&src, nil, "SELECT * FROM out")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+}
+
+// TestCmdInsert_FirstRowScanErrorLeavesDestUntouched verifies that an
+// --insert whose query fails when scanning its first row doesn't create a
+// missing SQLite destination file. The destination is opened only once the
+// first row has been scanned (#1599).
+func TestCmdInsert_FirstRowScanErrorLeavesDestUntouched(t *testing.T) {
+	th := testh.New(t)
+
+	// An INTEGER column holding a text value: the query runs, and the first
+	// row then fails to scan into an int64.
+	src := source.Source{
+		Handle:   "@bad_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+	}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, `CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name string
+		args func(destHandle string) []string
+	}{
+		{
+			name: "sql",
+			args: func(destHandle string) []string {
+				return []string{"sql", "--src", src.Handle, "--insert=" + destHandle + ".out", "SELECT x FROM src"}
+			},
+		},
+		{
+			name: "slq",
+			args: func(destHandle string) []string {
+				return []string{"slq", "--insert=" + destHandle + ".out", src.Handle + ".src"}
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(tu.TempDir(t), "dest.db")
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(path),
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+			err := tr.Exec(tc.args(dest.Handle)...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "bad_int")
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestCmdSQL_Insert_UntypedColumnKeepsValues verifies that --insert into a
+// new table creates a column whose kind the query result doesn't declare as
+// TEXT, and stores the values unchanged. The destination table is created
+// when the insert writer opens, from the result's kinds before any row is
+// converted: converting a row can set the kind of such a column from its
+// value, which here would make the column INTEGER and store '001' as 1.
+func TestCmdSQL_Insert_UntypedColumnKeepsValues(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	dest := source.Source{
+		Handle:   "@dest_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
+	require.NoError(t, tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out",
+		"SELECT 1 AS x UNION ALL SELECT '001'"))
+
+	db := th.OpenDB(&dest)
+	var declType string
+	require.NoError(t, db.QueryRowContext(th.Context,
+		`SELECT type FROM pragma_table_info('out') WHERE name = 'x'`).Scan(&declType))
+	require.Equal(t, "TEXT", declType)
+
+	rows, err := db.QueryContext(th.Context, `SELECT x FROM out ORDER BY rowid`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v string
+		require.NoError(t, rows.Scan(&v))
+		got = append(got, v)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{"1", "001"}, got)
+}
+
+// TestCmdInsert_ServerDestOpenedBeforeQuery verifies that an --insert
+// destination that isn't embedded SQL (SQLite, DuckDB) is opened before the
+// query runs, for both sq sql --insert and sq --insert. So a destination
+// that can't be opened fails before a query that writes to its source has
+// run. Only an embedded SQL destination is opened lazily, since opening it
+// can create its database file (#1599). The destination's location has an
+// invalid port, so opening it fails while parsing the location, without
+// connecting to a database.
+func TestCmdInsert_ServerDestOpenedBeforeQuery(t *testing.T) {
+	th := testh.New(t)
+
+	src := source.Source{
+		Handle:   "@seed_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "seed.db")),
+	}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, `CREATE TABLE seed (x INTEGER); INSERT INTO seed VALUES (1)`)
+	require.NoError(t, err)
+
+	dest := source.Source{
+		Handle:   "@bad_pg_" + stringz.Uniq8(),
+		Type:     drivertype.Pg,
+		Location: "postgres://u:p@127.0.0.1:invalid/sakila",
+	}
+
+	t.Run("sql", func(t *testing.T) {
+		// The query writes to the source. If it ran before the destination
+		// was opened, seed.x would be 42.
+		tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+		err := tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out",
+			"UPDATE seed SET x = 42 RETURNING x")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "invalid port")
+
+		var x int
+		require.NoError(t, db.QueryRowContext(th.Context, "SELECT x FROM seed").Scan(&x))
+		require.Equal(t, 1, x, "the source query must not have run")
+	})
+
+	t.Run("slq", func(t *testing.T) {
+		// An SLQ query can't write, so this query fails when it runs instead:
+		// the error must be the destination's, from before the query ran.
+		tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+		err := tr.Exec("slq", "--insert="+dest.Handle+".out", src.Handle+".no_such_table")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "invalid port")
+		require.NotContains(t, err.Error(), "no such table")
+	})
+}
