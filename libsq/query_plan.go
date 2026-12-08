@@ -45,20 +45,18 @@ const (
 type planChunk struct {
 	segs []*ast.SegmentNode
 
-	// projPos is the index in segs of the chunk's most recent projection,
-	// or -1.
-	projPos int
+	// rangeOffset is the offset of the chunk's row range, if any.
+	rangeOffset int
 
 	// has records which kinds of segment the chunk holds.
 	has [segRange + 1]bool
 
+	// readsSubquery is true if the chunk reads from the chunk before it.
+	readsSubquery bool
+
 	// projPlain is true if the chunk's most recent projection holds only
 	// column selectors without aliases.
 	projPlain bool
-
-	// projAfterNarrow is true if the chunk's most recent projection was
-	// added after a unique or a row range.
-	projAfterNarrow bool
 
 	// projAgg is true if the chunk's most recent projection aggregates, or
 	// numbers the rows: it reads more than one row.
@@ -67,25 +65,16 @@ type planChunk struct {
 	// projGroups is true if the chunk's most recent projection holds an
 	// aggregate function, which a group_by can group.
 	projGroups bool
-
-	// rangeOffset is the offset of the chunk's row range, if any.
-	rangeOffset int
 }
 
-func newPlanChunk(segs ...*ast.SegmentNode) *planChunk {
-	c := &planChunk{projPos: -1}
-	for _, seg := range segs {
-		c.add(seg, classifySegment(seg))
-	}
-	return c
+func newPlanChunk(readsSubquery bool) *planChunk {
+	return &planChunk{readsSubquery: readsSubquery}
 }
 
 func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	switch kind {
 	case segProject:
-		c.projPos = len(c.segs)
 		c.projPlain = isPlainProjection(seg)
-		c.projAfterNarrow = c.narrowed()
 		c.projGroups = ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
 		c.projAgg = ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
 			return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
@@ -114,14 +103,20 @@ func (c *planChunk) narrowed() bool {
 // combined into one SELECT, as they always were.
 func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 	if !c.narrowed() {
-		return true
+		// A where after a projection that has aliases or expressions may
+		// refer to them. Within the first chunk, that's left as it always
+		// was. In a chunk that reads from a subquery, the projection's
+		// columns go in a subquery first.
+		return kind != segWhere || !c.readsSubquery || !c.has[segProject] || c.projPlain
 	}
 
 	switch kind {
 	case segWhere:
 		// Filtering before a unique keeps the same distinct rows, but
-		// filtering before an aggregation, or rownum(), doesn't.
-		return !c.has[segRange] && !c.has[segGroup] && !c.projAgg
+		// filtering before an aggregation, or rownum(), doesn't. And the
+		// where may refer to the projection's aliases or expressions.
+		return !c.has[segRange] && !c.has[segGroup] && !c.projAgg &&
+			(!c.has[segProject] || c.projPlain)
 	case segProject:
 		if c.has[segUnique] {
 			// DISTINCT applies to the projected columns.
@@ -165,20 +160,22 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 // has two chunks: ".actor | .first_name | unique" and "count". SQL applies
 // an aggregate before DISTINCT, so the count reads from a subquery.
 //
-// The group_by and having segments modify a projection rather than apply
-// at their position: the previous projection, if it aggregates; else the
-// next projection, if it aggregates; else the previous projection. So
+// The group_by and having segments group an aggregate projection: the
+// previous projection, if it aggregates, or else the next projection, if it
+// aggregates. The grouping applies at the earlier of the two, so
 // ".customer_id, count | group_by(.customer_id)" and
-// "group_by(.customer_id) | .customer_id, count" are both one query. If
-// there's no projection, they apply at their position.
+// "group_by(.customer_id) | .customer_id, count" are both one query, and
+// so is "group_by(.customer_id) | order_by(.customer_id) | .[0:3] |
+// .customer_id, count". Without an aggregate projection, a group_by
+// applies at its position.
 func planQuery(a *ast.AST) ([]*ast.AST, error) {
 	segs := a.Segments()
-	chunks := []*planChunk{newPlanChunk()}
+	chunks := []*planChunk{newPlanChunk(false)}
 	projChunk := -1 // Index of the chunk with the most recent projection.
 
-	// pending holds group_by and having segments that wait for the next
-	// projection.
-	var pending []*ast.SegmentNode
+	// groupChunk is the index of the chunk that holds a group_by that waits
+	// for the aggregate projection after it, or -1.
+	groupChunk := -1
 
 	for i, seg := range segs {
 		kind := classifySegment(seg)
@@ -190,35 +187,23 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 			continue
 		case segGroup:
 			switch {
-			case len(pending) == 0 && (projChunk < 0 || !chunks[projChunk].projGroups) &&
-				nextProjectionAggregates(segs, i):
-				pending = append(pending, seg)
-			case len(pending) > 0:
-				// A having after a pending group_by.
-				pending = append(pending, seg)
-			case projChunk >= 0:
-				c := chunks[projChunk]
-				if c.projAfterNarrow {
-					// The projection applies after the chunk's unique or
-					// row range, and so must its grouping: move the
-					// projection, and the segments after it, to a new
-					// chunk.
-					moved := newPlanChunk(c.segs[c.projPos:]...)
-					c.segs = c.segs[:c.projPos]
-					chunks[projChunk] = newPlanChunk(c.segs...)
-					chunks = append(chunks[:projChunk+1],
-						append([]*planChunk{moved}, chunks[projChunk+1:]...)...)
-					projChunk++
-				}
+			case groupChunk >= 0:
+				// A having after a waiting group_by.
+				chunks[groupChunk].add(seg, kind)
+			case projChunk >= 0 && chunks[projChunk].projGroups:
+				// The grouping applies with the aggregate projection.
 				chunks[projChunk].add(seg, kind)
-			case cur.narrowed():
-				// Grouping applies to the rows that the unique or row
-				// range produce.
-				cur = newPlanChunk()
-				chunks = append(chunks, cur)
-				cur.add(seg, kind)
 			default:
+				// The grouping applies here: with the aggregate projection
+				// after it, if there is one.
+				if cur.narrowed() {
+					cur = newPlanChunk(true)
+					chunks = append(chunks, cur)
+				}
 				cur.add(seg, kind)
+				if nextProjectionAggregates(segs, i) {
+					groupChunk = len(chunks) - 1
+				}
 			}
 			continue
 		case segSource:
@@ -228,27 +213,26 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 			}
 			cur.add(seg, kind)
 			continue
-		case segJoin, segWhere, segProject, segUnique, segOrderBy, segRange:
+		case segProject:
+			if groupChunk >= 0 {
+				// The aggregate projection that a group_by before it waits
+				// for: it applies with the group_by.
+				chunks[groupChunk].add(seg, kind)
+				projChunk, groupChunk = groupChunk, -1
+				continue
+			}
+		case segJoin, segWhere, segUnique, segOrderBy, segRange:
 		}
 
 		if !cur.accepts(seg, kind) {
-			cur = newPlanChunk()
+			cur = newPlanChunk(true)
 			chunks = append(chunks, cur)
 		}
 
 		cur.add(seg, kind)
 		if kind == segProject {
 			projChunk = len(chunks) - 1
-			for _, g := range pending {
-				cur.add(g, segGroup)
-			}
-			pending = nil
 		}
-	}
-
-	for _, g := range pending {
-		// Not expected: nextProjectionAggregates found a projection.
-		chunks[len(chunks)-1].add(g, segGroup)
 	}
 
 	asts := make([]*ast.AST, 0, len(chunks))
@@ -260,16 +244,16 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 	return asts, nil
 }
 
-// nextProjectionAggregates returns true if, after segs[i], the next
-// projection aggregates, and no unique, row range or join comes before it.
+// nextProjectionAggregates returns true if the next projection after
+// segs[i] aggregates, and no join comes before it.
 func nextProjectionAggregates(segs []*ast.SegmentNode, i int) bool {
 	for _, seg := range segs[i+1:] {
 		switch classifySegment(seg) {
 		case segProject:
 			return ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
-		case segUnique, segRange, segJoin, segSource:
+		case segJoin, segSource:
 			return false
-		case segOther, segWhere, segGroup, segOrderBy:
+		case segOther, segWhere, segGroup, segOrderBy, segUnique, segRange:
 		}
 	}
 	return false

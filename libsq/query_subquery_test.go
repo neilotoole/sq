@@ -443,6 +443,71 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 1,
 		},
 		{
+			// The group_by before the range groups the aggregate projection
+			// after it: the grouping applies at the group_by.
+			name:         "group-by-range-aggregate",
+			in:           `@sakila | .payment | group_by(.customer_id) | order_by(.customer_id) | .[0:3] | .customer_id, count`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1)), assertSinkCellValue(0, 1, int64(32))},
+		},
+		{
+			// After a group_by that came after a range, a where before it
+			// still applies first: customers 1 and 2 have payments over 5
+			// among the first 40.
+			name:         "range-where-group-by",
+			in:           `@sakila | .payment | order_by(.payment_id) | .[0:40] | .customer_id, .amount | where(.amount > 5) | group_by(.customer_id) | .customer_id`,
+			wantRecCount: 2,
+		},
+		{
+			// A group_by after a range doesn't group a plain projection
+			// before the range: the first ten payments are customer 1's.
+			name:         "project-range-group-by",
+			in:           `@sakila | .payment | .customer_id, .payment_id | order_by(.payment_id) | .[0:10] | group_by(.customer_id) | .customer_id`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1))},
+		},
+		{
+			// .film_id is the joined table's column, not the subquery's.
+			name:         "unique-join-unqualified-column",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor, .actor_id) | where(.film_id < 3) | .first_name`,
+			wantRecCount: 14,
+		},
+		{
+			// rownum() numbers the subquery's rows, though the subquery
+			// doesn't select the order_by column.
+			name:         "range-project-rownum",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[2:5] | .first_name | rownum(), .first_name`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
+				tb.Helper()
+				var nums, names []string
+				for _, rec := range sink.Recs {
+					nums = append(nums, fmt.Sprintf("%v", rec[0]))
+					names = append(names, fmt.Sprintf("%v", rec[1]))
+				}
+				assert.ElementsMatch(tb, []string{"1", "2", "3"}, nums)
+				assert.ElementsMatch(tb, []string{"ED", "JENNIFER", "JOHNNY"}, names)
+			}},
+		},
+		{
+			// The where refers to the alias of the projection before it.
+			name:         "unique-project-alias-where",
+			in:           `@sakila | .actor | .first_name, .last_name | unique | .first_name:fn | where(.fn == "ADAM")`,
+			wantRecCount: 2,
+		},
+		{
+			name:         "project-alias-unique-where",
+			in:           `@sakila | .actor | .first_name:fn | unique | where(.fn == "ADAM")`,
+			wantRecCount: 1,
+		},
+		{
+			// The subquery's two first_name columns get distinct names.
+			name:         "join-duplicate-names-unique-count",
+			in:           `@sakila | .actor:a | join(.actor:b, .a.last_name == .b.last_name) | .a.first_name, .b.first_name | unique | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(340))},
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",

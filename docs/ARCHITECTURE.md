@@ -1080,9 +1080,10 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 
 `render.SubqueryCols` maps the outer query's selectors to the subquery's columns, and an
 `ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns.
-`group_by` and `having` modify a projection rather than apply at their position: the previous
-projection if it aggregates, else the next one if it aggregates, else the previous one. So
-`.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. Queries without `unique`
+`group_by` and `having` group an aggregate projection: the previous one if it aggregates, else
+the next one. The grouping applies at the earlier of the two, so
+`.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. Without an aggregate
+projection, `group_by` applies at its position. Queries without `unique`
 or a row range render as a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
 

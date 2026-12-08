@@ -2,6 +2,7 @@ package libsq
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -114,15 +115,28 @@ func (qm *queryModel) resultNames() []string {
 
 	names := make([]string, len(qm.Cols))
 	for i, col := range qm.Cols {
-		switch {
-		case col.Alias() != "":
-			names[i] = col.Alias()
-		default:
-			switch col := col.(type) {
-			case *ast.ColSelectorNode:
-				names[i] = col.ColName()
-			case *ast.TblColSelectorNode:
-				names[i] = col.ColName()
+		names[i] = naturalName(col)
+	}
+
+	// A repeated name, as in ".a.first_name, .b.first_name", gets a suffix,
+	// "first_name_1", as sq's result columns do.
+	taken := map[string]bool{}
+	for _, name := range names {
+		taken[name] = true
+	}
+	seen := map[string]bool{}
+	for i, name := range names {
+		if name == "" {
+			continue
+		}
+		if !seen[name] {
+			seen[name] = true
+			continue
+		}
+		for n := 1; ; n++ {
+			if alt := name + "_" + strconv.Itoa(n); !taken[alt] {
+				names[i], taken[alt], seen[alt] = alt, true, true
+				break
 			}
 		}
 	}
@@ -155,6 +169,39 @@ func (qm *queryModel) selectsOrderKeys() bool {
 		}
 	}
 	return true
+}
+
+// renamedResultCols returns the aliases, by position, that give qm's
+// result columns distinct names: see resultNames. It returns nil if the
+// names are already distinct.
+func (qm *queryModel) renamedResultCols() map[int]string {
+	names := qm.resultNames()
+	var renamed map[int]string
+	for i, col := range qm.Cols {
+		if names[i] != "" && names[i] != naturalName(col) {
+			if renamed == nil {
+				renamed = map[int]string{}
+			}
+			renamed[i] = names[i]
+		}
+	}
+	return renamed
+}
+
+// naturalName returns the name of the result column col, as rendered
+// without renaming: its alias, or its column name. It's empty if unknown.
+func naturalName(col ast.ResultColumn) string {
+	if col.Alias() != "" {
+		return col.Alias()
+	}
+	switch col := col.(type) {
+	case *ast.ColSelectorNode:
+		return col.ColName()
+	case *ast.TblColSelectorNode:
+		return col.ColName()
+	default:
+		return ""
+	}
 }
 
 // subqueryCols returns a description of qm's result columns, for a query

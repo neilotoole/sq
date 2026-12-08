@@ -104,30 +104,37 @@ func RenderFuncArg(rc *Context, node ast.Node) (string, error) {
 
 // doFuncRowNum renders the rownum() function.
 func doFuncRowNum(rc *Context, fn *ast.FuncNode) (string, error) {
-	a, _ := ast.NodeRoot(fn).(*ast.AST)
-	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
-	if obNode != nil {
-		if sc := rc.SubqueryCols; sc != nil {
-			// The query reads from a subquery: number its rows by the
-			// ordering's columns, if the subquery selects them.
-			qualify, aliases := sc.Qualify, sc.Aliases
-			sc.Qualify, sc.Aliases = true, nil
-			obClause, err := rc.Renderer.OrderBy(rc, obNode)
-			sc.Qualify, sc.Aliases = qualify, aliases
-			if err == nil {
-				return "(row_number() OVER (" + obClause + "))", nil
-			}
-			return "(row_number() OVER (ORDER BY 1))", nil
-		}
-
-		obClause, err := rc.Renderer.OrderBy(rc, obNode)
-		if err != nil {
-			return "", err
-		}
-		return "(row_number() OVER (" + obClause + "))", nil
-	}
-
 	// It's not entirely clear that this "ORDER BY 1" mechanism
 	// is the correct approach, but it seems to work for SQLite and Postgres.
-	return "(row_number() OVER (ORDER BY 1))", nil
+	over, err := RowNumOver(rc, fn, "ORDER BY 1")
+	if err != nil {
+		return "", err
+	}
+	return "(row_number() OVER (" + over + "))", nil
+}
+
+// RowNumOver returns the window for the rownum() function fn: the ORDER BY
+// of the query's order_by, or fallback if there's none. If the query reads
+// from a subquery, the ORDER BY refers to the subquery's columns, and if
+// the subquery doesn't select them, RowNumOver returns fallback.
+func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) {
+	a, _ := ast.NodeRoot(fn).(*ast.AST)
+	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
+	if obNode == nil {
+		return fallback, nil
+	}
+
+	sc := rc.SubqueryCols
+	if sc == nil {
+		return rc.Renderer.OrderBy(rc, obNode)
+	}
+
+	qualify, prefer := sc.Qualify, sc.PreferAliases
+	sc.Qualify, sc.PreferAliases = true, false
+	obClause, err := rc.Renderer.OrderBy(rc, obNode)
+	sc.Qualify, sc.PreferAliases = qualify, prefer
+	if err != nil {
+		return fallback, nil //nolint:nilerr // The subquery doesn't select the ordering's columns.
+	}
+	return obClause, nil
 }

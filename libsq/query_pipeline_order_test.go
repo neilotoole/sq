@@ -30,11 +30,18 @@ import (
 // written by hand for each segment kind, independently of sq's renderer.
 // The test runs both forms against SQLite, and compares their results: in
 // order, if the pipeline's row order is defined, or else as a multiset.
+//
+// The pipelines read the payment table, and may join the customer table,
+// at the start or after a unique or a row range. Selectors may be qualified
+// with the table's name or alias. Shapes whose meaning is still open (#1616)
+// aren't generated: a projection after a projection with aliases or
+// functions, before any unique or row range; and a where after rownum()
+// (#1631), or after an aggregation before any unique or row range.
 func TestQuery_pipelineOrder(t *testing.T) {
 	const seed = 1583
-	pipelines := 600
+	pipelines := 800
 	if testing.Short() {
-		pipelines = 150
+		pipelines = 200
 	}
 
 	th := testh.New(t)
@@ -89,48 +96,74 @@ func TestQuery_pipelineOrder(t *testing.T) {
 	}
 }
 
-// orderPipeline is a generated SLQ pipeline over the payment table, and
-// its reference SQL.
+// pipeCol is a result column of a generated pipeline.
+type pipeCol struct {
+	// name is the column's name in the pipeline's results.
+	name string
+
+	// table is the column's table, "payment" or "customer", or empty if the
+	// column is computed, such as an aggregate.
+	table string
+
+	// base is the column's name in its table.
+	base string
+}
+
+// orderPipeline is a generated SLQ pipeline, and its reference SQL.
 type orderPipeline struct {
 	numeric map[string]bool
 	slq     string
 	ref     string
 
-	// unique is a result column whose values are unique, or empty.
+	// unique is the name of a result column whose values are unique, or
+	// empty.
 	unique string
-	cols   []string
 
+	// payment and customer are the names the SLQ uses for the tables: their
+	// names or aliases.
+	payment, customer string
+
+	cols []pipeCol
 	segs []string
 
 	// ordered is true if the rows' order is defined.
 	ordered bool
 
-	// agg is true if the pipeline has aggregated.
-	agg bool
+	// agg is true if the pipeline has aggregated, and narrowedSinceAgg is
+	// true if a unique or row range follows the aggregation.
+	agg, narrowedSinceAgg bool
 
-	// narrowedSinceAgg is true if a unique or row range follows the
-	// aggregation.
-	narrowedSinceAgg bool
-
-	// projNonPlain is true if a projection with aliases, expressions or
-	// functions follows the last unique or row range. A projection after
-	// it, or a where after a rownum() in it, apply as on master, which is
-	// a question for #1616: the generator doesn't produce them.
+	// projNonPlain is true if a projection with aliases or functions
+	// follows the last unique or row range, and projRowNum is true if it
+	// holds rownum().
 	projNonPlain, projRowNum bool
 
-	narrowed, hasWhere, hasOrder, hasRange, hasRowNum bool
+	// mustProject is true after a join: the join's columns are selected
+	// next, since MySQL and SQL Server reject the duplicate column names of
+	// "SELECT *" on a join in a subquery (#1618).
+	mustProject bool
+
+	narrowed, joined, hasWhere, hasOrder, hasRange, hasRowNum bool
+}
+
+func (p *orderPipeline) names() []string {
+	names := make([]string, len(p.cols))
+	for i, c := range p.cols {
+		names[i] = c.name
+	}
+	return names
+}
+
+func (p *orderPipeline) colList() string {
+	return strings.Join(p.names(), ", ")
 }
 
 func (p *orderPipeline) refSQL() string {
-	sql := "SELECT " + strings.Join(p.cols, ", ") + " FROM (" + p.ref + ")"
+	sql := "SELECT " + p.colList() + " FROM (" + p.ref + ")"
 	if p.ordered {
 		sql += " ORDER BY __ord"
 	}
 	return sql
-}
-
-func (p *orderPipeline) colList() string {
-	return strings.Join(p.cols, ", ")
 }
 
 // wrap sets p.ref to tmpl, with "{R}" replaced by the current p.ref.
@@ -138,49 +171,88 @@ func (p *orderPipeline) wrap(tmpl string) {
 	p.ref = strings.Replace(tmpl, "{R}", p.ref, 1)
 }
 
+func (p *orderPipeline) find(name string) (pipeCol, bool) {
+	for _, c := range p.cols {
+		if c.name == name {
+			return c, true
+		}
+	}
+	return pipeCol{}, false
+}
+
+// sel returns an SLQ selector for c: qualified with its table, at random,
+// or always if both tables have a column of that name.
+func (p *orderPipeline) sel(rng *rand.Rand, c pipeCol) string {
+	if c.table == "" || c.name != c.base {
+		return "." + c.name
+	}
+
+	tbl := p.payment
+	if c.table == "customer" {
+		tbl = p.customer
+	}
+	if c.base == "customer_id" || c.base == "last_update" || rng.IntN(2) == 0 {
+		return "." + tbl + "." + c.base
+	}
+	return "." + c.base
+}
+
 // orderThresholds are where() thresholds by column, chosen so that a
 // filter keeps some rows but not all.
 var orderThresholds = map[string]string{
 	"payment_id": "8000", "customer_id": "300", "staff_id": "1", "rental_id": "8000",
-	"amount": "3", "n": "20",
+	"amount": "3", "n": "20", "store_id": "1", "address_id": "300",
 }
 
 func genPipeline(rng *rand.Rand) *orderPipeline {
 	p := &orderPipeline{
-		cols: []string{
-			"payment_id", "customer_id", "staff_id", "rental_id", "amount", "payment_date", "last_update",
-		},
 		numeric: map[string]bool{
 			"payment_id": true, "customer_id": true, "staff_id": true, "rental_id": true, "amount": true,
 		},
-		unique: "payment_id",
-		ref:    "SELECT *, row_number() OVER (ORDER BY payment_id) AS __ord FROM payment",
+		unique:   "payment_id",
+		ref:      "SELECT *, row_number() OVER (ORDER BY payment_id) AS __ord FROM payment",
+		payment:  "payment",
+		customer: "customer",
+	}
+	for _, c := range []string{
+		"payment_id", "customer_id", "staff_id", "rental_id", "amount", "payment_date", "last_update",
+	} {
+		p.cols = append(p.cols, pipeCol{name: c, table: "payment", base: c})
 	}
 
-	steps := 1 + rng.IntN(5)
+	head := "payment"
+	if rng.IntN(3) == 0 {
+		head, p.payment, p.customer = "payment:p", "p", "c"
+	}
+
+	steps := 1 + rng.IntN(6)
 	for range steps {
 		// Try a few kinds until one applies.
-		for try := 0; try < 10; try++ {
+		for try := 0; try < 12; try++ {
 			if p.step(rng) {
 				break
 			}
 		}
 	}
 
-	if !p.narrowed {
+	if !p.narrowed || p.mustProject {
 		// Pipelines without a unique or a row range render as one SELECT,
 		// as they always have: out of scope here.
 		return nil
 	}
 
-	p.slq = "payment | " + strings.Join(p.segs, " | ")
+	p.slq = head + " | " + strings.Join(p.segs, " | ")
 	return p
 }
 
 // step adds a random segment to p, and returns false if the chosen kind
 // doesn't apply in p's state.
 func (p *orderPipeline) step(rng *rand.Rand) bool {
-	switch rng.IntN(7) {
+	if p.mustProject {
+		return p.stepProject(rng)
+	}
+
+	switch rng.IntN(8) {
 	case 0:
 		return p.stepWhere(rng)
 	case 1:
@@ -193,24 +265,61 @@ func (p *orderPipeline) step(rng *rand.Rand) bool {
 		return p.stepProject(rng)
 	case 5:
 		return p.stepAggregate(rng)
+	case 6:
+		return p.stepJoin(rng)
 	default:
-		return p.stepRowNum()
+		return p.stepRowNum(rng)
 	}
+}
+
+func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
+	if p.joined || p.projNonPlain || (p.agg && !p.narrowedSinceAgg) {
+		return false
+	}
+	if c, ok := p.find("customer_id"); !ok || c.table != "payment" {
+		return false
+	}
+
+	tbl := ".customer"
+	if p.customer != "customer" {
+		tbl = ".customer:" + p.customer
+	}
+
+	// Every payment has a customer, so a left join gives the same rows.
+	switch rng.IntN(3) {
+	case 0:
+		p.segs = append(p.segs, fmt.Sprintf("join(%s, .customer_id)", tbl))
+	case 1:
+		p.segs = append(p.segs, fmt.Sprintf("join(%s, .%s.customer_id == .%s.customer_id)", tbl, p.payment, p.customer))
+	default:
+		p.segs = append(p.segs, fmt.Sprintf("left_join(%s, .%s.customer_id == .%s.customer_id)",
+			tbl, p.payment, p.customer))
+	}
+
+	p.wrap("SELECT r.*, cu.store_id, cu.address_id, cu.first_name FROM ({R}) r " +
+		"JOIN customer cu ON r.customer_id = cu.customer_id")
+	for _, c := range []string{"store_id", "address_id", "first_name"} {
+		p.cols = append(p.cols, pipeCol{name: c, table: "customer", base: c})
+	}
+	p.numeric["store_id"], p.numeric["address_id"] = true, true
+	p.joined, p.mustProject = true, true
+	return true
 }
 
 func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 	if p.hasWhere || (p.agg && !p.narrowedSinceAgg) || p.projRowNum {
-		// A where between an aggregate projection and its group_by is a
-		// question for #1616.
 		return false
 	}
 
-	var candidates []string
+	var candidates []pipeCol
 	for _, c := range p.cols {
-		if p.numeric[c] {
-			if _, ok := orderThresholds[c]; ok {
-				candidates = append(candidates, c)
-			}
+		if !p.numeric[c.name] {
+			continue
+		}
+		if _, ok := orderThresholds[c.base]; ok {
+			candidates = append(candidates, c)
+		} else if _, ok := orderThresholds[c.name]; ok {
+			candidates = append(candidates, c)
 		}
 	}
 	if len(candidates) == 0 {
@@ -218,8 +327,12 @@ func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 	}
 
 	c := candidates[rng.IntN(len(candidates))]
-	p.segs = append(p.segs, fmt.Sprintf("where(.%s > %s)", c, orderThresholds[c]))
-	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) WHERE %s > %s", c, orderThresholds[c]))
+	threshold := orderThresholds[c.base]
+	if threshold == "" {
+		threshold = orderThresholds[c.name]
+	}
+	p.segs = append(p.segs, fmt.Sprintf("where(%s > %s)", p.sel(rng, c), threshold))
+	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) WHERE %s > %s", c.name, threshold))
 	p.hasWhere = true
 	return true
 }
@@ -229,11 +342,12 @@ func (p *orderPipeline) stepOrderBy(rng *rand.Rand) bool {
 		return false
 	}
 
+	c, _ := p.find(p.unique)
 	dir, desc := "", ""
 	if rng.IntN(2) == 0 {
 		dir, desc = "-", " DESC"
 	}
-	p.segs = append(p.segs, fmt.Sprintf("order_by(.%s%s)", p.unique, dir))
+	p.segs = append(p.segs, fmt.Sprintf("order_by(%s%s)", p.sel(rng, c), dir))
 	p.wrap(fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s%s) AS __ord FROM ({R})",
 		p.colList(), p.unique, desc))
 	p.hasOrder, p.ordered = true, true
@@ -264,7 +378,7 @@ func (p *orderPipeline) stepUnique() bool {
 	p.wrap(fmt.Sprintf("SELECT %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", p.colList(), p.colList()))
 	p.ordered = false
 	if len(p.cols) == 1 {
-		p.unique = p.cols[0]
+		p.unique = p.cols[0].name
 	}
 	p.narrowed, p.narrowedSinceAgg = true, true
 	p.projNonPlain, p.projRowNum = false, false
@@ -276,15 +390,21 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 		return false
 	}
 
-	// Pick 1 to 3 columns, in order, and maybe alias one of them.
+	// Pick 1 to 3 columns, in order, and maybe alias one of them. After a
+	// join, keep the unique column, so that ordering stays possible.
 	n := 1 + rng.IntN(min(3, len(p.cols)))
-	picked := make([]string, 0, n)
-	for _, i := range rng.Perm(len(p.cols))[:n] {
+	idx := rng.Perm(len(p.cols))[:n]
+	slices.Sort(idx)
+	picked := make([]pipeCol, 0, n+1)
+	for _, i := range idx {
 		picked = append(picked, p.cols[i])
 	}
-	slices.SortFunc(picked, func(a, b string) int {
-		return slices.Index(p.cols, a) - slices.Index(p.cols, b)
-	})
+	if p.mustProject && p.unique != "" && !slices.ContainsFunc(picked, func(c pipeCol) bool {
+		return c.name == p.unique
+	}) {
+		c, _ := p.find(p.unique)
+		picked = append([]pipeCol{c}, picked...)
+	}
 
 	aliasIdx := -1
 	if rng.IntN(3) == 0 {
@@ -293,23 +413,23 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 
 	slqCols := make([]string, len(picked))
 	refCols := make([]string, len(picked))
-	newCols := make([]string, len(picked))
+	newCols := make([]pipeCol, len(picked))
 	numeric := map[string]bool{}
 	unique := ""
 	for i, c := range picked {
-		name := c
+		nc := c
 		if i == aliasIdx {
-			name = c + "_a"
-			slqCols[i] = "." + c + ":" + name
-			refCols[i] = c + " AS " + name
+			nc.name = c.name + "_a"
+			slqCols[i] = p.sel(rng, c) + ":" + nc.name
+			refCols[i] = c.name + " AS " + nc.name
 		} else {
-			slqCols[i] = "." + c
-			refCols[i] = c
+			slqCols[i] = p.sel(rng, c)
+			refCols[i] = c.name
 		}
-		newCols[i] = name
-		numeric[name] = p.numeric[c]
-		if c == p.unique {
-			unique = name
+		newCols[i] = nc
+		numeric[nc.name] = p.numeric[c.name]
+		if c.name == p.unique {
+			unique = nc.name
 		}
 	}
 
@@ -317,6 +437,7 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	p.wrap(fmt.Sprintf("SELECT %s, __ord FROM ({R})", strings.Join(refCols, ", ")))
 	p.cols, p.numeric, p.unique = newCols, numeric, unique
 	p.projNonPlain = aliasIdx >= 0
+	p.mustProject = false
 	return true
 }
 
@@ -329,77 +450,111 @@ func (p *orderPipeline) stepAggregate(rng *rand.Rand) bool {
 	type aggFn struct{ slq, sql string }
 	aggs := []aggFn{{"count:n", "count(*) AS n"}}
 	for _, c := range p.cols {
-		if p.numeric[c] {
+		if p.numeric[c.name] {
 			aggs = append(aggs,
-				aggFn{"count_unique(." + c + "):n", "count(DISTINCT " + c + ") AS n"},
-				aggFn{"sum(." + c + "):n", "sum(" + c + ") AS n"},
+				aggFn{"count_unique(" + p.sel(rng, c) + "):n", "count(DISTINCT " + c.name + ") AS n"},
+				aggFn{"sum(" + p.sel(rng, c) + "):n", "sum(" + c.name + ") AS n"},
 			)
 		}
 	}
 	agg := aggs[rng.IntN(len(aggs))]
 
 	// The group key.
-	var keys []string
+	var keys []pipeCol
 	for _, c := range p.cols {
-		if c != p.unique && c != "amount" && c != "payment_date" && c != "last_update" {
+		if c.name != p.unique && p.numeric[c.name] && c.base != "amount" {
 			keys = append(keys, c)
 		}
 	}
 
-	variant := rng.IntN(6)
+	variant := rng.IntN(8)
 	if len(keys) == 0 {
 		variant = 0
 	}
-	k := ""
+	var k pipeCol
 	if len(keys) > 0 {
 		k = keys[rng.IntN(len(keys))]
 	}
+	ks, ks2 := p.sel(rng, k), p.sel(rng, k)
 
 	grouped := func(aggSQL string) {
 		if aggSQL == "" {
-			p.wrap(fmt.Sprintf("SELECT %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", k, k))
-			p.cols = []string{k}
+			p.wrap(fmt.Sprintf("SELECT %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", k.name, k.name))
+			p.cols = []pipeCol{k}
 		} else {
-			p.wrap(fmt.Sprintf("SELECT %s, %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", k, aggSQL, k))
-			p.cols = []string{k, "n"}
+			p.wrap(fmt.Sprintf("SELECT %s, %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", k.name, aggSQL, k.name))
+			p.cols = []pipeCol{k, {name: "n"}}
 		}
-		p.numeric = map[string]bool{k: true, "n": true}
-		p.unique = k
+		p.numeric = map[string]bool{k.name: true, "n": true}
+		p.unique = k.name
 		p.ordered = false
+	}
+
+	// orderedRange applies order_by(k) and then a range of 3, to the
+	// grouped rows.
+	orderedRange := func() {
+		p.wrap(fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s) AS __ord FROM ({R})", p.colList(), k.name))
+		p.wrap("SELECT * FROM ({R}) ORDER BY __ord LIMIT 3 OFFSET 0")
+		p.hasOrder, p.hasRange, p.ordered, p.narrowed, p.narrowedSinceAgg = true, true, true, true, true
 	}
 
 	switch variant {
 	case 0:
 		p.segs = append(p.segs, agg.slq)
 		p.wrap(fmt.Sprintf("SELECT %s, 1 AS __ord FROM ({R})", agg.sql))
-		p.cols, p.numeric, p.unique, p.ordered = []string{"n"}, map[string]bool{"n": true}, "n", true
+		p.cols, p.numeric, p.unique, p.ordered = []pipeCol{{name: "n"}}, map[string]bool{"n": true}, "n", true
 	case 1:
-		p.segs = append(p.segs, "."+k+", "+agg.slq, "group_by(."+k+")")
+		p.segs = append(p.segs, ks+", "+agg.slq, "group_by("+ks2+")")
 		grouped(agg.sql)
 	case 2:
-		p.segs = append(p.segs, "group_by(."+k+")", "."+k+", "+agg.slq)
+		p.segs = append(p.segs, "group_by("+ks2+")", ks+", "+agg.slq)
 		grouped(agg.sql)
 	case 3:
-		// The group_by modifies the earlier projection, across a range.
+		// The group_by groups the aggregate projection before it, across
+		// a range.
 		if p.hasOrder || p.hasRange {
 			return false
 		}
-		p.segs = append(p.segs, "."+k+", "+agg.slq, "order_by(."+k+")", ".[0:5]", "group_by(."+k+")")
+		p.segs = append(p.segs, ks+", "+agg.slq, "order_by("+ks+")", ".[0:3]", "group_by("+ks2+")")
 		grouped(agg.sql)
-		p.wrap(fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s) AS __ord FROM ({R})", p.colList(), k))
-		p.wrap("SELECT * FROM ({R}) ORDER BY __ord LIMIT 5 OFFSET 0")
-		p.hasOrder, p.hasRange, p.ordered, p.narrowed = true, true, true, true
-		p.agg, p.narrowedSinceAgg = true, true
+		orderedRange()
+		p.agg = true
 		return true
 	case 4:
-		p.segs = append(p.segs, "."+k+", "+agg.slq, "unique", "group_by(."+k+")")
+		// The group_by groups the aggregate projection after it, across a
+		// range: the grouping applies at the group_by.
+		if p.hasOrder || p.hasRange {
+			return false
+		}
+		p.segs = append(p.segs, "group_by("+ks2+")", "order_by("+ks+")", ".[0:3]", ks+", "+agg.slq)
+		grouped(agg.sql)
+		orderedRange()
+		p.agg = true
+		return true
+	case 5:
+		p.segs = append(p.segs, ks+", "+agg.slq, "unique", "group_by("+ks2+")")
 		grouped(agg.sql)
 		p.narrowed = true
 		p.agg, p.narrowedSinceAgg = true, true
 		return true
+	case 6:
+		// Without an aggregate projection, a group_by after a range groups
+		// the range's rows.
+		if p.hasOrder || p.hasRange || p.unique == "" {
+			return false
+		}
+		u, _ := p.find(p.unique)
+		p.segs = append(p.segs, ks+", "+p.sel(rng, u), "order_by("+p.sel(rng, u)+")", ".[0:10]",
+			"group_by("+ks2+")", ks)
+		p.wrap(fmt.Sprintf("SELECT %s, %s, row_number() OVER (ORDER BY %s) AS __ord FROM ({R})", k.name, u.name, u.name))
+		p.wrap("SELECT * FROM ({R}) ORDER BY __ord LIMIT 10 OFFSET 0")
+		grouped("")
+		p.hasOrder, p.hasRange, p.narrowed, p.narrowedSinceAgg = true, true, true, true
+		p.agg = true
+		return true
 	default:
 		// A group_by without an aggregate: the distinct keys.
-		p.segs = append(p.segs, "."+k, "group_by(."+k+")")
+		p.segs = append(p.segs, ks, "group_by("+ks2+")")
 		grouped("")
 	}
 
@@ -407,15 +562,17 @@ func (p *orderPipeline) stepAggregate(rng *rand.Rand) bool {
 	return true
 }
 
-func (p *orderPipeline) stepRowNum() bool {
+func (p *orderPipeline) stepRowNum(rng *rand.Rand) bool {
 	if p.hasRowNum || !p.hasOrder || !p.ordered || p.agg || p.projNonPlain {
 		return false
 	}
 
 	c := p.cols[0]
-	p.segs = append(p.segs, "rownum():rn, ."+c)
-	p.wrap(fmt.Sprintf("SELECT row_number() OVER (ORDER BY __ord) AS rn, %s, __ord FROM ({R})", c))
-	p.cols, p.numeric, p.unique = []string{"rn", c}, map[string]bool{"rn": true, c: p.numeric[c]}, "rn"
+	p.segs = append(p.segs, "rownum():rn, "+p.sel(rng, c))
+	p.wrap(fmt.Sprintf("SELECT row_number() OVER (ORDER BY __ord) AS rn, %s, __ord FROM ({R})", c.name))
+	p.cols = []pipeCol{{name: "rn"}, c}
+	p.numeric = map[string]bool{"rn": true, c.name: p.numeric[c.name]}
+	p.unique = "rn"
 	p.hasRowNum, p.projNonPlain, p.projRowNum = true, true, true
 	return true
 }

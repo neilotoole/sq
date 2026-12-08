@@ -38,6 +38,12 @@ type Context struct {
 	// the query reads from, so that the query's selectors refer to them.
 	SubqueryCols *SubqueryCols
 
+	// ColAliases, if non-nil, maps a result column's position to an alias
+	// that it's rendered with, in place of its own. It gives a subquery's
+	// result columns distinct names: MySQL and SQL Server reject duplicate
+	// column names in a subquery.
+	ColAliases map[int]string
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.
@@ -69,10 +75,9 @@ type SubqueryCols struct {
 	// the subquery's column "col".
 	Cols map[string]string
 
-	// Aliases holds the outer query's result column names. While it's set,
-	// an unqualified selector of one of these names refers to the outer
-	// query's result column, as in ORDER BY, GROUP BY and HAVING. It's nil
-	// while rendering WHERE, which can't refer to result columns.
+	// Aliases holds the outer query's result column names. An unqualified
+	// selector of one of these names, that isn't a subquery column, refers
+	// to the outer query's result column. See PreferAliases.
 	Aliases map[string]bool
 
 	// Alias is the subquery's alias.
@@ -89,6 +94,17 @@ type SubqueryCols struct {
 	// one.
 	SelectsJoin bool
 
+	// PreferAliases, if true, resolves an unqualified selector to the outer
+	// query's result column of that name, before a subquery column of that
+	// name. It's set while rendering ORDER BY, GROUP BY and HAVING, which
+	// apply after the projection.
+	PreferAliases bool
+
+	// Joined is true if the outer query joins other tables to the subquery.
+	// Then an unqualified selector that isn't a subquery column may be a
+	// joined table's column, and is left as it is.
+	Joined bool
+
 	// Qualify, if true, qualifies an unqualified column selector with Alias.
 	// This keeps a column of the subquery distinct from a result column
 	// alias of the same name, which ClickHouse would otherwise resolve to.
@@ -97,10 +113,11 @@ type SubqueryCols struct {
 
 // resolveCol returns the name of the subquery column that the selector
 // .tbl.col refers to. If tbl is empty, the selector is unqualified. If the
-// returned alias is true, the selector instead refers to the outer query's
-// result column col: see SubqueryCols.Aliases.
-func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, alias bool, err error) {
-	if tbl == "" && sc.Aliases[col] {
+// returned outer is true, the selector doesn't refer to a subquery column,
+// but to the outer query's result column col, or to a joined table's
+// column: see SubqueryCols.Aliases and SubqueryCols.Joined.
+func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, outer bool, err error) {
+	if tbl == "" && sc.PreferAliases && sc.Aliases[col] {
 		return col, true, nil
 	}
 
@@ -112,6 +129,9 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 
 	if sc.Cols == nil {
+		if tbl == "" && sc.Aliases[col] {
+			return col, true, nil
+		}
 		return col, false, nil
 	}
 
@@ -121,6 +141,8 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 
 	switch {
+	case !ok && tbl == "" && (sc.Aliases[col] || sc.Joined):
+		return col, true, nil
 	case !ok:
 		return "", false, errz.Errorf("invalid query: column {%s} isn't selected by the subquery",
 			sel.Text())
@@ -154,8 +176,8 @@ func subqueryColName(rc *Context, node ast.Node) (string, bool, error) {
 		return "", false, nil
 	}
 
-	name, alias, err := sc.resolveCol(node, tbl, col)
-	if err != nil || alias {
+	name, outer, err := sc.resolveCol(node, tbl, col)
+	if err != nil || outer {
 		return "", false, err
 	}
 	return name, true, nil

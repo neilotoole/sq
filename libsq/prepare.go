@@ -59,24 +59,32 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 
 	p.rc.Fragments = frags
 	rndr := p.rc.Renderer
-	if frags.Columns, err = rndr.SelectCols(p.rc, qm.Cols); err != nil {
+
+	if isInner {
+		// The query that reads from this subquery refers to its columns by
+		// name, so the names must be distinct.
+		p.rc.ColAliases = qm.renamedResultCols()
+	}
+	frags.Columns, err = rndr.SelectCols(p.rc, qm.Cols)
+	p.rc.ColAliases = nil
+	if err != nil {
 		return "", err
 	}
 
 	// sc is non-nil if qm reads from a subquery. In the clauses after the
 	// projection, the subquery's columns are qualified with its alias, so
 	// that they're distinct from the projection's aliases, unless a join
-	// brings in other tables' columns. In ORDER BY, GROUP BY and HAVING, a
-	// name of the projection's result columns refers to that column.
+	// brings in other tables' columns. A name of the projection's result
+	// columns that isn't a subquery column refers to the result column; in
+	// ORDER BY, GROUP BY and HAVING, it does so even if it is.
 	sc := p.rc.SubqueryCols
-	var aliases map[string]bool
 	if inner != nil {
 		inner.applyKinds(p.rc, qm.Cols)
 		sc.Qualify = len(qm.Joins) == 0
-		aliases = map[string]bool{}
+		sc.Aliases = map[string]bool{}
 		for _, name := range qm.resultNames() {
 			if name != "" {
-				aliases[name] = true
+				sc.Aliases[name] = true
 			}
 		}
 	}
@@ -99,29 +107,25 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		}
 	}
 
+	if sc != nil {
+		sc.PreferAliases = true
+	}
+
 	// A subquery's row order only matters when it has a row range: without
 	// one, the ORDER BY can't change the outer query's result. And SQL
 	// Server rejects an ORDER BY in a subquery that has no OFFSET.
 	if qm.OrderBy != nil && (!isInner || qm.Range != nil) {
-		if sc != nil {
-			if qm.orderFromInner {
-				// The ordering moved out of the subquery: it refers to the
-				// subquery's columns.
-				sc.Qualify = true
-			} else {
-				sc.Aliases = aliases
-			}
+		if sc != nil && qm.orderFromInner {
+			// The ordering moved out of the subquery: it refers to the
+			// subquery's columns.
+			sc.Qualify, sc.PreferAliases = true, false
 		}
 		if frags.OrderBy, err = rndr.OrderBy(p.rc, qm.OrderBy); err != nil {
 			return "", err
 		}
 		if sc != nil {
-			sc.Qualify = len(qm.Joins) == 0
+			sc.Qualify, sc.PreferAliases = len(qm.Joins) == 0, true
 		}
-	}
-
-	if sc != nil {
-		sc.Aliases = aliases
 	}
 
 	if qm.GroupBy != nil {
@@ -233,6 +237,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 	sc := qm.Inner.subqueryCols()
 	sc.Alias = alias
 	sc.LeftTable = alias
+	sc.Joined = len(qm.Joins) > 0
 	sc.Tables = map[string]bool{}
 	for _, name := range tblNames {
 		sc.Tables[name] = true
