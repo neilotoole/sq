@@ -193,7 +193,8 @@ func drainMerge(t *testing.T, keyIdxs1, keyIdxs2 []int, leftRows, rightRows []re
 	close(right)
 
 	var got []string
-	err := mergeRecordsByKey(context.Background(), left, right, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
+	next1, next2 := chanNext(left), chanNext(right)
+	err := mergeRecordsByKey(context.Background(), next1, next2, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
 		var k int64
 		switch {
 		case rp.Rec1() != nil:
@@ -215,6 +216,14 @@ func drainMerge(t *testing.T, keyIdxs1, keyIdxs2 []int, leftRows, rightRows []re
 	})
 	require.NoError(t, err)
 	return got
+}
+
+// chanNext returns a function, for mergeRecordsByKey, that returns the next
+// record from ch, or nil once ch is closed.
+func chanNext(ch <-chan record.Record) func(context.Context) (record.Record, error) {
+	return func(context.Context) (record.Record, error) {
+		return <-ch, nil
+	}
 }
 
 func rowID(id int64, rest ...any) record.Record {
@@ -304,7 +313,8 @@ func TestMergeRecordsByKey_EmitStop(t *testing.T) {
 	close(right2)
 
 	var n int
-	err := mergeRecordsByKey(context.Background(), left2, right2, []int{0}, []int{0}, func(record.Pair) bool {
+	next1, next2 := chanNext(left2), chanNext(right2)
+	err := mergeRecordsByKey(context.Background(), next1, next2, []int{0}, []int{0}, func(record.Pair) bool {
 		n++
 		return n < 2 // stop after emitting 2 pairs
 	})

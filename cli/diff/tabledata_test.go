@@ -164,3 +164,138 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 		require.ErrorContains(t, err, "integer overflow", "attempt %d", i)
 	}
 }
+
+// TestExecTableDiff_StopQueryError verifies that --stop doesn't turn a data
+// query error into a stopped diff, and doesn't report a query error that
+// happens after the diff stopped. The query engine closes the record stream
+// before it returns a query error, so the collation could mistake a failed
+// read for the end of the data, and find a difference that isn't there. And
+// whether an error after the stop was reported depended on whether the query
+// got to it before the diff stopped. Both were races, so each diff is
+// repeated. Both the positional and the key-aware collation are covered: the
+// right side's x column overflows on one row, in a view (which has no primary
+// key) or a generated column. See #1602.
+func TestExecTableDiff_StopQueryError(t *testing.T) {
+	// overflow is a SQLite expression that fails with an integer overflow.
+	const overflow = "abs(-9223372036854775807 - 1)"
+
+	testCases := []struct {
+		name  string
+		left  []string
+		right []string
+		// wantErr is true if the diff must report the query error: the query
+		// fails before the diff can stop. Otherwise, the diff stops before the
+		// row that fails, and must report that more differences exist.
+		wantErr bool
+	}{
+		{
+			// The first row differs, which reaches the limit. The second row
+			// fails, so the diff can't know whether more differences exist.
+			name: "positional/fails_before_stop",
+			left: []string{"CREATE TABLE v (x INTEGER)", "INSERT INTO v VALUES (1), (3)"},
+			right: []string{
+				"CREATE TABLE t (id INTEGER)",
+				"INSERT INTO t VALUES (1), (2)",
+				"CREATE VIEW v AS SELECT CASE WHEN id = 2 THEN " + overflow + " ELSE 2 END AS x FROM t",
+			},
+			wantErr: true,
+		},
+		{
+			// The first two rows differ, so the diff stops at the second, before
+			// the third row, which fails.
+			name: "positional/fails_after_stop",
+			left: []string{"CREATE TABLE v (x INTEGER)", "INSERT INTO v VALUES (1), (3), (5)"},
+			right: []string{
+				"CREATE TABLE t (id INTEGER)",
+				"INSERT INTO t VALUES (1), (2), (3)",
+				"CREATE VIEW v AS SELECT CASE WHEN id = 3 THEN " + overflow + " ELSE id * 2 END AS x FROM t",
+			},
+		},
+		{
+			name: "keyed/fails_before_stop",
+			left: []string{
+				"CREATE TABLE v (id INTEGER PRIMARY KEY, x INTEGER)",
+				"INSERT INTO v VALUES (1, 1), (2, 3)",
+			},
+			right: []string{
+				// SQLite computes a generated column on insert, so it's added
+				// after the rows.
+				"CREATE TABLE v (id INTEGER PRIMARY KEY)",
+				"INSERT INTO v (id) VALUES (1), (2)",
+				"ALTER TABLE v ADD COLUMN x INTEGER GENERATED ALWAYS AS (CASE WHEN id = 2 THEN " +
+					overflow + " ELSE 2 END) VIRTUAL",
+			},
+			wantErr: true,
+		},
+		{
+			name: "keyed/fails_after_stop",
+			left: []string{
+				"CREATE TABLE v (id INTEGER PRIMARY KEY, x INTEGER)",
+				"INSERT INTO v VALUES (1, 1), (2, 3), (3, 5)",
+			},
+			right: []string{
+				// SQLite computes a generated column on insert, so it's added
+				// after the rows.
+				"CREATE TABLE v (id INTEGER PRIMARY KEY)",
+				"INSERT INTO v (id) VALUES (1), (2), (3)",
+				"ALTER TABLE v ADD COLUMN x INTEGER GENERATED ALWAYS AS (CASE WHEN id = 3 THEN " +
+					overflow + " ELSE id * 2 END) VIRTUAL",
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts []string) *source.Source {
+				src := &source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(src, stmt)
+				}
+				return src
+			}
+			left, right := newSrc("@stop_a", tc.left), newSrc("@stop_b", tc.right)
+
+			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
+			defer cancel()
+
+			ru := th.Run()
+			require.NoError(t, cli.FinishRunInit(ctx, ru))
+			require.NoError(t, ru.Config.Collection.Add(left))
+			require.NoError(t, ru.Config.Collection.Add(right))
+
+			pr := output.NewPrinting()
+			cfg := &diff.Config{
+				Run:         ru,
+				Modes:       &diff.Modes{Data: true},
+				StopAfter:   1,
+				Printing:    pr,
+				Colors:      diffdoc.NewColors(),
+				Concurrency: 1,
+			}
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+
+			for i := range 1000 {
+				out := &bytes.Buffer{}
+				ru.Out = out
+				hasDiffs, err := diff.ExecTableDiff(ctx, cfg, left, "v", right, "v")
+				if tc.wantErr {
+					require.Error(t, err, "attempt %d: the query error was lost; output:\n%s", i, out)
+					require.ErrorContains(t, err, "integer overflow", "attempt %d", i)
+					continue
+				}
+				require.NoError(t, err, "attempt %d", i)
+				require.True(t, hasDiffs, "attempt %d", i)
+				require.Contains(t, out.String(), "stopped after 1 difference; more exist", "attempt %d", i)
+				require.Equal(t, strings.HasPrefix(tc.name, "positional/"),
+					strings.Contains(out.String(), "no usable primary key"), "attempt %d: collation path", i)
+			}
+		})
+	}
+}

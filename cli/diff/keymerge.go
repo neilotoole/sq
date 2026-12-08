@@ -94,9 +94,10 @@ func pkColIndexes(recMeta record.Meta, pkColNames []string) (idxs []int, ok bool
 }
 
 // mergeRecordsByKey reads PK-ordered records from left and right and emits
-// record.Pair values in key order. Both channels must deliver records sorted
-// ascending by the PK columns (the caller guarantees this via an ORDER BY
-// query). A receive of nil from a channel signals that side is exhausted.
+// record.Pair values in key order. Each of left and right returns the next
+// record of its side, which must be sorted ascending by the PK columns (the
+// caller guarantees this via an ORDER BY query). A nil record signals that
+// side is exhausted, and an error stops the merge and is returned.
 //
 // keyIdxs1 and keyIdxs2 are the PK column positions within a left and right
 // record, respectively. They must have the same length (one entry per PK
@@ -109,7 +110,7 @@ func pkColIndexes(recMeta record.Meta, pkColNames []string) (idxs []int, ok bool
 // (nil, rec) (added). emit is called once per pair; if it returns false the
 // merge stops and returns nil. row is a monotonic counter used as the pair's
 // nominal row index, matching the positional path's semantics.
-func mergeRecordsByKey(ctx context.Context, left, right <-chan record.Record,
+func mergeRecordsByKey(ctx context.Context, left, right func(context.Context) (record.Record, error),
 	keyIdxs1, keyIdxs2 []int, emit func(rp record.Pair) bool,
 ) error {
 	var (
@@ -120,13 +121,9 @@ func mergeRecordsByKey(ctx context.Context, left, right <-chan record.Record,
 		row          int
 	)
 
-	recv := func(ch <-chan record.Record) (record.Record, bool, error) {
-		select {
-		case <-ctx.Done():
-			return nil, false, errz.Err(context.Cause(ctx))
-		case r := <-ch:
-			return r, r != nil, nil
-		}
+	recv := func(next func(context.Context) (record.Record, error)) (record.Record, bool, error) {
+		r, err := next(ctx)
+		return r, r != nil, err
 	}
 
 	for {

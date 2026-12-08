@@ -288,7 +288,7 @@ func collectPairs(t *testing.T, keyIdxs []int, left, right []record.Record) []re
 
 	recPairsCh := make(chan record.Pair, len(left)+len(right)+2)
 	cfg := &Config{Lines: 3, StopAfter: 0}
-	kc := keyCollation{
+	kc := collation{
 		rs1:        rs1,
 		rs2:        rs2,
 		pkColNames: pkColNames,
@@ -574,8 +574,7 @@ func TestPositionalFallbackNote(t *testing.T) {
 func TestCollateByKey_MissingSide(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
 
-	rs1 := &dbResults{recCh: make(chan record.Record, 4), opened: make(chan struct{})}
-	rs2 := &dbResults{recCh: make(chan record.Record, 4), opened: make(chan struct{})}
+	rs1, rs2 := newDBResults(4, nil), newDBResults(4, nil)
 
 	// Left: two rows, delivered via the usual Open path.
 	recCh, _, err := rs1.Open(context.Background(), nil, rm)
@@ -583,12 +582,14 @@ func TestCollateByKey_MissingSide(t *testing.T) {
 	recCh <- record.Record{int64(1), "a"}
 	recCh <- record.Record{int64(2), "b"}
 	close(recCh)
+	rs1.finish(nil)
 
 	// Right: the table doesn't exist.
 	rs2.signalNotExist()
+	rs2.finish(nil)
 
 	recPairsCh := make(chan record.Pair, 8)
-	kc := keyCollation{
+	kc := collation{
 		rs1:        rs1,
 		rs2:        rs2,
 		pkColNames: []string{"id"},
@@ -755,13 +756,14 @@ func TestCollate_StopWithContext(t *testing.T) {
 
 	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
 	newResults := func(recs []record.Record) *dbResults {
-		rs := &dbResults{recCh: make(chan record.Record, len(recs)), opened: make(chan struct{})}
+		rs := newDBResults(len(recs), nil)
 		recCh, _, err := rs.Open(context.Background(), nil, rm)
 		require.NoError(t, err)
 		for _, r := range recs {
 			recCh <- r
 		}
 		close(recCh)
+		rs.finish(nil)
 		return rs
 	}
 
@@ -781,14 +783,15 @@ func TestCollate_StopWithContext(t *testing.T) {
 					stopped = true
 				}
 
+				c := collation{
+					rs1: rs1, rs2: rs2, recPairsCh: recPairsCh,
+					cfg: cfg, incr: func(int64) {}, dbCancel: dbCancel, cancelFn: func(error) {},
+				}
 				if keyed {
-					kc := keyCollation{
-						rs1: rs1, rs2: rs2, pkColNames: []string{"id"}, recPairsCh: recPairsCh,
-						cfg: cfg, incr: func(int64) {}, dbCancel: dbCancel, cancelFn: func(error) {},
-					}
-					require.NoError(t, collateByKey(context.Background(), kc))
+					c.pkColNames = []string{"id"}
+					require.NoError(t, collateByKey(context.Background(), c))
 				} else {
-					collatePositional(context.Background(), rs1, rs2, recPairsCh, cfg, func(int64) {}, dbCancel)
+					collatePositional(context.Background(), c)
 				}
 
 				var gotRows []int64
@@ -894,6 +897,59 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 			require.Error(t, doc.Err())
 			require.Contains(t, doc.Err().Error(), "@left.tbl")
 			require.Contains(t, doc.Err().Error(), "@right.tbl")
+		})
+	}
+}
+
+// TestDBResultsNext verifies that dbResults.next returns every record the
+// query sent before it reports the query's error, and treats a closed record
+// channel as the end of the data only if the query succeeded. When the query
+// has returned, both of next's channels are ready, so each case is repeated.
+// See #1602.
+func TestDBResultsNext(t *testing.T) {
+	rm := record.Meta{newFieldMeta("id")}
+	errQuery := errz.New("query failed")
+
+	testCases := []struct {
+		name     string
+		recs     []record.Record
+		queryErr error
+		noOpen   bool // The query failed before it invoked Open.
+	}{
+		{name: "success", recs: []record.Record{{int64(1)}, {int64(2)}}},
+		{name: "success_empty"},
+		{name: "fails_after_records", recs: []record.Record{{int64(1)}, {int64(2)}}, queryErr: errQuery},
+		{name: "fails_before_records", queryErr: errQuery},
+		{name: "fails_before_open", queryErr: errQuery, noOpen: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 100 {
+				rs := newDBResults(len(tc.recs), nil)
+				if !tc.noOpen {
+					recCh, _, err := rs.Open(context.Background(), nil, rm)
+					require.NoError(t, err)
+					for _, r := range tc.recs {
+						recCh <- r
+					}
+					close(recCh)
+				}
+				rs.finish(tc.queryErr)
+
+				for _, want := range tc.recs {
+					got, err := rs.next(context.Background())
+					require.NoError(t, err)
+					require.Equal(t, want, got)
+				}
+				got, err := rs.next(context.Background())
+				require.Nil(t, got)
+				if tc.queryErr == nil {
+					require.NoError(t, err)
+					continue
+				}
+				require.ErrorIs(t, err, tc.queryErr)
+			}
 		})
 	}
 }
