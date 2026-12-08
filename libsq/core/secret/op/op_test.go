@@ -20,10 +20,11 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/op"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // installStubOp writes a POSIX-shell stub binary named "op" into a fresh
-// t.TempDir and prepends that dir to PATH for the duration of t. The stub's
+// tu.TempDir and prepends that dir to PATH for the duration of t. The stub's
 // behavior is selected by the SQ_TEST_OP_MODE env var (set by each test via
 // t.Setenv):
 //
@@ -36,7 +37,7 @@ import (
 //	count     -> appends "x" to $SQ_TEST_OP_COUNT_FILE then prints $SQ_TEST_OP_VALUE with "\n", exit 0
 func installStubOp(t *testing.T) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	script := `#!/bin/sh
 case "$SQ_TEST_OP_MODE" in
   value)    printf '%s' "$SQ_TEST_OP_VALUE" ;;
@@ -154,7 +155,7 @@ func TestResolver_TrimsTrailingNewline(t *testing.T) {
 
 func TestResolver_CachesAcrossCalls(t *testing.T) {
 	installStubOp(t)
-	countFile := filepath.Join(t.TempDir(), "calls")
+	countFile := filepath.Join(tu.TempDir(t), "calls")
 	t.Setenv("SQ_TEST_OP_MODE", "count")
 	t.Setenv("SQ_TEST_OP_COUNT_FILE", countFile)
 	t.Setenv("SQ_TEST_OP_VALUE", "hunter2")
@@ -174,7 +175,7 @@ func TestResolver_CachesAcrossCalls(t *testing.T) {
 
 func TestResolver_CacheIsKeyedByPath(t *testing.T) {
 	installStubOp(t)
-	countFile := filepath.Join(t.TempDir(), "calls")
+	countFile := filepath.Join(tu.TempDir(t), "calls")
 	t.Setenv("SQ_TEST_OP_MODE", "count")
 	t.Setenv("SQ_TEST_OP_COUNT_FILE", countFile)
 	t.Setenv("SQ_TEST_OP_VALUE", "hunter2")
@@ -240,7 +241,7 @@ func TestResolver_PerCallerCtxCancel(t *testing.T) {
 	installStubOp(t)
 	t.Setenv("SQ_TEST_OP_MODE", "hang")
 
-	startedFile := filepath.Join(t.TempDir(), "started")
+	startedFile := filepath.Join(tu.TempDir(t), "started")
 	t.Setenv("SQ_TEST_OP_STARTED_FILE", startedFile)
 
 	r := op.NewResolver()
@@ -277,7 +278,7 @@ func TestResolver_PerCallerCtxCancel(t *testing.T) {
 
 func TestResolver_OpBinaryMissing(t *testing.T) {
 	// Point PATH at an empty directory so "op" is not found anywhere.
-	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PATH", tu.TempDir(t))
 
 	_, err := op.NewResolver().Resolve(context.Background(), "//v/i/f")
 	require.Error(t, err)

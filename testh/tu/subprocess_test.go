@@ -17,7 +17,7 @@ func TestInFreshProcess(t *testing.T) {
 	// The parent picks the marker path; the subprocess inherits it.
 	marker := os.Getenv(envMarker)
 	if marker == "" {
-		marker = filepath.Join(t.TempDir(), "marker")
+		marker = filepath.Join(TempDir(t), "marker")
 		t.Setenv(envMarker, marker)
 	}
 
