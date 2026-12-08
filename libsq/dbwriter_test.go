@@ -308,3 +308,64 @@ func TestLazyDBWriter_nilGrip(t *testing.T) {
 	_, err = w.Wait()
 	require.NoError(t, err)
 }
+
+// TestDBWriter_duplicateColumnNames verifies that DBWriter creates a destination
+// table and inserts rows using MungedNames when a query result contains
+// duplicate column names, such as a join on a shared column (gh1630).
+func TestDBWriter_duplicateColumnNames(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+
+	// Join actor and film_actor: both tables have actor_id and last_update.
+	qsink, err := th.QuerySQL(src, nil,
+		"SELECT * FROM actor JOIN film_actor ON actor.actor_id = film_actor.actor_id LIMIT 5")
+	require.NoError(t, err)
+	require.Len(t, qsink.Recs, 5)
+	wantCols := []string{
+		"actor_id", "first_name", "last_name", "last_update",
+		"actor_id_1", "film_id", "last_update_1",
+	}
+	require.Equal(t, wantCols, qsink.RecMeta.MungedNames())
+
+	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	require.NoError(t, err)
+
+	writeOnce := func() {
+		w := libsq.NewDBWriter("test", destGrip, "joined_actors", 16,
+			libsq.DBWriterCreateTableIfNotExistsHook("joined_actors"))
+		wCtx, wCancel := context.WithCancel(ctx)
+		recCh, _, openErr := w.Open(wCtx, wCancel, qsink.RecMeta)
+		require.NoError(t, openErr)
+		for _, rec := range qsink.Recs {
+			recCh <- rec
+		}
+		close(recCh)
+		affected, waitErr := w.Wait()
+		require.NoError(t, waitErr)
+		require.Equal(t, int64(len(qsink.Recs)), affected)
+	}
+
+	// First insert creates the destination table with munged column names.
+	writeOnce()
+
+	// Second insert appends into the existing table with the same munged columns.
+	writeOnce()
+
+	destDB, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	rows, err := destDB.QueryContext(ctx, "SELECT * FROM joined_actors")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+
+	gotCols, err := rows.Columns()
+	require.NoError(t, err)
+	require.Equal(t, wantCols, gotCols)
+
+	var rowCount int
+	for rows.Next() {
+		rowCount++
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, 10, rowCount)
+}

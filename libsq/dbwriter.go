@@ -65,7 +65,7 @@ func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook
 			return nil
 		}
 
-		destColNames := recMeta.Names()
+		destColNames := recMeta.MungedNames()
 		destColKinds := recMeta.Kinds()
 		destTblDef := schema.NewTable(destTblName, destColNames, destColKinds)
 
@@ -184,7 +184,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		tx,
 		w.destGrip.Source(),
 		w.destTbl,
-		recMeta.Names(),
+		recMeta.MungedNames(),
 	)
 	if err != nil {
 		w.rollback(ctx, tx, err)
