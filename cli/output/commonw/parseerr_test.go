@@ -2,8 +2,10 @@ package commonw_test
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
@@ -513,4 +515,194 @@ func TestRenderParseError_SuggestionColorized(t *testing.T) {
 	region := out[max(0, idx-32):min(idx+len("max")+32, len(out))]
 	require.Contains(t, region, faintCode, "expected faint SGR around suggestion quotes")
 	require.Contains(t, region, stringCode, "expected string SGR on the suggestion text")
+}
+
+// TestRenderParseError_CaretUsesDisplayWidth verifies that the caret is placed
+// and sized by terminal columns rather than by rune count. A wide rune (CJK)
+// occupies two columns, so a rune-offset indent leaves the caret short of the
+// span it is supposed to mark.
+func TestRenderParseError_CaretUsesDisplayWidth(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		span      ast.Span
+		caretLine string
+	}{
+		{
+			name:  "narrow runes keep a rune-count indent",
+			input: `@q.a | ."ab", )`,
+			span:  ast.Span{Start: 14, Stop: 14},
+			// Every rune before the span is one column wide, so display
+			// width and rune count agree.
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			name:  "wide runes are indented by display columns",
+			input: `@q.a | ."日本", )`,
+			span:  ast.Span{Start: 14, Stop: 14},
+			// 12 narrow runes + 2 two-column runes = 16 columns, not 14.
+			caretLine: "  " + strings.Repeat(" ", 16) + "~",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			span := tt.span
+			pe := &ast.ParseError{
+				Input: tt.input,
+				Issues: []ast.ParseIssue{
+					{
+						Line:  1,
+						Col:   span.Start,
+						Span:  &span,
+						Token: ")",
+						Msg:   "unexpected ')'",
+					},
+				},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Contains(t, lines[0], "col 15:", "the reported column counts runes")
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
+}
+
+// TestRenderParseError_CaretCoversWideSpan verifies that a span built from
+// wide runes is underlined across all of its display columns.
+func TestRenderParseError_CaretCoversWideSpan(t *testing.T) {
+	pe := &ast.ParseError{
+		Input: `@q.a | .日本`,
+		Issues: []ast.ParseIssue{
+			{
+				Line:  1,
+				Col:   8,
+				Span:  &ast.Span{Start: 8, Stop: 9},
+				Token: "日本",
+				Msg:   "unexpected '日本'",
+			},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+	require.Contains(t, lines[0], "col 9:")
+	require.Equal(t, "  "+strings.Repeat(" ", 8)+"~~~~", lines[3])
+}
+
+// TestRenderParseError_CaretTabs verifies that a tab before the span is copied
+// into the caret indent. The terminal expands it to the same tab stop it used
+// for the input line above, which a fixed count of spaces cannot match.
+func TestRenderParseError_CaretTabs(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		start     int
+		caretLine string
+	}{
+		{
+			name:      "tabs between tokens",
+			input:     "@q\t|\t.a, )",
+			start:     9,
+			caretLine: "  " + "  \t \t    " + "~",
+		},
+		{
+			name:      "tab after a wide rune",
+			input:     "@q | .\"日\"\t, )",
+			start:     12,
+			caretLine: "  " + "      " + "    " + "\t" + "  " + "~",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pe := &ast.ParseError{
+				Input: tt.input,
+				Issues: []ast.ParseIssue{
+					{
+						Line:  1,
+						Col:   tt.start,
+						Span:  &ast.Span{Start: tt.start, Stop: tt.start},
+						Token: ")",
+						Msg:   "unexpected ')'",
+					},
+				},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Contains(t, lines[0], fmt.Sprintf("col %d:", tt.start+1))
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
+}
+
+// TestRenderParseError_CaretTabInSpan verifies that a span containing a tab
+// is underlined to the tab stop the terminal expands it to, rather than
+// treating the tab as zero columns wide.
+func TestRenderParseError_CaretTabInSpan(t *testing.T) {
+	// The span is the quoted selector ."a<TAB>b". With the 2-column indent,
+	// it starts at column 5; ."a ends at column 8, the tab advances to the
+	// tab stop at column 16, and b" ends at column 18: 13 columns in all.
+	pe := &ast.ParseError{
+		Input: "@q .\"a\tb\"",
+		Issues: []ast.ParseIssue{
+			{
+				Line:  1,
+				Col:   3,
+				Span:  &ast.Span{Start: 3, Stop: 8},
+				Token: ".\"a\tb\"",
+				Msg:   "unexpected selector",
+			},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+	require.Equal(t, "  "+"   "+strings.Repeat("~", 13), lines[3])
+}
+
+// TestRenderParseError_EOFCaret_LineLengths verifies the end-of-input caret
+// across many line lengths. The EOF span's exclusive stop sits one rune past
+// the end of the line, so slicing the line with it reads out of bounds. That
+// read panicked only when the line's rune slice had no spare capacity (for
+// example at 32 runes), which a single fixed-length input does not reliably
+// exercise.
+func TestRenderParseError_EOFCaret_LineLengths(t *testing.T) {
+	for n := 1; n <= 300; n++ {
+		input := "@q | ." + strings.Repeat("a", n) + " |"
+		lineLen := utf8.RuneCountInString(input)
+		pe := &ast.ParseError{
+			Input: input,
+			Issues: []ast.ParseIssue{
+				{
+					Line:  1,
+					Col:   lineLen,
+					Span:  &ast.Span{Start: lineLen, Stop: lineLen - 1},
+					Token: "<EOF>",
+					Msg:   "unexpected end of input",
+				},
+			},
+		}
+
+		buf := &bytes.Buffer{}
+		require.NotPanics(t, func() {
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+		}, "line of %d runes", lineLen)
+		require.Equal(t, strings.Repeat(" ", 2+lineLen)+"~", caretLine(buf.String()),
+			"line of %d runes", lineLen)
+	}
 }
