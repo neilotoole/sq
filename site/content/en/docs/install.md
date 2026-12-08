@@ -123,6 +123,13 @@ Generally you can use `install.sh`.
 If you need more control over the install,
 consult the [install.sh source code](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
 
+{{< alert icon="👉" >}}
+Debian, Ubuntu and Fedora have their own `sq` package, which is a different program: the
+[Sequoia](https://sequoia-pgp.org/) OpenPGP tool. Without the `sq` package repository that
+`install.sh` sets up, `apt install sq` or `dnf install sq` installs Sequoia. If Sequoia's `sq` is
+already installed, `install.sh` stops with an error rather than replace it.
+{{< /alert >}}
+
 ## Nix
 
 `sq` is in [nixpkgs](https://search.nixos.org/packages?query=sq). Install it with the command
