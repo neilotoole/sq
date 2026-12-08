@@ -113,6 +113,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
   to change the limit.
 
+- [#1365]: JSON output writes an invalid UTF-8 byte in a string as the replacement character `�`
+  itself, instead of the escape `\ufffd`, as Go's `encoding/json` does. Both decode to the same
+  string.
+
 ### Fixed
 
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
@@ -2087,6 +2091,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1285]: https://github.com/neilotoole/sq/issues/1285
 [#1286]: https://github.com/neilotoole/sq/issues/1286
 [#1287]: https://github.com/neilotoole/sq/issues/1287
+[#1365]: https://github.com/neilotoole/sq/issues/1365
 [#1369]: https://github.com/neilotoole/sq/issues/1369
 [#1300]: https://github.com/neilotoole/sq/issues/1300
 [#1311]: https://github.com/neilotoole/sq/issues/1311

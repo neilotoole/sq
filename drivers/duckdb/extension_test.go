@@ -11,19 +11,16 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // openDuckDB opens a fresh file-backed DuckDB source through the sq driver
 // (driveri.doOpen: DSN handling, read-only guard, ConfigureDB), which is
 // what distinguishes it from a raw sql.Open("duckdb", ...). The optional
 // dsnQuery is appended verbatim, e.g. "?threads=1".
-//
-// The helper is created after t.TempDir so that its cleanup, which closes
-// the grip, runs before the temp dir is removed. On Windows the reverse
-// order fails because the database file is still open.
 func openDuckDB(t *testing.T, name, dsnQuery string) *sql.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), name+".duckdb")
+	path := filepath.Join(tu.TempDir(t), name+".duckdb")
 	th := testh.New(t)
 	return th.OpenDB(testh.MakeDuckDBSource("@ext_"+name, path+dsnQuery))
 }
@@ -40,8 +37,8 @@ func openDuckDB(t *testing.T, name, dsnQuery string) *sql.DB {
 // touching the network or the user's real ~/.duckdb cache.
 func TestExtensions_OpenWithoutExtensionRepository(t *testing.T) {
 	ctx := t.Context()
-	repo := filepath.ToSlash(t.TempDir())
-	extDir := filepath.ToSlash(t.TempDir())
+	repo := filepath.ToSlash(tu.TempDir(t))
+	extDir := filepath.ToSlash(tu.TempDir(t))
 	db := openDuckDB(t, "norepo",
 		"?custom_extension_repository="+repo+"&extension_directory="+extDir)
 
@@ -134,7 +131,7 @@ func TestExtensions_AutoloadOnDemand(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			dir := filepath.ToSlash(t.TempDir())
+			dir := filepath.ToSlash(tu.TempDir(t))
 			db := openDuckDB(t, tc.name, "")
 			for _, stmt := range tc.setup {
 				_, err := db.ExecContext(ctx, expand(stmt, dir, xlsxPath))

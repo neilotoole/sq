@@ -26,7 +26,8 @@ func TestFindProjDir(t *testing.T) {
 // systems) outside the repo tree, so the walk reaches the filesystem root
 // without a match.
 func TestFindProjDir_NotFound(t *testing.T) {
-	tmpDir := t.TempDir()
+	// tu imports proj, so proj's tests can't use tu.TempDir.
+	tmpDir := t.TempDir() //nolint:forbidigo // See above.
 	if tmpDir == projDir || strings.HasPrefix(tmpDir, projDir+string(os.PathSeparator)) {
 		t.Skip("TMPDIR is inside the sq checkout; test's outside-the-tree assumption is violated")
 	}
@@ -40,7 +41,9 @@ func TestFindProjDir_NotFound(t *testing.T) {
 // footgun: even when SQ_ROOT is set in the environment, resolution must
 // derive from cwd and ignore the external value.
 func TestProjDirIgnoresExternalEnv(t *testing.T) {
-	t.Setenv(EnvRoot, filepath.Join(t.TempDir(), "not-the-real-root"))
+	// tu imports proj, so proj's tests can't use tu.TempDir.
+	bogus := filepath.Join(t.TempDir(), "not-the-real-root") //nolint:forbidigo // See above.
+	t.Setenv(EnvRoot, bogus)
 
 	cwd, err := os.Getwd()
 	require.NoError(t, err)

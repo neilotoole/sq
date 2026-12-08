@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestHarnessGripsResolvesEnvPlaceholder proves the harness Grips resolves a
@@ -87,7 +88,7 @@ func TestSourceConfigFileOverride(t *testing.T) {
 	dbPath := proj.Abs(sakila.PathSL3)
 	t.Setenv("SQ_TEST_OVERRIDE_DB", dbPath)
 
-	cfgPath := filepath.Join(t.TempDir(), "test.sq.yml")
+	cfgPath := filepath.Join(tu.TempDir(t), "test.sq.yml")
 	cfgYAML := "config.version: v0.34.0\n" +
 		"collection:\n" +
 		"  sources:\n" +

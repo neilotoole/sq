@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // newImplTestDB opens a fresh in-file DuckDB, wires it as an sq source, and
@@ -24,7 +25,7 @@ import (
 func newImplTestDB(t *testing.T) (*sql.DB, *testh.Helper, *source.Source) {
 	t.Helper()
 
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	dbPath := filepath.Join(dir, "impl_test.duckdb")
 
 	db, err := sql.Open("duckdb", dbPath)

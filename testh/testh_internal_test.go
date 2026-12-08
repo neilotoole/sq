@@ -1,6 +1,8 @@
 package testh
 
 import (
+	"flag"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
 )
@@ -100,4 +103,75 @@ func TestSweepStaleScratchTables_OffByDefault(t *testing.T) {
 			require.False(t, registered, "sweep ran with %s=%q", envScratchSweep, val)
 		})
 	}
+}
+
+// TestExternalSkipReason verifies that an external test source is unavailable
+// under -short even when its envar is set, so that go test -short never
+// reaches the container-backed databases. See gh #1596.
+func TestExternalSkipReason(t *testing.T) {
+	const envar = "SQ_TEST_SRC__SAKILA_PG"
+
+	t.Setenv(envar, "postgres://sakila:p_ssW0rd@localhost:1/sakila")
+	require.Empty(t, externalSkipReason(sakila.Pg, false))
+	require.Contains(t, externalSkipReason(sakila.Pg, true), "-short")
+
+	t.Setenv(envar, " ")
+	require.Contains(t, externalSkipReason(sakila.Pg, false), envar)
+	require.Contains(t, externalSkipReason(sakila.Pg, true), "-short")
+
+	// Embedded and file-based sources are always available.
+	for _, handle := range []string{sakila.SL3, sakila.Duck, sakila.CSVActor} {
+		require.Empty(t, externalSkipReason(handle, false), handle)
+		require.Empty(t, externalSkipReason(handle, true), handle)
+	}
+}
+
+// TestHelper_Short verifies that Helper.Source, Helper.SourceConfigured and
+// Helper.SourceSkipReason treat an external source as unavailable under
+// -short, even when its envar is set, and that Helper.Source skips the test.
+// See gh #1596.
+func TestHelper_Short(t *testing.T) {
+	// Configure @sakila_pg. The test never connects to it, so the DSN only
+	// needs to be non-empty; the closed port 1 keeps it from reaching a real
+	// database if that ever changes.
+	t.Setenv("SQ_TEST_SRC__SAKILA_PG", "postgres://sakila:p_ssW0rd@localhost:1/sakila")
+	// Use the in-repo test config, which defines @sakila_pg: a custom config
+	// named by the envar might not.
+	t.Setenv(proj.EnvTestConfigFile, "")
+	// Helper.Source would otherwise connect to the source.
+	t.Setenv(envDiffDB, "false")
+	t.Setenv(envScratchSweep, "false")
+
+	setShort := func(v bool) {
+		require.NoError(t, flag.Set("test.short", strconv.FormatBool(v)))
+	}
+	wasShort := testing.Short()
+	t.Cleanup(func() { setShort(wasShort) })
+
+	// sourceSkipped reports whether Helper.Source skipped the test for handle.
+	// It runs in a subtest because Helper.Source skips via t.Skipf.
+	sourceSkipped := func(handle string) bool {
+		var subT *testing.T
+		t.Run(handle, func(t *testing.T) {
+			subT = t
+			src := New(t).Source(handle)
+			require.Equal(t, handle, src.Handle)
+		})
+		require.False(t, subT.Failed())
+		return subT.Skipped()
+	}
+
+	th := New(t)
+
+	setShort(false)
+	require.True(t, th.SourceConfigured(sakila.Pg))
+	require.Empty(t, th.SourceSkipReason(sakila.Pg))
+	require.False(t, sourceSkipped(sakila.Pg))
+
+	setShort(true)
+	require.False(t, th.SourceConfigured(sakila.Pg))
+	require.Contains(t, th.SourceSkipReason(sakila.Pg), "-short")
+	require.True(t, sourceSkipped(sakila.Pg))
+	require.True(t, th.SourceConfigured(sakila.SL3))
+	require.False(t, sourceSkipped(sakila.SL3))
 }
