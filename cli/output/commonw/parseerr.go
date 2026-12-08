@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/fatih/color"
@@ -116,6 +117,11 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		srcRunes, pos = expandTabs(srcRunes)
 		if start >= 0 {
 			start, stop = expandedOffset(pos, start), expandedOffset(pos, stop)
+			if iss.Span != nil && iss.Span.Empty() {
+				// A position, such as the end of input, is marked with one
+				// '~', even on a tab expanded to several columns.
+				stop = start + 1
+			}
 		}
 
 		// Emit the input line. For single-line input we use token-driven
@@ -140,21 +146,16 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 
 		// Caret line. start and stop are rune offsets, but the terminal
 		// advances by display columns, so wide runes (CJK, emoji) would
-		// otherwise pull the caret left of the offending span. A span of zero
-		// width, such as a combining mark on its own, is marked under the
-		// character it's drawn on. The EOF span's stop sits one past the end
-		// of the line, so clamp it before slicing.
+		// otherwise pull the caret left of the offending span. The EOF span's
+		// stop sits one past the end of the line, so clamp it before slicing.
 		if start >= 0 && stop > start {
 			end := min(stop, len(srcRunes))
 			caretWidth := runewidth.StringWidth(string(srcRunes[start:end]))
 			if caretWidth == 0 {
-				for start > 0 && start < len(srcRunes) && runewidth.RuneWidth(srcRunes[start]) == 0 {
-					start--
-				}
-				if start < len(srcRunes) {
-					caretWidth = runewidth.RuneWidth(srcRunes[start])
-				}
-				caretWidth = max(caretWidth, 1)
+				// A span of zero width is marked with one '~' at its place,
+				// but a combining mark on its own is marked under the
+				// character it's drawn on.
+				start, caretWidth = zeroWidthCaret(srcRunes, start)
 			}
 			fmt.Fprint(w, parseErrIndent)
 			fmt.Fprint(w, strings.Repeat(" ", runewidth.StringWidth(string(srcRunes[:start]))))
@@ -281,30 +282,51 @@ func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) 
 	}
 }
 
+// zeroWidthCaret returns where to put the caret, and how wide to make it,
+// for a span of zero display width that starts at runes[start]. A combining
+// mark, or several, is drawn on the character before it, so the caret goes
+// under that character, if it has width. Otherwise, as for a zero-width
+// space or a mark after a line break, the caret is one column wide at start.
+func zeroWidthCaret(runes []rune, start int) (caretStart, caretWidth int) {
+	b := start
+	for b > 0 && b < len(runes) && unicode.In(runes[b], unicode.Mn, unicode.Me) {
+		b--
+	}
+	if b != start && b < len(runes) {
+		if w := runewidth.RuneWidth(runes[b]); w > 0 {
+			return b, w
+		}
+	}
+	return start, 1
+}
+
 // tabWidth is the tab stop interval to which tabs in the input line are
 // expanded. See expandTabs.
 const tabWidth = 4
 
 // expandTabs returns runes with each tab replaced by spaces, up to the next
 // column that's a multiple of tabWidth, counting display columns from the
-// start of runes. It also returns, for each offset i in runes and for
+// start of runes. The text between tabs is measured as a whole, so that a
+// character of several runes, such as a joined emoji, counts as the caret
+// line counts it. It also returns, for each offset i in runes and for
 // len(runes), the offset in the result at which runes[i] begins.
 func expandTabs(runes []rune) (expanded []rune, pos []int) {
 	pos = make([]int, len(runes)+1)
 	expanded = make([]rune, 0, len(runes))
-	col := 0
+	col, segStart := 0, 0 // col is the column at runes[segStart]
 	for i, r := range runes {
 		pos[i] = len(expanded)
 		if r != '\t' {
 			expanded = append(expanded, r)
-			col += runewidth.RuneWidth(r)
 			continue
 		}
+		col += runewidth.StringWidth(string(runes[segStart:i]))
 		n := tabWidth - col%tabWidth
 		for range n {
 			expanded = append(expanded, ' ')
 		}
 		col += n
+		segStart = i + 1
 	}
 	pos[len(runes)] = len(expanded)
 	return expanded, pos

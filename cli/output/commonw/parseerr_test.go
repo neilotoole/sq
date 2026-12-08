@@ -606,7 +606,7 @@ func TestRenderParseError_Tabs(t *testing.T) {
 		input     string
 		span      ast.Span
 		line      int
-		inputLine string
+		echo      string // the input line, less the indent
 		caretLine string
 	}{
 		{
@@ -614,7 +614,7 @@ func TestRenderParseError_Tabs(t *testing.T) {
 			input:     "@q\t|\t.a, )",
 			span:      ast.Span{Start: 9, Stop: 9},
 			line:      1,
-			inputLine: "  @q  |   .a, )",
+			echo:      "@q  |   .a, )",
 			caretLine: "  " + strings.Repeat(" ", 12) + "~",
 		},
 		{
@@ -622,7 +622,7 @@ func TestRenderParseError_Tabs(t *testing.T) {
 			input:     "@q | .\"日\"\t, )",
 			span:      ast.Span{Start: 12, Stop: 12},
 			line:      1,
-			inputLine: "  @q | .\"日\"  , )",
+			echo:      "@q | .\"日\"  , )",
 			caretLine: "  " + strings.Repeat(" ", 14) + "~",
 		},
 		{
@@ -633,7 +633,7 @@ func TestRenderParseError_Tabs(t *testing.T) {
 			input:     "@q .\"a\tb\"",
 			span:      ast.Span{Start: 3, Stop: 8},
 			line:      1,
-			inputLine: "  @q .\"a  b\"",
+			echo:      "@q .\"a  b\"",
 			caretLine: "     " + strings.Repeat("~", 7),
 		},
 		{
@@ -641,15 +641,35 @@ func TestRenderParseError_Tabs(t *testing.T) {
 			input:     "@x | .abcd: \"a\tb\"",
 			span:      ast.Span{Start: 12, Stop: 16},
 			line:      1,
-			inputLine: "  @x | .abcd: \"a  b\"",
+			echo:      "@x | .abcd: \"a  b\"",
 			caretLine: "  " + strings.Repeat(" ", 12) + strings.Repeat("~", 6),
+		},
+		{
+			// The joined emoji is one character, two columns wide, so the
+			// text before the tab is 10 columns, and the tab advances to 12.
+			name:      "tab after a joined emoji",
+			input:     "@x | .\"👩\u200d💻\"\t, )",
+			span:      ast.Span{Start: 14, Stop: 14},
+			line:      1,
+			echo:      "@x | .\"👩\u200d💻\"  , )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			// A position, such as the end of input, is marked with one '~',
+			// even where a tab expands to several columns.
+			name:      "position on a tab",
+			input:     "@x | .a |\t# c",
+			span:      ast.Span{Start: 9, Stop: 8},
+			line:      1,
+			echo:      "@x | .a |   # c",
+			caretLine: "  " + strings.Repeat(" ", 9) + "~",
 		},
 		{
 			name:      "tab on a later line",
 			input:     "@q | .a |\n\t.b, )",
 			span:      ast.Span{Start: 15, Stop: 15},
 			line:      2,
-			inputLine: "      .b, )",
+			echo:      "    .b, )",
 			caretLine: "  " + strings.Repeat(" ", 8) + "~",
 		},
 	}
@@ -669,29 +689,62 @@ func TestRenderParseError_Tabs(t *testing.T) {
 
 			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
-			require.Equal(t, tt.inputLine, lines[2])
+			require.Equal(t, "  "+tt.echo, lines[2])
 			require.Equal(t, tt.caretLine, lines[3])
 		})
 	}
 }
 
-// TestRenderParseError_ZeroWidthSpan verifies that a span of zero display
-// width, such as a combining mark on its own, is marked under the character
-// it's drawn on, rather than one column to its right.
+// TestRenderParseError_ZeroWidthSpan verifies the caret for a span of zero
+// display width. A combining mark on its own is marked under the character
+// it's drawn on. Any other zero-width character, such as a zero-width space,
+// is marked with one '~' at its own position, not under a character that
+// isn't part of the issue.
 func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
-	pe := &ast.ParseError{
-		Input: "@q | .a\u0301",
-		Issues: []ast.ParseIssue{
-			{Line: 1, Col: 7, Span: &ast.Span{Start: 7, Stop: 7}, Token: "\u0301", Msg: "unexpected '\u0301'"},
+	tests := []struct {
+		name      string
+		input     string
+		span      ast.Span
+		caretLine string
+	}{
+		{
+			name:      "combining mark",
+			input:     "@q | .a\u0301",
+			span:      ast.Span{Start: 7, Stop: 7},
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
+		},
+		{
+			name:      "zero-width space",
+			input:     "@q | .first_name\u200b",
+			span:      ast.Span{Start: 16, Stop: 16},
+			caretLine: "  " + strings.Repeat(" ", 16) + "~",
+		},
+		{
+			// The mark follows a CR, which it isn't drawn on, so the caret
+			// doesn't step back across it.
+			name:      "combining mark after CR",
+			input:     "@q | 日\r\u0301",
+			span:      ast.Span{Start: 7, Stop: 7},
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
 		},
 	}
 
-	buf := &bytes.Buffer{}
-	commonw.RenderParseError(buf, newMonoPrinting(), pe)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			span := tt.span
+			pe := &ast.ParseError{
+				Input:  tt.input,
+				Issues: []ast.ParseIssue{{Line: 1, Span: &span, Token: "x", Msg: "unexpected 'x'"}},
+			}
 
-	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
-	require.Equal(t, "  "+strings.Repeat(" ", 6)+"~", lines[3])
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
 }
 
 // TestRenderParseError_EOFCaret_LineLengths verifies the end-of-input caret

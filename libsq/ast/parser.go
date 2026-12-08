@@ -210,7 +210,9 @@ func (el *antlrErrorListener) SyntaxError(recognizer antlr.Recognizer, offending
 // token began, at (line, column). When the failed-on character can't begin
 // any token, as with '日', the lexer rejects the text through that
 // character, and the issue names it rather than the start of the failed
-// token: in ".日", the '.' is in error only because of the '日'. Otherwise,
+// token: in ".日", the '.' is in error only because of the '日'. If that
+// character is part of a user-perceived character that begins before it,
+// as a combining mark is, the issue names that whole character. Otherwise,
 // as in ".)", the failed-on character is fine on its own: the lexer rejects
 // only the text before it, and the issue names the start of the failed
 // token. A rejection whose named character can't begin any token, and

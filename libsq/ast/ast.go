@@ -303,8 +303,13 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 // schema name, so neither must appear in the message.
 func catalogSchemaIssueMsg(s string, iss *ParseIssue, hack string) string {
 	if iss.Span != nil && iss.Span.Start == 0 {
-		// The issue is at the prepended ".": the first character of s can't
-		// start a name.
+		// The issue starts at the prepended ".". Usually that's because the
+		// first character of s can't start a name. But a lexer issue for a
+		// combining mark at the start of s starts at the "." too, which the
+		// mark combines with: then the issue's text, less the ".", is s's.
+		if t, ok := strings.CutPrefix(iss.Token, "."); ok && t != "" && iss.stage == "lexer" {
+			return fmt.Sprintf("unexpected '%s'", t)
+		}
 		r, _ := utf8.DecodeRuneInString(s)
 		return fmt.Sprintf("unexpected '%c'", r)
 	}

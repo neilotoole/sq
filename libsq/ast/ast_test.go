@@ -98,6 +98,11 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 			wantContain: `invalid catalog.schema "日": unexpected '日'`,
 		},
 		{
+			// A combining mark has no character before it in the value.
+			in:          "\u0301日",
+			wantContain: "invalid catalog.schema \"\u0301日\": unexpected '\u0301日'",
+		},
+		{
 			in:          "日本",
 			wantContain: `invalid catalog.schema "日本": unexpected '日本'`,
 		},
