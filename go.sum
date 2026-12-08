@@ -581,8 +581,8 @@ github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL
 github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
 github.com/neilotoole/fifomu v0.2.0 h1:6mBpHXsOIpyrOYZUab7Bz2R+HL6R1f6qo8v/m7CkJy0=
 github.com/neilotoole/fifomu v0.2.0/go.mod h1:tJqmHyCaQ/PH+nZdVLrVv+2ah5Zz/wpuKfPSYJit9ek=
-github.com/neilotoole/jsoncolor v0.10.1 h1:Z3wHhAjPYhotZn3HYsAsChCwKP5GLZKJl0nMygAwlmo=
-github.com/neilotoole/jsoncolor v0.10.1/go.mod h1:Z2y/mvGwHP9ahpU7JZVAkx4JlaO6eJBJ1AK1SxrmFe4=
+github.com/neilotoole/jsoncolor v0.10.2-0.20261205031344-7373ace531b7 h1:ao1hHO3FX5xpwk/c8ok/V+gaFMMsel3dh65FaGdMI20=
+github.com/neilotoole/jsoncolor v0.10.2-0.20261205031344-7373ace531b7/go.mod h1:peRqxskM/UU2bVd4foTg5GwB1n1QwaSFtO0iiSoGGhM=
 github.com/neilotoole/oncecache v0.1.0 h1:EHCNw1yg08rV1QBj9+E1B6fsVRU/ON7KTcjJ6ZX11nQ=
 github.com/neilotoole/oncecache v0.1.0/go.mod h1:59Vy10UFEIp/Zsd395DIJm4dIZrOb1zGAufZoF8oY8M=
 github.com/neilotoole/shelleditor v0.4.1 h1:74LEw2mVo3jtNw2BjII6RSss9DXgEqAbmCQDDiJvzO0=
