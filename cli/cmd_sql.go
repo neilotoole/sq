@@ -221,18 +221,13 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
-	// Open the destination read-write. Open order no longer matters: each
-	// open states its mode explicitly, and the cache keys by handle+mode.
-	destGrip, err := grips.Open(ctx, destSrc, driver.ModeReadWrite)
-	if err != nil {
-		return err
-	}
-
 	// The source is read: open it read-only so inserting from a read-only
 	// source works. Two exceptions: a self-insert (fromSrc shares destSrc's
-	// handle) opens read-write so it reuses destGrip (DuckDB can't open one
-	// file read-only and read-write at once); and --readonly forces an
-	// explicit read-only open.
+	// handle) opens read-write so the destination open below gets the same
+	// cached grip (DuckDB can't open one file read-only and read-write at
+	// once); and --readonly forces an explicit read-only open. A self-insert
+	// from a SQLite file that doesn't exist creates the file here, even if
+	// the query then fails: see execSLQInsert.
 	srcMode := driver.ModeReadOnly
 	switch {
 	case fromSrc.Handle == destSrc.Handle:
@@ -246,13 +241,21 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
-	// Note: We don't need to worry about closing fromGrip and
-	// destGrip because they are closed by grips.Close, which
-	// is invoked by ru.Close, and ru is closed further up the
-	// stack.
-	inserter := libsq.NewDBWriter(
+	// The destination is opened read-write, only once the query has returned
+	// its first row without error, so a query that fails before then doesn't
+	// create a missing SQLite destination file (gh1599). A query that fails
+	// on a later row still leaves the file, empty (gh1607).
+	//
+	// Note: We don't need to worry about closing the grips because they are
+	// closed by grips.Close, which is invoked by ru.Close, and ru is closed
+	// further up the stack.
+	openDest := func(ctx context.Context) (driver.Grip, error) {
+		return grips.Open(ctx, destSrc, driver.ModeReadWrite)
+	}
+
+	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
-		destGrip,
+		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
 		libsq.DBWriterCreateTableIfNotExistsHook(destTbl),

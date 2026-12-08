@@ -1078,3 +1078,74 @@ func TestSQL_ReadOnly_Conflict_Preempted(t *testing.T) {
 	require.Equal(t, statBefore.ModTime(), statAfter.ModTime(),
 		"mtime must not change: conflict must be preempted before any open")
 }
+
+// TestCmdSQL_Insert_BadQueryLeavesDestUntouched verifies that a failed
+// "sq sql --insert" doesn't create a missing SQLite destination file
+// (#1599). A query that fails when it runs fails before the destination is
+// opened, and --src.schema with the destination as the source opens it
+// read-only, which doesn't create the file.
+func TestCmdSQL_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	testCases := []struct {
+		name string
+		// args returns the args that follow "sql --insert=@dest.out".
+		args    func(destHandle string) []string
+		wantErr string
+	}{
+		{
+			name:    "runtime_error",
+			args:    func(string) []string { return []string{"--src", src.Handle, "SELECT * FROM no_such_table"} },
+			wantErr: "no such table",
+		},
+		{
+			name: "src_schema_dest_is_src",
+			args: func(destHandle string) []string {
+				return []string{"--src", destHandle, "--src.schema", "main", "SELECT * FROM actor"}
+			},
+			wantErr: "database file does not exist",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(tu.TempDir(t), "dest.db")
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(path),
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
+			args := append([]string{"sql", "--insert=" + dest.Handle + ".out"}, tc.args(dest.Handle)...)
+			err := tr.Exec(args...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantErr)
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestCmdSQL_Insert_SelfMissingFile pins the behavior of a self-insert from
+// a SQLite source whose file doesn't exist: the source is the destination,
+// so it's opened read-write, which creates the file. A query that names no
+// table can seed a new database this way (#1599).
+func TestCmdSQL_Insert_SelfMissingFile(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "new.db")
+	src := source.Source{
+		Handle:   "@new_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(path),
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+	err := tr.Exec("sql", "--src", src.Handle, "--insert="+src.Handle+".out", "SELECT 1 AS x")
+	require.NoError(t, err)
+	require.FileExists(t, path)
+
+	sink, err := th.QuerySQL(&src, nil, "SELECT * FROM out")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+}

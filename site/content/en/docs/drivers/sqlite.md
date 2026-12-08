@@ -61,6 +61,10 @@ $ sq add --driver sqlite3 hello.db
 @hello  sqlite3  hello.db
 ```
 
+`sq add` creates the file, as does [`--insert`](/docs/output#insert) into a source whose file
+doesn't exist. A command that only reads the source, such as a query or `sq inspect`, doesn't
+create a missing file. It fails with `database file does not exist`.
+
 ## Extensions
 
 The SQLite driver has several

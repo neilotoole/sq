@@ -224,3 +224,53 @@ func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.D
 	}()
 	return driver.NewBatchInsert(recCh, errCh, atomic.NewInt64(0), nil), nil
 }
+
+// TestLazyDBWriter_opensDestOnlyAfterQuery verifies that a DBWriter from
+// NewLazyDBWriter opens the destination only once the source query has run
+// without error. Opening a SQLite destination whose file doesn't exist
+// creates the file, so a failed query must not open it (gh1599).
+func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+
+	testCases := []struct {
+		name     string
+		query    string
+		wantErr  bool
+		wantRows int64
+	}{
+		{name: "query_error", query: "SELECT * FROM no_such_table", wantErr: true},
+		{name: "rows", query: "SELECT * FROM actor LIMIT 3", wantRows: 3},
+		{name: "no_rows", query: "SELECT * FROM actor WHERE 1 = 0"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			destGrip, err := th.Grips().OpenJoin(ctx, src)
+			require.NoError(t, err)
+
+			var opens int
+			openDest := func(context.Context) (driver.Grip, error) {
+				opens++
+				return destGrip, nil
+			}
+
+			w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16,
+				libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
+			err = libsq.QuerySQL(ctx, srcGrip, nil, w, nil, tc.query)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Zero(t, opens, "dest must not be opened when the query fails")
+				return
+			}
+
+			require.NoError(t, err)
+			written, err := w.Wait()
+			require.NoError(t, err)
+			require.Equal(t, 1, opens)
+			require.Equal(t, tc.wantRows, written)
+		})
+	}
+}

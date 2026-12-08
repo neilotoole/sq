@@ -7,7 +7,9 @@ import "C"
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -137,11 +139,13 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
-// Open implements driver.Driver.
-func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
+// Open implements driver.Driver. A read-only mode doesn't make the
+// connection read-only, but it does refuse a database file that doesn't
+// exist, instead of creating it. See doOpen.
+func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
 
-	db, err := d.doOpen(ctx, src)
+	db, err := d.doOpen(ctx, src, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -156,10 +160,22 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+// doOpen opens src. SQLite creates a missing database file when it opens
+// it, so for a read-only mode, doOpen returns an error for a missing file
+// instead: a command that only reads doesn't leave an empty database file
+// behind (gh1599). This matches DuckDB, which can't open a missing file
+// read-only. A read-write open still creates the file, which is how
+// "sq add" and an insert into a new file work.
+func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
 	dsn, err := dsnFromLocation(src.Location)
 	if err != nil {
 		return nil, err
+	}
+
+	if mode.IsReadOnly() {
+		if err = checkFileExists(src); err != nil {
+			return nil, err
+		}
 	}
 
 	db, err := sql.Open(dbDrvr, dsn)
@@ -177,7 +193,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, reset bool) (affected int64,
 	err error,
 ) {
-	db, err := d.doOpen(ctx, src)
+	db, err := d.doOpen(ctx, src, driver.ModeReadWrite)
 	if err != nil {
 		return 0, errw(err)
 	}
@@ -222,13 +238,12 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	return src, nil
 }
 
-// Ping implements driver.Driver. SQLite does not honor read-only mode, so
-// mode is ignored: doOpen always opens with SQLite's create-capable
-// default. The practical effect matches DuckDB's ModeReadWrite ping, so
-// "sq add" of a new .sqlite file still creates it; there is just no
-// read-only variant to distinguish. See driver.Driver.Ping.
-func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessMode) error {
-	db, err := d.doOpen(ctx, src)
+// Ping implements driver.Driver. As with Open, a read-only ping of a missing
+// database file returns an error instead of creating the file, while a
+// read-write ping creates it, so "sq add" of a new .sqlite file still
+// creates it. See driver.Driver.Ping.
+func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.AccessMode) error {
+	db, err := d.doOpen(ctx, src, mode)
 	if err != nil {
 		return err
 	}
@@ -1229,6 +1244,26 @@ func PathFromLocation(src *source.Source) (string, error) {
 	}
 
 	return filepath.Clean(loc), nil
+}
+
+// checkFileExists returns an error if src's database file doesn't exist.
+// An in-memory database, or a "file:" URI (whose open flags SQLite takes
+// from the URI itself), has no file to check.
+func checkFileExists(src *source.Source) error {
+	p := filePathFromLocation(src.Location)
+	if p == "" || p == ":memory:" || strings.HasPrefix(p, "file:") {
+		return nil
+	}
+
+	_, err := os.Stat(p)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		return errz.Errorf("database file does not exist: %s", p)
+	default:
+		return errz.Wrapf(err, "cannot open %s", src.Handle)
+	}
 }
 
 // dsnFromLocation converts an sq location string
