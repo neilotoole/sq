@@ -12,18 +12,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestCopyFile(t *testing.T) {
 	const content = "In Xanadu did Kubla Khan"
 
 	t.Run("happy", func(t *testing.T) {
-		src := filepath.Join(t.TempDir(), "src.txt")
+		src := filepath.Join(tu.TempDir(t), "src.txt")
 		require.NoError(t, os.WriteFile(src, []byte(content), 0o640))
 		srcFi, err := os.Stat(src)
 		require.NoError(t, err)
 
-		dst := filepath.Join(t.TempDir(), "dst.txt")
+		dst := filepath.Join(tu.TempDir(t), "dst.txt")
 		require.NoError(t, ioz.CopyFile(dst, src, false))
 
 		got, err := os.ReadFile(dst)
@@ -36,43 +37,43 @@ func TestCopyFile(t *testing.T) {
 	})
 
 	t.Run("mkdir_creates_parent", func(t *testing.T) {
-		src := filepath.Join(t.TempDir(), "src.txt")
+		src := filepath.Join(tu.TempDir(t), "src.txt")
 		require.NoError(t, os.WriteFile(src, []byte(content), 0o600))
 
-		dst := filepath.Join(t.TempDir(), "newdir", "nested", "dst.txt")
+		dst := filepath.Join(tu.TempDir(t), "newdir", "nested", "dst.txt")
 		require.NoError(t, ioz.CopyFile(dst, src, true))
 		require.True(t, ioz.FileAccessible(dst))
 	})
 
 	t.Run("mkdir_fails_when_parent_is_file", func(t *testing.T) {
-		src := filepath.Join(t.TempDir(), "src.txt")
+		src := filepath.Join(tu.TempDir(t), "src.txt")
 		require.NoError(t, os.WriteFile(src, []byte(content), 0o600))
 
 		// A regular file sits where a parent dir would need to be created.
-		blocker := filepath.Join(t.TempDir(), "blocker")
+		blocker := filepath.Join(tu.TempDir(t), "blocker")
 		require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
 		dst := filepath.Join(blocker, "sub", "dst.txt")
 		require.Error(t, ioz.CopyFile(dst, src, true))
 	})
 
 	t.Run("mkdir_false_missing_parent_errors", func(t *testing.T) {
-		src := filepath.Join(t.TempDir(), "src.txt")
+		src := filepath.Join(tu.TempDir(t), "src.txt")
 		require.NoError(t, os.WriteFile(src, []byte(content), 0o600))
 
-		dst := filepath.Join(t.TempDir(), "missingdir", "dst.txt")
+		dst := filepath.Join(tu.TempDir(t), "missingdir", "dst.txt")
 		require.Error(t, ioz.CopyFile(dst, src, false))
 	})
 
 	t.Run("src_not_exist", func(t *testing.T) {
-		err := ioz.CopyFile(filepath.Join(t.TempDir(), "dst.txt"), filepath.Join(t.TempDir(), "nope"), false)
+		err := ioz.CopyFile(filepath.Join(tu.TempDir(t), "dst.txt"), filepath.Join(tu.TempDir(t), "nope"), false)
 		require.Error(t, err)
 	})
 
 	t.Run("src_is_dir_copy_fails", func(t *testing.T) {
 		// os.Open on a dir succeeds, but reading it for io.Copy fails, exercising
 		// the copy-failure cleanup path. The dst temp file must not survive.
-		srcDir := t.TempDir()
-		dst := filepath.Join(t.TempDir(), "dst.txt")
+		srcDir := tu.TempDir(t)
+		dst := filepath.Join(tu.TempDir(t), "dst.txt")
 		require.Error(t, ioz.CopyFile(dst, srcDir, false))
 		require.False(t, ioz.FileAccessible(dst))
 	})
@@ -80,7 +81,7 @@ func TestCopyFile(t *testing.T) {
 	t.Run("rename_failure_cleans_temp", func(t *testing.T) {
 		// dst is an existing directory, so the final os.Rename(tmp, dst) fails.
 		// The staged temp file (created in dst's parent) must be cleaned up.
-		base := t.TempDir()
+		base := tu.TempDir(t)
 		src := filepath.Join(base, "src.txt")
 		require.NoError(t, os.WriteFile(src, []byte(content), 0o600))
 		dst := filepath.Join(base, "dstdir")
@@ -95,9 +96,9 @@ func TestCopyFile(t *testing.T) {
 	})
 
 	t.Run("overwrites_existing_dst", func(t *testing.T) {
-		src := filepath.Join(t.TempDir(), "src.txt")
+		src := filepath.Join(tu.TempDir(t), "src.txt")
 		require.NoError(t, os.WriteFile(src, []byte(content), 0o600))
-		dst := filepath.Join(t.TempDir(), "dst.txt")
+		dst := filepath.Join(tu.TempDir(t), "dst.txt")
 		require.NoError(t, os.WriteFile(dst, []byte("old contents to be replaced"), 0o600))
 
 		require.NoError(t, ioz.CopyFile(dst, src, false))
@@ -111,7 +112,7 @@ func TestPrintFile(t *testing.T) {
 	// PrintFile writes to os.Stdout; capture it via a pipe to keep test output
 	// clean and to assert on the content.
 	const content = "stdout content"
-	f := filepath.Join(t.TempDir(), "f.txt")
+	f := filepath.Join(tu.TempDir(t), "f.txt")
 	require.NoError(t, os.WriteFile(f, []byte(content), 0o600))
 
 	orig := os.Stdout
@@ -132,7 +133,7 @@ func TestPrintFile(t *testing.T) {
 
 func TestFPrintFile(t *testing.T) {
 	const content = "hello world"
-	f := filepath.Join(t.TempDir(), "f.txt")
+	f := filepath.Join(tu.TempDir(t), "f.txt")
 	require.NoError(t, os.WriteFile(f, []byte(content), 0o600))
 
 	buf := &strings.Builder{}
@@ -141,11 +142,11 @@ func TestFPrintFile(t *testing.T) {
 }
 
 func TestFPrintFile_notExist(t *testing.T) {
-	require.Error(t, ioz.FPrintFile(&strings.Builder{}, filepath.Join(t.TempDir(), "nope")))
+	require.Error(t, ioz.FPrintFile(&strings.Builder{}, filepath.Join(tu.TempDir(t), "nope")))
 }
 
 func TestIsPathToRegularFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	f := filepath.Join(dir, "f.txt")
 	require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
 
@@ -161,29 +162,29 @@ func TestIsPathToRegularFile(t *testing.T) {
 }
 
 func TestFileAccessible(t *testing.T) {
-	f := filepath.Join(t.TempDir(), "f.txt")
+	f := filepath.Join(tu.TempDir(t), "f.txt")
 	require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
 	require.True(t, ioz.FileAccessible(f))
-	require.False(t, ioz.FileAccessible(filepath.Join(t.TempDir(), "nope")))
+	require.False(t, ioz.FileAccessible(filepath.Join(tu.TempDir(t), "nope")))
 	// FileAccessible reports existence, not regular-file-ness: a dir yields true.
-	require.True(t, ioz.FileAccessible(t.TempDir()))
+	require.True(t, ioz.FileAccessible(tu.TempDir(t)))
 }
 
 func TestReadFileToString(t *testing.T) {
 	const content = "a stately pleasure dome"
-	f := filepath.Join(t.TempDir(), "f.txt")
+	f := filepath.Join(tu.TempDir(t), "f.txt")
 	require.NoError(t, os.WriteFile(f, []byte(content), 0o600))
 
 	got, err := ioz.ReadFileToString(f)
 	require.NoError(t, err)
 	require.Equal(t, content, got)
 
-	_, err = ioz.ReadFileToString(filepath.Join(t.TempDir(), "nope"))
+	_, err = ioz.ReadFileToString(filepath.Join(tu.TempDir(t), "nope"))
 	require.Error(t, err)
 }
 
 func TestFilesize(t *testing.T) {
-	f := filepath.Join(t.TempDir(), "f.txt")
+	f := filepath.Join(tu.TempDir(t), "f.txt")
 	require.NoError(t, os.WriteFile(f, []byte("12345"), 0o600))
 
 	size, err := ioz.Filesize(f)
@@ -191,19 +192,19 @@ func TestFilesize(t *testing.T) {
 	require.Equal(t, int64(5), size)
 
 	t.Run("not_exist", func(t *testing.T) {
-		_, err := ioz.Filesize(filepath.Join(t.TempDir(), "nope"))
+		_, err := ioz.Filesize(filepath.Join(tu.TempDir(t), "nope"))
 		require.Error(t, err)
 	})
 
 	t.Run("is_dir", func(t *testing.T) {
-		_, err := ioz.Filesize(t.TempDir())
+		_, err := ioz.Filesize(tu.TempDir(t))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "not a file")
 	})
 }
 
 func TestFileInfoEqual(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	f := filepath.Join(dir, "f.txt")
 	require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
 	fi1, err := os.Stat(f)
@@ -228,7 +229,7 @@ func TestWriteToFile_contextCancelled(t *testing.T) {
 	cancel()
 
 	t.Run("new_file_not_created", func(t *testing.T) {
-		fp := filepath.Join(t.TempDir(), "out.txt")
+		fp := filepath.Join(tu.TempDir(t), "out.txt")
 		_, err := ioz.WriteToFile(ctx, fp, strings.NewReader("some data"))
 		require.Error(t, err)
 		require.False(t, ioz.FileAccessible(fp), "cancelled write must not create the file")
@@ -237,7 +238,7 @@ func TestWriteToFile_contextCancelled(t *testing.T) {
 	t.Run("existing_file_preserved", func(t *testing.T) {
 		// An already-cancelled write must not truncate a pre-existing file.
 		const existing = "pre-existing content that must survive"
-		fp := filepath.Join(t.TempDir(), "out.txt")
+		fp := filepath.Join(tu.TempDir(t), "out.txt")
 		require.NoError(t, os.WriteFile(fp, []byte(existing), 0o600))
 
 		_, err := ioz.WriteToFile(ctx, fp, strings.NewReader("replacement"))
@@ -250,7 +251,7 @@ func TestWriteToFile_contextCancelled(t *testing.T) {
 }
 
 func TestWriteToFile_truncatesExisting(t *testing.T) {
-	fp := filepath.Join(t.TempDir(), "out.txt")
+	fp := filepath.Join(tu.TempDir(t), "out.txt")
 	require.NoError(t, os.WriteFile(fp, []byte("a very long pre-existing payload"), 0o600))
 
 	written, err := ioz.WriteToFile(context.Background(), fp, strings.NewReader("short"))
@@ -264,14 +265,14 @@ func TestWriteToFile_truncatesExisting(t *testing.T) {
 
 func TestWriteToFile_readerError(t *testing.T) {
 	wantErr := io.ErrUnexpectedEOF
-	fp := filepath.Join(t.TempDir(), "out.txt")
+	fp := filepath.Join(tu.TempDir(t), "out.txt")
 	_, err := ioz.WriteToFile(context.Background(), fp, ioz.ErrReader{Err: wantErr})
 	require.Error(t, err)
 }
 
 func TestWriteToFile_requireDirFails(t *testing.T) {
 	// A regular file blocks creation of the parent dir.
-	blocker := filepath.Join(t.TempDir(), "blocker")
+	blocker := filepath.Join(tu.TempDir(t), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
 
 	fp := filepath.Join(blocker, "out.txt")
@@ -280,7 +281,7 @@ func TestWriteToFile_requireDirFails(t *testing.T) {
 }
 
 func TestWriteFileAtomic(t *testing.T) {
-	fp := filepath.Join(t.TempDir(), "atomic.txt")
+	fp := filepath.Join(tu.TempDir(t), "atomic.txt")
 	const content = "atomic write"
 	require.NoError(t, ioz.WriteFileAtomic(fp, []byte(content), ioz.RWPerms))
 

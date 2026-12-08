@@ -58,23 +58,25 @@ flowchart LR
     Q["SLQ query text<br/>(e.g. @sakila | .actor)"]
     L["ANTLR Lexer<br/>(slq_lexer.go)"]
     P["ANTLR Parser<br/>(slq_parser.go)"]
+    C["Post-parse checks<br/>(parsecheck.go)"]
     V["parseTreeVisitor<br/>(libsq/ast)"]
     N["Narrowing passes<br/>(narrowTblSel,<br/>narrowColSel, ...)"]
     A["*ast.AST"]
     R["SQL Renderer<br/>(libsq/ast/render)"]
     S["Dialect SQL<br/>(Postgres, SQLite, ...)"]
 
-    Q --> L --> P --> V --> N --> A --> R --> S
+    Q --> L --> P --> C --> V --> N --> A --> R --> S
 ```
 
-| Stage  | Input       | Output       | Where it lives                      |
-| ------ | ----------- | ------------ | ----------------------------------- |
-| Lex    | text        | token stream | `slq.SLQLexer` (generated)          |
-| Parse  | tokens      | parse tree   | `slq.SLQParser` (generated)         |
-| Build  | parse tree  | initial AST  | `parseTreeVisitor` (`libsq/ast`)    |
-| Narrow | initial AST | typed AST    | `narrow*` passes (see `process.go`) |
-| Verify | typed AST   | typed AST    | `verify`                            |
-| Render | typed AST   | SQL string   | `libsq/ast/render` (per-dialect)    |
+| Stage  | Input       | Output        | Where it lives                      |
+| ------ | ----------- | ------------- | ----------------------------------- |
+| Lex    | text        | token stream  | `slq.SLQLexer` (generated)          |
+| Parse  | tokens      | parse tree    | `slq.SLQParser` (generated)         |
+| Check  | parse tree  | syntax errors | `parsecheck.go` (`libsq/ast`)       |
+| Build  | parse tree  | initial AST   | `parseTreeVisitor` (`libsq/ast`)    |
+| Narrow | initial AST | typed AST     | `narrow*` passes (see `process.go`) |
+| Verify | typed AST   | typed AST     | `verify`                            |
+| Render | typed AST   | SQL string    | `libsq/ast/render` (per-dialect)    |
 
 The grammar is the _contract_ between lex/parse and everything downstream.
 Changing it is a downstream-ripple operation: the parser must be regenerated
@@ -97,8 +99,9 @@ The parser's view of a query is a small tree:
 
 ```mermaid
 flowchart TD
-    stmtList --> query1[query]
-    stmtList --> query2[query ...]
+    statement --> query1[query]
+    statement --> query2[query ...]
+    statement --> EOF
     query1 --> seg1[segment]
     query1 --> seg2[segment]
     query1 --> segN[...]
@@ -120,7 +123,10 @@ flowchart TD
     kind --> exprElement
 ```
 
-Concretely: a `stmtList` is one or more `query`s separated by `;`. A `query`
+Concretely: a `statement` is one or more `query`s separated by `;`, with
+optional trailing semicolons, and then the end of input. sq currently runs
+only one query, so `libsq/ast` rejects a second one with "multiple statements
+are not supported". A `query`
 is one or more `segment`s separated by `|`. A `segment` is one or more
 `element`s separated by `,`. An `element` is one of the thirteen kinds in
 the diagram above. The thirteen-way fan-out is where the grammar's
@@ -194,11 +200,14 @@ a `group_by` (enforced at AST verification, not parse).
 **`rowRange`**: `.[10:15]`. Maps to `LIMIT` / `OFFSET`. `jq`-style slice
 syntax; see [Row ranges](#row-ranges).
 
-**`uniqueFunc`**: `unique`. Maps to `DISTINCT`. Bare keyword, no parens.
-Alias: `uniq`.
+**`uniqueFunc`**: `unique`. Maps to `DISTINCT`. Bare keyword; empty parens
+(`unique()`) are also accepted. Alias: `uniq`.
 
-**`countFunc`**: `count`, `count(*)`, `count(.id):n`. Maps to
-`COUNT(...)`. Special-cased because of the bare form (no parens).
+**`countFunc`**: `count`, `count()`, `count(*)`, `count(.id):n`, and
+`count_unique(.id)`. Maps to `COUNT(...)`, or `COUNT(DISTINCT ...)` for
+`count_unique`, which takes exactly one selector. Special-cased because of the
+bare form (no parens). `*` is accepted only here and in proprietary `_fn(*)`
+calls; `libsq/ast` rejects it for other functions.
 
 **`funcElement`**: `sum(.amount):total`. Generic `<fn>(...) AS <alias>`.
 For portable functions listed in `funcName` and proprietary `_fn` calls.
@@ -259,7 +268,7 @@ flowchart LR
     end
     subgraph Literals
         NN["NN<br/>natural ints"]
-        NUMBER["NUMBER<br/>signed / float / exp"]
+        NUMBER["NUMBER<br/>unsigned / float / exp"]
         STRING["STRING<br/>\"...\""]
         BOOL["BOOL: true / false"]
         NULL["NULL: null"]
@@ -318,7 +327,22 @@ a redesigned `alias` rule.
 ### Comments and whitespace
 
 - Whitespace (`\t`, `\r`, `\n`, space) is skipped.
-- `#` starts a comment that runs to end of line; also skipped.
+- `#` starts a comment that runs to the end of the line (`\n`; a lone `\r`
+  doesn't end it) or of the input, but only at the start of a line or
+  after whitespace: `.v # note` is a comment, `.v#2024` is a syntax error.
+  The lexer sends comments to the hidden channel, and `libsq/ast` checks
+  the character before each one (`checkComments` in `parsecheck.go`).
+  `ParseCatalogSchema`, which parses `--src.schema` values as SLQ, rejects
+  any comment, and also a `;`, an alias or a second element after a `,`
+  (`checkCatalogSchema`).
+- Whitespace is not allowed between the parts of a compound selector
+  (`.actor.first_name`), between a handle and its table (`@sakila.actor`),
+  between an `order_by` term and its direction suffix
+  (`order_by(.actor_id-)`), or around an alias's colon
+  (`.first_name:given`). The lexer can't enforce this, since it skips
+  whitespace, so `libsq/ast` checks the token positions after parsing
+  (`parsecheck.go`). `.actor .first_name` is an error, not
+  `.actor.first_name`.
 
 ## Operator precedence
 
@@ -328,7 +352,7 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 ```text
 (expr)                     -- parens (tightest)
 selector / literal / arg
-unary  -x  +x  ~x  !x
+unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
 ||                          -- SQL string concat (NOT logical-or)
 *  /  %
 +  -
@@ -389,10 +413,10 @@ For grammar authoring you'll want:
 
 ### Sample inputs
 
-`testdata/` contains a corpus of valid SLQ snippets. `all-valid.slq` is a
-broad smoke test; the `*.test.slq` files exercise specific element kinds
-(`join-*`, `range-*`, `column-alias`, `select-*`). When evolving the
-grammar, extend these alongside your changes.
+`testdata/` contains valid SLQ snippets, one query per non-empty line. `all-valid.slq` is a
+broad smoke test; the `*.test.slq` files exercise specific element kinds (`join-*`, `range-*`,
+`column-alias`, `select-*`). `TestParse_GrammarTestdata` in `libsq/ast` fails if any of them
+doesn't parse. When evolving the grammar, extend these alongside your changes.
 
 ### Editing checklist
 
@@ -405,8 +429,18 @@ Before sending a grammar change:
    does this automatically as a sanity check).
 4. Update [`libsq/ast`](../libsq/ast) visitors / narrowing passes if you
    touched any rule that produces a new shape of parse tree.
-5. Add or extend sample inputs under `testdata/`.
-6. Run `make test` (or `make test-short` to skip Docker-backed tests).
+5. Add or extend sample inputs under [`grammar/testdata/`](../grammar/testdata), one
+   query per line. `TestParse_GrammarTestdata` fails if any doesn't parse.
+6. Regenerate the parse corpus and review the diff:
+   `go test ./libsq/ast/ -run TestParse_Corpus -update`.
+   [`libsq/ast/testdata/slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json)
+   records whether each SLQ query found in the repo's Go tests, the markdown under
+   `site/content` and `skills`, `README.md` and `grammar/testdata` parses, and if
+   not, the error, so the diff shows the queries whose result the change alters.
+   The search is heuristic and misses some queries, such as those built at
+   runtime: see `extractCorpus`. `TestParse_Corpus` fails when a result differs
+   from the file.
+7. Run `make test` (or `make test-short` to skip Docker-backed tests).
 
 ## Common pitfalls
 
@@ -415,6 +449,29 @@ A non-exhaustive list of things that have bitten contributors:
 - **Element-order ambiguity.** `handleTable` must come before `handle`
   in the `element` alternative list, or `@sakila.actor` would be parsed
   as `@sakila` followed by mystery input.
+- **The `EOF` anchor.** `libsq/ast` parses from the `statement` rule,
+  which ends in `EOF`. Parse from any other rule and ANTLR stops at the
+  longest valid prefix, silently dropping the rest of the input (#1497).
+- **Whitespace inside a selector.** `WS` is skipped, so the grammar reads
+  `.actor .first_name` as `.actor.first_name`, `@sakila .actor` as
+  `@sakila.actor`, `order_by(.v -)` as `order_by(.v-)`, and `.v : x` as
+  `.v:x`. `libsq/ast` checks the parse tree for this, and for a second
+  statement, in `parsecheck.go`.
+- **`IDNUM` vs `NUMBER` order.** `3e4` matches both at the same length, so
+  `IDNUM` must be defined after `NUMBER`, or `3e4` isn't a number.
+- **Rendering adjacent minus signs.** The renderer joins an expression's
+  parts without whitespace, so `.v - -1` would render `"v"--1`, and `--`
+  starts a SQL comment. `libsq/ast/render` separates them (#1530).
+- **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
+  parse, but `libsq/ast` rejects them ("unsupported operator"), since
+  ClickHouse and Oracle have no `~` operator, and only some databases have
+  `!` (MySQL does, as a synonym for `NOT`; Postgres doesn't). The renderer
+  parenthesizes a unary operand that starts with a sign (`- -x` renders
+  `-(-x)`), because Oracle rejects consecutive signs.
+- **Number tokens are unsigned.** `NUMBER` must not absorb a leading `-`,
+  or `rownum()-1` lexes as `rownum()` followed by the literal `-1`. A
+  negative literal is parsed as unary minus, and `libsq/ast` folds it back
+  into a literal.
 - **`NN` vs `DIGITS` order.** Reordering these lexer rules silently
   changes how integer literals tokenize.
 - **`select` vs `where`.** Both spellings work for filtering. Don't

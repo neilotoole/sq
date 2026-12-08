@@ -77,15 +77,18 @@ grammar SLQ;
 // below define the tree structure; the lexer rules at the bottom of the
 // file define the alphabet of tokens that the parser sees.
 
-// stmtList is the top-level entry point: zero or more queries separated by
-// semicolons. Leading and trailing semicolons are tolerated, and runs of
-// consecutive semicolons are collapsed. This permits scripts like:
+// statement is the top-level entry point: one or more queries separated
+// by semicolons, with optional trailing semicolons. The rule is anchored to
+// EOF, so the parser must consume the whole input. Without the anchor, ANTLR
+// matches the longest valid prefix and silently drops the rest:
+// `@sakila.actor garbage` would run `@sakila.actor`. See #1497.
 //
-//     ; @sakila | .actor ;; @sakila | .film ;
+//     @sakila | .actor ;
 //
-// although in practice nearly all SLQ inputs are a single query and the
-// semicolon machinery is rarely used. `libsq/ast` builds an AST per query.
-stmtList: ';'* query ( ';'+ query)* ';'*;
+// libsq/ast currently accepts only a single query, and reports a second one
+// as an error. The grammar admits several so that the parser can name the
+// problem, rather than report an unexpected token.
+statement: query (';'+ query)* ';'* EOF;
 
 // query is a sequence of segments joined by the pipe operator. The pipe
 // is the defining feature of SLQ: each segment receives "what the previous
@@ -141,9 +144,10 @@ element
 // `sum(.amount)` is the `func`; `:total` is the `alias`.
 funcElement: func (alias)?;
 
-// func is the syntactic form `name(arg, arg, ...)`. The single-argument
-// form `name(*)` is also accepted (e.g. `count(*)`). Empty parens are
-// permitted: `name()`.
+// func is the syntactic form `name(arg, arg, ...)`. Empty parens are
+// permitted: `name()`. The form `name(*)` parses, but libsq/ast accepts it
+// only for a proprietary function, such as `_count(*)`: `*` isn't a valid
+// argument to `sum`, `max` and the like. `count(*)` is `countFunc`.
 func: funcName '(' ( expr ( ',' expr)* | '*')? ')';
 
 // funcName is the closed set of "portable" function names known to SLQ,
@@ -238,8 +242,11 @@ JOIN_TYPE
 //     .actor | unique                   -- SELECT DISTINCT * FROM actor
 //
 // Note that `unique` is a *segment-level* element (sibling to `where`,
-// `group_by`, etc.), not a function call: there are no parentheses.
-uniqueFunc: 'unique' | 'uniq';
+// `group_by`, etc.), not a function call. It takes no arguments, but an
+// empty pair of parentheses is accepted, as for `count`:
+//
+//     .actor | unique()                 -- same as .actor | unique
+uniqueFunc: ('unique' | 'uniq') (LPAR RPAR)?;
 
 
 // -----------------------------------------------------------------------------
@@ -252,12 +259,21 @@ uniqueFunc: 'unique' | 'uniq';
 //     .actor | count                          -- bare keyword form
 //     .actor | count:quantity                 -- bare form with alias
 //     .actor | count()                        -- empty-paren form
-//     .actor | count(*)                       -- COUNT(*)
+//     .actor | count(*)                       -- COUNT(*), as in SQL
 //     .actor | count(.first_name):quantity    -- COUNT(<col>) with alias
 //
 // In particular, the bare form `count` (no parens) is the reason this
-// can't just live under `funcName`/`func`.
-countFunc: 'count' (LPAR (selector)? RPAR)? (alias)?;
+// can't just live under `funcName`/`func`. The first three forms and
+// `count(*)` all render COUNT(*).
+//
+// `count_unique` counts the distinct non-null values of exactly one column,
+// as COUNT(DISTINCT <col>):
+//
+//     .actor | count_unique(.first_name)      -- COUNT(DISTINCT first_name)
+countFunc
+  : 'count' (LPAR (selector | '*')? RPAR)? (alias)?
+  | 'count_unique' LPAR selector RPAR (alias)?
+  ;
 
 
 // -----------------------------------------------------------------------------
@@ -368,6 +384,10 @@ orderBy: ORDER_BY '(' orderByTerm (',' orderByTerm)* ')';
 // selector resolves to a column or a table is decided by `libsq/ast`
 // based on position in the query (see `narrowTblSel`, `narrowColSel`,
 // `narrowTblColSel` in `libsq/ast`).
+//
+// The parts of a two-part selector must be adjacent. The lexer discards
+// whitespace, so the grammar alone would read `.actor .first_name` as
+// `.actor.first_name`; `libsq/ast` rejects the whitespace after parsing.
 selector: NAME (NAME)?;
 
 // selectorElement wraps a selector so it can carry an alias when used as
@@ -396,6 +416,10 @@ selectorElement: (selector) (alias)?;
 //     .first_name:"given name"      -- alias with spaces
 //
 // `ALIAS_RESERVED` is a wart: see comment on that lexer rule below.
+//
+// The lexer skips whitespace, so the grammar also accepts whitespace around
+// the colon, as in `.first_name : given_name`. libsq/ast rejects it: an alias
+// must touch its column, and its name must touch the colon.
 alias: ALIAS_RESERVED | ':' (ARG | ID | STRING);
 
 // ALIAS_RESERVED works around an ANTLR pain point: when an alias text
@@ -523,7 +547,7 @@ expr:
 	| expr ( '+' | '-') expr
 	| expr ( '<<' | '>>' | '&') expr
 	| expr ( '<' | '<=' | '>' | '>=') expr
-	| expr ( '==' | '!=' |) expr
+	| expr ( '==' | '!=') expr
 	| expr '&&' expr
 	| func
 	;
@@ -532,7 +556,10 @@ expr:
 literal: NN | NUMBER | BOOL | STRING | NULL;
 
 // unaryOperator -- standard set, including bitwise-not (`~`) and
-// logical-not (`!`).
+// logical-not (`!`). libsq/ast supports `-` and `+`, applied to any
+// expression (`-.amount`, `-(1+2)`, `-sum(.amount)`). It rejects `~` and `!`
+// after parsing, since not every database has an equivalent. Unary minus
+// applied directly to a number, as in `-3`, is folded into a literal.
 unaryOperator: '-' | '+' | '~' | '!';
 
 
@@ -558,13 +585,11 @@ NULL: 'null';
 // with a digit. Examples: `actor`, `first_name`, `_private`.
 ID: [a-zA-Z_][a-zA-Z0-9_]*;
 
-// IDNUM matches numeric-prefixed identifiers: digits followed by at
-// least one letter or underscore. Examples: `123abc`, `007bond`,
-// `456_schema`. Added for issue #470 (numeric schema/catalog names).
-IDNUM: [0-9]+ [a-zA-Z_] [a-zA-Z0-9_]*;
-
-// WS -- whitespace is skipped entirely; SLQ is not whitespace-sensitive
-// (except inside quoted strings).
+// WS -- whitespace is skipped. SLQ is mostly not whitespace-sensitive. The
+// exceptions are quoted strings, and the parts of a compound selector, a
+// handle and its table, and an order_by term and its direction suffix,
+// which must be adjacent (`.actor.first_name`, `@sakila.actor`,
+// `order_by(.actor_id-)`): libsq/ast checks this after parsing.
 WS: [ \t\r\n]+ -> skip;
 
 // Punctuation tokens. Naming these explicitly lets parser rules
@@ -585,17 +610,22 @@ COLON: ':';
 // leading zeros.
 NN: INTF;
 
-// NUMBER -- signed numeric literal, possibly fractional and possibly
+// NUMBER -- unsigned numeric literal, possibly fractional and possibly
 // with exponent. Examples:
 //
-//     45         1e10       -3e4
-//     -3         1.35       -4.5
-//     0.3        1.35E-9
+//     45         1e10       3e4
+//     1.35       0.3        1.35E-9
+//
+// A leading minus is NOT part of the token: it's always lexed as the `-`
+// operator, and the parser sees `-3` as unary minus applied to `3` (which
+// libsq/ast folds back into a negative literal). If the lexer took the
+// sign, `rownum()-1` would lex as `rownum()` followed by the literal `-1`,
+// with no operator between them.
 NUMBER:
 	NN
-	| '-'? INTF '.' [0-9]+ EXP? // 1.35, 1.35E-9, 0.3, -4.5
-	| '-'? INTF EXP // 1e10 -3e4
-	| '-'? INTF ; // -3, 45
+	| INTF '.' [0-9]+ EXP? // 1.35, 1.35E-9, 0.3
+	| INTF EXP // 1e10, 3e4
+	| INTF ; // 45
 
 // INTF is a fragment used by NN and NUMBER: an integer literal with no
 // leading zeros. (`fragment` means it does not produce a token by
@@ -612,6 +642,16 @@ fragment INTF: '0' | [1-9] [0-9]*;
 // without leading zeros (e.g. `42`) the lexer picks `NN`. ANTLR breaks
 // equal-length ties by definition order, earliest wins.
 DIGITS: [0-9]+;
+
+// IDNUM matches numeric-prefixed identifiers: digits followed by at
+// least one letter or underscore. Examples: `123abc`, `007bond`,
+// `456_schema`. Added for issue #470 (numeric schema/catalog names).
+//
+// IMPORTANT: `IDNUM` must be defined AFTER `NUMBER`. An exponent literal
+// such as `3e4` matches both at the same length, and ANTLR breaks the tie
+// by definition order, so `3e4` must lex as a `NUMBER`. After a dot, as in
+// `.3e4`, the longer `NAME` match wins, so names are unaffected.
+IDNUM: [0-9]+ [a-zA-Z_] [a-zA-Z0-9_]*;
 
 // EXP is the exponent fragment used by NUMBER. `\-` inside the bracket
 // class is needed because `-` denotes a range otherwise.
@@ -715,8 +755,16 @@ fragment X: [xX];
 fragment Y: [yY];
 fragment Z: [zZ];
 
-// LINECOMMENT -- `#` to end-of-line. Skipped, like whitespace.
-LINECOMMENT: '#' .*? '\n' -> skip;
+// LINECOMMENT -- `#` to the end of the line or of the input, whichever
+// comes first. Only `\n` ends the line: a lone `\r` doesn't, so it can't
+// bring text that follows it on the same line out of the comment. The `\r`
+// of a CRLF line ending is part of the comment, and `WS` skips the `\n`.
+//
+// Comments go to the hidden channel, so the parser doesn't see them, but
+// libsq/ast can: it rejects a `#` that isn't at the start of a line or after
+// whitespace, so that `.v#2024` is a syntax error rather than `.v` followed
+// by a comment. In `--src.schema`, any comment is an error.
+LINECOMMENT: '#' ~[\n]* -> channel(HIDDEN);
 
 //// From https://github.com/antlr/grammars-v4/blob/master/sql/sqlite/SQLiteLexer.g4
 //IDENTIFIER:

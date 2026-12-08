@@ -192,10 +192,10 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 	th := testh.New(t)
 	var handles []string
 	for _, handle := range sakila.SQLLatest() {
-		if th.SourceConfigured(handle) {
-			handles = append(handles, handle)
+		if reason := th.SourceSkipReason(handle); reason != "" {
+			t.Logf("Skipping source %s because %s", handle, reason)
 		} else {
-			t.Logf("Skipping because source %s is not configured", handle)
+			handles = append(handles, handle)
 		}
 	}
 
@@ -210,8 +210,8 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			in := strings.Replace(tc.in, "@sakila", src.Handle, 1)
 			for _, handle := range testh.ExtractHandlesFromQuery(t, tc.in, false) {
-				if !testh.New(t).SourceConfigured(handle) {
-					t.Skipf("Skipping because source %s is not configured", handle)
+				if reason := testh.New(t).SourceSkipReason(handle); reason != "" {
+					t.Skipf("Skipping because %s", reason)
 					return
 				}
 			}

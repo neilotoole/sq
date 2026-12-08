@@ -6,6 +6,7 @@ import (
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
@@ -328,6 +329,18 @@ func (n *ColSelectorNode) String() string {
 	return str
 }
 
+// emptyNameError is returned by extractSelVal for a quoted name that is
+// empty, such as `.""`. ParseCatalogSchema reports it in terms of the
+// user's value, rather than the selector that it builds from that value.
+type emptyNameError struct {
+	sel string // The selector, such as `.""`.
+}
+
+// Error implements error.
+func (e *emptyNameError) Error() string {
+	return "invalid selector expression: too short: " + e.sel
+}
+
 // extractSelVal extracts the value of the selector. The function takes
 // a selector node type as input, e.g. ast.SelectorNode.
 // Example inputs:
@@ -369,7 +382,7 @@ func extractSelVal(ctx antlr.ParseTree) (string, error) {
 		}
 
 		if len(wip) == 0 {
-			return "", errorf("invalid selector expression: too short: %s", original)
+			return "", errz.Err(&emptyNameError{sel: original})
 		}
 	}
 

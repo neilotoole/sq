@@ -1284,7 +1284,7 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 	// Create dir before th: cleanups run in reverse order, so dir is removed
 	// only after th has closed the DB files in it. Windows can't delete a
 	// file that is still open.
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	th := testh.New(t)
 
 	newSrc := func(handle string, val int) source.Source {
@@ -1321,49 +1321,69 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 	require.Contains(t, out, "-11\n+21", "table %q not diffed", tblQuote)
 }
 
-// TestDiff_Data_ListedTableNotFound verifies that when the source metadata
-// lists a table, but the table's data query then fails as not found, diff
-// reports an error (exit 2) instead of treating the table as empty. Treating
-// it as empty on both sides made the two sides compare equal, so diff reported
-// no differences and exited 0 without comparing the table's data. See #1498.
+// TestDiff_Source_ListedNotFound verifies that a source diff reports an error
+// (exit 2) when the source metadata lists a table, but the table can't be read
+// as it exists: its data query, or its table metadata, fails as not found.
+// Treating such a table as absent on both sides made the two sides compare
+// equal, so diff reported no differences and exited 0 without comparing the
+// table. See #1498 and #1563.
 //
 // The trigger here is a SQLite view whose underlying table was dropped: the
-// view is listed, but querying it fails with "no such table". The original
+// view is listed, but querying it fails with "no such table". That also fails
+// reading the source's metadata, which --overview compares. The original
 // trigger was a quoting bug in the data query (#1497), since fixed.
-func TestDiff_Data_ListedTableNotFound(t *testing.T) {
-	dir := t.TempDir()
-	th := testh.New(t)
-
-	newSrc := func(handle string) source.Source {
-		src := source.Source{
-			Handle:   handle,
-			Type:     drivertype.SQLite,
-			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
-		}
-		db := th.OpenDB(&src)
-		for _, stmt := range []string{
-			"CREATE TABLE gone (v INTEGER)",
-			"CREATE VIEW broken AS SELECT * FROM gone",
-			"DROP TABLE gone",
-		} {
-			_, err := db.ExecContext(th.Context, stmt)
-			require.NoError(t, err, stmt)
-		}
-		return src
+func TestDiff_Source_ListedNotFound(t *testing.T) {
+	testCases := []struct {
+		name     string
+		flags    []string
+		wantView bool // the error names the view
+	}{
+		{name: "data", flags: []string{"--data"}, wantView: true},
+		{name: "schema", flags: []string{"--schema"}, wantView: true},
+		{name: "overview", flags: []string{"--overview"}},
+		{name: "default"},
 	}
 
-	srcA := newSrc("@listed_a")
-	srcB := newSrc("@listed_b")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
 
-	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
-	defer cancel()
+			newSrc := func(handle string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range []string{
+					"CREATE TABLE gone (v INTEGER)",
+					"CREATE VIEW broken AS SELECT * FROM gone",
+					"DROP TABLE gone",
+				} {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
 
-	tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
-	err := tr.Exec("diff", "--data", srcA.Handle, srcB.Handle)
-	require.NoError(t, ctx.Err(), "diff must complete, not block")
-	require.Error(t, err, "listed table not found must not pass as no differences")
-	require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
-	require.Contains(t, err.Error(), "broken")
+			srcA := newSrc("@listed_a")
+			srcB := newSrc("@listed_b")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle, srcB.Handle)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "listed table not found must not pass as no differences")
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+			require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+			if tc.wantView {
+				require.Contains(t, err.Error(), "broken")
+			}
+		})
+	}
 }
 
 // TestDiff_Table_MissingBothSides verifies that a table diff naming a table
@@ -1385,7 +1405,7 @@ func TestDiff_Table_MissingBothSides(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string) source.Source {
@@ -1433,7 +1453,7 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle, tbl string) source.Source {
@@ -1468,31 +1488,36 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 }
 
 // TestDiff_Table_ListedNotFound verifies that a table diff reports an error
-// when a named table is listed by its source's metadata, but its data query
-// fails as not found. Here the left table is a SQLite view whose underlying
-// table was dropped, and the right table exists but is empty. Treating the
-// view as empty would compare two empty sides and report no differences.
+// when a named table is listed by its source's metadata, but its data query,
+// or its table metadata, fails as not found. Here the left table is a SQLite
+// view whose underlying table was dropped, and the right table exists but is
+// empty. Treating the view as empty would compare two empty sides and report
+// no differences, or in schema mode, report the right table as all added.
 //
 // The view is named "Broken", and is also diffed as "broken" and "BROKEN":
 // SQLite resolves names case-insensitively, so each spelling names the same
-// listed view. See #1498.
+// listed view. See #1498 and #1563.
 func TestDiff_Table_ListedNotFound(t *testing.T) {
 	testCases := []struct {
 		name     string
 		view     string
 		reversed bool     // the view is the right operand
-		flags    []string // defaults to --data
+		flags    []string // nil means --data
 	}{
 		{name: "exact", view: "Broken"},
 		{name: "lower", view: "broken"},
 		{name: "upper", view: "BROKEN"},
 		{name: "lower_reversed", view: "broken", reversed: true},
 		{name: "lower_all", view: "broken", flags: []string{"--all"}},
+		{name: "default", view: "broken", flags: []string{}},
+		{name: "schema", view: "broken", flags: []string{"--schema"}},
+		{name: "schema_reversed", view: "broken", reversed: true, flags: []string{"--schema"}},
+		{name: "counts", view: "broken", flags: []string{"--counts"}},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string, stmts ...string) source.Source {
@@ -1539,6 +1564,128 @@ func TestDiff_Table_ListedNotFound(t *testing.T) {
 	}
 }
 
+// TestDiff_Table_BothListedNoMeta verifies that a table diff of two listed
+// tables, neither of whose table metadata can be read, reports that the tables
+// can't be read, rather than that neither source has them. Each side is a
+// SQLite view whose underlying table was dropped: reading its metadata fails
+// as not found, which the metadata cache reports as no metadata. See #1563.
+func TestDiff_Table_BothListedNoMeta(t *testing.T) {
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "counts", flags: []string{"--counts"}},
+		{name: "data", flags: []string{"--data"}},
+		{name: "all", flags: []string{"--all"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range []string{
+					"CREATE TABLE gone (v INTEGER)",
+					"CREATE VIEW broken AS SELECT * FROM gone",
+					"DROP TABLE gone",
+				} {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@nometa_listed_a")
+			srcB := newSrc("@nometa_listed_b")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle+".broken", srcB.Handle+".broken")
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+			require.NotContains(t, err.Error(), "not found in either source")
+			require.Contains(t, err.Error(), "matches a table in source metadata")
+		})
+	}
+}
+
+// TestDiff_Table_CaseMismatchExactEngine verifies that, on an engine that
+// resolves a quoted table name exactly, a table diff naming a table that
+// differs from a listed table only in case treats it as missing. Postgres has
+// "actor", but no "ACTOR", so diffing ACTOR against actor shows actor as all
+// added (exit 1), rather than reporting ACTOR as a listed table that can't be
+// read (exit 2). See #1563.
+func TestDiff_Table_CaseMismatchExactEngine(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "data", flags: []string{"--data"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Pg)
+
+			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, src.Handle+".ACTOR", src.Handle+"."+sakila.TblActor)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences: %v", err)
+			require.NotEmpty(t, tr.OutString())
+		})
+	}
+}
+
+// TestDiff_Table_MetaErrorNotCanceled verifies that a table diff whose table
+// metadata can't be read reports that error, rather than only "canceled". A
+// CSV source's table must be named "data", so reading the metadata of "DATA"
+// fails. The two sides' metadata is fetched in parallel, and that failure
+// canceled the other side's fetch, which the metadata cache then kept: the
+// diff's error combined the CSV error with the cancellation, and the CLI
+// printed only "canceled". See #1563.
+func TestDiff_Table_MetaErrorNotCanceled(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+
+	csvPath := filepath.Join(dir, "x.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte("a,b\n1,2\n"), 0o600))
+	src := source.Source{Handle: "@meta_err_csv", Type: drivertype.CSV, Location: csvPath}
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	tr := testrun.New(ctx, t, nil).Hush().Add(src)
+	err := tr.Exec("diff", "--schema", src.Handle+".DATA", src.Handle+".data")
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err)
+	require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+	require.Contains(t, err.Error(), "DATA")
+}
+
 // TestDiff_Table_ListedMatchIsASCIIOnly verifies that, when a table diff checks
 // whether a named table is listed by its source, names are matched ignoring
 // case for ASCII letters only. SQLite folds only ASCII case, so a table named
@@ -1562,7 +1709,7 @@ func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string, stmts ...string) source.Source {
@@ -1608,4 +1755,42 @@ func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
 			requireHasDiffLine(t, tr.OutString(), tc.wantPrfx, "1", "row of the one-sided table")
 		})
 	}
+}
+
+// TestDiff_Data_SqlitePrefixedTable verifies that a source diff compares a
+// SQLite table whose name starts with "sqlite" plus one more character, such
+// as "sqlite1data". The SQLite driver's table listing filtered internal tables
+// with NOT LIKE 'sqlite_%', in which "_" matches any character, so such a table
+// was never listed: the diff skipped it and reported no differences. See #1534.
+func TestDiff_Data_SqlitePrefixedTable(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+
+	newSrc := func(handle string, val int) source.Source {
+		src := source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		th.ExecSQL(&src, "CREATE TABLE sqlite1data (v INTEGER)")
+		th.ExecSQL(&src, fmt.Sprintf("INSERT INTO sqlite1data VALUES (%d)", val))
+		return src
+	}
+
+	srcA := newSrc("@prefix_a", 1)
+	srcB := newSrc("@prefix_b", 2)
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+	err := tr.Exec("diff", "--data", srcA.Handle, srcB.Handle)
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err, "sqlite1data differs, so diff must report differences")
+	require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences")
+
+	got := tr.OutString()
+	require.Contains(t, got, srcA.Handle+".sqlite1data")
+	requireHasDiffLine(t, got, "-", "1", "left row of sqlite1data")
+	requireHasDiffLine(t, got, "+", "2", "right row of sqlite1data")
 }

@@ -17,6 +17,7 @@ make all         # the full local pipeline: gen + fmt + lint + test + build + in
 make test        # run all tests (SQL-driver tests need the sakiladb/* Docker images)
 make test-short  # run tests with -short (skips long-running / container-backed tests)
 make test-race   # run tests with -short under the race detector (slower; needs cgo)
+make fuzz        # run each libsq fuzz target for FUZZTIME (default 1m); see CI.md#fuzzing
 make gen         # code generation (go generate + betteralign on generated code)
 make fmt         # format the repo: Go imports (goimports-reviser) + dprint for the rest
 make fmt-check   # dprint check, read-only (does not modify files)

@@ -15,6 +15,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Added
 
+- [#1497]: SLQ supports unary minus and plus on any expression, such as `-.amount`, `-(1 + 2)` or
+  `-sum(.amount)`. Previously only a number, such as `-1`, could be negated; other uses failed with
+  `unknown node type`. The `~` and `!` unary operators are not supported, and now fail with
+  `unsupported operator`.
 - [#1483]: A new `uuid` column kind. `sq` now detects a column of UUIDs when ingesting CSV, TSV,
   JSON and XLSX data, and reads native UUID columns as `uuid`. When it creates a table, e.g. on
   `--insert` into a new table, it uses `UUID` on Postgres, DuckDB and ClickHouse,
@@ -24,6 +28,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   form, in either case. In SQLite, a `UUID TEXT COLLATE NOCASE` column compared with a plain `TEXT`
   column uses the collation of the left operand: `uuid_col = text_col` ignores case, but
   `text_col = uuid_col` does not. See [column kinds](https://sq.io/docs/detect#kinds).
+- [#1540]: The SLQ [`count`](https://sq.io/docs/query#count) function accepts `count(*)`, as in SQL.
+  It's the same as `count` and `count()`.
 
 ### Changed
 
@@ -80,9 +86,38 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   shows `sq` in the Source column, you installed from that bucket. To switch, run
   `scoop uninstall sq`, then `scoop bucket rm sq`, then `scoop install sq`. See
   [install](https://sq.io/docs/install#windows).
+- ☢️ [#1497]: SLQ no longer accepts whitespace inside a selector, so `.actor .first_name`, which ran
+  as `.actor.first_name`, now fails with `unexpected whitespace before '.first_name'`. A missing `,`
+  no longer goes unnoticed. The same applies to a handle and its table, such as `@sakila .actor`; to
+  an `order_by` direction suffix, such as `order_by(.actor_id -)`; and to the value of
+  [`--src.schema`](https://sq.io/docs/source#source-override), where `sakila .public` was accepted
+  as `sakila.public`. Write these without the whitespace: `.actor.first_name`, `@sakila.actor`,
+  `order_by(.actor_id-)` and `sakila.public`. Conversely, a `#` comment must now start a line or
+  follow whitespace. `.actor#note` at the end of a line in a multi-line query ran as `.actor`
+  followed by a comment, and `@sakila.actor;#note` ran because everything after the `;` was ignored.
+  Both now fail with `unexpected '#'`. Write `.actor #note`. Likewise, a `--src.schema` value with a
+  trailing `;`, an alias or a second element, such as `sakila;`, `sakila:x` or `sakila, .x`, ran as
+  `sakila`, and now fails with `unexpected ';'`, `unexpected ':x'` or `unexpected ','`.
+- ☢️ [#1540]: A `*` argument to an SLQ function other than `count`, such as `sum(*)`, is now a
+  syntax error. Previously it was either sent to the database as invalid SQL, as for `sum(*)` and
+  `max(*)`, or ignored, as for `rownum(*)`, `schema(*)` and `catalog(*)`: write those as
+  `rownum()`, `schema()` and `catalog()`. A database-native function, such as `_count(*)`, still
+  accepts `*`.
+- ☢️ [#1584]: An SLQ alias no longer accepts whitespace around its colon, so
+  `.first_name : given_name`, which ran as `.first_name:given_name`, now fails with
+  `unexpected whitespace before ':'`. This applies to every alias, such as on a table
+  (`.actor:a`), a join table or a function (`count:n`). Write the alias without the whitespace.
+  Whitespace inside a row range, such as `.[ 0 : 1 ]`, is still allowed.
+
+- [#1365]: JSON output writes an invalid UTF-8 byte in a string as the replacement character `�`
+  itself, instead of the escape `\ufffd`, as Go's `encoding/json` does. Both decode to the same
+  string.
 
 ### Fixed
 
+- [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
+  the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
+  `v0.36.2`.
 - [#1542]: The SLQ error caret now lines up after wide characters such as CJK, and a wide token
   is underlined across all of its columns.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
@@ -153,16 +188,35 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
   `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal
   such as `"_a"` also keeps its leading underscore, rather than showing `a`.
+- [#1537]: [`sq add`](https://sq.io/docs/cmd/add) could show a password in its error message for
+  an invalid location: for example, when the username contains a space
+  (`postgres://alice smith:pw@db/sakila`), or when the port is out of range. The password is now
+  shown as `xxxxx`.
+- [#1561]: [`sq add`](https://sq.io/docs/cmd/add) showed a password in its error message for an
+  invalid location when the password was in a query parameter such as `sslpassword` or
+  `access_token`, as in `postgres://alice@db:99999999999999999999/sakila?sslpassword=pw`. The
+  password is now shown as `xxxxx`.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
   failed as not found, such as a SQLite view of a dropped table. When the other side was also empty
   or missing, `sq diff` reported no differences and exited 0 without comparing the table. It now
   reports an error and exits 2. This affected `sq diff @a @b --data` and `sq diff @a.t @b.t --data`.
-  For `sq diff @a.t @b.t`, a name that differs from a listed table only in case counts as listed,
-  since SQLite and DuckDB resolve such names to the same table. On Postgres, for example, diffing
-  `actor` when only `Actor` exists is now an error rather than an empty table. Likewise, diffing a
-  table that exists in neither source, such as `sq diff @a.nope @b.nope`, exited 0, and now exits 2.
+  For `sq diff @a.t @b.t` on SQLite, rqlite and DuckDB, a name that differs from a listed table
+  only in case counts as listed, since those databases resolve such names to the same table.
+  Likewise, diffing a table that exists in neither source, such as `sq diff @a.nope @b.nope`,
+  exited 0, and now exits 2.
+- [#1534]: A SQLite or rqlite table or view whose name starts with `sqlite`, in any case, followed
+  by more characters, such as `SQLiteInfo` or `sqlite1data`, was left out of the source's table
+  list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell
+  completion didn't offer it, and for SQLite, [`sq inspect`](https://sq.io/docs/inspect) of a table
+  didn't show a foreign key declared on it. Only SQLite's own `sqlite_` tables are now left out.
+- [#1563]: Without `--data`, `sq diff` treated a table as missing when the source listed it, but
+  `sq` couldn't read its metadata, such as a SQLite view whose underlying table was dropped. The
+  table was shown as all added or all removed, or not at all when both sources had it, in which case
+  `sq diff @a @b` exited 0. `--overview` also showed such a source as empty. It now reports an error
+  and exits 2, as `sq diff --data` does. And when an error stopped `sq diff`, it sometimes printed
+  only `canceled`: it now prints the error.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -186,6 +240,27 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b --overview`, parsed both sources' table definitions at the same time, with a
   parser that isn't safe for concurrent use. This data race could corrupt the parser's shared
   state. `sq` now parses one statement at a time.
+- [#1497]: An [SLQ query](https://sq.io/docs/query) with extra tokens after a complete segment
+  ran without them and exited 0. For example, `@sakila.actor .first_name`, which is missing a
+  `|`, returned the whole `actor` table, and `@sakila.actor; garbage` ignored everything after the
+  `;`. These queries now fail with a syntax error that names the first unexpected token. An
+  expression with an extra value, such as `.first_name "x"`, also fails in the parser, rather than
+  producing invalid SQL. A second statement after a `;` now fails with
+  `multiple statements are not supported`. A trailing `;` is still accepted.
+- [#1497]: An SLQ `#` comment at the end of a query, such as `@sakila.actor # note`, failed with
+  `unexpected '#'`. A comment now runs to the end of the line or of the input. A query that is only
+  a comment fails with `query string is empty`. A comment also ends at the end of its query
+  argument, so in `sq '@sakila.actor # note' '| .first_name'`, the `| .first_name` still applies.
+- [#1497]: A number in scientific notation without a decimal point, such as `3e4`, failed with a
+  syntax error.
+- [#1530]: An SLQ expression that subtracts a negative number, such as `.actor_id - -1`, rendered
+  `--` in the SQL, which starts a SQL comment. The rest of the query was ignored, so `sq` could
+  return wrong results with no error.
+- [#1544]: An empty or whitespace-only query argument made `sq` panic. `sq ''` now fails with
+  `query string is empty`, and an empty argument before the query, as in `sq '' '@src.actor'`, is
+  ignored.
+- [#1544]: A query that started with a source handle followed by a newline or tab, such as a
+  multi-line query with `@src` alone on the first line, failed with `unknown source`. It now runs.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2011,6 +2086,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1285]: https://github.com/neilotoole/sq/issues/1285
 [#1286]: https://github.com/neilotoole/sq/issues/1286
 [#1287]: https://github.com/neilotoole/sq/issues/1287
+[#1365]: https://github.com/neilotoole/sq/issues/1365
 [#1369]: https://github.com/neilotoole/sq/issues/1369
 [#1300]: https://github.com/neilotoole/sq/issues/1300
 [#1311]: https://github.com/neilotoole/sq/issues/1311
@@ -2038,6 +2114,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1481]: https://github.com/neilotoole/sq/pull/1481
 [#1483]: https://github.com/neilotoole/sq/issues/1483
 [#1487]: https://github.com/neilotoole/sq/issues/1487
+[#1497]: https://github.com/neilotoole/sq/issues/1497
 [#1498]: https://github.com/neilotoole/sq/issues/1498
 [#1500]: https://github.com/neilotoole/sq/issues/1500
 [#1501]: https://github.com/neilotoole/sq/issues/1501
@@ -2045,8 +2122,17 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
+[#1530]: https://github.com/neilotoole/sq/issues/1530
+[#1537]: https://github.com/neilotoole/sq/issues/1537
+[#1540]: https://github.com/neilotoole/sq/issues/1540
 [#1542]: https://github.com/neilotoole/sq/issues/1542
+[#1544]: https://github.com/neilotoole/sq/issues/1544
+[#1561]: https://github.com/neilotoole/sq/issues/1561
+[#1563]: https://github.com/neilotoole/sq/issues/1563
+[#1579]: https://github.com/neilotoole/sq/issues/1579
+[#1584]: https://github.com/neilotoole/sq/pull/1584
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

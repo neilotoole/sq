@@ -425,7 +425,9 @@ func encodeString(b []byte, s string, escapeHTML bool) ([]byte, error) { //nolin
 
 		if r == utf8.RuneError && size == 1 {
 			b = append(b, s[i:j]...)
-			b = append(b, `\ufffd`...)
+			// Write the replacement character itself, not the escape, as
+			// Go 1.27's encoding/json and jsoncolor do.
+			b = append(b, "\ufffd"...)
 			i = j + size
 			j += size
 			continue
