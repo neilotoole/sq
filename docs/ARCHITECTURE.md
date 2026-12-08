@@ -1064,6 +1064,15 @@ type FuncRenderer func(ctx *Context, fn *ast.FuncNode) (string, error)
    - Order By → `OrderBy()`
 4. **Assemble SQL** → Combine fragments into final SQL string
 
+A query usually renders as a single `SELECT`. SQL applies its clauses in a fixed order, though,
+while SLQ applies its segments in pipeline order. When an aggregate, `group_by` or `having` follows
+`unique` or a row range, the segments before it render as a subquery that the aggregation reads
+from, e.g. `.actor | .first_name | unique | count` renders as
+`SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "sq_subquery"`.
+See `ast.Inspector.FindSubquerySplits`, `queryModel.Inner`
+([`libsq/query_model.go`](../libsq/query_model.go)) and `pipeline.renderModel`
+([`libsq/prepare.go`](../libsq/prepare.go)).
+
 #### Custom Rendering per Driver
 
 Each driver can customize the renderer by overriding function names or supplying a render func.

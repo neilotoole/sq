@@ -50,6 +50,17 @@ func (fn *FuncNode) FuncName() string {
 	return fn.fnName
 }
 
+// IsAggregate returns true if fn is an aggregate function, such as count or
+// sum, which computes a single value from a set of rows.
+func (fn *FuncNode) IsAggregate() bool {
+	switch strings.ToLower(fn.fnName) {
+	case FuncNameAvg, FuncNameCount, FuncNameCountUnique, FuncNameMax, FuncNameMin, FuncNameSum:
+		return true
+	default:
+		return false
+	}
+}
+
 // IsProprietary returns true if this is a DB-proprietary function, as
 // opposed to a portable function. For example, SQLite has
 // a "strftime" function. In the SLQ, this is referenced

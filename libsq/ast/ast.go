@@ -190,7 +190,22 @@ func (a *AST) String() string {
 
 // Text implements ast.Node.
 func (a *AST) Text() string {
-	return a.ctx.GetText()
+	return a.text
+}
+
+// SegmentRange returns an AST that holds a's segments from index start up
+// to, but not including, index end. The returned AST shares its segments with
+// a, and the segments' parent remains a: it is intended for inspection, for
+// example via Inspector, and must not be modified. It panics if the range is
+// out of bounds.
+func (a *AST) SegmentRange(start, end int) *AST {
+	segs := a.segs[start:end:end]
+	texts := make([]string, len(segs))
+	for i, seg := range segs {
+		texts[i] = seg.Text()
+	}
+
+	return &AST{ctx: a.ctx, text: strings.Join(texts, " | "), segs: segs}
 }
 
 // AddSegment appends seg to the AST.

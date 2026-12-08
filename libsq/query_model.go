@@ -18,16 +18,63 @@ type queryModel struct {
 	GroupBy  *ast.GroupByNode
 	Having   *ast.HavingNode
 	Distinct *ast.UniqueNode
-	Joins    []*ast.JoinNode
-	Cols     []ast.ResultColumn
+	// Inner, if non-nil, is the subquery that this query reads from, in place
+	// of a table. In that case, Table is nil and Joins is empty. See
+	// ast.Inspector.FindSubquerySplits.
+	Inner *queryModel
+	Joins []*ast.JoinNode
+	Cols  []ast.ResultColumn
 }
 
 func (qm *queryModel) String() string {
 	return fmt.Sprintf("%v | %v  |  %v", qm.Table, qm.Cols, qm.Range)
 }
 
-// buildQueryModel creates a queryModel instance from the AST.
+// buildQueryModel creates a queryModel instance from the AST. If the query
+// aggregates after a unique or a row range, the returned model reads from
+// a chain of one or more inner models: see ast.Inspector.FindSubquerySplits.
 func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
+	if len(a.Segments()) == 0 {
+		return nil, errz.Errorf("invalid query: no segments")
+	}
+
+	splits := ast.NewInspector(a).FindSubquerySplits()
+	if len(splits) == 0 {
+		return buildSingleQueryModel(qc, a)
+	}
+
+	qm, err := buildSingleQueryModel(qc, a.SegmentRange(0, splits[0]))
+	if err != nil {
+		return nil, err
+	}
+
+	for i, start := range splits {
+		end := len(a.Segments())
+		if i+1 < len(splits) {
+			end = splits[i+1]
+		}
+
+		chunk := a.SegmentRange(start, end)
+		if tbl := ast.NewInspector(chunk).FindFirstTableSelector(); tbl != nil {
+			return nil, errz.Errorf("invalid query: table selector {%s} follows an aggregation",
+				tbl.Text())
+		}
+
+		outer, err := buildSingleQueryModel(qc, chunk)
+		if err != nil {
+			return nil, err
+		}
+
+		outer.Inner = qm
+		qm = outer
+	}
+
+	return qm, nil
+}
+
+// buildSingleQueryModel creates a queryModel instance from the AST, treating
+// it as a single query.
+func buildSingleQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}

@@ -115,6 +115,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1583]: An SLQ aggregate, such as `count` or `sum`, or a `group_by`, that followed `unique` or
+  a row range ignored them and returned a wrong result. For example,
+  `.actor | .first_name | unique | count` returned the number of rows (200), not the number of
+  distinct first names (128), and `.actor | .[0:5] | count` returned 200, not 5. The aggregate now
+  applies to the rows that the segments before it produce. On MySQL, MariaDB and SQL Server, such
+  a query on a join must select its columns, as in
+  `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`: those
+  databases reject the duplicate column names of the join.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2129,6 +2137,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [#1579]: https://github.com/neilotoole/sq/issues/1579
+[#1583]: https://github.com/neilotoole/sq/issues/1583
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
