@@ -305,6 +305,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   command that writes to a SQLite source whose file doesn't exist now fails this way when it's given
   `--src.schema`, such as `sq sql --src @new --src.schema main 'CREATE TABLE t (x INT)'`. DuckDB
   already behaved this way.
+- [#1442]: On Debian-based and RPM-based systems,
+  [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` only from the `sq`
+  package repository, and on RPM-based systems `yum` now verifies the repository's signature.
+  Previously, if the repository couldn't be reached, it could install the distribution's unrelated
+  `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures. Rerunning
+  `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
+  signing key.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2149,6 +2156,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1442]: https://github.com/neilotoole/sq/issues/1442
 [#1444]: https://github.com/neilotoole/sq/issues/1444
 [#1446]: https://github.com/neilotoole/sq/issues/1446
 [#1457]: https://github.com/neilotoole/sq/issues/1457

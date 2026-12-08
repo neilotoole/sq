@@ -19,20 +19,23 @@ Use `install.sh` in most cases other than [Windows](#windows).
 /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
 ```
 
-`install.sh` determines what OS is in use, and attempts to use an appropriate package manager.
-The following have been tested:
+`install.sh` determines what OS is in use, and installs `sq` with that system's package manager.
+Where the `sq` project publishes a package repository for it, `install.sh` adds that repository,
+so the package manager keeps `sq` up to date. Otherwise it installs the platform's own `sq`
+package, which can lag behind the latest release. On Alpine, it currently installs the release
+`.apk`. The following have been tested:
 
-| Package Manager | OS / Distribution                    | Architecture    |
-| --------------- | ------------------------------------ | --------------- |
-| `apt`           | Debian-based (Ubuntu etc.)           | `arm64` `amd64` |
-| `yum`           | RPM-based (Rocky Linux, Fedora etc.) | `arm64` `amd64` |
-| `apk`           | Alpine Linux                         | `arm64` `amd64` |
-| `pacman`        | Arch Linux                           | `amd64`         |
-| `yay`           | Arch Linux                           | `amd64`         |
-| `xbps`          | Void Linux                           | `arm64` `amd64` |
-| `brew`          | macOS                                | `arm64` `amd64` |
-| `brew`          | Linux                                | `arm64`         |
-| `nix`           | Linux with Nix installed             | `arm64` `amd64` |
+| Package Manager | OS / Distribution                    | Architecture    | Installs                                          |
+| --------------- | ------------------------------------ | --------------- | ------------------------------------------------- |
+| `apt`           | Debian-based (Ubuntu etc.)           | `arm64` `amd64` | `sq` from the project's apt repository            |
+| `yum`           | RPM-based (Rocky Linux, Fedora etc.) | `arm64` `amd64` | `sq` from the project's yum repository            |
+| `apk`           | Alpine Linux                         | `arm64` `amd64` | the release `.apk` (rerun `install.sh` to update) |
+| `pacman`        | Arch Linux                           | `amd64`         | the AUR `sq-bin` package                          |
+| `yay`           | Arch Linux                           | `amd64`         | the AUR `sq-bin` package                          |
+| `xbps`          | Void Linux                           | `arm64` `amd64` | Void's `sq` package                               |
+| `brew`          | macOS                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
+| `brew`          | Linux                                | `arm64`         | Homebrew's `sq` formula                           |
+| `nix`           | Linux with Nix installed             | `arm64` `amd64` | the nixpkgs `sq` package                          |
 
 You can view the source for `install.sh` on [GitHub](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
 
@@ -77,8 +80,9 @@ brew install sq
 `neilotoole/sq` tap is retired. If you installed `sq` from it (`brew install neilotoole/sq/sq`),
 the next `brew update` switches that install to the core formula.
 
-Homebrew no longer builds bottles for Intel Macs, so on an Intel Mac, `brew install sq` builds
-from source. To skip the build, download the `macos-amd64` binary from
+Homebrew doesn't build bottles (prebuilt binaries) for Intel Macs, or for macOS 14 Sonoma and
+older, so there `brew install sq` builds `sq` from source, along with Homebrew's Go. That takes a
+few minutes. To skip the build, download the `macos-arm64` or `macos-amd64` binary from
 [GitHub releases](https://github.com/neilotoole/sq/releases).
 {{< /alert >}}
 
@@ -119,6 +123,13 @@ Generally you can use `install.sh`.
 If you need more control over the install,
 consult the [install.sh source code](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
 
+{{< alert icon="👉" >}}
+Debian, Ubuntu and Fedora have their own `sq` package, which is a different program: the
+[Sequoia](https://sequoia-pgp.org/) OpenPGP tool. Without the `sq` package repository that
+`install.sh` sets up, `apt install sq` or `dnf install sq` installs Sequoia. If Sequoia's `sq` is
+already installed, `install.sh` stops with an error rather than replace it.
+{{< /alert >}}
+
 ## Nix
 
 `sq` is in [nixpkgs](https://search.nixos.org/packages?query=sq). Install it with the command
@@ -147,6 +158,20 @@ set up, and `nix profile` if not. It only uses Nix if it doesn't find `xbps`, `a
 
 nixpkgs packages a new `sq` release some time after it ships, and stable channels such as
 `nixos-26.05` stay on older versions, so the version you get depends on your channel.
+
+## Other packages
+
+These packages are maintained by others, not by the `sq` project. They can lag behind the latest
+release, and some are built with different features. [Repology](https://repology.org/project/sq/versions)
+shows the version each one has.
+
+| Platform      | Package                                                                        | Install                                   |
+| ------------- | ------------------------------------------------------------------------------ | ----------------------------------------- |
+| macOS         | [MacPorts](https://ports.macports.org/port/sq/)                                | `sudo port install sq`                    |
+| FreeBSD       | [`databases/sq`](https://www.freshports.org/databases/sq/)                     | `pkg install sq`                          |
+| Alpine Linux  | [community](https://pkgs.alpinelinux.org/packages?name=sq)                     | `apk add sq`                              |
+| Void Linux    | [`sq`](https://github.com/void-linux/void-packages/tree/master/srcpkgs/sq)     | `xbps-install sq`                         |
+| Chimera Linux | [user repository](https://github.com/chimera-linux/cports/tree/master/user/sq) | `apk add chimera-repo-user && apk add sq` |
 
 ## Docker
 
