@@ -2,6 +2,7 @@ package ast
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -790,6 +791,32 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
+			// "^" and ".日本" are separate rejections, and the '.' between
+			// them isn't in error, so they're two issues.
+			input: `@x | ^.日本`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}},
+			},
+		},
+		{
+			// The parser's "unexpected ')'" directly follows rejected text,
+			// but it's a real error of its own: "@x | .a )" fails at the ')'
+			// too.
+			input: `@x | .a ^ )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected ')'", 1, 10, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			input: "@x | .a ^ # c\n)",
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected ')'", 2, 0, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
 			// The parser's "unexpected '|'" is a real error of its own: the
 			// token before it is a '|', not rejected text.
 			input: `@x | .a 日 | | .b`,
@@ -816,4 +843,26 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestParse_RejectedRunAllocs verifies that the memory a parse allocates for
+// a long run of rejected characters grows linearly with the run's length.
+// Rebuilding the issue's token and message as each character joins the run
+// made it grow quadratically: a run of 16384 runes allocated about 900 MB.
+func TestParse_RejectedRunAllocs(t *testing.T) {
+	allocs := func(n int) uint64 {
+		input := "@x | .a " + strings.Repeat("日", n)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Parse(lg.Discard(), input)
+		runtime.ReadMemStats(&after)
+		require.Error(t, err)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+
+	small, large := allocs(2048), allocs(8192)
+	// Four times the runes: about four times the bytes if linear, sixteen
+	// if quadratic.
+	require.Less(t, float64(large)/float64(small), 8.0,
+		"2048 runes: %d bytes; 8192 runes: %d bytes", small, large)
 }

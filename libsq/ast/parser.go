@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
@@ -32,21 +33,7 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 	parseMu.Lock()
 	defer parseMu.Unlock()
 
-	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
-	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
-	lexErrs := &antlrErrorListener{name: "lexer", log: log, input: input}
-	lex.AddErrorListener(lexErrs)
-
-	tokens := antlr.NewCommonTokenStream(lex, antlr.TokenDefaultChannel)
-	p := slq.NewSLQParser(tokens)
-	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
-	parseErrs := &antlrErrorListener{name: "parser", log: log, input: input}
-	p.AddErrorListener(parseErrs)
-
-	// Parse from the EOF-anchored statement rule rather than from query, so
-	// that tokens after a complete query are a syntax error instead of being
-	// silently dropped. See #1497.
-	stmt := p.Statement()
+	stmt, tokens, lexErrs, parseErrs := antlrParse(log, input)
 	lexErrs.logDiagnostics()
 	parseErrs.logDiagnostics()
 
@@ -58,7 +45,7 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 	issues = append(issues, lexErrs.issues...)
 	parserIssues := parseErrs.issues
 	if len(lexErrs.rejections) > 0 {
-		parserIssues = dropRejectionCascade(parserIssues, lexErrs.rejections, lexErrs.inputRuneSlice())
+		parserIssues = independentParserIssues(log, input, parserIssues, lexErrs.rejections)
 	}
 	issues = append(issues, parserIssues...)
 	placeEOFIssues(issues, tokens.GetAllTokens(), input)
@@ -79,6 +66,33 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 		return nil, errorf("expected *slq.QueryContext, but got %T", stmt.Query(0))
 	}
 	return qCtx, nil
+}
+
+// antlrParse runs the SLQ lexer and parser over input, and returns the parse
+// tree, the lexer's tokens, and the listeners that collected the lexer's and
+// the parser's errors. The caller must hold parseMu.
+func antlrParse(log *slog.Logger, input string) (stmt slq.IStatementContext,
+	tokens *antlr.CommonTokenStream, lexErrs, parseErrs *antlrErrorListener,
+) {
+	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
+	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
+	lexErrs = &antlrErrorListener{name: "lexer", log: log, input: input}
+	lex.AddErrorListener(lexErrs)
+
+	tokens = antlr.NewCommonTokenStream(lex, antlr.TokenDefaultChannel)
+	p := slq.NewSLQParser(tokens)
+	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
+	parseErrs = &antlrErrorListener{name: "parser", log: log, input: input}
+	p.AddErrorListener(parseErrs)
+
+	// Parse from the EOF-anchored statement rule rather than from query, so
+	// that tokens after a complete query are a syntax error instead of being
+	// silently dropped. See #1497.
+	stmt = p.Statement()
+
+	// The parser has read all of the input, so the lexer has too.
+	lexErrs.finishRejections()
+	return stmt, tokens, lexErrs, parseErrs
 }
 
 var _ antlr.ErrorListener = (*antlrErrorListener)(nil)
@@ -214,7 +228,9 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		switch idx := src.GetInputStream().Index(); {
 		case idx >= start && idx < len(runes):
 			stop = idx
-			if !canBeginToken(runes[idx]) {
+			// When idx is start, the lexer rejected the character as soon as
+			// it saw it, so no token can begin with it.
+			if idx == start || !canBeginToken(runes[idx]) {
 				bad = idx
 			}
 		case idx >= len(runes):
@@ -222,23 +238,22 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		}
 	}
 
-	// Extend the previous issue when this rejection directly follows the
-	// previous one, and that issue runs to the end of the previous rejected
-	// text. In ". 日", the lexer rejects ". " and then "日", but the space
-	// isn't in error, so "日" is an issue of its own.
-	if n := len(el.rejections); n > 0 && el.rejections[n-1].span.Stop+1 == start &&
-		el.issues[el.rejections[n-1].issue].Span.Stop == el.rejections[n-1].span.Stop {
+	// Extend the previous issue when this one's character directly follows
+	// it. That's so only when the previous rejection ended with the
+	// previous issue's character, and this rejection's character is its
+	// first. In ". 日", the lexer rejects ". " and then "日", but the space
+	// isn't in error, so "日" is an issue of its own. Likewise in "^.日",
+	// the lexer rejects "^" and then ".日", and "日" is an issue of its own.
+	if n := len(el.rejections); n > 0 && bad == el.issues[el.rejections[n-1].issue].Span.Stop+1 {
 		rej := &el.rejections[n-1]
 		rej.span.Stop = stop
-		iss := &el.issues[rej.issue]
-		iss.Span.Stop = bad
-		iss.Token = string(runes[iss.Span.Start : bad+1])
-		iss.Msg = buildIssueMsg(iss.Token, msg)
+		el.issues[rej.issue].Span.Stop = bad
 		return
 	}
 
+	// The issue's Token and Msg are set by finishRejections, once the run
+	// that the issue reports is complete.
 	issLine, issCol := lineColForOffset(runes, bad)
-	token := string(runes[bad])
 	el.rejections = append(el.rejections, rejection{
 		span:  Span{Start: start, Stop: stop},
 		issue: len(el.issues),
@@ -247,10 +262,21 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		stage: el.name,
 		Line:  issLine,
 		Col:   issCol,
-		Token: token,
 		Span:  &Span{Start: bad, Stop: bad},
-		Msg:   buildIssueMsg(token, msg),
 	})
+}
+
+// finishRejections sets the Token and Msg of each issue that reports
+// rejected text, from the issue's span. It's called once the lexer has read
+// all of the input, so that a run of rejected characters, which lexerError
+// grows a character at a time, has its text built just once.
+func (el *antlrErrorListener) finishRejections() {
+	runes := el.inputRuneSlice()
+	for _, rej := range el.rejections {
+		iss := &el.issues[rej.issue]
+		iss.Token = string(runes[iss.Span.Start : iss.Span.Stop+1])
+		iss.Msg = buildIssueMsg(iss.Token, "")
+	}
 }
 
 // canBeginToken reports whether some token rule of the lexer accepts r as the
@@ -285,22 +311,78 @@ func (el *firstCharErrListener) SyntaxError(recognizer antlr.Recognizer, _ any, 
 	}
 }
 
-// dropRejectionCascade returns issues, the parser's, less any whose token
-// directly follows text the lexer rejected, with only whitespace or comments
-// between. The lexer drops rejected text, so such an issue reports the gap
-// that the text left, not an error of its own: for "@q | .日本 | .b", the
-// parser sees "@q | | .b", and reports the second '|'.
-func dropRejectionCascade(issues []ParseIssue, rejections []rejection, runes []rune) []ParseIssue {
-	return slices.DeleteFunc(issues, func(iss ParseIssue) bool {
-		if iss.Span == nil {
-			return false
+// rejectionPlaceholder stands in for a run of rejected text when input is
+// parsed again by independentParserIssues. It's a name, which fits most
+// places a token can go. The spaces keep it from joining the tokens around
+// it.
+const rejectionPlaceholder = " .x "
+
+// independentParserIssues returns those of issues, the parser's, that don't
+// stem from text the lexer rejected. The lexer drops rejected text, so the
+// parser can report an error that's only a consequence of the gap the text
+// left: for "@q | .日本 | .b", the parser sees "@q | | .b" and reports the
+// second '|'. To tell such an issue from one of its own, input is parsed
+// again with each run of rejected text replaced by a placeholder name. An
+// issue after rejected text is kept only if that parse reports an issue at
+// the same place: "@q | .a ^ )" still reports the ')', since "@q | .a .x )"
+// fails there too.
+func independentParserIssues(log *slog.Logger, input string, issues []ParseIssue,
+	rejections []rejection,
+) []ParseIssue {
+	runes := []rune(input)
+
+	// Replace each run of adjacent rejections with one placeholder, and
+	// record, for each run, where it ends in input and the shift it applies
+	// to the offsets that follow it.
+	type run struct {
+		stop  int // offset in input of the run's last rune
+		shift int // shift of the offsets after the run, cumulative
+	}
+	var (
+		sb    strings.Builder
+		runs  []run
+		prev  int
+		shift int
+	)
+	placeholderLen := utf8.RuneCountInString(rejectionPlaceholder)
+	for i := 0; i < len(rejections); {
+		start, stop := rejections[i].span.Start, rejections[i].span.Stop
+		for i++; i < len(rejections) && rejections[i].span.Start == stop+1; i++ {
+			stop = rejections[i].span.Stop
 		}
-		for _, rej := range rejections {
-			if rej.span.Stop < iss.Span.Start && isBlankGap(runes, rej.span.Stop+1, iss.Span.Start) {
-				return true
+		sb.WriteString(string(runes[prev:start]))
+		sb.WriteString(rejectionPlaceholder)
+		prev = stop + 1
+		shift += placeholderLen - (stop - start + 1)
+		runs = append(runs, run{stop: stop, shift: shift})
+	}
+	sb.WriteString(string(runes[prev:]))
+
+	// mapOffset maps an offset in input that isn't in rejected text to the
+	// offset of the same rune in the placeholder input.
+	mapOffset := func(off int) int {
+		mapped := off
+		for _, r := range runs {
+			if r.stop < off {
+				mapped = off + r.shift
 			}
 		}
-		return false
+		return mapped
+	}
+
+	_, _, _, placeholderErrs := antlrParse(log, sb.String())
+	reported := make(map[int]bool, len(placeholderErrs.issues))
+	for _, iss := range placeholderErrs.issues {
+		if iss.Span != nil {
+			reported[iss.Span.Start] = true
+		}
+	}
+
+	return slices.DeleteFunc(issues, func(iss ParseIssue) bool {
+		if iss.Span == nil || iss.Span.Start < rejections[0].span.Start {
+			return false
+		}
+		return !reported[mapOffset(iss.Span.Start)]
 	})
 }
 

@@ -2792,6 +2792,14 @@
     "result": "line 1, col 6: unexpected '.'"
   },
   {
+    "query": "@x | .a ^ # c\n)",
+    "result": "line 1, col 9: unexpected '^'"
+  },
+  {
+    "query": "@x | .a ^ )",
+    "result": "line 1, col 9: unexpected '^'"
+  },
+  {
     "query": "@x | .a ^^",
     "result": "line 1, col 9: unexpected '^^'"
   },
@@ -2822,6 +2830,10 @@
   {
     "query": "@x | .日本 | .b",
     "result": "line 1, col 7: unexpected '日本'"
+  },
+  {
+    "query": "@x | ^.日本",
+    "result": "line 1, col 6: unexpected '^'"
   },
   {
     "query": "@x | 日本",
