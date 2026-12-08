@@ -24,7 +24,7 @@ import (
 func copyToTempDuckDB(t *testing.T) string {
 	t.Helper()
 	srcPath := proj.Abs("drivers/duckdb/testdata/sakila.duckdb")
-	dstPath := filepath.Join(t.TempDir(), "sakila.duckdb")
+	dstPath := filepath.Join(tu.TempDir(t), "sakila.duckdb")
 
 	in, err := os.Open(srcPath)
 	require.NoError(t, err)

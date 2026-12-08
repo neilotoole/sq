@@ -43,8 +43,7 @@ Sakila reaches `sq`'s tests two ways:
     (and `sakila-tsv/`, plus `*-noheader/` variants)
 - **External engines**: Postgres, MySQL, MariaDB, SQL Server, ClickHouse,
   Oracle, and rqlite, each requiring a running `sakiladb/*` container. Tests that touch
-  these skip automatically under `-short` (mark them with
-  [`tu.SkipShort`](../testh/tu/skip.go)).
+  these skip automatically under `-short`: the test harness (`th.Source`) skips them.
 
 ## Test handles (`testh/sakila`)
 
@@ -132,7 +131,8 @@ source <(./sakila-start-local.sh postgres mysql)   # just these two
 ```
 
 Tests for an engine that isn't running skip themselves, since its envar is unset.
-`make test-short` skips everything that needs a container.
+`make test-short` skips everything that needs a container, even with the envars set, so leave out
+`-short` to test against the containers.
 
 Tests drop the scratch tables they create, but a killed test run (Ctrl-C, an IDE stop button)
 skips that cleanup, and the tables stay on a container you keep running. Set

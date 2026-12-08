@@ -350,7 +350,7 @@ func TestMungeLocation(t *testing.T) {
 // the secret value without munging, and the driver rejected the bare
 // path with: invalid sqlite3 location: missing "sqlite3://" prefix.
 func TestPlaceholderLocation_Connect(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "gh798.db")
+	dbPath := filepath.Join(tu.TempDir(t), "gh798.db")
 	t.Setenv("SQ_TEST_GH798_DB_PATH", dbPath)
 
 	reg := secret.NewRegistry()
@@ -1320,7 +1320,7 @@ func TestSourceMetadata_LocationWithConnParams(t *testing.T) {
 // under a directory named with '$$') would be silently rewritten.
 func TestNewScratchSource_SecretsResolved(t *testing.T) {
 	ctx := testh.New(t).Context
-	fpath := filepath.Join(t.TempDir(), "scratch$$db.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch$$db.sqlite")
 
 	src, clnup, err := sqlite3.NewScratchSource(ctx, fpath)
 	require.NoError(t, err)
@@ -1344,11 +1344,14 @@ func TestNewScratchSource_SecretsResolved(t *testing.T) {
 // by the underlying driver.
 func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	th := testh.New(t)
-	fpath := filepath.Join(t.TempDir(), "scratch.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
-	src, clnup, err := sqlite3.NewScratchSource(th.Context, fpath)
+	// The scratch cleanup func isn't called: it would run before the helper
+	// closes the grip, and on Windows can't remove the open file. tu.TempDir
+	// removes the file. TestNewScratchSource_CleanupRemovesJournal covers the
+	// cleanup func.
+	src, _, err := sqlite3.NewScratchSource(th.Context, fpath)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = clnup() })
 
 	require.True(t, strings.HasSuffix(src.Location, "?_synchronous=OFF&_journal_mode=MEMORY"),
 		"scratch location must carry the relaxed-durability params")
@@ -1365,13 +1368,6 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	var journalMode string
 	require.NoError(t, db.QueryRowContext(th.Context, `PRAGMA journal_mode`).Scan(&journalMode))
 	require.Equal(t, "memory", strings.ToLower(journalMode), "journal_mode must be MEMORY")
-
-	// Close the grip before the test returns so t.TempDir()'s cleanup can
-	// delete the DB file: Windows cannot remove a file that still has an open
-	// handle, and the testh Helper otherwise closes the grip only after
-	// t.TempDir()'s RemoveAll runs. grip.Close is idempotent (closeOnce), so
-	// the Helper's later close is a harmless no-op.
-	require.NoError(t, grip.Close())
 }
 
 // TestNewScratchSource_CleanupRemovesJournal verifies that the scratch
@@ -1381,7 +1377,7 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 // created, so this guards the corrected path against regression (gh868).
 func TestNewScratchSource_CleanupRemovesJournal(t *testing.T) {
 	th := testh.New(t)
-	fpath := filepath.Join(t.TempDir(), "scratch.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
 	// Simulate an on-disk scratch DB plus a stale rollback journal.
 	require.NoError(t, os.WriteFile(fpath, []byte("db"), 0o600))
