@@ -95,6 +95,7 @@ func fire(t *testing.T, db *sql.DB, stmt, tbl string) []string {
 // hand-written resolver of SQLite's scope rules got wrong during the review
 // of PR #1432 (gh1311).
 func TestBuildCopyTableDDL_Triggers(t *testing.T) {
+	t.Parallel()
 	const insert = `INSERT INTO {t} VALUES (1)`
 
 	testCases := []struct {
@@ -245,6 +246,7 @@ func TestBuildCopyTableDDL_Triggers(t *testing.T) {
 // with SQLite's own error where SQLite reports one, when a trigger can't be
 // copied faithfully.
 func TestBuildCopyTableDDL_TriggerErrors(t *testing.T) {
+	t.Parallel()
 	testCases := []struct {
 		name    string
 		stmts   []string
@@ -353,6 +355,24 @@ func TestBuildCopyTableDDL_FTS5(t *testing.T) {
 	require.NoError(t, copyWidget(t, db))
 	got := fire(t, db, `INSERT INTO {t} VALUES (1)`, "widget_copy")
 	require.Equal(t, want, got)
+}
+
+// TestBuildCopyTableDDL_BrokenView verifies that a view whose table was
+// dropped, which makes reading every table's columns in one query fail,
+// doesn't stop a trigger from being copied.
+func TestBuildCopyTableDDL_BrokenView(t *testing.T) {
+	t.Parallel()
+	db := openDB(t,
+		`CREATE TABLE gone (x)`,
+		`CREATE VIEW v_broken AS SELECT x FROM gone`,
+		`DROP TABLE gone`,
+		`CREATE TRIGGER widget_trg AFTER INSERT ON widget BEGIN `+
+			`INSERT INTO audit SELECT widget.oid + NEW.id FROM other AS widget; END`)
+
+	want := fire(t, db, `INSERT INTO {t} VALUES (1)`, "widget")
+	require.Equal(t, []string{"501"}, want)
+	require.NoError(t, copyWidget(t, db))
+	require.Equal(t, want, fire(t, db, `INSERT INTO {t} VALUES (1)`, "widget_copy"))
 }
 
 // TestBuildCopyTableDDL_NoTriggers verifies the DDL for a table with an

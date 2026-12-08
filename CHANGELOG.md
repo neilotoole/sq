@@ -293,14 +293,20 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   - `sq tbl copy` ignores case only for ASCII letters, as SQLite does. A trigger or foreign key that
     referenced a different table whose name matched the source's only under Unicode case folding,
     such as `widget_K` (with a Kelvin sign) for `widget_k`, was retargeted at the copy.
-  - `sq tbl copy` no longer retargets a table alias or CTE in a trigger that shares the source
-    table's name. A copied trigger containing `SELECT widget.id FROM other AS widget` failed with
-    `no such column: widget_copy.id`.
-  - `sq tbl copy` now fails if a CTE or alias in a trigger has the destination table's name, so that
-    a retargeted reference would read it instead of the copy. It previously created a copied
-    trigger that silently read the CTE or alias.
+  - `sq tbl copy` now retargets a copied trigger's references to the source table using SQLite's
+    own name resolution, so a table alias or CTE in the trigger that shares the source table's name
+    is no longer retargeted. A copied trigger containing `SELECT widget.id FROM other AS widget`
+    failed with `no such column: widget_copy.id`.
+  - An `INDEXED BY` clause in a trigger copied by `sq tbl copy` now names the copied index. The
+    copied trigger failed with `no such index`.
   - `sq tbl copy` of a table whose trigger aliases a parenthesized join, as in
     `FROM (widget JOIN other ON ...) AS grp`, failed with a syntax error.
+  - `sq tbl copy` now fails, before creating anything, when it can't copy a trigger faithfully.
+    That includes a trigger with a CTE or alias named like the destination table, which was copied
+    but silently read the CTE or alias; a trigger that's already broken, such as one that references
+    a table that no longer exists, which was copied as is; and a trigger that qualifies a column
+    with a name two of its tables share, as in `FROM other AS widget JOIN main.widget`, which SQLite
+    can't retarget.
 
 ## [v0.56.0] - 2026-12-02
 

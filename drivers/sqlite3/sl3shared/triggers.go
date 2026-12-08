@@ -70,19 +70,19 @@ func copyTriggers(ctx context.Context, db sqlz.DB, srcSchema, srcName string, to
 		if !ok {
 			return nil, errz.Errorf("trigger {%s} missing after rename", trg.name)
 		}
-		stmt, err := sqlparser.RewriteCreateTriggerStmt(ddl, companionIdent(toTbl, trg.name), indexIdents)
-		if err != nil {
-			return nil, errz.Wrapf(err, "rename trigger {%s}", trg.name)
+		stmt, rewriteErr := sqlparser.RewriteCreateTriggerStmt(ddl, companionIdent(toTbl, trg.name), indexIdents)
+		if rewriteErr != nil {
+			return nil, errz.Wrapf(rewriteErr, "rename trigger {%s}", trg.name)
 		}
 		stmts = append(stmts, stmt)
 
 		// The copy that the scratch database validates is unqualified,
 		// because the scratch database's main schema stands in for the
 		// source's.
-		check, err := sqlparser.RewriteCreateTriggerStmt(ddl,
+		check, rewriteErr := sqlparser.RewriteCreateTriggerStmt(ddl,
 			stringz.DoubleQuote(companionName(toTbl, trg.name)), indexIdents)
-		if err != nil {
-			return nil, errz.Wrapf(err, "rename trigger {%s}", trg.name)
+		if rewriteErr != nil {
+			return nil, errz.Wrapf(rewriteErr, "rename trigger {%s}", trg.name)
 		}
 		checks = append(checks, check)
 	}
@@ -117,15 +117,16 @@ func copyTriggers(ctx context.Context, db sqlz.DB, srcSchema, srcName string, to
 // renameChecked can't show that the trigger is unchanged, and fails.
 func (sc *scratch) renameChecked(ctx context.Context, srcName, dst string, triggers []namedDDL,
 ) (map[string]string, error) {
-	texts := make([]string, len(triggers))
-	for i, trg := range triggers {
-		texts[i] = trg.ddl
+	texts := make([]string, 0, len(triggers)+1)
+	for _, trg := range triggers {
+		texts = append(texts, trg.ddl)
 	}
 	u, err := sc.freshName(ctx, "sq_copy_src", texts)
 	if err != nil {
 		return nil, err
 	}
-	v, err := sc.freshName(ctx, "sq_copy_dst", append(texts, u))
+	texts = append(texts, u)
+	v, err := sc.freshName(ctx, "sq_copy_dst", texts)
 	if err != nil {
 		return nil, err
 	}
@@ -297,10 +298,7 @@ func (sc *scratch) loadSchema(ctx context.Context, db sqlz.DB, srcSchema, dst st
 		}
 	}
 
-	cols, err := standInColumns(ctx, db, srcSchema, pragmaSchema, objs)
-	if err != nil {
-		return err
-	}
+	cols := standInColumns(ctx, db, srcSchema, pragmaSchema, objs)
 
 	existing, err := sc.names(ctx)
 	if err != nil {
@@ -310,9 +308,9 @@ func (sc *scratch) loadSchema(ctx context.Context, db sqlz.DB, srcSchema, dst st
 	if hasSequence {
 		// sqlite_sequence can't be created directly, but SQLite creates it
 		// with the first AUTOINCREMENT table.
-		name, err := sc.unusedName(ctx, "sq_autoincrement")
-		if err != nil {
-			return err
+		name, nameErr := sc.unusedName(ctx, "sq_autoincrement")
+		if nameErr != nil {
+			return nameErr
 		}
 		if err = sc.exec(ctx, fmt.Sprintf("CREATE TABLE %s (id INTEGER PRIMARY KEY AUTOINCREMENT)",
 			stringz.DoubleQuote(name))); err != nil {
@@ -533,7 +531,7 @@ func listSchemaObjects(ctx context.Context, db sqlz.DB, srcSchema string) ([]sch
 // own, and leaves out those it can't read.
 func standInColumns(ctx context.Context, db sqlz.DB, srcSchema, pragmaSchema string,
 	objs []schemaObject,
-) (map[string][]string, error) {
+) map[string][]string {
 	q := fmt.Sprintf(`SELECT m.name, p.name FROM %s AS m
 JOIN pragma_table_xinfo(m.name, ?) AS p
 WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\_%%' ESCAPE '\'
@@ -542,7 +540,7 @@ ORDER BY m.name, p.cid`, masterTable(srcSchema))
 
 	cols, err := queryColumns(ctx, db, q, pragmaSchema)
 	if err == nil {
-		return cols, nil
+		return cols
 	}
 	lg.FromContext(ctx).Debug("Reading columns per table", lga.Err, err)
 
@@ -559,7 +557,7 @@ ORDER BY m.name, p.cid`, masterTable(srcSchema))
 		}
 		cols[foldIdent(obj.name)] = colNames
 	}
-	return cols, nil
+	return cols
 }
 
 // queryColumns runs q, which returns (table name, column name) rows, and

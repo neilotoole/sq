@@ -801,12 +801,6 @@ func TestCopyTable_CaseInsensitiveName(t *testing.T) {
 	}
 }
 
-// TestCopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable compares
-// table names the way SQLite does, folding only ASCII case. A Kelvin sign
-// (U+212A) folds to "k" under Unicode rules but not in SQLite, so a table
-// named with one is distinct from its ASCII lookalike. With Unicode
-// folding, a reference to it in a copied trigger body or FOREIGN KEY was
-// mistaken for a self-reference and retargeted at the copy (gh1311).
 // TestCopyTable_TriggerAliasNamedLikeTable verifies that copying a table
 // leaves alone a trigger body's alias that shares the table's name. The
 // alias names another table, so retargeting it, or a column qualifier bound
@@ -877,6 +871,111 @@ func TestCopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
 	require.Equal(t, []int64{500, 1001, 2001}, got)
 }
 
+// TestCopyTable_TriggerScopeCases covers trigger bodies whose names only
+// SQLite's own name resolution retargets correctly (gh1311). The first
+// trigger uses the same qualifier for different tables in the two arms of a
+// UNION with ORDER BY, and an INDEXED BY naming the source table's index:
+// its copy must write what the original writes. The second binds a
+// qualifier to whichever of two same-named FROM items has the column, which
+// SQLite can't retarget: copying it must fail, and leave no destination
+// table behind.
+func TestCopyTable_TriggerScopeCases(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	suffix := stringz.Uniq8()
+	tblName := "trgscope_" + suffix
+	dupName := "trgscope_dup_" + suffix
+	otherName := "trgscope_other_" + suffix
+	auditName := "trgscope_audit_" + suffix
+	idxName := "trgscope_ix_" + suffix
+	dstName := "trgscope_dst_" + suffix
+	dupDstName := "trgscope_dupdst_" + suffix
+
+	tbl, dup := stringz.DoubleQuote(tblName), stringz.DoubleQuote(dupName)
+	other, audit := stringz.DoubleQuote(otherName), stringz.DoubleQuote(auditName)
+	dst := stringz.DoubleQuote(dstName)
+
+	t.Cleanup(func() {
+		for _, name := range []string{dstName, dupDstName, tblName, dupName, otherName, auditName} {
+			_ = drvr.DropTable(ctx, db, tablefq.T{Table: name}, true)
+		}
+	})
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER)`, tbl),
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER)`, dup),
+		fmt.Sprintf(`CREATE TABLE %s (oid INTEGER)`, other),
+		fmt.Sprintf(`INSERT INTO %s VALUES (500)`, other),
+		fmt.Sprintf(`CREATE TABLE %s (v INTEGER)`, audit),
+		fmt.Sprintf(`CREATE INDEX %s ON %s (id)`, stringz.DoubleQuote(idxName), tbl),
+		fmt.Sprintf(`CREATE TRIGGER %s AFTER INSERT ON %s BEGIN `+
+			`INSERT INTO %s SELECT %s.oid FROM %s AS %s UNION ALL SELECT %s.id FROM %s ORDER BY %s.id; `+
+			`INSERT INTO %s SELECT %s.id + 1000 FROM %s INDEXED BY %s; END`,
+			stringz.DoubleQuote("trgscope_ai_"+suffix), tbl,
+			audit, tbl, other, tbl, tbl, tbl, tbl,
+			audit, tbl, tbl, stringz.DoubleQuote(idxName)),
+		fmt.Sprintf(`CREATE TRIGGER %s AFTER INSERT ON %s BEGIN `+
+			`INSERT INTO %s SELECT %s.id FROM %s AS %s JOIN main.%s ON 1; END`,
+			stringz.DoubleQuote("trgscope_dup_ai_"+suffix), dup,
+			audit, dup, other, dup, dup),
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	readAudit := func() []int64 {
+		t.Helper()
+		rows, err := db.QueryContext(ctx, "SELECT v FROM "+audit+" ORDER BY rowid")
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		var got []int64
+		for rows.Next() {
+			var v int64
+			require.NoError(t, rows.Scan(&v))
+			got = append(got, v)
+		}
+		require.NoError(t, rows.Err())
+		_, err = db.ExecContext(ctx, "DELETE FROM "+audit)
+		require.NoError(t, err)
+		return got
+	}
+
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s VALUES (1)`, tbl))
+	require.NoError(t, err)
+	want := readAudit()
+	require.Equal(t, []int64{1, 500, 1001}, want)
+	_, err = db.ExecContext(ctx, "DELETE FROM "+tbl)
+	require.NoError(t, err)
+
+	_, err = drvr.CopyTable(ctx, db, tablefq.T{Table: tblName}, tablefq.T{Table: dstName}, false)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s VALUES (1)`, dst))
+	require.NoError(t, err)
+	require.Equal(t, want, readAudit())
+
+	_, err = drvr.CopyTable(ctx, db, tablefq.T{Table: dupName}, tablefq.T{Table: dupDstName}, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no such column")
+	var n int64
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_master WHERE name = ?`, dupDstName).Scan(&n))
+	require.Zero(t, n, "a failed copy must leave no destination table")
+}
+
+// TestCopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable compares
+// table names the way SQLite does, folding only ASCII case. A Kelvin sign
+// (U+212A) folds to "k" under Unicode rules but not in SQLite, so a table
+// named with one is distinct from its ASCII lookalike. With Unicode
+// folding, a reference to it in a copied trigger body or FOREIGN KEY was
+// mistaken for a self-reference and retargeted at the copy (gh1311).
 func TestCopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()

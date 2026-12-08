@@ -158,9 +158,9 @@ func buildCompanionDDL(ctx context.Context, db sqlz.DB, fromTbl tablefq.T, srcNa
 	destTable := stringz.DoubleQuote(toTbl.Table)
 	stmts := make([]string, 0, len(indexes)+len(triggers))
 	for _, idx := range indexes {
-		stmt, err := sqlparser.RewriteCreateIndexStmt(idx.ddl, companionIdent(toTbl, idx.name), destTable)
-		if err != nil {
-			return nil, errz.Wrapf(err, "rewrite index {%s}", idx.name)
+		stmt, rewriteErr := sqlparser.RewriteCreateIndexStmt(idx.ddl, companionIdent(toTbl, idx.name), destTable)
+		if rewriteErr != nil {
+			return nil, errz.Wrapf(rewriteErr, "rewrite index {%s}", idx.name)
 		}
 		stmts = append(stmts, stmt)
 	}

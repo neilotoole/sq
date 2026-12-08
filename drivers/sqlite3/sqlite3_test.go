@@ -1680,13 +1680,6 @@ func TestDriveri_CopyTable_CaseInsensitiveName(t *testing.T) {
 	}
 }
 
-// TestDriveri_CopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable
-// compares table names the way SQLite does, folding only ASCII case. A
-// Kelvin sign (U+212A) folds to "k" under Unicode rules but not in SQLite,
-// so "widget_K" (Kelvin) is a different table from widget_k. With Unicode
-// folding, a reference to it in a copied trigger body or FOREIGN KEY was
-// mistaken for a self-reference and retargeted at the copy, so the copied
-// trigger updated the copy instead of the other table (gh1311).
 // TestDriveri_CopyTable_TriggerAliasNamedLikeTable verifies that copying a
 // table leaves alone a trigger body's alias that shares the table's name.
 // The alias names another table, so retargeting it, or a column qualifier
@@ -1784,6 +1777,13 @@ func TestDriveri_CopyTable_TriggerDestNameCaptured(t *testing.T) {
 	require.Zero(t, n)
 }
 
+// TestDriveri_CopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable
+// compares table names the way SQLite does, folding only ASCII case. A
+// Kelvin sign (U+212A) folds to "k" under Unicode rules but not in SQLite,
+// so "widget_K" (Kelvin) is a different table from widget_k. With Unicode
+// folding, a reference to it in a copied trigger body or FOREIGN KEY was
+// mistaken for a self-reference and retargeted at the copy, so the copied
+// trigger updated the copy instead of the other table (gh1311).
 func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
 	t.Parallel()
 

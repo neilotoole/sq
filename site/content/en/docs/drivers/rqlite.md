@@ -266,7 +266,11 @@ you're comparing notes against rqlite's HTTP API:
   matching the [sqlite3 driver](/docs/drivers/sqlite), but indexes and
   triggers live as separate `sqlite_master` rows and aren't carried.
   [`sq tbl copy`](/docs/cmd/tbl-copy) preserves the same DDL and also
-  copies indexes and triggers, renamed `<name>_<dest_table>`.
+  copies indexes and triggers, renamed `<name>_<dest_table>`. A copied
+  trigger's references to the table are retargeted using SQLite's own
+  name resolution, and the copy fails if a trigger can't be copied
+  faithfully, such as one with a CTE or alias named like the
+  destination table.
   Self-referential foreign keys are rewritten to point at the
   destination table: copying `actor` to `actor_bak` produces a
   `REFERENCES "actor_bak"(id)` clause.
