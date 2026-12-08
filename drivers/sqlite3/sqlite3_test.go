@@ -1592,6 +1592,246 @@ func TestDBSemver(t *testing.T) {
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
 }
 
+// TestDriveri_TableExists_CaseInsensitive verifies that TableExists matches
+// the table name case-insensitively, as SQLite resolves identifiers. When it
+// didn't, inserting into "@src.ACTOR" for an existing table "actor" failed:
+// the insert path saw no such table, and its CREATE TABLE then collided with
+// the existing one (gh1311).
+func TestDriveri_TableExists_CaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@tblexists_case",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "tblexists_case.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	_, err = db.ExecContext(th.Context, `CREATE TABLE actor (id INTEGER)`)
+	require.NoError(t, err)
+
+	for _, name := range []string{"actor", "ACTOR", "Actor"} {
+		exists, err := drvr.TableExists(th.Context, db, name)
+		require.NoError(t, err)
+		require.True(t, exists, name)
+	}
+
+	exists, err := drvr.TableExists(th.Context, db, "actor2")
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
+// TestDriveri_CopyTable_CaseInsensitiveName verifies that CopyTable
+// resolves the source table name case-insensitively, as SQLite resolves
+// identifiers, and that it copies companions whose DDL names the table in
+// a different case. A source named in a different case failed to read its
+// DDL, and a trigger declared "ON WIDGET" for table "widget" was silently
+// left out of the copy, because its tbl_name holds the ON clause's spelling
+// (gh1311).
+func TestDriveri_CopyTable_CaseInsensitiveName(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_case",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_case.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER)`,
+		`CREATE INDEX widget_ix ON Widget (id)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON WIDGET BEGIN SELECT 1; END`,
+		`INSERT INTO widget VALUES (1)`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	testCases := []struct {
+		from string
+		to   string
+	}{
+		{from: "widget", to: "dst_exact"},
+		{from: "WIDGET", to: "dst_upper"},
+	}
+
+	for _, tc := range testCases {
+		copied, err := drvr.CopyTable(th.Context, db,
+			tablefq.From(tc.from), tablefq.From(tc.to), true)
+		require.NoError(t, err, tc.from)
+		require.Equal(t, int64(1), copied, tc.from)
+
+		var idxCount, trgCount int64
+		require.NoError(t, db.QueryRowContext(th.Context,
+			`SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name=?
+				AND name=?`, tc.to, "widget_ix_"+tc.to).Scan(&idxCount))
+		require.Equal(t, int64(1), idxCount, "index not copied from %s", tc.from)
+		require.NoError(t, db.QueryRowContext(th.Context,
+			`SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=?
+				AND name=?`, tc.to, "widget_ai_"+tc.to).Scan(&trgCount))
+		require.Equal(t, int64(1), trgCount, "trigger not copied from %s", tc.from)
+	}
+}
+
+// TestDriveri_CopyTable_NonASCIIFoldNotSelfRef verifies that CopyTable
+// compares table names the way SQLite does, folding only ASCII case. A
+// Kelvin sign (U+212A) folds to "k" under Unicode rules but not in SQLite,
+// so "widget_K" (Kelvin) is a different table from widget_k. With Unicode
+// folding, a reference to it in a copied trigger body or FOREIGN KEY was
+// mistaken for a self-reference and retargeted at the copy, so the copied
+// trigger updated the copy instead of the other table (gh1311).
+// TestDriveri_CopyTable_TriggerAliasNamedLikeTable verifies that copying a
+// table leaves alone a trigger body's alias that shares the table's name.
+// The alias names another table, so retargeting it, or a column qualifier
+// bound to it, at the copy breaks the copied trigger (gh1311).
+func TestDriveri_CopyTable_TriggerAliasNamedLikeTable(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_trg_alias",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_trg_alias.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE other (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO other VALUES (500)`,
+		`CREATE TABLE audit (id INTEGER)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON widget BEGIN
+			INSERT INTO audit SELECT widget.id FROM other AS widget;
+			INSERT INTO audit SELECT widget.id + 1000 FROM widget WHERE widget.id = NEW.id;
+			INSERT INTO audit SELECT widget.id + 2000 FROM widget LEFT JOIN other ON 1 WHERE widget.id = NEW.id;
+		END`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
+	require.NoError(t, err)
+
+	// The first statement reads other through its alias. The others read
+	// the trigger's own table, which in the copy is dst.
+	_, err = db.ExecContext(th.Context, `INSERT INTO dst (id) VALUES (1)`)
+	require.NoError(t, err)
+
+	rows, err := db.QueryContext(th.Context, `SELECT id FROM audit ORDER BY id`)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rows.Close() })
+	var got []int64
+	for rows.Next() {
+		var id int64
+		require.NoError(t, rows.Scan(&id))
+		got = append(got, id)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []int64{500, 1001, 2001}, got)
+}
+
+// TestDriveri_CopyTable_TriggerDestNameCaptured verifies that CopyTable
+// fails, rather than silently changing what a copied trigger reads, when a
+// CTE in the trigger body is named like the destination table: the
+// retargeted reference would read the CTE instead of the copy (gh1311).
+func TestDriveri_CopyTable_TriggerDestNameCaptured(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_trg_capture",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_trg_capture.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		`CREATE TABLE widget (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE audit (id INTEGER)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON widget BEGIN
+			INSERT INTO audit SELECT id FROM (WITH dst AS (SELECT 99 AS id) SELECT id FROM widget);
+		END`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget"), tablefq.From("dst"), true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "cannot retarget at {dst}")
+}
+
+func TestDriveri_CopyTable_NonASCIIFoldNotSelfRef(t *testing.T) {
+	t.Parallel()
+
+	const kelvinTbl = "widget_K"
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@copy_kelvin",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "copy_kelvin.db"),
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE TABLE %s (id INTEGER PRIMARY KEY)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`INSERT INTO %s VALUES (100)`, stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TABLE widget_k (id INTEGER PRIMARY KEY, kid INTEGER REFERENCES %s (id))`,
+			stringz.DoubleQuote(kelvinTbl)),
+		fmt.Sprintf(`CREATE TRIGGER widget_k_ai AFTER INSERT ON widget_k BEGIN
+			UPDATE %s SET id = id + 1; END`, stringz.DoubleQuote(kelvinTbl)),
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+
+	_, err = drvr.CopyTable(th.Context, db, tablefq.From("widget_k"), tablefq.From("dst"), true)
+	require.NoError(t, err)
+
+	// The copy's FK still references the Kelvin table, not the copy itself.
+	md, err := grip.TableMetadata(th.Context, "dst")
+	require.NoError(t, err)
+	require.NotNil(t, md.FK)
+	require.Len(t, md.FK.Outgoing, 1)
+	require.Equal(t, kelvinTbl, md.FK.Outgoing[0].RefTable)
+
+	// Firing the copied trigger updates the Kelvin table, not the copy.
+	_, err = db.ExecContext(th.Context, `INSERT INTO dst (id) VALUES (1)`)
+	require.NoError(t, err)
+
+	var dstID, kelvinID int64
+	require.NoError(t, db.QueryRowContext(th.Context, `SELECT id FROM dst`).Scan(&dstID))
+	require.Equal(t, int64(1), dstID, "copied trigger must not update the copy")
+	require.NoError(t, db.QueryRowContext(th.Context,
+		"SELECT id FROM "+stringz.DoubleQuote(kelvinTbl)).Scan(&kelvinID))
+	require.Equal(t, int64(101), kelvinID, "copied trigger must update the Kelvin table")
+}
+
 // TestUUIDColumn checks how a UUID column reads back, for a column declared
 // plain UUID (as in a user database) and for one declared UUID TEXT (as sq
 // creates it). Text passes through unchanged, including a 16-character

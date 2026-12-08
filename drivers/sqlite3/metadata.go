@@ -612,9 +612,15 @@ func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// pragma_foreign_key_list returns columns:
 	//   id, seq, table, from, to, on_update, on_delete, match
 	// One row per (constraint, column-pair). id groups composite FKs.
-	const q = `SELECT id, seq, "table", "from", "to", on_update, on_delete
-FROM pragma_foreign_key_list(?)
-ORDER BY id, seq`
+	// Its "table" column holds the parent table as spelled in the
+	// REFERENCES clause, which may differ in case from the parent's own
+	// name (gh1311). The join back to sqlite_master resolves it to the
+	// stored spelling, so RefTable matches the parent's table metadata.
+	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", fkl."to",
+ fkl.on_update, fkl.on_delete
+FROM pragma_foreign_key_list(?) AS fkl
+LEFT JOIN sqlite_master AS m ON m.name = fkl."table" COLLATE NOCASE AND m.type = 'table'
+ORDER BY fkl.id, fkl.seq`
 
 	rows, err := db.QueryContext(ctx, q, tblName)
 	if err != nil {
@@ -665,7 +671,9 @@ ORDER BY id, seq`
 // schema is swept in a single round-trip rather than via Go-side
 // iteration. SQLite's pragma_foreign_key_list is per-referencing-table,
 // so unlike the other drivers there's no native "what points at me?"
-// view to filter on directly.
+// view to filter on directly. The match on the referenced table is
+// case-insensitive because pragma_foreign_key_list reports it as spelled
+// in the REFERENCES clause (gh1311).
 func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
 
@@ -680,7 +688,7 @@ JOIN pragma_foreign_key_list(m.name) AS fkl
 WHERE m.type = 'table'
   AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
   AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
-  AND fkl."table" = ?
+  AND fkl."table" = ? COLLATE NOCASE
 ORDER BY m.name, fkl.id, fkl.seq`
 
 	rows, err := db.QueryContext(ctx, q, tblName)
