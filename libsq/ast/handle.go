@@ -72,10 +72,13 @@ func (v *parseTreeVisitor) VisitHandleTable(ctx *slq.HandleTableContext) any {
 }
 
 // ExtractHandles returns a sorted slice of all handles mentioned
-// in the AST. Duplicate mentions are removed. It returns nil for a nil AST.
+// in the AST. Duplicate mentions are removed. If there are none, including
+// for a nil AST, it returns an empty slice, not nil.
 func ExtractHandles(ast *AST) []string {
 	if ast == nil {
-		return nil
+		return []string{}
 	}
-	return slices.Sorted(slices.Values(NewInspector(ast).FindHandles()))
+	handles := NewInspector(ast).FindHandles()
+	slices.Sort(handles)
+	return handles
 }

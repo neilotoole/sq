@@ -61,8 +61,10 @@ func TestExtractHandles(t *testing.T) {
 	}
 }
 
-// TestExtractHandles_Nil verifies that a nil AST has no handles, rather than
-// panicking in the walker.
-func TestExtractHandles_Nil(t *testing.T) {
-	require.Empty(t, ExtractHandles(nil))
+// TestExtractHandles_Empty verifies that a nil AST, or a query with no
+// handles, gives a non-nil empty slice, rather than nil or a panic in the
+// walker.
+func TestExtractHandles_Empty(t *testing.T) {
+	require.Equal(t, []string{}, ExtractHandles(nil))
+	require.Equal(t, []string{}, ExtractHandles(mustParse(t, ".actor | .first_name")))
 }
