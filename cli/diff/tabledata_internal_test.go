@@ -1047,12 +1047,23 @@ func TestDBResultsPeer(t *testing.T) {
 					return tc.needs
 				}
 
-				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				// A case that expects the peer's error mustn't race a short
+				// deadline. One that expects waiting ends at the deadline.
+				timeout := 50 * time.Millisecond
+				if tc.wantPeer {
+					timeout = 10 * time.Second
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
 				defer cancel()
-				if state == "waitOpen" {
+				switch state {
+				case "waitOpen":
 					err = rs.waitOpen(ctx, needs)
-				} else {
+				case "next":
 					_, err = rs.next(ctx, needs)
+				default:
+					// Call wait directly: next would sometimes take the ready
+					// peer case before it got to wait.
+					err = rs.wait(ctx, needs, rs.peerDone(needs))
 				}
 
 				if tc.wantPeer {
@@ -1068,6 +1079,37 @@ func TestDBResultsPeer(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestDBResultsNextHandsWatchToWait verifies that when next finds its record
+// channel closed, the wait for the query to return still watches the peer.
+// The peer fails only after next has started waiting, so that next sees the
+// closed channel first. If the peer failed first, next would return its error
+// without waiting, and the test would pass without checking the hand-off.
+func TestDBResultsNextHandsWatchToWait(t *testing.T) {
+	rm := record.Meta{newFieldMeta("id")}
+	errPeer := errz.New("peer query failed")
+
+	rs, peer := newDBResults(1, nil), newDBResults(1, nil)
+	pairResults(rs, peer)
+	recCh, _, err := rs.Open(context.Background(), nil, rm)
+	require.NoError(t, err)
+	close(recCh) // rs's query never returns.
+	_, _, err = peer.Open(context.Background(), nil, rm)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := rs.next(ctx, func(int) bool { return true })
+		errCh <- err
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	close(peer.recCh)
+	peer.finish(errPeer)
+	require.ErrorIs(t, <-errCh, errPeer)
 }
 
 // fakeQuery feeds a dbResults as the query engine does, under the test's
@@ -1188,6 +1230,14 @@ func TestCollate_PeerError(t *testing.T) {
 		{
 			name: "keyed/right_not_opened", keyed: true, failLeft: true, stopAfter: 1,
 			stalledUnopened: true, wantErr: true,
+		},
+		{
+			// The merge waits for left row 1 and must read the right side
+			// before it pairs a record, but right row 5 is unread, so the
+			// error after it isn't certain. Left rows 1 and 2 are removed,
+			// which stops the collation while it holds right row 5.
+			name: "keyed/pending_one_unread", keyed: true, stopAfter: 1,
+			right: []int64{5}, release: []int64{1, 2},
 		},
 		{
 			// With --stop 0, the collation reads all the data, so the error is

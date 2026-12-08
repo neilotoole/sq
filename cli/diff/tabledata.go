@@ -303,8 +303,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	dbCtx, dbCancel := context.WithCancelCause(ctx)
 
 	// query executes the data query for td, sending the records to rs, and then
-	// hands the query's error, if any, to rs. With --stop, the collation
-	// decides whether the error is reported. It reports the error when it
+	// hands the query's error, if any, to rs. With a --stop limit (above 0),
+	// the collation decides whether the error is reported. It reports the error when it
 	// reads past the last record the query sent, or sooner, if it's certain to
 	// read that far (see dbResults.next). It can stop before then, which makes
 	// the error moot. If the query canceled the diff itself, whether the error
@@ -490,10 +490,11 @@ func collatePositional(ctx context.Context, c collation) {
 	st := newStopTracker(c.cfg)
 
 	// While the collation reads rs1 for a pair, rs2's read for the pair is
-	// still to come, so a failed rs2 query's error is certain to be read if
-	// the error comes before the earliest pair at which the collation could
-	// stop, given the records of rs2 still unread. While it reads rs2, rs1's
-	// next read is for the next pair. See dbResults.next.
+	// still to come, so a failed rs2 query's error is certain to be read if,
+	// given the records of rs2 still unread, the collation reads the error by
+	// the earliest pair at which it could stop: it reads both sides of a pair
+	// before it decides whether to stop there. While it reads rs2, rs1's next
+	// read is for the next pair. See dbResults.next.
 	needs1 := func(unread int) bool { return unread < st.minPairsToStop() }
 	needs2 := func(unread int) bool { return unread+1 < st.minPairsToStop() }
 

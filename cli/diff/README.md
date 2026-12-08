@@ -165,7 +165,8 @@ Changes to this package must preserve these:
 - **A query error is reported if and only if the diff reads that far.** The query engine closes
   a query's record channel before it returns the query's error, so the collation reads each side
   via `dbResults.next`, which treats a closed channel as the end of the data only once the query
-  has returned without error. With `--stop`, a query doesn't cancel the diff itself: the diff can
+  has returned without error. With a `--stop` limit (above 0), a query doesn't cancel the diff
+  itself: the diff can
   stop before it reaches the row that failed, which makes the error moot, and if the query
   canceled the diff, the outcome would depend on timing
   ([#1602](https://github.com/neilotoole/sq/issues/1602)). So that a slow other side doesn't
