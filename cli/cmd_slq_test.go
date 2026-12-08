@@ -141,7 +141,7 @@ func TestCmdSLQ_Insert_MultipleSchemas(t *testing.T) {
 // read-only while the destination holds the file read-write, which DuckDB
 // rejects.
 func TestCmdSLQ_Insert(t *testing.T) {
-	for _, origin := range sakila.SQLLatest() {
+	for _, origin := range sakila.SQLAll() {
 		t.Run("origin_"+origin, func(t *testing.T) {
 			for _, dest := range sakila.CrossSourceDests(origin) {
 				t.Run("dest_"+dest, func(t *testing.T) {
@@ -225,7 +225,7 @@ func TestCmdSLQ_OutputFlag(t *testing.T) {
 
 func TestCmdSLQ_Join_cross_source(t *testing.T) {
 	const queryTpl = `%s.customer | join(%s.address, .address_id) | where(.customer_id == %d) | .[0] | .customer_id, .email, .city_id` //nolint:lll
-	handles := sakila.SQLLatest()
+	handles := sakila.SQLAll()
 
 	// Attempt to join every SQL test source against every SQL test source.
 	for _, h1 := range handles {
