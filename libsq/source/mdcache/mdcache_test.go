@@ -340,10 +340,13 @@ func TestCache_fetch_openError(t *testing.T) {
 // non-NotExist error branches of the fetch functions.
 func newCacheWithCorruptSrc(t *testing.T) *mdcache.Cache {
 	t.Helper()
+	// Create the temp dir before the helper: cleanups run last-registered
+	// first, so the helper closes its grips before the dir is removed.
+	// Windows can't remove a file that is still open.
+	p := filepath.Join(t.TempDir(), "corrupt.db")
 	th := testh.New(t)
 	_ = th.Source(sakila.SL3)
 
-	p := filepath.Join(t.TempDir(), "corrupt.db")
 	require.NoError(t, os.WriteFile(p,
 		[]byte("this is not a sqlite database file, just junk bytes here"), 0o600))
 
@@ -422,11 +425,14 @@ func TestCache_fetch_driverError(t *testing.T) {
 // reading the view's metadata fails with "no such table". The source exists,
 // so nil metadata would present it as empty. See #1563.
 func TestCache_SourceMeta_brokenView(t *testing.T) {
+	// Create the temp dir before the helper, so that the helper's grips are
+	// closed before the dir is removed. See newCacheWithCorruptSrc.
+	dir := t.TempDir()
 	th := testh.New(t)
 	src := &source.Source{
 		Handle:   "@broken_view",
 		Type:     drivertype.SQLite,
-		Location: "sqlite3://" + filepath.Join(t.TempDir(), "broken_view.db"),
+		Location: "sqlite3://" + filepath.Join(dir, "broken_view.db"),
 	}
 	for _, stmt := range []string{
 		"CREATE TABLE gone (v INTEGER)",
