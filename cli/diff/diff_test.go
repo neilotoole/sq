@@ -12,10 +12,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -853,6 +857,112 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 			require.Zero(t, added)
 		})
 	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse verifies that a data diff of two keyless
+// ClickHouse tables that hold the same rows reports no differences when the
+// tables store the rows in a different part layout (sq#1598). The left table
+// holds its rows in one part, and the right table holds the even rows and the
+// odd rows in separate parts. A plain read returns the rows in part order (and
+// in parallel, in a different order each time), so the positional diff must
+// order both sides by their columns.
+func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
+	const rows = 20000
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	}
+
+	insert := "INSERT INTO `%s` SELECT number, toString(number) FROM numbers(%d)"
+	th.ExecSQL(src, fmt.Sprintf(insert, left, rows))
+	th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 0", right, rows))
+	th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 1", right, rows))
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
+	require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+}
+
+// TestExecDataQuery_Fallback verifies that a stable read whose ORDER BY the
+// database rejects falls back to the plain read of the table (sq#1598). Here
+// the order_by names a column that doesn't exist, which DuckDB rejects before
+// it returns any row, as ClickHouse does for a column type that can't be
+// ordered. (SQLite wouldn't do: it reads an unknown double-quoted identifier
+// as a string literal, and sorts by it without error.)
+func TestExecDataQuery_Fallback(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	newQC := func() *libsq.QueryContext {
+		return &libsq.QueryContext{
+			Collection: th.NewCollection(sakila.Duck),
+			Grips:      th.Grips(),
+			AccessMode: driver.ModeReadOnly,
+		}
+	}
+
+	plain := src.Handle + "." + sakila.TblActor
+	ordered := plain + " | order_by(.sq_no_such_col)"
+
+	t.Run("fallback", func(t *testing.T) {
+		n, err := diff.ExecDataQuery(th.Context, newQC, ordered, plain)
+		require.NoError(t, err)
+		require.Equal(t, sakila.TblActorCount, n)
+	})
+
+	t.Run("no_fallback", func(t *testing.T) {
+		// The key-aware path passes no fallback, because it requires the order.
+		_, err := diff.ExecDataQuery(th.Context, newQC, ordered, "")
+		require.Error(t, err)
+	})
+
+	t.Run("missing_table", func(t *testing.T) {
+		// A missing table isn't retried: it's reported as is, so that a table
+		// missing from one source is treated as empty.
+		bad := src.Handle + ".sq_no_such_table"
+		_, err := diff.ExecDataQuery(th.Context, newQC, bad+" | order_by(.id)", bad)
+		require.Error(t, err)
+	})
+}
+
+// TestDiff_Data_StableRead_Postgres verifies that a data diff of two identical
+// keyless Postgres tables reports no differences after an earlier scan of the
+// left table stopped partway (sq#1598). With synchronize_seqscans on (the
+// default), a scan of a table larger than a quarter of shared_buffers can start
+// where the earlier scan stopped, so the diff must read with the setting off.
+func TestDiff_Data_StableRead_Postgres(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+
+	th.ExecSQL(src, `CREATE TABLE "`+left+`" AS
+SELECT g AS id, repeat('x', 100) || g AS v FROM generate_series(1, 400000) g`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+	th.ExecSQL(src, `CREATE TABLE "`+right+`" AS SELECT * FROM "`+left+`"`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+
+	// The table must exceed the synchronized scan threshold.
+	var tblBytes, thresholdBytes int64
+	require.NoError(t, th.OpenDB(src).QueryRowContext(th.Context, `SELECT pg_relation_size($1),
+(SELECT setting::bigint FROM pg_settings WHERE name = 'shared_buffers') * 8192 / 4`, left).
+		Scan(&tblBytes, &thresholdBytes))
+	if tblBytes <= thresholdBytes {
+		t.Skipf("table size %d bytes doesn't exceed the synchronized scan threshold of %d bytes",
+			tblBytes, thresholdBytes)
+	}
+
+	// Stop a scan of the left table partway. A later scan of the table with
+	// synchronize_seqscans on starts near where this one stopped.
+	th.ExecSQL(src, `SELECT * FROM "`+left+`" LIMIT 50000`)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
+	require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
 }
 
 // TestDiff_Data_StopTrailer verifies that the --stop trailer appears only when

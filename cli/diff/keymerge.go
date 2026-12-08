@@ -229,17 +229,19 @@ func compareIntKey(rec1, rec2 record.Record, idxs1, idxs2 []int) (int, error) {
 }
 
 // dataQuery returns the SLQ query that the diff engine executes for one side of
-// a table-data diff. With no pkColNames it returns the bare table query,
-// identical to the legacy positional path. With pkColNames it appends an
-// order_by so the rows arrive PK-sorted, which the key-merge collation requires.
-func dataQuery(td source.Table, pkColNames []string) string {
+// a table-data diff. With no orderCols it returns the bare table query. With
+// orderCols it appends an order_by on those columns: the key columns, so that
+// the rows arrive sorted by key as the key-merge collation requires, or, on the
+// positional path, the columns from stableOrderCols, so that the rows arrive in
+// a stable order.
+func dataQuery(td source.Table, orderCols []string) string {
 	q := td.Handle + "." + stringz.EncodeStringLiteral(td.Name)
-	if len(pkColNames) == 0 {
+	if len(orderCols) == 0 {
 		return q
 	}
 
-	sel := make([]string, len(pkColNames))
-	for i, name := range pkColNames {
+	sel := make([]string, len(orderCols))
+	for i, name := range orderCols {
 		sel[i] = slqQuotedSelector(name)
 	}
 	return q + " | order_by(" + strings.Join(sel, ", ") + ")"

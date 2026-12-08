@@ -70,6 +70,11 @@ type Dialect struct {
 	// example, MySQL doesn't support jointype.FullOuter.
 	Joins []jointype.Type
 
+	// StableRead describes how to read all of a table's rows in an order that
+	// repeats from one read to the next. The zero value means that a plain read
+	// of the table is already stable on this database. See [StableRead].
+	StableRead StableRead
+
 	// MaxBatchValues is the maximum number of values in a batch insert.
 	MaxBatchValues int
 
@@ -101,6 +106,39 @@ type Dialect struct {
 	// so that the zero value (false) represents the common case where rows
 	// ARE reported, following Go idioms for sensible zero values.
 	IsRowsAffectedUnsupported bool
+}
+
+// StableRead describes how a database reads all of a table's rows in an order
+// that repeats from one read to the next. A caller that pairs the rows of two
+// tables by position, because the tables have no usable key, needs this: SQL
+// doesn't guarantee row order without ORDER BY, and some databases return a
+// plain table read in a different order each time. For example, PostgreSQL
+// can start a sequential scan of a large table partway through it, where an
+// earlier scan stopped (synchronize_seqscans), and ClickHouse reads a table's
+// parts in parallel. See [sq#1598].
+//
+// The zero value means a plain read of the table is already stable.
+//
+// [sq#1598]: https://github.com/neilotoole/sq/issues/1598
+type StableRead struct {
+	// Unsortable reports whether a column of the given database type, as
+	// reported in metadata.Column.ColumnType, can't appear in ORDER BY. It
+	// applies only when OrderByColumns is true. Nil means that every type
+	// can be ordered.
+	Unsortable func(colType string) bool
+
+	// TxStmts are statements to execute in a transaction before the query,
+	// which then runs in the same transaction. They must be scoped to the
+	// transaction (for example, SET LOCAL on PostgreSQL), so that the setting
+	// ends with the transaction: it must not stay on a pooled connection, or
+	// reach another client behind a connection pooler such as PgBouncer.
+	TxStmts []string
+
+	// OrderByColumns indicates that the read must be ordered by all of the
+	// table's columns, apart from those that Unsortable reports. Use it where
+	// the sort is cheap, as on ClickHouse, which stores each part of a table
+	// sorted by its sorting key.
+	OrderByColumns bool
 }
 
 // String returns a log/debug-friendly representation.

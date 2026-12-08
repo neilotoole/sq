@@ -622,3 +622,45 @@ func TestParenListBreak(t *testing.T) {
 		})
 	}
 }
+
+// TestUnsortableType verifies the column types that unsortableType reports.
+// Each case was checked against ClickHouse 26.11 with "SELECT 1 FROM t ORDER BY
+// col": the unsortable types fail with code 44 (ILLEGAL_COLUMN), including when
+// they're nested in another type, and the others succeed.
+func TestUnsortableType(t *testing.T) {
+	testCases := []struct {
+		colType string
+		want    bool
+	}{
+		{colType: "UInt32", want: false},
+		{colType: "String", want: false},
+		{colType: "Nullable(Decimal(10, 2))", want: false},
+		{colType: "LowCardinality(Nullable(String))", want: false},
+		{colType: "Array(UInt8)", want: false},
+		{colType: "Tuple(UInt8, String)", want: false},
+		{colType: "Map(String, UInt8)", want: false},
+		{colType: "JSON", want: false},
+		{colType: "JSON(a UInt8)", want: false},
+		{colType: "SimpleAggregateFunction(sum, UInt64)", want: false},
+		{colType: "Enum8('a' = 1)", want: false},
+		{colType: "Enum8('Dynamic' = 1, 'Variant' = 2)", want: false},
+		{colType: "Point", want: false},
+		{colType: "UUID", want: false},
+		{colType: "Variant(String, UInt8)", want: true},
+		{colType: "Dynamic", want: true},
+		{colType: "AggregateFunction(sum, UInt64)", want: true},
+		{colType: "AggregateFunction(1, uniq, String)", want: true},
+		{colType: "QBit(Float32, 4)", want: true},
+		{colType: "Array(Variant(String, UInt8))", want: true},
+		{colType: "Array(Dynamic)", want: true},
+		{colType: "Tuple(UInt8, Dynamic)", want: true},
+		{colType: "Map(String, Dynamic)", want: true},
+		{colType: "JSON(a Dynamic)", want: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.colType, func(t *testing.T) {
+			require.Equal(t, tc.want, unsortableType(tc.colType))
+		})
+	}
+}

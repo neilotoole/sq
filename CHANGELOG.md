@@ -222,6 +222,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
   partway through, after the rows read so far had matched: for example, a SQLite view whose second
   row fails to compute. It now reports the error and exits 2.
+- [#1598]: `sq diff --data` could report differences between identical tables, or pair unrelated
+  rows, when the tables have no usable primary key and their rows are compared by position. On
+  Postgres, this happened with a table larger than a quarter of `shared_buffers` (32 MB by default)
+  after an earlier read of the table stopped partway, such as a `sq diff` that stopped at `--stop`.
+  On ClickHouse, it happened with any table stored in more than one part, or in one large part.
+  `sq diff` now reads such tables in an order that repeats from one read to the next. Tables that
+  hold the same rows in a different order are still reported as different, and the note at the end
+  of the output now says so.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -2150,6 +2158,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
+[#1598]: https://github.com/neilotoole/sq/issues/1598
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

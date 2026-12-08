@@ -113,8 +113,19 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
+
+// stableReadTxStmts make a sequential scan start at the first block of the
+// table. With synchronize_seqscans on (the default), a scan of a table larger
+// than a quarter of shared_buffers can start where an earlier scan of the same
+// table stopped, or join a concurrent scan, so two reads of the table return
+// its rows in a different order. SET LOCAL limits the setting to the
+// transaction: it can't stay on a pooled connection or affect other sessions,
+// and a session with the setting off neither uses nor records the shared scan
+// position. See dialect.StableRead and sq#1598.
+var stableReadTxStmts = []string{"SET LOCAL synchronize_seqscans = off"}
 
 func placeholders(numCols, numRows int) string {
 	rows := make([]string, numRows)

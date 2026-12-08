@@ -102,7 +102,7 @@ decode as equal. This is accepted for now (see [Known limitations](#known-limita
 ### Positional matching
 
 Without a usable key, `collatePositional` pairs row 1 with row 1, row 2 with row 2, and so on, in
-whatever order the database returns them. This works when the tables differ only in place. A
+the order the database returns them. This works when the tables differ only in place. A
 single inserted or deleted row, though, puts every following row out of step, and the diff
 reports all of them. For example, with ids `1,3,4,6` on the left and `1,2,3,4,5,6` on the right,
 positional matching compares `3` with `2`, `4` with `3`, and so on to the end of the table.
@@ -114,24 +114,126 @@ This cascade was the original problem in
 says so with a note at the end of the output, so a cascade is never mistaken for real
 differences.
 
+#### Stable reads
+
+SQL doesn't guarantee row order without `ORDER BY`, and some databases return a plain table read
+in a different order each time, so positional matching could pair unrelated rows, and report
+differences between identical tables
+([#1598](https://github.com/neilotoole/sq/issues/1598)):
+
+- PostgreSQL, with `synchronize_seqscans` on (the default), can start a sequential scan of a table
+  larger than a quarter of `shared_buffers` where an earlier scan of the table stopped, or join a
+  concurrent scan. A diff that stops early with `--stop` leaves exactly that state behind.
+- ClickHouse reads a table's parts in parallel, so any table with more than one part, or with one
+  large part, comes back in a different order each time.
+
+So each side reads its table as its dialect's `dialect.StableRead` describes (`stableRead` and
+`stableOrderCols` in `stableread.go`):
+
+- **PostgreSQL** runs the query in a read-only transaction after
+  `SET LOCAL synchronize_seqscans = off` (`StableRead.TxStmts`, run by the query pipeline from
+  `libsq.QueryContext.TxStmts`). The setting ends with the transaction, so it can't stay on a
+  pooled connection or reach another client behind a pooler such as PgBouncer. It costs nothing
+  measurable. Ordering the query instead would cost a full sort of the table before the first row
+  arrives: on 5M rows, an early `--stop` took 1.4 s with an integer first column and about 9 s
+  with a text first column, against 0.2 to 0.5 s unordered.
+- **ClickHouse** orders the query by all of the table's columns (`StableRead.OrderByColumns`),
+  except those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`
+  and `QBit`, alone or nested). The sort is cheap, because each part is stored sorted by its
+  sorting key and ClickHouse merges the sorted parts. Ordering also makes the result independent
+  of the part layout: `max_threads = 1` would make a read repeatable, but two copies of a table
+  with different part layouts, which background merges change at any time, would still differ.
+  If ClickHouse rejects the `ORDER BY` anyway, such as for a type added in a later release,
+  `execDataQuery` logs a warning and reads the table unordered, as before. The rejection comes
+  before any row is returned, so the retry is safe.
+- Every other driver reads the table as is. SQLite, DuckDB, MySQL and SQL Server returned the
+  same order on every repeated read tested, and MySQL and SQL Server also during concurrent scans
+  of the same table.
+
+The order is stable, but it is still the order in which each table is stored, so two tables that
+hold the same rows in a different order still don't line up. For example, PostgreSQL writes an
+updated row's new version elsewhere in the table, and SQL Server writes a parallel
+`SELECT ... INTO` copy in a different order. The fallback note says so. Matching keyless tables
+on the whole row, instead of by position, would fix that (see [Prior art](#prior-art)).
+
 ### Prior art
 
-Every database diff tool surveyed matches rows by key. Only generic text diffs compare by
-position.
+Database diff tools match rows by key. Without one, they refuse, ask the user for key columns, or
+treat the whole row as the key. Only generic text diffs, and sq's fallback, compare by position.
 
-| Tool                                                                                                                                               | Matches rows by                                          | Without a key           |
-| -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------- |
-| [SQLite `sqldiff`](https://sqlite.org/sqldiff.html)                                                                                                | rowid, or the declared primary key with `--primarykey`   | uses rowid              |
-| [SQL Server `tablediff`](https://learn.microsoft.com/en-us/sql/tools/tablediff-utility)                                                            | primary key, identity or ROWGUID column                  | refuses                 |
-| [Redgate SQL Data Compare](https://documentation.red-gate.com/sdc/troubleshooting/unexpected-behavior-technical-questions/what-s-a-comparison-key) | primary key, unique index or constraint, or a custom key | can't compare the table |
-| [Datafold `data-diff`](https://docs.datafold.com/data-diff/how-datafold-diffs-data)                                                                | a key given with `-k`, which needn't be declared         | requires a key          |
-| [Dolt](https://docs.dolthub.com/concepts/dolt/sql/primary-key)                                                                                     | primary key                                              | adds and deletes only   |
-| daff                                                                                                                                               | key columns given with `--id`                            | heuristic               |
+| Tool                                         | Matches rows by                                          | Without a key                                                                     |
+| -------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [SQLite `sqldiff`][sqldiff]                  | rowid, or the declared primary key with `--primarykey`   | uses rowid                                                                        |
+| [SQL Server `tablediff`][tablediff]          | primary key, identity or ROWGUID column                  | refuses                                                                           |
+| [Redgate SQL Data Compare][redgate]          | primary key, unique index or constraint, or a custom key | needs a custom key                                                                |
+| [dbForge Data Compare][dbforge]              | primary key, unique identifier, or a custom key          | falls back to the first column, or all mapped columns                             |
+| [DBeaver Data Compare][dbeaver]              | unique key, or key columns chosen by the user            | the user chooses key columns                                                      |
+| [Oracle `DBMS_COMPARISON`][oracle]           | an index column that uniquely identifies rows            | not supported                                                                     |
+| [data-diff][data-diff], [reladiff][reladiff] | a key given with `-k`, which needn't be declared         | assumes a column named `id`                                                       |
+| [Google Data Validation Tool][dvt]           | `--primary-key`                                          | no row-level validation                                                           |
+| [datacompy][datacompy]                       | `join_columns`                                           | requires join columns                                                             |
+| [spark-extension `diff`][spark-ext]          | optional id columns                                      | matches whole rows: inserts and deletes only                                      |
+| [Dolt][dolt]                                 | primary key                                              | adds and deletes only                                                             |
+| [daff][daff]                                 | key columns given with `--id`                            | heuristic                                                                         |
+| [qsv `diff`][qsv]                            | key columns, default column 0                            | uses column 0                                                                     |
+| [SQL Workbench/J `WbDataDiff`][wbdiff]       | primary key                                              | needs a key                                                                       |
+| [DataGrip Compare Data][datagrip]            | not documented                                           | not documented; a "Tolerance" setting treats rows differing in N columns as equal |
 
-Dolt's handling of keyless tables is described in
-[this post](https://www.dolthub.com/blog/2020-12-21-keyless-tables): with no row identity, every
-change is an add or a delete. That is a better fallback than positional matching, and a candidate
-for future work.
+Notes:
+
+- **Duplicate key values.** Tools that accept a user-chosen key warn that it must be unique.
+  DBeaver says results can be incorrect, dbForge marks such rows as conflicts, and datacompy pairs
+  duplicates within a key arbitrarily.
+- **Whole-row matching** is the established fallback for tables with no key: Dolt, spark-extension
+  without id columns, and dbForge's all-columns fallback. Dolt's handling of keyless tables is
+  described in [this post](https://www.dolthub.com/blog/2020-12-21-keyless-tables): with no row
+  identity, every change is an add or a delete. That is a better fallback than positional matching,
+  and a candidate for future work (#1390).
+- **data-diff** was archived by Datafold on May 17, 2024. [reladiff][reladiff] is a fork by its main author
+  that keeps the same CLI. [namidiff][namidiff], a fork of reladiff, added string keys on MySQL and
+  PostgreSQL by forcing a code-point collation on the key in the `ORDER BY` (`COLLATE "C"` on
+  PostgreSQL, a binary collation on MySQL), so the database order matches an in-process
+  comparison ([NamiLinkLabs/namidiff#8](https://github.com/NamiLinkLabs/namidiff/pull/8)).
+- **DataGrip** compares 500 rows by default. It's an interactive viewer, not a tool for comparing
+  whole tables.
+
+### In-database checksums
+
+Several tools avoid reading both tables in full. Each database hashes ranges of rows, only the
+hashes cross the network, and the tool drills into the ranges whose hashes differ:
+
+- data-diff's `hashdiff` splits the key range into segments and bisects the segments that differ.
+- [pg_comparator][pg_comparator] (PostgreSQL, MySQL, SQLite) checksums each row, then combines the checksums
+  with XOR into a tree of summaries and explores only the branches that differ.
+- Oracle `DBMS_COMPARISON` splits the index column's range into buckets, hashes each bucket with
+  `ORA_HASH` on both sides, and splits and rescans the buckets that differ.
+- [Percona `pt-table-checksum`][pt-checksum] checksums chunks of rows, chunked by primary key or
+  unique index, to check MySQL replicas.
+- Google's Data Validation Tool can compare a hash of the selected columns (`--hash`).
+
+All of them need a key or index to define the ranges, and the hash only matches if both sides
+render each value identically, which across engines means per-engine normalization of types such
+as timestamps and floats. sq reads both tables in full instead.
+
+[data-diff]: https://github.com/datafold/data-diff
+[datacompy]: https://capitalone.github.io/datacompy/pandas_usage.html
+[datagrip]: https://www.jetbrains.com/help/datagrip/compare-data.html
+[daff]: https://pypi.org/project/daff
+[dbeaver]: https://dbeaver.com/docs/dbeaver/Data-compare/
+[dbforge]: https://docs.devart.com/data-compare-for-postgresql/comparing-data/what-is-a-comparison-key.html
+[dolt]: https://docs.dolthub.com/concepts/dolt/sql/primary-key
+[dvt]: https://pypi.org/project/google-pso-data-validator/
+[namidiff]: https://github.com/NamiLinkLabs/namidiff
+[oracle]: https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/DBMS_COMPARISON.html
+[pg_comparator]: https://www.cri.minesparis.psl.eu/people/coelho/sw/pg_comparator/
+[pt-checksum]: https://docs.percona.com/percona-toolkit/pt-table-checksum.html
+[qsv]: https://github.com/jqnatividad/qsv
+[redgate]: https://documentation.red-gate.com/sdc/troubleshooting/unexpected-behavior-technical-questions/what-s-a-comparison-key
+[reladiff]: https://github.com/erezsh/reladiff
+[spark-ext]: https://github.com/G-Research/spark-extension/blob/v2.12.0/DIFF.md
+[sqldiff]: https://sqlite.org/sqldiff.html
+[tablediff]: https://learn.microsoft.com/en-us/sql/tools/tablediff-utility
+[wbdiff]: https://www.sql-workbench.eu/manual/compare-commands.html
 
 ## Invariants
 
@@ -179,6 +281,8 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 - Key column names must match exactly, so Oracle (which reports upper-case names) falls back
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
+- Positional matching pairs rows in each table's stored order, so two tables that hold the same
+  rows in a different order show as different (see [Stable reads](#stable-reads)).
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.

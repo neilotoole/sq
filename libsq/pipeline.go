@@ -3,7 +3,9 @@ package libsq
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -123,7 +125,35 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 	}
 
 	var conn sqlz.DB
-	if len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0 {
+	switch {
+	case len(p.qc.TxStmts) > 0:
+		// The TxStmts, any PreExecStmts and PostExecStmts, and the query all
+		// run in one transaction, which is rolled back when execute returns.
+		// If ctx is canceled, such as when sq diff stops early, database/sql
+		// rolls the transaction back itself.
+		db, err := p.targetGrip.DB(ctx)
+		if err != nil {
+			return errw(err)
+		}
+
+		opts := &sql.TxOptions{ReadOnly: p.qc.AccessMode == driver.ModeReadOnly}
+		tx, err := db.BeginTx(ctx, opts)
+		if err != nil {
+			return errw(err)
+		}
+		defer func() {
+			if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
+				log.Warn("Failed to roll back transaction", lga.Err, rbErr)
+			}
+		}()
+
+		for _, stmt := range slices.Concat(p.qc.TxStmts, p.qc.PreExecStmts) {
+			if _, err = tx.ExecContext(ctx, stmt); err != nil {
+				return errw(err)
+			}
+		}
+		conn = tx
+	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0:
 		// If there's pre/post exec work to do, we need to
 		// obtain a connection from the pool. We are responsible
 		// for closing these resources.

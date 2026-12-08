@@ -105,11 +105,12 @@ $ sq diff @sakila/prod.actor @sakila/staging.actor --data -U1
 
 Otherwise, rows are compared by position: the first row of each table, then the second, and so
 on. That works when the tables differ only in place, but a single inserted or deleted row puts
-every following row out of step, and they are all reported as different. When this happens, the
-output ends with a note:
+every following row out of step, and they are all reported as different. Likewise, two tables
+that hold the same rows in a different order, such as a copy of a table that was loaded in a
+different order, are reported as different. When this happens, the output ends with a note:
 
 ```text
-… (no usable primary key; rows aligned by position — inserts/deletes may cascade)
+… (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
 A table that exists in only one of the sources is treated as empty, so its rows are all shown as

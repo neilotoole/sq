@@ -242,7 +242,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// PK-ordered, and collation aligns rows by key. Otherwise pkColNames is nil
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
-	if md1, md2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2); mdErr == nil {
+	md1, md2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	if mdErr == nil {
 		if names, ok := pkMergeKey(md1, md2); ok {
 			pkColNames = names
 		}
@@ -251,6 +252,30 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// failing the whole diff. The bare query path is unaffected.
 		log.Warn("Diff: could not fetch table metadata; using positional alignment",
 			lga.Err, mdErr)
+		md1, md2 = nil, nil
+	}
+
+	// Positional alignment pairs the rows in the order each query returns
+	// them, so each side reads its table in an order that repeats from one
+	// read to the next, as its database's dialect.StableRead describes: some
+	// databases otherwise return the rows in a different order each time. The
+	// key-aware path is already ordered by the key. See sq#1598.
+	//
+	// If a stable read orders the query, fallback1 or fallback2 is the plain
+	// read of the table, which execDataQuery runs if the database rejects the
+	// ORDER BY. The key-aware path has no fallback: it requires the order.
+	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
+	var fallback1, fallback2 string
+	var txStmts1, txStmts2 []string
+	if pkColNames == nil {
+		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
+		if cols := stableOrderCols(md1, sr1); len(cols) > 0 {
+			query1, fallback1 = dataQuery(td1, cols), query1
+		}
+		if cols := stableOrderCols(md2, sr2); len(cols) > 0 {
+			query2, fallback2 = dataQuery(td2, cols), query2
+		}
+		txStmts1, txStmts2 = sr1.TxStmts, sr2.TxStmts
 	}
 
 	bar := progress.FromContext(ctx).NewUnitCounter(
@@ -302,11 +327,12 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// Each query gets its own QueryContext: the query pipeline appends to the
 	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
 	// so sharing one between the two concurrent queries is a data race.
-	newQC := func() *libsq.QueryContext {
+	newQC := func(txStmts []string) *libsq.QueryContext {
 		qc := run.NewQueryContext(cfg.Run, nil)
 		// diff only reads source data; open the source grips read-only so the
 		// pipeline's opens don't take a write lock (e.g. on DuckDB files).
 		qc.AccessMode = driver.ModeReadOnly
+		qc.TxStmts = txStmts
 		return qc
 	}
 
@@ -317,9 +343,9 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	queries.Add(2)
 	wg.Go(func() {
 		defer queries.Done()
-		query1 := dataQuery(td1, pkColNames)
 		// Execute DB query1; records will be sent to rs1.recCh.
-		if err := libsq.ExecSLQ(dbCtx, newQC(), query1, rs1); err != nil {
+		newQC1 := func() *libsq.QueryContext { return newQC(txStmts1) }
+		if err := execDataQuery(dbCtx, newQC1, query1, fallback1, rs1); err != nil {
 			switch {
 			case errz.Has[*driver.NotExistError](err) && listed.left.absent(ctx):
 				// For diffing, it's ok if an absent table is not found: it's
@@ -349,9 +375,9 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 
 	wg.Go(func() {
 		defer queries.Done()
-		query2 := dataQuery(td2, pkColNames)
 		// Execute DB query2; records will be sent to rs2.recCh.
-		if err := libsq.ExecSLQ(dbCtx, newQC(), query2, rs2); err != nil {
+		newQC2 := func() *libsq.QueryContext { return newQC(txStmts2) }
+		if err := execDataQuery(dbCtx, newQC2, query2, fallback2, rs2); err != nil {
 			switch {
 			case errz.Has[*driver.NotExistError](err) && listed.right.absent(ctx):
 				// For diffing, it's ok if an absent table is not found: it's
@@ -1060,12 +1086,13 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	}
 
 	// If there were differences and no usable primary key was found, note that
-	// rows were aligned by position (inserts/deletes may cascade in the output).
-	// If one side's table doesn't exist, every row is one-sided and nothing can
-	// cascade, so the note is omitted.
+	// rows were aligned by position: an inserted or deleted row puts the rows
+	// after it out of step, and the same rows in a different order don't line
+	// up. If one side's table doesn't exist, every row is one-sided and nothing
+	// can cascade, so the note is omitted.
 	if rd.pkColNames == nil && rd.hadDiffs && !notExist1 && !notExist2 {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
-			_, _ = io.WriteString(h, "… (no usable primary key; rows aligned by position — inserts/deletes may cascade)\n")
+			_, _ = io.WriteString(h, positionalNote)
 			h.Seal(nil, nil)
 		}
 	}
@@ -1079,6 +1106,46 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	}
 	doc.Seal(err)
 }
+
+// execDataQuery executes query, one side of a table-data diff, sending its
+// records to rs. If fallback is non-empty, query orders the read for a stable
+// order (see stableRead), and fallback is the same read without the order. If
+// query then fails before any record was sent, execDataQuery logs a warning and
+// executes fallback instead. That covers a column of a type that the
+// dialect's StableRead.Unsortable doesn't know can't be ordered, such as a type
+// added in a later ClickHouse release: the database rejects the ORDER BY before
+// it returns any row. The fallback reads the rows in the order the database
+// returns them, as a diff without a stable read did. If query failed for some
+// other reason, fallback fails too, and its error is returned.
+func execDataQuery(ctx context.Context, newQC func() *libsq.QueryContext,
+	query, fallback string, rs *dbResults,
+) error {
+	err := libsq.ExecSLQ(ctx, newQC(), query, rs)
+	switch {
+	case err == nil,
+		fallback == "",
+		rs.isOpened(),
+		errors.Is(err, errz.ErrStop),
+		errz.IsContextStop(ctx),
+		errz.IsErrContext(err),
+		errz.Has[*driver.NotExistError](err):
+		return err
+	default:
+	}
+
+	lg.FromContext(ctx).Warn("Diff: ordered read of table failed; reading it unordered",
+		lga.SLQ, query, lga.Err, err)
+	return libsq.ExecSLQ(ctx, newQC(), fallback, rs)
+}
+
+// positionalNote is the trailer of a data diff whose rows were aligned by
+// position, because the tables have no usable primary key. The rows of each
+// table are read in an order that repeats from one read to the next (see
+// stableRead), but rows are still paired by position: an insert or a delete
+// shifts the rows after it, and two tables that store the same rows in a
+// different order don't line up.
+const positionalNote = "… (no usable primary key; rows aligned by position, " +
+	"so an insert, a delete, or the same rows in a different order show as changes)\n"
 
 // stopTrailer returns the trailer line written when the diff stopped after
 // stopAfter differences: either because a further difference was found, or,
@@ -1142,6 +1209,18 @@ func (rs *dbResults) signalNotExist() {
 		}
 		close(rs.recCh)
 	})
+}
+
+// isOpened reports whether the query engine has invoked Open, or
+// signalNotExist has been called. Before then, no record has been sent on
+// rs.recCh.
+func (rs *dbResults) isOpened() bool {
+	select {
+	case <-rs.opened:
+		return true
+	default:
+		return false
+	}
 }
 
 // Open implements libsq.RecordWriter.

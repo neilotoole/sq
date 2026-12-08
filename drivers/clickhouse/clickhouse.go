@@ -235,7 +235,74 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Ops:                       dialect.DefaultOps(),
 		Joins:                     jointype.All(),
 		IsRowsAffectedUnsupported: true,
+		StableRead: dialect.StableRead{
+			OrderByColumns: true,
+			Unsortable:     unsortableType,
+		},
 	}
+}
+
+// unsortableTypeNames are the ClickHouse types that can't appear in ORDER BY,
+// alone or nested in another type such as Array or Tuple. ClickHouse rejects
+// them with code 44 (ILLEGAL_COLUMN).
+var unsortableTypeNames = map[string]struct{}{
+	"AggregateFunction": {},
+	"Dynamic":           {},
+	"QBit":              {},
+	"Variant":           {},
+}
+
+// unsortableType reports whether a column of ClickHouse type colType, as in
+// system.columns.type (for example "Array(Variant(String, UInt8))"), can't
+// appear in ORDER BY. It looks for a type name from unsortableTypeNames among
+// the identifiers in colType, skipping quoted literals such as Enum labels. It
+// implements dialect.StableRead.Unsortable.
+//
+// Reading a table in a stable order is cheap on ClickHouse, because each part
+// of a MergeTree table is stored sorted by its sorting key, so ClickHouse
+// merges sorted parts rather than sorting the whole table. A plain read, on the
+// other hand, reads parts in parallel and returns rows in a different order
+// from one read to the next.
+func unsortableType(colType string) bool {
+	var inQuote bool
+	start := -1
+	for i := 0; i <= len(colType); i++ {
+		var c byte
+		if i < len(colType) {
+			c = colType[i]
+		}
+
+		if inQuote {
+			switch c {
+			case '\\':
+				i++ // Skip the escaped character.
+			case '\'':
+				inQuote = false
+			}
+			continue
+		}
+
+		isIdent := c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9')
+		if isIdent {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+
+		if start >= 0 {
+			if _, ok := unsortableTypeNames[colType[start:i]]; ok {
+				return true
+			}
+			start = -1
+		}
+
+		if c == '\'' {
+			inQuote = true
+		}
+	}
+	return false
 }
 
 // placeholders generates SQL placeholder strings for parameterized queries.
