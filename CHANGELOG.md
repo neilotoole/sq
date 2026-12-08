@@ -281,7 +281,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`install.sh`](https://sq.io/docs/install#quick-install) now installs `sq` only from the `sq`
   package repository, and on RPM-based systems `yum` now verifies the repository's signature.
   Previously, if the repository couldn't be reached, it could install the distribution's unrelated
-  `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures.
+  `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures. Rerunning
+  `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
+  signing key.
 
 ## [v0.56.0] - 2026-12-02
 

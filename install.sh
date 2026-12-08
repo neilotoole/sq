@@ -43,7 +43,8 @@ if [ -r /etc/debian_version ] && command_exists apt; then
 
   apt update -y && apt install -y --no-upgrade curl gpg
 
-  curl -fsSL https://apt.fury.io/neilotoole/gpg.key | gpg --dearmor -o /usr/share/keyrings/sq.gpg
+  # --yes: on a rerun, overwrite the keyring rather than prompt (and fail).
+  curl -fsSL https://apt.fury.io/neilotoole/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/sq.gpg
 
   echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *" > /etc/apt/sources.list.d/sq.list
 
@@ -51,22 +52,43 @@ if [ -r /etc/debian_version ] && command_exists apt; then
 Package: sq
 Pin: origin apt.fury.io
 Pin-Priority: 501
+
+Explanation: Never install another "sq", such as Debian's and Ubuntu's
+Explanation: Sequoia (an OpenPGP tool), including on a later apt upgrade.
+Package: sq
+Pin: version *
+Pin-Priority: -1
 EOF
 
   # Separate commands, so set -e stops with apt's error if our repo fails
   # its signature check, instead of going on to "sq: not found".
   apt update -y
 
-  # Install the version from our repo. Debian and Ubuntu have their own "sq"
-  # (Sequoia, an OpenPGP tool), and apt installs it if our repo's index is
-  # missing, e.g. when apt.fury.io was unreachable, which apt update only
-  # warns about.
+  # apt update only warns if apt.fury.io was unreachable, so check that our
+  # repo's index is there. sq_version is the newest version it has.
   sq_version=$(apt-cache madison sq | awk -F'|' '$3 ~ /apt\.fury\.io/ { gsub(/ /, "", $2); print $2; exit }')
   if [ -z "$sq_version" ]; then
     printf "The sq package isn't available from https://apt.fury.io/neilotoole\n" >&2
     exit 1
   fi
-  apt install -y "sq=$sq_version"
+
+  installed_version=""
+  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
+  if [ "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null)" = "installed" ]; then
+    if [ "$(dpkg-query -W -f='${Homepage}' sq)" != "https://sq.io" ]; then
+      printf "A different sq package is installed: %s\n" "$(dpkg-query -W -f='${Package} ${Version} (${Homepage})' sq)" >&2
+      exit 1
+    fi
+    installed_version=$(dpkg-query -W -f='${Version}' sq)
+  fi
+
+  # Keep an installed sq that's newer than our repo's, such as a release
+  # .deb: apt would refuse to downgrade it.
+  if [ -n "$installed_version" ] && dpkg --compare-versions "$installed_version" ge "$sq_version"; then
+    printf "sq %s is already installed\n" "$installed_version"
+  else
+    apt install -y sq
+  fi
 
   printf "\n"
   sq version
