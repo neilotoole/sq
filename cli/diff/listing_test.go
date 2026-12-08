@@ -353,8 +353,9 @@ func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
 // than once the diff has read the other side up to it. Here the left table is
 // missing, so its query waits for the left source's table names, which stall.
 // The right query fails on a row that the diff must read before it could stop:
-// the first row, which fails to scan after the query has started returning
-// results, or the second row, which overflows, with --stop 1. See #1602.
+// the first row, which fails to scan, so that the query fails before it
+// returns any results, or the second row, which overflows, with --stop 1. See
+// #1602.
 func TestExecTableDiff_StopQueryErrorNotDelayed(t *testing.T) {
 	const stall = 10 * time.Second
 
