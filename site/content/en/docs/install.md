@@ -22,7 +22,8 @@ Use `install.sh` in most cases other than [Windows](#windows).
 `install.sh` determines what OS is in use, and installs `sq` with that system's package manager.
 Where the `sq` project publishes a package repository for it, `install.sh` adds that repository,
 so the package manager keeps `sq` up to date. Otherwise it installs the platform's own `sq`
-package, which can lag behind the latest release. The following have been tested:
+package, which can lag behind the latest release. On Alpine, it currently installs the release
+`.apk`. The following have been tested:
 
 | Package Manager | OS / Distribution                    | Architecture    | Installs                                          |
 | --------------- | ------------------------------------ | --------------- | ------------------------------------------------- |
