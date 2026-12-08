@@ -141,7 +141,7 @@ type stubGrip struct {
 
 func newStubGrip(t *testing.T) *stubGrip {
 	t.Helper()
-	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "stub.sqlite"))
+	db, err := sql.Open("sqlite3", filepath.Join(tu.TempDir(t), "stub.sqlite"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return &stubGrip{db: db}

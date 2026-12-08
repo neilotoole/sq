@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestCmdConfigExport_Portable verifies that without --expand, the
@@ -192,7 +193,7 @@ func TestCmdConfigExport_Output_Portable(t *testing.T) {
 		Location: "sqlite3://${keyring:abc123}",
 	}))
 
-	out := filepath.Join(t.TempDir(), "out.yml")
+	out := filepath.Join(tu.TempDir(t), "out.yml")
 	require.NoError(t, tr.Exec("config", "export", "-o", out))
 
 	data, err := os.ReadFile(out)
@@ -224,7 +225,7 @@ func TestCmdConfigExport_Output_Expand(t *testing.T) {
 		Location: "${keyring:abc123}",
 	}))
 
-	out := filepath.Join(t.TempDir(), "out.yml")
+	out := filepath.Join(tu.TempDir(t), "out.yml")
 	require.NoError(t, tr.Exec("config", "export", "--expand", "-o", out))
 
 	data, err := os.ReadFile(out)
@@ -243,7 +244,7 @@ func TestCmdConfigExport_Output_Expand(t *testing.T) {
 func TestCmdConfigExport_Expand_File(t *testing.T) {
 	gokeyring.MockInit()
 
-	secretPath := filepath.Join(t.TempDir(), "dsn.txt")
+	secretPath := filepath.Join(tu.TempDir(t), "dsn.txt")
 	require.NoError(t, os.WriteFile(secretPath,
 		[]byte("postgres://u:filehunter@h/db"), 0o600))
 
@@ -328,7 +329,7 @@ func TestCmdConfigExport_Output_CreatesParentDir(t *testing.T) {
 	}))
 
 	// Path with a parent dir that does NOT yet exist.
-	tmp := t.TempDir()
+	tmp := tu.TempDir(t)
 	out := filepath.Join(tmp, "nested", "deeper", "backup.yml")
 	require.NoError(t, tr.Exec("config", "export", "-o", out),
 		"-o must create missing parent dirs")
