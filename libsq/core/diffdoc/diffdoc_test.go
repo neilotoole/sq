@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -431,5 +432,46 @@ func TestExecute_LateParentCancelNotAnError(t *testing.T) {
 			require.True(t, hasDiffs)
 			require.Equal(t, "TITLE\nbody\n", buf.String())
 		})
+	}
+}
+
+// TestExecute_ConcurrentLateCancelReportsWinner verifies that when a differ and
+// ctx's parent cancel ctx at the same time, after the output is complete,
+// Execute's result follows the cancellation that took effect: the differ's
+// error if the differ's won, and no error if the parent's won.
+func TestExecute_ConcurrentLateCancelReportsWinner(t *testing.T) {
+	parentErr := errz.New("parent canceled")
+	differErr := errz.New("differ failed")
+
+	for i := range 20000 {
+		parent, cancelParent := context.WithCancelCause(context.Background())
+		doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
+		winnerCh := make(chan error, 1)
+		differ := diffdoc.NewDiffer(doc, func(ctx context.Context, cancelFn func(error)) {
+			doc.Seal(nil)
+			<-doc.drained
+			runtime.Gosched()
+			done := make(chan struct{})
+			go func() {
+				cancelParent(parentErr)
+				close(done)
+			}()
+			if i%2 == 0 {
+				runtime.Gosched()
+			}
+			cancelFn(differErr)
+			<-done
+			winnerCh <- context.Cause(ctx)
+		})
+
+		_, err := diffdoc.Execute(parent, io.Discard, 1, []*diffdoc.Differ{differ})
+		winner := <-winnerCh
+		cancelParent(nil)
+
+		if errors.Is(winner, differErr) {
+			require.ErrorIs(t, err, differErr, "attempt %d: the differ's cancellation took effect", i)
+		} else {
+			require.NoError(t, err, "attempt %d: the parent's cancellation took effect", i)
+		}
 	}
 }
