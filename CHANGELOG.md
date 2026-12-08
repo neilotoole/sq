@@ -108,6 +108,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `unexpected whitespace before ':'`. This applies to every alias, such as on a table
   (`.actor:a`), a join table or a function (`count:n`). Write the alias without the whitespace.
   Whitespace inside a row range, such as `.[ 0 : 1 ]`, is still allowed.
+- [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
+  schema. It used to query every table at once, so diffing two 100-table sources ran about 200
+  queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
+  to change the limit.
 
 - [#1365]: JSON output writes an invalid UTF-8 byte in a string as the replacement character `�`
   itself, instead of the escape `\ufffd`, as Go's `encoding/json` does. Both decode to the same
@@ -215,6 +219,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b` exited 0. `--overview` also showed such a source as empty. It now reports an error
   and exits 2, as `sq diff --data` does. And when an error stopped `sq diff`, it sometimes printed
   only `canceled`: it now prints the error.
+- [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
+  partway through, after the rows read so far had matched: for example, a SQLite view whose second
+  row fails to compute. It now reports the error and exits 2.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -2130,6 +2137,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
+[#1586]: https://github.com/neilotoole/sq/pull/1586
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

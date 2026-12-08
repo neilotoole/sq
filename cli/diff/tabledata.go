@@ -268,13 +268,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// sent to recPairsCh. Then, those record pairs are used to generate the diff,
 	// which is written to doc.
 	//
-	// Note that the libsq.RecordWriter.Open method must return an error channel
-	// that the query engine can send errors to. That error channel is errCh,
-	// created directly below.
-	errCh := make(chan error, 5) // Not sure if 5 is the correct size?
-
-	// The two dbResults instances (rs1 and rs2) share the same errCh, because we
-	// don't care which one receives an error, just that one of them did.
+	// The libsq.RecordWriter.Open method must return an error channel, on which
+	// the writer reports its write errors. dbResults never fails to write, so
+	// nothing is sent on errCh, which rs1 and rs2 share.
+	errCh := make(chan error)
 
 	rs1 := &dbResults{
 		recCh:  make(chan record.Record, recBufSize),
@@ -287,34 +284,20 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		opened: make(chan struct{}),
 	}
 
-	// Somebody has to listen for errors on errCh. If an error is received, we'll
-	// cancel ctx, which will stop the other goroutines.
-	go func() {
-		if err := <-errCh; err != nil {
-			switch {
-			case errz.Has[*driver.NotExistError](err):
-				// The query goroutines below decide whether a not-found table is
-				// treated as empty or reported as an error.
-				log.Warn("Diff: table not found")
-				return
-			case errors.Is(err, context.Canceled):
-				log.Warn("Diff: cancelled err on errCh consumer")
-				return
-			case errors.Is(err, errz.ErrStop):
-				// errz.ErrStop is normal control flow (handled elsewhere), not an
-				// error, so we don't log anything. I'm not sure if this case is even
-				// reachable, but it's here just in case.
-				return
-			default:
-				log.Error("Error from record writer errCh", lga.Err, err)
-				cancelFn(err)
-			}
-		}
-	}()
+	// wg tracks the goroutines below that do the diff's work, and queries
+	// tracks the two DB query goroutines among them. diffTableData returns only
+	// once they're done, so that none of them outlives the differ: see
+	// [diffdoc.Execute].
+	var wg, queries sync.WaitGroup
+	defer wg.Wait()
+
+	// queryErrs holds the error from each DB query, if it failed: not an
+	// explicit stop, or a not-found table that's treated as empty. Each is
+	// written by its query goroutine, and read only after queries.Wait.
+	var queryErrs [2]error
 
 	// Now we'll start two goroutines to execute the DB queries. The resulting
-	// records from the DB queries will be sent to each dbResults.recCh, and
-	// any errors will be sent to the shared errCh.
+	// records from the DB queries will be sent to each dbResults.recCh.
 
 	// Each query gets its own QueryContext: the query pipeline appends to the
 	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
@@ -331,7 +314,9 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// we can explicitly stop the queries using dbCancel(errz.ErrStop) if we reach
 	// the diff stop-after limit.
 	dbCtx, dbCancel := context.WithCancelCause(ctx)
-	go func() {
+	queries.Add(2)
+	wg.Go(func() {
+		defer queries.Done()
 		query1 := dataQuery(td1, pkColNames)
 		// Execute DB query1; records will be sent to rs1.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query1, rs1); err != nil {
@@ -349,11 +334,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 				return
 			}
 
-			// Bah! An error was returned from libsq.ExecSLQ. This error may have
-			// arisen even before the query was executed, and thus is not guaranteed
-			// to have been sent on errCh. Regardless, we cancel the context with
-			// the error (although it's highly likely it's already been canceled).
+			// The query failed, possibly before it executed. Record the error for
+			// execAndSeal, and cancel the diff's other goroutines with it.
 			err = wrapNotExist(ctx, err, td1, listed.left)
+			queryErrs[0] = err
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -361,9 +345,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 				log.Error("Error executing query", lga.Table, td1.String(), lga.Err, err)
 			}
 		}
-	}()
+	})
 
-	go func() {
+	wg.Go(func() {
+		defer queries.Done()
 		query2 := dataQuery(td2, pkColNames)
 		// Execute DB query2; records will be sent to rs2.recCh.
 		if err := libsq.ExecSLQ(dbCtx, newQC(), query2, rs2); err != nil {
@@ -383,6 +368,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			}
 
 			err = wrapNotExist(ctx, err, td2, listed.right)
+			queryErrs[1] = err
 			cancelFn(err)
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
@@ -390,7 +376,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 				log.Error("Error executing query", lga.Table, td2.String(), lga.Err, err)
 			}
 		}
-	}()
+	})
 
 	// At this point, both of our DB query goroutines have kicked off. This next
 	// goroutine collates the records from rs1 and rs2 into record.Pair instances,
@@ -400,7 +386,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// If the tables share an eligible PK (pkColNames != nil), we align rows by
 	// key via collateByKey; otherwise we fall back to the legacy positional zip
 	// via collatePositional.
-	go func() {
+	wg.Go(func() {
 		incr := func(n int64) { bar.Incr(int(n)) }
 		if pkColNames != nil {
 			// collateByKey owns cancellation: it sets the cause via cancelFn before
@@ -422,10 +408,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			return
 		}
 		collatePositional(ctx, rs1, rs2, recPairsCh, cfg, incr, dbCancel)
-	}()
+	})
 
 	// This final goroutine is the main action.
-	go func() {
+	wg.Go(func() {
 		defer bar.Stop() // Now is as good a time as any to cancel the progress bar.
 
 		recDiffer := &recordDiffer{
@@ -433,6 +419,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			td1:        td1,
 			td2:        td2,
 			pkColNames: pkColNames,
+			cancelFn:   cancelFn,
 			recMetaFn: func() (meta1, meta2 record.Meta) {
 				return rs1.recMeta, rs2.recMeta
 			},
@@ -442,19 +429,25 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			notExistFn: func() (notExist1, notExist2 bool) {
 				return rs1.notExist, rs2.notExist
 			},
+			// A query can fail after the engine has closed its record channel,
+			// and so after the collation has closed recPairsCh as if all the
+			// rows had been read. So the diff isn't complete until both queries
+			// have returned without error.
+			queryErrFn: func() error {
+				queries.Wait()
+				return errz.Combine(queryErrs[0], queryErrs[1])
+			},
 		}
 
 		// execAndSeal drives exec, appends a stop-trailer if the collation was
 		// cut short, and seals doc. dbCtx carries the stop signal
 		// (dbCancel(errz.ErrStop)) set by collateByKey/collatePositional.
 		recDiffer.execAndSeal(ctx, dbCtx, recPairsCh, doc)
-	}()
+	})
 
-	// Now diffTableData returns, while the goroutines do their magic.
-	//
-	// The caller can just invoke doc.Read, which will block until the DB queries
-	// execute and return results, and the diff is generated, and the diff is
-	// written to doc.
+	// diffTableData returns once the goroutines are done (see the deferred
+	// wg.Wait above). The caller doesn't need to wait for that before reading
+	// doc: doc.Read blocks until the diff is written to doc and doc is sealed.
 }
 
 // wrapNotExist adds context to err, the error from the data query for td, if
@@ -523,7 +516,8 @@ func errTableNotFoundEither(td1, td2 source.Table) error {
 // collatePositional zips rs1 and rs2 by ordinal index into record.Pair values,
 // sending them to recPairsCh. This is the legacy alignment used when no usable
 // PK is available. The --stop bookkeeping is shared with collateByKey via
-// stopTracker. It closes recPairsCh on every return path.
+// stopTracker. It closes recPairsCh on every return path except when ctx is
+// canceled, in which case the exec goroutine observes the cancellation itself.
 func collatePositional(ctx context.Context, rs1, rs2 *dbResults, recPairsCh chan<- record.Pair,
 	cfg *Config, incr func(int64), dbCancel context.CancelCauseFunc,
 ) {
@@ -553,7 +547,13 @@ func collatePositional(ctx context.Context, rs1, rs2 *dbResults, recPairsCh chan
 		incr(1)
 		switch st.next(rp) {
 		case stopEmit:
-			recPairsCh <- rp
+			// If exec has stopped, nothing receives from recPairsCh: ctx is
+			// canceled, so stop rather than block forever.
+			select {
+			case <-ctx.Done():
+				return
+			case recPairsCh <- rp:
+			}
 		case stopSkip:
 		case stopTruncated:
 			dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
@@ -739,11 +739,17 @@ func collateByKey(ctx context.Context, kc keyCollation) (err error) {
 	}
 
 	st := newStopTracker(kc.cfg)
-	return mergeRecordsByKey(ctx, kc.rs1.recCh, kc.rs2.recCh, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
+	err = mergeRecordsByKey(ctx, kc.rs1.recCh, kc.rs2.recCh, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
 		kc.incr(1)
 		switch st.next(rp) {
 		case stopEmit:
-			kc.recPairsCh <- rp
+			// If exec has stopped, nothing receives from kc.recPairsCh: ctx is
+			// canceled, so stop rather than block forever.
+			select {
+			case <-ctx.Done():
+				return false
+			case kc.recPairsCh <- rp:
+			}
 		case stopSkip:
 		case stopTruncated:
 			kc.dbCancel(errz.ErrStop) // Explicit stop: a difference was truncated.
@@ -754,6 +760,13 @@ func collateByKey(ctx context.Context, kc keyCollation) (err error) {
 		}
 		return true
 	})
+	if err == nil && ctx.Err() != nil {
+		// The merge stopped because ctx was canceled, not because it reached
+		// the end of the data or an explicit stop (which cancels dbCtx, not
+		// ctx): don't let the close of recPairsCh look like a complete diff.
+		err = errz.Err(context.Cause(ctx))
+	}
+	return err
 }
 
 // recordDiffer encapsulates execution of diffing the records of two tables.
@@ -769,6 +782,14 @@ type recordDiffer struct {
 	// notExistFn reports, for each side, whether the table doesn't exist (and
 	// so is treated as empty). If nil, both tables are assumed to exist.
 	notExistFn func() (notExist1, notExist2 bool)
+
+	// queryErrFn waits for the DB queries to return, and returns their error,
+	// if any. If nil, the queries are assumed to have succeeded.
+	queryErrFn func() error
+
+	// cancelFn cancels the diff's peer goroutines with the cause when exec
+	// fails. If nil, it's not called.
+	cancelFn context.CancelCauseFunc
 
 	td1, td2 source.Table
 
@@ -997,9 +1018,21 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 			// No need to generate logs for context errors; the cause will be
 			// logged elsewhere.
 			log.Error("Error generating diff", lga.Err, err)
+			// Stop the queries and the collation, which may be blocked sending
+			// to recPairsCh, now that nothing receives from it.
+			if rd.cancelFn != nil {
+				rd.cancelFn(err)
+			}
 		}
 		doc.Seal(err)
 		return
+	}
+
+	if rd.queryErrFn != nil {
+		if err := rd.queryErrFn(); err != nil {
+			doc.Seal(err)
+			return
+		}
 	}
 
 	var notExist1, notExist2 bool
