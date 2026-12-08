@@ -124,9 +124,10 @@ func TestExample(t *testing.T) {
 }
 ```
 
-Integration tests that need a real database get it from the test harness
+Integration tests that need an external database get it from the test harness
 (`th.Source`), which skips the test under `go test -short`, or when the
-database's `SQ_TEST_SRC__*` envar is unset. Call
+database's `SQ_TEST_SRC__*` envar is unset. The embedded engines, SQLite and
+DuckDB, always run. Call
 [`tu.SkipShort(t, true)`](./testh/tu/skip.go) in other long-running tests. See
 [`docs/DRIVERS.md`](./docs/DRIVERS.md#test-handles) for driver test handle
 conventions.

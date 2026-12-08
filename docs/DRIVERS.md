@@ -186,8 +186,9 @@ A handle names an engine, not a driver. If your driver serves more than one engi
 own handle, as the `mysql` driver's MySQL and MariaDB have `sakila.My` and `sakila.Maria`, and run
 the driver's tests as a subtest per handle.
 
-An integration test gets its database from `th.Source`, which skips the test when running in short
-mode (`go test -short`), or when the handle's `SQ_TEST_SRC__*` envar is unset. Use
+An integration test gets its database from `th.Source`. For an external database, `th.Source` skips
+the test when running in short mode (`go test -short`), or when the handle's `SQ_TEST_SRC__*`
+envar is unset. The embedded engines, SQLite and DuckDB, always run. Use
 `th.SourceConfigured` to check first, for example to build the list of handles a test runs against:
 
 ```go

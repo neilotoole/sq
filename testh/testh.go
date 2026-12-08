@@ -520,9 +520,16 @@ func (h *Helper) maybeDiffDB(src *source.Source) {
 // sources are always available. An external database source is not
 // available under go test -short, or if its location envar is not set. For
 // example, the PostgreSQL source @sakila_pg requires the envar
-// SQ_TEST_SRC__SAKILA_PG.
+// SQ_TEST_SRC__SAKILA_PG. See also Helper.SourceSkipReason.
 func (h *Helper) SourceConfigured(handle string) bool {
-	return externalSkipReason(handle, testing.Short()) == ""
+	return h.SourceSkipReason(handle) == ""
+}
+
+// SourceSkipReason returns why the source is not available to the test run,
+// for use in a skip or log message, or empty if it is available. See
+// Helper.SourceConfigured.
+func (h *Helper) SourceSkipReason(handle string) string {
+	return externalSkipReason(handle, testing.Short())
 }
 
 // NewCollection is a convenience function for building a
