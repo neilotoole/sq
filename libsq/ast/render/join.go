@@ -83,7 +83,19 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 				if colSel, ok := children[0].(*ast.ColSelectorNode); ok {
 					// TODO: should be able to handle ast.TblColSelector also?
 					colName := colSel.ColName()
-					text := allTbls[i].TblAliasOrName().Render(enquote) + "." + enquote(colName)
+					leftCol := colName
+					if i == 0 && rc.Subquery != "" {
+						// The left table is the subquery: refer to its
+						// column.
+						name, ok, rerr := subqueryColName(rc, colSel)
+						if rerr != nil {
+							return "", rerr
+						}
+						if ok {
+							leftCol = name
+						}
+					}
+					text := allTbls[i].TblAliasOrName().Render(enquote) + "." + enquote(leftCol)
 					text += " = "
 					text += allTbls[i+1].TblAliasOrName().Render(enquote) + "." + enquote(colName)
 					s = AppendSQL(s, text)

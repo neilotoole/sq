@@ -1079,10 +1079,17 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 ```
 
 `render.SubqueryCols` maps the outer query's selectors to the subquery's columns, and an
-`ORDER BY` moves out of a subquery to the outer query. `group_by` and `having` modify the
-projection before them, so `.customer_id, count | group_by(.customer_id)` stays a single
-`SELECT`. Queries without `unique` or a row range render as a single `SELECT`. See
-`pipeline.renderModel` ([`libsq/prepare.go`](../libsq/prepare.go)).
+`ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns.
+`group_by` and `having` modify a projection rather than apply at their position: the previous
+projection if it aggregates, else the next one if it aggregates, else the previous one. So
+`.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. Queries without `unique`
+or a row range render as a single `SELECT`. See `pipeline.renderModel`
+([`libsq/prepare.go`](../libsq/prepare.go)).
+
+`TestQuery_pipelineOracle`
+([`libsq/query_pipeline_oracle_test.go`](../libsq/query_pipeline_oracle_test.go)) checks the
+planner against reference SQL that applies each segment in pipeline order, for generated
+pipelines that hold `unique` or a row range.
 
 #### Custom Rendering per Driver
 

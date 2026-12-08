@@ -107,6 +107,19 @@ func doFuncRowNum(rc *Context, fn *ast.FuncNode) (string, error) {
 	a, _ := ast.NodeRoot(fn).(*ast.AST)
 	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
 	if obNode != nil {
+		if sc := rc.SubqueryCols; sc != nil {
+			// The query reads from a subquery: number its rows by the
+			// ordering's columns, if the subquery selects them.
+			qualify, aliases := sc.Qualify, sc.Aliases
+			sc.Qualify, sc.Aliases = true, nil
+			obClause, err := rc.Renderer.OrderBy(rc, obNode)
+			sc.Qualify, sc.Aliases = qualify, aliases
+			if err == nil {
+				return "(row_number() OVER (" + obClause + "))", nil
+			}
+			return "(row_number() OVER (ORDER BY 1))", nil
+		}
+
 		obClause, err := rc.Renderer.OrderBy(rc, obNode)
 		if err != nil {
 			return "", err

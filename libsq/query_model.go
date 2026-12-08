@@ -25,6 +25,10 @@ type queryModel struct {
 	Inner *queryModel
 	Joins []*ast.JoinNode
 	Cols  []ast.ResultColumn
+
+	// orderFromInner is true if OrderBy is Inner's, moved out of the
+	// subquery: it refers to the subquery's columns.
+	orderFromInner bool
 }
 
 func (qm *queryModel) String() string {
@@ -102,6 +106,9 @@ func (qm *queryModel) aggregates() bool {
 // for an expression without an alias.
 func (qm *queryModel) resultNames() []string {
 	if len(qm.Cols) == 0 {
+		if qm.Inner != nil && len(qm.Joins) == 0 {
+			return qm.Inner.resultNames()
+		}
 		return nil
 	}
 
@@ -120,6 +127,34 @@ func (qm *queryModel) resultNames() []string {
 		}
 	}
 	return names
+}
+
+// selectsOrderKeys returns true if qm's result columns include the columns
+// that its OrderBy sorts on, so that a query that reads from qm can sort on
+// them too.
+func (qm *queryModel) selectsOrderKeys() bool {
+	sc := qm.subqueryCols()
+	for _, term := range qm.OrderBy.Terms() {
+		switch sel := term.Selector().(type) {
+		case *ast.ColSelectorNode:
+			if sc.Cols != nil && sc.Cols["."+sel.ColName()] == "" {
+				return false
+			}
+		case *ast.TblColSelectorNode:
+			if sc.Cols == nil {
+				if sc.SelectsJoin && sel.TblName() != qm.sourceAlias() {
+					return false
+				}
+				continue
+			}
+			if sc.Cols[sel.TblName()+"."+sel.ColName()] == "" && sc.Cols["."+sel.ColName()] == "" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // subqueryCols returns a description of qm's result columns, for a query
@@ -208,11 +243,13 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		}
 
 		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && outer.OrderBy == nil &&
-			!outer.aggregates() && (outer.Distinct == nil || len(outer.Cols) == 0) {
+			!outer.aggregates() && (outer.Distinct == nil || len(outer.Cols) == 0) &&
+			inner.selectsOrderKeys() {
 			// The subquery's rows are ordered, and the outer query keeps
 			// that order: a subquery's row order isn't kept by SQL, and a
 			// subquery without a row range doesn't render its ORDER BY.
 			outer.OrderBy = inner.OrderBy
+			outer.orderFromInner = true
 		}
 
 		qm = outer

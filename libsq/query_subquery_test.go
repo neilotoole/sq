@@ -350,6 +350,99 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// A table that the outer query joins keeps its name: .actor is
+			// the joined table, not the subquery aliased as a.
+			name:         "range-self-join",
+			in:           `@sakila | .actor:a | order_by(.a.actor_id) | .[0:5] | join(.actor, .a.actor_id == .actor.actor_id + 1) | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(4))},
+		},
+		{
+			// The subquery doesn't select the order_by column, so the outer
+			// query can't sort on it.
+			name:         "order-key-not-selected",
+			in:           `@sakila | .actor | .first_name | order_by(.actor_id-) | .[0:5] | where(.first_name > "A")`,
+			wantRecCount: 5,
+		},
+		{
+			// group_by refers to the projection's alias, not a subquery
+			// column. SQL Server doesn't allow GROUP BY on an alias.
+			name: "range-group-by-alias",
+			in:   `@sakila | .actor | order_by(.actor_id) | .[0:5] | .actor_id + 1:x, count | group_by(.x)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 5,
+		},
+		{
+			// The join shorthand's left column maps to the subquery's
+			// column, aliased aid.
+			name:         "project-alias-range-join-shorthand",
+			in:           `@sakila | .actor | .actor_id:aid | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(117))},
+		},
+		{
+			// .actor.actor_id is the column aliased id in the first
+			// subquery, and keeps its name through the next.
+			name:         "renamed-column-keeps-name",
+			in:           `@sakila | .actor | .actor.actor_id:id | order_by(.actor.actor_id) | .[0:5] | where(.actor.actor_id > 2) | .actor.actor_id | unique | .actor.actor_id`,
+			wantRecCount: 3,
+		},
+		{
+			name:            "unique-column-not-selected",
+			in:              `@sakila | .actor | .first_name | unique | .actor_id`,
+			wantErrContains: "column {.actor_id} isn't selected by the subquery",
+		},
+		{
+			// The group_by belongs to the aggregate projection after it, so
+			// it groups the ten rows of the range: seven names.
+			name:         "range-group-by-next-projection",
+			in:           `@sakila | .actor | .first_name | order_by(.first_name) | .[0:10] | group_by(.first_name) | .first_name, count`,
+			wantRecCount: 7,
+		},
+		{
+			name:         "unique-alias-order-by",
+			in:           `@sakila | .actor | .first_name | unique | .first_name:fn | order_by(.fn)`,
+			wantRecCount: 128,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "ADAM")},
+		},
+		{
+			// The ordering moves out of the subquery, qualified, even though
+			// the outer query joins: actors 1 to 3 have 66 film_actor rows.
+			name:         "range-join-keeps-order",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | join(.film_actor, .actor_id) | .actor.first_name, .film_actor.film_id`,
+			wantRecCount: 66,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "PENELOPE")},
+		},
+		{
+			// The count keeps its int kind through a SELECT DISTINCT * level.
+			name:         "range-unique-project-keeps-kind",
+			in:           `@sakila | .actor | .first_name, count:n | group_by(.first_name) | order_by(.first_name) | .[0:3] | unique | .n`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
+				tb.Helper()
+				for _, rec := range sink.Recs {
+					assert.IsType(tb, int64(0), rec[0])
+				}
+			}},
+		},
+		{
+			// The projection after the range refers to the earlier
+			// projection's count, so it reads from a subquery.
+			name:         "range-project-refers-to-alias",
+			in:           `@sakila | .actor | .first_name, count | group_by(.first_name) | order_by(.first_name) | .[0:5] | .first_name, .count`,
+			wantRecCount: 5,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "ADAM"), assertSinkCellValue(0, 1, int64(2))},
+		},
+		{
+			// The where after unique filters the groups, not the rows.
+			name:         "unique-where-after-aggregate",
+			in:           `@sakila | .payment | .staff_id, count:n | unique | group_by(.staff_id) | where(.n > 8000)`,
+			wantRecCount: 1,
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",

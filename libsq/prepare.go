@@ -63,13 +63,21 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		return "", err
 	}
 
+	// sc is non-nil if qm reads from a subquery. In the clauses after the
+	// projection, the subquery's columns are qualified with its alias, so
+	// that they're distinct from the projection's aliases, unless a join
+	// brings in other tables' columns. In ORDER BY, GROUP BY and HAVING, a
+	// name of the projection's result columns refers to that column.
+	sc := p.rc.SubqueryCols
+	var aliases map[string]bool
 	if inner != nil {
 		inner.applyKinds(p.rc, qm.Cols)
-		if len(qm.Joins) == 0 {
-			// In the clauses after the projection, qualify the subquery's
-			// columns, so that they're distinct from the projection's
-			// aliases.
-			p.rc.SubqueryCols.Qualify = true
+		sc.Qualify = len(qm.Joins) == 0
+		aliases = map[string]bool{}
+		for _, name := range qm.resultNames() {
+			if name != "" {
+				aliases[name] = true
+			}
 		}
 	}
 
@@ -95,9 +103,25 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	// one, the ORDER BY can't change the outer query's result. And SQL
 	// Server rejects an ORDER BY in a subquery that has no OFFSET.
 	if qm.OrderBy != nil && (!isInner || qm.Range != nil) {
+		if sc != nil {
+			if qm.orderFromInner {
+				// The ordering moved out of the subquery: it refers to the
+				// subquery's columns.
+				sc.Qualify = true
+			} else {
+				sc.Aliases = aliases
+			}
+		}
 		if frags.OrderBy, err = rndr.OrderBy(p.rc, qm.OrderBy); err != nil {
 			return "", err
 		}
+		if sc != nil {
+			sc.Qualify = len(qm.Joins) == 0
+		}
+	}
+
+	if sc != nil {
+		sc.Aliases = aliases
 	}
 
 	if qm.GroupBy != nil {
@@ -212,6 +236,15 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 	sc.Tables = map[string]bool{}
 	for _, name := range tblNames {
 		sc.Tables[name] = true
+	}
+	for _, join := range qm.Joins {
+		// A selector of a table that this query joins refers to that
+		// table, even if a table of the same name is inside the subquery.
+		if tbl := join.Table(); tbl.Alias() != "" {
+			delete(sc.Tables, tbl.Alias())
+		} else {
+			delete(sc.Tables, tbl.Table().Table)
+		}
 	}
 	p.rc.SubqueryCols = sc
 
