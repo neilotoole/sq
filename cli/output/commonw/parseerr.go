@@ -129,12 +129,13 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		fmt.Fprintln(w)
 
 		// Caret line. start and stop are rune offsets, but the terminal
-		// advances by display columns, so wide runes (CJK, emoji) would
-		// otherwise pull the caret left of the offending span and a
+		// advances by display columns, so wide runes (CJK, emoji) and tabs
+		// would otherwise pull the caret left of the offending span, and a
 		// zero-width span would mark nothing. The EOF span's stop sits one
 		// past the end of the line, so clamp it before slicing.
 		if start >= 0 && stop > start {
-			caretWidth := displayWidth(srcRunes[start:min(stop, len(srcRunes))])
+			startCol := advanceCol(len(parseErrIndent), srcRunes[:start])
+			caretWidth := advanceCol(startCol, srcRunes[start:min(stop, len(srcRunes))]) - startCol
 			if caretWidth < 1 {
 				caretWidth = 1
 			}
@@ -263,11 +264,23 @@ func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) 
 	}
 }
 
-// displayWidth returns the number of terminal columns that runes occupy. It
-// differs from len(runes) for wide runes (e.g. CJK or emoji), which take two
-// columns, and for zero-width runes such as combining marks.
-func displayWidth(runes []rune) int {
-	return runewidth.StringWidth(string(runes))
+// tabWidth is the tab stop interval assumed when measuring the width of a
+// span that contains a tab. It matches the default of common terminals.
+const tabWidth = 8
+
+// advanceCol returns the terminal column reached by writing runes starting
+// at column col. Each tab advances to the next multiple of tabWidth. Other
+// runes advance by their display width, which differs from the rune count
+// for wide runes (e.g. CJK or emoji), which take two columns, and for
+// zero-width runes such as combining marks.
+func advanceCol(col int, runes []rune) int {
+	for i, seg := range strings.Split(string(runes), "\t") {
+		if i > 0 {
+			col += tabWidth - col%tabWidth
+		}
+		col += runewidth.StringWidth(seg)
+	}
+	return col
 }
 
 // caretIndent returns the whitespace that moves the caret line's cursor to

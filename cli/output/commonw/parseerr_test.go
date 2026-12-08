@@ -2,6 +2,7 @@ package commonw_test
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -552,7 +553,7 @@ func TestRenderParseError_CaretUsesDisplayWidth(t *testing.T) {
 				Issues: []ast.ParseIssue{
 					{
 						Line:  1,
-						Col:   span.Start + 1,
+						Col:   span.Start,
 						Span:  &span,
 						Token: ")",
 						Msg:   "unexpected ')'",
@@ -565,6 +566,7 @@ func TestRenderParseError_CaretUsesDisplayWidth(t *testing.T) {
 
 			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Contains(t, lines[0], "col 15:", "the reported column counts runes")
 			require.Equal(t, tt.caretLine, lines[3])
 		})
 	}
@@ -578,7 +580,7 @@ func TestRenderParseError_CaretCoversWideSpan(t *testing.T) {
 		Issues: []ast.ParseIssue{
 			{
 				Line:  1,
-				Col:   9,
+				Col:   8,
 				Span:  &ast.Span{Start: 8, Stop: 9},
 				Token: "日本",
 				Msg:   "unexpected '日本'",
@@ -591,6 +593,7 @@ func TestRenderParseError_CaretCoversWideSpan(t *testing.T) {
 
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+	require.Contains(t, lines[0], "col 9:")
 	require.Equal(t, "  "+strings.Repeat(" ", 8)+"~~~~", lines[3])
 }
 
@@ -625,7 +628,7 @@ func TestRenderParseError_CaretTabs(t *testing.T) {
 				Issues: []ast.ParseIssue{
 					{
 						Line:  1,
-						Col:   tt.start + 1,
+						Col:   tt.start,
 						Span:  &ast.Span{Start: tt.start, Stop: tt.start},
 						Token: ")",
 						Msg:   "unexpected ')'",
@@ -638,9 +641,38 @@ func TestRenderParseError_CaretTabs(t *testing.T) {
 
 			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Contains(t, lines[0], fmt.Sprintf("col %d:", tt.start+1))
 			require.Equal(t, tt.caretLine, lines[3])
 		})
 	}
+}
+
+// TestRenderParseError_CaretTabInSpan verifies that a span containing a tab
+// is underlined to the tab stop the terminal expands it to, rather than
+// treating the tab as zero columns wide.
+func TestRenderParseError_CaretTabInSpan(t *testing.T) {
+	// The span is the quoted selector ."a<TAB>b". With the 2-column indent,
+	// it starts at column 5; ."a ends at column 8, the tab advances to the
+	// tab stop at column 16, and b" ends at column 18: 13 columns in all.
+	pe := &ast.ParseError{
+		Input: "@q .\"a\tb\"",
+		Issues: []ast.ParseIssue{
+			{
+				Line:  1,
+				Col:   3,
+				Span:  &ast.Span{Start: 3, Stop: 8},
+				Token: ".\"a\tb\"",
+				Msg:   "unexpected selector",
+			},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+	require.Equal(t, "  "+"   "+strings.Repeat("~", 13), lines[3])
 }
 
 // TestRenderParseError_EOFCaret_LineLengths verifies the end-of-input caret
