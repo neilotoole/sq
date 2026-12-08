@@ -334,10 +334,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 				return
 			}
 
-			// Bah! An error was returned from libsq.ExecSLQ. This error may have
-			// arisen even before the query was executed, and thus is not guaranteed
-			// to have been sent on errCh. Regardless, we cancel the context with
-			// the error (although it's highly likely it's already been canceled).
+			// The query failed, possibly before it executed. Record the error for
+			// execAndSeal, and cancel the diff's other goroutines with it.
 			err = wrapNotExist(ctx, err, td1, listed.left)
 			queryErrs[0] = err
 			cancelFn(err)
