@@ -56,7 +56,17 @@ EOF
   # Separate commands, so set -e stops with apt's error if our repo fails
   # its signature check, instead of going on to "sq: not found".
   apt update -y
-  apt install -y sq
+
+  # Install the version from our repo. Debian and Ubuntu have their own "sq"
+  # (Sequoia, an OpenPGP tool), and apt installs it if our repo's index is
+  # missing, e.g. when apt.fury.io was unreachable, which apt update only
+  # warns about.
+  sq_version=$(apt-cache madison sq | awk -F'|' '$3 ~ /apt\.fury\.io/ { gsub(/ /, "", $2); print $2; exit }')
+  if [ -z "$sq_version" ]; then
+    printf "The sq package isn't available from https://apt.fury.io/neilotoole\n" >&2
+    exit 1
+  fi
+  apt install -y "sq=$sq_version"
 
   printf "\n"
   sq version
