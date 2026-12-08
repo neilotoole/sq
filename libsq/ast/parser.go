@@ -3,7 +3,9 @@ package ast
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -44,8 +46,8 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 	issues := make([]ParseIssue, 0, len(lexErrs.issues)+len(parseErrs.issues))
 	issues = append(issues, lexErrs.issues...)
 	parserIssues := parseErrs.issues
-	if len(lexErrs.rejections) > 0 {
-		parserIssues = independentParserIssues(log, input, parserIssues, lexErrs.rejections)
+	if len(lexErrs.rejections) > 0 && len(parserIssues) > 0 {
+		parserIssues = independentParserIssues(log, lexErrs.inputRuneSlice(), parserIssues, lexErrs.rejections)
 	}
 	issues = append(issues, parserIssues...)
 	placeEOFIssues(issues, tokens.GetAllTokens(), input)
@@ -106,10 +108,15 @@ type antlrErrorListener struct {
 	// to look up literal names when building did-you-mean suggestions.
 	recognizer antlr.Recognizer
 	log        *slog.Logger
-	name       string // "lexer" or "parser"
-	input      string
-	issues     []ParseIssue
-	warnings   []string
+
+	// canBegin caches canBeginToken's result for each rune it's been asked
+	// about, so that many rejections don't each build a lexer.
+	canBegin map[rune]bool
+
+	name     string // "lexer" or "parser"
+	input    string
+	issues   []ParseIssue
+	warnings []string
 	// inputRunes lazily caches []rune(input) so multiple lexer errors on the
 	// same input don't each re-convert the whole string. See inputRuneSlice.
 	inputRunes []rune
@@ -206,10 +213,11 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 	runes := el.inputRuneSlice()
 
 	// ANTLR reports the position as (line, column), where column is 0-based
-	// within the line. Convert it to an absolute rune offset so that
-	// multi-line input maps to the correct rune.
-	start := runeOffsetForLineCol(runes, line, column)
-	if start < 0 || start >= len(runes) {
+	// within the line. The lexer, passed as recognizer, also holds the
+	// failed token's absolute rune offset, and its input position is the
+	// character it failed on.
+	lex, ok := recognizer.(*antlr.BaseLexer)
+	if !ok || lex.TokenStartCharIndex < 0 || lex.TokenStartCharIndex >= len(runes) {
 		el.issues = append(el.issues, ParseIssue{
 			stage: el.name,
 			Line:  line,
@@ -218,24 +226,22 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		})
 		return
 	}
+	start := lex.TokenStartCharIndex
 
 	// bad is the character the issue names, and stop is the last rejected
-	// character. The lexer's input position is the character it failed on.
-	// When the lexer fails at the end of the input, as for an unterminated
-	// string, there's no failed-on character.
+	// character. When the lexer fails at the end of the input, as for an
+	// unterminated string, there's no failed-on character.
 	bad, stop := start, start
-	if src, ok := recognizer.(interface{ GetInputStream() antlr.CharStream }); ok {
-		switch idx := src.GetInputStream().Index(); {
-		case idx >= start && idx < len(runes):
-			stop = idx
-			// When idx is start, the lexer rejected the character as soon as
-			// it saw it, so no token can begin with it.
-			if idx == start || !canBeginToken(runes[idx]) {
-				bad = idx
-			}
-		case idx >= len(runes):
-			stop = len(runes) - 1
+	switch idx := lex.GetInputStream().Index(); {
+	case idx >= start && idx < len(runes):
+		stop = idx
+		// When idx is start, the lexer rejected the character as soon as it
+		// saw it, so no token can begin with it.
+		if idx == start || !el.canBeginToken(runes[idx]) {
+			bad = idx
 		}
+	case idx >= len(runes):
+		stop = len(runes) - 1
 	}
 
 	// Extend the previous issue when this one's character directly follows
@@ -252,8 +258,9 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 	}
 
 	// The issue's Token and Msg are set by finishRejections, once the run
-	// that the issue reports is complete.
-	issLine, issCol := lineColForOffset(runes, bad)
+	// that the issue reports is complete. Its position is that of start,
+	// which ANTLR reports, advanced to bad.
+	issLine, issCol := advanceLineCol(line, column, runes[start:bad])
 	el.rejections = append(el.rejections, rejection{
 		span:  Span{Start: start, Stop: stop},
 		issue: len(el.issues),
@@ -283,13 +290,22 @@ func (el *antlrErrorListener) finishRejections() {
 // first character of a token, even if the token needs more characters to
 // complete. It's false for a character, such as '^' or '日', that the lexer
 // rejects as soon as it sees it.
-func canBeginToken(r rune) bool {
+func (el *antlrErrorListener) canBeginToken(r rune) bool {
+	if can, ok := el.canBegin[r]; ok {
+		return can
+	}
+
 	lex := slq.NewSLQLexer(antlr.NewInputStream(string(r)))
 	lex.RemoveErrorListeners()
-	el := &firstCharErrListener{DefaultErrorListener: antlr.NewDefaultErrorListener()}
-	lex.AddErrorListener(el)
+	first := &firstCharErrListener{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lex.AddErrorListener(first)
 	lex.GetAllTokens()
-	return !el.rejected
+
+	if el.canBegin == nil {
+		el.canBegin = make(map[rune]bool)
+	}
+	el.canBegin[r] = !first.rejected
+	return !first.rejected
 }
 
 // firstCharErrListener records whether the lexer rejected its input's first
@@ -304,10 +320,8 @@ type firstCharErrListener struct {
 func (el *firstCharErrListener) SyntaxError(recognizer antlr.Recognizer, _ any, _, _ int, _ string,
 	_ antlr.RecognitionException,
 ) {
-	if src, ok := recognizer.(interface{ GetInputStream() antlr.CharStream }); ok {
-		if src.GetInputStream().Index() == 0 {
-			el.rejected = true
-		}
+	if lex, ok := recognizer.(*antlr.BaseLexer); ok && lex.GetInputStream().Index() == 0 {
+		el.rejected = true
 	}
 }
 
@@ -321,22 +335,26 @@ const rejectionPlaceholder = " .x "
 // stem from text the lexer rejected. The lexer drops rejected text, so the
 // parser can report an error that's only a consequence of the gap the text
 // left: for "@q | .日本 | .b", the parser sees "@q | | .b" and reports the
-// second '|'. To tell such an issue from one of its own, input is parsed
-// again with each run of rejected text replaced by a placeholder name. An
-// issue after rejected text is kept only if that parse reports an issue at
-// the same place: "@q | .a ^ )" still reports the ')', since "@q | .a .x )"
-// fails there too.
-func independentParserIssues(log *slog.Logger, input string, issues []ParseIssue,
+// second '|'. runes is the input.
+//
+// An issue is dropped only if its token is the first after a run of rejected
+// text, and the run could have filled the gap. To tell, the input is parsed
+// again with each run replaced by a placeholder name. The run could have
+// filled the gap if that parse reports no issue at all up to and including
+// the dropped issue's place. For "@q | .日本 | .b", that parse, of
+// "@q |  .x  | .b", reports nothing. But "@q | .a ^ )" keeps its ')', since
+// "@q | .a  .x  )" fails at the ')', and "@q | 1 ^)" keeps its ')' too,
+// since "@q | 1  .x )" fails at the placeholder, which doesn't fit there.
+// Any earlier issue in that parse counts too, since the parser's recovery
+// from it can hide a later error.
+func independentParserIssues(log *slog.Logger, runes []rune, issues []ParseIssue,
 	rejections []rejection,
 ) []ParseIssue {
-	runes := []rune(input)
-
-	// Replace each run of adjacent rejections with one placeholder, and
-	// record, for each run, where it ends in input and the shift it applies
-	// to the offsets that follow it.
+	// A run is adjacent rejections, which share one placeholder.
 	type run struct {
-		stop  int // offset in input of the run's last rune
-		shift int // shift of the offsets after the run, cumulative
+		stop  int // offset in runes of the run's last rune
+		next  int // offset in runes of the first token after the run
+		shift int // shift of the offsets after the run, into the placeholder input
 	}
 	var (
 		sb    strings.Builder
@@ -354,35 +372,51 @@ func independentParserIssues(log *slog.Logger, input string, issues []ParseIssue
 		sb.WriteString(rejectionPlaceholder)
 		prev = stop + 1
 		shift += placeholderLen - (stop - start + 1)
-		runs = append(runs, run{stop: stop, shift: shift})
+		runs = append(runs, run{
+			stop:  stop,
+			next:  skipBlank(runes, stop+1, len(runes)),
+			shift: shift,
+		})
 	}
 	sb.WriteString(string(runes[prev:]))
 
-	// mapOffset maps an offset in input that isn't in rejected text to the
-	// offset of the same rune in the placeholder input.
-	mapOffset := func(off int) int {
-		mapped := off
-		for _, r := range runs {
-			if r.stop < off {
-				mapped = off + r.shift
-			}
+	// runBefore returns the run whose first following token is at off, if
+	// there's one.
+	runBefore := func(off int) (run, bool) {
+		i := sort.Search(len(runs), func(i int) bool { return runs[i].stop >= off }) - 1
+		if i < 0 || runs[i].next != off {
+			return run{}, false
 		}
-		return mapped
+		return runs[i], true
 	}
 
+	// The placeholder parse is needed only if some issue directly follows a
+	// run.
+	if !slices.ContainsFunc(issues, func(iss ParseIssue) bool {
+		if iss.Span == nil {
+			return false
+		}
+		_, ok := runBefore(iss.Span.Start)
+		return ok
+	}) {
+		return issues
+	}
+
+	// firstReported is the offset of the placeholder parse's first issue.
+	firstReported := math.MaxInt
 	_, _, _, placeholderErrs := antlrParse(log, sb.String())
-	reported := make(map[int]bool, len(placeholderErrs.issues))
 	for _, iss := range placeholderErrs.issues {
 		if iss.Span != nil {
-			reported[iss.Span.Start] = true
+			firstReported = min(firstReported, iss.Span.Start)
 		}
 	}
 
 	return slices.DeleteFunc(issues, func(iss ParseIssue) bool {
-		if iss.Span == nil || iss.Span.Start < rejections[0].span.Start {
+		if iss.Span == nil {
 			return false
 		}
-		return !reported[mapOffset(iss.Span.Start)]
+		r, ok := runBefore(iss.Span.Start)
+		return ok && firstReported > iss.Span.Start+r.shift
 	})
 }
 
@@ -622,36 +656,18 @@ func (v *parseTreeVisitor) VisitErrorNode(ctx antlr.ErrorNode) any {
 	return nil
 }
 
-// runeOffsetForLineCol converts a 1-based line and 0-based column (as
-// reported by ANTLR's SyntaxError, where column is relative to the start of
-// the line) into an absolute 0-based rune offset into runes. Lines are
-// delimited by '\n', matching the convention ANTLR uses to advance its line
-// counter. It returns -1 if line < 1, col < 0, or line is beyond the input.
-// A col that overshoots the line is not detected — the returned offset may
-// be >= len(runes), so callers must bounds-check.
-func runeOffsetForLineCol(runes []rune, line, col int) int {
-	if line < 1 || col < 0 {
-		return -1
-	}
-	i, cur := 0, 1
-	for i < len(runes) && cur < line {
-		if runes[i] == '\n' {
-			cur++
-		}
-		i++
-	}
-	if cur < line {
-		return -1 // line beyond input
-	}
-	return i + col
-}
-
 // lineColForOffset returns the position of the rune at offset off in runes,
 // as ANTLR reports a position: a 1-based line, and a 0-based column within
-// that line. It's the inverse of runeOffsetForLineCol.
+// that line.
 func lineColForOffset(runes []rune, off int) (line, col int) {
-	line = 1
-	for _, r := range runes[:off] {
+	return advanceLineCol(1, 0, runes[:off])
+}
+
+// advanceLineCol returns the position, as ANTLR reports a position, reached
+// from position (fromLine, fromCol) by passing over runes.
+func advanceLineCol(fromLine, fromCol int, runes []rune) (line, col int) {
+	line, col = fromLine, fromCol
+	for _, r := range runes {
 		if r == '\n' {
 			line, col = line+1, 0
 		} else {

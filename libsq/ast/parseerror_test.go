@@ -82,25 +82,23 @@ func TestParse_SyntaxErrorMsg_LexerError_MultiLine(t *testing.T) {
 	require.Equal(t, "unexpected '^'", iss.Msg)
 }
 
-func TestRuneOffsetForLineCol(t *testing.T) {
+func TestLineColForOffset(t *testing.T) {
 	const input = ".actor\n.foo # bad\nx"
 	runes := []rune(input)
 	testCases := []struct {
+		off       int
 		line, col int
-		want      int
 	}{
-		{1, 0, 0},   // first rune
-		{1, 6, 6},   // the '\n' position (col == line length)
-		{2, 0, 7},   // first rune of line 2
-		{2, 5, 12},  // the '#'
-		{3, 0, 18},  // first rune of line 3 ('x')
-		{0, 0, -1},  // invalid line
-		{1, -1, -1}, // invalid col
-		{99, 0, -1}, // line beyond input
+		{0, 1, 0},  // first rune
+		{6, 1, 6},  // the '\n' position (col == line length)
+		{7, 2, 0},  // first rune of line 2
+		{12, 2, 5}, // the '#'
+		{18, 3, 0}, // first rune of line 3 ('x')
 	}
 	for _, tc := range testCases {
-		got := runeOffsetForLineCol(runes, tc.line, tc.col)
-		require.Equal(t, tc.want, got, "line=%d col=%d", tc.line, tc.col)
+		line, col := lineColForOffset(runes, tc.off)
+		require.Equal(t, tc.line, line, "off=%d", tc.off)
+		require.Equal(t, tc.col, col, "off=%d", tc.off)
 	}
 }
 
@@ -814,6 +812,63 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			want: []wantIssue{
 				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
 				{"unexpected ')'", 2, 0, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			// In each of the following, the parser's "unexpected ')'" is a
+			// real error, and a name in place of the rejected text doesn't
+			// fit where the text was: after an alias, after a literal,
+			// after rejected text, after a bare count, or before a handle.
+			input: `@x | .a:b ^)`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 10, Span{Start: 10, Stop: 10}},
+				{"unexpected ')'", 1, 11, Span{Start: 11, Stop: 11}},
+			},
+		},
+		{
+			input: `@x | 1 ^)`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"unexpected ')'", 1, 8, Span{Start: 8, Stop: 8}},
+			},
+		},
+		{
+			input: `@x | .a ^ ^ )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected '^'", 1, 10, Span{Start: 10, Stop: 10}},
+				{"unexpected ')'", 1, 12, Span{Start: 12, Stop: 12}},
+			},
+		},
+		{
+			input: `@x | .a | count ^ )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 16, Span{Start: 16, Stop: 16}},
+				{"unexpected ')'", 1, 18, Span{Start: 18, Stop: 18}},
+			},
+		},
+		{
+			input: `^ @x | .a )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 0, Span{Start: 0, Stop: 0}},
+				{"unexpected ')'", 1, 10, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			// Two runs of rejected text before a real error.
+			input: `@x | 日 | 本 )`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '本'", 1, 9, Span{Start: 9, Stop: 9}},
+				{"unexpected ')'", 1, 11, Span{Start: 11, Stop: 11}},
+			},
+		},
+		{
+			// The missing ')' is a real error: "@x | .a == (.x" lacks it too.
+			input: `@x | .a == (日`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 12, Span{Start: 12, Stop: 12}},
+				{"unexpected end of input", 1, 13, Span{Start: 13, Stop: 12}},
 			},
 		},
 		{

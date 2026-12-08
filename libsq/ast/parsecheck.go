@@ -191,22 +191,29 @@ func isBlankGap(runes []rune, from, to int) bool {
 	if from < 0 || to > len(runes) || from > to {
 		return false
 	}
+	return skipBlank(runes, from, to) == to
+}
 
-	for i := from; i < to; i++ {
+// skipBlank returns the offset of the first rune in runes[from:to] that is
+// neither whitespace, as the lexer's WS rule defines it, nor in a `#`
+// comment; or to, if there's no such rune.
+func skipBlank(runes []rune, from, to int) int {
+	i := from
+	for i < to {
 		switch runes[i] {
 		case ' ', '\t', '\r', '\n':
+			i++
 		case '#':
 			// A comment runs to the end of the line. As in the lexer's
 			// LINECOMMENT rule, only '\n' ends the line.
 			for i < to && runes[i] != '\n' {
 				i++
 			}
-			i-- // Let the loop see the line break, if any.
 		default:
-			return false
+			return i
 		}
 	}
-	return true
+	return to
 }
 
 // placeEOFIssues moves each "unexpected end of input" issue among issues
