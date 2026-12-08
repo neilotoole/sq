@@ -118,6 +118,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
+- [#1601]: An SLQ query with characters that no token accepts, such as the non-ASCII bare name
+  `.日本`, reported several errors: the first blamed the `.`, and the last was a spurious
+  `unexpected end of input`. It now reports one error, `unexpected '日本'`, at those characters.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2130,6 +2133,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
+[#1601]: https://github.com/neilotoole/sq/issues/1601
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

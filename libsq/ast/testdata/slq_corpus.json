@@ -12,6 +12,10 @@
     "result": "line 1, col 1: unexpected '.'"
   },
   {
+    "query": "...",
+    "result": "line 1, col 1: unexpected '.'"
+  },
+  {
     "query": "./foo.duckdb",
     "result": "line 1, col 1: unexpected '.'"
   },
@@ -673,11 +677,11 @@
   },
   {
     "query": "@?handle",
-    "result": "line 1, col 1: unexpected '@'"
+    "result": "line 1, col 2: unexpected '?'"
   },
   {
     "query": "@?handle#",
-    "result": "line 1, col 1: unexpected '@'"
+    "result": "line 1, col 2: unexpected '?'"
   },
   {
     "query": "@@ -1 +0,7 @@",
@@ -2782,6 +2786,46 @@
   {
     "query": "@src1.actor:x | join(@src2.actor:x, .x.actor_id == .x.actor_id) | .first_name",
     "result": "ok"
+  },
+  {
+    "query": "@x | . 日本",
+    "result": "line 1, col 6: unexpected '.'"
+  },
+  {
+    "query": "@x | .a ^^",
+    "result": "line 1, col 9: unexpected '^^'"
+  },
+  {
+    "query": "@x | .a |\n  .日本",
+    "result": "line 2, col 4: unexpected '日本'"
+  },
+  {
+    "query": "@x | .a | 日",
+    "result": "line 1, col 11: unexpected '日'"
+  },
+  {
+    "query": "@x | .a 日 | | .b",
+    "result": "line 1, col 9: unexpected '日'"
+  },
+  {
+    "query": "@x | .a, 日 本",
+    "result": "line 1, col 10: unexpected '日'"
+  },
+  {
+    "query": "@x | .a日本",
+    "result": "line 1, col 8: unexpected '日本'"
+  },
+  {
+    "query": "@x | .日本",
+    "result": "line 1, col 7: unexpected '日本'"
+  },
+  {
+    "query": "@x | .日本 | .b",
+    "result": "line 1, col 7: unexpected '日本'"
+  },
+  {
+    "query": "@x | 日本",
+    "result": "line 1, col 6: unexpected '日本'"
   },
   {
     "query": "catalog()",

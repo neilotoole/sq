@@ -718,3 +718,102 @@ func TestParse_EOFAfterComment(t *testing.T) {
 		})
 	}
 }
+
+// TestParse_RejectedTextIssues verifies the issues reported for text the
+// lexer rejects, such as a non-ASCII bare name. A run of adjacent rejected
+// characters is one issue that names and spans the run, starting at the
+// first character no token rule accepts (not at the '.' that began the
+// failed NAME). A parser issue whose token directly follows rejected text is
+// only a consequence of the lexer dropping that text, so it is not reported.
+// See #1601.
+func TestParse_RejectedTextIssues(t *testing.T) {
+	type wantIssue struct {
+		Msg  string
+		Line int
+		Col  int
+		Span Span
+	}
+
+	testCases := []struct {
+		input string
+		want  []wantIssue
+	}{
+		{
+			// The lexer rejects ".日" as one unit, then "本".
+			input: `@x | .日本`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 6, Span{Start: 6, Stop: 7}}},
+		},
+		{
+			input: `@x | .a日本`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}}},
+		},
+		{
+			input: `@x | 日本`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 5, Span{Start: 5, Stop: 6}}},
+		},
+		{
+			// The parser's "unexpected '|'" follows the rejected text.
+			input: `@x | .日本 | .b`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 6, Span{Start: 6, Stop: 7}}},
+		},
+		{
+			// The parser's "unexpected end of input" follows the rejected text.
+			input: `@x | .a | 日`,
+			want:  []wantIssue{{"unexpected '日'", 1, 10, Span{Start: 10, Stop: 10}}},
+		},
+		{
+			input: "@x | .a |\n  .日本",
+			want:  []wantIssue{{"unexpected '日本'", 2, 3, Span{Start: 13, Stop: 14}}},
+		},
+		{
+			input: `@x | .a ^^`,
+			want:  []wantIssue{{"unexpected '^^'", 1, 8, Span{Start: 8, Stop: 9}}},
+		},
+		{
+			// The lexer rejects ". " (the '.' needs a name after it, and the
+			// space is fine on its own), then "日", then "本". The space is
+			// rejected text but not in error, so it doesn't join the '.' and
+			// "日本" into one issue.
+			input: `@x | . 日本`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}},
+			},
+		},
+		{
+			// Whitespace separates the two rejected runs, so they're two
+			// issues.
+			input: `@x | .a, 日 本`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 9, Span{Start: 9, Stop: 9}},
+				{"unexpected '本'", 1, 11, Span{Start: 11, Stop: 11}},
+			},
+		},
+		{
+			// The parser's "unexpected '|'" is a real error of its own: the
+			// token before it is a '|', not rejected text.
+			input: `@x | .a 日 | | .b`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected '|'", 1, 12, Span{Start: 12, Stop: 12}},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe))
+
+			got := make([]wantIssue, 0, len(pe.Issues))
+			for _, iss := range pe.Issues {
+				require.NotNil(t, iss.Span, "issue %q has no span", iss.Msg)
+				got = append(got, wantIssue{iss.Msg, iss.Line, iss.Col, *iss.Span})
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

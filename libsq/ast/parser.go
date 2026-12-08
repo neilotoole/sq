@@ -3,6 +3,7 @@ package ast
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -55,7 +56,11 @@ func parseSLQ(log *slog.Logger, input string, catalogSchema bool) (*slq.QueryCon
 	// parse tree still holds the input's real tokens.
 	issues := make([]ParseIssue, 0, len(lexErrs.issues)+len(parseErrs.issues))
 	issues = append(issues, lexErrs.issues...)
-	issues = append(issues, parseErrs.issues...)
+	parserIssues := parseErrs.issues
+	if len(lexErrs.rejections) > 0 {
+		parserIssues = dropRejectionCascade(parserIssues, lexErrs.rejections, lexErrs.inputRuneSlice())
+	}
+	issues = append(issues, parserIssues...)
 	placeEOFIssues(issues, tokens.GetAllTokens(), input)
 	if catalogSchema {
 		// Before checkStatement, so that, of two issues at one position, the
@@ -94,6 +99,20 @@ type antlrErrorListener struct {
 	// inputRunes lazily caches []rune(input) so multiple lexer errors on the
 	// same input don't each re-convert the whole string. See inputRuneSlice.
 	inputRunes []rune
+
+	// rejections holds, for the lexer, the text it rejected and dropped, in
+	// input order. See lexerError.
+	rejections []rejection
+}
+
+// rejection is a run of input the lexer rejected and dropped.
+type rejection struct {
+	// span is the rejected text, as rune offsets into the input.
+	span Span
+
+	// issue is the index into antlrErrorListener.issues of the issue that
+	// reports the rejection.
+	issue int
 }
 
 // inputRuneSlice returns input as a rune slice, converting once and caching
@@ -109,6 +128,11 @@ func (el *antlrErrorListener) inputRuneSlice() []rune {
 func (el *antlrErrorListener) SyntaxError(recognizer antlr.Recognizer, offendingSymbol any,
 	line, column int, msg string, _ antlr.RecognitionException,
 ) {
+	if el.name == "lexer" && offendingSymbol == nil {
+		el.lexerError(recognizer, line, column, msg)
+		return
+	}
+
 	iss := ParseIssue{
 		stage: el.name,
 		Line:  line,
@@ -121,19 +145,6 @@ func (el *antlrErrorListener) SyntaxError(recognizer antlr.Recognizer, offending
 		// The synthetic <EOF> token reports Stop == Start-1, yielding an
 		// empty span (see Span.Empty) that marks the end-of-input position.
 		iss.Span = &Span{Start: tok.GetStart(), Stop: tok.GetStop()}
-	}
-
-	// Lexer-stage errors don't carry a token. ANTLR reports the position as
-	// (line, column) where column is 0-based *within the line*, not an
-	// absolute offset into the input. Convert to an absolute rune offset so
-	// multi-line input maps to the correct rune, then synthesize a
-	// single-character span there (matching the terse message produced below).
-	if iss.Token == "" && el.name == "lexer" {
-		runes := el.inputRuneSlice()
-		if off := runeOffsetForLineCol(runes, line, column); off >= 0 && off < len(runes) {
-			iss.Token = string(runes[off])
-			iss.Span = &Span{Start: off, Stop: off}
-		}
 	}
 
 	iss.Msg = buildIssueMsg(iss.Token, msg)
@@ -166,6 +177,131 @@ func (el *antlrErrorListener) SyntaxError(recognizer antlr.Recognizer, offending
 	}
 
 	el.issues = append(el.issues, iss)
+}
+
+// lexerError records an error from the lexer, which carries no token. The
+// lexer rejects the text from where the failed token began, at (line, column),
+// through the character it failed on. It drops that text and resumes after
+// it. When the failed-on character can't begin any token, as with '日', the
+// issue names it rather than the start of the failed token: in ".日", the '.'
+// is in error only because of the '日'. Otherwise, as in ". x", the failed-on
+// character is fine on its own, and the issue names the start of the failed
+// token. A rejection that directly follows the previous one extends that
+// issue, so a run of rejected characters, such as "日本", is one issue.
+func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, column int, msg string) {
+	runes := el.inputRuneSlice()
+
+	// ANTLR reports the position as (line, column), where column is 0-based
+	// within the line. Convert it to an absolute rune offset so that
+	// multi-line input maps to the correct rune.
+	start := runeOffsetForLineCol(runes, line, column)
+	if start < 0 || start >= len(runes) {
+		el.issues = append(el.issues, ParseIssue{
+			stage: el.name,
+			Line:  line,
+			Col:   column,
+			Msg:   buildIssueMsg("", msg),
+		})
+		return
+	}
+
+	// bad is the character the issue names, and stop is the last rejected
+	// character. The lexer's input position is the character it failed on.
+	// When the lexer fails at the end of the input, as for an unterminated
+	// string, there's no failed-on character.
+	bad, stop := start, start
+	if src, ok := recognizer.(interface{ GetInputStream() antlr.CharStream }); ok {
+		switch idx := src.GetInputStream().Index(); {
+		case idx >= start && idx < len(runes):
+			stop = idx
+			if !canBeginToken(runes[idx]) {
+				bad = idx
+			}
+		case idx >= len(runes):
+			stop = len(runes) - 1
+		}
+	}
+
+	// Extend the previous issue when this rejection directly follows the
+	// previous one, and that issue runs to the end of the previous rejected
+	// text. In ". 日", the lexer rejects ". " and then "日", but the space
+	// isn't in error, so "日" is an issue of its own.
+	if n := len(el.rejections); n > 0 && el.rejections[n-1].span.Stop+1 == start &&
+		el.issues[el.rejections[n-1].issue].Span.Stop == el.rejections[n-1].span.Stop {
+		rej := &el.rejections[n-1]
+		rej.span.Stop = stop
+		iss := &el.issues[rej.issue]
+		iss.Span.Stop = bad
+		iss.Token = string(runes[iss.Span.Start : bad+1])
+		iss.Msg = buildIssueMsg(iss.Token, msg)
+		return
+	}
+
+	issLine, issCol := lineColForOffset(runes, bad)
+	token := string(runes[bad])
+	el.rejections = append(el.rejections, rejection{
+		span:  Span{Start: start, Stop: stop},
+		issue: len(el.issues),
+	})
+	el.issues = append(el.issues, ParseIssue{
+		stage: el.name,
+		Line:  issLine,
+		Col:   issCol,
+		Token: token,
+		Span:  &Span{Start: bad, Stop: bad},
+		Msg:   buildIssueMsg(token, msg),
+	})
+}
+
+// canBeginToken reports whether some token rule of the lexer accepts r as the
+// first character of a token, even if the token needs more characters to
+// complete. It's false for a character, such as '^' or '日', that the lexer
+// rejects as soon as it sees it.
+func canBeginToken(r rune) bool {
+	lex := slq.NewSLQLexer(antlr.NewInputStream(string(r)))
+	lex.RemoveErrorListeners()
+	el := &firstCharErrListener{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	lex.AddErrorListener(el)
+	lex.GetAllTokens()
+	return !el.rejected
+}
+
+// firstCharErrListener records whether the lexer rejected its input's first
+// character without consuming it: that is, whether no token rule begins
+// with that character. See canBeginToken.
+type firstCharErrListener struct {
+	*antlr.DefaultErrorListener
+	rejected bool
+}
+
+// SyntaxError implements antlr.ErrorListener.
+func (el *firstCharErrListener) SyntaxError(recognizer antlr.Recognizer, _ any, _, _ int, _ string,
+	_ antlr.RecognitionException,
+) {
+	if src, ok := recognizer.(interface{ GetInputStream() antlr.CharStream }); ok {
+		if src.GetInputStream().Index() == 0 {
+			el.rejected = true
+		}
+	}
+}
+
+// dropRejectionCascade returns issues, the parser's, less any whose token
+// directly follows text the lexer rejected, with only whitespace or comments
+// between. The lexer drops rejected text, so such an issue reports the gap
+// that the text left, not an error of its own: for "@q | .日本 | .b", the
+// parser sees "@q | | .b", and reports the second '|'.
+func dropRejectionCascade(issues []ParseIssue, rejections []rejection, runes []rune) []ParseIssue {
+	return slices.DeleteFunc(issues, func(iss ParseIssue) bool {
+		if iss.Span == nil {
+			return false
+		}
+		for _, rej := range rejections {
+			if rej.span.Stop < iss.Span.Start && isBlankGap(runes, rej.span.Stop+1, iss.Span.Start) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // ReportAmbiguity implements antlr.ErrorListener.
@@ -426,6 +562,21 @@ func runeOffsetForLineCol(runes []rune, line, col int) int {
 		return -1 // line beyond input
 	}
 	return i + col
+}
+
+// lineColForOffset returns the position of the rune at offset off in runes,
+// as ANTLR reports a position: a 1-based line, and a 0-based column within
+// that line. It's the inverse of runeOffsetForLineCol.
+func lineColForOffset(runes []rune, off int) (line, col int) {
+	line = 1
+	for _, r := range runes[:off] {
+		if r == '\n' {
+			line, col = line+1, 0
+		} else {
+			col++
+		}
+	}
+	return line, col
 }
 
 // buildIssueMsg produces a terse, sq-flavored error message. When token

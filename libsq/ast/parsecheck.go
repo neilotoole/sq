@@ -236,14 +236,7 @@ func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string) {
 	}
 
 	// Col is 0-based within the line, as ANTLR reports it.
-	line, col := 1, 0
-	for _, r := range runes[:off] {
-		if r == '\n' {
-			line, col = line+1, 0
-		} else {
-			col++
-		}
-	}
+	line, col := lineColForOffset(runes, off)
 
 	for i := range issues {
 		if issues[i].Token != "<EOF>" {
