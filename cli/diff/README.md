@@ -173,7 +173,10 @@ Changes to this package must preserve these:
   that query failed, and the collation is certain to read its error before it could stop, given
   how far it has got, `next` returns the error at once. The positional collation works that out
   from `stopTracker.minPairsToStop`; the key merge only when it must read that side before it
-  pairs another record, and has none of its records left to read.
+  pairs another record, and has none of its records left to read. Otherwise the error waits until
+  the collation reads up to it or stops, as a diff that read both sides in order would. That can
+  be later than a query that canceled the diff at once, but that wait is the price of the same
+  result on every run, and it's deliberate.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI doesn't run the race detector.
