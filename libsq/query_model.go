@@ -3,6 +3,7 @@ package libsq
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -120,22 +121,25 @@ func (qm *queryModel) resultNames() []string {
 
 	// A repeated name, as in ".a.first_name, .b.first_name", gets a suffix,
 	// "first_name_1", as sq's result columns do.
+	// Names are compared case-insensitively: SQLite, for one, matches
+	// column names that way, even quoted.
 	taken := map[string]bool{}
 	for _, name := range names {
-		taken[name] = true
+		taken[strings.ToLower(name)] = true
 	}
 	seen := map[string]bool{}
 	for i, name := range names {
 		if name == "" {
 			continue
 		}
-		if !seen[name] {
-			seen[name] = true
+		if key := strings.ToLower(name); !seen[key] {
+			seen[key] = true
 			continue
 		}
 		for n := 1; ; n++ {
-			if alt := name + "_" + strconv.Itoa(n); !taken[alt] {
-				names[i], taken[alt], seen[alt] = alt, true, true
+			alt := name + "_" + strconv.Itoa(n)
+			if key := strings.ToLower(alt); !taken[key] {
+				names[i], taken[key], seen[key] = alt, true, true
 				break
 			}
 		}
@@ -161,7 +165,10 @@ func (qm *queryModel) selectsOrderKeys() bool {
 				}
 				continue
 			}
-			if sc.Cols[sel.TblName()+"."+sel.ColName()] == "" && sc.Cols["."+sel.ColName()] == "" {
+			if sc.Cols[sel.TblName()+"."+sel.ColName()] != "" {
+				continue
+			}
+			if (!sc.SingleTable && !sc.Bare[sel.ColName()]) || sc.Cols["."+sel.ColName()] == "" {
 				return false
 			}
 		default:
@@ -214,46 +221,56 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 		case qm.Inner != nil:
 			return qm.Inner.subqueryCols()
 		default:
-			return &render.SubqueryCols{}
+			return &render.SubqueryCols{SingleTable: true}
 		}
 	}
 
 	names := qm.resultNames()
-	counts := map[string]int{}
+	cols := map[string]string{}
+
+	// An unqualified selector names a result column first: after
+	// ".actor_id:first_name", ".first_name" is the actor_id column.
 	for _, name := range names {
 		if name != "" {
-			counts[name]++
+			cols["."+name] = name
 		}
 	}
 
-	cols := map[string]string{}
-	put := func(key, name string) {
-		if counts[name] > 1 {
-			name = ""
+	// A result column that's renamed to keep names distinct is still found
+	// by its own name.
+	for i, col := range qm.Cols {
+		if natural := naturalName(col); natural != "" && natural != names[i] {
+			if _, ok := cols["."+natural]; !ok {
+				cols["."+natural] = names[i]
+			}
 		}
-		if prev, ok := cols[key]; ok && prev != name {
-			name = ""
-		}
-		cols[key] = name
 	}
 
+	// A selector can also name the source column of a result column.
+	bare := map[string]bool{}
 	for i, col := range qm.Cols {
 		switch col := col.(type) {
 		case *ast.ColSelectorNode:
-			put("."+col.ColName(), names[i])
+			if _, ok := cols["."+col.ColName()]; !ok {
+				cols["."+col.ColName()] = names[i]
+			}
+			bare[col.ColName()] = true
 		case *ast.TblColSelectorNode:
-			put(col.TblName()+"."+col.ColName(), names[i])
+			key := col.TblName() + "." + col.ColName()
+			if prev, ok := cols[key]; ok && prev != names[i] {
+				cols[key] = "" // Ambiguous.
+			} else {
+				cols[key] = names[i]
+			}
 		}
 	}
 
-	// A selector can also name a result column, e.g. ".count".
-	for _, name := range names {
-		if _, ok := cols["."+name]; name != "" && !ok {
-			put("."+name, name)
-		}
-	}
+	return &render.SubqueryCols{Cols: cols, Bare: bare, SingleTable: !qm.joins()}
+}
 
-	return &render.SubqueryCols{Cols: cols}
+// joins returns true if qm, or any of its subqueries, joins tables.
+func (qm *queryModel) joins() bool {
+	return len(qm.Joins) > 0 || (qm.Inner != nil && qm.Inner.joins())
 }
 
 // isCrossSource returns true if qm, or any of its subqueries, joins tables

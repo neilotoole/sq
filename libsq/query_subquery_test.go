@@ -508,6 +508,61 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(340))},
 		},
 		{
+			// The subquery selects only a.actor_id: .b.actor_id isn't the
+			// subquery's actor_id column.
+			name:            "join-unique-other-table-column",
+			in:              `@sakila | .actor:a | join(.actor:b, .a.actor_id == .b.actor_id + 1) | .a.actor_id | unique | sum(.b.actor_id)`,
+			wantErrContains: "column {.b.actor_id} isn't selected by the subquery",
+		},
+		{
+			// The joined table's first_name isn't the subquery's sum, also
+			// named first_name, and doesn't take its kind.
+			name:         "range-join-same-name-column-kind",
+			in:           `@sakila | .payment | .customer_id, sum(.amount):first_name | group_by(.customer_id) | order_by(.customer_id) | .[0:5] | join(.actor, .payment.customer_id == .actor.actor_id) | .actor.first_name`,
+			wantRecCount: 5,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "PENELOPE")},
+		},
+		{
+			// group_by(.actor_id) groups the projection's actor_id, which is
+			// 0 for every row, not the subquery's actor_id column.
+			name:         "range-group-by-shadowing-alias",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:5] | .actor_id * 0:actor_id, count | group_by(.actor_id)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "5")},
+		},
+		{
+			// .first_name after the projection is the column named
+			// first_name, the actor_id, not the source first_name.
+			// ClickHouse resolves the projection's own .first_name to the
+			// alias, as on master (#1635), so it's not run there.
+			name: "unique-order-by-output-name",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:fn | unique | order_by(.first_name-) | .fn | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "THORA"), assertSinkCellValue(2, 0, "MARY")},
+		},
+		{
+			// x and X are distinct columns, though some databases match
+			// names case-insensitively.
+			name:         "unique-case-duplicate-names",
+			in:           `@sakila | .actor | .actor_id:x, .actor_id+1:X | unique | order_by(.x) | .x, .X | .[0:2]`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "2"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "3"),
+			},
+		},
+		{
+			// The join shorthand's left column is the subquery's, which
+			// doesn't select it.
+			name:            "unique-join-shorthand-column-not-selected",
+			in:              `@sakila | .actor | .first_name | unique | join(.film_actor, .actor_id) | count`,
+			wantErrContains: "column {.actor_id} isn't selected by the subquery",
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",

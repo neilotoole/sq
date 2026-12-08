@@ -80,6 +80,17 @@ type SubqueryCols struct {
 	// to the outer query's result column. See PreferAliases.
 	Aliases map[string]bool
 
+	// GroupExprs, if non-nil, maps the outer query's result column aliases
+	// to their rendered expressions. While it's set, as in GROUP BY and
+	// HAVING, an unqualified selector of such an alias renders as its
+	// expression: Postgres and SQLite bind a GROUP BY name to an input
+	// column of that name before a result column alias.
+	GroupExprs map[string]string
+
+	// Bare holds the names of subquery columns that the subquery's
+	// projection selects with unqualified selectors, such as ".film_id".
+	Bare map[string]bool
+
 	// Alias is the subquery's alias.
 	Alias string
 
@@ -99,6 +110,9 @@ type SubqueryCols struct {
 	// name. It's set while rendering ORDER BY, GROUP BY and HAVING, which
 	// apply after the projection.
 	PreferAliases bool
+
+	// SingleTable is true if the subquery reads a single table: no join.
+	SingleTable bool
 
 	// Joined is true if the outer query joins other tables to the subquery.
 	// Then an unqualified selector that isn't a subquery column may be a
@@ -136,7 +150,9 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 
 	out, ok := sc.Cols[tbl+"."+col]
-	if !ok && tbl != "" {
+	if !ok && tbl != "" && (sc.SingleTable || sc.Bare[col]) {
+		// The subquery's column of that name is the table's: it reads only
+		// that table, or selected the column without qualifying it.
 		out, ok = sc.Cols["."+col]
 	}
 
@@ -154,9 +170,14 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 }
 
-// subqueryColName returns the name of the subquery column that the column
+// SubqueryColName returns the name of the subquery column that the column
 // selector node refers to, and true, or false if node doesn't refer to a
-// subquery column.
+// subquery column. See Context.SubqueryCols.
+func SubqueryColName(rc *Context, node ast.Node) (string, bool, error) {
+	return subqueryColName(rc, node)
+}
+
+// subqueryColName implements SubqueryColName.
 func subqueryColName(rc *Context, node ast.Node) (string, bool, error) {
 	sc := rc.SubqueryCols
 	if sc == nil {
@@ -380,6 +401,14 @@ const (
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
+	if sc := rc.SubqueryCols; sc != nil && sc.GroupExprs != nil {
+		if col, ok := node.(*ast.ColSelectorNode); ok {
+			if expr, ok := sc.GroupExprs[col.ColName()]; ok {
+				return "(" + expr + ")", nil
+			}
+		}
+	}
+
 	switch node := node.(type) {
 	case *ast.ColSelectorNode, *ast.TblColSelectorNode:
 		name, ok, err := subqueryColName(rc, node)

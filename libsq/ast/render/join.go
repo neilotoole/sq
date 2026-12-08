@@ -84,10 +84,13 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 					// TODO: should be able to handle ast.TblColSelector also?
 					colName := colSel.ColName()
 					leftCol := colName
-					if i == 0 && rc.Subquery != "" {
+					if i == 0 && rc.Subquery != "" && rc.SubqueryCols != nil {
 						// The left table is the subquery: refer to its
-						// column.
+						// column, which it must select.
+						joined := rc.SubqueryCols.Joined
+						rc.SubqueryCols.Joined = false
 						name, ok, rerr := subqueryColName(rc, colSel)
+						rc.SubqueryCols.Joined = joined
 						if rerr != nil {
 							return "", rerr
 						}

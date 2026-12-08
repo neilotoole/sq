@@ -98,3 +98,18 @@ func selectorColName(node ast.Node) string {
 		return ""
 	}
 }
+
+// ColExpr renders the expression of the result column col, without its
+// alias.
+func ColExpr(rc *Context, col ast.ResultColumn) (string, error) {
+	switch col := col.(type) {
+	case *ast.ColSelectorNode, *ast.TblColSelectorNode:
+		return renderSelectorNode(rc, col)
+	case *ast.FuncNode:
+		return rc.Renderer.Function(rc, col)
+	case *ast.ExprElementNode:
+		return rc.Renderer.Expr(rc, col.ExprNode())
+	default:
+		return col.Text(), nil
+	}
+}

@@ -71,22 +71,11 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		return "", err
 	}
 
-	// sc is non-nil if qm reads from a subquery. In the clauses after the
-	// projection, the subquery's columns are qualified with its alias, so
-	// that they're distinct from the projection's aliases, unless a join
-	// brings in other tables' columns. A name of the projection's result
-	// columns that isn't a subquery column refers to the result column; in
-	// ORDER BY, GROUP BY and HAVING, it does so even if it is.
+	// sc is non-nil if qm reads from a subquery.
 	sc := p.rc.SubqueryCols
 	if inner != nil {
 		inner.applyKinds(p.rc, qm.Cols)
-		sc.Qualify = len(qm.Joins) == 0
-		sc.Aliases = map[string]bool{}
-		for _, name := range qm.resultNames() {
-			if name != "" {
-				sc.Aliases[name] = true
-			}
-		}
+		p.scopeSubqueryCols(qm)
 	}
 
 	if qm.Distinct != nil {
@@ -128,6 +117,13 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		}
 	}
 
+	if sc != nil && (qm.GroupBy != nil || qm.Having != nil) {
+		if sc.GroupExprs, err = p.groupExprs(qm); err != nil {
+			return "", err
+		}
+		defer func() { sc.GroupExprs = nil }()
+	}
+
 	if qm.GroupBy != nil {
 		if frags.GroupBy, err = rndr.GroupBy(p.rc, qm.GroupBy); err != nil {
 			return "", err
@@ -155,6 +151,47 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
 
 	return sql, nil
+}
+
+// scopeSubqueryCols sets p.rc.SubqueryCols for the clauses after qm's
+// projection. The subquery's columns are qualified with its alias, so that
+// they're distinct from the projection's aliases, unless a join brings in
+// other tables' columns. A name of the projection's result columns that
+// isn't a subquery column refers to the result column; in ORDER BY, GROUP
+// BY and HAVING, it does so even if it is.
+func (p *pipeline) scopeSubqueryCols(qm *queryModel) {
+	sc := p.rc.SubqueryCols
+	sc.Qualify = len(qm.Joins) == 0
+	sc.Aliases = map[string]bool{}
+	for _, name := range qm.resultNames() {
+		if name != "" {
+			sc.Aliases[name] = true
+		}
+	}
+}
+
+// groupExprs returns the rendered expressions of qm's aliased result
+// columns, by alias, for GROUP BY and HAVING: see
+// render.SubqueryCols.GroupExprs. The expressions refer to the subquery's
+// columns, not to the aliases.
+func (p *pipeline) groupExprs(qm *queryModel) (map[string]string, error) {
+	sc := p.rc.SubqueryCols
+	aliases, prefer := sc.Aliases, sc.PreferAliases
+	sc.Aliases, sc.PreferAliases = nil, false
+	defer func() { sc.Aliases, sc.PreferAliases = aliases, prefer }()
+
+	exprs := map[string]string{}
+	for _, col := range qm.Cols {
+		if col.Alias() == "" {
+			continue
+		}
+		expr, err := render.ColExpr(p.rc, col)
+		if err != nil {
+			return nil, err
+		}
+		exprs[col.Alias()] = expr
+	}
+	return exprs, nil
 }
 
 // subqueryInfo describes a rendered subquery: see pipeline.renderFromSubquery.
@@ -194,13 +231,10 @@ func (si *subqueryInfo) applyKinds(rc *render.Context, cols []ast.ResultColumn) 
 	}
 
 	for i, col := range cols {
-		var name string
-		switch col := col.(type) {
-		case *ast.ColSelectorNode:
-			name = col.ColName()
-		case *ast.TblColSelectorNode:
-			name = col.ColName()
-		default:
+		// Only a selector of a subquery column, not of a joined table's
+		// column of the same name, keeps the subquery column's kind.
+		name, ok, err := render.SubqueryColName(rc, col)
+		if err != nil || !ok {
 			continue
 		}
 
