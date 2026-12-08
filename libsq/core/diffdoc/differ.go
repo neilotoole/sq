@@ -80,14 +80,17 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 	ctx, cancelFn = context.WithCancelCause(ctx)
 	defer func() { cancelFn(err) }()
 
-	// The differs cancel ctx via differCancelFn, which tags the cause as a
-	// differ's. Only the first cancellation of ctx takes effect, so after the
-	// differs return, the tag on context.Cause(ctx) tells whether a differ's
-	// cancellation was the one that took effect, rather than that of ctx's
-	// parent, or Execute's: see below.
+	// The differs cancel ctx via differCancelFn, which tags the cause as that
+	// of one of this Execute's differs. Only the first cancellation of ctx takes
+	// effect, so after the differs return, the tag on context.Cause(ctx) tells
+	// whether one of this Execute's differs made the cancellation that took
+	// effect, rather than ctx's parent, or Execute itself: see below. The
+	// parent's cause can be tagged too, by an outer Execute, so the tag names
+	// its owner.
+	owner := new(byte)
 	differCancelFn := func(cause error) {
 		if cause != nil {
-			cause = &differError{err: cause}
+			cause = &differError{err: cause, owner: owner}
 		}
 		cancelFn(cause)
 	}
@@ -133,7 +136,7 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		// the cancellation can seal the context error into its doc. If that doc
 		// is read first, err is the context error: report the cause instead.
 		if cause := context.Cause(ctx); cause != nil {
-			err = untagDifferError(cause)
+			err = cause
 		}
 	}
 
@@ -150,18 +153,24 @@ func Execute(ctx context.Context, w io.Writer, concurrency int, differs []*Diffe
 		// read, so the copy succeeded. But if ctx's parent was canceled after
 		// the output was complete, that isn't a failure: only a differ's
 		// cancellation that took effect is reported.
-		if dc, ok := context.Cause(ctx).(*differError); ok { //nolint:errorlint // The cause itself, not one it wraps.
+		if dc, ok := context.Cause(ctx).(*differError); ok && dc.owner == owner { //nolint:errorlint // The cause itself, not one it wraps.
 			err = dc.err
 		}
 	}
 
-	return n > 0, err
+	// The tag is private: the copy can return a tagged cause, directly or via
+	// context.Cause above, so remove it.
+	return n > 0, untagDifferError(err)
 }
 
 // differError wraps the cause of a differ's cancellation of the context that
 // [Execute] passes to the differs. It reads as the cause it wraps.
 type differError struct {
 	err error
+
+	// owner identifies the Execute whose differ canceled the context. It
+	// points to a byte, not a zero-size value, so that each is distinct.
+	owner *byte
 }
 
 func (c *differError) Error() string { return c.err.Error() }
