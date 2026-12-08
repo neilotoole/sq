@@ -113,9 +113,6 @@ type antlrErrorListener struct {
 	recognizer antlr.Recognizer
 	log        *slog.Logger
 
-	// starts tells which runes can begin a token.
-	starts tokenStarts
-
 	name     string // "lexer" or "parser"
 	input    string
 	issues   []ParseIssue
@@ -249,14 +246,14 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		// token can begin with it.
 		bad, inError = idx, true
 	case idx > start && idx < len(runes):
-		if !el.starts.canBegin(runes[idx]) {
+		if !canBeginToken(runes[idx]) {
 			bad, stop, inError = idx, idx, true
 			break
 		}
 		// The failed-on character is fine on its own: have the lexer resume
 		// at it, so that in ".<=", the '<' still begins "<=".
 		stop = idx
-		if resumeAtFailedOnChar(lex, runes, idx) {
+		if resumeAtFailedOnChar(lex) {
 			stop = idx - 1
 		}
 	case idx >= len(runes):
@@ -311,40 +308,44 @@ func (el *antlrErrorListener) finishRejections() {
 	}
 }
 
-// resumeAtFailedOnChar makes lex, which has just failed on runes[idx], a
-// character that can begin a token, resume at that character, and reports
-// whether it did. It's called from an error listener. After the listener
-// returns, the lexer's recovery drops the character at its input position,
-// idx, and resumes after it. So the input is stepped back one character,
-// onto the already rejected runes[idx-1], for recovery to drop instead, and
-// the lexer's column is stepped back with it. runes[idx-1] is never '\n',
-// since no token but a string or comment holds one, and neither fails on a
-// character that follows it. Should that ever not hold, lex is left as is,
-// and recovery drops runes[idx] as ANTLR does by default.
-func resumeAtFailedOnChar(lex *antlr.BaseLexer, runes []rune, idx int) bool {
+// resumeAtFailedOnChar makes lex, which has just failed on the character at
+// its input position, a character that can begin a token, resume at that
+// character, and reports whether it did. It's called from an error listener.
+// After the listener returns, the lexer's recovery drops the character at
+// its input position and resumes after it. So the input is stepped back one
+// character, onto the already rejected character before it, for recovery to
+// drop instead, and the lexer's column is stepped back with it. That
+// character is never '\n', since no token but a string or comment holds one,
+// and neither fails on a character that follows it. Should that ever not
+// hold, lex is left as is, and recovery drops the failed-on character as
+// ANTLR does by default. The characters are read from lex's input stream, so
+// that the caller needn't have the input as runes.
+func resumeAtFailedOnChar(lex *antlr.BaseLexer) bool {
+	in := lex.GetInputStream()
 	sim, ok := lex.Interpreter.(*antlr.LexerATNSimulator)
-	if !ok || idx < 1 || idx >= len(runes) || runes[idx-1] == '\n' {
+	if !ok || in.Index() <= lex.TokenStartCharIndex || in.LA(1) == antlr.TokenEOF || in.LA(-1) == '\n' {
 		return false
 	}
-	lex.GetInputStream().Seek(idx - 1)
+	in.Seek(in.Index() - 1)
 	sim.CharPositionInLine--
 	return true
 }
 
-// tokenStarts tells which runes can begin a token, caching the answer for
-// each rune it's been asked about, so that many lexer errors don't each
-// build a lexer. The zero value is ready to use.
-type tokenStarts struct {
-	cache map[rune]bool
-}
+// tokenStartCache caches canBeginToken's answer for each rune it's been asked
+// about, so that many lexer errors don't each build a lexer. The answer
+// depends only on the rune, so the cache is shared, and safe for concurrent
+// use.
+var tokenStartCache sync.Map // rune -> bool
 
-// canBegin reports whether some token rule of the lexer accepts r as the
+// canBeginToken reports whether some token rule of the lexer accepts r as the
 // first character of a token, even if the token needs more characters to
 // complete. It's false for a character, such as '^' or '日', that the lexer
 // rejects as soon as it sees it.
-func (ts *tokenStarts) canBegin(r rune) bool {
-	if can, ok := ts.cache[r]; ok {
-		return can
+func canBeginToken(r rune) bool {
+	if v, ok := tokenStartCache.Load(r); ok {
+		if can, ok := v.(bool); ok {
+			return can
+		}
 	}
 
 	lex := slq.NewSLQLexer(antlr.NewInputStream(string(r)))
@@ -353,16 +354,13 @@ func (ts *tokenStarts) canBegin(r rune) bool {
 	lex.AddErrorListener(first)
 	lex.GetAllTokens()
 
-	if ts.cache == nil {
-		ts.cache = make(map[rune]bool)
-	}
-	ts.cache[r] = !first.rejected
+	tokenStartCache.Store(r, !first.rejected)
 	return !first.rejected
 }
 
 // firstCharErrListener records whether the lexer rejected its input's first
 // character without consuming it: that is, whether no token rule begins
-// with that character. See tokenStarts.canBegin.
+// with that character. See canBeginToken.
 type firstCharErrListener struct {
 	*antlr.DefaultErrorListener
 	rejected bool

@@ -1,6 +1,7 @@
 package ast
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -234,4 +235,52 @@ func TestTokenize_ResumesAtFailedOnChar(t *testing.T) {
 	require.Equal(t, []string{"@x", "|", "where", "(", "<=", "2", ")"}, texts)
 	require.Equal(t, 12, got[4].Start)
 	require.Equal(t, 13, got[4].Stop)
+}
+
+// TestTokenize_LexErrorAllocs verifies that a lex error, here a '^' that no
+// token can begin with, doesn't make Tokenize copy its whole input: the
+// allocations are about those for the same input without the error.
+func TestTokenize_LexErrorAllocs(t *testing.T) {
+	big := "@x | .a # " + strings.Repeat("a", 1<<20)
+	allocs := func(input string) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_ = Tokenize(input)
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+
+	clean, withErr := allocs(big), allocs("^ "+big)
+	require.Less(t, float64(withErr)/float64(clean), 1.5,
+		"without error: %d bytes; with error: %d bytes", clean, withErr)
+}
+
+func TestCanBeginToken(t *testing.T) {
+	testCases := []struct {
+		r    rune
+		want bool
+	}{
+		{'.', true},
+		{'<', true},
+		{')', true},
+		{';', true},
+		{'"', true},
+		{'$', true},
+		{'@', true},
+		{'#', true},
+		{' ', true},
+		{'a', true},
+		{'1', true},
+		{'=', true},
+		{'!', true},
+		{'^', false},
+		{'?', false},
+		{'日', false},
+		{'\u0301', false},
+	}
+	for _, tc := range testCases {
+		require.Equal(t, tc.want, canBeginToken(tc.r), "rune %q", tc.r)
+		// Again, from the cache.
+		require.Equal(t, tc.want, canBeginToken(tc.r), "rune %q", tc.r)
+	}
 }

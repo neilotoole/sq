@@ -116,10 +116,7 @@ func Tokenize(input string) []Token {
 	}
 	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // we don't surface lex errors here
-	lex.AddErrorListener(&resumingListener{
-		DefaultErrorListener: antlr.NewDefaultErrorListener(),
-		input:                input,
-	})
+	lex.AddErrorListener(&resumingListener{DefaultErrorListener: antlr.NewDefaultErrorListener()})
 	literals := lex.LiteralNames
 
 	var out []Token
@@ -302,9 +299,6 @@ func endsInComment(input string) (comment, clean bool) {
 // token, rather than dropping it: see resumeAtFailedOnChar.
 type resumingListener struct {
 	*antlr.DefaultErrorListener
-	starts tokenStarts
-	input  string
-	runes  []rune // input as runes, converted on the first error
 }
 
 // SyntaxError implements antlr.ErrorListener.
@@ -315,12 +309,11 @@ func (l *resumingListener) SyntaxError(recognizer antlr.Recognizer, _ any, _, _ 
 	if !ok {
 		return
 	}
-	if l.runes == nil {
-		l.runes = []rune(l.input)
-	}
-	start, idx := lex.TokenStartCharIndex, lex.GetInputStream().Index()
-	if idx > start && idx < len(l.runes) && l.starts.canBegin(l.runes[idx]) {
-		resumeAtFailedOnChar(lex, l.runes, idx)
+	in := lex.GetInputStream()
+	// LA returns the failed-on character as an int, or TokenEOF.
+	c := in.LA(1)
+	if in.Index() > lex.TokenStartCharIndex && c >= 0 && c <= unicode.MaxRune && canBeginToken(rune(c)) {
+		resumeAtFailedOnChar(lex)
 	}
 }
 
