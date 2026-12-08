@@ -1086,8 +1086,8 @@ projection if it aggregates, else the next one if it aggregates, else the previo
 or a row range render as a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
 
-`TestQuery_pipelineOracle`
-([`libsq/query_pipeline_oracle_test.go`](../libsq/query_pipeline_oracle_test.go)) checks the
+`TestQuery_pipelineOrder`
+([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the
 planner against reference SQL that applies each segment in pipeline order, for generated
 pipelines that hold `unique` or a row range.
 

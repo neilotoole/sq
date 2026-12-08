@@ -19,7 +19,7 @@ import (
 	"github.com/neilotoole/sq/testh/sakila"
 )
 
-// TestQuery_pipelineOracle checks the query planner against a reference
+// TestQuery_pipelineOrder checks the query planner against a reference
 // rendering of SLQ's pipeline semantics, for generated pipelines that hold
 // a unique or a row range. See #1583, #1604 and #1617.
 //
@@ -30,7 +30,7 @@ import (
 // written by hand for each segment kind, independently of sq's renderer.
 // The test runs both forms against SQLite, and compares their results: in
 // order, if the pipeline's row order is defined, or else as a multiset.
-func TestQuery_pipelineOracle(t *testing.T) {
+func TestQuery_pipelineOrder(t *testing.T) {
 	const seed = 1583
 	pipelines := 600
 	if testing.Short() {
@@ -89,9 +89,9 @@ func TestQuery_pipelineOracle(t *testing.T) {
 	}
 }
 
-// oraclePipeline is a generated SLQ pipeline over the payment table, and
+// orderPipeline is a generated SLQ pipeline over the payment table, and
 // its reference SQL.
-type oraclePipeline struct {
+type orderPipeline struct {
 	numeric map[string]bool
 	slq     string
 	ref     string
@@ -121,7 +121,7 @@ type oraclePipeline struct {
 	narrowed, hasWhere, hasOrder, hasRange, hasRowNum bool
 }
 
-func (p *oraclePipeline) refSQL() string {
+func (p *orderPipeline) refSQL() string {
 	sql := "SELECT " + strings.Join(p.cols, ", ") + " FROM (" + p.ref + ")"
 	if p.ordered {
 		sql += " ORDER BY __ord"
@@ -129,24 +129,24 @@ func (p *oraclePipeline) refSQL() string {
 	return sql
 }
 
-func (p *oraclePipeline) colList() string {
+func (p *orderPipeline) colList() string {
 	return strings.Join(p.cols, ", ")
 }
 
 // wrap sets p.ref to tmpl, with "{R}" replaced by the current p.ref.
-func (p *oraclePipeline) wrap(tmpl string) {
+func (p *orderPipeline) wrap(tmpl string) {
 	p.ref = strings.Replace(tmpl, "{R}", p.ref, 1)
 }
 
-// oracleThresholds are where() thresholds by column, chosen so that a
+// orderThresholds are where() thresholds by column, chosen so that a
 // filter keeps some rows but not all.
-var oracleThresholds = map[string]string{
+var orderThresholds = map[string]string{
 	"payment_id": "8000", "customer_id": "300", "staff_id": "1", "rental_id": "8000",
 	"amount": "3", "n": "20",
 }
 
-func genPipeline(rng *rand.Rand) *oraclePipeline {
-	p := &oraclePipeline{
+func genPipeline(rng *rand.Rand) *orderPipeline {
+	p := &orderPipeline{
 		cols: []string{
 			"payment_id", "customer_id", "staff_id", "rental_id", "amount", "payment_date", "last_update",
 		},
@@ -179,7 +179,7 @@ func genPipeline(rng *rand.Rand) *oraclePipeline {
 
 // step adds a random segment to p, and returns false if the chosen kind
 // doesn't apply in p's state.
-func (p *oraclePipeline) step(rng *rand.Rand) bool {
+func (p *orderPipeline) step(rng *rand.Rand) bool {
 	switch rng.IntN(7) {
 	case 0:
 		return p.stepWhere(rng)
@@ -198,7 +198,7 @@ func (p *oraclePipeline) step(rng *rand.Rand) bool {
 	}
 }
 
-func (p *oraclePipeline) stepWhere(rng *rand.Rand) bool {
+func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 	if p.hasWhere || (p.agg && !p.narrowedSinceAgg) || p.projRowNum {
 		// A where between an aggregate projection and its group_by is a
 		// question for #1616.
@@ -208,7 +208,7 @@ func (p *oraclePipeline) stepWhere(rng *rand.Rand) bool {
 	var candidates []string
 	for _, c := range p.cols {
 		if p.numeric[c] {
-			if _, ok := oracleThresholds[c]; ok {
+			if _, ok := orderThresholds[c]; ok {
 				candidates = append(candidates, c)
 			}
 		}
@@ -218,13 +218,13 @@ func (p *oraclePipeline) stepWhere(rng *rand.Rand) bool {
 	}
 
 	c := candidates[rng.IntN(len(candidates))]
-	p.segs = append(p.segs, fmt.Sprintf("where(.%s > %s)", c, oracleThresholds[c]))
-	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) WHERE %s > %s", c, oracleThresholds[c]))
+	p.segs = append(p.segs, fmt.Sprintf("where(.%s > %s)", c, orderThresholds[c]))
+	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) WHERE %s > %s", c, orderThresholds[c]))
 	p.hasWhere = true
 	return true
 }
 
-func (p *oraclePipeline) stepOrderBy(rng *rand.Rand) bool {
+func (p *orderPipeline) stepOrderBy(rng *rand.Rand) bool {
 	if p.hasOrder || p.unique == "" {
 		return false
 	}
@@ -240,7 +240,7 @@ func (p *oraclePipeline) stepOrderBy(rng *rand.Rand) bool {
 	return true
 }
 
-func (p *oraclePipeline) stepRange(rng *rand.Rand) bool {
+func (p *orderPipeline) stepRange(rng *rand.Rand) bool {
 	if p.hasRange || !p.ordered {
 		return false
 	}
@@ -254,7 +254,7 @@ func (p *oraclePipeline) stepRange(rng *rand.Rand) bool {
 	return true
 }
 
-func (p *oraclePipeline) stepUnique() bool {
+func (p *orderPipeline) stepUnique() bool {
 	if p.unique == "payment_id" && len(p.cols) > 1 {
 		// Unique over rows with a unique column changes nothing.
 		return false
@@ -271,7 +271,7 @@ func (p *oraclePipeline) stepUnique() bool {
 	return true
 }
 
-func (p *oraclePipeline) stepProject(rng *rand.Rand) bool {
+func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	if (p.agg && !p.narrowedSinceAgg) || p.projNonPlain {
 		return false
 	}
@@ -320,7 +320,7 @@ func (p *oraclePipeline) stepProject(rng *rand.Rand) bool {
 	return true
 }
 
-func (p *oraclePipeline) stepAggregate(rng *rand.Rand) bool {
+func (p *orderPipeline) stepAggregate(rng *rand.Rand) bool {
 	if p.agg || p.projNonPlain {
 		return false
 	}
@@ -407,7 +407,7 @@ func (p *oraclePipeline) stepAggregate(rng *rand.Rand) bool {
 	return true
 }
 
-func (p *oraclePipeline) stepRowNum() bool {
+func (p *orderPipeline) stepRowNum() bool {
 	if p.hasRowNum || !p.hasOrder || !p.ordered || p.agg || p.projNonPlain {
 		return false
 	}
