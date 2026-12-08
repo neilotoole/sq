@@ -346,7 +346,12 @@ const rejectionPlaceholder = " .x "
 // "@q | .a  .x  )" fails at the ')', and "@q | 1 ^)" keeps its ')' too,
 // since "@q | 1  .x )" fails at the placeholder, which doesn't fit there.
 // Any earlier issue in that parse counts too, since the parser's recovery
-// from it can hide a later error.
+// from it can hide a later error. That holds even for an issue the original
+// parse also reports at the same place, such as the stray ')' in
+// "@q | ) | .日本": both parses recover from it by skipping tokens, and once a
+// placeholder adds a token the original lacks, the two can diverge. So that
+// query keeps its spurious "unexpected end of input", rather than risk
+// hiding a real error elsewhere.
 func independentParserIssues(log *slog.Logger, runes []rune, issues []ParseIssue,
 	rejections []rejection,
 ) []ParseIssue {

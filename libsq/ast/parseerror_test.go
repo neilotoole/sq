@@ -855,6 +855,30 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
+			// The stray ')' is an error in the placeholder parse too, so the
+			// end-of-input issue is kept, though it's only a consequence of
+			// the rejected text. That the original parse reports the ')' at
+			// the same place doesn't make the two parses' recovery alike:
+			// once a placeholder adds a token, recovery can diverge and hide a
+			// later real error. Keeping a spurious issue is the lesser harm.
+			input: `@x | ) | .日本`,
+			want: []wantIssue{
+				{"unexpected ')'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '日本'", 1, 10, Span{Start: 10, Stop: 11}},
+				{"unexpected end of input", 1, 12, Span{Start: 12, Stop: 11}},
+			},
+		},
+		{
+			// After the same stray ')', the placeholder doesn't fit after the
+			// literal, so the last ')' is still kept.
+			input: `@x | ) | 1 ^)`,
+			want: []wantIssue{
+				{"unexpected ')'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '^'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected ')'", 1, 12, Span{Start: 12, Stop: 12}},
+			},
+		},
+		{
 			// Two runs of rejected text before a real error.
 			input: `@x | 日 | 本 )`,
 			want: []wantIssue{

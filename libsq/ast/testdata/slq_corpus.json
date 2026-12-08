@@ -2788,6 +2788,14 @@
     "result": "ok"
   },
   {
+    "query": "@x | ) | .日本",
+    "result": "line 1, col 6: unexpected ')'"
+  },
+  {
+    "query": "@x | ) | 1 ^)",
+    "result": "line 1, col 6: unexpected ')'"
+  },
+  {
     "query": "@x | . 日本",
     "result": "line 1, col 6: unexpected '.'"
   },
