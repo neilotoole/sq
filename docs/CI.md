@@ -187,8 +187,9 @@ it against a release tag; against a branch it starts and skips every job.
 - `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. `FULL_RUN` is true on
   schedule, on `v*` tags and on dispatch; otherwise the run passes `-short`, which skips tests
   marked with `tu.SkipShort` (large-fixture ingest and other slow tests). Tests against the
-  external engines are gated separately: `testh.Helper.Source` skips them whenever the engine's
-  `SQ_TEST_SRC__*` envar is unset, regardless of `-short`.
+  external engines are gated by `testh.Helper.Source`, which skips them under `-short`, and also
+  whenever the engine's `SQ_TEST_SRC__*` envar is unset. `test-nix` sets no such envar, so the
+  external engines only run in the [DB integration](#db-integration) workflow.
   Output goes through `tparse` for a sorted summary. The `macos-15` leg also checks the minimum
   macOS version pin (see [Minimum macOS version](#minimum-macos-version)).
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP test fixtures are otherwise served from

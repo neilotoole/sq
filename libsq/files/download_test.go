@@ -421,7 +421,7 @@ func TestFiles_AddStdin_Twice(t *testing.T) {
 	// t.Cleanup runs LIFO, and fs (via streamcache) holds the first stdin
 	// file open until fs.Close. On Windows an open file can't be removed, so
 	// stdinDir's teardown must run after fs.Close, i.e. be registered first.
-	stdinDir := t.TempDir()
+	stdinDir := tu.TempDir(t)
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 

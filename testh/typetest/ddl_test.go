@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/testh/tu"
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
@@ -207,7 +208,7 @@ func TestRenderDDL(t *testing.T) {
 }
 
 func TestCompareDDL(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "coltypes.ddl")
+	path := filepath.Join(tu.TempDir(t), "coltypes.ddl")
 
 	require.Error(t, typetest.CompareDDL(path, "CREATE TABLE x (a INT);\n", false), "a missing file is a mismatch")
 
@@ -231,7 +232,7 @@ func TestTimestampTZLiteral(t *testing.T) {
 }
 
 func TestCompareDDL_CreatesDir(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "testdata", "coltypes.ddl")
+	path := filepath.Join(tu.TempDir(t), "testdata", "coltypes.ddl")
 	require.NoError(t, typetest.CompareDDL(path, "x\n", true), "update creates a missing testdata directory")
 	require.NoError(t, typetest.CompareDDL(path, "x\n", false))
 }
@@ -262,7 +263,7 @@ func TestDefaultLiteral_NonFinite(t *testing.T) {
 }
 
 func TestCompareDDL_MismatchNamesLine(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "coltypes.ddl")
+	path := filepath.Join(tu.TempDir(t), "coltypes.ddl")
 	require.NoError(t, typetest.CompareDDL(path, "a\nb\nc\n", true))
 
 	err := typetest.CompareDDL(path, "a\nB\nc\n", false)

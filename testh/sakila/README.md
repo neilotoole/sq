@@ -1,7 +1,7 @@
 # `testh/sakila`
 
 Test constants for the Sakila test sources: the `@sakila_*` source handles,
-handle-set helpers (`SQLEmbedded`, `SQLAll`, `SQLLatest`, `CrossSourceDests`,
+handle-set helpers (`SQLEmbedded`, `SQLAll`, `CrossSourceDests`,
 …), and dataset facts (table names and row counts). See
 [`sakila.go`](./sakila.go).
 

@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // setupPlaceholderCSVCache adds a CSV source with handle whose location is
@@ -79,7 +80,7 @@ func TestCmdCacheClear_Placeholder_RotatedSecret(t *testing.T) {
 
 	// Rotate the secret: the resolved location no longer matches the one
 	// the cache was ingested under.
-	t.Setenv(envar, filepath.Join(t.TempDir(), "other.csv"))
+	t.Setenv(envar, filepath.Join(tu.TempDir(t), "other.csv"))
 
 	tr = testrun.New(tr.Context, t, tr)
 	require.NoError(t, tr.Exec("cache", "clear", handle))

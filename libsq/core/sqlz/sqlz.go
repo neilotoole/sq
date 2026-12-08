@@ -1,4 +1,5 @@
-// Package sqlz contains core types such as Kind and Record.
+// Package sqlz extends database/sql, with helpers for querying and scanning,
+// and the TypeParams and TypeInfo column type descriptions.
 package sqlz
 
 import (

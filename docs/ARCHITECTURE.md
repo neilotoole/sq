@@ -265,7 +265,9 @@ classDiagram
 
         class `metadata.Column` {
             +string Name
+            +string BaseType
             +string ColumnType
+            +*sqlz.TypeParams TypeParams
             +kind.Kind Kind
             +bool Nullable
         }
@@ -333,7 +335,7 @@ classDiagram
     note for `metadata.Table` "Table metadata
      (name, columns, row count)"
     note for `metadata.Column` "Column metadata
-     (name, type, nullable)"
+     (name, type, type parameters, nullable)"
     note for `record.Record` "A Record represents a row
      of data from a query result"
     note for `record.Meta` "Meta holds column metadata

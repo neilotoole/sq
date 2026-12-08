@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestIsTerminal verifies IsTerminal for the non-terminal cases. A non-*os.File
@@ -17,7 +19,7 @@ func TestIsTerminal(t *testing.T) {
 	require.False(t, IsTerminal(&bytes.Buffer{}))
 
 	// A regular file is an *os.File, but not a terminal.
-	f, err := os.CreateTemp(t.TempDir(), "termz")
+	f, err := os.CreateTemp(tu.TempDir(t), "termz")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 	require.False(t, IsTerminal(f))
@@ -40,7 +42,7 @@ func TestIsColorTerminal_FileWriter(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "")
 	t.Setenv("TERM", "")
 
-	f, err := os.CreateTemp(t.TempDir(), "termz")
+	f, err := os.CreateTemp(tu.TempDir(t), "termz")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 

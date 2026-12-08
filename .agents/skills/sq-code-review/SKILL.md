@@ -120,9 +120,10 @@ Editing a Sakila fixture also changes documented query output, so check whether
 
 - A pipe masks a command's exit code. `go test ./... | tail` reports success
   even when the suite fails. Capture the status before piping.
-- Server-backed driver tests skip silently when the engine's `SQ_TEST_SRC__*`
-  envar is unset, so "tests pass" from a machine without the `sakiladb`
-  containers proves less than it appears to.
+- Server-backed driver tests skip silently under `-short`, and when the
+  engine's `SQ_TEST_SRC__*` envar is unset, so "tests pass" from a `-short`
+  run, or from a machine without the `sakiladb` containers, proves less than it
+  appears to.
 
 ## Other conventions
 

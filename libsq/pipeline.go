@@ -61,6 +61,20 @@ type pipeline struct {
 	tasksSingleWriter bool
 }
 
+// checkHandles returns an error if a source handle in a isn't in
+// qc.Collection. The pipeline looks up only the handles it uses, so without
+// this check an unused unknown handle, such as @nope in
+// "@sakila.actor | @nope", would be ignored. The first unknown handle, in
+// query order, is reported.
+func checkHandles(qc *QueryContext, a *ast.AST) error {
+	for _, handle := range ast.NewInspector(a).FindHandles() {
+		if _, err := qc.Collection.Get(handle); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // newPipeline parses query, returning a pipeline prepared for
 // execution via pipeline.execute.
 func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline, error) {
@@ -68,6 +82,10 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 
 	a, err := ast.Parse(log, query)
 	if err != nil {
+		return nil, err
+	}
+
+	if err = checkHandles(qc, a); err != nil {
 		return nil, err
 	}
 

@@ -48,11 +48,9 @@ func init() { //nolint:gochecknoinits
 }
 
 const (
-	msgInvalidArgs       = "invalid args"
-	msgNoActiveSrc       = "no active data source"
-	msgEmptyQueryString  = "query string is empty"
-	msgSrcNoData         = "source has no data"
-	msgSrcEmptyTableName = "source has empty table name"
+	msgInvalidArgs      = "invalid args"
+	msgNoActiveSrc      = "no active data source"
+	msgEmptyQueryString = "query string is empty"
 )
 
 // Execute builds a Run using ctx and default

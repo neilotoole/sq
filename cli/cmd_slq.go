@@ -149,8 +149,16 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 ) error {
 	qc := run.NewQueryContext(ru, mArgs)
 
-	slq, err := preprocessUserSLQ(ctx, ru, ru.Args)
+	slq, err := buildSLQ(ru.Args)
 	if err != nil {
+		return err
+	}
+
+	// Check the query before opening the destination below, so that a syntax
+	// error or an unknown handle doesn't create a missing destination file.
+	// It doesn't cover a query that fails at run time, or --src.schema,
+	// which opens sources before this point.
+	if err = libsq.CheckSLQ(ctx, qc, slq); err != nil {
 		return err
 	}
 
@@ -210,7 +218,7 @@ func execSLQPrint(ctx context.Context, ru *run.Run, mArgs map[string]string) err
 	// Printing a query never writes to a source: open read-only.
 	qc.AccessMode = driver.ModeReadOnly
 
-	slq, err := preprocessUserSLQ(ctx, ru, ru.Args)
+	slq, err := buildSLQ(ru.Args)
 	if err != nil {
 		return err
 	}
@@ -250,7 +258,7 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 		)
 	}
 
-	slq, err := preprocessUserSLQ(ctx, ru, ru.Args)
+	slq, err := buildSLQ(ru.Args)
 	if err != nil {
 		return err
 	}
@@ -286,134 +294,31 @@ func renderSQLSupportsFormat(fm format.Format) bool {
 	}
 }
 
-// preprocessUserSLQ does a bit of validation and munging on the
-// SLQ input (provided in args), returning the SLQ query. This
-// function is something of a hangover from the early days of
-// sq and may need to be rethought.
-//
-// If there's piped input but no query args, the first table
-// from the pipe source becomes the query. Invoked like this:
-//
-//	$ cat something.csv | sq
-//
-// The query effectively becomes:
-//
-//	$ cat something.csv | sq @stdin.data
-//
-// For non-monotable sources, the first table is used:
-//
-//	$ cat something.xlsx | sq @stdin.sheet1
-func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string, error) {
-	log, reg, coll := lg.FromContext(ctx), ru.DriverRegistry, ru.Config.Collection
-	activeSrc := coll.Active()
-
-	if len(args) == 0 {
-		// Special handling for the case where no args are supplied
-		// but sq is receiving pipe input. Let's say the user does this:
-		//
-		//  $ cat something.csv | sq  # query becomes "@stdin.data"
-		//
-		// REVISIT: It's not clear that this is even reachable any more?
-		// Plus, it's a bit ugly in general. Was the code already changed
-		// to force providing at least one query arg?
-		if activeSrc == nil {
-			// Piped input would result in an active @stdin src. We don't
-			// have that; we don't have any active src.
-			return "", errz.New(msgEmptyQueryString)
-		}
-
-		if activeSrc.Handle != source.StdinHandle {
-			// It's not piped input.
-			return "", errz.New(msgEmptyQueryString)
-		}
-
-		// We know for sure that we've got pipe input
-		drvr, err := reg.DriverFor(activeSrc.Type)
-		if err != nil {
-			return "", err
-		}
-
-		tblName := source.MonotableName
-		if !drvr.DriverMetadata().Monotable {
-			// This isn't a monotable src, so we can't
-			// just select @stdin.data. Instead we'll select
-			// the first table name, as found in the source meta.
-
-			db, sqlDrvr, err := ru.DB(ctx, activeSrc, driver.ModeReadOnly)
-			if err != nil {
-				return "", err
-			}
-
-			tables, err := sqlDrvr.ListTableNames(ctx, db, "", true, true)
-			if err != nil {
-				return "", err
-			}
-
-			if len(tables) == 0 {
-				return "", errz.New(msgSrcNoData)
-			}
-
-			tblName = tables[0]
-			if tblName == "" {
-				return "", errz.New(msgSrcEmptyTableName)
-			}
-
-			log.Debug("Using first table name from document source metadata as table selector",
-				lga.Src, activeSrc, lga.Table, tblName)
-		}
-
-		selector := source.StdinHandle + "." + tblName
-		log.Debug("Added selector to argument-less piped query",
-			lga.Handle, source.StdinHandle, "selector", selector)
-
-		return selector, nil
-	}
-
-	// We have at least one query arg. Trim each arg, but keep the empty
-	// ones: ast.JoinQueryArgs joins the args, usually with spaces, and an
-	// empty arg between the pieces of a quoted literal, as in
-	// sq '"a' '' 'b"', still adds a space to the literal. The handle check
-	// below looks at the first non-empty arg. If every arg is empty, as in
-	// sq '' or sq '   ', the query is empty.
+// buildSLQ returns the SLQ query in args, the query args of the slq
+// command. It trims each arg and joins them with ast.JoinQueryArgs. It
+// returns an error if the query is empty: every arg is empty or whitespace,
+// or the query is only comments. Checking the query's source handles is
+// left to libsq, which parses the query.
+func buildSLQ(args []string) (string, error) {
+	// Trim each arg, but keep the empty ones: ast.JoinQueryArgs joins the
+	// args, usually with spaces, and an empty arg between the pieces of a
+	// quoted literal, as in sq '"a' '' 'b"', still adds a space to the
+	// literal. If every arg is empty, as in sq '' or sq '   ', the query is
+	// empty.
 	trimmed := make([]string, len(args))
-	var first string
+	var nonEmpty bool
 	for i, arg := range args {
 		trimmed[i] = strings.TrimSpace(arg)
-		if first == "" && trimmed[i] != "" {
-			first = strings.Fields(trimmed[i])[0]
-		}
+		nonEmpty = nonEmpty || trimmed[i] != ""
 	}
-	if first == "" {
+	if !nonEmpty {
 		return "", errz.New(msgEmptyQueryString)
 	}
-	args = trimmed
-	query := ast.JoinQueryArgs(args)
+
+	query := ast.JoinQueryArgs(trimmed)
 	if ast.IsBlank(query) {
 		// The query is only comments, as in sq '# a note'.
 		return "", errz.New(msgEmptyQueryString)
-	}
-
-	if first[0] == '@' {
-		// The query starts with a handle, e.g. sq '@my | .person'.
-		// Let's perform some basic checks on it.
-
-		// We split on . because both @my1.person and @my1 need to be checked.
-		dsParts := strings.Split(first, ".")
-
-		handle := dsParts[0]
-		if len(handle) < 2 {
-			// handle name is too short
-			return "", errz.Errorf("invalid data source: %s", handle)
-		}
-
-		// Check that the handle actual exists
-		_, err := coll.Get(handle)
-		if err != nil {
-			return "", err
-		}
-
-		// All is good, return the query.
-		return query, nil
 	}
 
 	return query, nil

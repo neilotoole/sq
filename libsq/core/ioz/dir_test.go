@@ -12,13 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestRenameDir_simple(t *testing.T) {
-	src := t.TempDir()
+	src := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(src, "f.txt"), []byte("hi"), 0o600))
 
-	dst := filepath.Join(t.TempDir(), "newname")
+	dst := filepath.Join(tu.TempDir(t), "newname")
 	require.NoError(t, ioz.RenameDir(src, dst))
 	require.True(t, ioz.DirExists(dst))
 	require.False(t, ioz.DirExists(src))
@@ -30,10 +31,10 @@ func TestRenameDir_simple(t *testing.T) {
 
 func TestRenameDir_overExistingDir(t *testing.T) {
 	// newpath already exists as a non-empty dir, exercising the staging path.
-	src := t.TempDir()
+	src := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(src, "new.txt"), []byte("new"), 0o600))
 
-	dst := t.TempDir()
+	dst := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dst, "old.txt"), []byte("old"), 0o600))
 
 	require.NoError(t, ioz.RenameDir(src, dst))
@@ -55,7 +56,7 @@ func TestRenameDir_overExistingDir(t *testing.T) {
 }
 
 func TestRenameDir_samePathNoOp(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("hi"), 0o600))
 
 	// Renaming a dir onto itself is a no-op, matching os.Rename.
@@ -65,21 +66,21 @@ func TestRenameDir_samePathNoOp(t *testing.T) {
 
 func TestRenameDir_errors(t *testing.T) {
 	t.Run("source_not_exist", func(t *testing.T) {
-		err := ioz.RenameDir(filepath.Join(t.TempDir(), "nope"), filepath.Join(t.TempDir(), "dst"))
+		err := ioz.RenameDir(filepath.Join(tu.TempDir(t), "nope"), filepath.Join(tu.TempDir(t), "dst"))
 		require.Error(t, err)
 	})
 
 	t.Run("source_not_dir", func(t *testing.T) {
-		f := filepath.Join(t.TempDir(), "afile")
+		f := filepath.Join(tu.TempDir(t), "afile")
 		require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
-		err := ioz.RenameDir(f, filepath.Join(t.TempDir(), "dst"))
+		err := ioz.RenameDir(f, filepath.Join(tu.TempDir(t), "dst"))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "not a dir")
 	})
 }
 
 func TestReadDir(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.txt"), []byte("x"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".hidden"), []byte("x"), 0o600))
@@ -128,12 +129,12 @@ func TestReadDir(t *testing.T) {
 
 func TestReadDir_errors(t *testing.T) {
 	t.Run("not_exist", func(t *testing.T) {
-		_, err := ioz.ReadDir(filepath.Join(t.TempDir(), "nope"), false, false, false)
+		_, err := ioz.ReadDir(filepath.Join(tu.TempDir(t), "nope"), false, false, false)
 		require.Error(t, err)
 	})
 
 	t.Run("not_a_dir", func(t *testing.T) {
-		f := filepath.Join(t.TempDir(), "afile")
+		f := filepath.Join(tu.TempDir(t), "afile")
 		require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
 		_, err := ioz.ReadDir(f, false, false, false)
 		require.Error(t, err)
@@ -145,19 +146,19 @@ func TestReadDir_symlinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks are unreliable on Windows")
 	}
-	dir := t.TempDir()
-	target := filepath.Join(t.TempDir(), "realdir")
+	dir := tu.TempDir(t)
+	target := filepath.Join(tu.TempDir(t), "realdir")
 	require.NoError(t, os.Mkdir(target, 0o700))
 
 	// A symlink that resolves to a directory.
 	require.NoError(t, os.Symlink(target, filepath.Join(dir, "linktodir")))
 	// A broken symlink, to exercise the EvalSymlinks error path under markDirs.
-	brokenTarget := filepath.Join(t.TempDir(), "missing_target_dir")
+	brokenTarget := filepath.Join(tu.TempDir(t), "missing_target_dir")
 	require.NoError(t, os.Symlink(brokenTarget, filepath.Join(dir, "broken")))
 
 	t.Run("symlinked_dir_marked", func(t *testing.T) {
 		// Drop the broken link so only the good symlink is present.
-		d2 := t.TempDir()
+		d2 := tu.TempDir(t)
 		require.NoError(t, os.Symlink(target, filepath.Join(d2, "linktodir")))
 		paths, err := ioz.ReadDir(d2, false, true, false)
 		require.NoError(t, err)
@@ -178,16 +179,16 @@ func TestReadDir_symlinks(t *testing.T) {
 }
 
 func TestDirExists(t *testing.T) {
-	require.True(t, ioz.DirExists(t.TempDir()))
-	require.False(t, ioz.DirExists(filepath.Join(t.TempDir(), "nope")))
+	require.True(t, ioz.DirExists(tu.TempDir(t)))
+	require.False(t, ioz.DirExists(filepath.Join(tu.TempDir(t), "nope")))
 
-	f := filepath.Join(t.TempDir(), "afile")
+	f := filepath.Join(tu.TempDir(t), "afile")
 	require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
 	require.False(t, ioz.DirExists(f), "a regular file is not a dir")
 }
 
 func TestRequireDir(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "a", "b", "c")
+	dir := filepath.Join(tu.TempDir(t), "a", "b", "c")
 	require.NoError(t, ioz.RequireDir(dir))
 	require.True(t, ioz.DirExists(dir))
 	// Idempotent.
@@ -195,7 +196,7 @@ func TestRequireDir(t *testing.T) {
 }
 
 func TestDirSize(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a"), []byte("12345"), 0o600))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "sub", "b"), []byte("678"), 0o600))
@@ -206,12 +207,12 @@ func TestDirSize(t *testing.T) {
 }
 
 func TestDirSize_notExist(t *testing.T) {
-	_, err := ioz.DirSize(filepath.Join(t.TempDir(), "nope"))
+	_, err := ioz.DirSize(filepath.Join(tu.TempDir(t), "nope"))
 	require.Error(t, err)
 }
 
 func TestPrintTree(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hi"), 0o600))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
 
@@ -224,7 +225,7 @@ func TestPrintTree(t *testing.T) {
 
 func TestPrintTree_missingLoc(t *testing.T) {
 	buf := &strings.Builder{}
-	err := ioz.PrintTree(buf, filepath.Join(t.TempDir(), "nope"), false, false)
+	err := ioz.PrintTree(buf, filepath.Join(tu.TempDir(t), "nope"), false, false)
 	require.Error(t, err, "an inaccessible loc must return an error, not silent empty output")
 }
 
@@ -236,7 +237,7 @@ func TestPruneEmptyDirTree(t *testing.T) {
 	})
 
 	t.Run("collapses_empty_chains_spares_files", func(t *testing.T) {
-		root := t.TempDir()
+		root := tu.TempDir(t)
 		// root/a            (empty leaf)
 		// root/b/c          (b holds only the empty dir c)
 		// root/d/file       (d holds a file, spared)
@@ -257,7 +258,7 @@ func TestPruneEmptyDirTree(t *testing.T) {
 	})
 
 	t.Run("empty_root_not_removed", func(t *testing.T) {
-		root := t.TempDir()
+		root := tu.TempDir(t)
 		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
 		require.NoError(t, err)
 		require.Zero(t, count)
@@ -271,8 +272,8 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("symlinks are unreliable on Windows")
 		}
-		root := t.TempDir()
-		realDir := filepath.Join(t.TempDir(), "real")
+		root := tu.TempDir(t)
+		realDir := filepath.Join(tu.TempDir(t), "real")
 		require.NoError(t, os.Mkdir(realDir, 0o700))
 
 		sub := filepath.Join(root, "sub")
@@ -286,7 +287,7 @@ func TestPruneEmptyDirTree(t *testing.T) {
 	})
 
 	t.Run("context_cancelled", func(t *testing.T) {
-		root := t.TempDir()
+		root := tu.TempDir(t)
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "a"), 0o700))
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

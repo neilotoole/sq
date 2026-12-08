@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestNew_disabled verifies that a non-positive maxBars yields a nil Progress.
@@ -63,7 +64,7 @@ func TestConstructors_smoke(t *testing.T) {
 	p := progress.New(ctx, io.Discard, progress.DefaultMaxBars, time.Millisecond, nil)
 	t.Cleanup(p.Stop)
 
-	tmpFile := filepath.Join(t.TempDir(), "data.bin")
+	tmpFile := filepath.Join(tu.TempDir(t), "data.bin")
 	require.NoError(t, os.WriteFile(tmpFile, []byte("0123456789"), 0o600))
 	f, err := os.Open(tmpFile)
 	require.NoError(t, err)

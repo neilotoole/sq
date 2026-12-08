@@ -260,7 +260,7 @@ func TestIngest_BOM(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), tc.file)
+			fp := filepath.Join(tu.TempDir(t), tc.file)
 			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
 
 			tr := testrun.New(ctx, t, nil)
@@ -292,7 +292,7 @@ func TestIngest_Empty(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), tc.file)
+			fp := filepath.Join(tu.TempDir(t), tc.file)
 			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
 
 			tr := testrun.New(ctx, t, nil)
@@ -325,7 +325,7 @@ func TestIngest_HeaderOnly(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), tc.file)
+			fp := filepath.Join(tu.TempDir(t), tc.file)
 			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
 
 			tr := testrun.New(ctx, t, nil)
@@ -369,7 +369,7 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), tc.file)
+			fp := filepath.Join(tu.TempDir(t), tc.file)
 			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
 
 			tr := testrun.New(ctx, t, nil)
@@ -517,7 +517,7 @@ func ingestCSVKindsData(t *testing.T, content string, sampleSize int, addArgs ..
 	// A distinct handle per ingest keeps one ingest from reusing another's
 	// cached result.
 	handle := "@late_" + stringz.Uniq8()
-	fp := filepath.Join(t.TempDir(), "data.csv")
+	fp := filepath.Join(tu.TempDir(t), "data.csv")
 	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
 
 	tr := testrun.New(ctx, t, nil).Hush()
@@ -560,7 +560,7 @@ func TestIngest_SampleSizeMax(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), "data.csv")
+			fp := filepath.Join(tu.TempDir(t), "data.csv")
 			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
 
 			tr := testrun.New(ctx, t, nil)
@@ -873,7 +873,7 @@ func TestIngest_Kind_UUID_Blank(t *testing.T) {
 		"6ba7b810-9dad-11d1-80b4-00c04fd430c8,Carol,50\n"
 
 	ctx := context.Background()
-	fp := filepath.Join(t.TempDir(), "uuid_blank.csv")
+	fp := filepath.Join(tu.TempDir(t), "uuid_blank.csv")
 	require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
 
 	tr := testrun.New(ctx, t, nil).Hush()
@@ -910,7 +910,7 @@ func TestIngest_Kind_UUID_EmptyAsNull(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const handle = "@uuid_empty"
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), "uuid_empty.csv")
+			fp := filepath.Join(tu.TempDir(t), "uuid_empty.csv")
 			require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
 
 			tr := testrun.New(ctx, t, nil).Hush()
@@ -973,7 +973,7 @@ func TestIngest_Kind_UUID_NoHeader(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), tc.file)
+			fp := filepath.Join(tu.TempDir(t), tc.file)
 			require.NoError(t, os.WriteFile(fp, []byte(tc.content), 0o600))
 
 			tr := testrun.New(ctx, t, nil).Hush()
@@ -997,7 +997,7 @@ func TestIngest_Kind_UUID_StaleCache(t *testing.T) {
 	const handle = "@uuid_stale"
 
 	ctx := context.Background()
-	fp := filepath.Join(t.TempDir(), "test_uuid.csv")
+	fp := filepath.Join(tu.TempDir(t), "test_uuid.csv")
 	b, err := os.ReadFile(filepath.Join("testdata", "test_uuid.csv"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(fp, b, 0o600))

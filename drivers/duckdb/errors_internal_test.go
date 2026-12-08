@@ -10,13 +10,14 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestErrw_NotExist verifies that DuckDB "does not exist" catalog errors for
 // each kind of object (table, view, schema) are mapped to driver.NotExistError
 // by errw.
 func TestErrw_NotExist(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	dbPath := filepath.Join(dir, "test.duckdb")
 	rawDB, err := sql.Open(dbDrvr, dbPath)
 	require.NoError(t, err)
@@ -53,7 +54,7 @@ func TestErrw_Nil(t *testing.T) {
 // TestErrw_PassThrough verifies that an error not matching any special-case
 // pattern (e.g. a syntax error) is wrapped but not classified as NotExistError.
 func TestErrw_PassThrough(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	dbPath := filepath.Join(dir, "test.duckdb")
 	rawDB, err := sql.Open(dbDrvr, dbPath)
 	require.NoError(t, err)

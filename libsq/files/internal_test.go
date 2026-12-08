@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // newInternalFiles constructs a *Files for white-box tests.
@@ -25,7 +26,7 @@ func newInternalFiles(t *testing.T) *Files {
 	lockFn := func(context.Context) (unlock func(), err error) {
 		return func() {}, nil
 	}
-	fs, err := New(ctx, nil, lockfile.LockFunc(lockFn), t.TempDir(), t.TempDir())
+	fs, err := New(ctx, nil, lockfile.LockFunc(lockFn), tu.TempDir(t), tu.TempDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	return fs
@@ -130,7 +131,7 @@ func TestFiles_CachedBackingSourceFor_IgnoresOldCache(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := newInternalFiles(t)
 
-	fp := filepath.Join(t.TempDir(), "data.csv")
+	fp := filepath.Join(tu.TempDir(t), "data.csv")
 	require.NoError(t, os.WriteFile(fp, []byte("a,b\n1,2\n"), 0o600))
 	src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: fp}
 

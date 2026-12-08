@@ -168,7 +168,7 @@ func (tr *TestRun) Reset() *TestRun {
 // removal on Windows.
 func (tr *TestRun) PipeStdin(content string) *TestRun {
 	tr.T.Helper()
-	f, err := os.CreateTemp(tr.T.TempDir(), "stdin")
+	f, err := os.CreateTemp(tu.TempDir(tr.T), "stdin")
 	require.NoError(tr.T, err)
 	tr.T.Cleanup(func() { _ = f.Close() })
 	_, err = f.WriteString(content)

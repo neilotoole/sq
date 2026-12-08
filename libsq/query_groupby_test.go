@@ -54,7 +54,7 @@ func TestQuery_groupby(t *testing.T) {
 			name:         "group_by/with_func/sqlite",
 			in:           `@sakila | .payment | _date("month", .payment_date):month, count(.payment_id):count | group_by(_date("month", .payment_date))`,
 			wantSQL:      `SELECT date('month', "payment_date") AS "month", count("payment_id") AS "count" FROM "payment" GROUP BY date('month', "payment_date")`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 1,
 		},
 		{

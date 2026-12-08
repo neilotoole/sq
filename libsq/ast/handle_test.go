@@ -42,6 +42,14 @@ func TestExtractHandles(t *testing.T) {
 			input: "@sakila_pg | .actor | join(@sakila_ms.film_actor, .actor_id)",
 			want:  []string{"@sakila_ms", "@sakila_pg"},
 		},
+		{
+			input: "@missing_first.actor | @missing_later",
+			want:  []string{"@missing_first", "@missing_later"},
+		},
+		{
+			input: "@b.actor | join(@a.film_actor, .actor_id)",
+			want:  []string{"@a", "@b"},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -51,4 +59,12 @@ func TestExtractHandles(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestExtractHandles_Empty verifies that a nil AST, or a query with no
+// handles, gives a non-nil empty slice, rather than nil or a panic in the
+// walker.
+func TestExtractHandles_Empty(t *testing.T) {
+	require.Equal(t, []string{}, ExtractHandles(nil))
+	require.Equal(t, []string{}, ExtractHandles(mustParse(t, ".actor | .first_name")))
 }

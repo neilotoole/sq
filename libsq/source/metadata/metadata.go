@@ -413,21 +413,167 @@ func (t *Table) PKCols() []*Column {
 // column that participates in multiple outgoing FK constraints —
 // unusual but valid SQL — keeps every entry.
 type Column struct { //nolint:govet // field alignment
-	Name         string    `json:"name" yaml:"name"`
-	Position     int64     `json:"position" yaml:"position"`
-	PrimaryKey   bool      `json:"primary_key" yaml:"primary_key"`
-	BaseType     string    `json:"base_type" yaml:"base_type"`
-	ColumnType   string    `json:"column_type" yaml:"column_type"`
-	Kind         kind.Kind `json:"kind" yaml:"kind"`
-	Nullable     bool      `json:"nullable" yaml:"nullable"`
-	DefaultValue string    `json:"default_value,omitempty" yaml:"default_value,omitempty"`
-	Comment      string    `json:"comment,omitempty" yaml:"comment,omitempty"`
+	// Name is the column's name, unquoted.
+	Name string `json:"name" yaml:"name"`
 
-	Identity      bool   `json:"identity,omitempty" yaml:"identity,omitempty"`
-	AutoIncrement bool   `json:"auto_increment,omitempty" yaml:"auto_increment,omitempty"`
-	Generated     bool   `json:"generated,omitempty" yaml:"generated,omitempty"`
+	// Position is the column's ordinal position in its table. It counts from
+	// 1, except on SQLite and rqlite, where it counts from 0. A document
+	// source, such as CSV or XLSX, gets the positions of the database it's
+	// ingested into: SQLite by default, so it counts from 0 too, unless the
+	// scratch source is set to a database that counts from 1. See #1570.
+	Position int64 `json:"position" yaml:"position"`
+
+	// PrimaryKey is true if the column is part of the table's primary key.
+	// Each column of a composite key has it set. The ClickHouse driver always
+	// reports false: a ClickHouse primary key doesn't enforce uniqueness.
+	PrimaryKey bool `json:"primary_key" yaml:"primary_key"`
+
+	// BaseType is the engine's bare type name, with no parameters or
+	// modifiers, in the same spelling and case as ColumnType. For a
+	// user-defined type, it is the type's own name. For example:
+	//
+	//	Engine      ColumnType                BaseType
+	//	Oracle      NUMBER(5,2)               NUMBER
+	//	SQL Server  varchar(16)               varchar
+	//	MySQL       tinyint unsigned          tinyint
+	//	ClickHouse  Decimal(5, 2)             Decimal
+	//	ClickHouse  LowCardinality(String)    String
+	//	Postgres    public.year               year
+	//
+	// Drivers are moving to this definition (#1491); a driver's values may
+	// differ until its change lands. See #1365.
+	BaseType string `json:"base_type" yaml:"base_type"`
+
+	// TypeSchema is the schema of a user-defined type, raw and unquoted. It
+	// is empty for built-in types. For a user-defined type, ColumnType is
+	// schema-qualified, and quoted where the engine requires it, so it is
+	// valid DDL whatever the session's schema search path. For example:
+	//
+	//	Engine      TypeSchema  BaseType     ColumnType
+	//	Postgres    public      year         public.year         (domain)
+	//	Postgres    public      mpaa_rating  public.mpaa_rating  (enum)
+	//	SQL Server  dbo         ssn          dbo.ssn             (alias type)
+	//
+	// No driver sets this yet (#1491). See #1365.
+	TypeSchema string `json:"type_schema,omitempty" yaml:"type_schema,omitempty"`
+
+	// ColumnType is the column's type as a native type expression the engine
+	// accepts in CREATE TABLE, as the catalog stores it, spelled as the
+	// engine's own DDL export spells it. For example:
+	//
+	//	Engine      ColumnType                        BaseType
+	//	Oracle      NUMBER(5,2)                       NUMBER
+	//	Oracle      VARCHAR2(45 CHAR)                 VARCHAR2
+	//	MySQL       int(5) unsigned zerofill          int
+	//	Postgres    timestamp(3) with time zone       timestamp
+	//	Postgres    public.year                       year
+	//	SQL Server  datetime2(7)                      datetime2
+	//	SQL Server  varchar(max)                      varchar
+	//	ClickHouse  LowCardinality(Nullable(String))  String
+	//	DuckDB      UTINYINT                          UTINYINT
+	//
+	// Drivers are moving to this definition (#1491); a driver's values may
+	// differ until its change lands. See #1365.
+	ColumnType string `json:"column_type" yaml:"column_type"`
+
+	// TypeParams holds the type's parameters and modifiers as fields. It is
+	// nil or empty when there are none, and omitted from output then. For
+	// example:
+	//
+	//	Engine      ColumnType                   TypeParams
+	//	Oracle      NUMBER(5,2)                  Precision 5, Scale 2
+	//	Oracle      NUMBER(5,-2)                 Precision 5, Scale -2
+	//	Oracle      NUMBER(*,0)                  PrecisionMax, Scale 0
+	//	Oracle      VARCHAR2(45 CHAR)            Length 45, LengthUnit "char"
+	//	Oracle      FLOAT(126)                   BinaryPrecision 126
+	//	SQL Server  varchar(max)                 LengthMax
+	//	SQL Server  datetime2(7)                 DatetimePrecision 7
+	//	MySQL       int(5) unsigned zerofill     DisplayWidth 5, Unsigned, Zerofill
+	//	Postgres    timestamp(3) with time zone  DatetimePrecision 3, TimeZone "with"
+	//	ClickHouse  DateTime64(3, 'UTC')         DatetimePrecision 3, TZName "UTC"
+	//	ClickHouse  LowCardinality(String)       LowCardinality
+	//	Postgres    integer                      nil
+	//
+	// For a type in its vocabulary, ColumnType can be rebuilt from BaseType
+	// and TypeParams, plus TypeSchema for a user-defined type and Nullable
+	// for ClickHouse, as in LowCardinality(Nullable(String)). The rebuild
+	// gives the canonical spelling; SQLite and rqlite keep the declared text,
+	// so ColumnType there can be a non-canonical spelling of the same type,
+	// such as DECIMAL(05,+02) for DECIMAL(5,2). A type outside the vocabulary
+	// has no TypeParams and can't be rebuilt.
+	//
+	// No driver sets this yet (#1491). See #1365.
+	//
+	//nolint:revive // revive doesn't recognize yaml omitzero yet
+	TypeParams *sqlz.TypeParams `json:"type_params,omitzero" yaml:"type_params,omitzero"`
+
+	// UnderlyingType is, for a user-defined type with an underlying built-in
+	// type (a Postgres domain, a SQL Server alias type), that built-in type,
+	// fully resolved: for a domain over another domain, it is the built-in
+	// type at the bottom. It is nil otherwise.
+	//
+	// Unlike BaseType and ColumnType, which are strings, UnderlyingType is an
+	// object, not a type name: it has its own BaseType and ColumnType, and
+	// TypeParams when the type has parameters. For example:
+	//
+	//	Engine      ColumnType          UnderlyingType
+	//	Postgres    public.year         integer
+	//	SQL Server  dbo.ssn             varchar(11), with TypeParams Length 11
+	//	Postgres    public.mpaa_rating  nil (an enum has no underlying type)
+	//	Postgres    integer             nil (a built-in type)
+	//
+	// No driver sets this yet (#1491). See #1365.
+	UnderlyingType *sqlz.TypeInfo `json:"underlying_type,omitempty" yaml:"underlying_type,omitempty"`
+
+	// Kind is sq's engine-independent kind of the column's data, such as
+	// int, text or datetime, derived from the column's type.
+	Kind kind.Kind `json:"kind" yaml:"kind"`
+
+	// Nullable is true if the column accepts NULL. The ClickHouse driver
+	// reports a LowCardinality(Nullable(T)) column as not nullable (#1388).
+	Nullable bool `json:"nullable" yaml:"nullable"`
+
+	// DefaultValue is the column's default, as the driver reports it from the
+	// catalog. On most engines it is SQL text, such as 4.99, 'G' or
+	// CURRENT_TIMESTAMP, but MySQL, and MariaDB before 10.2.7, report a string
+	// default unquoted, as G for DEFAULT 'G'. A column declared DEFAULT NULL
+	// can report NULL.
+	//
+	// It is empty when the column has no default, and the field is then
+	// omitted from output. A MySQL string default of '' is also empty, so it
+	// looks the same as no default.
+	//
+	// The Oracle driver doesn't report defaults yet, and on ClickHouse this
+	// also holds MATERIALIZED and ALIAS expressions (#1388). Drivers are
+	// moving to one definition (#1491).
+	DefaultValue string `json:"default_value,omitempty" yaml:"default_value,omitempty"`
+
+	// Comment is the column's comment, where the driver reports one.
+	Comment string `json:"comment,omitempty" yaml:"comment,omitempty"`
+
+	// Identity is true for an identity column: Postgres GENERATED ... AS
+	// IDENTITY, SQL Server IDENTITY, or Oracle GENERATED ... AS IDENTITY.
+	Identity bool `json:"identity,omitempty" yaml:"identity,omitempty"`
+
+	// AutoIncrement is true for a MySQL AUTO_INCREMENT column, or a SQLite or
+	// rqlite column declared with AUTOINCREMENT.
+	AutoIncrement bool `json:"auto_increment,omitempty" yaml:"auto_increment,omitempty"`
+
+	// Generated is true for a generated (computed) column, whose value the
+	// engine computes from an expression. GeneratedExpr holds that expression
+	// where the driver reports it. The ClickHouse driver doesn't set it for
+	// MATERIALIZED and ALIAS columns; see DefaultValue.
+	Generated bool `json:"generated,omitempty" yaml:"generated,omitempty"`
+
+	// GeneratedExpr is the expression of a generated column, as SQL text,
+	// where the driver reports it. It can be empty even when Generated is
+	// true.
 	GeneratedExpr string `json:"generated_expr,omitempty" yaml:"generated_expr,omitempty"`
-	Collation     string `json:"collation,omitempty" yaml:"collation,omitempty"`
+
+	// Collation is the column's collation name, such as utf8mb4_0900_ai_ci,
+	// where the driver reports one. The SQLite and rqlite drivers don't, even
+	// for a column declared with COLLATE.
+	Collation string `json:"collation,omitempty" yaml:"collation,omitempty"`
 }
 
 // Clone returns a deep copy of c. If c is nil, nil is returned.
@@ -437,20 +583,23 @@ func (c *Column) Clone() *Column {
 	}
 
 	return &Column{
-		Name:          c.Name,
-		Position:      c.Position,
-		PrimaryKey:    c.PrimaryKey,
-		BaseType:      c.BaseType,
-		ColumnType:    c.ColumnType,
-		Kind:          c.Kind,
-		Nullable:      c.Nullable,
-		DefaultValue:  c.DefaultValue,
-		Comment:       c.Comment,
-		Identity:      c.Identity,
-		AutoIncrement: c.AutoIncrement,
-		Generated:     c.Generated,
-		GeneratedExpr: c.GeneratedExpr,
-		Collation:     c.Collation,
+		Name:           c.Name,
+		Position:       c.Position,
+		PrimaryKey:     c.PrimaryKey,
+		BaseType:       c.BaseType,
+		TypeSchema:     c.TypeSchema,
+		ColumnType:     c.ColumnType,
+		TypeParams:     c.TypeParams.Clone(),
+		UnderlyingType: c.UnderlyingType.Clone(),
+		Kind:           c.Kind,
+		Nullable:       c.Nullable,
+		DefaultValue:   c.DefaultValue,
+		Comment:        c.Comment,
+		Identity:       c.Identity,
+		AutoIncrement:  c.AutoIncrement,
+		Generated:      c.Generated,
+		GeneratedExpr:  c.GeneratedExpr,
+		Collation:      c.Collation,
 	}
 }
 

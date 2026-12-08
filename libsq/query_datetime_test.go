@@ -15,7 +15,7 @@ func TestQuery_datetime(t *testing.T) {
 			name:         "datetime/strftime/sqlite",
 			in:           `@sakila | .payment | _strftime("%m", .payment_date)`,
 			wantSQL:      `SELECT strftime('%m', "payment_date") AS "strftime(""%m"",.payment_date)" FROM "payment"`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: sakila.TblPaymentCount,
 		},
 		{

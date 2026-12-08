@@ -15,6 +15,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // errWriter always fails Write.
@@ -32,7 +33,7 @@ func TestSum(t *testing.T) {
 }
 
 func TestChecksums(t *testing.T) {
-	f, err := os.CreateTemp(t.TempDir(), "sq-test-*")
+	f, err := os.CreateTemp(tu.TempDir(t), "sq-test-*")
 	require.NoError(t, err)
 	_, err = io.WriteString(f, "huzzah")
 	require.NoError(t, err)
@@ -92,7 +93,7 @@ func TestWrite_error(t *testing.T) {
 }
 
 func TestWriteFile_and_ReadFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "checksums.txt")
+	path := filepath.Join(tu.TempDir(t), "checksums.txt")
 	require.NoError(t, checksum.WriteFile(path, "3610a686", "file.txt"))
 
 	got, err := checksum.ReadFile(path)
@@ -108,7 +109,7 @@ func TestWriteFile_and_ReadFile(t *testing.T) {
 
 func TestWriteFile_error(t *testing.T) {
 	// Parent dir doesn't exist, so the file can't be created.
-	path := filepath.Join(t.TempDir(), "no_such_dir", "checksums.txt")
+	path := filepath.Join(tu.TempDir(t), "no_such_dir", "checksums.txt")
 	require.Error(t, checksum.WriteFile(path, "abc", "f.txt"))
 }
 
@@ -122,7 +123,7 @@ func TestWriteFile_writeError(t *testing.T) {
 }
 
 func TestReadFile_notExist(t *testing.T) {
-	_, err := checksum.ReadFile(filepath.Join(t.TempDir(), "nope.txt"))
+	_, err := checksum.ReadFile(filepath.Join(tu.TempDir(t), "nope.txt"))
 	require.Error(t, err)
 }
 
@@ -164,13 +165,13 @@ func TestRead(t *testing.T) {
 }
 
 func TestForFile_notExist(t *testing.T) {
-	_, err := checksum.ForFile(filepath.Join(t.TempDir(), "nope"))
+	_, err := checksum.ForFile(filepath.Join(tu.TempDir(t), "nope"))
 	require.Error(t, err)
 }
 
 func TestForFile_dir(t *testing.T) {
 	// A directory is a valid target (IsDir branch).
-	sum, err := checksum.ForFile(t.TempDir())
+	sum, err := checksum.ForFile(tu.TempDir(t))
 	require.NoError(t, err)
 	require.NotEmpty(t, sum)
 }

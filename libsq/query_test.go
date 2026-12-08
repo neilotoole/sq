@@ -57,6 +57,74 @@ func TestOracleSQL(t *testing.T) {
 // It is used to specify a string for a specific driver.
 type driverMap map[drivertype.Type]string
 
+// get returns m's string for driver type typ. If m has none for typ, but typ
+// inherits another type's test expectations (see inheritedDriverType), it
+// returns m's string for that type, if any.
+func (m driverMap) get(typ drivertype.Type) (string, bool) {
+	if v, ok := m[typ]; ok {
+		return v, true
+	}
+	if parent, ok := inheritedDriverType[typ]; ok {
+		v, ok := m[parent]
+		return v, ok
+	}
+	return "", false
+}
+
+// TestDriverMapGet verifies that rqlite inherits a driverMap's SQLite entry,
+// unless the map has an rqlite entry, and that no other type inherits it.
+//
+//nolint:exhaustive
+func TestDriverMapGet(t *testing.T) {
+	m := driverMap{drivertype.SQLite: "sl3", drivertype.Pg: "pg"}
+	got, ok := m.get(drivertype.Rqlite)
+	require.True(t, ok)
+	require.Equal(t, "sl3", got)
+
+	_, ok = m.get(drivertype.DuckDB)
+	require.False(t, ok)
+
+	m[drivertype.Rqlite] = "rq"
+	got, ok = m.get(drivertype.Rqlite)
+	require.True(t, ok)
+	require.Equal(t, "rq", got)
+
+	_, ok = driverMap{drivertype.Pg: "pg"}.get(drivertype.Rqlite)
+	require.False(t, ok)
+}
+
+// TestRunsFor verifies that a test case with no onlyFor runs on every type,
+// and that one with onlyFor runs only on the types it lists: rqlite doesn't
+// inherit SQLite's entry.
+func TestRunsFor(t *testing.T) {
+	require.True(t, runsFor(nil, drivertype.Rqlite))
+	require.True(t, runsFor([]drivertype.Type{drivertype.Rqlite}, drivertype.Rqlite))
+	require.True(t, runsFor([]drivertype.Type{drivertype.SQLite, drivertype.Rqlite}, drivertype.SQLite))
+	require.False(t, runsFor([]drivertype.Type{drivertype.SQLite}, drivertype.Rqlite))
+	require.False(t, runsFor([]drivertype.Type{drivertype.Rqlite}, drivertype.SQLite))
+	require.False(t, runsFor([]drivertype.Type{drivertype.Pg}, drivertype.Rqlite))
+}
+
+// inheritedDriverType maps a driver type to the type whose test expectations
+// it inherits: a test case's override or per-driver sink value for the parent
+// type also applies to the child, unless the case has an entry for the child
+// itself. rqlite runs SQLite, and renders SLQ as the sqlite3 driver does (see
+// drivers/rqlite/render.go), so it inherits SQLite's. A test case's onlyFor
+// isn't inherited: see runsFor.
+var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhaustive // only types that inherit
+	drivertype.Rqlite: drivertype.SQLite,
+}
+
+// runsFor reports whether a test case whose onlyFor field is onlyFor runs on
+// driver type typ: onlyFor is empty, or lists typ. Unlike expected values,
+// onlyFor isn't inherited (see inheritedDriverType): rqlite's SQLite build
+// differs from sq's, lacking the math functions and ICU, for example, so a
+// SQLite-only test case doesn't necessarily hold on rqlite. A case that does
+// lists both.
+func runsFor(onlyFor []drivertype.Type, typ drivertype.Type) bool {
+	return len(onlyFor) == 0 || slices.Contains(onlyFor, typ)
+}
+
 // queryTestCase is used to test libsq's rendering of SLQ into SQL.
 // It is probably the most important test struct in the codebase.
 type queryTestCase struct {
@@ -92,7 +160,8 @@ type queryTestCase struct {
 
 	// override allows an alternative "wantSQL" for a specific driver type.
 	// For example, MySQL uses backtick as the quote char, so it needs
-	// a separate wantSQL string.
+	// a separate wantSQL string. rqlite uses the SQLite entry, unless it
+	// has its own: see inheritedDriverType.
 	override driverMap
 
 	// mysqlAvgVersionSQL indicates that the mysql entry in wantSQL/override
@@ -105,6 +174,7 @@ type queryTestCase struct {
 
 	// onlyFor indicates that this test should only run on sources of
 	// the specified types. When empty, the test is executed on all types.
+	// Unlike override, a SQLite entry doesn't apply to rqlite: see runsFor.
 	onlyFor []drivertype.Type
 
 	// skipExec indicates that the resulting query should not be executed.
@@ -181,7 +251,7 @@ func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 // doExecQueryTestCase is called by execQueryTestCase to
 // execute a queryTestCase. This function should not be called
 // directly by test functions. The query is executed for each
-// of the sources in sakila.SQLLatest. To do so, the first
+// of the sources in sakila.SQLAll, rqlite included. To do so, the first
 // occurrence of the string "@sakila." is replaced with the
 // actual handle of each source. E.g:
 //
@@ -191,17 +261,17 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 	th := testh.New(t)
 	var handles []string
-	for _, handle := range sakila.SQLLatest() {
-		if th.SourceConfigured(handle) {
-			handles = append(handles, handle)
+	for _, handle := range sakila.SQLAll() {
+		if reason := th.SourceSkipReason(handle); reason != "" {
+			t.Logf("Skipping source %s because %s", handle, reason)
 		} else {
-			t.Logf("Skipping because source %s is not configured", handle)
+			handles = append(handles, handle)
 		}
 	}
 
 	coll := th.NewCollection(handles...)
 	for _, src := range coll.Sources() {
-		if len(tc.onlyFor) > 0 && !slices.Contains(tc.onlyFor, src.Type) {
+		if !runsFor(tc.onlyFor, src.Type) {
 			continue
 		}
 
@@ -210,15 +280,15 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			in := strings.Replace(tc.in, "@sakila", src.Handle, 1)
 			for _, handle := range testh.ExtractHandlesFromQuery(t, tc.in, false) {
-				if !testh.New(t).SourceConfigured(handle) {
-					t.Skipf("Skipping because source %s is not configured", handle)
+				if reason := testh.New(t).SourceSkipReason(handle); reason != "" {
+					t.Skipf("Skipping because %s", reason)
 					return
 				}
 			}
 
 			t.Logf("QUERY:\n\n%s\n\n", in)
 			want := tc.wantSQL
-			if overrideWant, ok := tc.override[src.Type]; ok {
+			if overrideWant, ok := tc.override.get(src.Type); ok {
 				want = overrideWant
 			} else if want != "" && src.Type == drivertype.Oracle {
 				// Multi-source queries execute on the scratch database
@@ -350,14 +420,15 @@ func assertSinkColValue(coli int, val any) SinkTestFunc {
 // record value as a decimal.Decimal, and a pre-formatted string is also accepted
 // defensively. A driver listed in perDriver uses its override value instead of
 // want, covering backends like SQLite/rqlite that compute decimal sums in
-// floating point and so surface a drifted value. See issue #839.
+// floating point and so surface a drifted value. rqlite uses the SQLite entry,
+// unless it has its own: see inheritedDriverType. See issue #839.
 //
 //nolint:unparam // coli is kept for parity with the assertSinkCol family.
 func assertSinkColDecimal(coli int, want string, perDriver driverMap) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()
 		w := want
-		if override, ok := perDriver[sink.SrcType]; ok {
+		if override, ok := perDriver.get(sink.SrcType); ok {
 			w = override
 		}
 		require.Equal(tb, kind.Decimal, sink.RecMeta[coli].Kind(),

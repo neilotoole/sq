@@ -78,7 +78,7 @@ func chdirNew(t *testing.T, dirName string) string {
 	t.Helper()
 	tu.SkipWindowsIf(t, strings.Contains(dirName, ":"),
 		"dir name %q contains ':', which is invalid in a Windows path component", dirName)
-	dir := filepath.Join(t.TempDir(), dirName)
+	dir := filepath.Join(tu.TempDir(t), dirName)
 	require.NoError(t, os.Mkdir(dir, 0o750))
 	t.Chdir(dir)
 	cwd, err := os.Getwd()
@@ -124,7 +124,7 @@ func TestAbs_PreservesUserTypedBytes(t *testing.T) {
 	t.Run("absolute path untouched", func(t *testing.T) {
 		// An absolute typed path contains no cwd-derived bytes: every
 		// byte is the user's, so nothing is escaped.
-		loc := filepath.Join(t.TempDir(), "q$$exports", "file.csv")
+		loc := filepath.Join(tu.TempDir(t), "q$$exports", "file.csv")
 		require.Equal(t, loc, location.Abs(loc))
 	})
 }

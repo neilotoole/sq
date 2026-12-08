@@ -67,6 +67,19 @@ linters:
       check:
         - switch
         - mapliteral
+    forbidigo:
+      # Type analysis resolves t.TempDir() to testing.T.TempDir, whatever the
+      # receiver is named.
+      analyze-types: true
+      forbid:
+        # forbidigo's default pattern, which setting forbid replaces.
+        - pattern: ^(fmt\.Print(|f|ln)|print|println)$
+        # The stdlib TempDir registers its removal cleanup on first call. When
+        # that's after testh.New, the dir is removed before the Helper closes
+        # its grips, which fails on Windows if a file in the dir is open
+        # (#1587). tu.TempDir is removed after the Helper closes (#1591).
+        - pattern: ^testing\.(T|B|F|TB)\.TempDir$
+          msg: use tu.TempDir
     funlen:
       lines: 175
       statements: 100

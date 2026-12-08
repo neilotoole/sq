@@ -668,7 +668,7 @@ func TestIngestSampleSkipsBlankRows(t *testing.T) {
 	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{1}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A4", &[]any{10}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A5", &[]any{9}))
-	fp := filepath.Join(t.TempDir(), "blank_row.xlsx")
+	fp := filepath.Join(tu.TempDir(t), "blank_row.xlsx")
 	require.NoError(t, xf.SaveAs(fp))
 
 	ctx := context.Background()
@@ -746,7 +746,7 @@ func TestIngestLateValue(t *testing.T) {
 					require.NoError(t, xf.SetCellValue(sheet, cell, v))
 				}
 			}
-			fp := filepath.Join(t.TempDir(), "late.xlsx")
+			fp := filepath.Join(tu.TempDir(t), "late.xlsx")
 			require.NoError(t, xf.SaveAs(fp))
 
 			wantKinds, wantData := ingestXLSXKindsData(t, fp, sheet, 0)
@@ -878,7 +878,7 @@ func TestIngestLeadingBlankRows(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, xf.SetSheetRow(sheet, cell, &row))
 			}
-			fp := filepath.Join(t.TempDir(), "leading_blank.xlsx")
+			fp := filepath.Join(tu.TempDir(t), "leading_blank.xlsx")
 			require.NoError(t, xf.SaveAs(fp))
 
 			if tc.formatted {
@@ -942,7 +942,7 @@ func TestIngestKindUUID(t *testing.T) {
 	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"id", "name", "age"}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{upper1, "Alice", 30}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{upper2, "Bob", 40}))
-	fp := filepath.Join(t.TempDir(), "uuid.xlsx")
+	fp := filepath.Join(tu.TempDir(t), "uuid.xlsx")
 	require.NoError(t, xf.SaveAs(fp))
 
 	ctx := context.Background()
@@ -988,7 +988,7 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"local-key", "Alice"}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{uuid1, "Bob"}))
 	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{uuid2, "Cara"}))
-	fp := filepath.Join(t.TempDir(), "uuid_noheader.xlsx")
+	fp := filepath.Join(tu.TempDir(t), "uuid_noheader.xlsx")
 	require.NoError(t, xf.SaveAs(fp))
 
 	ctx := context.Background()
@@ -1024,7 +1024,7 @@ func TestIngestKindUUIDNonUUIDText(t *testing.T) {
 	// SetCellStr stores 00123 as a string cell, so excelize doesn't turn
 	// it into the number 123.
 	require.NoError(t, xf.SetCellStr(sheet, "A2", "00123"))
-	fp := filepath.Join(t.TempDir(), "uuid_nonuuid.xlsx")
+	fp := filepath.Join(tu.TempDir(t), "uuid_nonuuid.xlsx")
 	require.NoError(t, xf.SaveAs(fp))
 
 	ctx := context.Background()

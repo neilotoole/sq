@@ -17,6 +17,8 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/testh/proj"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestCmd_LogValue_RedactsEnv verifies that logging a [execz.Cmd] does not
@@ -156,7 +158,7 @@ func TestExec_NilStreamsDefault(t *testing.T) {
 // context, NewFilesizeCounter returns a no-op bar, so this checks the branch
 // is wired up and Stop is safe.
 func TestExec_DefaultProgressBar(t *testing.T) {
-	f, err := os.CreateTemp(t.TempDir(), "stdout-*.txt")
+	f, err := os.CreateTemp(tu.TempDir(t), "stdout-*.txt")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 
@@ -214,7 +216,7 @@ func TestExec_Error(t *testing.T) {
 // to start (not an *exec.ExitError), ExitCode reports -1.
 func TestExec_StartFailure_ExitCodeMinusOne(t *testing.T) {
 	cmd := &execz.Cmd{
-		Name:      filepath.Join(t.TempDir(), "definitely-not-a-real-binary"),
+		Name:      filepath.Join(tu.TempDir(t), "definitely-not-a-real-binary"),
 		Stdout:    &bytes.Buffer{},
 		Stderr:    &bytes.Buffer{},
 		ErrPrefix: "launch failed",
@@ -232,7 +234,7 @@ func TestExec_StartFailure_ExitCodeMinusOne(t *testing.T) {
 // success. NoProgress is left false to exercise the filesize-counter wiring
 // (with no progress in the context, the counter is a no-op).
 func TestExec_UsesOutputFile_Success(t *testing.T) {
-	outFile := filepath.Join(t.TempDir(), "dump.sql")
+	outFile := filepath.Join(tu.TempDir(t), "dump.sql")
 	require.NoError(t, os.WriteFile(outFile, []byte("stale data that must be gone"), 0o600))
 
 	cmd := helperCmd(t, helperControl{outFile: outFile, outFileContent: "fresh dump output"})
@@ -251,7 +253,7 @@ func TestExec_UsesOutputFile_Success(t *testing.T) {
 // TestExec_UsesOutputFile_RemovedOnError verifies the deferred cleanup: when a
 // command using an output file fails, the (partial) output file is removed.
 func TestExec_UsesOutputFile_RemovedOnError(t *testing.T) {
-	outFile := filepath.Join(t.TempDir(), "dump.sql")
+	outFile := filepath.Join(tu.TempDir(t), "dump.sql")
 
 	cmd := helperCmd(t, helperControl{
 		outFile:        outFile,
@@ -322,16 +324,20 @@ func helperCmd(t *testing.T, ctrl helperControl) *execz.Cmd {
 	// Inherit the real environment so the re-executed test binary has
 	// everything it needs (e.g. SystemRoot on Windows), optionally dropping
 	// PATH, then append the control vars that drive the helper.
+	//
+	// SQ_ROOT is always dropped. This test binary imports tu, so proj's init
+	// has set SQ_ROOT in this process. The helper runs that init too, and if
+	// it inherited SQ_ROOT it would print a warning that SQ_ROOT is set,
+	// polluting the stderr that tests assert on.
 	base := os.Environ()
-	if ctrl.stripPath {
-		filtered := base[:0:0]
-		for _, e := range base {
-			if !strings.HasPrefix(e, "PATH=") {
-				filtered = append(filtered, e)
-			}
+	filtered := base[:0:0]
+	for _, e := range base {
+		if strings.HasPrefix(e, proj.EnvRoot+"=") || (ctrl.stripPath && strings.HasPrefix(e, "PATH=")) {
+			continue
 		}
-		base = filtered
+		filtered = append(filtered, e)
 	}
+	base = filtered
 
 	return &execz.Cmd{
 		Name: testExe(t),

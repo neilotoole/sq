@@ -487,7 +487,7 @@ func TestAbsTemplatePath_RootedNoVolume_Windows(t *testing.T) {
 		t.Skip("rooted-no-volume paths exist only on Windows")
 	}
 
-	dir := filepath.Join(t.TempDir(), "q$exports")
+	dir := filepath.Join(tu.TempDir(t), "q$exports")
 	require.NoError(t, os.Mkdir(dir, 0o750))
 	t.Chdir(dir)
 	cwd, err := os.Getwd()

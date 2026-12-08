@@ -155,7 +155,7 @@ func TestFiles_CacheClearAll_TempDirUnusable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 
 	// Real, writable workspace, created before TMPDIR is clobbered.
-	work := t.TempDir()
+	work := tu.TempDir(t)
 	cacheDir := filepath.Join(work, "cache")
 	tmpDir := filepath.Join(work, "ftmp")
 	require.NoError(t, os.MkdirAll(cacheDir, 0o700))
@@ -230,7 +230,7 @@ func TestFiles_CacheClearAll_RemovesStrayDeadCache(t *testing.T) {
 func TestFiles_CacheClearAll_StrayCleanupGlobMetacharParent(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 
-	base := t.TempDir()
+	base := tu.TempDir(t)
 	// Parent dir name contains a glob metacharacter.
 	parent := filepath.Join(base, "weird[name]")
 	cacheDir := filepath.Join(parent, "cache")

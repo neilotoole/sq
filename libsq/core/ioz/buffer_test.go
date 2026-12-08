@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestNewDefaultBuffer(t *testing.T) {
@@ -41,7 +42,7 @@ func TestNewDefaultBuffer(t *testing.T) {
 
 func TestNewBuffers_invalidDir(t *testing.T) {
 	// A path whose parent is a regular file cannot be created as a dir.
-	f := filepath.Join(t.TempDir(), "afile")
+	f := filepath.Join(tu.TempDir(t), "afile")
 	require.NoError(t, ioz.WriteFileAtomic(f, []byte("x"), ioz.RWPerms))
 
 	_, err := ioz.NewBuffers(filepath.Join(f, "subdir"), 8)
@@ -49,7 +50,7 @@ func TestNewBuffers_invalidDir(t *testing.T) {
 }
 
 func TestBuffers_NewMem2Disk_inMemory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	bufs, err := ioz.NewBuffers(dir, 1024)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bufs.Close()) })
@@ -69,7 +70,7 @@ func TestBuffers_NewMem2Disk_inMemory(t *testing.T) {
 }
 
 func TestBuffers_NewMem2Disk_spillToDisk(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	const memBufSize = 16
 	bufs, err := ioz.NewBuffers(dir, memBufSize)
 	require.NoError(t, err)
@@ -103,7 +104,7 @@ func TestBuffers_NewMem2Disk_spillToDisk(t *testing.T) {
 }
 
 func TestBuffers_NewMem2Disk_closeWithoutRead(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	bufs, err := ioz.NewBuffers(dir, 1024)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bufs.Close()) })
@@ -117,7 +118,7 @@ func TestBuffers_NewMem2Disk_closeWithoutRead(t *testing.T) {
 }
 
 func TestBuffers_Close_removesDir(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	bufs, err := ioz.NewBuffers(dir, 8)
 	require.NoError(t, err)
 	require.True(t, ioz.DirExists(dir))
@@ -127,7 +128,7 @@ func TestBuffers_Close_removesDir(t *testing.T) {
 }
 
 func TestBuffers_NewMem2Disk_noFileUntilSpill(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	bufs, err := ioz.NewBuffers(dir, 64)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bufs.Close()) })
@@ -153,7 +154,7 @@ func TestBuffers_NewMem2Disk_noFileUntilSpill(t *testing.T) {
 }
 
 func TestBuffers_NewMem2Disk_spillErrorSurfaced(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	bufs, err := ioz.NewBuffers(dir, 16)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bufs.Close()) })
@@ -177,7 +178,7 @@ func TestBuffers_NewMem2Disk_spillErrorSurfaced(t *testing.T) {
 }
 
 func TestBuffer_postCloseSafe(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	bufs, err := ioz.NewBuffers(dir, 16)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bufs.Close()) })
@@ -213,7 +214,7 @@ func TestBuffer_postCloseSafe(t *testing.T) {
 }
 
 func TestBuffers_multipleBuffers(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "bufs")
+	dir := filepath.Join(tu.TempDir(t), "bufs")
 	bufs, err := ioz.NewBuffers(dir, 4)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bufs.Close()) })

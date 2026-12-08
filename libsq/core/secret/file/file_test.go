@@ -11,11 +11,12 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/file"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func write(t *testing.T, contents string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	p := filepath.Join(dir, "secret")
 	require.NoError(t, os.WriteFile(p, []byte(contents), 0o600))
 	return p
@@ -66,7 +67,7 @@ func TestResolver_InternalNewlinesPreserved(t *testing.T) {
 }
 
 func TestResolver_MissingFile(t *testing.T) {
-	_, err := file.NewResolver().Resolve(context.Background(), filepath.Join(t.TempDir(), "no-such-file"))
+	_, err := file.NewResolver().Resolve(context.Background(), filepath.Join(tu.TempDir(t), "no-such-file"))
 	require.ErrorIs(t, err, secret.ErrNotFound)
 }
 
@@ -83,7 +84,7 @@ func TestResolver_EmptyFile(t *testing.T) {
 // os.UserHomeDir consults different env vars per-OS.
 func fakeHome(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	return dir

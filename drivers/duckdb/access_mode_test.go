@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestApplyReadOnlyToLocation(t *testing.T) {
@@ -193,7 +194,7 @@ func TestExplicitAccessMode(t *testing.T) {
 // cleanly because DuckDB READ_ONLY requires an existing file. We assert
 // the file was NOT created (which would happen under READ_WRITE).
 func TestDoOpen_HonorsReadOnlyContext(t *testing.T) {
-	tmp := filepath.Join(t.TempDir(), "doesnotexist.duckdb")
+	tmp := filepath.Join(tu.TempDir(t), "doesnotexist.duckdb")
 	src := &source.Source{
 		Handle:   "@test_ro",
 		Type:     drivertype.DuckDB,
@@ -217,7 +218,7 @@ func TestDoOpen_HonorsReadOnlyContext(t *testing.T) {
 // wiring: "sq ping" passes ModeReadOnly precisely so a ping never creates or
 // write-locks the file (whereas "sq add" pings ModeReadWrite and does create).
 func TestPing_ReadOnly_MissingFile(t *testing.T) {
-	tmp := filepath.Join(t.TempDir(), "doesnotexist.duckdb")
+	tmp := filepath.Join(tu.TempDir(t), "doesnotexist.duckdb")
 	src := &source.Source{
 		Handle:   "@test_ping_ro",
 		Type:     drivertype.DuckDB,
