@@ -58,7 +58,11 @@ type ParseIssue struct {
 	// antlrErrorListener.String(), which parseSLQ logs at debug level.
 	stage string
 
-	// Token is the text of the offending token, or "" for lexer errors.
+	// Token is the offending text. For a parser error, it's the offending
+	// token's text. For a lexer error, it's the run of characters that no
+	// token accepts, such as "日本" in ".日本"; or, when the characters are
+	// fine on their own, the first character of the token that failed, such
+	// as "." in ". x".
 	Token string
 
 	// Msg is the sq-flavored human-friendly message.

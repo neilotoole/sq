@@ -97,6 +97,14 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 			in:          "日",
 			wantContain: `invalid catalog.schema "日": unexpected '日'`,
 		},
+		{
+			in:          "日本",
+			wantContain: `invalid catalog.schema "日本": unexpected '日本'`,
+		},
+		{
+			in:          "sales.日本",
+			wantContain: `invalid catalog.schema "sales.日本": unexpected '日本'`,
+		},
 	}
 
 	for i, tc := range testCases {
