@@ -250,17 +250,6 @@ func TestRecordDifferExec_WriteHunkPanicNoDoubleSeal(t *testing.T) {
 // resolves indices via pkColIndexes exactly as production does.
 func collectPairs(t *testing.T, keyIdxs []int, left, right []record.Record) []record.Pair {
 	t.Helper()
-	rs1 := &dbResults{recCh: make(chan record.Record, len(left)+1), opened: make(chan struct{})}
-	rs2 := &dbResults{recCh: make(chan record.Record, len(right)+1), opened: make(chan struct{})}
-	for _, r := range left {
-		rs1.recCh <- r
-	}
-	rs1.recCh <- nil // end-of-data sentinel used by the collation loop
-	for _, r := range right {
-		rs2.recCh <- r
-	}
-	rs2.recCh <- nil
-
 	// Build a record.Meta with one named column per record position, so
 	// pkColIndexes(recMeta, pkColNames) resolves back to keyIdxs.
 	nCols := 0
@@ -275,11 +264,19 @@ func collectPairs(t *testing.T, keyIdxs []int, left, right []record.Record) []re
 		names[i] = fmt.Sprintf("col%d", i)
 		rm[i] = newFieldMeta(names[i])
 	}
-	rs1.recMeta = rm
-	rs2.recMeta = rm
-	// Signal that recMeta is ready, mimicking dbResults.Open.
-	close(rs1.opened)
-	close(rs2.opened)
+	// Deliver the records as the query engine does.
+	newResults := func(recs []record.Record) *dbResults {
+		rs := newDBResults(len(recs), nil)
+		recCh, _, err := rs.Open(context.Background(), nil, rm)
+		require.NoError(t, err)
+		for _, r := range recs {
+			recCh <- r
+		}
+		close(recCh)
+		rs.finish(nil)
+		return rs
+	}
+	rs1, rs2 := newResults(left), newResults(right)
 
 	pkColNames := make([]string, len(keyIdxs))
 	for i, idx := range keyIdxs {
@@ -951,5 +948,116 @@ func TestDBResultsNext(t *testing.T) {
 				require.ErrorIs(t, err, tc.queryErr)
 			}
 		})
+	}
+
+	// The query engine closes recCh before the query returns. Until it has,
+	// the closed recCh isn't the end of the data, so next waits, here until
+	// ctx is done.
+	t.Run("closed_before_return", func(t *testing.T) {
+		rs := newDBResults(1, nil)
+		recCh, _, err := rs.Open(context.Background(), nil, rm)
+		require.NoError(t, err)
+		close(recCh)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		got, err := rs.next(ctx)
+		require.Nil(t, got)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		rs.finish(errQuery)
+		_, err = rs.next(context.Background())
+		require.ErrorIs(t, err, errQuery)
+	})
+}
+
+// TestCollationNeeds pins the rule for when the collation is certain to read
+// past the first sent records of a side.
+func TestCollationNeeds(t *testing.T) {
+	testCases := []struct {
+		stopAfter int
+		keyed     bool
+		sent      int
+		want      bool
+	}{
+		{stopAfter: 0, keyed: false, sent: 100, want: true},
+		{stopAfter: 0, keyed: true, sent: 100, want: true},
+		{stopAfter: 3, keyed: true, sent: 0, want: true},
+		{stopAfter: 3, keyed: true, sent: 1, want: false},
+		{stopAfter: 3, keyed: false, sent: 0, want: true},
+		{stopAfter: 3, keyed: false, sent: 3, want: true},
+		{stopAfter: 3, keyed: false, sent: 4, want: false},
+	}
+	for _, tc := range testCases {
+		name := fmt.Sprintf("stop%d_keyed%t_sent%d", tc.stopAfter, tc.keyed, tc.sent)
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, collationNeeds(tc.stopAfter, tc.keyed)(tc.sent))
+		})
+	}
+}
+
+// TestDBResultsPeer verifies that next and waitOpen, while they wait for one
+// side, return the other side's query error if the collation is certain to
+// need the read that failed, and otherwise keep waiting. See #1602.
+func TestDBResultsPeer(t *testing.T) {
+	rm := record.Meta{newFieldMeta("id")}
+	errPeer := errz.New("peer query failed")
+
+	testCases := []struct {
+		name      string
+		stopAfter int
+		keyed     bool
+		peerSent  int  // Records the peer sent before it failed.
+		peerOpen  bool // The peer's query invoked Open.
+		wantPeer  bool // The wait returns the peer's error.
+	}{
+		{name: "not_opened", stopAfter: 1, keyed: true, wantPeer: true},
+		{name: "opened_none_sent", stopAfter: 1, keyed: true, peerOpen: true, wantPeer: true},
+		{name: "keyed_sent", stopAfter: 1, keyed: true, peerOpen: true, peerSent: 1},
+		{name: "positional_sent_within_stop", stopAfter: 1, peerOpen: true, peerSent: 1, wantPeer: true},
+		{name: "positional_sent_beyond_stop", stopAfter: 1, peerOpen: true, peerSent: 2},
+		{name: "no_stop", keyed: true, peerOpen: true, peerSent: 5, wantPeer: true},
+	}
+
+	for _, tc := range testCases {
+		for _, opened := range []bool{false, true} {
+			name := tc.name + "/waitOpen"
+			if opened {
+				name = tc.name + "/next"
+			}
+			t.Run(name, func(t *testing.T) {
+				rs, peer := newDBResults(1, nil), newDBResults(tc.peerSent, nil)
+				pairResults(rs, peer, collationNeeds(tc.stopAfter, tc.keyed))
+				if opened {
+					_, _, err := rs.Open(context.Background(), nil, rm)
+					require.NoError(t, err)
+				}
+				if tc.peerOpen {
+					recCh, _, err := peer.Open(context.Background(), nil, rm)
+					require.NoError(t, err)
+					for i := range tc.peerSent {
+						recCh <- record.Record{int64(i)}
+					}
+					close(recCh)
+				}
+				peer.finish(errPeer)
+
+				// rs's query never sends or returns, so the wait ends with
+				// the peer's error, or when ctx is done.
+				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				defer cancel()
+				var err error
+				if opened {
+					_, err = rs.next(ctx)
+				} else {
+					err = rs.waitOpen(ctx)
+				}
+				if tc.wantPeer {
+					require.ErrorIs(t, err, errPeer)
+					return
+				}
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			})
+		}
 	}
 }

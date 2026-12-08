@@ -274,6 +274,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	errCh := make(chan error)
 	rs1 := newDBResults(recBufSize, errCh)
 	rs2 := newDBResults(recBufSize, errCh)
+	pairResults(rs1, rs2, collationNeeds(cfg.StopAfter, pkColNames != nil))
 
 	// wg tracks the goroutines below that do the diff's work. diffTableData
 	// returns only once they're done, so that none of them outlives the differ:
@@ -302,11 +303,12 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 
 	// query executes the data query for td, sending the records to rs, and then
 	// hands the query's error, if any, to rs. The collation reports the error
-	// when it reads past the last record the query sent. With --stop, the
-	// collation could stop before then, which makes the error moot, so the
-	// query cancels the diff itself only if the error is certain to be
-	// reported. Otherwise whether the error is reported would depend on which
-	// goroutine gets there first. See #1602.
+	// when it reads past the last record the query sent, or sooner if it's
+	// certain to (see pairResults). With --stop, the collation could stop
+	// before then, which makes the error moot, so the query cancels the diff
+	// itself only if the error is certain to be reported. Otherwise whether
+	// the error is reported would depend on which goroutine gets there first.
+	// See #1602.
 	query := func(td source.Table, rs *dbResults, side *sideListing) {
 		err := libsq.ExecSLQ(dbCtx, newQC(), dataQuery(td, pkColNames), rs)
 		switch {
@@ -325,20 +327,24 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		default:
 			// The query failed, possibly before it executed.
 			err = wrapNotExist(ctx, err, td, side)
+			if cfg.StopAfter > 0 && rs.isOpened() {
+				// The collation may stop before it needs the record that
+				// failed, so it decides whether to report the error, and logs
+				// it if it does.
+				log.Debug("Diff: query failed", lga.Table, td.String(), lga.Err, err)
+				break
+			}
+			// The collation is certain to report the error: with --stop 0, it
+			// reads to the end, and if the query sent no records, it reads
+			// this side before it pairs a record, so before it could stop.
+			// Cancel the diff now, rather than when the collation gets to the
+			// error, which could be busy with the other side.
 			if !errz.IsErrContext(err) {
 				// No need to generate logs for context errors; the cause will be
 				// logged elsewhere.
 				log.Error("Error executing query", lga.Table, td.String(), lga.Err, err)
 			}
-			if cfg.StopAfter <= 0 || !rs.isOpened() {
-				// The collation is certain to report the error: without
-				// --stop, it reads to the end, and if the query sent no
-				// records, it reads this side before it pairs a record, so
-				// before it could stop. Cancel the diff now, rather than when
-				// the collation gets to the error, which could be blocked on
-				// the other side.
-				cancelFn(err)
-			}
+			cancelFn(err)
 		}
 		rs.finish(err)
 	}
@@ -492,6 +498,7 @@ func collatePositional(ctx context.Context, c collation) {
 			if ctx.Err() == nil {
 				// A query failed. Set the cause before the close of
 				// recPairsCh becomes visible to the exec goroutine.
+				lg.FromContext(ctx).Error("Diff: error reading query results", lga.Err, err)
 				c.cancelFn(err)
 				close(recPairsCh)
 			}
@@ -657,6 +664,11 @@ func collateByKey(ctx context.Context, kc collation) (err error) {
 	// closed channel and Seal(nil) while the cause is still nil, masking err.
 	defer func() {
 		if err != nil {
+			if ctx.Err() == nil {
+				// Otherwise err is the cause of ctx, which is logged where it
+				// was set.
+				lg.FromContext(ctx).Error("Diff: error reading query results", lga.Err, err)
+			}
 			kc.cancelFn(err)
 		}
 		close(kc.recPairsCh)
@@ -1057,10 +1069,6 @@ type dbResults struct {
 	// done is closed by finish once the query has returned, after err is set.
 	done chan struct{}
 
-	// err is the query's error, set by finish. It's safe to read after
-	// receiving from done.
-	err error
-
 	// opened is closed by Open once recMeta has been set. The key-merge collation
 	// path (collateByKey) must read recMeta to resolve the PK column indexes, but
 	// recMeta isn't known until the query engine invokes Open, which happens on a
@@ -1069,9 +1077,28 @@ type dbResults struct {
 	// this because it reads recMeta lazily, long after Open, at hunk-write time.
 	opened chan struct{}
 
-	// recMeta is set by Open. It's a slice, so it's placed last to keep the
-	// struct's pointer region compact (govet fieldalignment).
+	// peer is the other side's dbResults, if set by pairResults. While next or
+	// waitOpen waits, it watches peer's query: if that query failed, and
+	// needed says the collation is certain to read past the last record it
+	// sent, next or waitOpen returns peer's error at once. Otherwise the
+	// collation would report that error only after this side produced its
+	// next record, which can take as long as this side's query does.
+	peer *dbResults
+
+	// needed reports whether the collation is certain to read past the first
+	// sent records of a side. It's set by pairResults.
+	needed func(sent int) bool
+
+	// err is the query's error, set by finish. It's safe to read after
+	// receiving from done.
+	err error
+
+	// recMeta is set by Open.
 	recMeta record.Meta
+
+	// consumed is the number of records next has returned. Only the collation
+	// goroutine uses it.
+	consumed int
 
 	// openOnce guards the one-time close of opened (and, on the not-exist
 	// path, of recCh): exactly one of Open or signalNotExist takes effect.
@@ -1080,6 +1107,11 @@ type dbResults struct {
 	// notExist is set by signalNotExist, before opened is closed, when the
 	// table doesn't exist. It's safe to read after receiving from opened.
 	notExist bool
+
+	// peerChecked is true once next or waitOpen has checked the result of
+	// peer's query, which doesn't change. Only the collation goroutine uses
+	// it.
+	peerChecked bool
 }
 
 // newDBResults returns a new dbResults, whose record channel has a buffer of
@@ -1091,6 +1123,68 @@ func newDBResults(bufSize int, errCh chan error) *dbResults {
 		opened: make(chan struct{}),
 		done:   make(chan struct{}),
 	}
+}
+
+// pairResults makes rs1 and rs2 each other's peer, so that a read of one
+// returns the other's error as soon as the collation is certain to need the
+// read that failed: see [collationNeeds].
+func pairResults(rs1, rs2 *dbResults, needed func(sent int) bool) {
+	rs1.peer, rs1.needed = rs2, needed
+	rs2.peer, rs2.needed = rs1, needed
+}
+
+// collationNeeds returns a function that reports whether the collation is
+// certain to read past the first sent records of a side, given the --stop
+// limit, stopAfter, and whether the collation is by key. If a side's query
+// fails after it sent those records, the collation is certain to report the
+// error, so it can report it at once.
+func collationNeeds(stopAfter int, keyed bool) func(sent int) bool {
+	return func(sent int) bool {
+		switch {
+		case stopAfter <= 0:
+			// Without a limit, the collation reads all the data.
+			return true
+		case sent == 0:
+			// Both collations read a record from each side before they pair
+			// any record.
+			return true
+		case keyed:
+			// The key merge can pair any number of the other side's records
+			// with nothing, and stop, before it reads this side again.
+			return false
+		default:
+			// The positional collation stops at pair stopAfter at the
+			// earliest, so it reads the first stopAfter+1 records of each side.
+			return sent <= stopAfter
+		}
+	}
+}
+
+// peerDone returns peer's done channel, or nil if there's no peer, or its
+// query's result has already been checked. A receive from nil blocks forever,
+// so a select on the result ignores the peer.
+func (rs *dbResults) peerDone() <-chan struct{} {
+	if rs.peer == nil || rs.peerChecked {
+		return nil
+	}
+	return rs.peer.done
+}
+
+// peerErr returns the error of peer's query, if it failed and the collation is
+// certain to read past the last record it sent; otherwise nil. It must be
+// called by the collation goroutine, after receiving from peer.done.
+func (rs *dbResults) peerErr() error {
+	rs.peerChecked = true
+	p := rs.peer
+	if p.err == nil {
+		return nil
+	}
+	// The collation is the only reader of p, and p's query has returned, so
+	// this is the number of records the query sent.
+	if sent := p.consumed + len(p.recCh); !rs.needed(sent) {
+		return nil
+	}
+	return p.err
 }
 
 // finish records err, the query's error, if any, and signals that the query
@@ -1123,23 +1217,30 @@ func (rs *dbResults) errNotOpened() error {
 
 // waitOpen waits until Open or signalNotExist has been invoked, and returns
 // nil, or until the query returned without invoking Open, and returns the
-// query's error.
+// query's error. It returns peer's error at once if peerErr does.
 func (rs *dbResults) waitOpen(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return errz.Err(context.Cause(ctx))
-	case <-rs.opened:
-		return nil
-	case <-rs.done:
-		if rs.isOpened() {
+	for {
+		select {
+		case <-ctx.Done():
+			return errz.Err(context.Cause(ctx))
+		case <-rs.opened:
 			return nil
+		case <-rs.done:
+			if rs.isOpened() {
+				return nil
+			}
+			return rs.errNotOpened()
+		case <-rs.peerDone():
+			if err := rs.peerErr(); err != nil {
+				return err
+			}
 		}
-		return rs.errNotOpened()
 	}
 }
 
 // next returns the next record from the query, or nil at the end of the data.
-// It returns an error if the query failed or ctx is done.
+// It returns an error if the query failed or ctx is done, or peer's error if
+// peerErr does.
 //
 // When a query fails, the query engine closes recCh before it returns the
 // error, so a closed recCh isn't the end of the data until the query has
@@ -1147,30 +1248,43 @@ func (rs *dbResults) waitOpen(ctx context.Context) error {
 // before it reports the error, so that the records the collation reads don't
 // depend on when the error arrives.
 func (rs *dbResults) next(ctx context.Context) (record.Record, error) {
-	select {
-	case <-ctx.Done():
-		return nil, errz.Err(context.Cause(ctx))
-	case rec, ok := <-rs.recCh:
-		if ok {
-			return rec, nil
-		}
-	case <-rs.done:
-		if !rs.isOpened() {
-			return nil, rs.errNotOpened()
-		}
-		// The query engine closed recCh before the query returned, so this
-		// receive doesn't block.
-		if rec, ok := <-rs.recCh; ok {
-			return rec, nil
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, errz.Err(context.Cause(ctx))
+		case rec, ok := <-rs.recCh:
+			if ok {
+				rs.consumed++
+				return rec, nil
+			}
+			return nil, rs.wait(ctx)
+		case <-rs.done:
+			if !rs.isOpened() {
+				return nil, rs.errNotOpened()
+			}
+			// The query engine closed recCh before the query returned, so
+			// this receive doesn't block.
+			if rec, ok := <-rs.recCh; ok {
+				rs.consumed++
+				return rec, nil
+			}
+			return nil, rs.err
+		case <-rs.peerDone():
+			if err := rs.peerErr(); err != nil {
+				return nil, err
+			}
 		}
 	}
+}
 
-	// recCh is closed: the query has returned, or is about to.
+// wait waits for the query to return, after recCh is closed, and returns its
+// error.
+func (rs *dbResults) wait(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		return nil, errz.Err(context.Cause(ctx))
+		return errz.Err(context.Cause(ctx))
 	case <-rs.done:
-		return nil, rs.err
+		return rs.err
 	}
 }
 

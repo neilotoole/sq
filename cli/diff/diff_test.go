@@ -856,10 +856,12 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 }
 
 // TestDiff_Data_StopCancelsQueryAllDrivers verifies, on each SQL driver, that
-// a diff stopped by --stop reports the stop, not the error that a driver
-// returns for the query that the stop canceled. The payment table has 16,049
-// rows, more than the record buffer holds, so its query is still running
-// when the diff stops at the second row. See #1602.
+// a diff stopped by --stop reports the stop, and not an error from the query
+// that the stop canceled. The payment table has 16,049 rows, more than the
+// record buffer holds, so its query is still running when the diff stops at
+// the second row. The canceled query is usually waiting to send a record, so
+// it usually fails with a context error, rather than with the driver's own
+// error for a canceled query. See #1602.
 func TestDiff_Data_StopCancelsQueryAllDrivers(t *testing.T) {
 	for _, handle := range sakila.SQLAll() {
 		t.Run(tu.Name(handle), func(t *testing.T) {
