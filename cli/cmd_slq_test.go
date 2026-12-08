@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -1302,4 +1304,195 @@ func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCmdSLQ_HandleThenPipe verifies that a bare handle followed directly
+// by '|', with no space, is read as a handle. See:
+// https://github.com/neilotoole/sq/issues/1560
+func TestCmdSLQ_HandleThenPipe(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	err := tr.Exec("slq", "--header=false", "--csv", src.Handle+"|.actor")
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+
+	tr = testrun.New(th.Context, t, nil).Add(*src).Hush()
+	err = tr.Exec("slq", "--render-sql", src.Handle+"|.actor")
+	require.NoError(t, err)
+	require.Contains(t, tr.OutString(), `FROM "actor"`)
+}
+
+// slqHandleTestModes are the query modes of the handle tests below: each
+// returns the args that precede the query, for src.
+var slqHandleTestModes = map[string]func(src *source.Source) []string{
+	"print":  func(*source.Source) []string { return []string{"slq"} },
+	"render": func(*source.Source) []string { return []string{"slq", "--render-sql"} },
+	"insert": func(src *source.Source) []string {
+		return []string{"slq", "--insert=" + src.Handle + "." + stringz.UniqSuffix("copy")}
+	},
+}
+
+// TestCmdSLQ_UnknownHandle verifies that an unknown handle is an error
+// wherever it appears in the query, in every query mode.
+func TestCmdSLQ_UnknownHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	queries := []string{
+		"@nope.actor",
+		"@nope | " + src.Handle + ".actor",
+		src.Handle + ".actor | @nope",
+		src.Handle + ".actor | join(@nope.film, .actor_id)",
+	}
+
+	for mode, argsFn := range slqHandleTestModes {
+		for _, q := range queries {
+			t.Run(mode+"/"+q, func(t *testing.T) {
+				tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+				err := tr.Exec(append(argsFn(src), q)...)
+				require.Error(t, err)
+				msg := err.Error()
+				require.Contains(t, msg, "unknown source @nope")
+				if mode == "render" {
+					require.Contains(t, msg, "render SQL: unknown source @nope")
+					return
+				}
+				require.NotContains(t, msg, "render SQL")
+				require.NotContains(t, msg, "failed:")
+			})
+		}
+	}
+}
+
+// TestCmdSLQ_UnknownHandle_ReportsFirst verifies that, of several unknown
+// handles, the first in the query is reported.
+func TestCmdSLQ_UnknownHandle_ReportsFirst(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	for mode, argsFn := range slqHandleTestModes {
+		t.Run(mode, func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			err := tr.Exec(append(argsFn(src), "@missing_first.actor | @missing_later")...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "@missing_first")
+			require.NotContains(t, err.Error(), "@missing_later")
+		})
+	}
+}
+
+// TestCmdSLQ_MalformedHandle verifies that a malformed handle at the start
+// of a query is a syntax error, not an unknown source.
+func TestCmdSLQ_MalformedHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	queries := []string{"@1abc.actor", "@@x.actor", "@ | .actor", "@my-db.actor"}
+	for _, mode := range []string{"print", "insert"} {
+		for _, q := range queries {
+			t.Run(mode+"/"+q, func(t *testing.T) {
+				tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+				err := tr.Exec(append(slqHandleTestModes[mode](src), q)...)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "syntax error")
+			})
+		}
+	}
+}
+
+// TestCmdSLQ_ActiveHandle verifies that @active in a query resolves to the
+// active source, and is an error when there is none.
+func TestCmdSLQ_ActiveHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	require.NoError(t, tr.Exec("slq", "--header=false", "--csv", "@active.actor"))
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+
+	tr = testrun.New(th.Context, t, nil).Hush()
+	err := tr.Exec("slq", "@active.actor")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no active source")
+}
+
+// TestCmdSLQ_RepeatedHandle verifies that a handle mentioned more than once
+// in a query is fine.
+func TestCmdSLQ_RepeatedHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	err := tr.Exec("slq", "--header=false", "--csv", src.Handle+" | "+src.Handle+".actor")
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+}
+
+// TestCmdSLQ_Stdin verifies that a query can name the @stdin source
+// explicitly, and that input with no query args is an error.
+func TestCmdSLQ_Stdin(t *testing.T) {
+	input := proj.Abs("drivers/sqlite3/testdata/sakila.db")
+
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("--input", input, "--csv", "--header=false", "@stdin.actor")
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+
+	tr = testrun.New(context.Background(), t, nil).Hush()
+	err = tr.Exec("--input", input)
+	require.Error(t, err)
+	require.Equal(t, "no query", err.Error())
+}
+
+// TestCmdSLQ_Insert_BadQueryLeavesDestUntouched verifies that --insert
+// checks the query before it opens the destination, so a query with a
+// syntax error or an unknown handle doesn't create a missing SQLite
+// destination file.
+func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	testCases := []struct {
+		query   string
+		wantErr string
+	}{
+		{"@nope | " + src.Handle + ".actor", "unknown source @nope"},
+		{src.Handle + ".actor | join(@nope.film, .actor_id)", "unknown source @nope"},
+		{"@1abc.actor", "syntax error"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.query, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "dest.db")
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + path,
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
+			err := tr.Exec("slq", "--insert="+dest.Handle+".out", tc.query)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantErr)
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestCmdSLQ_Insert_Self verifies that inserting from a source into a table
+// of the same source still works with the pre-insert query check.
+func TestCmdSLQ_Insert_Self(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	destTbl := stringz.UniqSuffix("copy")
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	err := tr.Exec("slq", "--insert="+src.Handle+"."+destTbl, src.Handle+".actor | .[0:1]")
+	require.NoError(t, err)
+
+	sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
 }
