@@ -110,9 +110,9 @@ func TestQuery_func(t *testing.T) {
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "sum(.amount)"),
 				assertSinkColDecimal(0, "67416.51", driverMap{
-					// SQLite/rqlite compute the sum in float; the value drifts.
+					// SQLite (and so rqlite) computes the sum in float; the
+					// value drifts.
 					drivertype.SQLite: "67416.51000000001",
-					drivertype.Rqlite: "67416.51000000001",
 				}),
 			},
 		},
@@ -222,7 +222,7 @@ func TestQuery_func_schema(t *testing.T) {
 			name:         "sqlite-default",
 			in:           `@sakila | schema()`,
 			wantSQL:      `SELECT (SELECT name FROM pragma_database_list ORDER BY seq limit 1) AS "schema()"`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "schema()"),
@@ -329,7 +329,7 @@ func TestQuery_func_catalog(t *testing.T) {
 			// return the string "default". This behavior may change
 			// upon feedback.
 			wantSQL:      `SELECT (SELECT 'default') AS "catalog()"`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "catalog()"),

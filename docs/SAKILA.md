@@ -62,9 +62,11 @@ test code. It defines:
   `testh.Helper.Open` fails the test if either handle points at the other
   engine.
 - **Handle sets** are helpers that select the right group for a test:
-  `SQLEmbedded()` (SQLite, DuckDB), `SQLAllExternal()`, `SQLAll()`,
-  `SQLLatest()` (one handle per engine, sans rqlite), `AllHandles()`, and
-  `CrossSourceDests()` for cross-source (origin × dest) matrices.
+  `SQLEmbedded()` (SQLite, DuckDB), `SQLAllExternal()`, `SQLAll()` (one
+  handle per SQL engine, the standard test matrix), `AllHandles()`, and
+  `CrossSourceDests()` for cross-source (origin × dest) matrices. A test that
+  can't run on an engine skips it, with a reason, rather than using a smaller
+  set.
 - **Dataset facts**: table names and row counts (`TblActor` / `TblActorCount`
   = 200, `TblFilmCount` = 1000, `TblPaymentCount` = 16049, …) plus column
   name/kind helpers, so assertions don't hard-code magic numbers.
