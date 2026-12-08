@@ -1044,6 +1044,28 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
 		},
 		{
+			// A combining mark that no token can begin with is reported with
+			// the character it combines with, as one user-perceived
+			// character: "á" here is 'a' and U+0301. It's still one issue
+			// with the rest of a run.
+			input: "@x | .a\u0301",
+			want:  []wantIssue{{"unexpected 'a\u0301'", 1, 6, Span{Start: 6, Stop: 7}}},
+		},
+		{
+			// "café" in decomposed form, as some macOS sources write it.
+			input: "@x | .cafe\u0301",
+			want:  []wantIssue{{"unexpected 'e\u0301'", 1, 9, Span{Start: 9, Stop: 10}}},
+		},
+		{
+			input: "@x | .a\u0301日",
+			want:  []wantIssue{{"unexpected 'a\u0301日'", 1, 6, Span{Start: 6, Stop: 8}}},
+		},
+		{
+			// With nothing before it, the mark is reported on its own.
+			input: "\u0301",
+			want:  []wantIssue{{"unexpected '\u0301'", 1, 0, Span{Start: 0, Stop: 0}}},
+		},
+		{
 			// Each '.' needs a name after it.
 			input: `..`,
 			want: []wantIssue{

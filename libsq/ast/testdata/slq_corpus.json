@@ -1,5 +1,17 @@
 [
   {
+    "query": "  @q  |   .a, )",
+    "result": "line 1, col 15: unexpected ')'"
+  },
+  {
+    "query": "  @q | .\"日\"  , )",
+    "result": "line 1, col 16: unexpected ')'"
+  },
+  {
+    "query": "  @x | .abcd: \"a  b\"",
+    "result": "line 1, col 15: unexpected whitespace before '\"a  b\"'"
+  },
+  {
     "query": ".",
     "result": "line 1, col 1: unexpected '.'"
   },
@@ -976,12 +988,20 @@
     "result": "ok"
   },
   {
+    "query": "@q\t|\t.a, )",
+    "result": "line 1, col 10: unexpected ')'"
+  },
+  {
     "query": "@q\n| .a | .v\n  .w",
     "result": "line 3, col 3: unexpected whitespace before '.w'"
   },
   {
     "query": "@q  .a | .v",
     "result": "line 1, col 5: unexpected whitespace before '.a'"
+  },
+  {
+    "query": "@q .\"a\tb\"",
+    "result": "line 1, col 4: unexpected whitespace before '.\"a\tb\"'"
   },
   {
     "query": "@q .a",
@@ -1010,6 +1030,10 @@
   {
     "query": "@q | -3e4",
     "result": "ok"
+  },
+  {
+    "query": "@q | .\"日\"\t, )",
+    "result": "line 1, col 13: unexpected ')'"
   },
   {
     "query": "@q | .007",
@@ -1054,6 +1078,10 @@
   {
     "query": "@q | .a garbage",
     "result": "line 1, col 9: unexpected 'garbage'"
+  },
+  {
+    "query": "@q | .a |\n\t.b, )",
+    "result": "line 2, col 6: unexpected ')'"
   },
   {
     "query": "@q | .a | .v .w",
@@ -1110,6 +1138,10 @@
   {
     "query": "@q | .a^.b",
     "result": "line 1, col 8: unexpected '^'"
+  },
+  {
+    "query": "@q | .á",
+    "result": "line 1, col 7: unexpected 'á'"
   },
   {
     "query": "@q | 1",
@@ -1280,6 +1312,14 @@
     "result": "ok"
   },
   {
+    "query": "@q.a | .\"ab\", )",
+    "result": "line 1, col 15: unexpected ')'"
+  },
+  {
+    "query": "@q.a | .\"日本\", )",
+    "result": "line 1, col 15: unexpected ')'"
+  },
+  {
     "query": "@q.a | .[ 0 : 1 ]",
     "result": "ok"
   },
@@ -1370,6 +1410,10 @@
   {
     "query": "@q.a | .w - -.v",
     "result": "ok"
+  },
+  {
+    "query": "@q.a | .日本",
+    "result": "line 1, col 9: unexpected '日本'"
   },
   {
     "query": "@q.a | _count(*)",
@@ -2928,8 +2972,24 @@
     "result": "line 1, col 11: unexpected '^'"
   },
   {
+    "query": "@x | .abcd: \"a\tb\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\tb\"'"
+  },
+  {
+    "query": "@x | .á",
+    "result": "line 1, col 7: unexpected 'á'"
+  },
+  {
+    "query": "@x | .á日",
+    "result": "line 1, col 7: unexpected 'á日'"
+  },
+  {
     "query": "@x | .a日本",
     "result": "line 1, col 8: unexpected '日本'"
+  },
+  {
+    "query": "@x | .café",
+    "result": "line 1, col 10: unexpected 'é'"
   },
   {
     "query": "@x | .t | (.&& .a)",
