@@ -220,3 +220,18 @@ func FuzzJoinQueryArgs(f *testing.F) {
 		require.Equal(t, naiveJoinQueryArgs(args), JoinQueryArgs(args), "args %q", args)
 	})
 }
+
+// TestTokenize_ResumesAtFailedOnChar verifies that Tokenize, like the
+// parser's lexer, resumes at a failed-on character that can begin a token:
+// in ".<=", the '.' is rejected and "<=" is still one token, so that
+// colorized error output matches what the parser saw.
+func TestTokenize_ResumesAtFailedOnChar(t *testing.T) {
+	got := Tokenize(`@x | where(.<= 2)`)
+	var texts []string
+	for _, tok := range got {
+		texts = append(texts, tok.Text)
+	}
+	require.Equal(t, []string{"@x", "|", "where", "(", "<=", "2", ")"}, texts)
+	require.Equal(t, 12, got[4].Start)
+	require.Equal(t, 13, got[4].Stop)
+}

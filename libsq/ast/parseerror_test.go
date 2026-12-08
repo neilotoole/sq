@@ -1026,6 +1026,24 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			},
 		},
 		{
+			// In each of the following, the parser fails on the character
+			// after the '.', and its recovery from that skips the stray ')',
+			// as it does for the same query without the '.' (on master too,
+			// "@x | .a, :)" reports only the ':'). The issue at the ':' is
+			// only a consequence of the '.', so only the '.' is reported;
+			// the ':' and then the ')' are reported once it's fixed.
+			input: `@x | .a, .:)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 9, Span{Start: 9, Stop: 9}}},
+		},
+		{
+			input: `@x | .||) | .b`,
+			want:  []wantIssue{{"unexpected '.'", 1, 5, Span{Start: 5, Stop: 5}}},
+		},
+		{
+			input: `@x | .a == .;)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
 			// Each '.' needs a name after it.
 			input: `..`,
 			want: []wantIssue{
@@ -1116,7 +1134,9 @@ func TestParse_RejectedRunAllocs(t *testing.T) {
 // "<=" is still one token. This relies on ANTLR calling the error listener
 // just before the lexer's recovery drops a character. See lexerError.
 func TestParse_LexerResumesAtFailedOnChar(t *testing.T) {
+	parseMu.Lock()
 	_, tokens, lexErrs, _ := antlrParse(lg.Discard(), `@x | .t | (.<= 2)`)
+	parseMu.Unlock()
 	var texts []string
 	for _, tok := range tokens.GetAllTokens() {
 		if tok.GetChannel() == antlr.TokenDefaultChannel && tok.GetTokenType() != antlr.TokenEOF {

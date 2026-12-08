@@ -104,18 +104,22 @@ type Token struct {
 // Tokenize runs the SLQ lexer over input and returns visible (non-skipped)
 // tokens. Whitespace and line comments are not returned: the lexer skips
 // whitespace, and sends comments to the hidden channel, which Tokenize
-// filters out. Error reporting is suppressed by removing the lexer's error
-// listeners: on a lex error (e.g., an unrecognized character) the lexer
-// still performs its default recovery (skipping the offending input) and
-// Tokenize returns whatever tokens it produced, with no error indication.
-// Tokenize is for presentation only (syntax-aware colorization);
-// authoritative error reporting is done by parseSLQ.
+// filters out. Lex errors aren't reported: on one (e.g., an unrecognized
+// character), the lexer skips the offending input, recovering as parseSLQ's
+// lexer does, so the tokens match what the parser saw, and Tokenize returns
+// whatever tokens it produced, with no error indication. Tokenize is for
+// presentation only (syntax-aware colorization); authoritative error
+// reporting is done by parseSLQ.
 func Tokenize(input string) []Token {
 	if input == "" {
 		return nil
 	}
 	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // we don't surface lex errors here
+	lex.AddErrorListener(&resumingListener{
+		DefaultErrorListener: antlr.NewDefaultErrorListener(),
+		input:                input,
+	})
 	literals := lex.LiteralNames
 
 	var out []Token
@@ -291,6 +295,33 @@ func endsInComment(input string) (comment, clean bool) {
 	comment = last != nil && last.GetTokenType() == slq.SLQLexerLINECOMMENT &&
 		last.GetStop() == utf8.RuneCountInString(input)-1
 	return comment, true
+}
+
+// resumingListener is an antlr.ErrorListener for Tokenize's lexer. Like
+// parseSLQ's lexer, it resumes at a failed-on character that can begin a
+// token, rather than dropping it: see resumeAtFailedOnChar.
+type resumingListener struct {
+	*antlr.DefaultErrorListener
+	starts tokenStarts
+	input  string
+	runes  []rune // input as runes, converted on the first error
+}
+
+// SyntaxError implements antlr.ErrorListener.
+func (l *resumingListener) SyntaxError(recognizer antlr.Recognizer, _ any, _, _ int, _ string,
+	_ antlr.RecognitionException,
+) {
+	lex, ok := recognizer.(*antlr.BaseLexer)
+	if !ok {
+		return
+	}
+	if l.runes == nil {
+		l.runes = []rune(l.input)
+	}
+	start, idx := lex.TokenStartCharIndex, lex.GetInputStream().Index()
+	if idx > start && idx < len(l.runes) && l.starts.canBegin(l.runes[idx]) {
+		resumeAtFailedOnChar(lex, l.runes, idx)
+	}
 }
 
 // lexErrorCounter is an antlr.ErrorListener that counts lexer errors.
