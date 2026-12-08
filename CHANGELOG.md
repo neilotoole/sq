@@ -200,6 +200,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq diff @a @b` exited 0. `--overview` also showed such a source as empty. It now reports an error
   and exits 2, as `sq diff --data` does. And when an error stopped `sq diff`, it sometimes printed
   only `canceled`: it now prints the error.
+- [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
+  partway through, after the rows read so far had matched: for example, a SQLite view whose second
+  row fails to compute. It now reports the error and exits 2.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
