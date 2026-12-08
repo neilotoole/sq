@@ -220,12 +220,12 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 // the Grips cache under the RW key (handle + ModeReadWrite).
 //
 // Opening an embedded SQL destination (SQLite, DuckDB: its driver is
-// IsEmbeddedSQL) whose file doesn't exist creates the database file. So
-// such a destination is opened lazily, only once
-// the query's first row has been scanned (or the query has returned no
-// rows) without error, so that a query that fails before then doesn't leave
-// an empty database file behind (gh1599). A query that fails on a later row
-// still leaves the file, empty (gh1607).
+// IsEmbeddedSQL) whose file doesn't exist creates the database file, unless
+// its location makes the open read-only. So such a destination is opened
+// lazily, only once the query's first row has been scanned (or the query
+// has returned no rows) without error, so that a query that fails before
+// then doesn't leave an empty database file behind (gh1599). A query that
+// fails on a later row still leaves the file, empty (gh1607).
 //
 // Any other destination is opened now, before the query runs, as it was
 // before gh1599, so that a destination that can't be opened fails before a
