@@ -7,7 +7,8 @@ number of goroutines spawned, as some errgroups may themselves start an
 errgroup.
 
 This option also limits how many tables "sq diff" compares at once. With --data,
-each table compared runs a query on each of the two sources, so the default of
-16 means up to 16 concurrent queries per source. Raise it to diff many tables
-faster, if the databases can serve that many queries at once, or lower it to
-reduce the load on them.
+each table compared runs a query on each side of the diff, so the default of 16
+means up to 16 concurrent data queries per side: 32 on one source, when both
+sides are tables of the same source. Raise it to diff many tables faster, if the
+databases can serve that many queries at once, or lower it to reduce the load
+on them.
