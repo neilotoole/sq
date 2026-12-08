@@ -443,7 +443,7 @@ func TestExecute_ConcurrentLateCancelReportsWinner(t *testing.T) {
 	parentErr := errz.New("parent canceled")
 	differErr := errz.New("differ failed")
 
-	for i := range 20000 {
+	for i := range 50000 {
 		parent, cancelParent := context.WithCancelCause(context.Background())
 		doc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n")), drained: make(chan struct{})}
 		winnerCh := make(chan error, 1)
