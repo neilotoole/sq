@@ -69,4 +69,33 @@ if ! echo "${CACHE}" | grep -qiE 'max-age=0|must-revalidate'; then
 fi
 pass "homepage Cache-Control allows revalidation"
 
+# /install.sh redirects to the install.sh attached to the latest release
+# (static/_redirects). Check the redirect itself, then that it ends in the
+# script.
+REDIRECTS="$(dirname "$0")/../static/_redirects"
+WANT_LOCATION=$(awk '$1 == "/install.sh" { print $2 }' "${REDIRECTS}")
+[[ -n "${WANT_LOCATION}" ]] || fail "no /install.sh rule in ${REDIRECTS}"
+WANT_STATUS=$(awk '$1 == "/install.sh" { print $3 }' "${REDIRECTS}")
+INSTALL_HEADERS=$(curl -sS -o /dev/null -D - "${BASE_URL}/install.sh" | tr -d '\r') ||
+	fail "/install.sh fetch failed"
+INSTALL_STATUS=$(echo "${INSTALL_HEADERS}" | awk 'NR == 1 { print $2 }')
+if [[ "${INSTALL_STATUS}" != "${WANT_STATUS}" ]]; then
+	fail "/install.sh status ${INSTALL_STATUS}, want ${WANT_STATUS}"
+fi
+INSTALL_LOCATION=$(echo "${INSTALL_HEADERS}" | grep -i '^location:' | awk '{ print $2 }')
+if [[ "${INSTALL_LOCATION}" != "${WANT_LOCATION}" ]]; then
+	fail "/install.sh redirects to ${INSTALL_LOCATION}, want ${WANT_LOCATION}"
+fi
+INSTALL_CACHE=$(echo "${INSTALL_HEADERS}" | grep -i '^cache-control:' || true)
+if ! echo "${INSTALL_CACHE}" | grep -qi 'max-age=0'; then
+	fail "/install.sh Cache-Control should be max-age=0 (got: ${INSTALL_CACHE})"
+fi
+pass "/install.sh redirects (${INSTALL_STATUS}, max-age=0) to ${WANT_LOCATION}"
+
+INSTALL_SH=$(curl -fsSL "${BASE_URL}/install.sh") || fail "/install.sh does not resolve to a file"
+if [[ "${INSTALL_SH}" != '#!'* ]]; then
+	fail "/install.sh does not resolve to a shell script"
+fi
+pass "/install.sh resolves to a shell script"
+
 echo "smoke-production: all checks passed (${BASE_URL})"

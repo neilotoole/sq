@@ -126,9 +126,21 @@ inside the zip, breaks Windows updates, and nothing on our side fails. If a chan
 ([`site/static/_redirects`](../site/static/_redirects)) to
 `https://github.com/neilotoole/sq/releases/latest/download/install.sh`: the `install.sh` that
 GoReleaser attaches to each release (`release.extra_files` in `.goreleaser.yml`). So a change to
-`install.sh` reaches users with the next release, not when it merges, and `test-install` checks
-the script that shipped. GoReleaser uploads it while the release is still a draft, so `latest`
-never points at a release without it. Renaming or dropping that asset breaks the install command.
+`install.sh` reaches users with the next release, not when it merges. GoReleaser uploads it while
+the release is still a draft, so `latest` never points at a release without it. Renaming or
+dropping that asset breaks the install command.
+
+Three checks cover it:
+
+- `test-install` runs the `install.sh` attached to the tag's own release
+  (`releases/download/<tag>/install.sh`), not `sq.io/install.sh`. The site is published by a
+  separate workflow that may not have finished when `test-install` runs, and `latest` can be a
+  different release when a job is rerun.
+- Site Publish checks that the `/install.sh` target in `_redirects` resolves before it deploys, so
+  a publish can't point the install command at a missing file. This is what stops a manual publish
+  while the latest release has no `install.sh`.
+- The post-deploy smoke check (`site/scripts/smoke-production.sh`) checks that `sq.io/install.sh`
+  returns the redirect from `_redirects`, with `max-age=0`, and that it ends in a shell script.
 
 To fix a broken `install.sh` without cutting a release, merge the fix, then replace the asset on
 the latest release:

@@ -62,6 +62,19 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: make ci
 
+      # sq.io/install.sh redirects to the install.sh attached to the latest
+      # release (site/static/_redirects). If that asset is missing, publishing
+      # would make the install command 404, so check the target first.
+      - name: Check the sq.io/install.sh redirect target exists
+        run: |
+          target=$(awk '$1 == "/install.sh" { print $2 }' site/static/_redirects)
+          if [ -z "$target" ]; then
+            echo "No /install.sh rule in site/static/_redirects" >&2
+            exit 1
+          fi
+          echo "Checking $target"
+          curl -fsSL -o /dev/null "$target"
+
       - name: Publish site/public to Netlify (production)
         working-directory: site
         env:
