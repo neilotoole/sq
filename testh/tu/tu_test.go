@@ -16,9 +16,11 @@ import (
 )
 
 // TestSanitizeCwdSegment verifies that a cwd is reduced to a path segment safe
-// to nest under a temp dir on any OS. The Windows-drive case is the gh #797
-// regression: an absolute cwd outside the project tree (as t.Chdir into a temp
-// dir produces) must not inject a drive component like "...\sq\test\C:".
+// to nest under a temp dir on any OS. A cwd inside the project tree becomes its
+// relative path. A cwd outside it (as t.Chdir into a temp dir produces)
+// becomes outsideCwdSegment, so the temp dir's path doesn't nest the cwd's
+// whole path, and on Windows can't gain a drive component like
+// "...\sq\test\C:" (gh #797).
 func TestSanitizeCwdSegment(t *testing.T) {
 	const unixProj = "/home/user/work/sq/sq"
 	const winProj = `C:\work\sq\sq`
@@ -32,12 +34,17 @@ func TestSanitizeCwdSegment(t *testing.T) {
 		{name: "project_root_unix", dir: unixProj, projDir: unixProj, want: ""},
 		{
 			name: "abs_outside_project_unix", dir: "/var/folders/xy/tmp.dollar",
-			projDir: unixProj, want: "var/folders/xy/tmp.dollar",
+			projDir: unixProj, want: outsideCwdSegment,
+		},
+		{
+			name: "sibling_of_project_unix", dir: unixProj + "-other/drivers",
+			projDir: unixProj, want: outsideCwdSegment,
 		},
 		{name: "inside_project_win", dir: winProj + `\drivers\sqlite3`, projDir: winProj, want: `drivers\sqlite3`},
+		{name: "project_root_win", dir: winProj, projDir: winProj, want: ""},
 		{
 			name: "drive_outside_project_win", dir: `C:\Users\RUNNER~1\Temp\dollar$dir`,
-			projDir: winProj, want: `Users\RUNNER~1\Temp\dollar$dir`,
+			projDir: winProj, want: outsideCwdSegment,
 		},
 	}
 
@@ -50,6 +57,50 @@ func TestSanitizeCwdSegment(t *testing.T) {
 				"result must not start with a path separator")
 		})
 	}
+}
+
+// TestTempDirNameSegment verifies that a test's name is sanitized and cut to
+// maxTempDirNameLen bytes for use in TempDir's path, without a trailing dot or
+// space, which Windows strips from file names.
+func TestTempDirNameSegment(t *testing.T) {
+	long := strings.Repeat("a", maxTempDirNameLen+20)
+	testCases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "short", in: "TestFoo", want: "TestFoo"},
+		{name: "subtest", in: "TestFoo/bar:baz", want: "TestFoo_bar_baz"},
+		{name: "at_limit", in: long[:maxTempDirNameLen], want: long[:maxTempDirNameLen]},
+		{name: "over_limit", in: long, want: long[:maxTempDirNameLen]},
+		{
+			name: "non_ascii_over_limit", in: strings.Repeat("é", maxTempDirNameLen+1),
+			want: strings.Repeat("_", maxTempDirNameLen),
+		},
+		{name: "cut_leaves_trailing_dot", in: long[:maxTempDirNameLen-1] + ".x", want: long[:maxTempDirNameLen-1]},
+		{name: "trailing_space", in: "TestFoo ", want: "TestFoo"},
+		{name: "only_dots", in: "...", want: "_"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tempDirNameSegment(tc.in)
+			require.Equal(t, tc.want, got)
+			require.LessOrEqual(t, len(got), maxTempDirNameLen)
+		})
+	}
+}
+
+// TestTempDir_LongName verifies that TempDir's path holds a long test name
+// cut to maxTempDirNameLen bytes.
+func TestTempDir_LongName(t *testing.T) {
+	t.Run(strings.Repeat("x", maxTempDirNameLen*2), func(t *testing.T) {
+		dir := TempDir(t)
+		want := tempDirNameSegment(t.Name())
+		require.Len(t, want, maxTempDirNameLen)
+		// The dir is <name>/<pid>/<count_time_rand>.
+		require.Equal(t, want, filepath.Base(filepath.Dir(filepath.Dir(dir))))
+	})
 }
 
 // TestFieldExtractionFunctions tests StructFieldValue, SliceFieldValues,
