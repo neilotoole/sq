@@ -154,10 +154,10 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 		return err
 	}
 
-	// Check the query before opening the destination below, so that a syntax
-	// error or an unknown handle doesn't create a missing destination file.
-	// It doesn't cover a query that fails at run time, or --src.schema,
-	// which opens sources before this point.
+	// Check the query before running it, so that a syntax error or an
+	// unknown handle fails before the query opens any source. With
+	// --src.schema, determineSources has already opened the active source
+	// read-only, to check the schema.
 	if err = libsq.CheckSLQ(ctx, qc, slq); err != nil {
 		return err
 	}
@@ -165,30 +165,33 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
-	// Open destGrip read-write. It lands in the Grips cache under the RW
-	// key (handle + ModeReadWrite).
-	destGrip, err := ru.Grips.Open(ctx, destSrc, driver.ModeReadWrite)
+	// Pipeline sources are read-only, except a source that shares destSrc's
+	// handle (a self-insert, e.g. `sq '@h.t1' --insert @h.t2`): that one is
+	// opened read-write via WriteHandle, so that it and the destination share
+	// one cached grip instead of opening a conflicting second connection
+	// (DuckDB rejects concurrent read-only + read-write of one file, gh
+	// #779). Sources with other handles stay read-only, so inserting from a
+	// read-only source works.
+	//
+	// The self-insert source is opened before the query runs, so a
+	// self-insert from a SQLite file that doesn't exist creates the file
+	// even if the query then fails. That's deliberate: the source is the
+	// destination, and a destination open creates a missing file, which
+	// lets a query that names no table seed a new database.
+	qc.AccessMode = driver.ModeReadOnly
+	qc.WriteHandle = destSrc.Handle
+
+	// Note: We don't need to worry about closing the grips because they are
+	// closed by ru.Grips.Close, which is invoked by ru.Close, and ru is
+	// closed further up the stack.
+	openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
 	if err != nil {
 		return err
 	}
 
-	// Pipeline sources are read-only, except a source that shares destSrc's
-	// handle (a self-insert, e.g. `sq '@h.t1' --insert @h.t2`): that one is
-	// opened read-write via WriteHandle so it reuses destGrip instead of
-	// opening a conflicting second connection (DuckDB rejects concurrent
-	// read-only + read-write of one file, gh #779). Sources with other
-	// handles stay read-only, so inserting from a read-only source works.
-	qc.AccessMode = driver.ModeReadOnly
-	qc.WriteHandle = destSrc.Handle
-
-	// Note: We don't need to worry about closing fromConn and
-	// destConn because they are closed by databases.Close, which
-	// is invoked by ru.Close, and ru is closed further up the
-	// stack.
-
-	inserter := libsq.NewDBWriter(
+	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
-		destGrip,
+		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
 		libsq.DBWriterCreateTableIfNotExistsHook(destTbl),
@@ -210,6 +213,43 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 		lga.Count, affected, lga.Elapsed, elapsed)
 
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
+}
+
+// newInsertDestOpener returns the func that an --insert writer calls to
+// open destSrc read-write (see libsq.NewLazyDBWriter). The grip lands in
+// the Grips cache under the RW key (handle + ModeReadWrite).
+//
+// Opening an embedded SQL destination (SQLite, DuckDB: its driver is
+// IsEmbeddedSQL) whose file doesn't exist creates the database file, unless
+// its location makes the open read-only. So such a destination is opened
+// lazily, only once the query's first row has been scanned (or the query
+// has returned no rows) without error, so that a query that fails before
+// then doesn't leave an empty database file behind (gh1599). A query that
+// fails on a later row still leaves the file, empty (gh1607).
+//
+// Any other destination is opened now, before the query runs, as it was
+// before gh1599, so that a destination that can't be opened fails before a
+// query that writes to its source, such as "UPDATE ... RETURNING", has run.
+func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
+	func(ctx context.Context) (driver.Grip, error), error,
+) {
+	drvr, err := grips.DriverFor(destSrc.Type)
+	if err != nil {
+		return nil, err
+	}
+
+	openDest := func(ctx context.Context) (driver.Grip, error) {
+		return grips.Open(ctx, destSrc, driver.ModeReadWrite)
+	}
+	if drvr.DriverMetadata().IsEmbeddedSQL {
+		return openDest, nil
+	}
+
+	destGrip, err := openDest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
 }
 
 // execSLQPrint executes the SLQ query, and prints output to writer.
