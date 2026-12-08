@@ -53,7 +53,10 @@ Pin: origin apt.fury.io
 Pin-Priority: 501
 EOF
 
-  apt update -y && apt install -y sq
+  # Separate commands, so set -e stops with apt's error if our repo fails
+  # its signature check, instead of going on to "sq: not found".
+  apt update -y
+  apt install -y sq
 
   printf "\n"
   sq version
@@ -80,7 +83,10 @@ repo_gpgcheck=1
 gpgkey=https://yum.fury.io/neilotoole/gpg.key
 EOF
 
-  yum install -y sq
+  # Install only from our repo. Fedora's own "sq" (sequoia-sq, an OpenPGP
+  # tool) would otherwise be installed if our repo is unreachable or fails
+  # its signature check. Our package has no dependencies.
+  yum install -y --disablerepo="*" --enablerepo=sq sq
 
   printf "\n"
   sq version
