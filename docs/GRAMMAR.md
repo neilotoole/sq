@@ -203,8 +203,11 @@ syntax; see [Row ranges](#row-ranges).
 **`uniqueFunc`**: `unique`. Maps to `DISTINCT`. Bare keyword; empty parens
 (`unique()`) are also accepted. Alias: `uniq`.
 
-**`countFunc`**: `count`, `count(*)`, `count(.id):n`. Maps to
-`COUNT(...)`. Special-cased because of the bare form (no parens).
+**`countFunc`**: `count`, `count()`, `count(*)`, `count(.id):n`, and
+`count_unique(.id)`. Maps to `COUNT(...)`, or `COUNT(DISTINCT ...)` for
+`count_unique`, which takes exactly one selector. Special-cased because of the
+bare form (no parens). `*` is accepted only here and in proprietary `_fn(*)`
+calls; `libsq/ast` rejects it for other functions.
 
 **`funcElement`**: `sum(.amount):total`. Generic `<fn>(...) AS <alias>`.
 For portable functions listed in `funcName` and proprietary `_fn` calls.
@@ -334,8 +337,9 @@ a redesigned `alias` rule.
   (`checkCatalogSchema`).
 - Whitespace is not allowed between the parts of a compound selector
   (`.actor.first_name`), between a handle and its table (`@sakila.actor`),
-  or between an `order_by` term and its direction suffix
-  (`order_by(.actor_id-)`). The lexer can't enforce this, since it skips
+  between an `order_by` term and its direction suffix
+  (`order_by(.actor_id-)`), or around an alias's colon
+  (`.first_name:given`). The lexer can't enforce this, since it skips
   whitespace, so `libsq/ast` checks the token positions after parsing
   (`parsecheck.go`). `.actor .first_name` is an error, not
   `.actor.first_name`.
@@ -449,10 +453,10 @@ A non-exhaustive list of things that have bitten contributors:
   which ends in `EOF`. Parse from any other rule and ANTLR stops at the
   longest valid prefix, silently dropping the rest of the input (#1497).
 - **Whitespace inside a selector.** `WS` is skipped, so the grammar reads
-  `.actor .first_name` as `.actor.first_name`, and `@sakila .actor` as
-  `@sakila.actor`, and `order_by(.v -)` as `order_by(.v-)`. `libsq/ast`
-  checks the parse tree for this, and for a second statement, in
-  `parsecheck.go`.
+  `.actor .first_name` as `.actor.first_name`, `@sakila .actor` as
+  `@sakila.actor`, `order_by(.v -)` as `order_by(.v-)`, and `.v : x` as
+  `.v:x`. `libsq/ast` checks the parse tree for this, and for a second
+  statement, in `parsecheck.go`.
 - **`IDNUM` vs `NUMBER` order.** `3e4` matches both at the same length, so
   `IDNUM` must be defined after `NUMBER`, or `3e4` isn't a number.
 - **Rendering adjacent minus signs.** The renderer joins an expression's
