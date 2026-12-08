@@ -600,6 +600,49 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(582))},
 		},
 		{
+			// The order_by sorts on first_name, which the projection renamed
+			// fn: the ordering still reaches the range.
+			name:         "alias-unique-order-by-source-range",
+			in:           `@sakila | .actor | .first_name:fn | unique | order_by(.actor.first_name-) | .fn | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "ZERO"), assertSinkCellValue(2, 0, "WILLIAM")},
+		},
+		{
+			// .actor.first_name is the source first_name (fn), not the
+			// result column named first_name (actor_id). ClickHouse
+			// resolves the first projection's .first_name to the alias, as
+			// on master (#1635), so it's not run there.
+			name: "unique-qualified-source-not-alias",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:fn | unique | .first_name:projected_id, .actor.first_name:source_name | order_by(.projected_id) | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellValue(0, 1, "PENELOPE")},
+		},
+		{
+			// The alias ACTOR_ID shadows the order_by column actor_id on
+			// databases that match names case-insensitively.
+			name:         "range-case-shadowing-alias",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | 1000 - .actor_id:ACTOR_ID`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "999"), assertSinkCellString(2, 0, "997")},
+		},
+		{
+			// The subquery doesn't select b.actor_id, so the ordering doesn't
+			// move to the outer query, which still runs.
+			name:         "join-order-key-not-selected",
+			in:           `@sakila | .actor:a | join(.actor:b, .a.actor_id == .b.actor_id + 1) | .a.actor_id | order_by(.b.actor_id-) | .[0:5] | where(.a.actor_id > 0)`,
+			wantRecCount: 5,
+		},
+		{
+			name:         "unique-count-case",
+			in:           `@sakila | .actor | .first_name | unique | count(.FIRST_NAME)`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(128))},
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",

@@ -90,6 +90,11 @@ type SubqueryCols struct {
 	// projection selects with unqualified selectors, such as ".film_id".
 	Bare map[string]bool
 
+	// Sources maps the name of a column that the subquery's projection
+	// selects, such as first_name in ".first_name:fn", to the name of the
+	// subquery's column that holds it, fn.
+	Sources map[string]string
+
 	// Alias is the subquery's alias.
 	Alias string
 
@@ -113,6 +118,13 @@ type SubqueryCols struct {
 
 	// SingleTable is true if the subquery reads a single table: no join.
 	SingleTable bool
+
+	// BySource, if true, resolves an unqualified selector by the column that
+	// the subquery's projection selects (see Sources), rather than by the
+	// subquery's result column name. It's set while rendering an ORDER BY
+	// that moved out of the subquery and sorts on the columns that its
+	// projection reads.
+	BySource bool
 
 	// Joined is true if the outer query joins other tables to the subquery.
 	// Then an unqualified selector that isn't a subquery column may be a
@@ -146,11 +158,18 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 		return col, false, nil
 	}
 
-	out, ok := sc.Cols[tbl+"."+col]
-	if !ok && tbl != "" && (sc.SingleTable || sc.Bare[col]) {
-		// The subquery's column of that name is the table's: it reads only
-		// that table, or selected the column without qualifying it.
-		out, ok = sc.Cols["."+col]
+	var out string
+	var ok bool
+	if tbl == "" && sc.BySource {
+		out, ok = lookupFold(sc.Sources, col)
+	} else {
+		out, ok = lookupFold(sc.Cols, tbl+"."+col)
+	}
+	if !ok && tbl != "" && (sc.SingleTable || hasFold(sc.Bare, col)) {
+		// The subquery's column that the projection selected by that
+		// column name is the table's: the subquery reads only that table,
+		// or selected the column without qualifying it.
+		out, ok = lookupFold(sc.Sources, col)
 	}
 
 	switch {
@@ -165,6 +184,49 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	default:
 		return out, false, nil
 	}
+}
+
+// Resolve returns the name of the subquery column that the selector sel,
+// .tbl.col, refers to, or an error if the subquery doesn't select it. If
+// tbl is empty, the selector is unqualified.
+func (sc *SubqueryCols) Resolve(sel ast.Node, tbl, col string) (string, error) {
+	name, outer, err := sc.resolveCol(sel, tbl, col)
+	if err == nil && outer {
+		return "", errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
+	}
+	return name, err
+}
+
+// lookupFold returns m's value for key, or, if m has no such key, for the
+// one key that matches key case-insensitively: databases such as SQLite
+// match column names that way.
+func lookupFold(m map[string]string, key string) (string, bool) {
+	if v, ok := m[key]; ok {
+		return v, true
+	}
+
+	var found string
+	var n int
+	for k, v := range m {
+		if strings.EqualFold(k, key) {
+			found = v
+			n++
+		}
+	}
+	return found, n == 1
+}
+
+// hasFold returns true if m holds key, matched case-insensitively.
+func hasFold(m map[string]bool, key string) bool {
+	if m[key] {
+		return true
+	}
+	for k := range m {
+		if strings.EqualFold(k, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // SubqueryColName returns the name of the subquery column that the column

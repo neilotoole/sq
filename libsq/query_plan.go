@@ -1,6 +1,8 @@
 package libsq
 
 import (
+	"strings"
+
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -91,7 +93,9 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 			c.orderKeys = map[string]bool{}
 			for _, term := range ob.Terms() {
 				if name := selectorColName(term.Selector()); name != "" {
-					c.orderKeys[name] = true
+					// Databases such as SQLite match names
+					// case-insensitively.
+					c.orderKeys[strings.ToLower(name)] = true
 				}
 			}
 		}
@@ -294,7 +298,7 @@ func nextProjectionAggregates(segs []*ast.SegmentNode, i int) bool {
 // aliasesAny returns true if seg's projection has a column alias in names.
 func aliasesAny(seg *ast.SegmentNode, names map[string]bool) bool {
 	for _, child := range seg.Children() {
-		if col, ok := child.(ast.ResultColumn); ok && col.Alias() != "" && names[col.Alias()] {
+		if col, ok := child.(ast.ResultColumn); ok && col.Alias() != "" && names[strings.ToLower(col.Alias())] {
 			return true
 		}
 	}

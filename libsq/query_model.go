@@ -33,6 +33,11 @@ type queryModel struct {
 	// subquery: it refers to the subquery's columns.
 	orderFromInner bool
 
+	// orderBySourceCols is true if OrderBy moved out of the subquery, and
+	// sorts on the columns that the subquery's projection reads: see
+	// orderBySource.
+	orderBySourceCols bool
+
 	// orderAfterProj is true if the order_by follows the projection in the
 	// pipeline: it refers to the projection's result columns, rather than
 	// to the columns that the projection reads.
@@ -154,65 +159,35 @@ func (qm *queryModel) resultNames() []string {
 }
 
 // selectsOrderKeys returns true if qm's result columns include the columns
-// that its OrderBy sorts on, with the same meaning, so that a query that
-// reads from qm can sort on them too. An order_by that follows qm's
-// projection sorts on its result columns. Otherwise, it sorts on the
-// columns that the projection reads, which must pass through it unchanged.
+// that its OrderBy sorts on, so that a query that reads from qm can sort on
+// them too. An order_by that follows qm's projection sorts on its result
+// columns. Otherwise, it sorts on the columns that the projection reads,
+// which the projection must select, under any name. See orderBySource.
 func (qm *queryModel) selectsOrderKeys() bool {
-	if len(qm.Cols) == 0 {
-		// The query selects all the columns it reads.
-		sc := qm.subqueryCols()
-		for _, term := range qm.OrderBy.Terms() {
-			sel, ok := term.Selector().(*ast.TblColSelectorNode)
-			if ok && sc.SelectsJoin && sel.TblName() != qm.sourceAlias() {
-				return false
-			}
-		}
-		return true
-	}
-
-	names := qm.resultNames()
-	byResult := qm.orderAfterProj && !qm.orderFromInner
+	sc := qm.subqueryCols()
+	sc.BySource = qm.orderBySource()
 	for _, term := range qm.OrderBy.Terms() {
-		col := selectorColName(term.Selector())
-		if col == "" {
+		var tbl, col string
+		switch sel := term.Selector().(type) {
+		case *ast.ColSelectorNode:
+			col = sel.ColName()
+		case *ast.TblColSelectorNode:
+			tbl, col = sel.TblName(), sel.ColName()
+		default:
 			return false
 		}
-		if byResult {
-			if !slices.Contains(names, col) {
-				return false
-			}
-			continue
-		}
-
-		tbl := ""
-		if sel, ok := term.Selector().(*ast.TblColSelectorNode); ok {
-			tbl = sel.TblName()
-		}
-		if !slices.ContainsFunc(qm.Cols, func(rc ast.ResultColumn) bool {
-			return passesThrough(rc, tbl, col) && slices.Contains(names, col)
-		}) {
+		if _, err := sc.Resolve(term.Selector(), tbl, col); err != nil {
 			return false
 		}
 	}
 	return true
 }
 
-// passesThrough returns true if the result column rc selects the column
-// .tbl.col unchanged: an unaliased selector of it. If tbl is empty, the
-// selector's table doesn't matter.
-func passesThrough(rc ast.ResultColumn, tbl, col string) bool {
-	if rc.Alias() != "" {
-		return false
-	}
-	switch rc := rc.(type) {
-	case *ast.ColSelectorNode:
-		return rc.ColName() == col
-	case *ast.TblColSelectorNode:
-		return rc.ColName() == col && (tbl == "" || rc.TblName() == tbl)
-	default:
-		return false
-	}
+// orderBySource returns true if qm's OrderBy sorts on the columns that qm's
+// projection reads, rather than on its result columns: the order_by
+// precedes the projection, or moved out of qm's subquery.
+func (qm *queryModel) orderBySource() bool {
+	return !qm.orderAfterProj || qm.orderFromInner
 }
 
 // renamedResultCols returns the aliases, by position, that give qm's
@@ -285,7 +260,14 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 
 	// A selector can also name the source column of a result column.
 	bare := map[string]bool{}
+	sources := map[string]string{}
 	for i, col := range qm.Cols {
+		if src := selectorColName(col); src != "" {
+			if _, ok := sources[src]; !ok {
+				sources[src] = names[i]
+			}
+		}
+
 		switch col := col.(type) {
 		case *ast.ColSelectorNode:
 			if _, ok := cols["."+col.ColName()]; !ok {
@@ -302,7 +284,7 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 		}
 	}
 
-	return &render.SubqueryCols{Cols: cols, Bare: bare, SingleTable: !qm.joins()}
+	return &render.SubqueryCols{Cols: cols, Bare: bare, Sources: sources, SingleTable: !qm.joins()}
 }
 
 // joins returns true if qm, or any of its subqueries, joins tables.
@@ -351,6 +333,7 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 			// subquery without a row range doesn't render its ORDER BY.
 			outer.OrderBy = inner.OrderBy
 			outer.orderFromInner = true
+			outer.orderBySourceCols = inner.orderBySource()
 		}
 
 		qm = outer

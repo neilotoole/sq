@@ -109,13 +109,13 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		if sc != nil && qm.orderFromInner {
 			// The ordering moved out of the subquery: it refers to the
 			// subquery's columns.
-			sc.Qualify, sc.PreferAliases = true, false
+			sc.Qualify, sc.PreferAliases, sc.BySource = true, false, qm.orderBySourceCols
 		}
 		if frags.OrderBy, err = rndr.OrderBy(p.rc, qm.OrderBy); err != nil {
 			return "", err
 		}
 		if sc != nil {
-			sc.Qualify, sc.PreferAliases = len(qm.Joins) == 0, true
+			sc.Qualify, sc.PreferAliases, sc.BySource = len(qm.Joins) == 0, true, false
 		}
 	}
 
