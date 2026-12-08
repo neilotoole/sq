@@ -17,6 +17,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/execz"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -323,16 +324,20 @@ func helperCmd(t *testing.T, ctrl helperControl) *execz.Cmd {
 	// Inherit the real environment so the re-executed test binary has
 	// everything it needs (e.g. SystemRoot on Windows), optionally dropping
 	// PATH, then append the control vars that drive the helper.
+	//
+	// SQ_ROOT is always dropped. This test binary imports tu, so proj's init
+	// has set SQ_ROOT in this process. The helper runs that init too, and if
+	// it inherited SQ_ROOT it would print a warning that SQ_ROOT is set,
+	// polluting the stderr that tests assert on.
 	base := os.Environ()
-	if ctrl.stripPath {
-		filtered := base[:0:0]
-		for _, e := range base {
-			if !strings.HasPrefix(e, "PATH=") {
-				filtered = append(filtered, e)
-			}
+	filtered := base[:0:0]
+	for _, e := range base {
+		if strings.HasPrefix(e, proj.EnvRoot+"=") || (ctrl.stripPath && strings.HasPrefix(e, "PATH=")) {
+			continue
 		}
-		base = filtered
+		filtered = append(filtered, e)
 	}
+	base = filtered
 
 	return &execz.Cmd{
 		Name: testExe(t),
