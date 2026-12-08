@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // failingHunkWriter is a [diff.RecordHunkWriter] whose WriteHunk fails. It
@@ -50,7 +51,7 @@ func TestExecTableDiff_HunkWriteFailureDoesNotHang(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			// Each table has 5,000 rows, and every row differs, which is more
@@ -114,7 +115,7 @@ INSERT INTO rows SELECT i, i + ? FROM seq`, shift)
 // so the diff would report no differences, and no error, for data it never
 // compared. That's a race, so the diff is repeated.
 func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	th := testh.New(t)
 
 	newSrc := func(handle string, stmts ...string) *source.Source {
