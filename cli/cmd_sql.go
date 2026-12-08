@@ -241,9 +241,10 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
-	// The destination is opened read-write, only once the query has returned
-	// its first row without error, so a query that fails before then doesn't
-	// create a missing SQLite destination file (gh1599). A query that fails
+	// The destination is opened read-write, only once the query's first
+	// record has been built (or the query has returned no rows) without
+	// error, so a query that fails before then doesn't create a missing
+	// SQLite destination file (gh1599). A query that fails
 	// on a later row still leaves the file, empty (gh1607).
 	//
 	// Note: We don't need to worry about closing the grips because they are

@@ -1149,3 +1149,57 @@ func TestCmdSQL_Insert_SelfMissingFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 1)
 }
+
+// TestCmdInsert_FirstRowScanErrorLeavesDestUntouched verifies that an
+// --insert whose query fails when scanning its first row doesn't create a
+// missing SQLite destination file. The destination is opened only once the
+// first record has been built (#1599).
+func TestCmdInsert_FirstRowScanErrorLeavesDestUntouched(t *testing.T) {
+	th := testh.New(t)
+
+	// An INTEGER column holding a text value: the query runs, and the first
+	// row then fails to scan into an int64.
+	src := source.Source{
+		Handle:   "@bad_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+	}
+	db := th.OpenDB(&src)
+	_, err := db.ExecContext(th.Context, `CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name string
+		args func(destHandle string) []string
+	}{
+		{
+			name: "sql",
+			args: func(destHandle string) []string {
+				return []string{"sql", "--src", src.Handle, "--insert=" + destHandle + ".out", "SELECT x FROM src"}
+			},
+		},
+		{
+			name: "slq",
+			args: func(destHandle string) []string {
+				return []string{"slq", "--insert=" + destHandle + ".out", src.Handle + ".src"}
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(tu.TempDir(t), "dest.db")
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(path),
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+			err := tr.Exec(tc.args(dest.Handle)...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "bad_int")
+			require.NoFileExists(t, path)
+		})
+	}
+}

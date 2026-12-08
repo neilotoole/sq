@@ -155,7 +155,9 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	}
 
 	// Check the query before running it, so that a syntax error or an
-	// unknown handle fails before any source is opened.
+	// unknown handle fails before the query opens any source. With
+	// --src.schema, determineSources has already opened the active source
+	// read-only, to check the schema.
 	if err = libsq.CheckSLQ(ctx, qc, slq); err != nil {
 		return err
 	}
@@ -181,8 +183,9 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 
 	// The destination is opened read-write, landing in the Grips cache
 	// under the RW key (handle + ModeReadWrite). It's opened only once the
-	// query has returned its first row without error, so a query that fails
-	// before then doesn't create a missing SQLite destination file (gh1599).
+	// query's first record has been built (or the query has returned no rows)
+	// without error, so a query that fails before then doesn't create a
+	// missing SQLite destination file (gh1599).
 	// A query that fails on a later row still leaves the file, empty (gh1607).
 	//
 	// Note: We don't need to worry about closing the grips because they are

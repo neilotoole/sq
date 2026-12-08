@@ -62,9 +62,10 @@ $ sq add --driver sqlite3 hello.db
 ```
 
 `sq add` creates the file. So do [`--insert`](/docs/output#insert) into a source whose file
-doesn't exist, and [`sq sql`](/docs/cmd/sql), which opens the source read-write. A command that
-opens the source read-only, such as an SLQ query, `sq inspect`, `sq ping` or `sq sql --readonly`,
-doesn't create a missing file. It fails with `database file does not exist`.
+doesn't exist, and [`sq sql`](/docs/cmd/sql), which opens its source read-write, except with
+`--readonly`, or with `--insert` into another source. A command that opens the source read-only,
+such as an SLQ query, `sq inspect`, `sq ping`, `sq sql --readonly` or `sq sql --insert` from it
+into another source, doesn't create a missing file. It fails with `database file does not exist`.
 [`--src.schema`](/docs/source#source-override) checks the schema read-only, so with that flag,
 even a command that writes fails on a missing file.
 
