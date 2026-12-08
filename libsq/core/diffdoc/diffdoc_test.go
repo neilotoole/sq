@@ -475,3 +475,70 @@ func TestExecute_ConcurrentLateCancelReportsWinner(t *testing.T) {
 		}
 	}
 }
+
+// blockingWriter is an io.Writer whose first Write closes started, then waits
+// for release before it returns.
+type blockingWriter struct {
+	started, release chan struct{}
+}
+
+func (w blockingWriter) Write(p []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	return len(p), nil
+}
+
+// TestExecute_ReturnsUntaggedCause verifies that when a differ cancels ctx
+// while the output is being written, Execute returns the differ's error as
+// is, not wrapped in the tag that Execute uses internally to identify a
+// differ's cancellation.
+func TestExecute_ReturnsUntaggedCause(t *testing.T) {
+	wantErr := errz.New("differ failed during output")
+	w := blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
+	doc := diffdoc.NewUnifiedDoc(diffdoc.Title("TITLE\n"))
+	differ := diffdoc.NewDiffer(doc, func(_ context.Context, cancelFn func(error)) {
+		_, _ = doc.Write([]byte("body\n"))
+		doc.Seal(nil)
+		<-w.started
+		cancelFn(wantErr)
+		close(w.release)
+	})
+
+	_, err := diffdoc.Execute(context.Background(), w, 1, []*diffdoc.Differ{differ})
+	require.Same(t, wantErr, err)
+}
+
+// TestExecute_NestedReportsOwnDiffersOnly verifies that an Execute that runs
+// within a differ of another Execute doesn't report an outer differ's
+// cancellation as its own failure: for the inner Execute, that's a
+// cancellation of its parent, after its output was complete.
+func TestExecute_NestedReportsOwnDiffersOnly(t *testing.T) {
+	wantErr := errz.New("outer differ failed")
+	innerErrCh := make(chan error, 1)
+	outerCanceled := make(chan struct{})
+
+	innerDoc := &eofDoc{UnifiedDoc: diffdoc.NewUnifiedDoc(diffdoc.Title("INNER\n")), drained: make(chan struct{})}
+	firstDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("FIRST\n"))
+	secondDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("SECOND\n"))
+
+	first := diffdoc.NewDiffer(firstDoc, func(ctx context.Context, _ func(error)) {
+		inner := diffdoc.NewDiffer(innerDoc, func(_ context.Context, _ func(error)) {
+			innerDoc.Seal(nil)
+			<-outerCanceled
+		})
+		_, err := diffdoc.Execute(ctx, io.Discard, 1, []*diffdoc.Differ{inner})
+		innerErrCh <- err
+		firstDoc.Seal(err)
+	})
+	second := diffdoc.NewDiffer(secondDoc, func(_ context.Context, cancelFn func(error)) {
+		<-innerDoc.drained
+		time.Sleep(100 * time.Millisecond)
+		cancelFn(wantErr)
+		close(outerCanceled)
+		secondDoc.Seal(wantErr)
+	})
+
+	_, err := diffdoc.Execute(context.Background(), io.Discard, 2, []*diffdoc.Differ{first, second})
+	require.ErrorIs(t, err, wantErr)
+	require.NoError(t, <-innerErrCh, "the inner Execute's output was complete before its parent was canceled")
+}
