@@ -1482,17 +1482,23 @@ func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
 }
 
 // TestCmdSLQ_Insert_Self verifies that inserting from a source into a table
-// of the same source still works with the pre-insert query check.
+// of the same source still works with the pre-insert query check. DuckDB
+// takes an exclusive lock on its file, so the DuckDB case also fails if the
+// check opens the source before the insert opens it read-write (#779).
 func TestCmdSLQ_Insert_Self(t *testing.T) {
-	th := testh.New(t)
-	src := th.Source(sakila.SL3)
-	destTbl := stringz.UniqSuffix("copy")
+	for _, handle := range []string{sakila.SL3, sakila.Duck} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			destTbl := stringz.UniqSuffix("copy")
 
-	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
-	err := tr.Exec("slq", "--insert="+src.Handle+"."+destTbl, src.Handle+".actor | .[0:1]")
-	require.NoError(t, err)
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			err := tr.Exec("slq", "--insert="+src.Handle+"."+destTbl, src.Handle+".actor | .[0:1]")
+			require.NoError(t, err)
 
-	sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
-	require.NoError(t, err)
-	require.Len(t, sink.Recs, 1)
+			sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+		})
+	}
 }
