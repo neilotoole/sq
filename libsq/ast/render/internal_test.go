@@ -171,6 +171,8 @@ func TestRenderNullComparison(t *testing.T) {
 		{in: `_abs(null) == .a`, want: `WHERE abs(NULL) = "a"`},
 		{in: `null == null`, want: `WHERE NULL IS NULL`},
 		{in: `null < .a`, want: `WHERE NULL < "a"`},
+		{in: `null == - -1`, want: `WHERE -(-1) IS NULL`},
+		{in: `null == .a - -1`, want: `WHERE "a"- -1 IS NULL`},
 	}
 
 	for _, tc := range testCases {
