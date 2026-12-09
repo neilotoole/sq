@@ -1632,6 +1632,38 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 	}
 }
 
+// TestSQLDriver_TableMetadata_Synonym verifies that, on SQL Server and
+// Oracle, reading the metadata of a synonym isn't a driver.NotExistError. A
+// query on a synonym works, but the metadata lookups find only tables and
+// views, so a missing synonym would be diffed as an absent table. See #1568.
+func TestSQLDriver_TableMetadata_Synonym(t *testing.T) {
+	for _, h := range []string{sakila.MS, sakila.Ora} {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+			syn := stringz.UniqTableName("synonym")
+			th.ExecSQL(src, "CREATE SYNONYM "+syn+" FOR "+sakila.TblActor)
+			t.Cleanup(func() { th.ExecSQL(src, "DROP SYNONYM "+syn) })
+
+			sink, err := th.QuerySLQ(src.Handle+"."+syn+" | count", nil)
+			require.NoError(t, err)
+			require.EqualValues(t, sakila.TblActorCount, sink.Recs[0][0])
+
+			_, err = th.Open(src).TableMetadata(th.Context, syn)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		})
+	}
+
+	// DUAL is one of Oracle's public synonyms.
+	t.Run(sakila.Ora+"_public", func(t *testing.T) {
+		th := testh.New(t)
+		_, err := th.Open(th.Source(sakila.Ora)).TableMetadata(th.Context, "dual")
+		require.Error(t, err)
+		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+	})
+}
+
 func TestMungeColNames(t *testing.T) {
 	testCases := []struct {
 		in   []string

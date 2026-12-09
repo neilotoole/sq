@@ -295,6 +295,26 @@ func queryOracleObjectNames(ctx context.Context, db *sql.DB, query string) ([]st
 	return names, errw(rows.Err())
 }
 
+// notFoundError returns the error for an object that getObjectMetadata
+// doesn't find in user_objects, given the name as passed and in canonical
+// (upper) case. The lookup upper-cases the name, so it misses a quoted
+// mixed-case table: the driver.NotExistError doesn't record the name. And it
+// doesn't find a synonym, which a query resolves: the user's own synonyms and
+// public ones. For a synonym, the error isn't a driver.NotExistError.
+func notFoundError(ctx context.Context, db *sql.DB, name, canonical string) error {
+	const q = `SELECT COUNT(*) FROM all_synonyms
+WHERE synonym_name = :1 AND owner IN (USER, 'PUBLIC')`
+
+	var n int
+	if err := db.QueryRowContext(ctx, q, canonical).Scan(&n); err != nil {
+		return errw(err)
+	}
+	if n > 0 {
+		return errz.Errorf("metadata of synonym {%s} is not supported", name)
+	}
+	return driver.NewNotExistError(errz.Errorf("table or view {%s} does not exist", name), "")
+}
+
 // getObjectMetadata returns metadata for a single named schema object,
 // classifying it via USER_OBJECTS and dispatching to the appropriate
 // table/view/materialized-view loader. Names are case-insensitive (Oracle
@@ -322,11 +342,7 @@ FETCH FIRST 1 ROW ONLY`
 	err := db.QueryRowContext(ctx, q, canonical).Scan(&objType)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			// The lookup upper-cases the name, so it misses a quoted
-			// mixed-case table: the name isn't recorded.
-			return nil, driver.NewNotExistError(
-				errz.Errorf("table or view {%s} does not exist", name), "",
-			)
+			return nil, notFoundError(ctx, db, name, canonical)
 		}
 		return nil, errw(err)
 	}

@@ -59,9 +59,7 @@ WHERE TABLE_NAME = @p1`
 	err := g.db.QueryRowContext(ctx, query, tblName).Scan(&catalog, &schema, &tblType)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			// INFORMATION_SCHEMA.TABLES matches the name in every schema,
-			// using the database's collation, as SQL Server resolves it.
-			return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+			return nil, notFoundError(ctx, g.db, tblName)
 		}
 		return nil, errw(err)
 	}
@@ -101,4 +99,21 @@ func (g *grip) Close() error {
 	})
 
 	return g.closeErr
+}
+
+// notFoundError returns the error for a table that INFORMATION_SCHEMA.TABLES
+// doesn't list. That view matches the name in every schema, using the
+// database's collation, as SQL Server resolves it, so the error is a
+// driver.NotExistError. But it doesn't list synonyms, which a query resolves:
+// for a synonym, the error isn't a driver.NotExistError.
+func notFoundError(ctx context.Context, db *sql.DB, tblName string) error {
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.synonyms WHERE name = @p1`,
+		tblName).Scan(&n); err != nil {
+		return errw(err)
+	}
+	if n > 0 {
+		return errz.Errorf("metadata of synonym {%s} is not supported", tblName)
+	}
+	return driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
 }
