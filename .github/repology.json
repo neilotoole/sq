@@ -1,5 +1,5 @@
 {
-  "$comment": "Read by scripts/repology-check.sh (#1559). Repository names are Repology's, as in https://repology.org/api/v1/project/sq.",
+  "$comment": "Read by scripts/repology-check.sh (#1559). Repository names are Repology's, as in https://repology.org/api/v1/project/sq. To set aside a stuck package, add {\"repo\": ..., \"reason\": ...} to ignored: it is listed but never flagged.",
   "graceDays": 14,
   "packages": ["sq", "sq-bin"],
   "tracked": [
@@ -49,5 +49,6 @@
       "recipe": "https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json"
     }
   ],
-  "frozen": ["alpine_3_*", "nix_stable_*"]
+  "frozen": ["alpine_3_*", "nix_stable_*"],
+  "ignored": []
 }

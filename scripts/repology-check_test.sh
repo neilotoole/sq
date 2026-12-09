@@ -21,7 +21,8 @@ case "$1 $2" in
   "issue list") echo "${STUB_ISSUES:-[]}" ;;
   "issue view") jq -n --arg body "${STUB_BODY:-}" '{body: $body}' ;;
   "issue create") echo "https://github.com/neilotoole/sq/issues/99" ;;
-  "issue edit" | "issue close" | "issue comment") ;;
+  "issue comment") if [ "${STUB_COMMENT_FAIL:-0}" = 1 ]; then exit 1; fi ;;
+  "issue edit" | "issue close") ;;
   *) echo "gh stub: unexpected: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -105,6 +106,19 @@ current="$(variant 'map(.version = "0.56.0")')"
 out="$(check $dec8 "$current")"
 has "$out" "Nothing flagged: no tracked package has been behind for more than 14 days." current
 hasnt "$out" "behind since" current
+
+# 5a. An ignored repository is listed with its reason, never flagged, and not
+#     reported as unknown, whether or not it is still in tracked.
+jq '.ignored = [{repo: "void_x86_64", reason: "waiting on void-packages#64096"}]' \
+  "$here/../.github/repology.json" > "$tmp/ignore.json"
+jq '.tracked |= map(select(.repo != "void_x86_64"))' "$tmp/ignore.json" > "$tmp/ignore-untracked.json"
+for cfg in ignore ignore-untracked; do
+  out="$(check $dec8 "$data/repology.json" --config "$tmp/$cfg.json")"
+  has "$out" "1 tracked package behind for more than 14 days: Chimera." "$cfg"
+  has "$out" '| `void_x86_64` | 0.48.5 | waiting on void-packages#64096 |' "$cfg"
+  hasnt "$out" "Not in the config" "$cfg"
+  hasnt "$out" "[Void]" "$cfg"
+done
 
 # 5b. A two-part version is the same as its three-part form.
 f="$(variant 'map(if .repo == "homebrew" then .version = "0.56" else . end)')"
@@ -203,6 +217,32 @@ hasnt "$(cat "$STUB_LOG")" "issue comment" shrunk
 STUB_BODY="<!-- repology-check flagged: void_x86_64 -->" STUB_ISSUES="$open" \
   check $((grace + 1)) "$data/repology.json" --issue > /dev/null 2>&1
 has "$(cat "$STUB_LOG")" "issue comment 77 --repo neilotoole/sq --body Newly flagged: MacPorts, Alpine edge, nixpkgs unstable, Chimera. See the table above." grown
+
+# Only the marker that ends the body counts, so an old one quoted higher up
+# doesn't hide a new package. Trailing whitespace, such as the CRLF the web
+# editor saves, is fine.
+: > "$STUB_LOG"
+STUB_BODY="$(printf '%s\r\n' 'Example:' '```' '<!-- repology-check flagged: void_x86_64,chimera -->' '```' \
+  'table' '<!-- repology-check flagged: void_x86_64 -->')" STUB_ISSUES="$open" \
+  check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
+has "$(cat "$STUB_LOG")" "issue comment 77 --repo neilotoole/sq --body Newly flagged: Chimera. See the table above." quoted
+
+# A failed comment stops the run before the edit records the new marker, so
+# the next run, reading the same body, comments again.
+: > "$STUB_LOG"
+if STUB_COMMENT_FAIL=1 STUB_BODY="<!-- repology-check flagged: void_x86_64 -->" STUB_ISSUES="$open" \
+  check $dec8 "$data/repology.json" --issue > /dev/null 2>&1; then
+  fail "commentfail: run succeeded"
+fi
+log="$(cat "$STUB_LOG")"
+has "$log" "issue comment 77" commentfail
+hasnt "$log" "issue edit" commentfail
+: > "$STUB_LOG"
+STUB_BODY="<!-- repology-check flagged: void_x86_64 -->" STUB_ISSUES="$open" \
+  check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
+log="$(cat "$STUB_LOG")"
+has "$log" "issue comment 77 --repo neilotoole/sq --body Newly flagged: Chimera." commentfail
+has "$log" "issue edit 77" commentfail
 
 # The issue body carries the marker the next run reads.
 cat > "$tmp/gh-body" << 'STUB'
