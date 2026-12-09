@@ -378,14 +378,17 @@ against a real workspace instead, using the fixture in
 [`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture). See
 [SAKILA.md](./SAKILA.md#databricks) for how the fixture builds Sakila.
 
-- **Triggers:** nightly at 04:30 UTC, manual dispatch, and PRs touching `drivers/databricks/**`
-  or the workflow. Fork PRs and Dependabot PRs get no Actions secrets, so the job's `if` skips
+- **Triggers:** nightly at 04:30 UTC, manual dispatch, and PRs touching `drivers/databricks/**`,
+  the workflow, or the fixture's dependencies that only this workflow runs live
+  (`libsq/core/ioz/lockfile/**`, `testh/sakila/**`). Editing the workflow does not run the
+  container matrix. Fork PRs and Dependabot PRs get no Actions secrets, so the job's `if` skips
   them (Dependabot by the PR's author, so a maintainer re-running one still skips). A new
   workflow can only be dispatched once it is on the default branch.
 - **Per-run catalog:** each run builds a private Sakila copy, catalog
-  `sq_test_run_gh<run_id>_<run_attempt>` with schema `sakila`, then drops it in an
-  `if: always()` step. A failed drop is a warning, not a failure: the next run's sweep removes
-  any `sq_test_run_*` catalog older than its age threshold.
+  `sq_test_run_gh<run_id>_<run_attempt>` with schema `sakila`, then drops it in a step that
+  runs whatever happened before it, once the secret check has passed (a rejected secret is never
+  sent). A failed drop is a warning, not a failure: the next run's sweep removes any
+  `sq_test_run_*` catalog older than its age threshold.
 - **Steps:** mask the bare access token (`::add-mask::`), build the `dbxfixture` command,
   `check-env --ci` (fails on an empty, malformed or query-bearing secret, or one whose token is
   not exactly the masked text), sweep, test, drop.
