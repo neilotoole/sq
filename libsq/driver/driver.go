@@ -452,7 +452,7 @@ func NotExistIgnoringOverride(ctx context.Context, src *source.Source, err error
 		return err
 	}
 	if src.Catalog == "" {
-		if schema, sErr := searched(ctx); sErr == nil && schema == src.Schema {
+		if searchedSchema, sErr := searched(ctx); sErr == nil && searchedSchema == src.Schema {
 			return err
 		}
 	}
