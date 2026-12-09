@@ -199,10 +199,7 @@ func TestRenderNullComparison(t *testing.T) {
 // the AST's grouping. Databases disagree on how a flat chain such as
 // a = 1 < 2 groups, and some reject it. See #1659.
 func TestRenderComparisonChain(t *testing.T) {
-	testCases := []struct {
-		in   string
-		want string
-	}{
+	testRenderWhere(t, []renderWhereCase{
 		{in: `.a == 1 < 2`, want: `WHERE "a" = (1 < 2)`},
 		{in: `.a < 5 == true`, want: `WHERE ("a" < 5) = true`},
 		{in: `.a == .b == .c`, want: `WHERE ("a" = "b") = "c"`},
@@ -216,8 +213,41 @@ func TestRenderComparisonChain(t *testing.T) {
 		{in: `.a == 1 && .b < 2 || .c > 3`, want: `WHERE "a" = 1 AND "b" < 2 OR "c" > 3`},
 		{in: `.a + 1 == 2 * .b`, want: `WHERE "a"+1 = 2*"b"`},
 		{in: `_abs(.a == 1) == .b`, want: `WHERE abs("a" = 1) = "b"`},
-	}
+	})
+}
 
+// TestRenderBitwiseOperand verifies that an arithmetic or bitwise operand of
+// a bitwise operator, and a bitwise operand of a comparison, render in
+// parentheses, so the SQL keeps the AST's grouping. MySQL and MariaDB bind
+// << tighter than &, and SQL Server puts & at the level of +, so flat SQL
+// groups differently there.
+func TestRenderBitwiseOperand(t *testing.T) {
+	testRenderWhere(t, []renderWhereCase{
+		{in: `.a & 6 << 1 == 8`, want: `WHERE (("a" & 6) << 1) = 8`},
+		{in: `.a << 1 & 6 == 2`, want: `WHERE (("a" << 1) & 6) = 2`},
+		{in: `.a & 1 + 2 == 1`, want: `WHERE ("a" & (1+2)) = 1`},
+		{in: `.a + 1 & 2 == 2`, want: `WHERE (("a"+1) & 2) = 2`},
+		{in: `.a * 2 >> 1 == .a`, want: `WHERE (("a"*2) >> 1) = "a"`},
+		{in: `.a & 4 == 4`, want: `WHERE ("a" & 4) = 4`},
+		{in: `4 == .a & 4`, want: `WHERE 4 = ("a" & 4)`},
+		{in: `.a & 4 == 4 && .b << 1 > 2`, want: `WHERE ("a" & 4) = 4 AND ("b" << 1) > 2`},
+		{in: `.a & (6 << 1) == 4`, want: `WHERE ("a" & (6 << 1)) = 4`},
+		{in: `(.a & 4) == 4`, want: `WHERE ("a" & 4) = 4`},
+		{in: `-.a & 1 == 1`, want: `WHERE (-"a" & 1) = 1`},
+		{in: `.a + 1 * 2 == 3`, want: `WHERE "a"+1*2 = 3`},
+		{in: `_abs(.a & 1) == 1`, want: `WHERE abs("a" & 1) = 1`},
+	})
+}
+
+type renderWhereCase struct {
+	in   string
+	want string
+}
+
+// testRenderWhere renders each case's input as the expression of a where
+// clause and checks the rendered WHERE clause.
+func testRenderWhere(t *testing.T, testCases []renderWhereCase) {
+	t.Helper()
 	for _, tc := range testCases {
 		t.Run(tc.in, func(t *testing.T) {
 			rc := &Context{

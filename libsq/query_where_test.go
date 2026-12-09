@@ -15,6 +15,13 @@ var comparisonChainDrivers = []drivertype.Type{
 	drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 }
 
+// bitwiseDrivers are the driver types whose SQL has the bitwise operators
+// &, << and >>. ClickHouse and Oracle don't. See #1683.
+var bitwiseDrivers = []drivertype.Type{
+	drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+	drivertype.MySQL, drivertype.MSSQL,
+}
+
 //nolint:exhaustive,lll
 func TestQuery_where(t *testing.T) {
 	testCases := []queryTestCase{
@@ -197,6 +204,30 @@ func TestQuery_where(t *testing.T) {
 			},
 			onlyFor:      comparisonChainDrivers,
 			wantRecCount: 183,
+		},
+		{
+			// Rendered flat, as "actor_id" & 6 << 1 = 8, MySQL and MariaDB
+			// bound << tighter than & and returned 49 rows.
+			name:    "where_bitwise_shift_operand",
+			in:      `@sakila | .actor | where(.actor_id & 6 << 1 == 8)`,
+			wantSQL: `SELECT * FROM "actor" WHERE (("actor_id" & 6) << 1) = 8`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT * FROM `actor` WHERE ((`actor_id` & 6) << 1) = 8",
+			},
+			onlyFor:      bitwiseDrivers,
+			wantRecCount: 50,
+		},
+		{
+			// Rendered flat, as "actor_id" & 1+2 = 1, SQL Server put & at the
+			// level of + and returned no rows.
+			name:    "where_bitwise_arithmetic_operand",
+			in:      `@sakila | .actor | where(.actor_id & 1 + 2 == 1)`,
+			wantSQL: `SELECT * FROM "actor" WHERE ("actor_id" & (1+2)) = 1`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT * FROM `actor` WHERE (`actor_id` & (1+2)) = 1",
+			},
+			onlyFor:      bitwiseDrivers,
+			wantRecCount: 50,
 		},
 		{
 			name:    "where_using_col_alias",
