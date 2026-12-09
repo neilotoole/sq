@@ -1008,6 +1008,106 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "148"), assertSinkCellString(0, 1, "46")},
 		},
 		{
+			// The order_by names amount, which the projection reads only
+			// inside sum: a query that aggregates can't sort on it, so the
+			// name is the sum's alias, as in a single SELECT.
+			name:         "order-by-before-aggregate-alias-range-where",
+			in:           `@sakila | .payment | order_by(.amount) | .customer_id, sum(.amount):amount | group_by(.customer_id) | .[0:3] | where(.amount > 0)`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "248"), assertSinkCellString(2, 0, "318")},
+		},
+		{
+			// A SELECT DISTINCT sorts only on its result columns: the
+			// order_by sorts on the computed actor_id, as in a single SELECT.
+			name:         "order-by-before-computed-alias-unique-range-where",
+			in:           `@sakila | .actor | order_by(.actor_id) | (1000 - .actor_id):actor_id | unique | .[0:3] | where(.actor_id > 0)`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "800"), assertSinkCellString(2, 0, "802")},
+		},
+		{
+			// A SELECT DISTINCT can sort on a table column that it selects,
+			// here as x: the order_by sorts on the input actor_id, not the
+			// computed actor_id alias. ClickHouse binds x's actor_id to the
+			// alias: see #1635.
+			name: "order-by-before-shadowing-alias-selected-unique-range-where",
+			in:   `@sakila | .actor | order_by(.actor_id-) | .actor_id:x, (1000 - .actor_id):actor_id | unique | .[0:3] | where(.x > 0)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "800"), assertSinkCellString(2, 0, "198")},
+		},
+		{
+			// The order_by names a column that the query groups by, and that
+			// the count's alias would shadow: it sorts on the group's
+			// customer_id. ClickHouse binds the GROUP BY name to the alias:
+			// see #1635.
+			name: "order-by-group-key-before-shadowing-aggregate-alias-range",
+			in:   `@sakila | .payment | order_by(.customer_id-) | group_by(.customer_id) | .customer_id:c, count:customer_id | .[0:3] | where(.c > 0)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "19")},
+		},
+		{
+			// The order_by precedes the unique, and the grouped query after
+			// it selects the sort column: it sorts the groups, as a single
+			// SELECT does.
+			name:         "order-by-unique-group-by-aggregate-range",
+			in:           `@sakila | .payment | order_by(.customer_id-) | unique | group_by(.customer_id) | .customer_id, count:n | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "19"), assertSinkCellString(2, 0, "597")},
+		},
+		{
+			name:         "unique-order-by-aggregate-group-by-range",
+			in:           `@sakila | .payment | .customer_id, .staff_id | unique | order_by(.customer_id-) | .customer_id, count:n | group_by(.customer_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "2"), assertSinkCellString(2, 0, "597")},
+		},
+		{
+			// The order_by names the joined table's store_id with its table,
+			// and the projection before it selects it without: the ordering
+			// reaches the last projection.
+			name:         "unique-join-order-by-qualified-joined-col-project",
+			in:           `@sakila | .payment | .customer_id, .staff_id | unique | join(.customer, .customer_id) | .store_id, .staff_id | unique | order_by(.customer.store_id-, .staff_id-) | .store_id:s, .staff_id`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "2"),
+				assertSinkCellString(1, 1, "1"), assertSinkCellString(3, 0, "1"), assertSinkCellString(3, 1, "1"),
+			},
+		},
+		{
+			// The same, with the order_by before a projection that names
+			// the joined table: the ordering reaches the row range.
+			name:         "unique-join-order-by-joined-col-qualified-project-range",
+			in:           `@sakila | .payment | .customer_id, .staff_id | unique | join(.customer, .customer_id) | order_by(.store_id-, .staff_id-) | .customer.store_id:s, .staff_id | unique | .s, .staff_id:t | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "2"), assertSinkCellString(2, 0, "1")},
+		},
+		{
+			// In a join, the projection's film_id alias would shadow the sort
+			// column, whose table the projection names: the range takes film
+			// 1's first three actors.
+			name:         "join-order-by-before-shadowing-alias-range",
+			in:           `@sakila | .actor | join(.film_actor, .actor_id) | order_by(.film_id, .actor.actor_id) | 1000-.film_actor.film_id:film_id, .film_actor.film_id:original, .actor.actor_id | .[0:3] | where(.original > 0)`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "999"), assertSinkCellString(0, 1, "1"), assertSinkCellString(0, 2, "1"),
+				assertSinkCellString(2, 2, "20"),
+			},
+		},
+		{
+			// The order_by names the count's alias alone, and its ordering
+			// reaches a row range after the unique and the where.
+			name:         "order-by-alias-only-before-aggregate-unique-where-range",
+			in:           `@sakila | .payment | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | where(.n > 30) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "148"), assertSinkCellString(0, 1, "46"), assertSinkCellString(2, 0, "144")},
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",
