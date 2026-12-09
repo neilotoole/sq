@@ -26,11 +26,13 @@ STUB
 chmod +x "$tmp/gh"
 export PATH="$tmp:$PATH"
 export STUB_LOG="$tmp/gh.log"
+# The script takes the repo from the Actions envar; a fork's CI sets its own.
+export GITHUB_REPOSITORY=neilotoole/sq
 unset GITHUB_RUN_ID
 
 dec8=1796731200  # 2026-12-08T12:00Z: v0.56.0 is 6 days old.
-dec16=1797422400 # 14 days old: still in the 14-day grace period.
-dec17=1797508800 # 15 days old: past it.
+v0560=1796199866 # v0.56.0's publishedAt, 2026-12-02T08:24:26Z.
+grace=$((v0560 + 14 * 86400)) # exactly 14 days: still in the grace period.
 
 check() { # check NOW REPOLOGY [ARGS...]: run the check with the fixture releases.
   local now="$1" repology="$2"
@@ -64,12 +66,14 @@ has "$out" '| `alpine_3_24` | 0.48.11 |' snapshot
 hasnt "$out" "Not in the config" snapshot
 hasnt "$out" "zshcomp" snapshot
 
-# 2. The grace period: 14 days behind is still in it, 15 is past it.
-out="$(check $dec16 "$data/repology.json")"
+# 2. The grace period ends 14 days to the second after the release, not after
+#    14 whole days have been counted.
+out="$(check $grace "$data/repology.json")"
 has "$out" "2 tracked packages behind" grace
 has "$out" "14 days, in the grace period" grace
-out="$(check $dec17 "$data/repology.json")"
+out="$(check $((grace + 1)) "$data/repology.json")"
 has "$out" "5 tracked packages behind for more than 14 days: MacPorts, Alpine edge, nixpkgs unstable, Void, Chimera." grace
+has "$out" "| 0.55.0 | **behind** since v0.56.0 (2026-12-02), 14 days |" grace
 hasnt "$out" "in the grace period" grace
 
 # 3. A repository that isn't in the config is flagged, even with only
@@ -81,11 +85,17 @@ has "$out" '2 repositories not in `.github/repology.json`: `debian_unstable`, `g
 has "$out" '| `debian_unstable` | 0.56.0 |' unknown
 has "$out" '| `gentoo` | (subpackages only) |' unknown
 
-# 4. A tracked repository that Repology stops listing is flagged.
+# 4. A tracked repository where Repology stops listing sq is flagged, as
+#    missing rather than behind, also when every package is current.
 f="$(variant 'map(select(.repo != "homebrew"))')"
 out="$(check $dec8 "$f")"
-has "$out" "3 tracked packages behind for more than 14 days: Homebrew, Void, Chimera." missing
-has "$out" "|  | **not listed** by Repology |" missing
+has "$out" "2 tracked packages behind for more than 14 days: Void, Chimera. 1 tracked repository where Repology lists no \`sq\` package: Homebrew." missing
+has "$out" "|  | **missing**: Repology lists no \`sq\` package here |" missing
+f="$(variant 'map(select(.repo != "homebrew") | .version = "0.56.0")')"
+out="$(check $dec8 "$f")"
+has "$out" "1 tracked repository where Repology lists no \`sq\` package: Homebrew." missing
+hasnt "$out" "behind for more" missing
+hasnt "$out" "behind since" missing
 
 # 5. Nothing flagged.
 current="$(variant 'map(.version = "0.56.0")')"
@@ -122,6 +132,8 @@ check $dec8 "$data/repology.json" > /dev/null
 : > "$STUB_LOG"
 STUB_ISSUES='[{"number": 12, "title": "Something else"}]' check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
 log="$(cat "$STUB_LOG")"
+has "$log" "issue list --repo neilotoole/sq --state open --limit 1000 --json number,title" create
+hasnt "$log" "issue list --repo neilotoole/sq --state open --label" create
 has "$log" "issue create --repo neilotoole/sq --title $title --label packaging --body-file" create
 hasnt "$log" "issue edit" create
 

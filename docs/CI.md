@@ -566,9 +566,9 @@ from `gh release list`, and compares them using
 
 A tracked package counts as behind once the first release newer than its version is more than
 `graceDays` (14) old, so each package has time to catch up after a release. The report flags those
-packages, a tracked repository Repology stops listing, and any repository it lists that isn't in
-the config, so a new package gets noticed. Frozen stable branches (`alpine_3_*`, `nix_stable_*`)
-are listed but never flagged. Subpackages such as `sq-doc` are ignored.
+packages, a tracked repository where Repology stops listing an `sq` package, and any repository it
+lists that isn't in the config, so a new package gets noticed. Frozen stable branches (`alpine_3_*`,
+`nix_stable_*`) are listed but never flagged. Subpackages such as `sq-doc` are ignored.
 
 The report goes to the job summary. On master, the script also keeps one issue, "Downstream packages
 are behind the latest sq release" (label `packaging`), in step with it: created or updated while

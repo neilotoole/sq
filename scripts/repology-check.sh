@@ -10,7 +10,7 @@
 # time to catch up after each release. These are flagged:
 #
 #   - a tracked package that is behind,
-#   - a tracked repository that Repology no longer lists, and
+#   - a tracked repository where Repology no longer lists an sq package, and
 #   - a repository Repology lists that isn't in the config, so a new package
 #     gets noticed.
 #
@@ -96,12 +96,12 @@ $cfg[0] as $c
   | group_by(.repo) | map(max_by(.version | ver))) as $main
 | ($c.tracked | map(. as $t
   | ($main | map(select(.repo == $t.repo)) | first) as $p
-  | if $p == null then $t + {version: "", status: "**not listed** by Repology", flagged: true}
+  | if $p == null then $t + {version: "", status: "**missing**: Repology lists no `sq` package here", flagged: true, missing: true}
     else ($p.version | ver) as $pv
     | ($r | map(select(.v > $pv)) | min_by(.t)) as $next
     | if $next == null then $t + {version: $p.version, status: "current", flagged: false}
       else days($next.t) as $d
-      | ($d > $c.graceDays) as $f
+      | ($now - $next.t > $c.graceDays * 86400) as $f
       | $t + {version: $p.version, flagged: $f,
           status: ((if $f then "**behind**" else "behind" end)
             + " since \($next.tag) (\($next.t | day)), \(plural($d; "day"; "days"))"
@@ -111,13 +111,15 @@ $cfg[0] as $c
 | ($pkgs[0] | map(.repo) | unique) as $listed
 | ($listed | map(. as $n | select(any($c.frozen[]; . as $g | $n | glob($g))))) as $frozen
 | ($listed - ($c.tracked | map(.repo)) - $frozen) as $unknown
-| ($tracked | map(select(.flagged))) as $behind
-| (($behind | length) + ($unknown | length)) as $flagged
+| ($tracked | map(select(.flagged and (.missing | not)))) as $behind
+| ($tracked | map(select(.missing))) as $missing
+| (($behind | length) + ($missing | length) + ($unknown | length)) as $flagged
 | def version_of($n): $main | map(select(.repo == $n)) | first | .version // "(subpackages only)";
   def table($head; $rows): ([$head, ($head | gsub("[^|]"; "-"))] + $rows) | join("\n");
   (if $flagged == 0 then "Nothing flagged: no tracked package has been behind for more than \(plural($c.graceDays; "day"; "days"))."
    else [
      (if ($behind | length) > 0 then "\(plural($behind | length; "tracked package"; "tracked packages")) behind for more than \(plural($c.graceDays; "day"; "days")): \($behind | map(.name) | join(", "))." else empty end),
+     (if ($missing | length) > 0 then "\(plural($missing | length; "tracked repository"; "tracked repositories")) where Repology lists no `sq` package: \($missing | map(.name) | join(", "))." else empty end),
      (if ($unknown | length) > 0 then "\(plural($unknown | length; "repository"; "repositories")) not in `.github/repology.json`: \($unknown | map("`\(.)`") | join(", "))." else empty end)
    ] | join(" ")
    end) as $summary
@@ -152,7 +154,8 @@ jq -r .markdown "$tmp/report.json"
 [ "$issue" -eq 1 ] || exit 0
 
 flagged="$(jq -r .flagged "$tmp/report.json")"
-number="$(gh issue list --repo "$repo" --state open --label "$issue_label" --limit 200 \
+# Found by title alone, so the issue is still found if someone relabels it.
+number="$(gh issue list --repo "$repo" --state open --limit 1000 \
   --json number,title | jq -r --arg t "$issue_title" 'map(select(.title == $t)) | first | .number // empty')"
 
 run=""

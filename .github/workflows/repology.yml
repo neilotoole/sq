@@ -19,9 +19,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Master runs write to the same issue, so a second one waits for the first. A
-  # PR's runs write nothing, so a new push supersedes the PR's running check.
-  group: repology-check-${{ github.event_name == 'pull_request' && github.ref || 'master' }}
+  # One group per ref. Master runs write to the same issue, so a second one
+  # waits for the first. A dispatch from another branch gets a group of its
+  # own, so it can't displace a pending master run (a newer run replaces the
+  # pending one even without cancel-in-progress). A PR's runs write nothing, so
+  # a new push supersedes the PR's running check.
+  group: repology-check-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
