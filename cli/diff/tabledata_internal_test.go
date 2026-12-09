@@ -904,9 +904,10 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 // query sent before it reports the query's error, and treats a closed record
 // channel as the end of the data only if the query succeeded. It also verifies
 // that waitOpen, and next, report the error of a query that failed before it
-// invoked Open, as a diff's query does if its first row fails to scan. When
-// the query has returned, the channels of next and waitOpen are ready
-// together, so each case is repeated. See #1602.
+// invoked Open, as a diff's query does if its first row fails to scan, and
+// report that a query that returned without error, but without invoking Open,
+// returned no results. When the query has returned, the channels of next and
+// waitOpen are ready together, so each case is repeated. See #1602.
 func TestDBResultsNext(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id")}
 	errQuery := errz.New("query failed")
@@ -922,6 +923,43 @@ func TestDBResultsNext(t *testing.T) {
 		{name: "fails_after_records", recs: []record.Record{{int64(1)}, {int64(2)}}, queryErr: errQuery},
 		{name: "fails_before_records", queryErr: errQuery},
 		{name: "fails_before_open", queryErr: errQuery, noOpen: true},
+		{name: "no_open", noOpen: true},
+	}
+
+	// requireErr requires that err is what waitOpen or next returns at the
+	// end of tc's query.
+	requireErr := func(t *testing.T, err, queryErr error, noOpen bool) {
+		t.Helper()
+		switch {
+		case queryErr != nil:
+			require.ErrorIs(t, err, queryErr)
+		case noOpen:
+			require.ErrorContains(t, err, "returned no results")
+		default:
+			require.NoError(t, err)
+		}
+	}
+
+	// lastNext calls rs.next, which must return at the end of the query. If
+	// it blocks, the test fails rather than hangs.
+	lastNext := func(t *testing.T, rs *dbResults) (record.Record, error) {
+		t.Helper()
+		type result struct {
+			rec record.Record
+			err error
+		}
+		resultCh := make(chan result, 1)
+		go func() {
+			rec, err := rs.next(context.Background(), nil)
+			resultCh <- result{rec, err}
+		}()
+		select {
+		case r := <-resultCh:
+			return r.rec, r.err
+		case <-time.After(10 * time.Second):
+			t.Fatal("next didn't return at the end of the query")
+			return nil, nil
+		}
 	}
 
 	for _, tc := range testCases {
@@ -944,7 +982,7 @@ func TestDBResultsNext(t *testing.T) {
 				err := rs.waitOpen(ctx, nil)
 				cancel()
 				if tc.noOpen {
-					require.ErrorIs(t, err, tc.queryErr)
+					requireErr(t, err, tc.queryErr, true)
 				} else {
 					require.NoError(t, err)
 				}
@@ -954,13 +992,9 @@ func TestDBResultsNext(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, want, got)
 				}
-				got, err := rs.next(context.Background(), nil)
+				got, err := lastNext(t, rs)
 				require.Nil(t, got)
-				if tc.queryErr == nil {
-					require.NoError(t, err)
-					continue
-				}
-				require.ErrorIs(t, err, tc.queryErr)
+				requireErr(t, err, tc.queryErr, tc.noOpen)
 			}
 		})
 	}
@@ -1528,4 +1562,86 @@ func testLookaheadCapQueryError(t *testing.T, keyed, paired bool, matching int) 
 	require.Empty(t, canceled)
 	require.Len(t, stopped, 1)
 	require.ErrorIs(t, <-stopped, errStopUnchecked)
+}
+
+// TestCollate_CancelBeforeClose verifies that when a query fails, each
+// collation sets the cause, via cancelFn, before it closes recPairsCh. The
+// exec goroutine seals the diff when recPairsCh closes, with the cause of ctx
+// at that moment, so a close that came first could seal the diff without the
+// error. cancelFn blocks here, so the test can check that recPairsCh is still
+// open while it runs. The test runs in a synctest bubble, so that check is
+// exact. See #1602.
+func TestCollate_CancelBeforeClose(t *testing.T) {
+	errQuery := errz.New("query failed")
+
+	for _, keyed := range []bool{false, true} {
+		name := "positional"
+		if keyed {
+			name = "keyed"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// The collation reads left row 1, and then the right query's
+				// error, before it makes any pair.
+				left, right := newFakeQuery(t, 1), newFakeQuery(t)
+				right.fail(errQuery)
+
+				recPairsCh := make(chan record.Pair, 1)
+				canceled := make(chan error, 1)
+				unblock := make(chan struct{})
+				c := collation{
+					rs1: left.rs, rs2: right.rs, recPairsCh: recPairsCh,
+					cfg: &Config{StopAfter: 1}, incr: func(int64) {},
+					dbCancel: func(error) {},
+					cancelFn: func(cause error) {
+						canceled <- cause
+						<-unblock
+					},
+				}
+				if keyed {
+					c.pkColNames = []string{"id"}
+				}
+
+				ctx := context.Background()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					if keyed {
+						_ = collateByKey(ctx, c)
+						return
+					}
+					collatePositional(ctx, c)
+				}()
+				// If a check fails, let the collation return, so that synctest
+				// doesn't report a deadlock that aborts the test binary.
+				var unblocked bool
+				release := func() {
+					if !unblocked {
+						unblocked = true
+						close(unblock)
+					}
+				}
+				defer func() {
+					release()
+					<-done
+				}()
+
+				// Wait until the collation is blocked in cancelFn.
+				synctest.Wait()
+				require.Len(t, canceled, 1, "the collation didn't set the cause")
+				require.ErrorIs(t, <-canceled, errQuery)
+				select {
+				case _, ok := <-recPairsCh:
+					require.True(t, ok, "recPairsCh closed before the cause was set")
+					t.Fatal("the collation emitted a pair")
+				default:
+				}
+
+				release()
+				<-done
+				_, ok := <-recPairsCh
+				require.False(t, ok, "recPairsCh must be closed once the collation returns")
+			})
+		})
+	}
 }

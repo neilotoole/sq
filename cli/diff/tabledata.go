@@ -683,8 +683,9 @@ type collation struct {
 // side from rs1.recMeta and rs2.recMeta (the PK column may sit at a different
 // ordinal position in each table). Both recMetas aren't known until the query
 // engine invokes dbResults.Open on each side; collateByKey waits for both via
-// dbResults.waitOpen before resolving, which instead returns a query's error if
-// that query failed before Open, or if the collation is certain to read it.
+// dbResults.waitOpen before resolving. waitOpen instead returns a query's
+// error if that query failed before Open, or the other side's error, early,
+// if the collation is certain to read it.
 //
 // collateByKey owns both cancellation and channel close. On a non-context error
 // it sets the cause via kc.cancelFn BEFORE closing kc.recPairsCh, so the exec
@@ -1238,7 +1239,10 @@ func (rs *dbResults) errNotOpened() error {
 
 // waitOpen waits until Open or signalNotExist has been invoked, and returns
 // nil, or until the query returned without invoking Open, and returns the
-// query's error. It watches peer's query as next does.
+// query's error (see errNotOpened). It watches peer's query as next does:
+// it returns peer's error early only if needs reports that the collation is
+// certain to read it. If rs's own query fails after Open, waitOpen returns
+// nil, and next returns the error.
 func (rs *dbResults) waitOpen(ctx context.Context, needs func(unread int) bool) error {
 	peerDone := rs.peerDone(needs)
 	for {
