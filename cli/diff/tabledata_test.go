@@ -110,10 +110,13 @@ INSERT INTO rows SELECT i, i + ? FROM seq`, shift)
 
 // TestExecTableDiff_LateQueryErrorReported verifies that a data query that
 // fails after its last row is reported. The query engine closes the record
-// stream before it returns the error, so the collation sees the end of the
-// data, and the diff completes. Here the rows read before the failure match,
-// so the diff would report no differences, and no error, for data it never
-// compared. That's a race, so the diff is repeated.
+// stream before it returns the error, so a collation that took the close for
+// the end of the data would complete the diff. Here the rows read before the
+// failure match, so the diff would report no differences, and no error, for
+// data it never compared. That was a race, so the diff is repeated. With
+// --stop 0 the query cancels the diff itself; with the default --stop 3 the
+// collation must find the error, when it reads past the right side's last
+// record. See #1586 and #1602.
 func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 	dir := tu.TempDir(t)
 	th := testh.New(t)
@@ -158,10 +161,13 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 	}
 	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
 
-	for i := range 2500 {
-		hasDiffs, err := diff.ExecTableDiff(ctx, cfg, left, "v", right, "v")
-		require.Error(t, err, "attempt %d: the query error was lost; hasDiffs=%t", i, hasDiffs)
-		require.ErrorContains(t, err, "integer overflow", "attempt %d", i)
+	for _, stop := range []int{0, 3} {
+		cfg.StopAfter = stop
+		for i := range 2500 {
+			hasDiffs, err := diff.ExecTableDiff(ctx, cfg, left, "v", right, "v")
+			require.Error(t, err, "--stop %d, attempt %d: the query error was lost; hasDiffs=%t", stop, i, hasDiffs)
+			require.ErrorContains(t, err, "integer overflow", "--stop %d, attempt %d", stop, i)
+		}
 	}
 }
 
