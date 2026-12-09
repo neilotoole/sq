@@ -167,12 +167,12 @@ func TestErrorWriter_ParseError_FirstIssueOnly(t *testing.T) {
 				w.Error(wrapped, wrapped)
 
 				got := buf.String()
-				const stackHeader = "*errz.errz: *ast.ParseError\n"
+				stackHeader := errz.SprintTreeTypes(wrapped) + "\n"
 				main, stack, found := strings.Cut(got, stackHeader)
 				require.Equal(t, stacktrace, found)
 				require.Contains(t, main, "sq: syntax error at line 1, col 9: unexpected '^'")
 				require.NotContains(t, main, "unexpected ')'")
-				require.Equal(t, 1, strings.Count(got, "sq: "))
+				require.Equal(t, 1, strings.Count(main, "sq: "))
 				if stacktrace {
 					require.True(t, strings.HasPrefix(stack, "syntax error at line 1, col 9: unexpected '^'; "+
 						"syntax error at line 1, col 11: unexpected ')'\n"),
