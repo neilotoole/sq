@@ -146,16 +146,32 @@ func unwrapKeyParens(elem string) string {
 // sortElems, as the ORDER BY clause in engineFull gives them. It returns nil if
 // the clause can't be found, or doesn't have the same positions as sortElems.
 //
+// Where the clause ends can be ambiguous: in "ORDER BY a + TTL DESC TTL ...",
+// the first TTL is a column. Each possible end is tried, from the nearest, and
+// the first clause that has the same positions as sortElems is used.
+//
 // A VersionedCollapsingMergeTree table is the exception: ClickHouse appends
-// its version column to the sorting key, ascending, unless the ORDER BY
-// clause already has it, so sorting_key has one position more than the
-// clause. That position is reported as ascending.
+// its version column to the sorting key, ascending, so sorting_key can have
+// one position more than the clause. ClickHouse 26.11 appends it only when
+// the clause doesn't already have it, and 25.8 always does: for
+// ORDER BY (a, ver), 26.11 reports "a, ver", and 25.8 "a, ver, ver". That
+// position is reported as ascending.
 func sortDirections(engineFull string, sortElems []string) []string {
-	clause := orderByClause(engineFull)
-	if clause == "" {
-		return nil
+	for _, clause := range orderByClauses(engineFull) {
+		if dirs := clauseDirections(clause, sortElems, isVersionedCollapsing(engineFull)); dirs != nil {
+			return dirs
+		}
 	}
+	return nil
+}
 
+// clauseDirections returns the direction of each of the sorting key's
+// positions, sortElems, as clause, the text of an ORDER BY clause, gives them.
+// It returns nil if clause doesn't have the same positions as sortElems. If
+// versioned is true, the table is a VersionedCollapsingMergeTree, and
+// sortElems may have one more position than clause, at the end: see
+// sortDirections.
+func clauseDirections(clause string, sortElems []string, versioned bool) []string {
 	// A clause with more than one position, or with a descending position, is
 	// a tuple, such as "(a, b)" or "tuple(a, b DESC)". A single ascending
 	// position, such as "a", has no wrapper, and nor does a single descending
@@ -164,7 +180,7 @@ func sortDirections(engineFull string, sortElems []string) []string {
 	elems := splitKey(clause, true)
 	switch {
 	case len(elems) == len(sortElems):
-	case len(elems) == len(sortElems)-1 && len(elems) > 0 && isVersionedCollapsing(engineFull):
+	case len(elems) == len(sortElems)-1 && versioned:
 	default:
 		return nil
 	}
@@ -229,38 +245,45 @@ func cutKeyword(elem, kw string) (string, bool) {
 	return rest, rest != ""
 }
 
-// orderByClauses are the clauses that can follow ORDER BY in a ClickHouse
+// clauseKeywords are the keywords of the clauses that can follow ORDER BY in a ClickHouse
 // engine_full value. ClickHouse writes the clauses in a fixed order, and
 // PRIMARY KEY comes before ORDER BY, but it's included anyway.
-var orderByClauses = []string{"PRIMARY KEY", "SAMPLE BY", "TTL", "SETTINGS", "COMMENT"}
+var clauseKeywords = []string{"PRIMARY KEY", "SAMPLE BY", "TTL", "SETTINGS", "COMMENT"}
 
-// orderByClause returns the text of the ORDER BY clause in engineFull, the
-// engine definition that system.tables reports, such as
-// "MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (a, b DESC) SETTINGS ...".
-// It returns the empty string if there is no ORDER BY clause.
+// orderByClauses returns the possible texts of the ORDER BY clause in
+// engineFull, the engine definition that system.tables reports, such as
+// "MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (a, b DESC) SETTINGS ...",
+// from the shortest. It returns nil if there is no ORDER BY clause.
 //
 // The clause runs to the next clause, or to the end of engineFull. Clauses are
 // found by their keywords, outside quotes and brackets, as ClickHouse writes
-// them: upper case, with a space either side. A keyword that comes straight
-// after ORDER BY is the key, not the next clause: ClickHouse writes a column
-// named TTL unquoted, as in "ORDER BY TTL DESC SETTINGS ...".
-func orderByClause(engineFull string) string {
-	kws := keywordPositions(engineFull, append([]string{"ORDER BY"}, orderByClauses...))
+// them: upper case, with a space either side. But ClickHouse writes a column
+// named like a keyword, such as TTL, unquoted, so a keyword might be part of
+// the key: "ORDER BY a + TTL DESC TTL ...". Each keyword after ORDER BY is a
+// possible end of the clause, and so is the end of engineFull. A keyword that
+// comes straight after ORDER BY is the key, not the next clause, as in
+// "ORDER BY TTL DESC".
+func orderByClauses(engineFull string) []string {
+	kws := keywordPositions(engineFull, append([]string{"ORDER BY"}, clauseKeywords...))
 	start := -1
+	var clauses []string
 	for _, kw := range kws {
 		switch {
 		case start < 0 && kw.word == "ORDER BY":
 			start = kw.pos + len(kw.word)
 		case start >= 0 && kw.word != "ORDER BY":
 			if clause := strings.TrimSpace(engineFull[start:kw.pos]); clause != "" {
-				return clause
+				clauses = append(clauses, clause)
 			}
 		}
 	}
 	if start < 0 {
-		return ""
+		return nil
 	}
-	return strings.TrimSpace(engineFull[start:])
+	if clause := strings.TrimSpace(engineFull[start:]); clause != "" {
+		clauses = append(clauses, clause)
+	}
+	return clauses
 }
 
 // keywordPos is a keyword, found in text at position pos.

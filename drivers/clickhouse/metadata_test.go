@@ -740,6 +740,7 @@ func TestClickHouse_Layout(t *testing.T) {
 	tblNested := stringz.UniqTableName("layout_nested")
 	tblTuple := stringz.UniqTableName("layout_tuple")
 	tblVersioned := stringz.UniqTableName("layout_versioned")
+	tblKeyword := stringz.UniqTableName("layout_keyword")
 
 	// A descending key position needs allow_experimental_reverse_key, which
 	// every ClickHouse version that sq tests against supports.
@@ -774,6 +775,13 @@ func TestClickHouse_Layout(t *testing.T) {
 		" SETTINGS allow_experimental_reverse_key = 1")
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblVersioned) })
 
+	// A column named like a keyword, TTL, in a key that ClickHouse writes
+	// unwrapped, followed by a real TTL clause.
+	th.ExecSQL(src, "CREATE TABLE "+tblKeyword+" (a UInt32, TTL UInt32)"+
+		" ENGINE = MergeTree ORDER BY a + TTL DESC TTL toDateTime(a) + toIntervalDay(1)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblKeyword) })
+
 	want := map[string]*metadata.Layout{
 		tblKeys: {
 			SortOrder: []*metadata.SortKeyPart{
@@ -805,6 +813,9 @@ func TestClickHouse_Layout(t *testing.T) {
 				{Expr: "(a, b)", Direction: metadata.SortDesc},
 				{Column: "c", Direction: metadata.SortAsc},
 			},
+		},
+		tblKeyword: {
+			SortOrder: []*metadata.SortKeyPart{{Expr: "a + TTL", Direction: metadata.SortDesc}},
 		},
 		tblVersioned: {
 			SortOrder: []*metadata.SortKeyPart{

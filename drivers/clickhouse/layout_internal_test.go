@@ -141,6 +141,9 @@ func TestParseIdent(t *testing.T) {
 	}
 }
 
+// TestOrderByClause verifies the shortest possible ORDER BY clause that
+// orderByClauses finds, which is the clause unless the key has a column named
+// like a keyword.
 func TestOrderByClause(t *testing.T) {
 	testCases := []struct {
 		engineFull string
@@ -201,7 +204,42 @@ func TestOrderByClause(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.engineFull, func(t *testing.T) {
-			require.Equal(t, tc.want, orderByClause(tc.engineFull))
+			clauses := orderByClauses(tc.engineFull)
+			if tc.want == "" {
+				require.Empty(t, clauses)
+				return
+			}
+			require.NotEmpty(t, clauses)
+			require.Equal(t, tc.want, clauses[0])
+		})
+	}
+}
+
+func TestOrderByClauses(t *testing.T) {
+	testCases := []struct {
+		engineFull string
+		want       []string
+	}{
+		{engineFull: "Memory", want: nil},
+		{engineFull: "MergeTree ORDER BY a", want: []string{"a"}},
+		{
+			engineFull: "MergeTree ORDER BY a" + settings,
+			want:       []string{"a", "a" + settings},
+		},
+		{
+			engineFull: "MergeTree ORDER BY a + TTL DESC TTL toDateTime(a) + toIntervalDay(1)" + settingsRevKey,
+			want: []string{
+				"a +",
+				"a + TTL DESC",
+				"a + TTL DESC TTL toDateTime(a) + toIntervalDay(1)",
+				"a + TTL DESC TTL toDateTime(a) + toIntervalDay(1)" + settingsRevKey,
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.engineFull, func(t *testing.T) {
+			require.Equal(t, tc.want, orderByClauses(tc.engineFull))
 		})
 	}
 }
@@ -306,6 +344,26 @@ func TestSortDirections(t *testing.T) {
 			want:       []string{desc, asc},
 		},
 		{
+			// A column named TTL inside the key: the first TTL isn't the
+			// start of the TTL clause.
+			name:       "keyword_in_key_desc",
+			engineFull: "MergeTree ORDER BY a + TTL DESC TTL toDateTime(a) + toIntervalDay(1)" + settingsRevKey,
+			sortingKey: "a + TTL",
+			want:       []string{desc},
+		},
+		{
+			name:       "keyword_in_key",
+			engineFull: "MergeTree ORDER BY a + TTL" + settings,
+			sortingKey: "a + TTL",
+			want:       []string{asc},
+		},
+		{
+			name:       "settings_in_key_desc",
+			engineFull: "MergeTree ORDER BY a * SETTINGS DESC" + settingsRevKey,
+			sortingKey: "a * SETTINGS",
+			want:       []string{desc},
+		},
+		{
 			name:       "leading_keyword_desc",
 			engineFull: "MergeTree PARTITION BY TTL ORDER BY TTL DESC" + settingsRevKey,
 			sortingKey: "TTL",
@@ -340,11 +398,34 @@ func TestSortDirections(t *testing.T) {
 			want:       []string{desc, asc},
 		},
 		{
-			// The version column is already in the clause, so isn't appended.
+			// The version column is already in the clause, so ClickHouse 26.11
+			// doesn't append it.
 			name:       "versioned_in_clause",
 			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY tuple(a, ver DESC)" + settingsRevKey,
 			sortingKey: "a, ver",
 			want:       []string{asc, desc},
+		},
+		{
+			// ClickHouse 25.8 appends the version column even when the clause
+			// has it.
+			name:       "versioned_in_clause_25_8",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY (a, ver DESC)" + settingsRevKey,
+			sortingKey: "a, ver, ver",
+			want:       []string{asc, desc, asc},
+		},
+		{
+			name:       "versioned_only_version_25_8",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY ver" + settings,
+			sortingKey: "ver, ver",
+			want:       []string{asc, asc},
+		},
+		{
+			// ORDER BY tuple() has no positions, so the sorting key is the
+			// appended version column alone.
+			name:       "versioned_no_key",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY tuple()" + settings,
+			sortingKey: "ver",
+			want:       []string{asc},
 		},
 		{
 			name:       "replicated_versioned_appended",
