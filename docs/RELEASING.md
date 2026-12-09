@@ -130,8 +130,10 @@ GoReleaser attaches to each release (`release.extra_files` in `.goreleaser.yml`)
 the release is still a draft, so `latest` never points at a release without it. Renaming or
 dropping that asset breaks the install command.
 
-Three checks cover it:
+Four checks cover it:
 
+- Before a release, `test-install-sh.yml` runs the checked-out `install.sh` in containers, on
+  every PR that changes it (see [`docs/CI.md`](./CI.md#test-install-sh-installsh-before-release)).
 - `test-install` runs the `install.sh` attached to the tag's own release
   (`releases/download/<tag>/install.sh`), not `sq.io/install.sh`. The site is published by a
   separate workflow that may not have finished when `test-install` runs, and `latest` can be a
