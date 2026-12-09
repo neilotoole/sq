@@ -99,6 +99,13 @@ scoop install sq
 > scoop install sq
 > ```
 
+### Other packages
+
+Other package managers carry `sq` too, maintained by others. They can lag behind the latest
+release; see [Other packages](https://sq.io/docs/install#other-packages) on the install page.
+
+[![Packaging status](https://repology.org/badge/vertical-allrepos/sq.svg?exclude_unsupported=1&columns=2)](https://repology.org/project/sq/versions)
+
 ### Source
 
 Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
