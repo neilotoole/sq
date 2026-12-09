@@ -76,6 +76,10 @@ func TestRenderParseError_WithSuggestion(t *testing.T) {
 	require.Contains(t, buf.String(), "did you mean 'max'?")
 }
 
+// TestRenderParseError_MultipleIssues verifies that of several issues, only
+// the first is shown, in both the full rendering and the summary: later
+// issues are often consequences of the first, and a report of several is
+// long. The JSON error format still has every issue.
 func TestRenderParseError_MultipleIssues(t *testing.T) {
 	t.Parallel()
 
@@ -101,20 +105,14 @@ func TestRenderParseError_MultipleIssues(t *testing.T) {
 
 	buf := &bytes.Buffer{}
 	commonw.RenderParseError(buf, newMonoPrinting(), pe)
+	require.Equal(t, "sq: syntax error at line 1, col 10: unexpected 'bad1'\n"+
+		"\n"+
+		"  .actor | bad1 | bad2\n"+
+		"           ~~~~\n", buf.String())
 
-	got := buf.String()
-	require.Contains(t, got, "unexpected 'bad1'")
-	require.Contains(t, got, "unexpected 'bad2'")
-
-	// Verify the issues are separated by a blank line (the inter-issue
-	// separator in RenderParseError). This guards against the separator
-	// being silently removed.
-	firstHdr := strings.Index(got, "unexpected 'bad1'")
-	secondHdr := strings.Index(got, "unexpected 'bad2'")
-	require.NotEqual(t, -1, firstHdr)
-	require.NotEqual(t, -1, secondHdr)
-	between := got[firstHdr:secondHdr]
-	require.Contains(t, between, "\n\nsq:", "expected blank-line separator before second issue header")
+	buf.Reset()
+	commonw.RenderParseErrorSummary(buf, newMonoPrinting(), pe)
+	require.Equal(t, "sq: syntax error at line 1, col 10: unexpected 'bad1'\n", buf.String())
 }
 
 func TestRenderParseError_NoSpanFallback(t *testing.T) {
