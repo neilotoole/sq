@@ -368,25 +368,34 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 (expr)                     -- parens (tightest)
 selector / literal / arg
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
-||                          -- logical OR (see note below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
 <  <=  >  >=
 ==  !=
 &&                          -- logical AND
+||                          -- logical OR (see note below)
 func(...)                   -- function call
 ```
 
 **Watch out:** in SLQ, `||` means logical OR, **not** SQL string
-concatenation. Its grammar alternative comes before every other binary
-operator, including `==` and `&&`, so the parse tree groups
-`.a == 1 || .b == 2` as `(.a == (1 || .b)) == 2`. Results are still
-correct, because the renderer emits the expression flat, adding only the
-parentheses the user wrote: `"a" = 1 OR "b" = 2`. The target database's
-operator precedence then applies. Code that inspects the structure of an
-`expr` parse tree, or of the AST built from it, sees the grammar's grouping,
-not the database's.
+concatenation. It binds loosest of the binary operators, as OR does in SQL,
+so `.a == 1 || .b == 2 && .c == 3` parses as
+`(.a == 1) || ((.b == 2) && (.c == 3))`.
+
+The renderer emits an expression flat, adding only the parentheses the user
+wrote, so the target database's precedence decides how the SQL groups:
+`"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters where the
+renderer reads it. `== null` renders as `IS NULL` only when the operator's
+right operand in the AST is the `null` literal. When `||` bound tighter than
+`==`, `.a == null || .b == 1` had `null || .b` as that operand, and rendered
+as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
+
+Keep `&&` and `||` the loosest of the binary operators, in that order, so that
+the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
+if they move. Other operators can still group differently in the AST and in
+the database: MySQL, for one, binds `<<` tighter than `&`, while the SLQ
+ladder puts them at the same level.
 
 ## Working with the grammar
 

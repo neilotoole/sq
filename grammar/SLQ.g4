@@ -522,34 +522,36 @@ exprElement: expr (alias)?;
 //     3.  literal              -- number / string / bool / null
 //     4.  arg                  -- $param reference
 //     5.  unary  -x  +x  ~x  !x
-//     6.  ||                   -- logical OR (see note below)
-//     7.  *  /  %
-//     8.  +  -
-//     9.  <<  >>  &            -- bitwise
-//     10. <  <=  >  >=
-//     11. ==  !=
-//     12. &&                   -- logical AND
+//     6.  *  /  %
+//     7.  +  -
+//     8.  <<  >>  &            -- bitwise
+//     9.  <  <=  >  >=
+//     10. ==  !=
+//     11. &&                   -- logical AND
+//     12. ||                   -- logical OR
 //     13. func                 -- function call
 //
-// IMPORTANT: `||` is logical OR, matching the user documentation; it is
-// not SQL string concatenation. Its alternative comes before every other
-// binary operator, including `==` and `&&`, so `.a == 1 || .b == 2` parses
-// as `(.a == (1 || .b)) == 2`. The renderer emits the expression flat,
-// adding only the parentheses the user wrote (`"a" = 1 OR "b" = 2`), so the
-// target database's precedence applies and results are correct.
+// `||` is logical OR, not SQL string concatenation, and binds loosest of
+// the binary operators, as OR does in SQL: `.a == 1 || .b == 2 && .c == 3`
+// parses as `(.a == 1) || ((.b == 2) && (.c == 3))`. The renderer emits the
+// expression flat, adding only the parentheses the user wrote, so the
+// rendered SQL (`"a" = 1 OR "b" = 2 AND "c" = 3`) groups the same way. The
+// grouping still matters to the renderer: it renders `== null` as `IS NULL`
+// only when the right operand in the AST is the `null` literal. See
+// docs/GRAMMAR.md, "Operator precedence".
 expr:
 	'(' expr ')'
 	| selector
 	| literal
 	| arg
 	| unaryOperator expr
-	| expr '||' expr
 	| expr ( '*' | '/' | '%') expr
 	| expr ( '+' | '-') expr
 	| expr ( '<<' | '>>' | '&') expr
 	| expr ( '<' | '<=' | '>' | '>=') expr
 	| expr ( '==' | '!=') expr
 	| expr '&&' expr
+	| expr '||' expr
 	| func
 	;
 

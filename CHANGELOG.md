@@ -122,6 +122,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1647]: An SLQ `== null` or `!= null` comparison followed by
+  [`||`](https://sq.io/docs/query#operators), such as
+  `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
+  never true, so the query silently left out rows it should have returned. It now renders as
+  `IS NULL` or `IS NOT NULL`. `||` now binds looser than `&&` and the comparison operators, as `OR`
+  does in SQL.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2187,6 +2193,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1647]: https://github.com/neilotoole/sq/pull/1647
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
