@@ -15,8 +15,9 @@
 // column_type, or Want.RebuiltColumnType where the rebuild is a canonical
 // spelling of it. The expected value is written out in the case, not taken
 // from what the driver reports, so a bug in the driver's formatter can't
-// pass its own test. A column whose type can't be rebuilt is exempt, with
-// Want.RebuildExempt saying why. See DiffRebuild and #1365's spec, D7.
+// pass its own test. A column whose type is outside the type_params
+// vocabulary is exempt, with Want.RebuildExempt saying why. See DiffRebuild
+// and #1365's spec, D7.
 //
 // Expectations record what sq does today, including values known to be
 // wrong. A known-wrong expectation carries the issue that tracks it in

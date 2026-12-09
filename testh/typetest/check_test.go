@@ -159,6 +159,16 @@ func TestDiffMeta_TypeFields(t *testing.T) {
 			name: "underlying_match", c: intCase("int").WithWantUnderlyingType(underlying),
 			mutate: func(c *metadata.Column) { c.UnderlyingType = underlying.Clone() },
 		},
+		{
+			// Every field is compared, not just whether underlying_type is
+			// there: only the column_type differs here.
+			name: "underlying_column_type_differs", c: intCase("int").WithWantUnderlyingType(underlying),
+			mutate: func(c *metadata.Column) {
+				c.UnderlyingType = underlying.Clone()
+				c.UnderlyingType.ColumnType = "varchar(12)"
+			},
+			wantMsg: `"column_type":"varchar(12)"`,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

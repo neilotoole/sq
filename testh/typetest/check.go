@@ -158,7 +158,11 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 		wantRebuilt = want.ColumnType
 	}
 	var msgs []string
-	if rebuilt := rebuild(fields.TypeFields); rebuilt != wantRebuilt {
+	rebuilt, err := callRebuild(rebuild, fields.TypeFields)
+	if err != nil {
+		return append(msgs, fmt.Sprintf("%s: rebuild from %s: %v", prefix, fmtJSON(fields.TypeFields), err))
+	}
+	if rebuilt != wantRebuilt {
 		msgs = append(msgs, fmt.Sprintf("%s: column_type rebuilt from %s: want %s, got %s",
 			prefix, fmtJSON(fields.TypeFields), fmtVal(wantRebuilt), fmtVal(rebuilt)))
 	}
@@ -179,15 +183,31 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	// An underlying type has no nullable or type_schema of its own: only
 	// its base_type and type_params are passed to the rule.
 	uFields := TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams}
-	if uRebuilt := rebuild(uFields); uRebuilt != want.UnderlyingType.ColumnType {
-		shown := struct {
-			TypeParams *sqlz.TypeParams `json:"type_params,omitzero"`
-			BaseType   string           `json:"base_type"`
-		}{TypeParams: u.TypeParams, BaseType: u.BaseType}
+	shown := struct {
+		TypeParams *sqlz.TypeParams `json:"type_params,omitzero"`
+		BaseType   string           `json:"base_type"`
+	}{TypeParams: u.TypeParams, BaseType: u.BaseType}
+	uRebuilt, err := callRebuild(rebuild, uFields)
+	if err != nil {
+		return append(msgs, fmt.Sprintf("%s: underlying_type rebuild from %s: %v", prefix, fmtJSON(shown), err))
+	}
+	if uRebuilt != want.UnderlyingType.ColumnType {
 		msgs = append(msgs, fmt.Sprintf("%s: underlying_type column_type rebuilt from %s: want %s, got %s",
 			prefix, fmtJSON(shown), fmtVal(want.UnderlyingType.ColumnType), fmtVal(uRebuilt)))
 	}
 	return msgs
+}
+
+// callRebuild returns rebuild(f), or an error if rebuild panics, so that a
+// panic in a driver's rule is reported against the column whose fields
+// caused it.
+func callRebuild(rebuild RebuildFunc, f TypeFields) (s string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errz.Errorf("rule panicked: %v", r)
+		}
+	}()
+	return rebuild(f), nil
 }
 
 // inspectColumnJSON returns col as sq inspect --json prints it: the JSON

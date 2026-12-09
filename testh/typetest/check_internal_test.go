@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -44,28 +45,11 @@ func Test_diffRebuild_output(t *testing.T) {
 		UnderlyingType: underlying.Clone(),
 	}
 
-	// editJSON returns a colJSON that prints the column through the real
-	// writer, then lets edit change the decoded object.
-	editJSON := func(edit func(m map[string]any)) func(*metadata.Column) ([]byte, error) {
-		return func(col *metadata.Column) ([]byte, error) {
-			b, err := inspectColumnJSON(col)
-			if err != nil {
-				return nil, err
-			}
-			var m map[string]any
-			if err = json.Unmarshal(b, &m); err != nil {
-				return nil, err
-			}
-			edit(m)
-			return json.Marshal(m)
-		}
-	}
-
 	require.Empty(t, diffRebuild("TableMetadata", "v9.1.0", rebuild, got, want, inspectColumnJSON))
 
 	// The output dropped the underlying_type the metadata has.
 	msgs := diffRebuild("TableMetadata", "v9.1.0", rebuild, got, want,
-		editJSON(func(m map[string]any) { delete(m, "underlying_type") }))
+		editColumnJSON(func(m map[string]any) { delete(m, "underlying_type") }))
 	require.Len(t, msgs, 1)
 	require.Contains(t, msgs[0], "underlying_type: want ")
 	require.Contains(t, msgs[0], "but the inspect JSON has none")
@@ -73,10 +57,147 @@ func Test_diffRebuild_output(t *testing.T) {
 	// The output's underlying type_params differ from the metadata's: the
 	// rebuild uses the output's.
 	msgs = diffRebuild("TableMetadata", "v9.1.0", rebuild, got, want,
-		editJSON(func(m map[string]any) {
+		editColumnJSON(func(m map[string]any) {
 			m["underlying_type"].(map[string]any)["type_params"] = map[string]any{"length": 12}
 		}))
 	require.Len(t, msgs, 1)
 	require.Contains(t, msgs[0], `underlying_type column_type rebuilt from {"type_params":{"length":12},`+
 		`"base_type":"varchar"}: want "varchar(11)", got "varchar(12)"`)
+}
+
+// Test_diffRebuild_outputFields checks that each field the rule gets comes
+// from the inspect JSON: each edit makes the JSON differ from the metadata
+// in one field, and the rebuilt column_type must show the JSON's value.
+func Test_diffRebuild_outputFields(t *testing.T) {
+	// rule writes every field it gets: schema.base(length), wrapped in
+	// Nullable(...) for a nullable column.
+	rule := func(f TypeFields) string {
+		s := f.BaseType
+		if f.TypeParams != nil && f.TypeParams.Length != nil {
+			s += "(" + strconv.FormatInt(*f.TypeParams.Length, 10) + ")"
+		}
+		if f.TypeSchema != "" {
+			s = f.TypeSchema + "." + s
+		}
+		if f.Nullable {
+			s = "Nullable(" + s + ")"
+		}
+		return s
+	}
+	n := int64(11)
+	underlying := &sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar(11)", TypeParams: &sqlz.TypeParams{Length: &n}}
+	want := Column{
+		Case: &Case{Name: "ssn", Decl: "dbo.ssn"}, Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo",
+		ColumnType: "dbo.ssn", UnderlyingType: underlying, Kind: kind.Text,
+	}
+	got := &metadata.Column{
+		Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn", Kind: kind.Text,
+		UnderlyingType: underlying.Clone(),
+	}
+	require.Empty(t, diffRebuild("TableMetadata", "v9.1.0", rule, got, want, inspectColumnJSON))
+
+	testCases := []struct {
+		name    string
+		edit    func(m map[string]any)
+		wantMsg string
+	}{
+		{"base_type", func(m map[string]any) { m["base_type"] = "tin" }, `want "dbo.ssn", got "dbo.tin"`},
+		{"type_schema", func(m map[string]any) { m["type_schema"] = "hr" }, `want "dbo.ssn", got "hr.ssn"`},
+		{"nullable", func(m map[string]any) { m["nullable"] = true }, `want "dbo.ssn", got "Nullable(dbo.ssn)"`},
+		{
+			"underlying_base_type",
+			func(m map[string]any) { m["underlying_type"].(map[string]any)["base_type"] = "char" },
+			`want "varchar(11)", got "char(11)"`,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := diffRebuild("TableMetadata", "v9.1.0", rule, got, want, editColumnJSON(tc.edit))
+			require.Len(t, msgs, 1)
+			require.Contains(t, msgs[0], tc.wantMsg)
+		})
+	}
+}
+
+// Test_diffRebuild_errors checks that a failure to get the inspect JSON, or
+// a rule that panics, is reported against the column rather than passing.
+func Test_diffRebuild_errors(t *testing.T) {
+	want := Column{
+		Case: &Case{Name: "x", Decl: "VARCHAR(16)"}, Name: "col_x", BaseType: "varchar",
+		ColumnType: "varchar(16)", Kind: kind.Text,
+	}
+	got := &metadata.Column{Name: "col_x", BaseType: "varchar", ColumnType: "varchar(16)", Kind: kind.Text}
+	rule := func(f TypeFields) string { return f.BaseType + "(16)" }
+
+	testCases := []struct {
+		name    string
+		rule    RebuildFunc
+		colJSON func(*metadata.Column) ([]byte, error)
+		wantMsg string
+	}{
+		{
+			name: "write_error", rule: rule,
+			colJSON: func(*metadata.Column) ([]byte, error) { return nil, errz.New("writer failed") },
+			wantMsg: "writer failed",
+		},
+		{
+			name: "decode_error", rule: rule,
+			colJSON: func(*metadata.Column) ([]byte, error) { return []byte("{"), nil },
+			wantMsg: "decode inspect JSON",
+		},
+		{
+			name: "rule_panics", colJSON: inspectColumnJSON,
+			rule:    func(f TypeFields) string { return strconv.FormatInt(*f.TypeParams.Precision, 10) },
+			wantMsg: `rebuild from {"base_type":"varchar","nullable":false}: rule panicked:`,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := diffRebuild("TableMetadata", "v9.1.0", tc.rule, got, want, tc.colJSON)
+			require.Len(t, msgs, 1)
+			require.Contains(t, msgs[0], "column col_x (VARCHAR(16)) on server v9.1.0")
+			require.Contains(t, msgs[0], tc.wantMsg)
+		})
+	}
+
+	// A panic in the underlying type's rebuild is reported against the
+	// column too.
+	t.Run("underlying_rule_panics", func(t *testing.T) {
+		want := Column{
+			Case: &Case{Name: "ssn", Decl: "dbo.ssn"}, Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo",
+			ColumnType: "dbo.ssn", Kind: kind.Text,
+			UnderlyingType: &sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar"},
+		}
+		got := &metadata.Column{
+			Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn", Kind: kind.Text,
+			UnderlyingType: &sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar"},
+		}
+		rule := func(f TypeFields) string {
+			if f.BaseType == "varchar" {
+				panic("no length")
+			}
+			return f.TypeSchema + "." + f.BaseType
+		}
+		msgs := diffRebuild("TableMetadata", "v9.1.0", rule, got, want, inspectColumnJSON)
+		require.Len(t, msgs, 1)
+		require.Contains(t, msgs[0], "column col_ssn (dbo.ssn) on server v9.1.0")
+		require.Contains(t, msgs[0], `underlying_type rebuild from {"base_type":"varchar"}: rule panicked: no length`)
+	})
+}
+
+// editColumnJSON returns a colJSON for diffRebuild that prints the column
+// through the real writer, then lets edit change the decoded object.
+func editColumnJSON(edit func(m map[string]any)) func(*metadata.Column) ([]byte, error) {
+	return func(col *metadata.Column) ([]byte, error) {
+		b, err := inspectColumnJSON(col)
+		if err != nil {
+			return nil, err
+		}
+		var m map[string]any
+		if err = json.Unmarshal(b, &m); err != nil {
+			return nil, err
+		}
+		edit(m)
+		return json.Marshal(m)
+	}
 }

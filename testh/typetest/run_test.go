@@ -1,11 +1,15 @@
 package typetest_test
 
 import (
+	"flag"
 	"math"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -96,18 +100,46 @@ func seqIntCase() typetest.Case {
 
 // TestRun_DuckDB runs the harness end to end against an embedded source, so
 // that it's proven without an external database. Its rebuild rule returns
-// base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), so
-// that the rebuild check runs end to end too. That Run reports the check's
-// failures is tested by Test_diffColumn.
+// base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
+// counts its calls: Run must pass the rule on, and rebuild every column on
+// both inspect paths. Test_diffColumns tests that a failing rule is
+// reported.
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
+
+	cols, err := typetest.Resolve(duckCases, "v99.0.0")
+	require.NoError(t, err)
+	var rebuilds atomic.Int64
+	t.Cleanup(func() {
+		// Cleanup runs after Run's parallel subtests. A run filtered to some
+		// of them, or one that failed or skipped, rebuilds fewer columns.
+		if t.Failed() || t.Skipped() || subtestsFiltered() {
+			return
+		}
+		if got := rebuilds.Load(); got != int64(2*len(cols)) {
+			t.Errorf("rebuild rule calls: want %d, one per column on each of TableMetadata and "+
+				"SourceMetadata, got %d", 2*len(cols), got)
+		}
+	})
 
 	typetest.Run(t, typetest.Config{
 		Handle:    sakila.Duck,
 		RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
 		Cases:     duckCases,
-		Rebuild:   func(f typetest.TypeFields) string { return f.BaseType },
+		Rebuild: func(f typetest.TypeFields) string {
+			rebuilds.Add(1)
+			return f.BaseType
+		},
 	})
+}
+
+// subtestsFiltered reports whether the -run or -skip flag can select some of
+// a test's subtests but not others: -run with a pattern for subtests, or any
+// -skip.
+func subtestsFiltered() bool {
+	run, skip := flag.Lookup("test.run"), flag.Lookup("test.skip")
+	return (run != nil && strings.Contains(run.Value.String(), "/")) ||
+		(skip != nil && skip.Value.String() != "")
 }
 
 // TestRun_DuckDB_Dump runs the harness in dump mode, so that dumpActual runs
