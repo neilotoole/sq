@@ -201,8 +201,8 @@ writes a parallel `SELECT ... INTO` copy in a different order. The fallback note
 keyless tables on the whole row, instead of by position, would fix that (see
 [Prior art](#prior-art)).
 
-ClickHouse sorts the rows, so two ClickHouse tables with the same columns and the same rows line
-up, except for rows that differ only in a column it can't sort by, such as a `Variant` column. A
+ClickHouse sorts the rows, so two ClickHouse tables with the same columns in the same order and
+the same rows line up, except for rows that tie on every column ClickHouse can sort by. A
 ClickHouse table and a table from another driver line up only if the other table is stored in the
 same order.
 
