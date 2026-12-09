@@ -62,7 +62,7 @@ func TestDiffMeta_Flags(t *testing.T) {
 		name    string
 		want    typetest.Want
 		mutate  func(c *metadata.Column)
-		wantMsg string // empty: no message
+		wantMsg string // empty: no message.
 	}{
 		{name: "identity", want: typetest.Want{Identity: typetest.Is(true)}, wantMsg: "identity: want true, got false"},
 		{
@@ -120,7 +120,7 @@ func TestDiffMeta_TypeFields(t *testing.T) {
 		name    string
 		c       typetest.Case
 		mutate  func(c *metadata.Column)
-		wantMsg string // empty: no message
+		wantMsg string // empty: no message.
 	}{
 		{name: "none"},
 		{
@@ -238,7 +238,7 @@ func TestDiffRebuild(t *testing.T) {
 		c        typetest.Case
 		got      *metadata.Column
 		nullable bool
-		wantMsgs []string // empty: no message
+		wantMsgs []string // empty: no message.
 	}{
 		{
 			name: "match",
@@ -300,8 +300,8 @@ func TestDiffRebuild(t *testing.T) {
 				return c
 			}(),
 			wantMsgs: []string{
-				`underlying_type column_type rebuilt from {"type_params":{"length":12},"base_type":"varchar",` +
-					`"nullable":false}: want "varchar(11)", got "varchar(12)"`,
+				`underlying_type column_type rebuilt from {"type_params":{"length":12},"base_type":"varchar"}: ` +
+					`want "varchar(11)", got "varchar(12)"`,
 			},
 		},
 		{
@@ -326,6 +326,21 @@ func TestDiffRebuild(t *testing.T) {
 			name: "empty_params_read_from_output",
 			c:    newCase("int", "int"),
 			got:  col("int", "int", &sqlz.TypeParams{}),
+		},
+		{
+			// A nullable column's underlying type is rebuilt without the
+			// column's nullable: the rule wraps only the column in
+			// Nullable(...).
+			name: "nullable_underlying",
+			c: newCase("ssn", "Nullable(dbo.ssn)").WithWantTypeSchema("dbo").
+				WithWantUnderlyingType(underlying),
+			got: func() *metadata.Column {
+				c := col("ssn", "Nullable(dbo.ssn)", nil)
+				c.TypeSchema = "dbo"
+				c.UnderlyingType = underlying.Clone()
+				return c
+			}(),
+			nullable: true,
 		},
 		{
 			name: "exempt",
@@ -381,6 +396,21 @@ func TestDiffRebuild(t *testing.T) {
 		msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want)
 		require.Len(t, msgs, 1)
 		require.Contains(t, msgs[0], `want "varchar(16)", got "varchar"`)
+	})
+
+	t.Run("underlying_dropped_from_output", func(t *testing.T) {
+		// The check fails when want has an underlying_type and the inspect
+		// JSON has none, as it would if the writer dropped the field, which
+		// DiffMeta can't see. The real writer can't be made to drop a set
+		// field, so got has no underlying_type at all here.
+		want := mustResolve(t, newCase("ssn", "dbo.ssn").WithWantTypeSchema("dbo").
+			WithWantUnderlyingType(underlying))[0]
+		got := col("ssn", "dbo.ssn", nil)
+		got.TypeSchema = "dbo"
+		msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want)
+		require.Len(t, msgs, 1)
+		require.Contains(t, msgs[0], `underlying_type: want {"base_type":"varchar","column_type":"varchar(11)",`+
+			`"type_params":{"length":11}}, but the inspect JSON has none`)
 	})
 
 	t.Run("nil_rebuild", func(t *testing.T) {

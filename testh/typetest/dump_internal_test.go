@@ -40,7 +40,7 @@ func TestFormatActual_TypeFields(t *testing.T) {
 	col := Column{Case: &c, Name: "col_ssn", Variant: NotNull}
 	md := &metadata.Column{
 		Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn",
-		TypeParams: &sqlz.TypeParams{}, // empty: not printed
+		TypeParams: &sqlz.TypeParams{}, // Empty: not printed.
 		UnderlyingType: &sqlz.TypeInfo{
 			BaseType: "varchar", ColumnType: "varchar(11)", TypeParams: &sqlz.TypeParams{Length: new(int64(11))},
 		},

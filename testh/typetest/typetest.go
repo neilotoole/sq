@@ -287,7 +287,7 @@ type Want struct {
 	// fields by Config.Rebuild. Defaults to ColumnType. Set it where the
 	// rebuild is the canonical spelling of a column_type the database keeps
 	// as declared: SQLite reports DECIMAL(05,+02), which rebuilds as
-	// DECIMAL(5,2). See DiffRebuild.
+	// DECIMAL(5,2). It must not be empty. See DiffRebuild.
 	RebuiltColumnType Opt[string]
 
 	// RebuildExempt, if set, says why the column's column_type can't be

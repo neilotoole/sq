@@ -111,9 +111,10 @@ type RebuildFunc func(f TypeFields) string
 // path named by path. The column_type that rebuild builds from got's type
 // fields must be want.RebuiltColumnType, which is the expected column_type
 // unless the case says otherwise (or if it's empty, in a Column built by
-// hand). Where both got and want have an
-// underlying_type, the column_type rebuilt from the fields of got's must be
-// want.UnderlyingType.ColumnType; if only one has it, DiffMeta reports that.
+// hand). Where want has an underlying_type, the inspect output must have one
+// too, and the column_type rebuilt from its base_type and type_params must be
+// want.UnderlyingType.ColumnType. An underlying_type that's reported but not
+// expected is DiffMeta's to report.
 //
 // The fields are read from got as sq inspect --json prints it: got is
 // written by the JSON metadata writer and decoded, so a field the output
@@ -151,12 +152,26 @@ func DiffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 		msgs = append(msgs, fmt.Sprintf("%s: column_type rebuilt from %s: want %s, got %s",
 			prefix, fmtJSON(fields.TypeFields), fmtVal(wantRebuilt), fmtVal(rebuilt)))
 	}
-	if u := fields.UnderlyingType; u != nil && want.UnderlyingType != nil {
-		uRebuilt := rebuild(TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams})
-		if uRebuilt != want.UnderlyingType.ColumnType {
-			msgs = append(msgs, fmt.Sprintf("%s: underlying_type column_type rebuilt from %s: want %s, got %s",
-				prefix, fmtJSON(u), fmtVal(want.UnderlyingType.ColumnType), fmtVal(uRebuilt)))
-		}
+	if want.UnderlyingType == nil {
+		return msgs
+	}
+	u := fields.UnderlyingType
+	if u == nil {
+		// DiffMeta compares Go values, so it can't see a field the output
+		// drops.
+		return append(msgs, fmt.Sprintf("%s: underlying_type: want %s, but the inspect JSON has none",
+			prefix, fmtJSON(want.UnderlyingType)))
+	}
+	// An underlying type has no nullable or type_schema of its own: only
+	// its base_type and type_params are passed to the rule.
+	uFields := TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams}
+	if uRebuilt := rebuild(uFields); uRebuilt != want.UnderlyingType.ColumnType {
+		shown := struct {
+			TypeParams *sqlz.TypeParams `json:"type_params,omitzero"`
+			BaseType   string           `json:"base_type"`
+		}{TypeParams: u.TypeParams, BaseType: u.BaseType}
+		msgs = append(msgs, fmt.Sprintf("%s: underlying_type column_type rebuilt from %s: want %s, got %s",
+			prefix, fmtJSON(shown), fmtVal(want.UnderlyingType.ColumnType), fmtVal(uRebuilt)))
 	}
 	return msgs
 }
@@ -181,6 +196,9 @@ func inspectColumnJSON(col *metadata.Column) ([]byte, error) {
 	}
 	if len(out.Columns) != 1 {
 		return nil, errz.Errorf("inspect JSON: want 1 column, got %d", len(out.Columns))
+	}
+	if bytes.Equal(bytes.TrimSpace(out.Columns[0]), []byte("null")) {
+		return nil, errz.New("inspect JSON: column is null")
 	}
 	return out.Columns[0], nil
 }

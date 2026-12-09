@@ -312,8 +312,13 @@ func TestResolve_TypeFields(t *testing.T) {
 			Want:   typetest.Want{TypeParams: typetest.Is(sqlz.TypeParams{Precision: new(int64(10))})},
 		})
 
-	// The builder copies its argument: changing it afterward changes nothing.
+	// The builders copy their arguments: changing them afterward changes
+	// nothing.
 	*underlying.TypeParams.Length = 12
+	precision := int64(5)
+	c2 := intCase("p").WithWantTypeParams(sqlz.TypeParams{Precision: &precision})
+	precision = 6
+	require.Equal(t, int64(5), *mustResolve(t, c2)[0].TypeParams.Precision)
 
 	cols = mustResolve(t, c)
 	require.Equal(t, "dbo", cols[0].TypeSchema)
@@ -339,6 +344,9 @@ func TestResolve_TypeFields(t *testing.T) {
 func TestResolve_RebuildExemptErrors(t *testing.T) {
 	_, err := typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("")}, "v9.1.0")
 	require.ErrorContains(t, err, "RebuildExempt is set but empty")
+
+	_, err = typetest.Resolve([]typetest.Case{intCase("int").WithWantRebuiltColumnType("")}, "v9.1.0")
+	require.ErrorContains(t, err, "RebuiltColumnType is set but empty")
 
 	c := intCase("int").WithRebuildExempt("free-form").WithWantRebuiltColumnType("int")
 	_, err = typetest.Resolve([]typetest.Case{c}, "v9.1.0")

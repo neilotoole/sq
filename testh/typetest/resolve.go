@@ -33,7 +33,8 @@ var caseNameRx = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // (Case.Variants or Override.Variants), colliding column names, a required
 // expectation left unset (Default, for a Defaulted column; GeneratedExpr and
 // Rows, for a Generated one), a SQL input with no expected value, an empty
-// QueryErr, an empty RebuildExempt or one set with RebuiltColumnType, Zero
+// QueryErr, an empty RebuildExempt or RebuiltColumnType, both of those set
+// together, Zero
 // or LiteralZero set for the
 // Defaulted variant, which has no Zero row, or a misused Matcher: one as an
 // input (Zero, Val or NullInput), one that reaches a NotNull or Nullable
@@ -287,20 +288,8 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	col.TypeParams = *w.TypeParams.Val.Clone()
 	col.UnderlyingType = w.UnderlyingType.Val.Clone()
 	col.Kind = w.Kind.Val
-	col.RebuiltColumnType = col.ColumnType
-	if w.RebuiltColumnType.Set {
-		col.RebuiltColumnType = w.RebuiltColumnType.Val
-	}
-	if w.RebuildExempt.Set {
-		switch {
-		case w.RebuildExempt.Val == "":
-			return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: RebuildExempt is set but empty: "+
-				"say why the column is exempt", c.Name, v)
-		case w.RebuiltColumnType.Set:
-			return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: RebuiltColumnType is set on a "+
-				"column exempt from the rebuild check", c.Name, v)
-		}
-		col.RebuildExempt = w.RebuildExempt.Val
+	if err := resolveRebuild(&col, c, v, w); err != nil {
+		return Column{}, err
 	}
 
 	col.QueryKind = col.Kind
@@ -410,6 +399,33 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	}
 
 	return col, nil
+}
+
+// resolveRebuild sets col's RebuiltColumnType and RebuildExempt from w,
+// which col's case c resolved to for variant v. RebuiltColumnType defaults
+// to col.ColumnType.
+func resolveRebuild(col *Column, c *Case, v Variant, w Want) error {
+	col.RebuiltColumnType = col.ColumnType
+	if w.RebuiltColumnType.Set {
+		if w.RebuiltColumnType.Val == "" {
+			return errz.Errorf("typetest: case {%s}: variant {%s}: RebuiltColumnType is set but empty: "+
+				"leave it unset to expect column_type", c.Name, v)
+		}
+		col.RebuiltColumnType = w.RebuiltColumnType.Val
+	}
+	if !w.RebuildExempt.Set {
+		return nil
+	}
+	switch {
+	case w.RebuildExempt.Val == "":
+		return errz.Errorf("typetest: case {%s}: variant {%s}: RebuildExempt is set but empty: "+
+			"say why the column is exempt", c.Name, v)
+	case w.RebuiltColumnType.Set:
+		return errz.Errorf("typetest: case {%s}: variant {%s}: RebuiltColumnType is set on a "+
+			"column exempt from the rebuild check", c.Name, v)
+	}
+	col.RebuildExempt = w.RebuildExempt.Val
+	return nil
 }
 
 // expectedValue returns the expected record value for an input: the
