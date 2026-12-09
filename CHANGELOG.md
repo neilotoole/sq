@@ -37,6 +37,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Changed
 
+- [#1636]: When an SLQ query has more than one syntax error, the text error format shows only the
+  first (by default, with the line of the query it starts on and a caret), instead of each one in
+  turn. Later errors were often consequences of the first. The JSON error format still lists every
+  one in `parse_error.issues`, and with `--error.stack`, the message above each stack trace still
+  lists every one.
 - ☢️ [#1483]: [`sq inspect`](https://sq.io/docs/cmd/inspect) and the JSON `kind` field report
   `uuid` instead of `text` for a UUID column on Postgres, SQL Server, DuckDB and ClickHouse, and
   `uuid` instead of `unknown` for a SQLite or rqlite column declared `UUID` (or instead of `text`,
@@ -126,6 +131,23 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1647]: An SLQ `== null` or `!= null` comparison followed by
+  [`||`](https://sq.io/docs/query#operators), such as
+  `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
+  never true, so a `where` or join silently left out rows it should have returned. It now renders
+  as `IS NULL` or `IS NOT NULL`. `||` now binds looser than `&&` and the comparison operators, as
+  `OR` does in SQL.
+- [#1647]: An SLQ comparison with a parenthesized null, such as `where(.return_date == (null))`,
+  rendered as `IS (NULL)`, and a comparison with a one-argument function of null, such as
+  `.x != _abs(null)`, rendered as `IS NOT abs(NULL)`. Every database but SQLite and rqlite rejected
+  that SQL. These now render as `IS NULL` and `!= abs(NULL)`. On SQLite and rqlite, which ran the
+  old SQL, such a function comparison now uses `=` or `!=` instead of `IS` or `IS NOT`, so it can
+  return different rows: `.x != _abs(null)` used to match every row where `x` isn't null, and now
+  matches none. Use `== null` or `!= null` to test for null.
+- [#1654]: An SLQ comparison with `null` on the left, such as `where(null == .return_date)`,
+  rendered as `NULL = "return_date"`, which is never true, so the query returned no rows. It now
+  renders as `"return_date" IS NULL`, the same as `.return_date == null`. Likewise, `null != .x`
+  renders as `"x" IS NOT NULL`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2206,8 +2228,11 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1592]: https://github.com/neilotoole/sq/issues/1592
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
+[#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
+[#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1661]: https://github.com/neilotoole/sq/issues/1661
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

@@ -35,8 +35,8 @@ func slqParserInit() {
 		"", "';'", "'*'", "'sum'", "'avg'", "'max'", "'min'", "'schema'", "'catalog'",
 		"'rownum'", "'contains'", "'startswith'", "'endswith'", "'icontains'",
 		"'istartswith'", "'iendswith'", "'like'", "'ilike'", "'unique'", "'uniq'",
-		"'count'", "'count_unique'", "'+'", "'-'", "'.['", "'||'", "'/'", "'%'",
-		"'<<'", "'>>'", "'&'", "'&&'", "'~'", "'!'", "", "", "", "", "'having'",
+		"'count'", "'count_unique'", "'+'", "'-'", "'.['", "'/'", "'%'", "'<<'",
+		"'>>'", "'&'", "'&&'", "'||'", "'~'", "'!'", "", "", "", "", "'having'",
 		"", "", "", "", "'null'", "", "", "'('", "')'", "'['", "']'", "','",
 		"'|'", "':'", "", "", "", "", "'<='", "'<'", "'>='", "'>'", "'!='",
 		"'=='",
@@ -92,7 +92,7 @@ func slqParserInit() {
 		27, 1, 27, 1, 27, 0, 1, 50, 28, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20,
 		22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 0,
 		10, 2, 0, 3, 17, 34, 34, 1, 0, 18, 19, 1, 0, 22, 23, 3, 0, 41, 41, 44,
-		44, 65, 65, 2, 0, 2, 2, 26, 27, 1, 0, 28, 30, 1, 0, 57, 60, 1, 0, 61, 62,
+		44, 65, 65, 2, 0, 2, 2, 25, 26, 1, 0, 27, 29, 1, 0, 57, 60, 1, 0, 61, 62,
 		3, 0, 42, 43, 53, 54, 65, 65, 2, 0, 22, 23, 32, 33, 326, 0, 56, 1, 0, 0,
 		0, 2, 76, 1, 0, 0, 0, 4, 84, 1, 0, 0, 0, 6, 105, 1, 0, 0, 0, 8, 107, 1,
 		0, 0, 0, 10, 111, 1, 0, 0, 0, 12, 126, 1, 0, 0, 0, 14, 128, 1, 0, 0, 0,
@@ -181,12 +181,12 @@ func slqParserInit() {
 		262, 263, 3, 50, 25, 9, 263, 266, 1, 0, 0, 0, 264, 266, 3, 10, 5, 0, 265,
 		253, 1, 0, 0, 0, 265, 258, 1, 0, 0, 0, 265, 259, 1, 0, 0, 0, 265, 260,
 		1, 0, 0, 0, 265, 261, 1, 0, 0, 0, 265, 264, 1, 0, 0, 0, 266, 290, 1, 0,
-		0, 0, 267, 268, 10, 8, 0, 0, 268, 269, 5, 25, 0, 0, 269, 289, 3, 50, 25,
-		9, 270, 271, 10, 7, 0, 0, 271, 272, 7, 4, 0, 0, 272, 289, 3, 50, 25, 8,
-		273, 274, 10, 6, 0, 0, 274, 275, 7, 2, 0, 0, 275, 289, 3, 50, 25, 7, 276,
-		277, 10, 5, 0, 0, 277, 278, 7, 5, 0, 0, 278, 289, 3, 50, 25, 6, 279, 280,
-		10, 4, 0, 0, 280, 281, 7, 6, 0, 0, 281, 289, 3, 50, 25, 5, 282, 283, 10,
-		3, 0, 0, 283, 284, 7, 7, 0, 0, 284, 289, 3, 50, 25, 4, 285, 286, 10, 2,
+		0, 0, 267, 268, 10, 8, 0, 0, 268, 269, 7, 4, 0, 0, 269, 289, 3, 50, 25,
+		9, 270, 271, 10, 7, 0, 0, 271, 272, 7, 2, 0, 0, 272, 289, 3, 50, 25, 8,
+		273, 274, 10, 6, 0, 0, 274, 275, 7, 5, 0, 0, 275, 289, 3, 50, 25, 7, 276,
+		277, 10, 5, 0, 0, 277, 278, 7, 6, 0, 0, 278, 289, 3, 50, 25, 6, 279, 280,
+		10, 4, 0, 0, 280, 281, 7, 7, 0, 0, 281, 289, 3, 50, 25, 5, 282, 283, 10,
+		3, 0, 0, 283, 284, 5, 30, 0, 0, 284, 289, 3, 50, 25, 4, 285, 286, 10, 2,
 		0, 0, 286, 287, 5, 31, 0, 0, 287, 289, 3, 50, 25, 3, 288, 267, 1, 0, 0,
 		0, 288, 270, 1, 0, 0, 0, 288, 273, 1, 0, 0, 0, 288, 276, 1, 0, 0, 0, 288,
 		279, 1, 0, 0, 0, 288, 282, 1, 0, 0, 0, 288, 285, 1, 0, 0, 0, 289, 292,
@@ -350,8 +350,8 @@ type IStatementContext interface {
 }
 
 type StatementContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyStatementContext() *StatementContext {
@@ -585,8 +585,8 @@ type IQueryContext interface {
 }
 
 type QueryContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyQueryContext() *QueryContext {
@@ -767,8 +767,8 @@ type ISegmentContext interface {
 }
 
 type SegmentContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptySegmentContext() *SegmentContext {
@@ -959,8 +959,8 @@ type IElementContext interface {
 }
 
 type ElementContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyElementContext() *ElementContext {
@@ -1364,8 +1364,8 @@ type IFuncElementContext interface {
 }
 
 type FuncElementContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyFuncElementContext() *FuncElementContext {
@@ -1518,8 +1518,8 @@ type IFuncContext interface {
 }
 
 type FuncContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyFuncContext() *FuncContext {
@@ -1763,8 +1763,8 @@ type IFuncNameContext interface {
 }
 
 type FuncNameContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyFuncNameContext() *FuncNameContext {
@@ -1881,8 +1881,8 @@ type IJoinContext interface {
 }
 
 type JoinContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyJoinContext() *JoinContext {
@@ -2079,8 +2079,8 @@ type IJoinTableContext interface {
 }
 
 type JoinTableContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyJoinTableContext() *JoinTableContext {
@@ -2242,8 +2242,8 @@ type IUniqueFuncContext interface {
 }
 
 type UniqueFuncContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyUniqueFuncContext() *UniqueFuncContext {
@@ -2388,8 +2388,8 @@ type ICountFuncContext interface {
 }
 
 type CountFuncContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyCountFuncContext() *CountFuncContext {
@@ -2661,8 +2661,8 @@ type IWhereContext interface {
 }
 
 type WhereContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyWhereContext() *WhereContext {
@@ -2826,8 +2826,8 @@ type IGroupByTermContext interface {
 }
 
 type GroupByTermContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyGroupByTermContext() *GroupByTermContext {
@@ -2984,8 +2984,8 @@ type IGroupByContext interface {
 }
 
 type GroupByContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyGroupByContext() *GroupByContext {
@@ -3202,8 +3202,8 @@ type IHavingContext interface {
 }
 
 type HavingContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyHavingContext() *HavingContext {
@@ -3354,8 +3354,8 @@ type IOrderByTermContext interface {
 }
 
 type OrderByTermContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyOrderByTermContext() *OrderByTermContext {
@@ -3499,8 +3499,8 @@ type IOrderByContext interface {
 }
 
 type OrderByContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyOrderByContext() *OrderByContext {
@@ -3715,8 +3715,8 @@ type ISelectorContext interface {
 }
 
 type SelectorContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptySelectorContext() *SelectorContext {
@@ -3844,8 +3844,8 @@ type ISelectorElementContext interface {
 }
 
 type SelectorElementContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptySelectorElementContext() *SelectorElementContext {
@@ -3997,8 +3997,8 @@ type IAliasContext interface {
 }
 
 type AliasContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyAliasContext() *AliasContext {
@@ -4158,8 +4158,8 @@ type IArgContext interface {
 }
 
 type ArgContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyArgContext() *ArgContext {
@@ -4268,8 +4268,8 @@ type IHandleTableContext interface {
 }
 
 type HandleTableContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyHandleTableContext() *HandleTableContext {
@@ -4420,8 +4420,8 @@ type IHandleContext interface {
 }
 
 type HandleContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyHandleContext() *HandleContext {
@@ -4531,8 +4531,8 @@ type IRowRangeContext interface {
 }
 
 type RowRangeContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyRowRangeContext() *RowRangeContext {
@@ -4744,8 +4744,8 @@ type IExprElementContext interface {
 }
 
 type ExprElementContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyExprElementContext() *ExprElementContext {
@@ -4906,8 +4906,8 @@ type IExprContext interface {
 }
 
 type ExprContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyExprContext() *ExprContext {
@@ -5239,10 +5239,13 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 				}
 				{
 					p.SetState(268)
-					p.Match(SLQParserT__24)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+					_la = p.GetTokenStream().LA(1)
+
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&100663300) != 0) {
+						p.GetErrorHandler().RecoverInline(p)
+					} else {
+						p.GetErrorHandler().ReportMatch(p)
+						p.Consume()
 					}
 				}
 				{
@@ -5263,7 +5266,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(271)
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&201326596) != 0) {
+					if !(_la == SLQParserT__21 || _la == SLQParserT__22) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5288,7 +5291,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(274)
 					_la = p.GetTokenStream().LA(1)
 
-					if !(_la == SLQParserT__21 || _la == SLQParserT__22) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&939524096) != 0) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5313,7 +5316,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(277)
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1879048192) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&2161727821137838080) != 0) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5338,7 +5341,7 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 					p.SetState(280)
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&2161727821137838080) != 0) {
+					if !(_la == SLQParserNEQ || _la == SLQParserEQ) {
 						p.GetErrorHandler().RecoverInline(p)
 					} else {
 						p.GetErrorHandler().ReportMatch(p)
@@ -5361,13 +5364,10 @@ func (p *SLQParser) expr(_p int) (localctx IExprContext) {
 				}
 				{
 					p.SetState(283)
-					_la = p.GetTokenStream().LA(1)
-
-					if !(_la == SLQParserNEQ || _la == SLQParserEQ) {
-						p.GetErrorHandler().RecoverInline(p)
-					} else {
-						p.GetErrorHandler().ReportMatch(p)
-						p.Consume()
+					p.Match(SLQParserT__29)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
 					}
 				}
 				{
@@ -5447,8 +5447,8 @@ type ILiteralContext interface {
 }
 
 type LiteralContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyLiteralContext() *LiteralContext {
@@ -5572,8 +5572,8 @@ type IUnaryOperatorContext interface {
 }
 
 type UnaryOperatorContext struct {
-	antlr.BaseParserRuleContext
 	parser antlr.Parser
+	antlr.BaseParserRuleContext
 }
 
 func NewEmptyUnaryOperatorContext() *UnaryOperatorContext {
