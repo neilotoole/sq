@@ -388,15 +388,15 @@ so `.a == 1 || .b == 2 && .c == 3` parses as
 `(.a == 1) || ((.b == 2) && (.c == 3))`.
 
 The renderer emits an expression flat. It keeps the parentheses the user
-wrote (except around a lone `null`), and adds none of its own except in a few
-special cases, such as `- -1`, which renders as `-(-1)`. So the target
-database's precedence decides how the SQL groups:
+wrote around expressions (except around a lone `null`), and adds none of its
+own except in a few special cases, such as `- -1`, which renders as `-(-1)`. So
+the target database's precedence decides how the SQL groups:
 `"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters where the
 renderer reads it. `== null` renders as `IS NULL` only when the operator's right
-operand in the AST is the `null` literal, inside any number of parentheses. The
-renderer drops those parentheses wherever they appear, so that `== (null)`
-renders as `IS NULL`: most databases reject `IS (NULL)`. A function of null,
-such as `_abs(null)`, doesn't count. When `||` bound tighter than `==`,
+operand in the AST is the `null` literal, bare or inside any number of
+parentheses. The renderer drops those parentheses wherever they appear, so that
+`== (null)` renders as `IS NULL`: most databases reject `IS (NULL)`. A function
+of null, such as `_abs(null)`, doesn't count. When `||` bound tighter than `==`,
 `.a == null || .b == 1` had `null || .b` as that operand, and rendered as
 `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
 
