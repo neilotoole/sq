@@ -4,6 +4,7 @@
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/neilotoole/sq/blob/master/LICENSE)
 ![Main pipeline](https://github.com/neilotoole/sq/actions/workflows/main.yml/badge.svg)
 [![codecov](https://codecov.io/gh/neilotoole/sq/graph/badge.svg)](https://codecov.io/gh/neilotoole/sq)
+[![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
 
 `sq` is a command line tool that provides [jq](https://jqlang.org)-style access to
 structured data sources: SQL databases, or document formats like CSV or Excel.
@@ -103,8 +104,6 @@ scoop install sq
 
 Other package managers carry `sq` too, maintained by others. They can lag behind the latest
 release; see [Other packages](https://sq.io/docs/install#other-packages) on the install page.
-
-[![Packaging status](https://repology.org/badge/vertical-allrepos/sq.svg?exclude_unsupported=1&columns=2)](https://repology.org/project/sq/versions)
 
 ### Source
 
