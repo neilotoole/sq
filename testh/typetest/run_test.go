@@ -69,6 +69,21 @@ var duckCases = []typetest.Case{
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'alfa'")}},
 	},
+	{
+		// Exempt from the rebuild rule, as D7 exempts enums. TestRun_DuckDB's
+		// rule fails on an enum, so the case fails if Run passes it on.
+		Name: "enum",
+		Decl: "ENUM('x', 'y')",
+		Zero: "x",
+		Val:  "y",
+		Want: typetest.Want{
+			BaseType:      typetest.Is("ENUM('x', 'y')"),
+			ColumnType:    typetest.Is("ENUM('x', 'y')"),
+			Kind:          typetest.Is(kind.Text),
+			RebuildExempt: typetest.Is("enum"),
+		},
+		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'y'")}},
+	},
 	// Expression defaults: one that gives a new value each row, and one that
 	// always gives the same value.
 	typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
@@ -102,8 +117,8 @@ func seqIntCase() typetest.Case {
 // that it's proven without an external database. Its rebuild rule returns
 // base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
 // counts its calls: Run must pass the rule on, and rebuild every column on
-// both inspect paths. Test_diffColumns tests that a failing rule is
-// reported.
+// both inspect paths, except the exempt enum, on which the rule fails.
+// Test_diffColumns tests that a failing rule is reported.
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
 
@@ -138,6 +153,9 @@ func TestRun_DuckDB(t *testing.T) {
 		Cases:     duckCases,
 		Rebuild: func(f typetest.TypeFields) string {
 			rebuilds.Add(1)
+			if strings.HasPrefix(f.BaseType, "ENUM") {
+				return "exempt enum passed to the rule"
+			}
 			return f.BaseType
 		},
 	})

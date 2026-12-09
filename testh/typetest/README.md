@@ -244,9 +244,10 @@ A driver's `Config.Rebuild` is its rule for writing `column_type` from
 `base_type`, `type_params`, `type_schema` and `nullable`. When it's set, every
 column's `column_type` must be rebuilt from those fields, and the result must
 equal the `column_type` the case expects. The fields are read from the column
-as `sq inspect --json` prints it: the harness writes the column with the JSON
-metadata writer and decodes the output, so a field the output drops can't be
-used. The expectation is written out in the case rather than taken from what
+as `sq inspect --json` prints a table: the harness writes the column with the
+table JSON writer and decodes the output, so a field that output drops can't be
+used. Columns from both inspect paths go through the table writer, so a field
+dropped only from the source output (`sq inspect --json @src`) isn't caught. The expectation is written out in the case rather than taken from what
 the driver reports, so that a bug in the driver's formatter can't pass its own
 test. An `underlying_type`'s `column_type` is rebuilt the same way, from its
 own `base_type` and `type_params`.

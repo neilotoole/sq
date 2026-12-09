@@ -119,9 +119,11 @@ type RebuildFunc func(f TypeFields) string
 // An underlying_type that's expected but not in got, or in got but not
 // expected, is DiffMeta's to report.
 //
-// The fields are read from got as sq inspect --json prints it: got is
-// written by the JSON metadata writer and decoded, so a field the output
-// drops can't be used. The result is compared with the expected value, not
+// The fields are read from got as sq inspect --json prints a table: got is
+// written by the JSON metadata writer's table output and decoded, so a field
+// that output drops can't be used. Columns from both inspect paths are
+// written as a table, so a field dropped only from the source output (sq
+// inspect --json @src) isn't caught here. The result is compared with the expected value, not
 // with got's column_type, so that a bug in the driver's formatter can't pass
 // its own test.
 //
@@ -160,13 +162,16 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 		wantRebuilt = want.ColumnType
 	}
 	var msgs []string
+	// The fields are formatted before the rule is called, so that a rule
+	// that changes them can't change what the message shows.
+	shown := fmtJSON(fields.TypeFields)
 	rebuilt, err := callRebuild(rebuild, fields.TypeFields)
 	switch {
 	case err != nil:
-		msgs = append(msgs, fmt.Sprintf("%s: rebuild from %s: %v", prefix, fmtJSON(fields.TypeFields), err))
+		msgs = append(msgs, fmt.Sprintf("%s: rebuild from %s: %v", prefix, shown, err))
 	case rebuilt != wantRebuilt:
 		msgs = append(msgs, fmt.Sprintf("%s: column_type rebuilt from %s: want %s, got %s",
-			prefix, fmtJSON(fields.TypeFields), fmtVal(wantRebuilt), fmtVal(rebuilt)))
+			prefix, shown, fmtVal(wantRebuilt), fmtVal(rebuilt)))
 	}
 	if want.UnderlyingType == nil {
 		return msgs
@@ -185,17 +190,17 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	// An underlying type has no nullable or type_schema of its own: only
 	// its base_type and type_params are passed to the rule.
 	uFields := TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams}
-	shown := struct {
+	uShown := fmtJSON(struct {
 		TypeParams *sqlz.TypeParams `json:"type_params,omitzero"`
 		BaseType   string           `json:"base_type"`
-	}{TypeParams: u.TypeParams, BaseType: u.BaseType}
+	}{TypeParams: u.TypeParams, BaseType: u.BaseType})
 	uRebuilt, err := callRebuild(rebuild, uFields)
 	if err != nil {
-		return append(msgs, fmt.Sprintf("%s: underlying_type rebuild from %s: %v", prefix, fmtJSON(shown), err))
+		return append(msgs, fmt.Sprintf("%s: underlying_type rebuild from %s: %v", prefix, uShown, err))
 	}
 	if uRebuilt != want.UnderlyingType.ColumnType {
 		msgs = append(msgs, fmt.Sprintf("%s: underlying_type column_type rebuilt from %s: want %s, got %s",
-			prefix, fmtJSON(shown), fmtVal(want.UnderlyingType.ColumnType), fmtVal(uRebuilt)))
+			prefix, uShown, fmtVal(want.UnderlyingType.ColumnType), fmtVal(uRebuilt)))
 	}
 	return msgs
 }
@@ -212,9 +217,9 @@ func callRebuild(rebuild RebuildFunc, f TypeFields) (s string, err error) {
 	return rebuild(f), nil
 }
 
-// inspectColumnJSON returns col as sq inspect --json prints it: the JSON
-// metadata writer's output for a table holding only col, monochrome, with
-// the column's object extracted.
+// inspectColumnJSON returns col as sq inspect --json prints a table: the
+// JSON metadata writer's table output for a table holding only col,
+// monochrome, with the column's object extracted.
 func inspectColumnJSON(col *metadata.Column) ([]byte, error) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)

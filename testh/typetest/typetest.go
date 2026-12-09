@@ -11,7 +11,7 @@
 //
 // A driver that sets Config.Rebuild also has its rebuild rule checked: for
 // every column, the column_type rebuilt from the type fields of its inspect
-// output, as sq inspect --json prints it, must be the case's expected
+// output, as sq inspect --json prints a table, must be the case's expected
 // column_type, or Want.RebuiltColumnType where the rebuild is a canonical
 // spelling of it. The expected value is written out in the case, not taken
 // from what the driver reports, so a bug in the driver's formatter can't

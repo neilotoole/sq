@@ -156,6 +156,24 @@ func TestDiffMeta_TypeFields(t *testing.T) {
 			wantMsg: `type_schema: want "dbo", got "hr"`,
 		},
 		{
+			name: "type_schema_unexpected", mutate: func(c *metadata.Column) { c.TypeSchema = "dbo" },
+			wantMsg: `type_schema: want "", got "dbo"`,
+		},
+		{
+			name: "underlying_unexpected", mutate: func(c *metadata.Column) { c.UnderlyingType = underlying.Clone() },
+			wantMsg: `underlying_type: want none, got {"base_type":"varchar","column_type":"varchar(11)",` +
+				`"type_params":{"length":11}}`,
+		},
+		{
+			// Only the nested base_type differs.
+			name: "underlying_base_type_differs", c: intCase("int").WithWantUnderlyingType(underlying),
+			mutate: func(c *metadata.Column) {
+				c.UnderlyingType = underlying.Clone()
+				c.UnderlyingType.BaseType = "nvarchar"
+			},
+			wantMsg: `"base_type":"nvarchar"`,
+		},
+		{
 			name: "underlying_missing", c: intCase("int").WithWantUnderlyingType(underlying),
 			wantMsg: `underlying_type: want {"base_type":"varchar","column_type":"varchar(11)",` +
 				`"type_params":{"length":11}}, got none`,
@@ -483,6 +501,41 @@ func TestDiffRebuild(t *testing.T) {
 		got.TypeSchema = "dbo"
 		require.Empty(t, typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want))
 		require.NotEmpty(t, typetest.DiffMeta("TableMetadata", "v9.1.0", got, want))
+	})
+
+	t.Run("underlying_unexpected", func(t *testing.T) {
+		// A column with an underlying_type where none is expected is
+		// DiffMeta's to report: DiffRebuild checks only the column, and
+		// doesn't pass the underlying type to the rule.
+		want := mustResolve(t, newCase("int", "int"))[0]
+		got := col("int", "int", nil)
+		got.UnderlyingType = underlying.Clone()
+		rule := func(f typetest.TypeFields) string {
+			if f.BaseType != "int" {
+				panic("rebuild got the underlying type: " + f.BaseType)
+			}
+			return testRebuild(f)
+		}
+		require.Empty(t, typetest.DiffRebuild("TableMetadata", "v9.1.0", rule, got, want))
+		require.NotEmpty(t, typetest.DiffMeta("TableMetadata", "v9.1.0", got, want))
+	})
+
+	t.Run("rule_changes_input", func(t *testing.T) {
+		// A rule that changes its input's type_params before failing: the
+		// messages show the fields as inspect output has them.
+		want := mustResolve(t, newCase("ssn", "dbo.ssn").WithWantTypeSchema("dbo").
+			WithWantUnderlyingType(underlying))[0]
+		got := col("ssn", "dbo.ssn", &sqlz.TypeParams{Length: new(int64(9))})
+		got.TypeSchema = "dbo"
+		got.UnderlyingType = underlying.Clone()
+		rule := func(f typetest.TypeFields) string {
+			*f.TypeParams.Length = 99
+			return "wrong"
+		}
+		msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", rule, got, want)
+		require.Len(t, msgs, 2, "messages: %v", msgs)
+		require.Contains(t, msgs[0], `rebuilt from {"type_params":{"length":9},"base_type":"ssn"`)
+		require.Contains(t, msgs[1], `rebuilt from {"type_params":{"length":11},"base_type":"varchar"}`)
 	})
 
 	t.Run("nil_rebuild", func(t *testing.T) {
