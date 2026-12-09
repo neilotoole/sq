@@ -38,6 +38,8 @@ func TestSplitKey(t *testing.T) {
 		{key: "(a + b)", list: []string{"a + b"}, wrapped: []string{"a + b"}},
 		{key: "(a + b), c", list: []string{"a + b", "c"}, wrapped: []string{"a + b", "c"}},
 		{key: "(a) + (b)", list: []string{"(a) + (b)"}, wrapped: []string{"(a) + (b)"}},
+		{key: "tuple(a, b).1", list: []string{"tuple(a, b).1"}, wrapped: []string{"tuple(a, b).1"}},
+		{key: "tuple(a) + tuple(b)", list: []string{"tuple(a) + tuple(b)"}, wrapped: []string{"tuple(a) + tuple(b)"}},
 		{key: "a % 4", list: []string{"a % 4"}, wrapped: []string{"a % 4"}},
 		{key: "-a, b", list: []string{"-a", "b"}, wrapped: []string{"-a", "b"}},
 		{key: "a DESC", list: []string{"a DESC"}, wrapped: []string{"a DESC"}},
@@ -176,6 +178,10 @@ func TestOrderByClause(t *testing.T) {
 			want:       "(a, intHash32(a))",
 		},
 		{
+			engineFull: "MergeTree ORDER BY tuple(a, b DESC) UNIQUE KEY a" + settingsRevKey,
+			want:       "tuple(a, b DESC)",
+		},
+		{
 			engineFull: "MergeTree PARTITION BY toYYYYMM(ts) ORDER BY a TTL ts + toIntervalYear(1)" + settings,
 			want:       "a",
 		},
@@ -273,6 +279,13 @@ func TestSortDirections(t *testing.T) {
 			engineFull: "MergeTree ORDER BY tuple(a, b DESC, c)" + settingsRevKey,
 			sortingKey: "a, b, c",
 			want:       []string{asc, desc, asc},
+		},
+		{
+			// ClickHouse 26.11, with enable_unique_key.
+			name:       "unique_key",
+			engineFull: "MergeTree ORDER BY tuple(a, b DESC) UNIQUE KEY a" + settingsRevKey,
+			sortingKey: "a, b",
+			want:       []string{asc, desc},
 		},
 		{
 			name:       "expr_desc",
@@ -638,6 +651,37 @@ func TestBuildLayout(t *testing.T) {
 			want: &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
 				sortExpr("a.b", metadata.SortAsc),
 			}},
+		},
+		{
+			// An expression whose text is also a column's name is still an
+			// expression: the column would be written quoted.
+			name:         "expr_named_like_column",
+			sortingKey:   "a + b",
+			partitionKey: "a + b",
+			engineFull:   "MergeTree PARTITION BY a + b ORDER BY a + b" + settings,
+			cols:         cols("a", "b", "a + b"),
+			want: &metadata.Layout{
+				SortOrder: []*metadata.SortKeyPart{sortExpr("a + b", metadata.SortAsc)},
+				Partitioning: &metadata.Partitioning{
+					Method: metadata.PartitionValue,
+					Keys:   []*metadata.KeyPart{{Expr: "a + b"}},
+				},
+			},
+		},
+		{
+			// The same column, quoted, is the column.
+			name:         "quoted_column_like_expr",
+			sortingKey:   "`a + b`",
+			partitionKey: "`a + b`",
+			engineFull:   "MergeTree PARTITION BY `a + b` ORDER BY `a + b`" + settings,
+			cols:         cols("a", "b", "a + b"),
+			want: &metadata.Layout{
+				SortOrder: []*metadata.SortKeyPart{sortCol("a + b", metadata.SortAsc)},
+				Partitioning: &metadata.Partitioning{
+					Method: metadata.PartitionValue,
+					Keys:   []*metadata.KeyPart{{Column: "a + b"}},
+				},
+			},
 		},
 		{
 			name:       "tuple_key",
