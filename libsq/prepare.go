@@ -177,8 +177,10 @@ func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	switch {
 	case sc == nil && isInner:
 		// The subquery renames result columns whose names differ only in
-		// case: such a column sorts on its expression.
-		if colliding := collidingCols(qm); len(colliding) > 0 {
+		// case: an order_by after the projection that names such a column
+		// sorts on its expression. One before the projection sorts on the
+		// input columns.
+		if colliding := collidingCols(qm); len(colliding) > 0 && qm.orderAfterProj {
 			exprs := map[string]string{}
 			for _, col := range colliding {
 				expr, err := render.ColExpr(p.rc, col)

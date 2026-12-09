@@ -890,6 +890,64 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "NICK")},
 		},
 		{
+			// A group_by and its aggregate projection form one SELECT with the
+			// segments between them, as on master: the where filters the
+			// payments, and the order_by and range apply to the groups.
+			name:         "group-by-range-where-aggregate",
+			in:           `@sakila | .payment | group_by(.customer_id) | order_by(.customer_id) | .[0:3] | where(.amount > 5) | .customer_id, count`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "6"), assertSinkCellString(2, 1, "10")},
+		},
+		{
+			name:         "group-by-range-join-aggregate",
+			in:           `@sakila | .payment | group_by(.payment.customer_id) | order_by(.payment.customer_id) | .[0:3] | join(.customer, .customer_id) | .payment.customer_id, count`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "32"), assertSinkCellString(2, 1, "26")},
+		},
+		{
+			// The where reads the amt alias, so it filters the projection as
+			// a subquery: the group_by, order_by and range follow it.
+			name:         "unique-group-by-where-alias-range-aggregate",
+			in:           `@sakila | .payment | .customer_id, .amount, .payment_id | unique | .customer_id, .amount:amt | group_by(.customer_id) | where(.amt > 3) | order_by(.customer_id) | .[0:3] | .customer_id, count:n`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "16"), assertSinkCellString(2, 1, "17")},
+		},
+		{
+			// A join that drops no rows doesn't change the counts.
+			name:         "group-by-unique-join-aggregate-counts",
+			in:           `@sakila | .payment | .customer_id, .staff_id | group_by(.payment.customer_id) | unique | join(.customer, .customer_id) | .payment.customer_id, count:n | order_by(.payment.customer_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "32"), assertSinkCellString(2, 1, "26")},
+		},
+		{
+			// The order_by after the range sorts the range's 20 groups.
+			name:         "group-by-range-order-by-aggregate",
+			in:           `@sakila | .payment | group_by(.customer_id) | .[0:20] | order_by(.n-) | .customer_id:c, count:n`,
+			wantRecCount: 20,
+		},
+		{
+			// The join in the SELECT can make the projection's last_name
+			// ambiguous: the where reads the projection as a subquery.
+			name:         "unique-join-qualified-project-where",
+			in:           `@sakila | .actor | .actor_id, .first_name, .last_name:actor_last | unique | join(.customer, .first_name) | .customer.last_name | where(.last_name == "DAVIS")`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "DAVIS")},
+		},
+		{
+			name:         "range-join-qualified-project-where-count",
+			in:           `@sakila | .customer | order_by(.customer_id) | .[0:10] | join(.staff, .store_id) | .staff.first_name | where(.first_name == "Mike") | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "6")},
+		},
+		{
+			// The order_by precedes the projection: it sorts on the input
+			// actor_id, not the computed actor_id alias.
+			name:         "order-by-before-case-only-alias-range",
+			in:           `@sakila | .actor | order_by(.actor_id) | .actor_id:ACTOR_ID, 1000-.actor_id:actor_id | .[0:3] | where(.ACTOR_ID > 0)`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "999")},
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",

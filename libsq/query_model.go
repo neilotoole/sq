@@ -315,19 +315,23 @@ func (qm *queryModel) selectsAll(cols []render.OrderCol) bool {
 	return true
 }
 
-// renamedResultCols returns the aliases, by position, that give qm's
-// result columns distinct names: see resultNames. It returns nil if the
-// names are already distinct.
+// renamedResultCols returns the aliases, by position, that qm's result
+// columns render with when qm is a subquery: those that give the columns
+// distinct names (see resultNames), and the plain column name of a
+// table-qualified selector, which ClickHouse would otherwise name with its
+// table, as in "staff.first_name". It returns nil if there are none.
 func (qm *queryModel) renamedResultCols() map[int]string {
 	names := qm.resultNames()
 	var renamed map[int]string
 	for i, col := range qm.Cols {
-		if names[i] != "" && names[i] != naturalName(col) {
-			if renamed == nil {
-				renamed = map[int]string{}
-			}
-			renamed[i] = names[i]
+		_, qualified := col.(*ast.TblColSelectorNode)
+		if names[i] == "" || (names[i] == naturalName(col) && (!qualified || col.Alias() != "")) {
+			continue
 		}
+		if renamed == nil {
+			renamed = map[int]string{}
+		}
+		renamed[i] = names[i]
 	}
 	return renamed
 }

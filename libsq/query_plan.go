@@ -66,7 +66,8 @@ type planChunk struct {
 
 	// innerJoins is true if a chunk before this one joins tables. Then the
 	// subquery that it reads from can rename a column, to keep the names of
-	// two tables' columns distinct.
+	// two tables' columns distinct. A join in this chunk can likewise make a
+	// table-qualified projection's column name ambiguous.
 	innerJoins bool
 
 	// groupWaiting is true if the chunk's group_by waits for the aggregate
@@ -107,7 +108,7 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 				c.projAliases[strings.ToLower(col.Alias())] = true
 				continue
 			}
-			if col, ok := child.(*ast.TblColSelectorNode); ok && c.innerJoins {
+			if col, ok := child.(*ast.TblColSelectorNode); ok && (c.innerJoins || c.has[segJoin]) {
 				// The subquery can hold more than one column of that name,
 				// under distinct names: the result column may be another
 				// subquery column than the one that the name selects.
@@ -139,10 +140,15 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	c.has[kind] = true
 }
 
-// remove removes segs, the segments of a group_by and any having, from c.
-func (c *planChunk) remove(segs []*ast.SegmentNode) {
-	c.segs = slices.DeleteFunc(c.segs, func(s *ast.SegmentNode) bool { return slices.Contains(segs, s) })
-	c.has[segGroup], c.groupWaiting = false, false
+// splitAt returns a copy of c that holds only c's segments before seg, and
+// the segments from seg on.
+func (c *planChunk) splitAt(seg *ast.SegmentNode) (*planChunk, []*ast.SegmentNode) {
+	i := slices.Index(c.segs, seg)
+	kept := &planChunk{readsSubquery: c.readsSubquery, innerJoins: c.innerJoins}
+	for _, s := range c.segs[:i] {
+		kept.add(s, classifySegment(s))
+	}
+	return kept, slices.Clone(c.segs[i:])
 }
 
 // grouped returns true if c's rows are grouped: it holds a group_by whose
@@ -168,6 +174,24 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 		// The chunk's order_by, which precedes the projection, sorts on a
 		// column that the projection's alias would shadow in ORDER BY.
 		return false
+	}
+
+	if c.groupWaiting {
+		// The chunk's group_by waits for the aggregate projection after it,
+		// and forms one SELECT with it and the segments between them, as
+		// they always have: SQL filters and joins the rows before grouping,
+		// and applies DISTINCT, ORDER BY and LIMIT to the groups. A where
+		// that refers to an alias of the projection before the group_by
+		// can't share that SELECT.
+		switch kind {
+		case segWhere:
+			return !refersToAny(seg, c.projAliases)
+		case segUnique, segOrderBy, segRange:
+			return !c.has[segRange]
+		case segOther, segSource, segJoin, segProject, segGroup:
+			return true
+		}
+		return true
 	}
 
 	if !c.narrowed() {
@@ -304,22 +328,9 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		case segProject:
 			if groupChunk >= 0 {
 				// The aggregate projection that a group_by before it waits
-				// for: it applies with the group_by.
-				if groupChunk != len(chunks)-1 {
-					// A segment between them, such as a join after unique,
-					// or a where that reads the projection before the
-					// group_by, started a chunk: the grouping applies after
-					// it, with the projection.
-					chunks[groupChunk].remove(groupSegs)
-					if cur.narrowed() {
-						cur = newPlanChunk(chunks)
-						chunks = append(chunks, cur)
-					}
-					for _, g := range groupSegs {
-						cur.add(g, segGroup)
-					}
-					groupChunk = len(chunks) - 1
-				}
+				// for: it applies with the group_by. If a segment after a
+				// range or unique started a chunk since, such as an order_by
+				// after a range, that chunk reads the groups.
 				chunks[groupChunk].add(seg, kind)
 				chunks[groupChunk].groupWaiting = false
 				projChunk, groupChunk = groupChunk, -1
@@ -329,8 +340,26 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		}
 
 		if !cur.accepts(seg, kind) {
-			cur = newPlanChunk(chunks)
-			chunks = append(chunks, cur)
+			if groupChunk == len(chunks)-1 && kind == segWhere {
+				// A where between a waiting group_by and its aggregate
+				// projection reads the chunk's projection before the
+				// group_by. The group_by, and the segments after it, move to
+				// the new chunk, so that the where still filters the rows
+				// before grouping, and the segments after the group_by still
+				// apply to the groups.
+				kept, moved := cur.splitAt(groupSegs[0])
+				chunks[len(chunks)-1] = kept
+				cur = newPlanChunk(chunks)
+				for _, s := range moved {
+					cur.add(s, classifySegment(s))
+				}
+				cur.groupWaiting = true
+				chunks = append(chunks, cur)
+				groupChunk = len(chunks) - 1
+			} else {
+				cur = newPlanChunk(chunks)
+				chunks = append(chunks, cur)
+			}
 		}
 
 		cur.add(seg, kind)
