@@ -252,8 +252,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   table stored in more than one part, or in one large part. `sq diff` now reads such tables in an
   order that repeats from one read to the next. On ClickHouse, that means sorting the table, so a
   diff of a large table can now fail with an error from ClickHouse, such as when the sort exceeds
-  the server's memory limit. Tables that hold the same rows in a different order are still
-  reported as different, and the note at the end of the output now says so.
+  the server's memory limit, and two ClickHouse tables that hold the same rows in a different
+  order now line up. On other databases, such tables are still reported as different, and the note
+  at the end of the output now says so.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.

@@ -164,10 +164,10 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     `metadata.Column.Invisible` marks the columns that `SELECT *` doesn't return on that source.
     The order doesn't need a hidden column: rows that tie on every column the diff compares look
     the same to the diff, in any order. Ordering by a hidden column would also bring in values the
-    diff can't see, and can fail where `SELECT *` doesn't: ClickHouse rejects an `ORDER BY` on an EPHEMERAL column, which has no value, and
-    computes an ALIAS column, or a MATERIALIZED column that `ALTER TABLE` added after a part was
-    written, for every row, which fails if its expression does, as `toDate(s)` does on a string
-    that isn't a date.
+    diff can't see, and can fail where `SELECT *` doesn't: ClickHouse rejects an `ORDER BY` on an
+    EPHEMERAL column, which has no value, and computes an ALIAS column, or a MATERIALIZED column
+    that `ALTER TABLE` added after a part was written, for every row, which fails if its expression
+    does, as `toDate(s)` does on a string that isn't a date.
   - Both tables must be read in the same order for their rows to line up, so if both are
     ClickHouse tables, both use only the sorting key columns that the two keys share at their
     start, in the same direction. Two copies of a table with the same sorting key share all of
@@ -194,11 +194,17 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   same order on every repeated read tested, and MySQL and SQL Server also during concurrent scans
   of the same table.
 
-The order is stable, but it is still the order in which each table is stored, so two tables that
-hold the same rows in a different order still don't line up. For example, PostgreSQL writes an
-updated row's new version elsewhere in the table, and SQL Server writes a parallel
-`SELECT ... INTO` copy in a different order. The fallback note says so. Matching keyless tables
-on the whole row, instead of by position, would fix that (see [Prior art](#prior-art)).
+On every driver but ClickHouse, the order is stable, but it is still the order in which each
+table is stored, so two tables that hold the same rows in a different order still don't line up.
+For example, PostgreSQL writes an updated row's new version elsewhere in the table, and SQL Server
+writes a parallel `SELECT ... INTO` copy in a different order. The fallback note says so. Matching
+keyless tables on the whole row, instead of by position, would fix that (see
+[Prior art](#prior-art)).
+
+ClickHouse sorts the rows, so two ClickHouse tables with the same columns and the same rows line
+up, except for rows that differ only in a column it can't sort by, such as a `Variant` column. A
+ClickHouse table and a table from another driver line up only if the other table is stored in the
+same order.
 
 ### Prior art
 
