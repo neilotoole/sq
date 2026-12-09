@@ -204,7 +204,8 @@ keyless tables on the whole row, instead of by position, would fix that (see
 ClickHouse sorts the rows, so two ClickHouse tables with the same columns in the same order and
 the same rows line up, except for rows that tie on every column ClickHouse can sort by. A
 ClickHouse table and a table from another driver line up only if the other table is stored in the
-same order.
+same order. When both tables were read sorted, the note leaves out the same rows in a different
+order.
 
 ### Prior art
 
