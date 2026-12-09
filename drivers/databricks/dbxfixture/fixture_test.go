@@ -613,6 +613,21 @@ func TestSweep(t *testing.T) {
 	deleted, err = f.Sweep(context.Background(), 6*time.Hour)
 	require.NoError(t, err)
 	require.NotContains(t, deleted, "sq_test_run_aaaa_6")
+	be.onGet = nil
+
+	// A short olderThan never takes a build that may still be running: a
+	// building catalog is kept until it is old enough to be abandoned.
+	young, stale := now.Add(-2*time.Second), now.Add(-f.abandonAfter-time.Minute)
+	be.catalogs["sq_test_run_aaaa_8"] = &catalogInfo{
+		Name: "sq_test_run_aaaa_8", Comment: buildingComment(young), CreatedAt: young,
+	}
+	be.catalogs["sq_test_run_aaaa_9"] = &catalogInfo{
+		Name: "sq_test_run_aaaa_9", Comment: buildingComment(stale), CreatedAt: stale,
+	}
+	deleted, err = f.Sweep(context.Background(), time.Second)
+	require.NoError(t, err)
+	require.NotContains(t, deleted, "sq_test_run_aaaa_8")
+	require.Contains(t, deleted, "sq_test_run_aaaa_9")
 }
 
 func TestDrop(t *testing.T) {

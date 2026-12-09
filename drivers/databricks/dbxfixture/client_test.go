@@ -461,6 +461,43 @@ func TestResponseBodyDeadline(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
+// TestGetRetryFreshDecode checks that a retried GET decodes into a fresh
+// value: a field from an attempt that failed partway through decoding, here
+// a fixture marker, must not survive into the result.
+func TestGetRetryFreshDecode(t *testing.T) {
+	var n atomic.Int32
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n.Add(1) == 1 {
+			// The comment decodes before the bad created_at fails.
+			_, _ = w.Write([]byte(`{"name":"sq_test_x","comment":"sq test fixture: building since=1","created_at":"bad"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"name":"sq_test_x","created_at":1796800000000}`))
+	}))
+
+	info, err := c.getCatalog(context.Background(), "sq_test_x")
+	require.NoError(t, err)
+	require.Equal(t, int32(2), n.Load())
+	require.Empty(t, info.Comment, "a field from the failed attempt survived")
+}
+
+// TestGetNoBackoffAfterLastAttempt checks that a GET whose attempts are
+// used up returns at once, without waiting out a backoff it will not use.
+func TestGetNoBackoffAfterLastAttempt(t *testing.T) {
+	var n atomic.Int32
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n.Add(1)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error_code": "TEMPORARILY_UNAVAILABLE"})
+	}))
+	c.getAttempts = 2 // One backoff of 500ms between them.
+
+	start := time.Now()
+	_, err := c.getCatalog(context.Background(), "sq_test_x")
+	require.ErrorContains(t, err, "TEMPORARILY_UNAVAILABLE")
+	require.Equal(t, int32(2), n.Load())
+	require.Less(t, time.Since(start), 1200*time.Millisecond, "backed off after the last attempt")
+}
+
 // TestGetBackoffDeadline checks that a deadline hit while waiting to retry
 // a GET is reported as the deadline, not as the error being retried.
 func TestGetBackoffDeadline(t *testing.T) {

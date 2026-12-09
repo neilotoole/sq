@@ -152,6 +152,12 @@ func TestRunCatalogName(t *testing.T) {
 		// invocation: the innermost one names the run.
 		{"/tmp/go-build123/go-build456/b001/a.test", "sq_test_run_ab12cd34_456"},
 		{"/tmp/a.test", "sq_test_run_ab12cd34_p42t1796800000"},
+		// go run's layout.
+		{"/tmp/go-build99/b001/exe/dbxfixture", "sq_test_run_ab12cd34_99"},
+		// A binary in a directory that is merely named go-build<N> (go test
+		// -c -o) is not a go test run: every launch would share the name.
+		{"/tmp/go-build123/dbxfixture.test", "sq_test_run_ab12cd34_p42t1796800000"},
+		{"/tmp/go-build123/sub/dbxfixture.test", "sq_test_run_ab12cd34_p42t1796800000"},
 	}
 	for _, tc := range testCases {
 		got := runCatalogName("ab12cd34", tc.exe, 42, time.Unix(1796800000, 0))

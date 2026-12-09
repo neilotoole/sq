@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 
@@ -434,20 +435,34 @@ func isStatementGone(err error) bool {
 }
 
 // get performs a GET, retrying on network errors and on HTTP 429 and 5xx.
+//
+// Each attempt decodes into a zeroed out, so that fields from an attempt
+// that failed partway through decoding cannot survive into a later one. If
+// ctx ends, the returned error carries its error.
 func (c *client) get(ctx context.Context, path string, out any) error {
-	var err error
-	for attempt := 1; attempt <= c.getAttempts; attempt++ {
-		err = c.do(ctx, http.MethodGet, path, nil, out)
-		if err == nil || !retryable(err) || ctx.Err() != nil {
+	withCtx := func(err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			return errors.Join(errz.Err(ctxErr), err)
+		}
+		return err
+	}
+	for attempt := 1; ; attempt++ {
+		if out != nil {
+			reflect.ValueOf(out).Elem().SetZero()
+		}
+		err := c.do(ctx, http.MethodGet, path, nil, out)
+		if err == nil || !retryable(err) {
 			return err
+		}
+		if ctx.Err() != nil || attempt >= c.getAttempts {
+			return withCtx(err)
 		}
 		select {
 		case <-ctx.Done():
-			return errors.Join(errz.Err(ctx.Err()), err)
+			return withCtx(err)
 		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
 		}
 	}
-	return err
 }
 
 // retryable reports whether a failed GET may be retried.

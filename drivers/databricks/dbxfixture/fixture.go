@@ -484,8 +484,10 @@ func (f *Fixture) Query(ctx context.Context, catalog, q string) ([][]*string, er
 // Sweep deletes run catalogs (named sq_test_run_*, with the fixture's
 // marker) created more than olderThan ago, except those named in exclude,
 // and returns the names it deleted. Catalogs that are not the fixture's are
-// skipped silently. Each candidate is re-read before deletion, and deleted
-// only if it is still the catalog that was listed.
+// skipped silently. A catalog still marked as building is kept until it is
+// old enough to be abandoned, whatever olderThan is: its build may be
+// running. Each candidate is re-read before deletion, and deleted only if
+// it is still the catalog that was listed.
 func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ...string) (deleted []string, err error) {
 	infos, err := f.be.listCatalogs(ctx)
 	if err != nil {
@@ -494,9 +496,11 @@ func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ..
 
 	var errs []error
 	for _, info := range infos {
+		state, age := parseMarker(info.Comment).state, f.now().Sub(info.CreatedAt)
 		if !strings.HasPrefix(info.Name, runCatalogPref) || slices.Contains(exclude, info.Name) ||
-			ValidateCatalogName(info.Name) != nil || parseMarker(info.Comment).state == markerNone ||
-			info.CreatedAt.IsZero() || f.now().Sub(info.CreatedAt) < olderThan {
+			ValidateCatalogName(info.Name) != nil || state == markerNone ||
+			info.CreatedAt.IsZero() || age < olderThan ||
+			(state == markerBuilding && age < f.abandonAfter) {
 			continue
 		}
 

@@ -44,6 +44,10 @@ var ciRunCatalogRe = regexp.MustCompile(`^sq_test_run_gh\d+_\d+$`)
 // directory "go test" runs test binaries from.
 var goBuildRe = regexp.MustCompile(`^go-build(\d+)$`)
 
+// workDirRe matches the per-package work directory that "go test" and
+// "go run" create inside the go-build<N> directory.
+var workDirRe = regexp.MustCompile(`^b\d+$`)
+
 // Config is a parsed SQ_TEST_SRC__SAKILA_DBX location.
 type Config struct {
 	u *url.URL
@@ -278,9 +282,13 @@ func RunCatalogName() string {
 // or p<pid>t<unix start> if exePath is not in such a directory (for
 // example, a binary built with "go test -c"), since PIDs recur.
 func runCatalogName(host8, exePath string, pid int, start time.Time) string {
+	// go test runs a binary from $WORK/b<NNN>/, and go run from
+	// $WORK/b<NNN>/exe/, where $WORK is a go-build<N> directory. Requiring
+	// the b<NNN> segment rules out a binary that merely sits in a directory
+	// named go-build<N>, such as one built with "go test -c -o".
 	segs := strings.FieldsFunc(exePath, func(r rune) bool { return r == '/' || r == '\\' })
-	for i := len(segs) - 2; i >= 0; i-- { // The last segment is the binary.
-		if m := goBuildRe.FindStringSubmatch(segs[i]); m != nil {
+	for i := len(segs) - 3; i >= 0; i-- { // At least b<NNN> and the binary follow.
+		if m := goBuildRe.FindStringSubmatch(segs[i]); m != nil && workDirRe.MatchString(segs[i+1]) {
 			return runCatalogPref + host8 + "_" + m[1]
 		}
 	}
