@@ -1363,3 +1363,66 @@ func TestCollate_PeerError(t *testing.T) {
 		})
 	}
 }
+
+// TestCollate_LookaheadCapQueryError verifies both collations where a query
+// fails at the --stop look-ahead's cap. With --stop 1 and no context, the
+// first pair differs, and the look-ahead then reads up to stopLookaheadRows
+// matching pairs. If the failed read comes before the cap, the collation
+// reads it, and must report the error. If it comes after, the collation stops
+// at the cap without reading it. See #1602.
+func TestCollate_LookaheadCapQueryError(t *testing.T) {
+	errQuery := errz.New("query failed")
+
+	for _, keyed := range []bool{false, true} {
+		for _, matching := range []int{stopLookaheadRows - 1, stopLookaheadRows} {
+			name := fmt.Sprintf("positional/matching_%d", matching)
+			if keyed {
+				name = fmt.Sprintf("keyed/matching_%d", matching)
+			}
+			t.Run(name, func(t *testing.T) {
+				// Positionally, the first pair is (100, 200). Keyed, left row
+				// 0 is removed. Rows 1 to matching match, and then the left
+				// side has one more row, while the right query fails.
+				left, right := []int64{100}, []int64{200}
+				if keyed {
+					left, right = []int64{0}, nil
+				}
+				for id := int64(1); id <= int64(matching); id++ {
+					left, right = append(left, id), append(right, id)
+				}
+				left = append(left, int64(matching)+1)
+
+				lq, rq := newFakeQuery(t, left...), newFakeQuery(t, right...)
+				pairResults(lq.rs, rq.rs)
+				lq.end()
+				rq.fail(errQuery)
+
+				canceled := make(chan error, 1)
+				stopped := make(chan error, 1)
+				c := collation{
+					rs1: lq.rs, rs2: rq.rs, recPairsCh: make(chan record.Pair, 64),
+					cfg: &Config{StopAfter: 1}, incr: func(int64) {},
+					dbCancel: func(cause error) { stopped <- cause },
+					cancelFn: func(cause error) { canceled <- cause },
+				}
+				ctx := context.Background()
+				if keyed {
+					c.pkColNames = []string{"id"}
+					_ = collateByKey(ctx, c)
+				} else {
+					collatePositional(ctx, c)
+				}
+
+				if matching < stopLookaheadRows {
+					require.Len(t, canceled, 1)
+					require.ErrorIs(t, <-canceled, errQuery)
+					require.Empty(t, stopped)
+					return
+				}
+				require.Empty(t, canceled)
+				require.Len(t, stopped, 1)
+				require.ErrorIs(t, <-stopped, errStopUnchecked)
+			})
+		}
+	}
+}

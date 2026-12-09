@@ -216,5 +216,8 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   building.
 - `tabledata_internal_test.go`: hunk grouping, the stop trailer, the fallback note and collation
   edge cases, using synthetic record streams.
+- `tabledata_test.go` and `listing_test.go`: runs of a single table's diff against SQLite
+  files, for query errors, stops, failed table listings and a failed or blocked hunk writer.
 - `diff_test.go`: end-to-end runs of `sq diff` against SQLite files, plus
-  `TestDiff_Data_PKAlignAllDrivers`, which runs against every SQL driver's test database.
+  `TestDiff_Data_PKAlignAllDrivers` and `TestDiff_Data_StopCancelsQueryAllDrivers`, which run
+  against every SQL driver's test database.

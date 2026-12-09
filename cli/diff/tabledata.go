@@ -699,7 +699,7 @@ func collateByKey(ctx context.Context, kc collation) (err error) {
 	// plain `defer close` would let the exec goroutine finish its range over the
 	// closed channel and Seal(nil) while the cause is still nil, masking err.
 	defer func() {
-		// If ctx is already done, whatever canceled it logged its cause, and
+		// If ctx is already done, its cause already decides the result, and
 		// err is that cause or moot. Log after the cancel and the close, so
 		// that a slow log write doesn't hold them up.
 		logErr := err != nil && ctx.Err() == nil
