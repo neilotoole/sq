@@ -155,6 +155,9 @@ func TestRemoteFileName(t *testing.T) {
 // whose name legally contains '?' is not split into path + DSN options: if
 // the literal path exists on disk, it wins.
 func TestParseLocation_LiteralPathWithQuestionMark(t *testing.T) {
+	// On Windows, '?' can't appear in a filename, so a location containing
+	// one never names an existing file, and parseLocation always splits it.
+	tu.SkipWindows(t, "'?' is not a legal filename character on Windows")
 	dir := tu.TempDir(t)
 	fpath := filepath.Join(dir, "data?.parquet")
 	require.NoError(t, os.WriteFile(fpath, []byte("PAR1"), 0o600))
