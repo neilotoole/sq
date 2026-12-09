@@ -29,19 +29,23 @@ type queryModel struct {
 	Joins []*ast.JoinNode
 	Cols  []ast.ResultColumn
 
-	// orderFromInner is true if OrderBy is Inner's, moved out of the
-	// subquery: it refers to the subquery's columns.
-	orderFromInner bool
+	// orderCols holds the columns of the subquery that the query sorts on,
+	// if orderFromInner is true.
+	orderCols []render.OrderCol
 
-	// orderBySourceCols is true if OrderBy moved out of the subquery, and
-	// sorts on the columns that the subquery's projection reads: see
-	// orderBySource.
-	orderBySourceCols bool
+	// orderFromInner is true if OrderBy is Inner's, or an inner subquery's,
+	// moved out of the subquery. The query sorts on orderCols.
+	orderFromInner bool
 
 	// orderAfterProj is true if the order_by follows the projection in the
 	// pipeline: it refers to the projection's result columns, rather than
 	// to the columns that the projection reads.
 	orderAfterProj bool
+
+	// groupBeforeProj is true if the group_by precedes the projection in the
+	// pipeline: it refers to the columns that the projection reads, rather
+	// than to the projection's result columns.
+	groupBeforeProj bool
 }
 
 func (qm *queryModel) String() string {
@@ -158,14 +162,26 @@ func (qm *queryModel) resultNames() []string {
 	return names
 }
 
-// selectsOrderKeys returns true if qm's result columns include the columns
-// that its OrderBy sorts on, so that a query that reads from qm can sort on
-// them too. An order_by that follows qm's projection sorts on its result
-// columns. Otherwise, it sorts on the columns that the projection reads,
-// which the projection must select, under any name. See orderBySource.
-func (qm *queryModel) selectsOrderKeys() bool {
+// orderResultCols returns qm's result columns that qm's ordering sorts on,
+// so that a query that reads from qm can sort on them too, or false if qm
+// doesn't select them all. An order_by that follows qm's projection sorts on
+// its result columns. Otherwise, it sorts on the columns that the projection
+// reads, which the projection must select, under any name.
+func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
+	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
+	if qm.orderFromInner {
+		for _, oc := range qm.orderCols {
+			name, ok := qm.resultColOf(oc.Name)
+			if !ok {
+				return nil, false
+			}
+			cols = append(cols, render.OrderCol{Name: name, Direction: oc.Direction})
+		}
+		return cols, true
+	}
+
 	sc := qm.subqueryCols()
-	sc.BySource = qm.orderBySource()
+	sc.BySource = len(qm.Cols) > 0 && !qm.orderAfterProj
 	for _, term := range qm.OrderBy.Terms() {
 		var tbl, col string
 		switch sel := term.Selector().(type) {
@@ -174,25 +190,43 @@ func (qm *queryModel) selectsOrderKeys() bool {
 		case *ast.TblColSelectorNode:
 			tbl, col = sel.TblName(), sel.ColName()
 		default:
-			return false
+			return nil, false
 		}
-		if _, err := sc.Resolve(term.Selector(), tbl, col); err != nil {
+		name, err := sc.Resolve(term.Selector(), tbl, col)
+		if err != nil {
+			return nil, false
+		}
+		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
+	}
+	return cols, true
+}
+
+// resultColOf returns the name of qm's result column that selects the
+// column name of qm.Inner, or false if qm doesn't select it.
+func (qm *queryModel) resultColOf(name string) (string, bool) {
+	if len(qm.Cols) == 0 {
+		// The query selects the subquery's columns, by the same names.
+		return name, true
+	}
+
+	sc := subqueryScope(qm)
+	names := qm.resultNames()
+	for i, col := range qm.Cols {
+		if got, ok, err := sc.ColName(col); err == nil && ok && got == name && names[i] != "" {
+			return names[i], true
+		}
+	}
+	return "", false
+}
+
+// selectsAll returns true if qm selects each of qm.Inner's columns cols.
+func (qm *queryModel) selectsAll(cols []render.OrderCol) bool {
+	for _, col := range cols {
+		if _, ok := qm.resultColOf(col.Name); !ok {
 			return false
 		}
 	}
 	return true
-}
-
-// orderBySource returns true if qm's OrderBy sorts on the columns that qm's
-// projection reads, rather than on its result columns: the order_by
-// precedes the projection, or moved out of qm's subquery.
-func (qm *queryModel) orderBySource() bool {
-	if len(qm.Cols) == 0 {
-		// The query selects the columns it reads, by the same names: an
-		// ordering that moved into it keeps its meaning.
-		return qm.orderFromInner && qm.orderBySourceCols
-	}
-	return !qm.orderAfterProj || qm.orderFromInner
 }
 
 // renamedResultCols returns the aliases, by position, that give qm's
@@ -337,14 +371,16 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		}
 
 		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && outer.OrderBy == nil &&
-			!outer.aggregates() && (outer.Distinct == nil || len(outer.Cols) == 0) &&
-			inner.selectsOrderKeys() {
+			!outer.aggregates() {
 			// The subquery's rows are ordered, and the outer query keeps
 			// that order: a subquery's row order isn't kept by SQL, and a
-			// subquery without a row range doesn't render its ORDER BY.
-			outer.OrderBy = inner.OrderBy
-			outer.orderFromInner = true
-			outer.orderBySourceCols = inner.orderBySource()
+			// subquery without a row range doesn't render its ORDER BY. A
+			// SELECT DISTINCT can only sort on columns that it selects.
+			if cols, ok := inner.orderResultCols(); ok && (outer.Distinct == nil || outer.selectsAll(cols)) {
+				outer.OrderBy = inner.OrderBy
+				outer.orderFromInner = true
+				outer.orderCols = cols
+			}
 		}
 
 		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && inner.Range == nil &&
@@ -453,6 +489,11 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	if qm.OrderBy != nil && seg != nil {
 		qm.orderAfterProj = slices.Index(a.Segments(), seg) <
 			slices.IndexFunc(a.Segments(), func(s *ast.SegmentNode) bool { return s == qm.OrderBy.Parent() })
+	}
+
+	if qm.GroupBy != nil && seg != nil {
+		qm.groupBeforeProj = slices.Index(a.Segments(), seg) >
+			slices.IndexFunc(a.Segments(), func(s *ast.SegmentNode) bool { return s == qm.GroupBy.Parent() })
 	}
 
 	return qm, nil

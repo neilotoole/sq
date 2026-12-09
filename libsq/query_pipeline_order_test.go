@@ -311,7 +311,13 @@ func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
 }
 
 func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
-	if p.hasWhere || (p.agg && !p.narrowedSinceAgg) || p.projRowNum {
+	if p.hasWhere {
+		return false
+	}
+	if (p.agg && !p.narrowedSinceAgg && !p.aggAfterNarrow) || (p.projRowNum && !p.narrowed) {
+		// The where would share a SELECT with the aggregation or rownum(),
+		// and filter before it, as in master: only a pipeline that reads
+		// from a subquery is planned.
 		return false
 	}
 

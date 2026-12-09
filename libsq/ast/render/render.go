@@ -103,6 +103,10 @@ type SubqueryCols struct {
 	// column of that name: the left table's columns come first.
 	LeftTable string
 
+	// RowNumOrder is the ORDER BY clause of the window of rownum(): the
+	// query's ordering. It's empty if the query has no ordering.
+	RowNumOrder string
+
 	// SelectsJoin is true if the subquery selects all the columns of a join.
 	// Then a selector of a table other than LeftTable can't be resolved: it
 	// would refer to the left table's column of the same name, if there's
@@ -231,6 +235,13 @@ func subqueryColName(rc *Context, node ast.Node) (string, bool, error) {
 		defer func() { sc.PreferAliases = true }()
 	}
 
+	return sc.ColName(node)
+}
+
+// ColName returns the name of the subquery column that the column selector
+// node refers to, and true, or false if node doesn't refer to a subquery
+// column, such as a selector of a joined table's column.
+func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 	var tbl, col string
 	switch node := node.(type) {
 	case *ast.ColSelectorNode:

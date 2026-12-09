@@ -366,13 +366,10 @@ func TestQuery_subquery(t *testing.T) {
 		},
 		{
 			// group_by refers to the projection's alias, not a subquery
-			// column. SQL Server doesn't allow GROUP BY on an alias.
-			name: "range-group-by-alias",
-			in:   `@sakila | .actor | order_by(.actor_id) | .[0:5] | .actor_id + 1:x, count | group_by(.x)`,
-			onlyFor: []drivertype.Type{
-				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
-			},
+			// column. It groups by the alias's expression, since SQL Server
+			// doesn't allow GROUP BY on an alias.
+			name:         "range-group-by-alias",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:5] | .actor_id + 1:x, count | group_by(.x)`,
 			wantRecCount: 5,
 		},
 		{
@@ -678,6 +675,82 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .film | where(.length > 100) | .rating | unique | where(.rating == "PG") | count`,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1))},
+		},
+		{
+			// The where filters the numbered rows: rownum() numbers the
+			// range's five rows before the where drops the first two.
+			name:         "range-rownum-where",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[5:10] | rownum():rn, .actor_id | where(.actor_id > 7)`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "3"), assertSinkCellString(0, 1, "8")},
+		},
+		{
+			// 121 distinct first names sort before WALTER. MySQL's rownum() is
+			// a session variable, which MySQL can evaluate in the order it
+			// reads the subquery's rows, not in the query's order.
+			name: "unique-rownum-where",
+			in:   `@sakila | .actor | .first_name | unique | order_by(.first_name) | rownum():rn, .first_name | where(.first_name > "W")`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 7,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "122"), assertSinkCellValue(0, 1, "WALTER")},
+		},
+		{
+			// The count reads from a subquery that doesn't select the where's
+			// column.
+			name:            "unique-count-where",
+			in:              `@sakila | .actor | .first_name | unique | count | where(.first_name == "NICK")`,
+			wantErrContains: "column {.first_name} isn't selected by the subquery",
+		},
+		{
+			// The second unique selects the order_by column, so it can sort
+			// on it.
+			name:         "order-by-unique-unique-range",
+			in:           `@sakila | .actor | order_by(.last_name) | unique | .last_name | unique | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "AKROYD"), assertSinkCellValue(2, 0, "ASTAIRE")},
+		},
+		{
+			name:         "unique-order-by-unique-range",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | order_by(.actor_id-) | .actor_id | unique | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200"), assertSinkCellString(2, 0, "198")},
+		},
+		{
+			// The ordering follows actor_id through both renames.
+			name:         "unique-order-by-rename-twice-range",
+			in:           `@sakila | .actor | .actor_id:id | unique | order_by(.actor.actor_id-) | .id:x | where(.x > 0) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200"), assertSinkCellString(2, 0, "198")},
+		},
+		{
+			// rownum() sorts on the id column, as the outer query does, not on
+			// the actor_id alias. ClickHouse resolves the inner SELECT's
+			// actor_id to the alias: see #1635.
+			name: "unique-order-by-alias-shadow-range-rownum",
+			in:   `@sakila | .actor | unique | order_by(.actor_id) | .actor_id:id, 1000 - .actor_id:actor_id | .[2:5] | rownum(), .id, .actor_id`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "3"), assertSinkCellString(0, 2, "997")},
+		},
+		{
+			// A group_by before the projection groups by the staff_id column,
+			// not the projection's staff_id alias.
+			name:         "range-group-by-before-alias",
+			in:           `@sakila | .payment | order_by(.payment_id) | .[0:100] | group_by(.staff_id) | (.staff_id * 0):staff_id, count`,
+			wantRecCount: 2,
+		},
+		{
+			// first_name is the subquery's fn column: SQL Server groups by
+			// it, not by the result column's name.
+			name:         "unique-group-by-renamed",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:50] | .first_name:fn, .last_name | unique | .first_name, count | group_by(.first_name)`,
+			wantRecCount: 45,
 		},
 		{
 			name:            "table-after-subquery",

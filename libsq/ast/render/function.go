@@ -115,26 +115,19 @@ func doFuncRowNum(rc *Context, fn *ast.FuncNode) (string, error) {
 
 // RowNumOver returns the window for the rownum() function fn: the ORDER BY
 // of the query's order_by, or fallback if there's none. If the query reads
-// from a subquery, the ORDER BY refers to the subquery's columns, and if
-// the subquery doesn't select them, RowNumOver returns fallback.
+// from a subquery, it's the query's ordering, SubqueryCols.RowNumOrder.
 func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) {
+	if sc := rc.SubqueryCols; sc != nil {
+		if sc.RowNumOrder == "" {
+			return fallback, nil
+		}
+		return sc.RowNumOrder, nil
+	}
+
 	a, _ := ast.NodeRoot(fn).(*ast.AST)
 	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
 	if obNode == nil {
 		return fallback, nil
 	}
-
-	sc := rc.SubqueryCols
-	if sc == nil {
-		return rc.Renderer.OrderBy(rc, obNode)
-	}
-
-	qualify, prefer := sc.Qualify, sc.PreferAliases
-	sc.Qualify, sc.PreferAliases = true, false
-	obClause, err := rc.Renderer.OrderBy(rc, obNode)
-	sc.Qualify, sc.PreferAliases = qualify, prefer
-	if err != nil {
-		return fallback, nil //nolint:nilerr // The subquery doesn't select the ordering's columns.
-	}
-	return obClause, nil
+	return rc.Renderer.OrderBy(rc, obNode)
 }

@@ -1079,7 +1079,9 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 ```
 
 `render.SubqueryCols` maps the outer query's selectors to the subquery's columns, and an
-`ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns.
+`ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns under
+any name, and if the outer query is a `SELECT DISTINCT`, so does the outer query. The moved
+`ORDER BY` sorts on the subquery's columns by name, and so does `rownum()`.
 `group_by` and `having` group an aggregate projection: the previous one if it aggregates, else
 the next one. The grouping applies at the earlier of the two, so
 `.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. Without an aggregate

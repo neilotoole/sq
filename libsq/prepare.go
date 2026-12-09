@@ -62,6 +62,12 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.rc.Fragments = frags
 	rndr := p.rc.Renderer
 
+	// sc is non-nil if qm reads from a subquery.
+	sc := p.rc.SubqueryCols
+	if sc != nil {
+		sc.RowNumOrder = p.rowNumOrder(qm)
+	}
+
 	if isInner {
 		// The query that reads from this subquery refers to its columns by
 		// name, so the names must be distinct.
@@ -73,8 +79,6 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		return "", err
 	}
 
-	// sc is non-nil if qm reads from a subquery.
-	sc := p.rc.SubqueryCols
 	if inner != nil {
 		inner.applyKinds(p.rc, qm.Cols)
 		p.scopeSubqueryCols(qm)
@@ -107,15 +111,11 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	// Server rejects an ORDER BY in a subquery that has no OFFSET.
 	if qm.OrderBy != nil && (!isInner || qm.Range != nil) {
 		if sc != nil && qm.orderFromInner {
-			// The ordering moved out of the subquery: it refers to the
+			// The ordering moved out of the subquery: it sorts on the
 			// subquery's columns.
-			sc.Qualify, sc.PreferAliases, sc.BySource = true, false, qm.orderBySourceCols
-		}
-		if frags.OrderBy, err = rndr.OrderBy(p.rc, qm.OrderBy); err != nil {
+			frags.OrderBy = render.OrderByCols(p.rc, qm.orderCols)
+		} else if frags.OrderBy, err = rndr.OrderBy(p.rc, qm.OrderBy); err != nil {
 			return "", err
-		}
-		if sc != nil {
-			sc.Qualify, sc.PreferAliases, sc.BySource = len(qm.Joins) == 0, true, false
 		}
 	}
 
@@ -127,7 +127,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	}
 
 	if qm.GroupBy != nil {
-		if frags.GroupBy, err = rndr.GroupBy(p.rc, qm.GroupBy); err != nil {
+		if frags.GroupBy, err = p.renderGroupBy(qm); err != nil {
 			return "", err
 		}
 	}
@@ -172,10 +172,50 @@ func (p *pipeline) scopeSubqueryCols(qm *queryModel) {
 	}
 }
 
-// groupExprs returns the rendered expressions of qm's aliased result
-// columns, by alias, for GROUP BY and HAVING: see
-// render.SubqueryCols.GroupExprs. The expressions refer to the subquery's
-// columns, not to the aliases.
+// rowNumOrder returns the ORDER BY clause of the window of rownum() in qm,
+// which reads from a subquery: qm's ordering, or empty if there's none, or
+// if it can't be rendered there.
+func (p *pipeline) rowNumOrder(qm *queryModel) string {
+	switch {
+	case qm.orderFromInner:
+		return render.OrderByCols(p.rc, qm.orderCols)
+	case qm.OrderBy == nil:
+		return ""
+	}
+
+	// The window applies before the projection: it sorts on the subquery's
+	// columns.
+	sc := p.rc.SubqueryCols
+	qualify, prefer := sc.Qualify, sc.PreferAliases
+	sc.Qualify, sc.PreferAliases = true, false
+	defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
+
+	clause, err := p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
+	if err != nil {
+		// The subquery doesn't select the ordering's columns.
+		return ""
+	}
+	return clause
+}
+
+// renderGroupBy renders qm's GROUP BY. A group_by that precedes the
+// projection groups the columns that the projection reads, not its result
+// columns.
+func (p *pipeline) renderGroupBy(qm *queryModel) (string, error) {
+	if sc := p.rc.SubqueryCols; sc != nil && qm.groupBeforeProj {
+		exprs, prefer := sc.GroupExprs, sc.PreferAliases
+		sc.GroupExprs, sc.PreferAliases = nil, false
+		defer func() { sc.GroupExprs, sc.PreferAliases = exprs, prefer }()
+	}
+	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
+}
+
+// groupExprs returns the rendered expressions of qm's result columns whose
+// names differ from the subquery's columns that they render as, by name, for
+// GROUP BY and HAVING: see render.SubqueryCols.GroupExprs. That's an aliased
+// column, or a column that the subquery renamed. The expressions refer to the
+// subquery's columns, not to the result column names, which SQL Server can't
+// group by.
 func (p *pipeline) groupExprs(qm *queryModel) (map[string]string, error) {
 	sc := p.rc.SubqueryCols
 	aliases, prefer := sc.Aliases, sc.PreferAliases
@@ -184,16 +224,47 @@ func (p *pipeline) groupExprs(qm *queryModel) (map[string]string, error) {
 
 	exprs := map[string]string{}
 	for _, col := range qm.Cols {
-		if col.Alias() == "" {
-			continue
+		name := col.Alias()
+		if name == "" {
+			sub, ok, err := sc.ColName(col)
+			if err != nil {
+				return nil, err
+			}
+			if name = selectorColName(col); !ok || name == sub {
+				continue
+			}
 		}
 		expr, err := render.ColExpr(p.rc, col)
 		if err != nil {
 			return nil, err
 		}
-		exprs[col.Alias()] = expr
+		exprs[name] = expr
 	}
 	return exprs, nil
+}
+
+// subqueryScope returns a description of the columns of qm.Inner, the
+// subquery that qm reads from, against which qm resolves its selectors.
+func subqueryScope(qm *queryModel) *render.SubqueryCols {
+	alias := subqueryAliasFor(qm)
+	sc := qm.Inner.subqueryCols()
+	sc.Alias = alias
+	sc.LeftTable = qm.Inner.sourceAlias()
+	sc.Joined = len(qm.Joins) > 0
+	sc.Tables = map[string]bool{alias: true}
+	for _, name := range qm.Inner.tableNames() {
+		sc.Tables[name] = true
+	}
+	for _, join := range qm.Joins {
+		// A selector of a table that this query joins refers to that
+		// table, even if a table of the same name is inside the subquery.
+		if tbl := join.Table(); tbl.Alias() != "" {
+			delete(sc.Tables, tbl.Alias())
+		} else {
+			delete(sc.Tables, tbl.Table().Table)
+		}
+	}
+	return sc
 }
 
 // subqueryAliasFor returns the alias of qm.Inner, the subquery that qm reads
@@ -280,9 +351,9 @@ func (si *subqueryInfo) applyKinds(rc *render.Context, cols []ast.ResultColumn) 
 // reads from it as a subquery, and joins any of qm.Joins to it. On return,
 // p.rc.SubqueryCols describes the subquery's columns.
 func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (string, *subqueryInfo, error) {
-	// The names of the subquery's tables, before rendering: rendering a
-	// cross-source join can rename them.
-	tblNames := qm.Inner.tableNames()
+	// The scope is built before rendering the subquery: rendering a
+	// cross-source join can rename its tables.
+	sc := subqueryScope(qm)
 
 	innerSQL, err := p.renderModel(ctx, qm.Inner, true)
 	if err != nil {
@@ -296,24 +367,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 
 	// The subquery is aliased with the name or alias of its left table, so
 	// that a selector such as ".actor.first_name" still refers to it.
-	alias := subqueryAliasFor(qm)
-	sc := qm.Inner.subqueryCols()
-	sc.Alias = alias
-	sc.LeftTable = qm.Inner.sourceAlias()
-	sc.Joined = len(qm.Joins) > 0
-	sc.Tables = map[string]bool{alias: true}
-	for _, name := range tblNames {
-		sc.Tables[name] = true
-	}
-	for _, join := range qm.Joins {
-		// A selector of a table that this query joins refers to that
-		// table, even if a table of the same name is inside the subquery.
-		if tbl := join.Table(); tbl.Alias() != "" {
-			delete(sc.Tables, tbl.Alias())
-		} else {
-			delete(sc.Tables, tbl.Table().Table)
-		}
-	}
+	alias := sc.Alias
 	p.rc.SubqueryCols = sc
 
 	p.rc.Subquery = innerSQL

@@ -141,12 +141,13 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 			return true
 		}
 
-		// In a chunk that reads from a subquery, a where that refers to an
-		// alias of the projection before it, and a join after an
-		// aggregation, read from the projection as a subquery.
+		// In a chunk that reads from a subquery, a where after an
+		// aggregation or rownum(), or that refers to an alias of the
+		// projection before it, and a join after an aggregation, read from
+		// the projection as a subquery.
 		switch kind {
 		case segWhere:
-			return !refersToAny(seg, c.projAliases)
+			return !c.has[segGroup] && !c.projAgg && !refersToAny(seg, c.projAliases)
 		case segJoin:
 			return !c.has[segGroup] && !c.projAgg
 		case segOther, segSource, segProject, segGroup, segUnique, segOrderBy, segRange:
