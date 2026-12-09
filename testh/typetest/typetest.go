@@ -523,7 +523,8 @@ type Column struct {
 	UnderlyingType *sqlz.TypeInfo
 
 	// RebuiltColumnType is the expected column_type rebuilt from the type
-	// fields: Want.RebuiltColumnType, or ColumnType.
+	// fields: Want.RebuiltColumnType, or ColumnType. Empty also means
+	// ColumnType, for a Column built by hand rather than by Resolve.
 	RebuiltColumnType string
 
 	// RebuildExempt, if not empty, says why column_type isn't rebuilt from

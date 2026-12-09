@@ -367,6 +367,22 @@ func TestDiffRebuild(t *testing.T) {
 		})
 	}
 
+	t.Run("hand_built_column", func(t *testing.T) {
+		// A Column built by hand, as a test of its own does, leaves
+		// RebuiltColumnType empty: the rebuild is checked against
+		// ColumnType.
+		want := typetest.Column{
+			Case: &typetest.Case{Name: "x", Decl: "VARCHAR(16)"}, Name: "col_x",
+			BaseType: "varchar", ColumnType: "varchar(16)", Kind: kind.Text,
+		}
+		got := col("varchar", "varchar(16)", &sqlz.TypeParams{Length: new(int64(16))})
+		require.Empty(t, typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want))
+		got.TypeParams = nil
+		msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want)
+		require.Len(t, msgs, 1)
+		require.Contains(t, msgs[0], `want "varchar(16)", got "varchar"`)
+	})
+
 	t.Run("nil_rebuild", func(t *testing.T) {
 		want := mustResolve(t, newCase("varchar", "varchar(16)"))[0]
 		require.Nil(t, typetest.DiffRebuild("TableMetadata", "v9.1.0", nil, col("varchar", "x", nil), want))

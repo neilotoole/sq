@@ -110,7 +110,8 @@ type RebuildFunc func(f TypeFields) string
 // DiffRebuild checks the rebuild rule on got, the inspect metadata from the
 // path named by path. The column_type that rebuild builds from got's type
 // fields must be want.RebuiltColumnType, which is the expected column_type
-// unless the case says otherwise. Where both got and want have an
+// unless the case says otherwise (or if it's empty, in a Column built by
+// hand). Where both got and want have an
 // underlying_type, the column_type rebuilt from the fields of got's must be
 // want.UnderlyingType.ColumnType; if only one has it, DiffMeta reports that.
 //
@@ -141,10 +142,14 @@ func DiffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 		return []string{fmt.Sprintf("%s: decode inspect JSON: %v", prefix, err)}
 	}
 
+	wantRebuilt := want.RebuiltColumnType
+	if wantRebuilt == "" {
+		wantRebuilt = want.ColumnType
+	}
 	var msgs []string
-	if rebuilt := rebuild(fields.TypeFields); rebuilt != want.RebuiltColumnType {
+	if rebuilt := rebuild(fields.TypeFields); rebuilt != wantRebuilt {
 		msgs = append(msgs, fmt.Sprintf("%s: column_type rebuilt from %s: want %s, got %s",
-			prefix, fmtJSON(fields.TypeFields), fmtVal(want.RebuiltColumnType), fmtVal(rebuilt)))
+			prefix, fmtJSON(fields.TypeFields), fmtVal(wantRebuilt), fmtVal(rebuilt)))
 	}
 	if u := fields.UnderlyingType; u != nil && want.UnderlyingType != nil {
 		uRebuilt := rebuild(TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams})
