@@ -45,7 +45,7 @@ func TestFiles_CacheDirAndTempDir(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	require.Equal(t, cacheDir, fs.CacheDir())
-	require.Equal(t, tmpDir, fs.TempDir())
+	require.Equal(t, tmpDir, filepath.Dir(fs.TempDir()))
 }
 
 func TestDefaultCacheDirAndTempDir(t *testing.T) {

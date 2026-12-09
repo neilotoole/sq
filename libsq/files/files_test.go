@@ -212,6 +212,28 @@ func TestFiles_NewReader(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestFiles_Close_SharedTempDir(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	tmpDir := tu.TempDir(t, "temp")
+	cacheDir := tu.TempDir(t, "cache")
+
+	fs1, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	fs2, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+
+	f, err := fs2.CreateTemp("test-*.tmp", false)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	require.NoError(t, fs1.Close())
+	require.FileExists(t, f.Name())
+
+	require.NoError(t, fs2.Close())
+	require.NoFileExists(t, f.Name())
+	require.DirExists(t, tmpDir)
+}
+
 func TestFiles_Stdin(t *testing.T) {
 	testCases := []struct {
 		fpath    string
