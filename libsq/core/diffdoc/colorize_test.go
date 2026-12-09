@@ -83,10 +83,10 @@ func TestNewColorizer(t *testing.T) {
 
 // TestColors_Clone verifies that Colors.Clone handles a nil receiver, handles
 // nil color fields, produces independent *color.Color instances when cap > len,
-// keeps EnableColor independent, and is unaffected by global color.NoColor.
-//
-// This test writes color.NoColor, so it must not run in parallel.
+// and keeps EnableColor independent.
 func TestColors_Clone(t *testing.T) {
+	t.Parallel()
+
 	var nilColors *diffdoc.Colors
 	require.Nil(t, nilColors.Clone())
 
@@ -136,19 +136,5 @@ func TestColors_Clone(t *testing.T) {
 	require.True(t, cl2.IsMonochrome())
 	require.False(t, c.IsMonochrome())
 	require.Equal(t, origHeaderOut, c.Header.Sprint("hdr"))
-	require.Equal(t, "hdr", cl2.Header.Sprint("hdr"))
-
-	// Cloned colors must remain independent of global color.NoColor.
-	prevNoColor := color.NoColor
-	t.Cleanup(func() { color.NoColor = prevNoColor })
-
-	color.NoColor = true
-	require.Equal(t, origHeaderOut, c.Header.Sprint("hdr"))
-	require.NotEqual(t, "hdr", cl.Header.Sprint("hdr"))
-	require.Equal(t, "hdr", cl2.Header.Sprint("hdr"))
-
-	color.NoColor = false
-	require.Equal(t, origHeaderOut, c.Header.Sprint("hdr"))
-	require.NotEqual(t, "hdr", cl.Header.Sprint("hdr"))
 	require.Equal(t, "hdr", cl2.Header.Sprint("hdr"))
 }

@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"io"
 	"reflect"
-	"strconv"
-	"strings"
 
 	"github.com/fatih/color"
 	colorable "github.com/mattn/go-colorable"
@@ -273,59 +271,35 @@ func ExtractSeqs(c *color.Color) Seqs {
 	return seqs
 }
 
-// Clone returns an independent copy of c, preserving its SGR attributes and
-// per-instance enabled/disabled state, or nil if c is nil. Mutating the
-// returned Color (for example via Add) does not affect c.
+// Clone returns an independent copy of c, or nil if c is nil. The copy has its
+// own SGR attributes, so Add on either color does not affect the other. It
+// keeps c's per-instance color state: enabled, disabled, or unset (following
+// the package-level color.NoColor).
+//
+// fatih/color has no accessors for those fields, so Clone reads them by
+// reflection. TestClone fails if a fatih/color release renames them.
 func Clone(c *color.Color) *color.Color {
 	if c == nil {
 		return nil
 	}
 
 	// Construct the struct directly rather than calling color.New, which reads
-	// NO_COLOR and sets noColor = &true when the envar is non-empty.
+	// NO_COLOR and disables the color when that envar is non-empty.
 	c2 := &color.Color{}
-
 	rv := reflect.ValueOf(c).Elem()
-	if paramsField := rv.FieldByName("params"); paramsField.IsValid() && paramsField.Kind() == reflect.Slice {
-		if n := paramsField.Len(); n > 0 {
-			attrs := make([]color.Attribute, n)
-			for i := range n {
-				attrs[i] = color.Attribute(paramsField.Index(i).Int())
-			}
-			c2.Add(attrs...)
-		}
-	} else {
-		seq := strings.TrimPrefix(string(ExtractSeqs(c).Prefix), "\x1b[")
-		seq = strings.TrimSuffix(seq, "m")
-		if seq != "" {
-			parts := strings.Split(seq, ";")
-			attrs := make([]color.Attribute, 0, len(parts))
-			for _, p := range parts {
-				n, err := strconv.Atoi(p)
-				if err != nil {
-					continue
-				}
-				attrs = append(attrs, color.Attribute(n))
-			}
-			if len(attrs) > 0 {
-				c2.Add(attrs...)
-			}
-		}
-	}
 
-	if noColorField := rv.FieldByName("noColor"); noColorField.IsValid() && noColorField.Kind() == reflect.Pointer {
-		if !noColorField.IsNil() {
-			if noColorField.Elem().Bool() {
-				c2.DisableColor()
-			} else {
-				c2.EnableColor()
-			}
-		}
-	} else {
-		if HasEffect(c) {
-			c2.EnableColor()
-		} else {
+	params := rv.FieldByName("params")
+	attrs := make([]color.Attribute, params.Len())
+	for i := range attrs {
+		attrs[i] = color.Attribute(params.Index(i).Int())
+	}
+	c2.Add(attrs...)
+
+	if noColor := rv.FieldByName("noColor"); !noColor.IsNil() {
+		if noColor.Elem().Bool() {
 			c2.DisableColor()
+		} else {
+			c2.EnableColor()
 		}
 	}
 
