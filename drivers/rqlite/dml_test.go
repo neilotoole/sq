@@ -34,6 +34,16 @@ func TestContainsDML(t *testing.T) {
 		},
 		{"with update", `WITH v(n) AS (SELECT 1) UPDATE t SET n = 0 WHERE n IN (SELECT n FROM v)`, true},
 		{"with two ctes then insert", `WITH a AS (SELECT 1), b AS (SELECT 2) INSERT INTO t SELECT * FROM a`, true},
+		{"with materialized cte then delete", `WITH a AS MATERIALIZED (SELECT 1) DELETE FROM t`, true},
+		{
+			"with nested with then insert",
+			`WITH a AS (WITH b AS (SELECT 1) SELECT * FROM b) INSERT INTO t SELECT * FROM a`,
+			true,
+		},
+		{"upsert", `INSERT INTO t VALUES (1) ON CONFLICT (n) DO UPDATE SET n = excluded.n`, true},
+		{"returning", `DELETE FROM t WHERE n > 1 RETURNING n`, true},
+		{"leading byte order mark", "\uFEFFINSERT INTO t VALUES (1)", true},
+		{"crlf after line comment", "-- why not\r\nDELETE FROM t", true},
 
 		// A single statement that isn't DML.
 		{"create table", `CREATE TABLE t (n INTEGER)`, false},
@@ -57,6 +67,14 @@ func TestContainsDML(t *testing.T) {
 		{"with select calling replace", `WITH x AS (SELECT 'a' AS s) SELECT replace(s, 'a', 'b') FROM x`, false},
 		{"with cte calling replace", `WITH x AS (SELECT replace('a', 'a', 'b') AS s) SELECT s FROM x`, false},
 		{"select calling replace", `SELECT replace('a', 'a', 'b')`, false},
+		{"with values", `WITH x AS (SELECT 1) VALUES (1)`, false},
+		{"with cte named replace", `WITH replace AS (SELECT 1 AS x) SELECT * FROM replace`, false},
+		{
+			"with recursive cte named replace",
+			`WITH RECURSIVE replace(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM replace WHERE x < 3) SELECT x FROM replace`,
+			false,
+		},
+		{"with second cte named replace", `WITH a AS (SELECT 1), replace AS (SELECT 2) SELECT * FROM replace`, false},
 		{"explain insert", `EXPLAIN INSERT INTO t VALUES (1)`, false},
 		{"explain query plan delete", `EXPLAIN QUERY PLAN DELETE FROM t`, false},
 		{"identifier starting with a dml keyword", `CREATE TABLE insert_log (n INTEGER)`, false},
@@ -95,6 +113,35 @@ func TestContainsDML(t *testing.T) {
 			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN ` +
 				`UPDATE a SET n = CASE WHEN new.n > 1 THEN 1 ELSE 0 END; INSERT INTO c VALUES (1); END`,
 			false,
+		},
+		{
+			"create trigger with nested case",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN ` +
+				`UPDATE a SET n = CASE WHEN new.n > 1 THEN CASE new.n WHEN 2 THEN 2 END END; ` +
+				`INSERT INTO c VALUES (1); END`,
+			false,
+		},
+		{
+			"create trigger with end column before semicolon",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN ` +
+				`UPDATE b SET start = new.n WHERE start = end; INSERT INTO c VALUES (1); END`,
+			false,
+		},
+		{
+			"create trigger with qualified end column",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN DELETE FROM b WHERE n = new.end; INSERT INTO c VALUES (1); END`,
+			false,
+		},
+		{
+			"create trigger with case on end column",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN ` +
+				`UPDATE b SET n = CASE end WHEN 1 THEN 2 END; INSERT INTO c VALUES (1); END`,
+			false,
+		},
+		{
+			"create trigger with end column then insert",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN DELETE FROM b WHERE n = new.end; END; INSERT INTO a VALUES (1)`,
+			true,
 		},
 		{
 			"create trigger then insert",

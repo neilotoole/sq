@@ -147,8 +147,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1592], [#1661]: On rqlite, [`sq sql`](https://sq.io/docs/cmd/sql) reported the wrong number
   of rows affected for a statement that changes no rows, such as `CREATE TABLE`, `DROP TABLE` or
   `PRAGMA`. It showed the count of the last `INSERT`, `UPDATE` or `DELETE` on the rqlite server,
-  which could have been another client's. Such a statement now reports 0 rows affected. SQL text
-  with several statements reports the count of its last `INSERT`, `UPDATE` or `DELETE`.
+  which could have been another client's. Such a statement now reports 0 rows affected.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was

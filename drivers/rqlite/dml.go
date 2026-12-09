@@ -19,34 +19,41 @@ import (
 // The text is split into statements on semicolons outside string literals,
 // quoted identifiers and comments. A CREATE TRIGGER statement runs to the
 // END of its body, so the statements in a trigger body are part of the
-// trigger, and don't count as DML. A statement counts as DML if its first
-// keyword is a DML keyword, or if its first keyword is WITH and the statement
-// that follows the WITH clause is DML. EXPLAIN INSERT and the like don't
-// count: they don't change rows.
+// trigger, and don't count as DML. Each statement in a trigger body ends
+// with a semicolon, so the END that closes the body is the one right after a
+// semicolon; any other END is a CASE expression's, or a column named end.
+//
+// A statement counts as DML if its first keyword is a DML keyword, or if its
+// first keyword is WITH and the statement that follows the WITH clause is
+// DML. That statement starts right after the closing parenthesis of the last
+// common table expression, so a table expression named replace isn't taken
+// for a REPLACE statement. EXPLAIN INSERT and the like don't count: they
+// don't change rows.
 func containsDML(sql string) bool {
 	var (
 		first       string // The statement's first keyword.
-		prev        string // The previous word in the statement.
+		last        string // The previous token in the statement.
 		words       int    // The number of words so far in the statement.
 		depth       int    // The parenthesis depth.
 		trigger     bool   // The statement is CREATE [TEMP] TRIGGER.
-		caseDepth   int    // Open CASE expressions in a trigger.
-		bodyEnded   bool   // The previous token ended a trigger body.
+		bodyEnded   bool   // The trigger body has ended.
 		withDecided bool   // The statement after a WITH clause has started.
 		dml         bool   // The statement is DML.
 	)
 
 	for _, tok := range sqlTokens(sql) {
+		prev := last
+		last = tok
 		switch tok {
 		case "(":
 			depth++
-			bodyEnded = false
 			continue
 		case ")":
 			if depth > 0 {
 				depth--
 			}
-			bodyEnded = false
+			continue
+		case ",":
 			continue
 		case ";":
 			if trigger && !bodyEnded {
@@ -56,37 +63,28 @@ func containsDML(sql string) bool {
 			if dml {
 				return true
 			}
-			first, prev, words, depth = "", "", 0, 0
-			trigger, caseDepth, bodyEnded, withDecided = false, 0, false, false
+			first, last, words, depth = "", "", 0, 0
+			trigger, bodyEnded, withDecided = false, false, false
 			continue
 		}
 
 		words++
-		bodyEnded = false
 		switch {
 		case words == 1:
 			first = tok
 			dml = isDMLKeyword(tok)
-		case first == "WITH" && !withDecided && depth == 0 &&
+		case first == "WITH" && !withDecided && depth == 0 && prev == ")" &&
 			(isDMLKeyword(tok) || tok == "SELECT" || tok == "VALUES"):
-			// The first of these outside parentheses starts the statement
-			// that follows the WITH clause. A later word can't change it: in
-			// SELECT replace(...), REPLACE is a function.
+			// The statement that follows the WITH clause. A later word can't
+			// change it: in SELECT replace(...), REPLACE is a function.
 			dml = isDMLKeyword(tok)
 			withDecided = true
 		case first == "CREATE" && tok == "TRIGGER" &&
 			(words == 2 || (words == 3 && (prev == "TEMP" || prev == "TEMPORARY"))):
 			trigger = true
-		case trigger && tok == "CASE":
-			caseDepth++
-		case trigger && tok == "END":
-			if caseDepth > 0 {
-				caseDepth--
-			} else {
-				bodyEnded = true
-			}
+		case trigger && prev == ";" && tok == "END":
+			bodyEnded = true
 		}
-		prev = tok
 	}
 
 	// The last statement needn't end with a semicolon.
@@ -105,16 +103,17 @@ func isDMLKeyword(word string) bool {
 }
 
 // sqlTokens returns the tokens of sql that containsDML needs: each word (a
-// keyword, unquoted identifier or number) in upper case, and each ";", "("
-// and ")". It skips whitespace, comments, string literals, quoted
-// identifiers and other punctuation. An unterminated comment, string literal
+// keyword, unquoted identifier or number) in upper case, and each ";", ",",
+// "(" and ")". It skips whitespace, comments, string literals, quoted
+// identifiers and other punctuation. Like SQLite, it treats a UTF-8 byte
+// order mark at the start of a token as whitespace. An unterminated comment, string literal
 // or quoted identifier runs to the end of the text.
 func sqlTokens(sql string) []string {
 	var toks []string
 	for i := 0; i < len(sql); {
 		c := sql[i]
 		switch {
-		case c == ';' || c == '(' || c == ')':
+		case c == ';' || c == ',' || c == '(' || c == ')':
 			toks = append(toks, sql[i:i+1])
 			i++
 		case c == '-' && strings.HasPrefix(sql[i:], "--"):
@@ -127,6 +126,8 @@ func sqlTokens(sql string) []string {
 			i = skipPast(sql, i+1, string(c))
 		case c == '[':
 			i = skipPast(sql, i+1, "]")
+		case strings.HasPrefix(sql[i:], byteOrderMark):
+			i += len(byteOrderMark)
 		case isWordByte(c):
 			j := i + 1
 			for j < len(sql) && isWordByte(sql[j]) {
@@ -140,6 +141,9 @@ func sqlTokens(sql string) []string {
 	}
 	return toks
 }
+
+// byteOrderMark is the UTF-8 encoding of U+FEFF.
+const byteOrderMark = "\uFEFF"
 
 // skipPast returns the index just past the first occurrence of end in sql at
 // or after i, or len(sql) if there is none.
