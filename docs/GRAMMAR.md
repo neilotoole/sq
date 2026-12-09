@@ -349,7 +349,9 @@ a redesigned `alias` rule.
 Bare names are ASCII-only, so `.日本` is a syntax error, reported as one issue,
 `unexpected '日本'`. The lexer's error listener (`lexerError` in `parser.go`)
 names the character the lexer failed on when no token can begin with it
-(`canBeginToken`), and merges a run of such characters into one issue. When
+(`canBeginToken`), and merges a run of such characters into one issue. A
+combining mark is reported with the character it's drawn on, as one
+user-perceived character (`graphemeStart`). When
 the failed-on character can begin a token, as the `<` of `.<=`, the issue names
 the start of the failed token, and the lexer resumes at the failed-on
 character, so that `<=` still lexes as written (`resumeAtFailedOnChar`).
@@ -368,20 +370,25 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 (expr)                     -- parens (tightest)
 selector / literal / arg
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
-||                          -- SQL string concat (NOT logical-or)
+||                          -- logical OR (see note below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
 <  <=  >  >=
 ==  !=
-&&                          -- logical-and (loosest)
+&&                          -- logical AND
 func(...)                   -- function call
 ```
 
-**Watch out:** in SLQ, `||` means SQL string concatenation (as in SQLite
-and Postgres), **not** logical-or. Boolean disjunction is currently not a
-first-class operator; users typically rewrite with multiple `where`
-clauses or use database-specific tricks via `_proprietary` functions.
+**Watch out:** in SLQ, `||` means logical OR, **not** SQL string
+concatenation. Its grammar alternative comes before every other binary
+operator, including `==` and `&&`, so the parse tree groups
+`.a == 1 || .b == 2` as `(.a == (1 || .b)) == 2`. Results are still
+correct, because the renderer emits the expression flat, adding only the
+parentheses the user wrote: `"a" = 1 OR "b" = 2`. The target database's
+operator precedence then applies. Code that inspects the structure of an
+`expr` parse tree, or of the AST built from it, sees the grammar's grouping,
+not the database's.
 
 ## Working with the grammar
 
@@ -495,7 +502,7 @@ A non-exhaustive list of things that have bitten contributors:
 - **`select` vs `where`.** Both spellings work for filtering. Don't
   confuse `select(...)` (a `WHERE`) with a SQL `SELECT` list; the
   projection in SLQ is just a comma-separated selector list.
-- **`||` is concat, not OR.** See [Operator precedence](#operator-precedence).
+- **`||` is logical OR, not concat.** See [Operator precedence](#operator-precedence).
 - **Aliasing a keyword.** Always works via the `:keyword` form thanks to
   `ALIAS_RESERVED`, but only for the keywords listed there. New
   keywords need to be added.

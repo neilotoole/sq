@@ -131,9 +131,19 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `v0.36.2`.
 - [#1601]: An SLQ query with characters that no token accepts, such as the non-ASCII bare name
   `.日本`, reported several errors: the first blamed the `.`, and the last was a spurious
-  `unexpected end of input`. It now reports one error, `unexpected '日本'`, at those characters.
-- [#1542]: The SLQ error caret now lines up after wide characters such as CJK and after tabs, and
-  a wide token is underlined across all of its columns.
+  `unexpected end of input`. It now reports one error, `unexpected '日本'`, at those characters. A
+  combining mark is reported with the character it's drawn on, so a decomposed `é` is reported as
+  `é`, not as a lone accent.
+- [#1542]: The SLQ error caret now lines up after wide characters such as CJK, and a wide token is
+  underlined across all of its columns. Tabs in the query are shown as spaces, to 4-column tab
+  stops, so the caret lines up after a tab, or under one, whatever the terminal's tab width. A
+  control character in the echoed query, such as a carriage return inside a line, a backspace or
+  an escape, is shown as a symbol, such as `␍`, instead of moving the cursor or coloring the text.
+- [#1648]: The one-line summary of an SLQ syntax error shows a control character in the offending
+  text as a symbol too, as the echoed query does, and so does the message above the stack trace
+  with `--error.stack`. A carriage return no longer sends the cursor back to overwrite
+  `sq: syntax error`, a line feed no longer splits the summary, and an escape no longer starts a
+  control sequence.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2192,6 +2202,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1637]: https://github.com/neilotoole/sq/issues/1637
+[#1648]: https://github.com/neilotoole/sq/issues/1648
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
