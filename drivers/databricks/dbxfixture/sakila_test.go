@@ -22,8 +22,12 @@ var wantFKs = []string{
 }
 
 func TestSakilaFiles(t *testing.T) {
-	tables, _, constraints, views, _, err := loadStages()
+	st, err := loadStages()
 	require.NoError(t, err)
+	tables, constraints, views := st.tables, st.constraints, st.views
+	require.Len(t, st.data, 23)
+	require.Equal(t, sakila.TblPaymentCount, st.expectedRows["payment"])
+	require.Len(t, st.expectedRows, 16)
 
 	var tblNames []string
 	for _, s := range tables {

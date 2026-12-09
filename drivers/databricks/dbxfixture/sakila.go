@@ -89,12 +89,23 @@ func splitStatements(file, src string) []stmt {
 // alterTableRe captures the table of an ALTER TABLE statement.
 var alterTableRe = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+(\w+)\s`)
 
-// loadStages loads the Sakila SQL files. It returns the statements of each
-// build stage, with the constraint statements grouped by table in file
-// order, and the per-table row counts recorded in the data file's header.
-func loadStages() (tables, data []stmt, constraints map[string][]stmt, views []stmt,
-	expectedRows map[string]int, err error,
-) {
+// stages holds the Sakila SQL files' statements, by build stage.
+type stages struct {
+	// constraints holds the constraint statements grouped by table, in file
+	// order.
+	constraints map[string][]stmt
+
+	// expectedRows holds each table's row count, as recorded in the data
+	// file's header. It is empty for the placeholder data file.
+	expectedRows map[string]int
+
+	tables []stmt
+	data   []stmt
+	views  []stmt
+}
+
+// loadStages loads the Sakila SQL files.
+func loadStages() (*stages, error) {
 	read := func(file string) ([]stmt, string, error) {
 		b, err := sakilaFS.ReadFile(file)
 		if err != nil {
@@ -103,32 +114,35 @@ func loadStages() (tables, data []stmt, constraints map[string][]stmt, views []s
 		return splitStatements(file, string(b)), string(b), nil
 	}
 
-	if tables, _, err = read(fileTables); err != nil {
-		return nil, nil, nil, nil, nil, err
+	st := &stages{constraints: map[string][]stmt{}}
+	var (
+		dataSrc string
+		cons    []stmt
+		err     error
+	)
+	if st.tables, _, err = read(fileTables); err != nil {
+		return nil, err
 	}
-	var dataSrc string
-	if data, dataSrc, err = read(fileData); err != nil {
-		return nil, nil, nil, nil, nil, err
+	if st.data, dataSrc, err = read(fileData); err != nil {
+		return nil, err
 	}
-	if expectedRows, err = parseRowCounts(dataSrc); err != nil {
-		return nil, nil, nil, nil, nil, err
+	if st.expectedRows, err = parseRowCounts(dataSrc); err != nil {
+		return nil, err
 	}
-	var cons []stmt
 	if cons, _, err = read(fileConstraints); err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, err
 	}
-	constraints = map[string][]stmt{}
 	for _, s := range cons {
 		m := alterTableRe.FindStringSubmatch(s.SQL)
 		if m == nil {
-			return nil, nil, nil, nil, nil, errz.Errorf("%s: not an ALTER TABLE statement", s)
+			return nil, errz.Errorf("%s: not an ALTER TABLE statement", s)
 		}
-		constraints[m[1]] = append(constraints[m[1]], s)
+		st.constraints[m[1]] = append(st.constraints[m[1]], s)
 	}
-	if views, _, err = read(fileViews); err != nil {
-		return nil, nil, nil, nil, nil, err
+	if st.views, _, err = read(fileViews); err != nil {
+		return nil, err
 	}
-	return tables, data, constraints, views, expectedRows, nil
+	return st, nil
 }
 
 // rowCountsPrefix starts the data file header line that records each
