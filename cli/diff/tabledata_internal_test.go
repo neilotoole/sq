@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -250,17 +252,6 @@ func TestRecordDifferExec_WriteHunkPanicNoDoubleSeal(t *testing.T) {
 // resolves indices via pkColIndexes exactly as production does.
 func collectPairs(t *testing.T, keyIdxs []int, left, right []record.Record) []record.Pair {
 	t.Helper()
-	rs1 := &dbResults{recCh: make(chan record.Record, len(left)+1), opened: make(chan struct{})}
-	rs2 := &dbResults{recCh: make(chan record.Record, len(right)+1), opened: make(chan struct{})}
-	for _, r := range left {
-		rs1.recCh <- r
-	}
-	rs1.recCh <- nil // end-of-data sentinel used by the collation loop
-	for _, r := range right {
-		rs2.recCh <- r
-	}
-	rs2.recCh <- nil
-
 	// Build a record.Meta with one named column per record position, so
 	// pkColIndexes(recMeta, pkColNames) resolves back to keyIdxs.
 	nCols := 0
@@ -275,11 +266,19 @@ func collectPairs(t *testing.T, keyIdxs []int, left, right []record.Record) []re
 		names[i] = fmt.Sprintf("col%d", i)
 		rm[i] = newFieldMeta(names[i])
 	}
-	rs1.recMeta = rm
-	rs2.recMeta = rm
-	// Signal that recMeta is ready, mimicking dbResults.Open.
-	close(rs1.opened)
-	close(rs2.opened)
+	// Deliver the records as the query engine does.
+	newResults := func(recs []record.Record) *dbResults {
+		rs := newDBResults(len(recs), nil)
+		recCh, _, err := rs.Open(context.Background(), nil, rm)
+		require.NoError(t, err)
+		for _, r := range recs {
+			recCh <- r
+		}
+		close(recCh)
+		rs.finish(nil)
+		return rs
+	}
+	rs1, rs2 := newResults(left), newResults(right)
 
 	pkColNames := make([]string, len(keyIdxs))
 	for i, idx := range keyIdxs {
@@ -288,7 +287,7 @@ func collectPairs(t *testing.T, keyIdxs []int, left, right []record.Record) []re
 
 	recPairsCh := make(chan record.Pair, len(left)+len(right)+2)
 	cfg := &Config{Lines: 3, StopAfter: 0}
-	kc := keyCollation{
+	kc := collation{
 		rs1:        rs1,
 		rs2:        rs2,
 		pkColNames: pkColNames,
@@ -574,8 +573,7 @@ func TestPositionalFallbackNote(t *testing.T) {
 func TestCollateByKey_MissingSide(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
 
-	rs1 := &dbResults{recCh: make(chan record.Record, 4), opened: make(chan struct{})}
-	rs2 := &dbResults{recCh: make(chan record.Record, 4), opened: make(chan struct{})}
+	rs1, rs2 := newDBResults(4, nil), newDBResults(4, nil)
 
 	// Left: two rows, delivered via the usual Open path.
 	recCh, _, err := rs1.Open(context.Background(), nil, rm)
@@ -583,12 +581,14 @@ func TestCollateByKey_MissingSide(t *testing.T) {
 	recCh <- record.Record{int64(1), "a"}
 	recCh <- record.Record{int64(2), "b"}
 	close(recCh)
+	rs1.finish(nil)
 
 	// Right: the table doesn't exist.
 	rs2.signalNotExist()
+	rs2.finish(nil)
 
 	recPairsCh := make(chan record.Pair, 8)
-	kc := keyCollation{
+	kc := collation{
 		rs1:        rs1,
 		rs2:        rs2,
 		pkColNames: []string{"id"},
@@ -755,13 +755,14 @@ func TestCollate_StopWithContext(t *testing.T) {
 
 	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
 	newResults := func(recs []record.Record) *dbResults {
-		rs := &dbResults{recCh: make(chan record.Record, len(recs)), opened: make(chan struct{})}
+		rs := newDBResults(len(recs), nil)
 		recCh, _, err := rs.Open(context.Background(), nil, rm)
 		require.NoError(t, err)
 		for _, r := range recs {
 			recCh <- r
 		}
 		close(recCh)
+		rs.finish(nil)
 		return rs
 	}
 
@@ -781,14 +782,15 @@ func TestCollate_StopWithContext(t *testing.T) {
 					stopped = true
 				}
 
+				c := collation{
+					rs1: rs1, rs2: rs2, recPairsCh: recPairsCh,
+					cfg: cfg, incr: func(int64) {}, dbCancel: dbCancel, cancelFn: func(error) {},
+				}
 				if keyed {
-					kc := keyCollation{
-						rs1: rs1, rs2: rs2, pkColNames: []string{"id"}, recPairsCh: recPairsCh,
-						cfg: cfg, incr: func(int64) {}, dbCancel: dbCancel, cancelFn: func(error) {},
-					}
-					require.NoError(t, collateByKey(context.Background(), kc))
+					c.pkColNames = []string{"id"}
+					require.NoError(t, collateByKey(context.Background(), c))
 				} else {
-					collatePositional(context.Background(), rs1, rs2, recPairsCh, cfg, func(int64) {}, dbCancel)
+					collatePositional(context.Background(), c)
 				}
 
 				var gotRows []int64
@@ -894,6 +896,757 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 			require.Error(t, doc.Err())
 			require.Contains(t, doc.Err().Error(), "@left.tbl")
 			require.Contains(t, doc.Err().Error(), "@right.tbl")
+		})
+	}
+}
+
+// TestDBResultsNext verifies that dbResults.next returns every record the
+// query sent before it reports the query's error, and treats a closed record
+// channel as the end of the data only if the query succeeded. It also verifies
+// that waitOpen, and next, report the error of a query that failed before it
+// invoked Open, as a diff's query does if its first row fails to scan, and
+// report that a query that returned without error, but without invoking Open,
+// returned no results. When a query that invoked Open has returned, the
+// channels of next and waitOpen are ready together, so each case is repeated.
+// See #1602.
+func TestDBResultsNext(t *testing.T) {
+	rm := record.Meta{newFieldMeta("id")}
+	errQuery := errz.New("query failed")
+
+	testCases := []struct {
+		name     string
+		recs     []record.Record
+		queryErr error
+		noOpen   bool // The query returned without invoking Open.
+	}{
+		{name: "success", recs: []record.Record{{int64(1)}, {int64(2)}}},
+		{name: "success_empty"},
+		{name: "fails_after_records", recs: []record.Record{{int64(1)}, {int64(2)}}, queryErr: errQuery},
+		{name: "fails_before_records", queryErr: errQuery},
+		{name: "fails_before_open", queryErr: errQuery, noOpen: true},
+		{name: "no_open", noOpen: true},
+	}
+
+	// requireErr requires that err is what waitOpen or next returns at the
+	// end of tc's query.
+	requireErr := func(t *testing.T, err, queryErr error, noOpen bool) {
+		t.Helper()
+		switch {
+		case queryErr != nil:
+			require.ErrorIs(t, err, queryErr)
+		case noOpen:
+			require.ErrorContains(t, err, "returned no results")
+		default:
+			require.NoError(t, err)
+		}
+	}
+
+	// lastNext calls rs.next, which must return at the end of the query. If
+	// it blocks, the test fails rather than hangs.
+	lastNext := func(t *testing.T, rs *dbResults) (record.Record, error) {
+		t.Helper()
+		type result struct {
+			rec record.Record
+			err error
+		}
+		resultCh := make(chan result, 1)
+		go func() {
+			rec, err := rs.next(context.Background(), nil)
+			resultCh <- result{rec, err}
+		}()
+		select {
+		case r := <-resultCh:
+			return r.rec, r.err
+		case <-time.After(10 * time.Second):
+			t.Fatal("next didn't return at the end of the query")
+			return nil, nil
+		}
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 100 {
+				rs := newDBResults(len(tc.recs), nil)
+				if !tc.noOpen {
+					recCh, _, err := rs.Open(context.Background(), nil, rm)
+					require.NoError(t, err)
+					for _, r := range tc.recs {
+						recCh <- r
+					}
+					close(recCh)
+				}
+				rs.finish(tc.queryErr)
+
+				// The deadline makes a waitOpen that misses the query's return
+				// fail the test, rather than hang it.
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				err := rs.waitOpen(ctx, nil)
+				cancel()
+				if tc.noOpen {
+					requireErr(t, err, tc.queryErr, true)
+				} else {
+					require.NoError(t, err)
+				}
+
+				for _, want := range tc.recs {
+					got, err := rs.next(context.Background(), nil)
+					require.NoError(t, err)
+					require.Equal(t, want, got)
+				}
+				got, err := lastNext(t, rs)
+				require.Nil(t, got)
+				requireErr(t, err, tc.queryErr, tc.noOpen)
+			}
+		})
+	}
+
+	// The query engine closes recCh before the query returns. Until it has,
+	// the closed recCh isn't the end of the data, so next waits, here until
+	// ctx is done. The test runs in a synctest bubble, so the deadline passes
+	// only once next is blocked.
+	t.Run("closed_before_return", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rs := newDBResults(1, nil)
+			recCh, _, err := rs.Open(context.Background(), nil, rm)
+			require.NoError(t, err)
+			close(recCh)
+
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			got, err := rs.next(ctx, nil)
+			require.Nil(t, got)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+
+			rs.finish(errQuery)
+			_, err = rs.next(context.Background(), nil)
+			require.ErrorIs(t, err, errQuery)
+		})
+	})
+}
+
+// TestStopTrackerMinPairsToStop pins the fewest pairs after which a
+// collation could stop, which the peer watch relies on.
+func TestStopTrackerMinPairsToStop(t *testing.T) {
+	st := newStopTracker(&Config{StopAfter: 0})
+	require.Equal(t, math.MaxInt, st.minPairsToStop())
+
+	// The largest limit mustn't overflow.
+	st = newStopTracker(&Config{StopAfter: math.MaxInt})
+	require.Equal(t, math.MaxInt, st.minPairsToStop())
+
+	st = newStopTracker(&Config{StopAfter: 3, Lines: 1})
+	differ := record.NewPair(0, record.Record{int64(1)}, record.Record{int64(2)})
+	same := record.NewPair(0, record.Record{int64(1)}, record.Record{int64(1)})
+	require.Equal(t, 4, st.minPairsToStop())
+	st.next(same)
+	require.Equal(t, 4, st.minPairsToStop())
+	st.next(differ)
+	require.Equal(t, 3, st.minPairsToStop())
+	st.next(differ)
+	st.next(differ) // Reaches the limit.
+	require.Equal(t, 1, st.minPairsToStop())
+	require.Equal(t, stopEmit, st.next(same)) // Trailing context.
+	require.Equal(t, 1, st.minPairsToStop())
+	require.Equal(t, stopTruncated, st.next(differ))
+}
+
+// TestDBResultsPeer verifies that while next, waitOpen or wait waits for one
+// side, it returns the other side's query error if needs reports that the
+// collation is certain to read it, and otherwise keeps waiting. needs gets
+// the number of the other side's records that the collation hasn't read. A
+// peer whose query succeeded isn't checked. See #1602.
+func TestDBResultsPeer(t *testing.T) {
+	rm := record.Meta{newFieldMeta("id")}
+	errPeer := errz.New("peer query failed")
+
+	for _, state := range []string{"waitOpen", "next", "wait"} {
+		for _, tc := range []struct {
+			name     string
+			peerErr  error
+			needs    bool
+			wantPeer bool
+		}{
+			{name: "needed", peerErr: errPeer, needs: true, wantPeer: true},
+			{name: "not_needed", peerErr: errPeer},
+			{name: "peer_succeeded", needs: true},
+		} {
+			t.Run(state+"/"+tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					rs, peer := newDBResults(1, nil), newDBResults(2, nil)
+					pairResults(rs, peer)
+
+					// The peer sent two records, which the collation hasn't read.
+					recCh, _, err := peer.Open(context.Background(), nil, rm)
+					require.NoError(t, err)
+					recCh <- record.Record{int64(1)}
+					recCh <- record.Record{int64(2)}
+					close(recCh)
+					peer.finish(tc.peerErr)
+
+					// rs's query never sends a record or returns. In the wait
+					// state, its record channel is closed, as the query engine
+					// closes it before the query returns.
+					if state != "waitOpen" {
+						recCh, _, err = rs.Open(context.Background(), nil, rm)
+						require.NoError(t, err)
+						if state == "wait" {
+							close(recCh)
+						}
+					}
+
+					gotUnread := -1
+					needs := func(unread int) bool {
+						gotUnread = unread
+						return tc.needs
+					}
+
+					// In the synctest bubble, the deadline passes only once the
+					// call is blocked, so a case that expects waiting ends there,
+					// and one that expects the peer's error can't race it.
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					defer cancel()
+					switch state {
+					case "waitOpen":
+						err = rs.waitOpen(ctx, needs)
+					case "next":
+						_, err = rs.next(ctx, needs)
+					default:
+						// Call wait directly: next would sometimes take the ready
+						// peer case before it got to wait.
+						err = rs.wait(ctx, needs, rs.peerDone(needs))
+					}
+
+					if tc.wantPeer {
+						require.ErrorIs(t, err, errPeer)
+					} else {
+						require.ErrorIs(t, err, context.DeadlineExceeded)
+					}
+					if tc.peerErr == nil {
+						require.Equal(t, -1, gotUnread, "needs must not be called for a peer that succeeded")
+						return
+					}
+					require.Equal(t, 2, gotUnread)
+				})
+			})
+		}
+	}
+}
+
+// TestDBResultsNextHandsWatchToWait verifies that when next finds its record
+// channel closed, the wait for the query to return still watches the peer.
+// The peer fails only once next is blocked, which synctest.Wait establishes,
+// so that next sees the closed channel first. If the peer failed first, next
+// would return its error without waiting, and the test would pass without
+// checking the hand-off.
+func TestDBResultsNextHandsWatchToWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rm := record.Meta{newFieldMeta("id")}
+		errPeer := errz.New("peer query failed")
+
+		rs, peer := newDBResults(1, nil), newDBResults(1, nil)
+		pairResults(rs, peer)
+		recCh, _, err := rs.Open(context.Background(), nil, rm)
+		require.NoError(t, err)
+		close(recCh) // rs's query never returns.
+		_, _, err = peer.Open(context.Background(), nil, rm)
+		require.NoError(t, err)
+
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := rs.next(context.Background(), func(int) bool { return true })
+			errCh <- err
+		}()
+		// If next doesn't return, end rs's query, so that the goroutine
+		// exits and the test fails, rather than synctest reporting a deadlock
+		// that aborts the test binary.
+		defer rs.finish(nil)
+
+		synctest.Wait() // next is blocked waiting for rs's query to return.
+		close(peer.recCh)
+		peer.finish(errPeer)
+		synctest.Wait()
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, errPeer)
+		default:
+			t.Fatal("next didn't return the peer's error")
+		}
+	})
+}
+
+// fakeQuery feeds a dbResults as the query engine does, under the test's
+// control.
+type fakeQuery struct {
+	rs    *dbResults
+	recCh chan<- record.Record
+}
+
+// newFakeQuery returns a fakeQuery whose results are open, and that has sent
+// a record for each of ids.
+func newFakeQuery(t *testing.T, ids ...int64) *fakeQuery {
+	t.Helper()
+	q := &fakeQuery{rs: newDBResults(len(ids)+8, nil)}
+	var err error
+	q.recCh, _, err = q.rs.Open(context.Background(), nil, record.Meta{newFieldMeta("id")})
+	require.NoError(t, err)
+	q.send(ids...)
+	return q
+}
+
+func (q *fakeQuery) send(ids ...int64) {
+	for _, id := range ids {
+		q.recCh <- record.Record{id}
+	}
+}
+
+func (q *fakeQuery) fail(err error) {
+	close(q.recCh)
+	q.rs.finish(err)
+}
+
+// end ends q's query without error, as a stalled query that finally
+// returns would. If q never invoked Open, the collation then reports that
+// the query returned no results.
+func (q *fakeQuery) end() {
+	if q.recCh != nil {
+		close(q.recCh)
+	}
+	q.rs.finish(nil)
+}
+
+// TestCollate_PeerError verifies both collations against queries whose state
+// the test controls. One query fails, by default the right one, while the
+// other stalls. If the collation is certain to read the failed query's error,
+// given how far it has got, it must report the error without waiting for the
+// stalled query. If it isn't, it must wait: here the stalled query's next
+// records make the collation stop, before it reads the error. Each case runs
+// in a synctest bubble, so a check that the collation is still waiting is
+// exact, not a timeout. See #1602.
+func TestCollate_PeerError(t *testing.T) {
+	errQuery := errz.New("query failed")
+
+	testCases := []struct {
+		name      string
+		keyed     bool
+		failLeft  bool // The left query fails, and the right one stalls.
+		stopAfter int
+		left      []int64 // Sent before the left query stalls or fails.
+		right     []int64 // Sent before the right query stalls or fails.
+		release   []int64 // If the error isn't certain: sent by the stalled query afterward.
+		wantErr   bool
+
+		// stalledUnopened is true if the stalled query never invokes Open.
+		stalledUnopened bool
+	}{
+		{
+			// The rows match, and the collation reads the right side's
+			// error right after the left side's third row.
+			name: "positional/after_matching_rows", stopAfter: 1,
+			left: []int64{1, 2}, right: []int64{1, 2}, wantErr: true,
+		},
+		{
+			// Five matching rows. The earliest stop is at the ninth pair,
+			// so the error after the seventh right row is certain.
+			name: "positional/unread_within_stop", stopAfter: 3,
+			left: []int64{1, 2, 3, 4, 5}, right: []int64{1, 2, 3, 4, 5, 6, 7}, wantErr: true,
+		},
+		{
+			// While the collation waits for left row 2, right row 2 is unread.
+			// The earliest stop is at the second pair from now, after the
+			// collation reads right row 2, so the error after it is certain.
+			name: "positional/unread_at_bound", stopAfter: 1,
+			left: []int64{1}, right: []int64{1, 2}, wantErr: true,
+		},
+		{
+			// The first pair reaches the limit, so a difference at the second
+			// pair stops the collation before it reads the error.
+			name: "positional/unread_beyond_stop", stopAfter: 1,
+			left: []int64{1}, right: []int64{9, 8}, release: []int64{2},
+		},
+		{
+			// While the collation waits for right row 2, left row 3 is unread.
+			// The earliest stop is at the second pair from now, so the error
+			// after it isn't certain.
+			name: "positional/left_unread_beyond_stop", failLeft: true, stopAfter: 1,
+			left: []int64{1, 2, 3}, right: []int64{1}, release: []int64{8, 9},
+		},
+		{
+			// While the collation waits for right row 2, left row 3 is unread.
+			// With --stop 2, the earliest stop is at pair 4, if pairs 2 to 4
+			// all differ, and the collation reads the left side's error for
+			// pair 4 before it can stop there, so the error is certain.
+			name: "positional/left_unread_within_stop", failLeft: true, stopAfter: 2,
+			left: []int64{1, 2, 3}, right: []int64{1}, wantErr: true,
+		},
+		{
+			// While the collation waits for right row 2, no left row is
+			// unread, so the error is read at the next pair, before any stop.
+			name: "positional/left_after_matching_rows", failLeft: true, stopAfter: 1,
+			left: []int64{1, 2}, right: []int64{1}, wantErr: true,
+		},
+		{
+			name: "keyed/after_matching_rows", keyed: true, stopAfter: 1,
+			left: []int64{1, 2}, right: []int64{1, 2}, wantErr: true,
+		},
+		{
+			// Left row 1 is removed, which reaches the limit, while the merge
+			// holds right row 5. Left row 2 is removed too, which stops the
+			// collation before it reads the right side again.
+			name: "keyed/other_side_held", keyed: true, stopAfter: 1,
+			left: []int64{1}, right: []int64{5}, release: []int64{2},
+		},
+		{
+			// The merge pairs left row 1 with nothing, and right row 2 with
+			// nothing, which reaches the limit, while it holds left row 5. So
+			// it reads the right side, not the left, before its next pair, and
+			// right row 3 stops it before it reads the left side's error.
+			name: "keyed/left_held", keyed: true, failLeft: true, stopAfter: 2,
+			left: []int64{1, 5}, right: []int64{2}, release: []int64{3},
+		},
+		{
+			// The merge waits for the left side to open, and reads the right
+			// side before it pairs a record.
+			name: "keyed/left_not_opened", keyed: true, stopAfter: 1,
+			stalledUnopened: true, wantErr: true,
+		},
+		{
+			name: "keyed/right_not_opened", keyed: true, failLeft: true, stopAfter: 1,
+			stalledUnopened: true, wantErr: true,
+		},
+		{
+			// The merge waits for left row 1 and must read the right side
+			// before it pairs a record, but right row 5 is unread, so the
+			// error after it isn't certain. Left rows 1 and 2 are removed,
+			// which stops the collation while it holds right row 5.
+			name: "keyed/pending_one_unread", keyed: true, stopAfter: 1,
+			right: []int64{5}, release: []int64{1, 2},
+		},
+		{
+			// With --stop 0, the collation reads all the data, so the error is
+			// certain, although right rows 2 and 3 are unread.
+			name: "no_stop", keyed: true,
+			left: []int64{1}, right: []int64{1, 2, 3}, wantErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				newQuery := func(ids []int64, stalled bool) *fakeQuery {
+					if stalled && tc.stalledUnopened {
+						return &fakeQuery{rs: newDBResults(1, nil)}
+					}
+					return newFakeQuery(t, ids...)
+				}
+				left, right := newQuery(tc.left, !tc.failLeft), newQuery(tc.right, tc.failLeft)
+				pairResults(left.rs, right.rs)
+				failed, stalled := right, left
+				if tc.failLeft {
+					failed, stalled = left, right
+				}
+				failed.fail(errQuery)
+
+				canceled := make(chan error, 1)
+				stopped := make(chan error, 1)
+				c := collation{
+					rs1: left.rs, rs2: right.rs, recPairsCh: make(chan record.Pair, 64),
+					cfg: &Config{StopAfter: tc.stopAfter}, incr: func(int64) {},
+					dbCancel: func(cause error) { stopped <- cause },
+					cancelFn: func(cause error) { canceled <- cause },
+				}
+				if tc.keyed {
+					c.pkColNames = []string{"id"}
+				}
+
+				ctx := context.Background()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					if tc.keyed {
+						_ = collateByKey(ctx, c)
+						return
+					}
+					collatePositional(ctx, c)
+				}()
+				// If a check fails while the collation waits for the stalled
+				// query, end that query so that the collation returns, and the
+				// test fails, rather than synctest reporting a deadlock that
+				// aborts the test binary.
+				defer func() {
+					select {
+					case <-done:
+					default:
+						stalled.end()
+						<-done
+					}
+				}()
+
+				// Wait until the collation is blocked, or has returned. The stalled
+				// query hasn't sent its next record, so a collation that waits
+				// for it is blocked now.
+				synctest.Wait()
+
+				if tc.wantErr {
+					select {
+					case err := <-canceled:
+						require.ErrorIs(t, err, errQuery)
+					default:
+						t.Fatal("the collation waited for the stalled query")
+					}
+					<-done
+					require.Empty(t, stopped)
+					return
+				}
+
+				select {
+				case err := <-canceled:
+					t.Fatalf("the collation reported an error it might not need: %v", err)
+				case <-done:
+					t.Fatal("the collation returned before the stalled query's next record")
+				default:
+				}
+				stalled.send(tc.release...)
+				synctest.Wait()
+				select {
+				case cause := <-stopped:
+					require.ErrorIs(t, cause, errz.ErrStop)
+				default:
+					t.Fatal("the collation didn't stop")
+				}
+				<-done
+				require.Empty(t, canceled)
+			})
+		})
+	}
+}
+
+// TestCollate_LookaheadCapQueryError verifies both collations where a query
+// fails at the --stop look-ahead's cap. With --stop 1 and no context, the
+// first pair differs, and the look-ahead then reads up to stopLookaheadRows
+// matching pairs. If the failed read comes before the cap, the collation
+// reads it, and must report the error. If it comes after, the collation stops
+// at the cap without reading it.
+//
+// The right query fails after its last row, while the left query holds back
+// its rows from the cap's row on, so the collation waits for the left side at
+// the last pair it could need. With the two sides unpaired, the collation must
+// wait, and then read the error itself or stop at the cap. With them paired,
+// the peer watch must return the error while the collation waits if it's
+// certain to be read, with no right row unread, and must not if a right row
+// is unread, since the pair it makes reaches the cap. Each case runs in a
+// synctest bubble, so the check that the collation waits is exact. See #1602.
+func TestCollate_LookaheadCapQueryError(t *testing.T) {
+	for _, keyed := range []bool{false, true} {
+		for _, paired := range []bool{false, true} {
+			for _, matching := range []int{stopLookaheadRows - 1, stopLookaheadRows} {
+				name := fmt.Sprintf("positional/paired_%t/matching_%d", paired, matching)
+				if keyed {
+					name = fmt.Sprintf("keyed/paired_%t/matching_%d", paired, matching)
+				}
+				t.Run(name, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						testLookaheadCapQueryError(t, keyed, paired, matching)
+					})
+				})
+			}
+		}
+	}
+}
+
+// testLookaheadCapQueryError runs one case of
+// TestCollate_LookaheadCapQueryError, in a synctest bubble.
+func testLookaheadCapQueryError(t *testing.T, keyed, paired bool, matching int) {
+	t.Helper()
+	errQuery := errz.New("query failed")
+
+	// Positionally, the first pair is (100, 200). Keyed, left row 0 is
+	// removed. Rows 1 to matching match, and then the left side has one more
+	// row, while the right query fails. The left side holds back its rows
+	// from row stopLookaheadRows on.
+	left, right := []int64{100}, []int64{200}
+	if keyed {
+		left, right = []int64{0}, nil
+	}
+	var held []int64
+	for id := int64(1); id <= int64(matching)+1; id++ {
+		if id <= int64(matching) {
+			right = append(right, id)
+		}
+		if id < stopLookaheadRows {
+			left = append(left, id)
+		} else {
+			held = append(held, id)
+		}
+	}
+
+	lq, rq := newFakeQuery(t, left...), newFakeQuery(t, right...)
+	if paired {
+		pairResults(lq.rs, rq.rs)
+	}
+	rq.fail(errQuery)
+
+	// recPairsCh holds every pair the collation could emit, so that a
+	// collation that emits look-ahead pairs fails the test rather than
+	// blocking.
+	recPairsCh := make(chan record.Pair, len(left)+len(held)+1)
+	canceled := make(chan error, 1)
+	stopped := make(chan error, 1)
+	c := collation{
+		rs1: lq.rs, rs2: rq.rs, recPairsCh: recPairsCh,
+		cfg: &Config{StopAfter: 1}, incr: func(int64) {},
+		dbCancel: func(cause error) { stopped <- cause },
+		cancelFn: func(cause error) { canceled <- cause },
+	}
+	if keyed {
+		c.pkColNames = []string{"id"}
+	}
+
+	ctx := context.Background()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if keyed {
+			_ = collateByKey(ctx, c)
+			return
+		}
+		collatePositional(ctx, c)
+	}()
+	// Send the held rows and end the left query, once. Deferred too, so that
+	// if a check fails while the collation waits, it returns rather than
+	// synctest reporting a deadlock that aborts the test binary.
+	var released bool
+	release := func() {
+		if !released {
+			released = true
+			lq.send(held...)
+			lq.end()
+		}
+	}
+	defer func() {
+		release()
+		<-done
+	}()
+
+	// Wait until the collation is blocked, or has returned.
+	synctest.Wait()
+	if paired && matching < stopLookaheadRows {
+		select {
+		case err := <-canceled:
+			require.ErrorIs(t, err, errQuery)
+		default:
+			t.Fatal("the collation waited for the left query")
+		}
+		<-done
+	} else {
+		select {
+		case err := <-canceled:
+			t.Fatalf("the collation reported an error it might not need: %v", err)
+		case <-done:
+			t.Fatal("the collation returned before the left query's held rows")
+		default:
+		}
+		release()
+		<-done
+		if matching < stopLookaheadRows {
+			require.Len(t, canceled, 1)
+			require.ErrorIs(t, <-canceled, errQuery)
+		}
+	}
+
+	// Only the first pair, the difference, is emitted.
+	require.Len(t, recPairsCh, 1)
+	require.False(t, (<-recPairsCh).Equal())
+	if matching < stopLookaheadRows {
+		require.Empty(t, stopped)
+		return
+	}
+	require.Empty(t, canceled)
+	require.Len(t, stopped, 1)
+	require.ErrorIs(t, <-stopped, errStopUnchecked)
+}
+
+// TestCollate_CancelBeforeClose verifies that when a query fails, each
+// collation sets the cause, via cancelFn, before it closes recPairsCh. The
+// exec goroutine seals the diff when recPairsCh closes, with the cause of ctx
+// at that moment, so a close that came first could seal the diff without the
+// error. cancelFn blocks here, so the test can check that recPairsCh is still
+// open while it runs. The test runs in a synctest bubble, so that check is
+// exact. See #1602.
+func TestCollate_CancelBeforeClose(t *testing.T) {
+	errQuery := errz.New("query failed")
+
+	for _, keyed := range []bool{false, true} {
+		name := "positional"
+		if keyed {
+			name = "keyed"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// The collation reads left row 1, and then the right query's
+				// error, before it makes any pair.
+				left, right := newFakeQuery(t, 1), newFakeQuery(t)
+				right.fail(errQuery)
+
+				recPairsCh := make(chan record.Pair, 1)
+				canceled := make(chan error, 1)
+				unblock := make(chan struct{})
+				c := collation{
+					rs1: left.rs, rs2: right.rs, recPairsCh: recPairsCh,
+					cfg: &Config{StopAfter: 1}, incr: func(int64) {},
+					dbCancel: func(error) {},
+					cancelFn: func(cause error) {
+						canceled <- cause
+						<-unblock
+					},
+				}
+				if keyed {
+					c.pkColNames = []string{"id"}
+				}
+
+				ctx := context.Background()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					if keyed {
+						_ = collateByKey(ctx, c)
+						return
+					}
+					collatePositional(ctx, c)
+				}()
+				// If a check fails, let the collation return, so that synctest
+				// doesn't report a deadlock that aborts the test binary.
+				var unblocked bool
+				release := func() {
+					if !unblocked {
+						unblocked = true
+						close(unblock)
+					}
+				}
+				defer func() {
+					release()
+					<-done
+				}()
+
+				// Wait until the collation is blocked in cancelFn.
+				synctest.Wait()
+				require.Len(t, canceled, 1, "the collation didn't set the cause")
+				require.ErrorIs(t, <-canceled, errQuery)
+				select {
+				case _, ok := <-recPairsCh:
+					require.True(t, ok, "recPairsCh closed before the cause was set")
+					t.Fatal("the collation emitted a pair")
+				default:
+				}
+
+				release()
+				<-done
+				select {
+				case _, ok := <-recPairsCh:
+					require.False(t, ok, "the collation emitted a pair")
+				default:
+					t.Fatal("recPairsCh must be closed once the collation returns")
+				}
+			})
 		})
 	}
 }

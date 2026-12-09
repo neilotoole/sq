@@ -144,6 +144,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   old SQL, such a function comparison now uses `=` or `!=` instead of `IS` or `IS NOT`, so it can
   return different rows: `.x != _abs(null)` used to match every row where `x` isn't null, and now
   matches none. Use `== null` or `!= null` to test for null.
+- [#1654]: An SLQ comparison with `null` on the left, such as `where(null == .return_date)`,
+  rendered as `NULL = "return_date"`, which is never true, so the query returned no rows. It now
+  renders as `"return_date" IS NULL`, the same as `.return_date == null`. Likewise, `null != .x`
+  renders as `"x" IS NOT NULL`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -262,6 +266,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
   partway through, after the rows read so far had matched: for example, a SQLite view whose second
   row fails to compute. It now reports the error and exits 2.
+- [#1602]: `sq diff --data` could report a failed table read as a stopped diff: it took the row that
+  failed to read for a missing row, reported a difference, and exited 1. This could happen whenever
+  the diff reached its [`--stop`](https://sq.io/docs/diff#--stop) limit, which is 3 by default. It
+  now reports the error and exits 2. A read that fails beyond the row where the diff stops is not
+  reported, since the diff doesn't need that row. Previously, whether it was reported depended on
+  timing.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -2219,10 +2229,12 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1602]: https://github.com/neilotoole/sq/issues/1602
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
+[#1654]: https://github.com/neilotoole/sq/issues/1654
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
