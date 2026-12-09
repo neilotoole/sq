@@ -434,20 +434,27 @@ func checkMeta(t *testing.T, path string, cfg Config, serverVer string, tblMeta 
 		t.Error(strings.Join(msgs, "\n"))
 	}
 
+	colMsgs := diffColumns(path, cfg, serverVer, tblMeta, cols)
 	for i, col := range cols {
 		t.Run(col.Name, func(t *testing.T) {
-			if msgs := diffColumn(path, cfg, serverVer, tblMeta.Columns[i+1], col); len(msgs) > 0 {
-				t.Error(strings.Join(msgs, "\n"))
+			if len(colMsgs[i]) > 0 {
+				t.Error(strings.Join(colMsgs[i], "\n"))
 			}
 		})
 	}
 }
 
-// diffColumn returns checkMeta's messages for one column: DiffMeta's, then
-// DiffRebuild's with cfg.Rebuild.
-func diffColumn(path string, cfg Config, serverVer string, got *metadata.Column, col Column) []string {
-	msgs := DiffMeta(path, serverVer, got, col)
-	return append(msgs, DiffRebuild(path, serverVer, cfg.Rebuild, got, col)...)
+// diffColumns returns checkMeta's messages for each of cols, by index: for
+// cols[i], checked against tblMeta.Columns[i+1] (after row_id), DiffMeta's
+// messages, then DiffRebuild's with cfg.Rebuild. checkMeta has checked the
+// column names, so the two line up.
+func diffColumns(path string, cfg Config, serverVer string, tblMeta *metadata.Table, cols []Column) [][]string {
+	msgs := make([][]string, len(cols))
+	for i, col := range cols {
+		got := tblMeta.Columns[i+1]
+		msgs[i] = append(DiffMeta(path, serverVer, got, col), DiffRebuild(path, serverVer, cfg.Rebuild, got, col)...)
+	}
+	return msgs
 }
 
 // diffTable returns one message for each table-level field of tblMeta, from

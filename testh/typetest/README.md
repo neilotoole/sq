@@ -227,8 +227,9 @@ longer one.
 `sq inspect` reports a column's type in several fields, defined in
 [#1365](https://github.com/neilotoole/sq/issues/1365): `base_type`, the bare
 type name; `column_type`, the type as the engine's DDL writes it; `type_params`,
-its parameters and modifiers; and, for a user-defined type, `type_schema` and
-`underlying_type`. A case expects `type_params`, `type_schema` and
+its parameters and modifiers; and, for a user-defined type, `type_schema` and,
+where it has a built-in type under it, `underlying_type` (a Postgres enum has
+none). A case expects `type_params`, `type_schema` and
 `underlying_type` to be absent unless it says otherwise, with
 `WithWantTypeParams`, `WithWantTypeSchema` and `WithWantUnderlyingType`. For
 example, a `DECIMAL(5,2)` column:
@@ -255,13 +256,13 @@ canonical spelling instead: SQLite reports a column declared `DECIMAL(05,+02)`
 as written, and it rebuilds as `DECIMAL(5,2)`. The case states the rebuilt
 form with `WithWantRebuiltColumnType`.
 
-A column whose `column_type` holds more than the type fields can carry, such as
-a free-form SQLite type name (`WHATEVER(7, 2)`) or MySQL's `ENUM('a','b')`, is
-exempt from the rebuild rule, and so is its `underlying_type`. Exempt it with
-`WithRebuildExempt`, giving the reason. A type outside the `type_params`
-vocabulary that rebuilds anyway, such as Postgres `interval`, needs no
-exemption. A driver that doesn't report `type_params` yet leaves
-`Config.Rebuild` nil, and nothing is rebuilt.
+A column whose type is outside the `type_params` vocabulary is exempt from the
+rebuild rule, and so is its `underlying_type`: the types #1365's spec lists in
+D7 (enums, arrays, composites and intervals), and free-form SQLite type names
+such as `WHATEVER(7, 2)`. Exempt it with `WithRebuildExempt`, giving the reason.
+An exempt column isn't required to fail the rebuild: some such types rebuild
+anyway, such as a bare Postgres `interval`. A driver that doesn't report
+`type_params` yet leaves `Config.Rebuild` nil, and nothing is rebuilt.
 
 ## Dump mode
 

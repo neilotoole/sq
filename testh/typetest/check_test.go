@@ -328,6 +328,39 @@ func TestDiffRebuild(t *testing.T) {
 			got:  col("int", "int", &sqlz.TypeParams{}),
 		},
 		{
+			// The underlying type's rebuild is compared with the expected
+			// column_type, not the reported one: here the driver reports
+			// varchar(12) consistently, where the case expects varchar(11).
+			name: "underlying_compared_with_expected",
+			c:    newCase("ssn", "dbo.ssn").WithWantTypeSchema("dbo").WithWantUnderlyingType(underlying),
+			got: func() *metadata.Column {
+				c := col("ssn", "dbo.ssn", nil)
+				c.TypeSchema = "dbo"
+				c.UnderlyingType = &sqlz.TypeInfo{
+					BaseType: "varchar", ColumnType: "varchar(12)", TypeParams: &sqlz.TypeParams{Length: new(int64(12))},
+				}
+				return c
+			}(),
+			wantMsgs: []string{
+				`underlying_type column_type rebuilt from {"type_params":{"length":12},"base_type":"varchar"}: ` +
+					`want "varchar(11)", got "varchar(12)"`,
+			},
+		},
+		{
+			// An underlying type with an empty TypeParams, which the output
+			// omits: strictRebuild panics unless the fields come from the
+			// output.
+			name: "underlying_empty_params_read_from_output",
+			c: newCase("note", "dbo.note").WithWantTypeSchema("dbo").
+				WithWantUnderlyingType(sqlz.TypeInfo{BaseType: "text", ColumnType: "text"}),
+			got: func() *metadata.Column {
+				c := col("note", "dbo.note", nil)
+				c.TypeSchema = "dbo"
+				c.UnderlyingType = &sqlz.TypeInfo{BaseType: "text", ColumnType: "text", TypeParams: &sqlz.TypeParams{}}
+				return c
+			}(),
+		},
+		{
 			// A nullable column's underlying type is rebuilt without the
 			// column's nullable: the rule wraps only the column in
 			// Nullable(...).
@@ -398,19 +431,15 @@ func TestDiffRebuild(t *testing.T) {
 		require.Contains(t, msgs[0], `want "varchar(16)", got "varchar"`)
 	})
 
-	t.Run("underlying_dropped_from_output", func(t *testing.T) {
-		// The check fails when want has an underlying_type and the inspect
-		// JSON has none, as it would if the writer dropped the field, which
-		// DiffMeta can't see. The real writer can't be made to drop a set
-		// field, so got has no underlying_type at all here.
+	t.Run("underlying_missing", func(t *testing.T) {
+		// A column with no underlying_type where one is expected is
+		// DiffMeta's to report, not DiffRebuild's.
 		want := mustResolve(t, newCase("ssn", "dbo.ssn").WithWantTypeSchema("dbo").
 			WithWantUnderlyingType(underlying))[0]
 		got := col("ssn", "dbo.ssn", nil)
 		got.TypeSchema = "dbo"
-		msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want)
-		require.Len(t, msgs, 1)
-		require.Contains(t, msgs[0], `underlying_type: want {"base_type":"varchar","column_type":"varchar(11)",`+
-			`"type_params":{"length":11}}, but the inspect JSON has none`)
+		require.Empty(t, typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want))
+		require.NotEmpty(t, typetest.DiffMeta("TableMetadata", "v9.1.0", got, want))
 	})
 
 	t.Run("nil_rebuild", func(t *testing.T) {

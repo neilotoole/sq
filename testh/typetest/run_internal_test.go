@@ -77,29 +77,28 @@ func TestDiffTable(t *testing.T) {
 	require.Contains(t, msgs[0], "check_constraints")
 }
 
-func Test_diffColumn(t *testing.T) {
+func Test_diffColumns(t *testing.T) {
 	c := Case{Name: "x", Decl: "VARCHAR(16)", Variants: []Variant{NotNull}, Want: Want{
 		BaseType: Is("varchar"), ColumnType: Is("varchar(16)"), Kind: Is(kind.Text),
 	}}
 	cols, err := Resolve([]Case{c}, "v9.1.0")
 	require.NoError(t, err)
-	col := cols[0]
-	got := &metadata.Column{Name: "col_x", BaseType: "varchar", ColumnType: "varchar(16)", Kind: kind.Text}
+	tbl := &metadata.Table{Columns: []*metadata.Column{
+		{Name: "row_id", BaseType: "int", ColumnType: "int", Kind: kind.Int},
+		{Name: "col_x", BaseType: "varchar", ColumnType: "varchar(16)", Kind: kind.Text},
+	}}
 
-	// No rebuild rule: only DiffMeta's checks.
-	require.Empty(t, diffColumn("TableMetadata", Config{}, "v9.1.0", got, col))
+	// No rebuild rule: only DiffMeta's checks, against the column after
+	// row_id.
+	require.Equal(t, [][]string{nil}, diffColumns("TableMetadata", Config{}, "v9.1.0", tbl, cols))
 
-	// A rule that rebuilds wrongly: diffColumn reports it.
+	// A rule that rebuilds wrongly is reported, after DiffMeta's messages.
 	cfg := Config{Rebuild: func(f TypeFields) string { return f.BaseType }}
-	msgs := diffColumn("TableMetadata", cfg, "v9.1.0", got, col)
+	tbl.Columns[1].Kind = kind.Int
+	msgs := diffColumns("TableMetadata", cfg, "v9.1.0", tbl, cols)
 	require.Len(t, msgs, 1)
-	require.Contains(t, msgs[0], `column_type rebuilt from {"base_type":"varchar","nullable":false}: `+
+	require.Len(t, msgs[0], 2)
+	require.Contains(t, msgs[0][0], "kind: want text, got int")
+	require.Contains(t, msgs[0][1], `column_type rebuilt from {"base_type":"varchar","nullable":false}: `+
 		`want "varchar(16)", got "varchar"`)
-
-	// DiffMeta's messages come first.
-	got.Kind = kind.Int
-	msgs = diffColumn("TableMetadata", cfg, "v9.1.0", got, col)
-	require.Len(t, msgs, 2)
-	require.Contains(t, msgs[0], "kind: want text, got int")
-	require.Contains(t, msgs[1], "column_type rebuilt from")
 }

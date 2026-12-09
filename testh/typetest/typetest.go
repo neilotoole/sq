@@ -290,14 +290,13 @@ type Want struct {
 	// DECIMAL(5,2). It must not be empty. See DiffRebuild.
 	RebuiltColumnType Opt[string]
 
-	// RebuildExempt, if set, says why the column's column_type can't be
-	// rebuilt from its type fields, so that Config.Rebuild isn't checked on
-	// it, or on its underlying_type: a type whose column_type holds more
-	// than the type_params vocabulary can carry, such as SQLite's free-form
-	// WHATEVER(7, 2) or MySQL's ENUM('a','b'). A type outside the vocabulary
-	// that rebuilds anyway, such as Postgres interval, needn't be exempt. It
-	// must not be empty, and can't be set with RebuiltColumnType. See
-	// DiffRebuild.
+	// RebuildExempt, if set, says why the column's type is outside the
+	// type_params vocabulary, so that Config.Rebuild isn't checked on it, or
+	// on its underlying_type: an enum, array, composite or interval (the
+	// spec's D7), or a free-form SQLite name such as WHATEVER(7, 2). An
+	// exempt column needn't fail the rebuild: a bare Postgres interval, for
+	// one, rebuilds anyway. It must not be empty, and can't be set with
+	// RebuiltColumnType. See DiffRebuild.
 	RebuildExempt Opt[string]
 
 	// Default is the expected default_value. Defaults to "" (no default).

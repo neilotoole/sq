@@ -111,10 +111,11 @@ type RebuildFunc func(f TypeFields) string
 // path named by path. The column_type that rebuild builds from got's type
 // fields must be want.RebuiltColumnType, which is the expected column_type
 // unless the case says otherwise (or if it's empty, in a Column built by
-// hand). Where want has an underlying_type, the inspect output must have one
-// too, and the column_type rebuilt from its base_type and type_params must be
-// want.UnderlyingType.ColumnType. An underlying_type that's reported but not
-// expected is DiffMeta's to report.
+// hand). Where want has an underlying_type, the column_type rebuilt from the
+// base_type and type_params of the inspect output's must be
+// want.UnderlyingType.ColumnType, and the output must have one if got does.
+// An underlying_type that's expected but not in got, or in got but not
+// expected, is DiffMeta's to report.
 //
 // The fields are read from got as sq inspect --json prints it: got is
 // written by the JSON metadata writer and decoded, so a field the output
@@ -126,12 +127,21 @@ type RebuildFunc func(f TypeFields) string
 // (want.RebuildExempt), and otherwise one message per failure, as DiffMeta
 // does.
 func DiffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Column, want Column) []string {
+	return diffRebuild(path, serverVer, rebuild, got, want, inspectColumnJSON)
+}
+
+// diffRebuild is DiffRebuild, with colJSON returning got as the inspect JSON
+// prints it. Tests replace colJSON to check what DiffRebuild does with
+// output that differs from got.
+func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Column, want Column,
+	colJSON func(*metadata.Column) ([]byte, error),
+) []string {
 	if rebuild == nil || want.RebuildExempt != "" {
 		return nil
 	}
 
 	prefix := fmt.Sprintf("%s: column %s (%s) on server %s", path, want.Name, want.Case.Decl, serverVer)
-	b, err := inspectColumnJSON(got)
+	b, err := colJSON(got)
 	if err != nil {
 		return []string{fmt.Sprintf("%s: %v", prefix, err)}
 	}
@@ -157,8 +167,12 @@ func DiffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	}
 	u := fields.UnderlyingType
 	if u == nil {
-		// DiffMeta compares Go values, so it can't see a field the output
-		// drops.
+		if got.UnderlyingType == nil {
+			// Missing from the metadata too: DiffMeta reports that.
+			return msgs
+		}
+		// The output dropped it, which DiffMeta, comparing Go values,
+		// can't see.
 		return append(msgs, fmt.Sprintf("%s: underlying_type: want %s, but the inspect JSON has none",
 			prefix, fmtJSON(want.UnderlyingType)))
 	}
@@ -212,10 +226,6 @@ func fmtJSON(v any) string {
 			return "none"
 		}
 	case *sqlz.TypeInfo:
-		if v == nil {
-			return "none"
-		}
-	case *TypeFields:
 		if v == nil {
 			return "none"
 		}

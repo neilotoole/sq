@@ -34,12 +34,10 @@ var caseNameRx = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // expectation left unset (Default, for a Defaulted column; GeneratedExpr and
 // Rows, for a Generated one), a SQL input with no expected value, an empty
 // QueryErr, an empty RebuildExempt or RebuiltColumnType, both of those set
-// together, Zero
-// or LiteralZero set for the
-// Defaulted variant, which has no Zero row, or a misused Matcher: one as an
-// input (Zero, Val or NullInput), one that reaches a NotNull or Nullable
-// column through any layer, or one on a Defaulted column whose case doesn't
-// set DefaultExpr. For a Generated or
+// together, Zero or LiteralZero set for the Defaulted variant, which has no
+// Zero row, or a misused Matcher: one as an input (Zero, Val or NullInput),
+// one that reaches a NotNull or Nullable column through any layer, or one on
+// a Defaulted column whose case doesn't set DefaultExpr. For a Generated or
 // Identity case it also returns an error for: another variant listed with
 // it, in Case.Variants or an override; an override that switches variants;
 // an input, or a Zero, Val, LiteralZero or LiteralVal expectation; Want.Rows

@@ -203,8 +203,8 @@ func (c Case) WithWantRebuiltColumnType(s string) Case {
 }
 
 // WithRebuildExempt returns a copy of c whose columns are exempt from the
-// rebuild check, for the reason given: a column_type that holds more than
-// the type fields can carry. See Want.RebuildExempt.
+// rebuild check, for the reason given: a type outside the type_params
+// vocabulary. See Want.RebuildExempt.
 func (c Case) WithRebuildExempt(reason string) Case {
 	c.Want.RebuildExempt = Is(reason)
 	return c
