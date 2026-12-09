@@ -33,6 +33,8 @@ var bitwiseDrivers = []drivertype.Type{
 
 // shiftMinVersion is the minDBVersion for the << and >> operators. SQL Server
 // has them only from 2022.
+//
+//nolint:exhaustive // Only these driver types need a minimum version.
 var shiftMinVersion = map[drivertype.Type]string{
 	drivertype.MSSQL: "v16.0.0",
 }
