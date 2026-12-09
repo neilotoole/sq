@@ -54,3 +54,27 @@ func TestTableMetadata_SchemaOverride(t *testing.T) {
 	_, err = th.Open(src2).TableMetadata(th.Context, "orders")
 	require.True(t, errz.Has[*driver.NotExistError](err))
 }
+
+// TestTableMetadata_SchemaOverrideIsDefault verifies that a schema override
+// that names the schema the lookup searches anyway doesn't stop a missing
+// table being reported as driver.NotExistError.
+func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
+	dbPath := filepath.Join(tu.TempDir(t), "override_default.duckdb")
+	rawDB, err := sql.Open("duckdb", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.ExecContext(context.Background(), `CREATE TABLE t (id INTEGER)`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@override_default",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + dbPath,
+		Schema:   "main",
+	}
+	th.Add(src)
+
+	_, err = th.Open(src).TableMetadata(th.Context, "does_not_exist")
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}

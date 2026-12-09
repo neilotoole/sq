@@ -52,7 +52,12 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 
 	md, err := getObjectMetadata(ctx, g.db, tblName)
 	// The lookup searches the user's own schema, not the source's override.
-	return md, driver.NotExistIgnoringOverride(g.src, err)
+	return md, driver.NotExistIgnoringOverride(ctx, g.src, err, func(ctx context.Context) (string, error) {
+		// user_objects holds the objects of the login user's own schema.
+		var name string
+		err := g.db.QueryRowContext(ctx, "SELECT USER FROM DUAL").Scan(&name)
+		return name, errw(err)
+	})
 }
 
 // SourceMetadata implements driver.Grip.

@@ -1582,6 +1582,33 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 		require.True(t, ok, "want driver.NotExistError, got: %v", err)
 		require.Empty(t, nfe.Name)
 	})
+
+	// DuckDB, ClickHouse and Oracle look the table up in their current schema,
+	// not the source's schema override. With an override of another schema,
+	// not-found isn't NotExistError, because the table may exist there. With
+	// an override that names the current schema, it still is.
+	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora} {
+		t.Run(h+"_schema_override", func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+			grip := th.Open(src)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			current, err := grip.SQLDriver().CurrentSchema(th.Context, db)
+			require.NoError(t, err)
+
+			for _, schema := range []string{current, "sq_no_such_schema"} {
+				src2 := src.Clone()
+				src2.Handle = src.Handle + "_override_" + strings.ToLower(schema)
+				src2.Schema = schema
+				th.Add(src2)
+				_, err = th.Open(src2).TableMetadata(th.Context, tbl)
+				require.Error(t, err)
+				require.Equal(t, schema == current, errz.Has[*driver.NotExistError](err),
+					"override %q, current %q: %v", schema, current, err)
+			}
+		})
+	}
 }
 
 func TestMungeColNames(t *testing.T) {
@@ -1685,18 +1712,36 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 }
 
 func TestNotExistIgnoringOverride(t *testing.T) {
+	ctx := context.Background()
 	nfe := driver.NewNotExistError(errz.New("table not found: main.orders"), "orders")
 	other := errz.New("connection refused")
+	searchedMain := func(context.Context) (string, error) { return "main", nil }
+	searchedFails := func(context.Context) (string, error) { return "", errz.New("boom") }
 
-	require.NoError(t, driver.NotExistIgnoringOverride(&source.Source{Schema: "x"}, nil))
-	require.Equal(t, nfe, driver.NotExistIgnoringOverride(nil, nfe))
-	require.Equal(t, nfe, driver.NotExistIgnoringOverride(&source.Source{}, nfe))
-	require.Equal(t, other, driver.NotExistIgnoringOverride(&source.Source{Schema: "x"}, other))
+	require.NoError(t, driver.NotExistIgnoringOverride(ctx, &source.Source{Schema: "x"}, nil, searchedMain))
+	require.Equal(t, nfe, driver.NotExistIgnoringOverride(ctx, nil, nfe, searchedMain))
+	require.Equal(t, nfe, driver.NotExistIgnoringOverride(ctx, &source.Source{}, nfe, searchedMain))
+	require.Equal(t, other, driver.NotExistIgnoringOverride(ctx, &source.Source{Schema: "x"}, other, searchedMain))
 
-	for _, src := range []*source.Source{{Schema: "x"}, {Catalog: "y"}} {
-		got := driver.NotExistIgnoringOverride(src, nfe)
-		require.Error(t, got)
-		require.False(t, errz.Has[*driver.NotExistError](got))
-		require.Equal(t, nfe.Error(), got.Error())
+	// An override that names the searched schema leaves not-found reliable.
+	require.Equal(t, nfe, driver.NotExistIgnoringOverride(ctx, &source.Source{Schema: "main"}, nfe, searchedMain))
+
+	testCases := []struct {
+		name     string
+		src      *source.Source
+		searched func(context.Context) (string, error)
+	}{
+		{name: "other_schema", src: &source.Source{Schema: "x"}, searched: searchedMain},
+		{name: "catalog", src: &source.Source{Catalog: "y"}, searched: searchedMain},
+		{name: "catalog_and_schema", src: &source.Source{Catalog: "y", Schema: "main"}, searched: searchedMain},
+		{name: "searched_fails", src: &source.Source{Schema: "main"}, searched: searchedFails},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := driver.NotExistIgnoringOverride(ctx, tc.src, nfe, tc.searched)
+			require.Error(t, got)
+			require.False(t, errz.Has[*driver.NotExistError](got))
+			require.Equal(t, nfe.Error(), got.Error())
+		})
 	}
 }

@@ -801,7 +801,8 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	}
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName)
 	// The lookup searches the current schema, not the source's override.
-	return md, driver.NotExistIgnoringOverride(g.src, err)
+	return md, driver.NotExistIgnoringOverride(ctx, g.src, err,
+		func(context.Context) (string, error) { return schemaName, nil })
 }
 
 // Close implements driver.Grip. Subsequent calls are no-op and return the

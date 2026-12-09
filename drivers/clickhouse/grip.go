@@ -86,7 +86,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 
 	md, err := getTableMetadata(ctx, g.db, "", tblName)
 	// The lookup searches the current database, not the source's override.
-	return md, driver.NotExistIgnoringOverride(g.src, err)
+	return md, driver.NotExistIgnoringOverride(ctx, g.src, err, func(ctx context.Context) (string, error) {
+		var name string
+		err := g.db.QueryRowContext(ctx, "SELECT currentDatabase()").Scan(&name)
+		return name, errw(err)
+	})
 }
 
 // Close implements driver.Grip. It closes the database connection, ensuring
