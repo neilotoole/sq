@@ -368,27 +368,48 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 
 ```text
 (expr)                     -- parens (tightest)
-selector / literal / arg
+selector / literal / arg / func(...)
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
-||                          -- logical OR (see note below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
 <  <=  >  >=
 ==  !=
 &&                          -- logical AND
-func(...)                   -- function call
+||                          -- logical OR (see note below)
 ```
 
+`func` is the last alternative in `SLQ.g4`, but like `selector` it's an
+operand, not an operator, so its position doesn't affect precedence.
+
 **Watch out:** in SLQ, `||` means logical OR, **not** SQL string
-concatenation. Its grammar alternative comes before every other binary
-operator, including `==` and `&&`, so the parse tree groups
-`.a == 1 || .b == 2` as `(.a == (1 || .b)) == 2`. Results are still
-correct, because the renderer emits the expression flat, adding only the
-parentheses the user wrote: `"a" = 1 OR "b" = 2`. The target database's
-operator precedence then applies. Code that inspects the structure of an
-`expr` parse tree, or of the AST built from it, sees the grammar's grouping,
-not the database's.
+concatenation. It binds loosest of the binary operators, as OR does in SQL,
+so `.a == 1 || .b == 2 && .c == 3` parses as
+`(.a == 1) || ((.b == 2) && (.c == 3))`.
+
+The renderer emits an expression flat. It keeps the parentheses the user
+wrote around expressions (except around a lone `null`), and adds none of its
+own except in a few special cases, such as `- -1`, which renders as `-(-1)`. So
+the target database's precedence decides how the SQL groups:
+`"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters where the
+renderer reads it. `== null` renders as `IS NULL` only when one of the
+operator's operands in the AST is the `null` literal, bare or inside any number
+of parentheses. The renderer drops those parentheses wherever they appear, so
+that `== (null)` renders as `IS NULL`: most databases reject `IS (NULL)`. With
+`null` on the left, it swaps the operands, so `null == .a` renders as
+`"a" IS NULL`: most databases accept `IS NULL` only after its operand. A
+function of null, such as `_abs(null)`, doesn't count. When `||` bound tighter
+than `==`, `.a == null || .b == 1` had `null || .b` as the right operand, and
+rendered as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
+
+Keep `&&` and `||` the loosest of the binary operators, in that order, so that
+the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
+if they move. Other operators can still group differently in the AST and in
+the database. MySQL binds `<<` tighter than `&`, and SQL Server puts `&` at the
+level of `+`, while the SLQ ladder puts `<<`, `>>` and `&` together, below `+`.
+And on every engine but SQLite and rqlite, a chain of comparisons such as
+`.a == 1 < 2` groups differently, or fails
+([#1659](https://github.com/neilotoole/sq/issues/1659)).
 
 ## Working with the grammar
 
