@@ -618,6 +618,8 @@ func TestRenderParseError_CaretCoversWideSpan(t *testing.T) {
 // query, in both the input line and the caret line, so that the caret lines
 // up whatever the terminal's tab width.
 func TestRenderParseError_Tabs(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		input     string
@@ -742,6 +744,8 @@ func TestRenderParseError_Tabs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			span := tt.span
 			pe := &ast.ParseError{
 				Input: tt.input,
@@ -765,6 +769,8 @@ func TestRenderParseError_Tabs(t *testing.T) {
 // query with tabs is the same as for the query with the spaces they expand
 // to: each token keeps its color after a tab.
 func TestRenderParseError_TabsColorized(t *testing.T) {
+	t.Parallel()
+
 	render := func(input string, span ast.Span) string {
 		pe := &ast.ParseError{
 			Input:  input,
@@ -785,6 +791,8 @@ func TestRenderParseError_TabsColorized(t *testing.T) {
 // span that starts with a combining mark is highlighted from the character
 // the mark is drawn on, as the caret marks it.
 func TestRenderParseError_MarkSpanColorized(t *testing.T) {
+	t.Parallel()
+
 	pe := &ast.ParseError{
 		Input:  "@q | .\r\u0301\b",
 		Issues: []ast.ParseIssue{{Line: 1, Span: &ast.Span{Start: 7, Stop: 8}, Token: "x", Msg: "unexpected 'x'"}},
@@ -804,6 +812,8 @@ func TestRenderParseError_MarkSpanColorized(t *testing.T) {
 // its symbol from the Control Pictures block, and a C1 control, or a line or
 // paragraph separator, as U+2426.
 func TestRenderParseError_ControlChars(t *testing.T) {
+	t.Parallel()
+
 	var controls []rune
 	for r := rune(0); r < 0x20; r++ {
 		if r != '\t' && r != '\n' {
@@ -826,6 +836,8 @@ func TestRenderParseError_ControlChars(t *testing.T) {
 		}
 
 		t.Run(fmt.Sprintf("%U", r), func(t *testing.T) {
+			t.Parallel()
+
 			pe := &ast.ParseError{
 				Input: "@x | .a" + string(r) + " )",
 				Issues: []ast.ParseIssue{
@@ -851,6 +863,8 @@ func TestRenderParseError_ControlChars(t *testing.T) {
 // with one '~' at its own position, not under a character that isn't part of
 // the issue.
 func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		input     string
@@ -921,6 +935,8 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			span := tt.span
 			pe := &ast.ParseError{
 				Input:  tt.input,
