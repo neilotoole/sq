@@ -951,6 +951,76 @@ func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 	require.ErrorContains(t, err, "in sorted order")
 }
 
+// TestDiff_Data_StableRead_ClickHouse_Materialized verifies that the stable
+// read of two keyless ClickHouse tables with a MATERIALIZED column pairs the
+// same rows (sq#1598). SELECT * doesn't return such a column by default, so the
+// diff doesn't compare it, unless the source sets
+// asterisk_include_materialized_columns.
+func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
+	testCases := []struct {
+		name string
+		// orderBy is the ORDER BY clause of both tables, (id UInt32, m UInt32
+		// MATERIALIZED id).
+		orderBy string
+		// left and right are the (id, m) rows inserted into each table, with
+		// m set explicitly.
+		left, right string
+		// dsnParams are appended to the source location.
+		dsnParams string
+	}{
+		{
+			// m is in the sorting key, but isn't compared, and the two tables
+			// hold different m values for the same id. Ordered by m first, the
+			// two sides would come back in a different order.
+			name:    "sorting_key",
+			orderBy: "m",
+			left:    "(1, 1), (2, 2)",
+			right:   "(1, 2), (2, 1)",
+		},
+		{
+			// The source setting makes SELECT * return m, so the diff compares
+			// it, and the read must order by it too: the rows tie on id.
+			name:      "asterisk_include_materialized_columns",
+			orderBy:   "tuple()",
+			left:      "(1, 2), (1, 1)",
+			right:     "(1, 1), (1, 2)",
+			dsnParams: "asterisk_include_materialized_columns=1",
+		},
+	}
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, rows := range map[string]string{left: tc.left, right: tc.right} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, m UInt32 MATERIALIZED id)"+
+					" ENGINE = MergeTree ORDER BY "+tc.orderBy)
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				th.ExecSQL(src, "INSERT INTO `"+tbl+"` (id, m) SETTINGS insert_allow_materialized_columns = 1"+
+					" VALUES "+rows)
+			}
+
+			diffSrc := src
+			if tc.dsnParams != "" {
+				diffSrc = src.Clone()
+				diffSrc.Handle = "@sq1598_dsn_params"
+				sep := "?"
+				if strings.Contains(diffSrc.Location, "?") {
+					sep = "&"
+				}
+				diffSrc.Location += sep + tc.dsnParams
+			}
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*diffSrc)
+			err := tr.Exec("diff", "--data", "--stop", "0", diffSrc.Handle+"."+left, diffSrc.Handle+"."+right)
+			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
 // TestDiff_Data_StableRead_Postgres verifies that a data diff of two identical
 // keyless Postgres tables reports no differences after an earlier scan of the
 // left table stopped partway (sq#1598). With synchronize_seqscans on (the

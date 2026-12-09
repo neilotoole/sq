@@ -36,8 +36,9 @@ func TestStableOrderTerms(t *testing.T) {
 		{Name: "id", ColumnType: "UInt32"},
 		{Name: "v", ColumnType: "Variant(String, UInt8)"},
 		{Name: "", ColumnType: "TEXT"},
+		{Name: "m", ColumnType: "String", Invisible: true},
 		{Name: "name", ColumnType: "String"},
-		{Name: "e", ColumnType: "UInt8", Invisible: true},
+		{Name: "e", ColumnType: "UInt8", Invisible: true, Ephemeral: true},
 	}}
 	unsortable := func(colType string) bool { return strings.HasPrefix(colType, "Variant(") }
 
@@ -55,30 +56,30 @@ func TestStableOrderTerms(t *testing.T) {
 		},
 		{name: "nil_metadata", md: nil, sr: dialect.StableRead{OrderByColumns: true}, want: nil},
 		{
-			name: "all_columns",
+			name: "all_columns_invisible_last",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true},
-			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "name"}},
+			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "name"}, {col: "m"}},
 		},
 		{
 			name: "skip_unsortable",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
-			want: []orderTerm{{col: "id"}, {col: "name"}},
+			want: []orderTerm{{col: "id"}, {col: "name"}, {col: "m"}},
 		},
 		{
 			name:   "prefix_first",
 			md:     md,
 			sr:     dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
 			prefix: []orderTerm{{col: "name", desc: true}},
-			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}},
+			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}, {col: "m"}},
 		},
 		{
-			name:   "skip_invisible_with_prefix",
+			name:   "skip_ephemeral_with_prefix",
 			md:     md,
 			sr:     dialect.StableRead{OrderByColumns: true},
 			prefix: []orderTerm{{col: "v"}},
-			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}},
+			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "m"}},
 		},
 		{
 			name:   "prefix_unused_without_order_by_columns",
@@ -115,11 +116,27 @@ func TestSortPrefix(t *testing.T) {
 			want:   []orderTerm{{col: "a"}},
 		},
 		{name: "expr_first", layout: sortOrder("expr:toDate(ts)", "a"), want: nil},
+		{
+			name:   "stops_at_invisible",
+			layout: sortOrder("a", "m", "b"),
+			want:   []orderTerm{{col: "a"}},
+		},
+		{name: "invisible_first", layout: sortOrder("m", "a"), want: nil},
+		{
+			name:   "stops_at_unknown_column",
+			layout: sortOrder("a", "nope", "b"),
+			want:   []orderTerm{{col: "a"}},
+		},
 	}
 
+	cols := []*metadata.Column{
+		{Name: "a", ColumnType: "UInt32"},
+		{Name: "b", ColumnType: "UInt32"},
+		{Name: "m", ColumnType: "UInt32", Invisible: true},
+	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, sortPrefix(&metadata.Table{Layout: tc.layout}))
+			require.Equal(t, tc.want, sortPrefix(&metadata.Table{Columns: cols, Layout: tc.layout}))
 		})
 	}
 

@@ -582,10 +582,17 @@ type Column struct { //nolint:govet // field alignment
 	// for a column declared with COLLATE.
 	Collation string `json:"collation,omitempty" yaml:"collation,omitempty"`
 
-	// Invisible is true for a column that SELECT * doesn't return, such as a
-	// ClickHouse EPHEMERAL, MATERIALIZED or ALIAS column. Only the ClickHouse
-	// driver sets it. It's not part of the JSON or YAML output.
+	// Invisible is true for a column that SELECT * doesn't return by default,
+	// such as a ClickHouse EPHEMERAL, MATERIALIZED or ALIAS column. Only the
+	// ClickHouse driver sets it. It's not part of the JSON or YAML output.
 	Invisible bool `json:"-" yaml:"-"`
+
+	// Ephemeral is true for a column that has no stored value, such as a
+	// ClickHouse EPHEMERAL column, which only an INSERT can set, for use in
+	// the default value of other columns. It can't be read or ordered by.
+	// Only the ClickHouse driver sets it. It's not part of the JSON or YAML
+	// output.
+	Ephemeral bool `json:"-" yaml:"-"`
 }
 
 // Clone returns a deep copy of c. If c is nil, nil is returned.
@@ -613,6 +620,7 @@ func (c *Column) Clone() *Column {
 		GeneratedExpr:  c.GeneratedExpr,
 		Collation:      c.Collation,
 		Invisible:      c.Invisible,
+		Ephemeral:      c.Ephemeral,
 	}
 }
 

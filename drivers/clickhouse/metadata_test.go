@@ -923,8 +923,9 @@ func TestClickHouse_Layout(t *testing.T) {
 }
 
 // TestClickHouse_InvisibleColumns verifies that the columns that SELECT *
-// doesn't return, EPHEMERAL, MATERIALIZED and ALIAS columns, are reported as
-// invisible, by the per-table and source-wide metadata paths.
+// doesn't return by default, EPHEMERAL, MATERIALIZED and ALIAS columns, are
+// reported as invisible, and EPHEMERAL columns as ephemeral, by the per-table
+// and source-wide metadata paths.
 func TestClickHouse_InvisibleColumns(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -935,11 +936,18 @@ func TestClickHouse_InvisibleColumns(t *testing.T) {
 		" m String MATERIALIZED toString(id), al UInt64 ALIAS id * 2) ENGINE = MergeTree ORDER BY id")
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tbl) })
 
-	want := map[string]bool{"id": false, "d": false, "e": true, "m": true, "al": true}
-	invisible := func(cols []*metadata.Column) map[string]bool {
-		got := make(map[string]bool, len(cols))
+	// Each column's Invisible and Ephemeral.
+	want := map[string][2]bool{
+		"id": {false, false},
+		"d":  {false, false},
+		"e":  {true, true},
+		"m":  {true, false},
+		"al": {true, false},
+	}
+	invisible := func(cols []*metadata.Column) map[string][2]bool {
+		got := make(map[string][2]bool, len(cols))
 		for _, col := range cols {
-			got[col.Name] = col.Invisible
+			got[col.Name] = [2]bool{col.Invisible, col.Ephemeral}
 		}
 		return got
 	}

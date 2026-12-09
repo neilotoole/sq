@@ -84,8 +84,11 @@ func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1
 
 // sortPrefix returns the leading positions of md's sort order (its
 // metadata.Layout.SortOrder) that are plain columns, up to the first
-// expression: SLQ order_by takes only columns. It returns nil if md has no
-// sort order.
+// expression, because SLQ order_by takes only columns, or the first column
+// that SELECT * doesn't return (metadata.Column.Invisible). The diff doesn't
+// compare such a column, so the two tables can hold different values in it for
+// the same compared row, such as a ClickHouse MATERIALIZED column whose value
+// was set on insert. It returns nil if md has no sort order.
 func sortPrefix(md *metadata.Table) []orderTerm {
 	if md == nil || md.Layout == nil {
 		return nil
@@ -94,6 +97,9 @@ func sortPrefix(md *metadata.Table) []orderTerm {
 	var terms []orderTerm
 	for _, part := range md.Layout.SortOrder {
 		if part == nil || part.Column == "" {
+			break
+		}
+		if col := md.Column(part.Column); col == nil || col.Invisible {
 			break
 		}
 		terms = append(terms, orderTerm{col: part.Column, desc: part.Direction == metadata.SortDesc})
@@ -117,10 +123,16 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 // stableOrderTerms returns the order_by terms of a stable read of md, per sr:
 // nil if sr.OrderByColumns is false or md is nil, otherwise prefix, followed
 // by every other column of md, ascending, except those sr.Unsortable reports.
-// A column that SELECT * doesn't return (metadata.Column.Invisible) is
-// skipped: it isn't compared, and a ClickHouse EPHEMERAL column, which isn't
-// stored, can't be ordered by. A column with an empty name, which SQLite
-// permits, is skipped, because the SLQ parser rejects the empty selector
+//
+// The columns that SELECT * returns come first, in column order, then those it
+// doesn't (metadata.Column.Invisible), such as ClickHouse MATERIALIZED and
+// ALIAS columns. Ordering by an invisible column last only orders rows that are
+// the same in every compared column, so it can't change which rows the diff
+// pairs, but a source setting such as ClickHouse's
+// asterisk_include_materialized_columns can make SELECT * return it, and then
+// it's compared too. A column without a value (metadata.Column.Ephemeral)
+// can't be ordered by, and is skipped. So is a column with an empty name,
+// which SQLite permits, because the SLQ parser rejects the empty selector
 // `.""`.
 func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm) []orderTerm {
 	if !sr.OrderByColumns || md == nil {
@@ -128,8 +140,9 @@ func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderT
 	}
 
 	terms := slices.Clone(prefix)
+	var invisible []orderTerm
 	for _, col := range md.Columns {
-		if col == nil || col.Name == "" || col.Invisible {
+		if col == nil || col.Name == "" || col.Ephemeral {
 			continue
 		}
 		if slices.ContainsFunc(prefix, func(t orderTerm) bool { return t.col == col.Name }) {
@@ -138,7 +151,11 @@ func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderT
 		if sr.Unsortable != nil && sr.Unsortable(col.ColumnType) {
 			continue
 		}
+		if col.Invisible {
+			invisible = append(invisible, orderTerm{col: col.Name})
+			continue
+		}
 		terms = append(terms, orderTerm{col: col.Name})
 	}
-	return terms
+	return append(terms, invisible...)
 }

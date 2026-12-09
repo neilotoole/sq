@@ -372,8 +372,9 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			Nullable: isNullableType(colType),
 			Comment:  comment.String,
 			// SELECT * doesn't return an EPHEMERAL column, which isn't
-			// stored, or a MATERIALIZED or ALIAS column.
+			// stored, or, by default, a MATERIALIZED or ALIAS column.
 			Invisible: invisibleDefaultKinds[defaultKind.String],
+			Ephemeral: defaultKind.String == "EPHEMERAL",
 		}
 
 		// ClickHouse doesn't have traditional primary keys in the SQL sense
@@ -387,7 +388,10 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 }
 
 // invisibleDefaultKinds are the values of system.columns.default_kind of the
-// columns that SELECT * doesn't return. See metadata.Column.Invisible.
+// columns that SELECT * doesn't return by default. The settings
+// asterisk_include_materialized_columns and asterisk_include_alias_columns
+// make it return MATERIALIZED and ALIAS columns. See
+// metadata.Column.Invisible.
 var invisibleDefaultKinds = map[string]bool{
 	"EPHEMERAL":    true,
 	"MATERIALIZED": true,
