@@ -23,10 +23,12 @@ const (
 
 // writeIssueSummary writes the one-line "sq: syntax error ..." summary for a
 // single issue. It is shared by [RenderParseError] and
-// [RenderParseErrorSummary] so the two renderings can't drift.
+// [RenderParseErrorSummary] so the two renderings can't drift. A control
+// character in the issue's message, other than a tab, is shown as a symbol,
+// as in the echoed query.
 func writeIssueSummary(w io.Writer, pr *output.Printing, iss ast.ParseIssue) {
 	pr.Error.Fprintf(w, "sq: syntax error at line %d, col %d: %s\n",
-		iss.Line, iss.DisplayCol(), iss.Msg)
+		iss.Line, iss.DisplayCol(), showControlCharsInText(iss.Msg))
 }
 
 // RenderParseErrorSummary writes only the one-line summary for each issue in
@@ -299,25 +301,49 @@ func markBase(runes []rune, start int) int {
 
 // showControlChars replaces each control character in runes, other than a
 // tab, which expandTabs expands, and a carriage return that ends runes, as in
-// CRLF input, with a symbol one column wide. A C0 control character or DEL
-// is shown as its symbol from the Control Pictures block, such as '␍' for a
-// carriage return. A C1 control character, or a line or paragraph separator,
-// none of which has a symbol of its own, is shown as substituteGlyph. Written
-// as is, a control character would move the terminal's cursor, as a carriage
-// return or backspace does, or start a control sequence, as an escape or
-// U+009B does, and the text after it wouldn't line up with the caret.
+// CRLF input, with its symbol: see controlSymbol. Written as is, a control
+// character would move the terminal's cursor, as a carriage return or
+// backspace does, or start a control sequence, as an escape or U+009B does,
+// and the text after it wouldn't line up with the caret.
 func showControlChars(runes []rune) {
 	for i, r := range runes {
-		switch {
-		case r == '\t', r == '\r' && i == len(runes)-1:
-		case r < 0x20:
-			runes[i] = 0x2400 + r
-		case r == 0x7f:
-			runes[i] = '\u2421' // ␡
-		case r >= 0x80 && r < 0xa0, r == '\u2028', r == '\u2029':
-			runes[i] = substituteGlyph
+		if r == '\t' || r == '\r' && i == len(runes)-1 {
+			continue
+		}
+		if sym, ok := controlSymbol(r); ok {
+			runes[i] = sym
 		}
 	}
+}
+
+// showControlCharsInText returns s with each control character other than a
+// tab replaced with its symbol: see controlSymbol. It's for a message on one
+// line, such as the summary line, where a line feed would split it.
+func showControlCharsInText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if sym, ok := controlSymbol(r); ok && r != '\t' {
+			return sym
+		}
+		return r
+	}, s)
+}
+
+// controlSymbol returns the symbol, one column wide, that's shown in place
+// of control character r, and whether r is one. A C0 control character or
+// DEL is shown as its symbol from the Control Pictures block, such as '␍' for
+// a carriage return. A C1 control character, or a line or paragraph
+// separator, none of which has a symbol of its own, is shown as
+// substituteGlyph.
+func controlSymbol(r rune) (rune, bool) {
+	switch {
+	case r >= 0 && r < 0x20:
+		return 0x2400 + r, true
+	case r == 0x7f:
+		return '\u2421', true // ␡
+	case r >= 0x80 && r < 0xa0, r == '\u2028', r == '\u2029':
+		return substituteGlyph, true
+	}
+	return r, false
 }
 
 // substituteGlyph is shown in place of a control character that has no

@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/core/lg"
 )
 
 func newMonoPrinting() *output.Printing {
@@ -466,6 +467,68 @@ func TestRenderParseError_ColorizesHandle(t *testing.T) {
 	require.NotEqual(t, byte(' '), out[handleStart-1],
 		"expected an ANSI SGR byte immediately before '@', not a space: "+
 			"handle does not appear to be colorized")
+}
+
+// TestRenderParseError_SummaryControlChars verifies that the one-line summary
+// shows each control character in the issue's message, other than a tab, as a
+// symbol, as the echoed query does, both on its own and above the echoed
+// query: written as is, a carriage return would send the cursor back to the
+// start of the line, a line feed would split the summary, and an escape would
+// start a control sequence.
+func TestRenderParseError_SummaryControlChars(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		msg  string
+		want string
+	}{
+		{name: "carriage return", msg: "unexpected '\"a\rb\"'", want: "unexpected '\"a\u240db\"'"},
+		{name: "line feed", msg: "unexpected '\"a\nb\"'", want: "unexpected '\"a\u240ab\"'"},
+		{name: "backspace", msg: "unexpected '\b'", want: "unexpected '\u2408'"},
+		{name: "escape", msg: "unexpected '\x1b[31m'", want: "unexpected '\u241b[31m'"},
+		{name: "delete", msg: "unexpected '\x7f'", want: "unexpected '\u2421'"},
+		{name: "C1 control", msg: "unexpected '\u009b31m'", want: "unexpected '\u242631m'"},
+		{name: "line separator", msg: "unexpected '\u2028'", want: "unexpected '\u2426'"},
+		{name: "tab", msg: "unexpected '\"a\tb\"'", want: "unexpected '\"a\tb\"'"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pe := &ast.ParseError{
+				Input:  "@q | .a )",
+				Issues: []ast.ParseIssue{{Line: 1, Span: &ast.Span{Start: 8, Stop: 8}, Token: ")", Msg: tt.msg}},
+			}
+			want := "sq: syntax error at line 1, col 1: " + tt.want
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseErrorSummary(buf, newMonoPrinting(), pe)
+			require.Equal(t, want+"\n", buf.String())
+
+			buf.Reset()
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+			first, _, _ := strings.Cut(buf.String(), "\n")
+			require.Equal(t, want, first)
+		})
+	}
+}
+
+// TestRenderParseError_SummaryControlCharsParsed verifies the summary for a
+// carriage return in a query, as the parser reports it.
+func TestRenderParseError_SummaryControlCharsParsed(t *testing.T) {
+	t.Parallel()
+
+	_, err := ast.Parse(lg.Discard(), "@x | .abcd: \"a\rb\"")
+	var pe *ast.ParseError
+	require.ErrorAs(t, err, &pe)
+
+	buf := &bytes.Buffer{}
+	commonw.RenderParseErrorSummary(buf, newMonoPrinting(), pe)
+	require.Equal(t,
+		"sq: syntax error at line 1, col 13: unexpected whitespace before '\"a\u240db\"'\n",
+		buf.String())
 }
 
 func TestRenderParseError_SuggestionNoBlankLine(t *testing.T) {
