@@ -180,7 +180,9 @@ Changes to this package must preserve these:
   would for a diff that read in order. That can be later than a query that canceled the diff at
   once, but it's the price of the same outcome, error or stop, on every run, and it's deliberate.
   (If both sides fail, which of their errors is reported can vary.) With `--stop 0`, every error is
-  certain to be reported, so the query cancels the diff at once, and nothing waits.
+  certain to be reported, so the query cancels the diff at once, without waiting for the collation
+  to read up to it. (A command that diffs several tables still returns only once any write of an
+  earlier table's diff to its output has returned.)
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,

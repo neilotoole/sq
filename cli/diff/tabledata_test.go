@@ -141,11 +141,8 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 		"CREATE VIEW v AS SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
 	)
 
-	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
-	defer cancel()
-
 	ru := th.Run()
-	require.NoError(t, cli.FinishRunInit(ctx, ru))
+	require.NoError(t, cli.FinishRunInit(th.Context, ru))
 	require.NoError(t, ru.Config.Collection.Add(left))
 	require.NoError(t, ru.Config.Collection.Add(right))
 	ru.Out = &bytes.Buffer{}
@@ -163,11 +160,16 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 
 	for _, stop := range []int{0, 3} {
 		cfg.StopAfter = stop
+		// Each --stop value gets its own deadline: under the race detector,
+		// 2500 diffs take several seconds.
+		ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
 		for i := range 2500 {
 			hasDiffs, err := diff.ExecTableDiff(ctx, cfg, left, "v", right, "v")
+			require.NoError(t, ctx.Err(), "--stop %d, attempt %d: deadline", stop, i)
 			require.Error(t, err, "--stop %d, attempt %d: the query error was lost; hasDiffs=%t", stop, i, hasDiffs)
 			require.ErrorContains(t, err, "integer overflow", "--stop %d, attempt %d", stop, i)
 		}
+		cancel()
 	}
 }
 
@@ -234,18 +236,23 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			// Left rows 1 and 2 are removed, so the key merge stops at row 2,
+			// before it reads right row 4, which fails. Aligned by position,
+			// the diff would read right row 4 at the second pair, before it
+			// could stop, and report the error: so this case also shows that
+			// the diff aligns by key.
 			name: "keyed/fails_after_stop",
 			left: []string{
 				"CREATE TABLE v (id INTEGER PRIMARY KEY, x INTEGER)",
-				"INSERT INTO v VALUES (1, 1), (2, 3), (3, 5)",
+				"INSERT INTO v VALUES (1, 1), (2, 2), (3, 3)",
 			},
 			right: []string{
 				// SQLite computes a generated column on insert, so it's added
 				// after the rows.
 				"CREATE TABLE v (id INTEGER PRIMARY KEY)",
-				"INSERT INTO v (id) VALUES (1), (2), (3)",
-				"ALTER TABLE v ADD COLUMN x INTEGER GENERATED ALWAYS AS (CASE WHEN id = 3 THEN " +
-					overflow + " ELSE id * 2 END) VIRTUAL",
+				"INSERT INTO v (id) VALUES (3), (4)",
+				"ALTER TABLE v ADD COLUMN x INTEGER GENERATED ALWAYS AS (CASE WHEN id = 4 THEN " +
+					overflow + " ELSE id END) VIRTUAL",
 			},
 		},
 	}
@@ -319,13 +326,14 @@ func (blockedHunkWriter) WriteHunk(ctx context.Context, hunk *diffdoc.Hunk, _, _
 	hunk.Seal(nil, context.Cause(ctx))
 }
 
-// TestExecTableDiff_NoStopQueryErrorWhileOutputBlocked verifies that with
+// TestExecTableDiff_NoStopQueryErrorWhileHunkWriterBlocked verifies that with
 // --stop 0, a data query error is reported at once, even while the diff's
-// output is blocked. The record buffer holds one record, so the collation is
-// blocked handing a pair to the blocked output when the right query fails, on
-// its fifth row. Every error is certain to be reported with --stop 0, so the
-// query cancels the diff itself. See #1602.
-func TestExecTableDiff_NoStopQueryErrorWhileOutputBlocked(t *testing.T) {
+// hunk writer is blocked. The record buffer holds one record, so the
+// collation is blocked handing a pair to the exec goroutine, itself blocked in
+// the hunk writer, when the right query fails, on its fifth row. Every error
+// is certain to be reported with --stop 0, so the query cancels the diff
+// itself. See #1602.
+func TestExecTableDiff_NoStopQueryErrorWhileHunkWriterBlocked(t *testing.T) {
 	dir := tu.TempDir(t)
 	th := testh.New(t)
 
