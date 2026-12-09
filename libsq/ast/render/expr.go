@@ -14,8 +14,14 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	}
 	r := rc.Renderer
 
+	// Parentheses around a lone null, as in (null) or ((null)), are dropped
+	// wherever they appear. NULL is a single token, so they change nothing,
+	// and dropping them lets .v == (null) render as IS NULL rather than
+	// IS (NULL), which most databases reject.
+	parens := expr.HasParens() && !isNullLiteral(expr)
+
 	var sb strings.Builder
-	if expr.HasParens() {
+	if parens {
 		sb.WriteRune('(')
 	}
 
@@ -61,7 +67,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		writeExprFragment(&sb, val)
 	}
 
-	if expr.HasParens() {
+	if parens {
 		sb.WriteRune(')')
 	}
 

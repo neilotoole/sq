@@ -140,3 +140,42 @@ func TestWriteExprFragment(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderNullComparison verifies that == null and != null render as IS NULL
+// and IS NOT NULL wherever they occur in an expression, including before ||,
+// and that only the null literal, not a function of it, gets that rewrite.
+func TestRenderNullComparison(t *testing.T) {
+	testCases := []struct {
+		in   string
+		want string
+	}{
+		{in: `.a == null`, want: `WHERE "a" IS NULL`},
+		{in: `.a != null`, want: `WHERE "a" IS NOT NULL`},
+		{in: `.a == null || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.a != null || .b == 1`, want: `WHERE "a" IS NOT NULL OR "b" = 1`},
+		{in: `.b == 1 || .a == null`, want: `WHERE "b" = 1 OR "a" IS NULL`},
+		{in: `.a == (null)`, want: `WHERE "a" IS NULL`},
+		{in: `.a == ((null)) || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.a == _abs(null)`, want: `WHERE "a" = abs(NULL)`},
+		{in: `.a != _abs(null) || .b == 1`, want: `WHERE "a" != abs(NULL) OR "b" = 1`},
+		{in: `.a == (.b)`, want: `WHERE "a" = ("b")`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			rc := &Context{
+				Renderer: NewDefaultRenderer(),
+				Dialect:  dialect.Dialect{Enquote: stringz.DoubleQuote, Ops: dialect.DefaultOps()},
+			}
+
+			parsed, err := ast.Parse(lgt.New(t), `@q.t | where(`+tc.in+`)`)
+			require.NoError(t, err)
+			wheres := ast.FindNodes[*ast.WhereNode](parsed)
+			require.Len(t, wheres, 1)
+
+			got, err := rc.Renderer.Where(rc, wheres[0])
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
