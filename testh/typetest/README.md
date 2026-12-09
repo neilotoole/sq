@@ -230,8 +230,8 @@ type name; `column_type`, the type as the engine's DDL writes it; `type_params`,
 its parameters and modifiers; and, for a user-defined type, `type_schema` and
 `underlying_type`. A case expects `type_params`, `type_schema` and
 `underlying_type` to be absent unless it says otherwise, with
-`WithWantTypeParams`, `WithWantTypeSchema` and `WithWantUnderlyingType`. This is
-For example, a `DECIMAL(5,2)` column:
+`WithWantTypeParams`, `WithWantTypeSchema` and `WithWantUnderlyingType`. For
+example, a `DECIMAL(5,2)` column:
 
 ```go
 typetest.NewCase("decimal_5_2", "DECIMAL(5,2)", fixt.DecimalZ, msDecimal5_2Max, "decimal", "decimal(5,2)",
@@ -241,19 +241,26 @@ typetest.NewCase("decimal_5_2", "DECIMAL(5,2)", fixt.DecimalZ, msDecimal5_2Max, 
 
 A driver's `Config.Rebuild` is its rule for writing `column_type` from
 `base_type`, `type_params`, `type_schema` and `nullable`. When it's set, every
-column's `column_type` must be rebuilt from those fields, read from the column's
-inspect metadata serialized as JSON, as `sq inspect --json` prints it, and the
-result must equal the `column_type` the case expects. The expectation is written
-out in the case rather than taken from what the driver reports, so that a bug
-in the driver's formatter can't pass its own test. An `underlying_type`'s
-`column_type` is rebuilt the same way, from its own `base_type` and
-`type_params`.
+column's `column_type` must be rebuilt from those fields, and the result must
+equal the `column_type` the case expects. The fields are read from the column
+as `sq inspect --json` prints it: the harness writes the column with the JSON
+metadata writer and decodes the output, so a field the output drops can't be
+used. The expectation is written out in the case rather than taken from what
+the driver reports, so that a bug in the driver's formatter can't pass its own
+test. An `underlying_type`'s `column_type` is rebuilt the same way, from its
+own `base_type` and `type_params`.
 
-A column whose type is outside the `type_params` vocabulary (an enum, an array,
-a free-form SQLite type name such as `WHATEVER(7, 2)`) is exempt from the
-rebuild rule. Exempt it with `WithRebuildExempt`, giving the reason. An exempt
-column that rebuilds anyway fails, so that an exemption the driver no longer
-needs is removed. A driver that doesn't report `type_params` yet leaves
+Where the database keeps a declared type as written, the rebuild is its
+canonical spelling instead: SQLite reports a column declared `DECIMAL(05,+02)`
+as written, and it rebuilds as `DECIMAL(5,2)`. The case states the rebuilt
+form with `WithWantRebuiltColumnType`.
+
+A column whose `column_type` holds more than the type fields can carry, such as
+a free-form SQLite type name (`WHATEVER(7, 2)`) or MySQL's `ENUM('a','b')`, is
+exempt from the rebuild rule, and so is its `underlying_type`. Exempt it with
+`WithRebuildExempt`, giving the reason. A type outside the `type_params`
+vocabulary that rebuilds anyway, such as Postgres `interval`, needs no
+exemption. A driver that doesn't report `type_params` yet leaves
 `Config.Rebuild` nil, and nothing is rebuilt.
 
 ## Dump mode

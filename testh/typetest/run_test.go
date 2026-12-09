@@ -2,10 +2,12 @@ package typetest_test
 
 import (
 	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -95,14 +97,29 @@ func seqIntCase() typetest.Case {
 }
 
 // TestRun_DuckDB runs the harness end to end against an embedded source, so
-// that it's proven without an external database.
+// that it's proven without an external database. Its rebuild rule returns
+// base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
+// counts its calls: Run must rebuild every column on both inspect paths.
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
+
+	cols, err := typetest.Resolve(duckCases, "v99.0.0")
+	require.NoError(t, err)
+	var rebuilds atomic.Int64
+	t.Cleanup(func() {
+		// Cleanup runs after Run's parallel subtests have finished.
+		require.Equal(t, int64(2*len(cols)), rebuilds.Load(),
+			"rebuilds: one per column on each of TableMetadata and SourceMetadata")
+	})
 
 	typetest.Run(t, typetest.Config{
 		Handle:    sakila.Duck,
 		RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
 		Cases:     duckCases,
+		Rebuild: func(f typetest.TypeFields) string {
+			rebuilds.Add(1)
+			return f.BaseType
+		},
 	})
 }
 

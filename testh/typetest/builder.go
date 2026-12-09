@@ -193,9 +193,18 @@ func (c Case) WithWantUnderlyingType(u sqlz.TypeInfo) Case {
 	return c
 }
 
+// WithWantRebuiltColumnType returns a copy of c expecting every variant's
+// column_type, rebuilt from its type fields, to be s: the canonical spelling
+// of a column_type the database keeps as declared. See
+// Want.RebuiltColumnType.
+func (c Case) WithWantRebuiltColumnType(s string) Case {
+	c.Want.RebuiltColumnType = Is(s)
+	return c
+}
+
 // WithRebuildExempt returns a copy of c whose columns are exempt from the
-// rebuild check, for the reason given: a type outside the type_params
-// vocabulary, for example. See Want.RebuildExempt.
+// rebuild check, for the reason given: a column_type that holds more than
+// the type fields can carry. See Want.RebuildExempt.
 func (c Case) WithRebuildExempt(reason string) Case {
 	c.Want.RebuildExempt = Is(reason)
 	return c

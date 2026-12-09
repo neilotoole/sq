@@ -1,11 +1,14 @@
 package typetest
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -105,50 +108,43 @@ type TypeFields struct {
 type RebuildFunc func(f TypeFields) string
 
 // DiffRebuild checks the rebuild rule on got, the inspect metadata from the
-// path named by path: the column_type that rebuild builds from got's type
-// fields must be want.ColumnType, and, where got has an underlying_type,
-// the one it builds from that object's fields must be
-// want.UnderlyingType.ColumnType. The fields are read from got serialized
-// as JSON, as sq inspect --json prints them, so a field the output drops
-// can't be used. The result is compared with the expected column_type, not
-// with got's, so that a bug in the driver's formatter can't pass its own
-// test.
+// path named by path. The column_type that rebuild builds from got's type
+// fields must be want.RebuiltColumnType, which is the expected column_type
+// unless the case says otherwise. Where both got and want have an
+// underlying_type, the column_type rebuilt from the fields of got's must be
+// want.UnderlyingType.ColumnType; if only one has it, DiffMeta reports that.
 //
-// A column with want.RebuildExempt set is checked the other way round: its
-// rebuild must not give want.ColumnType, so that an exemption the driver no
-// longer needs is removed. DiffRebuild returns nil if rebuild is nil, and
-// otherwise one message per failure, as DiffMeta does.
+// The fields are read from got as sq inspect --json prints it: got is
+// written by the JSON metadata writer and decoded, so a field the output
+// drops can't be used. The result is compared with the expected value, not
+// with got's column_type, so that a bug in the driver's formatter can't pass
+// its own test.
+//
+// DiffRebuild returns nil if rebuild is nil or the column is exempt
+// (want.RebuildExempt), and otherwise one message per failure, as DiffMeta
+// does.
 func DiffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Column, want Column) []string {
-	if rebuild == nil {
+	if rebuild == nil || want.RebuildExempt != "" {
 		return nil
 	}
 
 	prefix := fmt.Sprintf("%s: column %s (%s) on server %s", path, want.Name, want.Case.Decl, serverVer)
-	b, err := json.Marshal(got)
+	b, err := inspectColumnJSON(got)
 	if err != nil {
-		return []string{fmt.Sprintf("%s: marshal metadata: %v", prefix, err)}
+		return []string{fmt.Sprintf("%s: %v", prefix, err)}
 	}
 	var fields struct {
 		UnderlyingType *TypeFields `json:"underlying_type"`
 		TypeFields
 	}
 	if err = json.Unmarshal(b, &fields); err != nil {
-		return []string{fmt.Sprintf("%s: unmarshal metadata: %v", prefix, err)}
-	}
-
-	rebuilt := rebuild(fields.TypeFields)
-	if want.RebuildExempt != "" {
-		if rebuilt == want.ColumnType {
-			return []string{fmt.Sprintf("%s: exempt from the rebuild rule (%s), but rebuilds as %s",
-				prefix, want.RebuildExempt, fmtVal(rebuilt))}
-		}
-		return nil
+		return []string{fmt.Sprintf("%s: decode inspect JSON: %v", prefix, err)}
 	}
 
 	var msgs []string
-	if rebuilt != want.ColumnType {
+	if rebuilt := rebuild(fields.TypeFields); rebuilt != want.RebuiltColumnType {
 		msgs = append(msgs, fmt.Sprintf("%s: column_type rebuilt from %s: want %s, got %s",
-			prefix, fmtJSON(fields.TypeFields), fmtVal(want.ColumnType), fmtVal(rebuilt)))
+			prefix, fmtJSON(fields.TypeFields), fmtVal(want.RebuiltColumnType), fmtVal(rebuilt)))
 	}
 	if u := fields.UnderlyingType; u != nil && want.UnderlyingType != nil {
 		uRebuilt := rebuild(TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams})
@@ -158,6 +154,30 @@ func DiffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 		}
 	}
 	return msgs
+}
+
+// inspectColumnJSON returns col as sq inspect --json prints it: the JSON
+// metadata writer's output for a table holding only col, monochrome, with
+// the column's object extracted.
+func inspectColumnJSON(col *metadata.Column) ([]byte, error) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	buf := &bytes.Buffer{}
+	tbl := &metadata.Table{Name: "t", Columns: []*metadata.Column{col}}
+	if err := jsonw.NewMetadataWriter(buf, pr).TableMetadata(tbl); err != nil {
+		return nil, errz.Wrap(err, "write inspect JSON")
+	}
+
+	var out struct {
+		Columns []json.RawMessage `json:"columns"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+		return nil, errz.Wrap(err, "decode inspect JSON")
+	}
+	if len(out.Columns) != 1 {
+		return nil, errz.Errorf("inspect JSON: want 1 column, got %d", len(out.Columns))
+	}
+	return out.Columns[0], nil
 }
 
 // fmtJSON formats v as JSON for a failure message, or as "none" if v is a

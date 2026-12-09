@@ -206,6 +206,16 @@ func testRebuild(f typetest.TypeFields) string {
 	return s
 }
 
+// strictRebuild is testRebuild, except that it panics on a non-nil empty
+// TypeParams, which inspect output omits, so that a test passes only if
+// DiffRebuild reads the fields from the output rather than from Go values.
+func strictRebuild(f typetest.TypeFields) string {
+	if f.TypeParams != nil && f.TypeParams.IsZero() {
+		panic("rebuild got an empty TypeParams: it wasn't read from inspect output")
+	}
+	return testRebuild(f)
+}
+
 func TestDiffRebuild(t *testing.T) {
 	newCase := func(baseType, columnType string) typetest.Case {
 		c := intCase("x")
@@ -295,24 +305,59 @@ func TestDiffRebuild(t *testing.T) {
 			},
 		},
 		{
+			// D7's SQLite example: the database keeps the declared spelling,
+			// and the rebuild is its canonical form.
+			name: "canonical_rebuild",
+			c:    newCase("DECIMAL", "DECIMAL(05,+02)").WithWantRebuiltColumnType("DECIMAL(5,2)"),
+			got:  col("DECIMAL", "DECIMAL(05,+02)", &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}),
+		},
+		{
+			name: "canonical_rebuild_wrong",
+			c:    newCase("DECIMAL", "DECIMAL(05,+02)").WithWantRebuiltColumnType("DECIMAL(5,2)"),
+			got:  col("DECIMAL", "DECIMAL(05,+02)", &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(3))}),
+			wantMsgs: []string{
+				`column_type rebuilt from {"type_params":{"precision":5,"scale":3},"base_type":"DECIMAL",` +
+					`"nullable":false}: want "DECIMAL(5,2)", got "DECIMAL(5,3)"`,
+			},
+		},
+		{
+			// The driver reports an empty TypeParams, which the output omits:
+			// the rule must see none, as a client would.
+			name: "empty_params_read_from_output",
+			c:    newCase("int", "int"),
+			got:  col("int", "int", &sqlz.TypeParams{}),
+		},
+		{
 			name: "exempt",
 			c:    newCase("WHATEVER", "WHATEVER(7, 2)").WithRebuildExempt("free-form SQLite name"),
 			got:  col("WHATEVER", "WHATEVER(7, 2)", nil),
 		},
 		{
-			name: "exempt_but_rebuilds",
-			c:    newCase("varchar", "varchar(16)").WithRebuildExempt("stale"),
-			got:  col("varchar", "varchar(16)", &sqlz.TypeParams{Length: new(int64(16))}),
-			wantMsgs: []string{
-				`exempt from the rebuild rule (stale), but rebuilds as "varchar(16)"`,
-			},
+			// An exempt column that happens to rebuild isn't an error.
+			name: "exempt_rebuilds",
+			c:    newCase("interval", "interval").WithRebuildExempt("outside the vocabulary"),
+			got:  col("interval", "interval", nil),
+		},
+		{
+			// The exemption covers the underlying_type too: a domain over a
+			// type that can't be rebuilt.
+			name: "exempt_underlying",
+			c: newCase("d", "public.d").WithWantTypeSchema("public").
+				WithWantUnderlyingType(sqlz.TypeInfo{BaseType: "interval", ColumnType: "interval day to second(3)"}).
+				WithRebuildExempt("underlying interval fields"),
+			got: func() *metadata.Column {
+				c := col("d", "public.d", nil)
+				c.TypeSchema = "public"
+				c.UnderlyingType = &sqlz.TypeInfo{BaseType: "interval", ColumnType: "interval day to second(3)"}
+				return c
+			}(),
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			want := mustResolve(t, tc.c)[0]
 			tc.got.Nullable = tc.nullable
-			msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, tc.got, want)
+			msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", strictRebuild, tc.got, want)
 			require.Len(t, msgs, len(tc.wantMsgs), "messages: %v", msgs)
 			for i, wantMsg := range tc.wantMsgs {
 				for _, s := range []string{"TableMetadata", "col_x", "INT", "v9.1.0", wantMsg} {

@@ -11,10 +11,11 @@
 //
 // A driver that sets Config.Rebuild also has its rebuild rule checked: for
 // every column, the column_type rebuilt from the type fields of its inspect
-// output, serialized as JSON, must be the case's expected column_type. The
-// expected value is written out in the case, not taken from what the driver
-// reports, so a bug in the driver's formatter can't pass its own test. A
-// column whose type is outside the type_params vocabulary is exempt, with
+// output, as sq inspect --json prints it, must be the case's expected
+// column_type, or Want.RebuiltColumnType where the rebuild is a canonical
+// spelling of it. The expected value is written out in the case, not taken
+// from what the driver reports, so a bug in the driver's formatter can't
+// pass its own test. A column whose type can't be rebuilt is exempt, with
 // Want.RebuildExempt saying why. See DiffRebuild and #1365's spec, D7.
 //
 // Expectations record what sq does today, including values known to be
@@ -282,10 +283,21 @@ type Want struct {
 	// under a user-defined type. Defaults to nil (none).
 	UnderlyingType Opt[*sqlz.TypeInfo]
 
+	// RebuiltColumnType is the expected column_type rebuilt from the type
+	// fields by Config.Rebuild. Defaults to ColumnType. Set it where the
+	// rebuild is the canonical spelling of a column_type the database keeps
+	// as declared: SQLite reports DECIMAL(05,+02), which rebuilds as
+	// DECIMAL(5,2). See DiffRebuild.
+	RebuiltColumnType Opt[string]
+
 	// RebuildExempt, if set, says why the column's column_type can't be
 	// rebuilt from its type fields, so that Config.Rebuild isn't checked on
-	// it: a type outside the type_params vocabulary, such as an enum, for
-	// example. It must not be empty. See DiffRebuild.
+	// it, or on its underlying_type: a type whose column_type holds more
+	// than the type_params vocabulary can carry, such as SQLite's free-form
+	// WHATEVER(7, 2) or MySQL's ENUM('a','b'). A type outside the vocabulary
+	// that rebuilds anyway, such as Postgres interval, needn't be exempt. It
+	// must not be empty, and can't be set with RebuiltColumnType. See
+	// DiffRebuild.
 	RebuildExempt Opt[string]
 
 	// Default is the expected default_value. Defaults to "" (no default).
@@ -509,6 +521,10 @@ type Column struct {
 
 	// UnderlyingType is the expected underlying_type, or nil for none.
 	UnderlyingType *sqlz.TypeInfo
+
+	// RebuiltColumnType is the expected column_type rebuilt from the type
+	// fields: Want.RebuiltColumnType, or ColumnType.
+	RebuiltColumnType string
 
 	// RebuildExempt, if not empty, says why column_type isn't rebuilt from
 	// the type fields. See Want.RebuildExempt.

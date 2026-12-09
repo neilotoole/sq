@@ -286,12 +286,17 @@ func TestResolve_FlagsLayer(t *testing.T) {
 }
 
 func TestResolve_TypeFields(t *testing.T) {
-	// Unset type fields resolve to none.
+	// Unset type fields resolve to none, and the rebuild to column_type.
 	cols := mustResolve(t, intCase("int"))
 	require.Empty(t, cols[0].TypeSchema)
 	require.True(t, cols[0].TypeParams.IsZero())
 	require.Nil(t, cols[0].UnderlyingType)
 	require.Empty(t, cols[0].RebuildExempt)
+	require.Equal(t, "int", cols[0].RebuiltColumnType)
+
+	cols = mustResolve(t, intCase("int").WithWantRebuiltColumnType("integer"))
+	require.Equal(t, "int", cols[0].ColumnType)
+	require.Equal(t, "integer", cols[0].RebuiltColumnType)
 
 	underlying := sqlz.TypeInfo{
 		BaseType: "varchar", ColumnType: "varchar(11)",
@@ -307,6 +312,9 @@ func TestResolve_TypeFields(t *testing.T) {
 			Want:   typetest.Want{TypeParams: typetest.Is(sqlz.TypeParams{Precision: new(int64(10))})},
 		})
 
+	// The builder copies its argument: changing it afterward changes nothing.
+	*underlying.TypeParams.Length = 12
+
 	cols = mustResolve(t, c)
 	require.Equal(t, "dbo", cols[0].TypeSchema)
 	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
@@ -320,7 +328,6 @@ func TestResolve_TypeFields(t *testing.T) {
 	cols = mustResolve(t, c)
 	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
 	require.Equal(t, int64(11), *cols[0].UnderlyingType.TypeParams.Length)
-	require.Equal(t, int64(11), *underlying.TypeParams.Length, "the builder copies its argument")
 
 	// An override replaces TypeParams whole, not field by field.
 	cols, err := typetest.Resolve([]typetest.Case{c}, "v7.0.0")
@@ -329,9 +336,13 @@ func TestResolve_TypeFields(t *testing.T) {
 	require.Nil(t, cols[0].TypeParams.Scale)
 }
 
-func TestResolve_RebuildExemptEmpty(t *testing.T) {
+func TestResolve_RebuildExemptErrors(t *testing.T) {
 	_, err := typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("")}, "v9.1.0")
 	require.ErrorContains(t, err, "RebuildExempt is set but empty")
+
+	c := intCase("int").WithRebuildExempt("free-form").WithWantRebuiltColumnType("int")
+	_, err = typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+	require.ErrorContains(t, err, "RebuiltColumnType is set on a column exempt from the rebuild check")
 }
 
 func TestResolve_InvalidServerVer(t *testing.T) {
