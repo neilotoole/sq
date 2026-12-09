@@ -499,9 +499,9 @@ func TestRenderParseError_SummaryControlChars(t *testing.T) {
 
 			pe := &ast.ParseError{
 				Input:  "@q | .a )",
-				Issues: []ast.ParseIssue{{Line: 1, Span: &ast.Span{Start: 8, Stop: 8}, Token: ")", Msg: tt.msg}},
+				Issues: []ast.ParseIssue{{Line: 1, Col: 8, Span: &ast.Span{Start: 8, Stop: 8}, Token: ")", Msg: tt.msg}},
 			}
-			want := "sq: syntax error at line 1, col 1: " + tt.want
+			want := "sq: syntax error at line 1, col 9: " + tt.want
 
 			buf := &bytes.Buffer{}
 			commonw.RenderParseErrorSummary(buf, newMonoPrinting(), pe)

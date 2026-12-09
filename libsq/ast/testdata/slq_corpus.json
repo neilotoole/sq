@@ -3028,6 +3028,10 @@
     "result": "line 1, col 13: unexpected whitespace before '\"a\tb\"'"
   },
   {
+    "query": "@x | .abcd: \"a\rb\nc\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\rb\nc\"'"
+  },
+  {
     "query": "@x | .abcd: \"a\rb\"",
     "result": "line 1, col 13: unexpected whitespace before '\"a\rb\"'"
   },

@@ -28,7 +28,7 @@ const (
 // as in the echoed query.
 func writeIssueSummary(w io.Writer, pr *output.Printing, iss ast.ParseIssue) {
 	pr.Error.Fprintf(w, "sq: syntax error at line %d, col %d: %s\n",
-		iss.Line, iss.DisplayCol(), showControlCharsInText(iss.Msg))
+		iss.Line, iss.DisplayCol(), ShowControlCharsInText(iss.Msg))
 }
 
 // RenderParseErrorSummary writes only the one-line summary for each issue in
@@ -316,10 +316,14 @@ func showControlChars(runes []rune) {
 	}
 }
 
-// showControlCharsInText returns s with each control character other than a
-// tab replaced with its symbol: see controlSymbol. It's for a message on one
-// line, such as the summary line, where a line feed would split it.
-func showControlCharsInText(s string) string {
+// ShowControlCharsInText returns s with each control character other than a
+// tab replaced with a symbol, as an SLQ syntax error's echoed query shows it:
+// a C0 control character or DEL as its symbol from the Unicode Control
+// Pictures block, such as '␍' for a carriage return or '␊' for a line feed,
+// and a C1 control character or a line or paragraph separator as '␦'. It's
+// for a message on one line, such as the summary line, where a carriage
+// return would send the cursor back, and a line feed would split it.
+func ShowControlCharsInText(s string) string {
 	return strings.Map(func(r rune) rune {
 		if sym, ok := controlSymbol(r); ok && r != '\t' {
 			return sym

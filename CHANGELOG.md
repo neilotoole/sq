@@ -136,9 +136,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   control character in the echoed query, such as a carriage return inside a line, a backspace or
   an escape, is shown as a symbol, such as `␍`, instead of moving the cursor or coloring the text.
 - [#1648]: The one-line summary of an SLQ syntax error shows a control character in the offending
-  text as a symbol too, as the echoed query does. A carriage return no longer sends the cursor back
-  to overwrite `sq: syntax error`, a line feed no longer splits the summary, and an escape no longer
-  starts a control sequence.
+  text as a symbol too, as the echoed query does, and so does the message above the stack trace
+  with `--error.stack`. A carriage return no longer sends the cursor back to overwrite
+  `sq: syntax error`, a line feed no longer splits the summary, and an escape no longer starts a
+  control sequence.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
