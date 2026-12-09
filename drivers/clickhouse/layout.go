@@ -84,11 +84,13 @@ func buildLayout(log *slog.Logger, tblName, sortingKey, partitionKey, engineFull
 // elements are then the positions, and "tuple()" has none. That's the form of
 // partition_key, and of the ORDER BY clause in engine_full. ClickHouse 26.11
 // keeps redundant parentheses around the whole key, as in "(tuple(a, s))" or
-// "((a, s))", so those are dropped first; a tuple-valued position is written
-// inside the outer tuple, as in "tuple((a, s))". If wrapped is false, the key
-// is already a list of positions, which is the form of sorting_key:
-// ClickHouse reports ORDER BY (a, s) as "a, s", and so a sorting_key of
-// "tuple(a, s)" is a single, tuple-valued position.
+// "((a, s))", so those are dropped first. A single tuple-valued position
+// isn't written that way: it's an element of an outer tuple, as in
+// "tuple((a, s))", or, if it's the only position and is descending, it's
+// followed by DESC, as in "(a, s) DESC". If wrapped is false, the key is
+// already a list of positions, which is the form of sorting_key: ClickHouse
+// reports ORDER BY (a, s) as "a, s", and so a sorting_key of "tuple(a, s)" is
+// a single, tuple-valued position.
 func splitKey(key string, wrapped bool) []string {
 	key = strings.TrimSpace(key)
 	if wrapped {
