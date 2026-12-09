@@ -165,8 +165,10 @@ func (c *planChunk) narrowed() bool {
 // chunk selects every column. A column is kept if a column selector of the
 // projection selects it, whatever its alias, or if it's the alias of a
 // result column. A table-qualified column is a different column from one
-// that the projection qualifies with another table. Names are matched
-// case-insensitively, as databases such as SQLite match them.
+// that the projection qualifies with another table, and, in a chunk that
+// reads from a subquery, from one that the projection selects without its
+// table. Names are matched case-insensitively, as databases such as SQLite
+// match them.
 //
 // A segment that reads another column doesn't join the chunk: it reads the
 // chunk as a subquery, which doesn't select that column.
@@ -175,13 +177,22 @@ func (c *planChunk) keeps(seg *ast.SegmentNode) bool {
 		return true
 	}
 
+	// In a chunk that reads from a subquery, a name with its table and the
+	// same name without it can be two columns: ".amount" is the subquery's
+	// result column of that name, and ".payment.amount" is the column that
+	// the subquery selected from that table, under any name. There, a
+	// column is kept only by a selector that's written the same way.
+	exact := c.readsSubquery
 	kept := func(tbl, col string) bool {
 		col = strings.ToLower(col)
 		if tbl == "" && c.projAliases[col] {
 			return true
 		}
 		return slices.ContainsFunc(c.projCols, func(pc keptCol) bool {
-			return pc.col == col && (pc.tbl == "" || tbl == "" || pc.tbl == tbl)
+			if pc.col != col {
+				return false
+			}
+			return pc.tbl == tbl || (!exact && (pc.tbl == "" || tbl == ""))
 		})
 	}
 

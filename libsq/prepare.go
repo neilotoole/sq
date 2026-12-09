@@ -2,6 +2,7 @@ package libsq
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -73,7 +74,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		// name, so the names must be distinct.
 		p.rc.ColAliases = qm.renamedResultCols()
 	}
-	if sc == nil && qm.OrderBy != nil && !qm.orderAfterProj {
+	if sc == nil && qm.OrderBy != nil && qm.orderBeforeProj() {
 		// The window of rownum() sorts on the same columns as the ORDER BY:
 		// see renderOrderBy.
 		p.rc.RowNumQualifiers = qm.shadowedOrderCols()
@@ -179,15 +180,18 @@ func qualifyResolved(qm *queryModel, sc *render.SubqueryCols) bool {
 // renderOrderBy renders qm's ORDER BY.
 func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	sc := p.rc.SubqueryCols
-	switch {
-	case sc == nil && !qm.orderAfterProj:
-		// The order_by precedes the projection: it sorts on the table's
-		// columns. One that a result column's name would shadow is
-		// qualified.
+	if sc == nil && qm.orderBeforeProj() {
+		// The order_by precedes the projection, in the query as written:
+		// it sorts on the table's columns. One that a result column's name
+		// would shadow is qualified.
 		if quals := qm.shadowedOrderCols(); len(quals) > 0 {
 			p.rc.ColQualifiers = quals
 			defer func() { p.rc.ColQualifiers = nil }()
 		}
+	}
+
+	switch {
+	case sc == nil && !qm.orderAfterProj:
 		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
 	case sc == nil && isInner:
 		// The subquery renames result columns whose names differ only in
@@ -220,6 +224,17 @@ func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 		sc.Qualify, sc.PreferAliases = qualifyResolved(qm, sc), false
 		defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
 		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
+	}
+
+	if keys := qm.shadowedGroupKeys(); len(keys) > 0 {
+		// The order_by precedes the projection, in the query as written: a
+		// term that names a group key sorts on the subquery's column, which
+		// is qualified, though a result column takes its name.
+		aliases, qualify := sc.Aliases, sc.Qualify
+		sc.Aliases = maps.Clone(aliases)
+		maps.DeleteFunc(sc.Aliases, func(name, _ string) bool { return keys[name] })
+		sc.Qualify = qualifyResolved(qm, sc)
+		defer func() { sc.Aliases, sc.Qualify = aliases, qualify }()
 	}
 
 	// Result column names that differ only in case are ambiguous on SQLite
@@ -311,15 +326,20 @@ func (p *pipeline) renderGroupBy(qm *queryModel) (string, error) {
 		defer func() { sc.PreferAliases, sc.GroupInputFirst, sc.ReadCols = prefer, false, nil }()
 	}
 
-	if sc == nil && qm.OrderBy != nil && !qm.orderAfterProj {
-		// The ORDER BY sorts on a group key that it qualifies with its table
-		// (see renderOrderBy), so the GROUP BY qualifies it too. A database
-		// such as ClickHouse otherwise groups by the result column of that
-		// name, and then can't sort on the table's column.
+	// The ORDER BY sorts on a group key that it qualifies (see
+	// renderOrderBy), so the GROUP BY qualifies it too. A database such as
+	// ClickHouse otherwise groups by the result column of that name, and
+	// then can't sort on the table's column.
+	switch {
+	case sc == nil && qm.OrderBy != nil && qm.orderBeforeProj():
 		if quals := qm.shadowedOrderCols(); len(quals) > 0 {
 			p.rc.ColQualifiers = quals
 			defer func() { p.rc.ColQualifiers = nil }()
 		}
+	case sc != nil && qm.OrderBy != nil && len(qm.shadowedGroupKeys()) > 0:
+		qualify := sc.Qualify
+		sc.Qualify = qualifyResolved(qm, sc)
+		defer func() { sc.Qualify = qualify }()
 	}
 	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
 }

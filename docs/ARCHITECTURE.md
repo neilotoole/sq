@@ -1080,9 +1080,9 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 
 `render.SubqueryCols` maps the outer query's selectors to the subquery's columns, and an
 `ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns under
-any name, and if the outer query is a `SELECT DISTINCT` or aggregates, so does the outer query: a
-grouped outer query then sorts its groups. The moved `ORDER BY` sorts on the subquery's columns by
-name, and so does `rownum()`.
+any name. An outer query that is a `SELECT DISTINCT` or that aggregates must select them too, or
+group by them: a grouped outer query then sorts its groups. The moved `ORDER BY` sorts on the
+subquery's columns by name, and so does `rownum()`.
 `group_by` and `having` group an aggregate projection: the previous one if it aggregates, else
 the next one, so `.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. A
 `group_by` that groups the projection after it is planned as if it were written directly before
@@ -1091,8 +1091,10 @@ the rows before they're grouped, and a `unique`, an `order_by` or a row range ap
 groups, as in a single `SELECT`. Without an aggregate projection, `group_by` applies at its
 position. A `where` or an `order_by` after `unique` joins the `unique`'s `SELECT` only if it reads
 columns that the `unique` kept (`planChunk.keeps`): otherwise it reads that `SELECT` as a subquery,
-which doesn't select the column, an error. A query without `unique` or a row range isn't planned
-at all: it renders as a single `SELECT`. See `pipeline.renderModel`
+which doesn't select the column, an error. In a `SELECT` that itself reads from a subquery, a
+column is kept only by a selector that's written the same way, with or without its table, since
+`.amount` and `.payment.amount` can be two columns of the subquery. A query without `unique` or a
+row range isn't planned at all: it renders as a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
 
 An `order_by` that precedes the projection sorts on the table's columns, in a single `SELECT` too.
@@ -1101,7 +1103,11 @@ projection reads, and that a result column's name would shadow, is qualified wit
 (`queryModel.shadowedOrderCols`): `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` renders
 `ORDER BY "actor"."actor_id"`. The window of `rownum()` and the `GROUP BY` qualify the column
 likewise. A name that the projection doesn't read is left for the database to bind, so
-`order_by(.n) | .customer_id, count:n` sorts on the count.
+`order_by(.n) | .customer_id, count:n` sorts on the count. An `order_by` that the plan moves after
+an aggregate projection, because it's written between that projection and its `group_by`, is still
+one that precedes the projection (`queryModel.orderMoved`): it sorts the groups on the group key,
+though a result column takes the key's name, whether the `SELECT` reads from tables or from a
+subquery (`queryModel.shadowedGroupKeys`).
 
 `TestQuery_pipelineOrder`
 ([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the

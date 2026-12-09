@@ -152,6 +152,49 @@ func TestPlanQuery(t *testing.T) {
 				`@sakila | .actor | .first_name:fn,.actor_id+1:n | unique | order_by(.first_name,.n-) | .[0:3]`,
 			},
 		},
+		{
+			// In a SELECT that reads from a table, a column that the unique
+			// kept with its table is the column of that name.
+			name: "unique-where-kept-col-qualified",
+			in:   `@sakila | .actor | .actor.first_name:fn | unique | where(.first_name == "NICK")`,
+			want: []string{
+				`@sakila | .actor | .actor.first_name:fn | unique | where(.first_name=="NICK")`,
+			},
+		},
+		{
+			// After a subquery, the second unique kept the payment's amount,
+			// which the subquery selects as x. The where reads the
+			// subquery's amount column, which is another column: it doesn't
+			// filter in the same SELECT.
+			name: "unique-qualified-col-unique-where",
+			in:   `@sakila | .payment | .customer_id:amount, .amount:x | unique | .payment.amount | unique | where(.amount > 300) | count`,
+			want: []string{
+				`@sakila | .payment | .customer_id:amount,.amount:x | unique`,
+				`.payment.amount | unique`,
+				`where(.amount>300) | count`,
+			},
+		},
+		{
+			// As above, the other way round: the second unique kept the
+			// subquery's amount column, and the where reads the payment's.
+			name: "unique-col-unique-where-qualified",
+			in:   `@sakila | .payment | .customer_id:amount, .amount:x | unique | .amount | unique | where(.payment.amount > 11) | count`,
+			want: []string{
+				`@sakila | .payment | .customer_id:amount,.amount:x | unique`,
+				`.amount | unique`,
+				`where(.payment.amount>11) | count`,
+			},
+		},
+		{
+			// After a subquery, a column that the unique kept is read the
+			// way it's written, in the same SELECT.
+			name: "unique-col-unique-where",
+			in:   `@sakila | .actor | .first_name, .last_name | unique | .first_name:fn | unique | where(.first_name == "NICK")`,
+			want: []string{
+				`@sakila | .actor | .first_name,.last_name | unique`,
+				`.first_name:fn | unique | where(.first_name=="NICK")`,
+			},
+		},
 	}
 
 	for _, tc := range testCases {

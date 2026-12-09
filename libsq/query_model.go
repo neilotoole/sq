@@ -43,6 +43,13 @@ type queryModel struct {
 	// to the columns that the projection reads.
 	orderAfterProj bool
 
+	// orderMoved is true if the order_by follows the projection only
+	// because the plan moved it there (see alignGroupBy): it's written
+	// between a group_by and the aggregate projection that the group_by
+	// groups. It sorts the groups, on the columns that an order_by before
+	// the projection sorts on: see orderBeforeProj.
+	orderMoved bool
+
 	// groupBeforeProj is true if the group_by precedes the projection in the
 	// pipeline: it refers to the columns that the projection reads, rather
 	// than to the projection's result columns.
@@ -189,6 +196,15 @@ func (qm *queryModel) aliasNames(isInner bool) map[string]string {
 	return aliases
 }
 
+// orderBeforeProj returns true if qm's order_by precedes its projection in
+// the query as written, even if the plan moved it after the projection: see
+// orderMoved. A name that it sorts on is then a column that the projection
+// reads, though a result column takes that name: see shadowedOrderCols and
+// shadowedGroupKeys.
+func (qm *queryModel) orderBeforeProj() bool {
+	return !qm.orderAfterProj || qm.orderMoved
+}
+
 // orderResultCols returns qm's result columns that qm's ordering sorts on,
 // so that a query that reads from qm can sort on them too, or false if qm
 // doesn't select them all. An order_by that follows qm's projection sorts on
@@ -217,7 +233,7 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 	// is the table's column, which the projection must select. Any other
 	// name is a result column of that name, or else the table's column.
 	sc := qm.subqueryCols()
-	beforeProj := len(qm.Cols) > 0 && !qm.orderAfterProj
+	beforeProj := len(qm.Cols) > 0 && qm.orderBeforeProj()
 	var shadowed map[string]string
 	if beforeProj {
 		shadowed = qm.shadowedOrderCols()
@@ -257,11 +273,13 @@ func (qm *queryModel) orderResultColsFromInner() ([]render.OrderCol, bool) {
 	sc := subqueryScope(qm)
 	names := qm.resultNames()
 	aliases := qm.aliasNames(true)
+	groupKeys := qm.shadowedGroupKeys()
 	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
 	for _, term := range qm.OrderBy.Terms() {
 		sel := term.Selector()
 		name, ok := "", false
-		if col, isCol := sel.(*ast.ColSelectorNode); isCol && (qm.orderAfterProj || len(qm.Cols) == 0) {
+		if col, isCol := sel.(*ast.ColSelectorNode); isCol && (qm.orderAfterProj || len(qm.Cols) == 0) &&
+			!groupKeys[col.ColName()] {
 			name, ok = aliases[col.ColName()]
 		}
 		if !ok {
@@ -353,7 +371,6 @@ func (qm *queryModel) shadowedOrderCols() map[string]string {
 		return nil
 	}
 
-	names := qm.resultNames()
 	var quals map[string]string
 	for _, term := range qm.OrderBy.Terms() {
 		sel, ok := term.Selector().(*ast.ColSelectorNode)
@@ -366,11 +383,14 @@ func (qm *queryModel) shadowedOrderCols() map[string]string {
 			continue
 		}
 
-		for i, col := range qm.Cols {
-			if !strings.EqualFold(names[i], sel.ColName()) {
+		for _, col := range qm.Cols {
+			// The name as written: a query that doesn't render as a
+			// subquery doesn't rename a repeated result column name.
+			name := naturalName(col)
+			if !strings.EqualFold(name, sel.ColName()) {
 				continue
 			}
-			if names[i] == sel.ColName() && col.Alias() == "" && selectorColName(col) == sel.ColName() {
+			if name == sel.ColName() && col.Alias() == "" && selectorColName(col) == sel.ColName() {
 				// The result column is the table's column, by its own name.
 				continue
 			}
@@ -411,6 +431,66 @@ func (qm *queryModel) readColTable(name string) string {
 	return tbls[0]
 }
 
+// shadowedGroupKeys returns the names of the group keys that qm's order_by
+// sorts on, and that the name of one of qm's result columns would shadow in
+// ORDER BY. It's the counterpart of shadowedOrderCols for qm that reads from
+// a subquery, and whose order_by the plan moved after the projection: see
+// orderMoved. In
+//
+//	group_by(.customer_id) | order_by(.customer_id) | 1000 - .customer_id:customer_id, count
+//
+// the order_by sorts the groups on the subquery's column, as it does when
+// it's written before the group_by. Any other name is a result column
+// first, as in "group_by(.customer_id) | order_by(.n) | .customer_id, count:n",
+// which sorts on the count. If the subquery's columns aren't known, a name is
+// only taken as one of them if the projection reads a column of that name.
+// A SELECT DISTINCT sorts only on the columns that it selects.
+func (qm *queryModel) shadowedGroupKeys() map[string]bool {
+	if !qm.orderMoved || qm.GroupBy == nil || qm.Inner == nil {
+		return nil
+	}
+
+	sc := subqueryScope(qm)
+	var read map[string]bool
+	if sc.Cols == nil {
+		read = readColNames(qm.Cols)
+	}
+
+	var keys map[string]bool
+	for _, term := range qm.OrderBy.Terms() {
+		sel, ok := term.Selector().(*ast.ColSelectorNode)
+		if !ok {
+			continue
+		}
+
+		name := sel.ColName()
+		sub, isSub, err := sc.ColName(sel)
+		if err != nil || !isSub || (sc.Cols == nil && !read[name]) {
+			continue
+		}
+
+		isKey := slices.ContainsFunc(qm.GroupBy.Children(), func(key ast.Node) bool {
+			got, isCol, keyErr := sc.ColName(key)
+			return keyErr == nil && isCol && got == sub
+		})
+		shadowed := slices.ContainsFunc(qm.Cols, func(col ast.ResultColumn) bool {
+			return strings.EqualFold(naturalName(col), name) &&
+				(col.Alias() != "" || selectorColName(col) != name)
+		})
+		canSort := qm.Distinct == nil
+		if !canSort {
+			_, canSort = qm.resultColOf(sub)
+		}
+		if isKey && shadowed && canSort {
+			if keys == nil {
+				keys = map[string]bool{}
+			}
+			keys[name] = true
+		}
+	}
+	return keys
+}
+
 // canSortOn returns true if qm's ORDER BY can name the column col of the
 // table named tbl, other than by the name of a result column: a SELECT
 // DISTINCT sorts only on the columns that it selects, and a query that
@@ -424,7 +504,16 @@ func (qm *queryModel) canSortOn(tbl, col string) bool {
 
 	if qm.aggregates() {
 		return qm.GroupBy != nil && slices.ContainsFunc(qm.GroupBy.Children(), func(n ast.Node) bool {
-			return selectsTableCol(n, tbl, col)
+			if selectsTableCol(n, tbl, col) {
+				return true
+			}
+
+			// The group key may name the alias of a result column that
+			// selects the table's column, as in ".actor_id:id | group_by(.id)".
+			key, ok := n.(*ast.ColSelectorNode)
+			return ok && slices.ContainsFunc(qm.Cols, func(c ast.ResultColumn) bool {
+				return c.Alias() == key.ColName() && selectsTableCol(c, tbl, col)
+			})
 		})
 	}
 	return true
@@ -459,6 +548,34 @@ func (qm *queryModel) resultColOf(name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// groupsBy returns true if qm groups by each of qm.Inner's columns cols: its
+// ORDER BY can then sort its groups on them, though it doesn't select them.
+func (qm *queryModel) groupsBy(cols []render.OrderCol) bool {
+	if qm.GroupBy == nil {
+		return false
+	}
+
+	sc := subqueryScope(qm)
+	for _, col := range cols {
+		if !slices.ContainsFunc(qm.GroupBy.Children(), func(key ast.Node) bool {
+			if sel, isCol := key.(*ast.ColSelectorNode); isCol && !qm.groupBeforeProj {
+				// A group_by after the projection groups a result column
+				// of that name.
+				if slices.ContainsFunc(qm.Cols, func(c ast.ResultColumn) bool {
+					return strings.EqualFold(naturalName(c), sel.ColName())
+				}) {
+					return false
+				}
+			}
+			got, ok, err := sc.ColName(key)
+			return err == nil && ok && got == col.Name
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // selectsAll returns true if qm selects each of qm.Inner's columns cols.
@@ -607,7 +724,8 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		qm *queryModel
 
 		// lostOrder is an order_by whose ordering didn't reach the outer
-		// query, because a subquery doesn't select its columns.
+		// query, because a subquery doesn't select its columns, or a
+		// grouped query doesn't select or group by them.
 		lostOrder *ast.OrderByNode
 	)
 	for _, chunk := range chunks {
@@ -620,11 +738,13 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 			// The subquery's rows are ordered, and the outer query keeps
 			// that order: a subquery's row order isn't kept by SQL, and a
 			// subquery without a row range doesn't render its ORDER BY. A
-			// SELECT DISTINCT can only sort on columns that it selects, as
-			// can a query that aggregates: it then sorts its groups, as a
-			// single SELECT does.
+			// SELECT DISTINCT can only sort on columns that it selects. A
+			// query that aggregates can only sort on columns that it selects
+			// or groups by: it then sorts its groups, as a single SELECT
+			// does.
 			if cols, ok := inner.orderResultCols(); ok &&
-				((outer.Distinct == nil && !outer.aggregates()) || outer.selectsAll(cols)) {
+				((outer.Distinct == nil && !outer.aggregates()) || outer.selectsAll(cols) ||
+					(outer.Distinct == nil && outer.groupsBy(cols))) {
 				outer.OrderBy = inner.OrderBy
 				outer.orderFromInner = true
 				outer.orderCols = cols
@@ -638,8 +758,10 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 			lostOrder = inner.OrderBy
 		}
 		switch {
-		case outer.aggregates() || (outer.OrderBy != nil && !outer.orderFromInner):
-			// The ordering no longer matters.
+		case (outer.aggregates() && outer.GroupBy == nil) || (outer.OrderBy != nil && !outer.orderFromInner):
+			// The ordering no longer matters: the query returns one row, or
+			// sorts its rows itself. A query that groups its rows returns
+			// its groups in no order.
 			lostOrder = nil
 		case lostOrder != nil && outer.Range != nil:
 			return nil, errz.Errorf(
@@ -735,8 +857,16 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 		return nil, err
 	}
 	if qm.OrderBy != nil && seg != nil {
-		qm.orderAfterProj = slices.Index(a.Segments(), seg) <
-			slices.IndexFunc(a.Segments(), func(s *ast.SegmentNode) bool { return s == qm.OrderBy.Parent() })
+		after := func(segs []*ast.SegmentNode) bool {
+			return slices.Index(segs, seg) <
+				slices.IndexFunc(segs, func(s *ast.SegmentNode) bool { return s == qm.OrderBy.Parent() })
+		}
+		qm.orderAfterProj = after(a.Segments())
+		if orig, isAST := seg.Parent().(*ast.AST); isAST {
+			// The plan moved the order_by after the projection (see
+			// alignGroupBy): in the query as written, it precedes it.
+			qm.orderMoved = qm.orderAfterProj && !after(orig.Segments())
+		}
 	}
 
 	if qm.GroupBy != nil && seg != nil {
