@@ -13,9 +13,11 @@ type ParseError struct {
 	// Input is the original SLQ query text that was being parsed.
 	Input string
 
-	// Issues is one entry per SyntaxError fired by ANTLR. ANTLR's
-	// error-recovery strategy can fire multiple errors per query;
-	// Issues preserves the order they were reported.
+	// Issues has one entry per issue found in Input by the lexer, the
+	// parser, or the checks that follow parsing. There can be several, as
+	// ANTLR's error recovery lets the parse go on after an error. Issues is
+	// sorted by position, so the first, as First returns it, is the one
+	// earliest in Input, and the one the text error format shows.
 	Issues []ParseIssue
 }
 
@@ -117,7 +119,8 @@ func (e *ParseError) Error() string {
 	return strings.Join(parts, "; ")
 }
 
-// First returns the first issue, or nil if Issues is empty.
+// First returns the first issue, the one earliest in Input, or nil if Issues
+// is empty.
 func (e *ParseError) First() *ParseIssue {
 	if e == nil || len(e.Issues) == 0 {
 		return nil
