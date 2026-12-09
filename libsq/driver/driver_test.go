@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1586,26 +1587,46 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 	// DuckDB, ClickHouse and Oracle look the table up in their current schema,
 	// not the source's schema override. With an override of another schema,
 	// not-found isn't NotExistError, because the table may exist there. With
-	// an override that names the current schema, it still is.
+	// an override that names the current schema, it still is. DuckDB ignores
+	// case in a schema name, and Oracle upper-cases it, so on those an
+	// override in another case names the current schema too. ClickHouse
+	// matches case.
+	foldsCase := map[string]bool{sakila.Duck: true, sakila.Ora: true}
 	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora} {
 		t.Run(h+"_schema_override", func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(h)
-			grip := th.Open(src)
+
+			// Open read-only: Windows doesn't allow a DuckDB file to be
+			// opened read-write more than once.
+			open := func(src *source.Source) driver.Grip {
+				grip, err := th.Grips().Open(th.Context, src, driver.ModeReadOnly)
+				require.NoError(t, err)
+				return grip
+			}
+
+			grip := open(src)
 			db, err := grip.DB(th.Context)
 			require.NoError(t, err)
 			current, err := grip.SQLDriver().CurrentSchema(th.Context, db)
 			require.NoError(t, err)
 
-			for _, schema := range []string{current, "sq_no_such_schema"} {
+			overrides := []string{
+				current,
+				strings.ToLower(current),
+				strings.ToUpper(current),
+				"sq_no_such_schema",
+			}
+			for i, override := range overrides {
 				src2 := src.Clone()
-				src2.Handle = src.Handle + "_override_" + strings.ToLower(schema)
-				src2.Schema = schema
+				src2.Handle = src.Handle + "_override_" + strconv.Itoa(i)
+				src2.Schema = override
 				th.Add(src2)
-				_, err = th.Open(src2).TableMetadata(th.Context, tbl)
+				_, err = open(src2).TableMetadata(th.Context, tbl)
 				require.Error(t, err)
-				require.Equal(t, schema == current, errz.Has[*driver.NotExistError](err),
-					"override %q, current %q: %v", schema, current, err)
+				wantNFE := override == current || (foldsCase[h] && strings.EqualFold(override, current))
+				require.Equal(t, wantNFE, errz.Has[*driver.NotExistError](err),
+					"override %q, current %q: %v", override, current, err)
 			}
 		})
 	}

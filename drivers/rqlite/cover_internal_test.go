@@ -135,6 +135,13 @@ func TestBatchStatementError(t *testing.T) {
 	require.ErrorContains(t, err, "statement 1/2 failed")
 	require.False(t, errz.Has[*driver.NotExistError](err))
 
+	// A failed request whose text has the statement error's form: only a
+	// statement error from the server is a missing table.
+	plainErr := errors.New("no such table: orders")
+	err = batchStatementError([]gorqlite.WriteResult{{Err: plainErr}}, plainErr, 2)
+	require.ErrorContains(t, err, "statement 1/2 failed")
+	require.False(t, errz.Has[*driver.NotExistError](err))
+
 	require.NoError(t, batchStatementError([]gorqlite.WriteResult{{}, {}}, nil, 2))
 }
 

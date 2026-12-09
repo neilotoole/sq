@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,9 +39,8 @@ func TestTableMetadata_SchemaOverride(t *testing.T) {
 		Schema:   "reporting",
 	}
 	th.Add(src)
-	grip := th.Open(src)
 
-	md, err := grip.TableMetadata(th.Context, "orders")
+	md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
 	require.Error(t, err)
 	require.Nil(t, md)
 	require.False(t, errz.Has[*driver.NotExistError](err),
@@ -51,13 +51,23 @@ func TestTableMetadata_SchemaOverride(t *testing.T) {
 	src2.Handle = "@no_override"
 	src2.Schema = ""
 	th.Add(src2)
-	_, err = th.Open(src2).TableMetadata(th.Context, "orders")
+	_, err = openReadOnly(t, th, src2).TableMetadata(th.Context, "orders")
 	require.True(t, errz.Has[*driver.NotExistError](err))
+}
+
+// openReadOnly opens src read-only. The tests in this file open the same file
+// from more than one source, which Windows allows only read-only.
+func openReadOnly(t *testing.T, th *testh.Helper, src *source.Source) driver.Grip {
+	t.Helper()
+	grip, err := th.Grips().Open(th.Context, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	return grip
 }
 
 // TestTableMetadata_SchemaOverrideIsDefault verifies that a schema override
 // that names the schema the lookup searches anyway doesn't stop a missing
-// table being reported as driver.NotExistError.
+// table being reported as driver.NotExistError. DuckDB ignores case in a
+// schema name, so "MAIN" names the schema main too.
 func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 	dbPath := filepath.Join(tu.TempDir(t), "override_default.duckdb")
 	rawDB, err := sql.Open("duckdb", dbPath)
@@ -67,14 +77,16 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 	require.NoError(t, rawDB.Close())
 
 	th := testh.New(t)
-	src := &source.Source{
-		Handle:   "@override_default",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
-		Schema:   "main",
-	}
-	th.Add(src)
+	for i, override := range []string{"main", "MAIN"} {
+		src := &source.Source{
+			Handle:   "@override_default_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + dbPath,
+			Schema:   override,
+		}
+		th.Add(src)
 
-	_, err = th.Open(src).TableMetadata(th.Context, "does_not_exist")
-	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "does_not_exist")
+		require.True(t, errz.Has[*driver.NotExistError](err), "override %q: %v", override, err)
+	}
 }
