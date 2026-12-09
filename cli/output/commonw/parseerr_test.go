@@ -765,9 +765,6 @@ func TestRenderParseError_Tabs(t *testing.T) {
 // query with tabs is the same as for the query with the spaces they expand
 // to: each token keeps its color after a tab.
 func TestRenderParseError_TabsColorized(t *testing.T) {
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = true })
-
 	render := func(input string, span ast.Span) string {
 		pe := &ast.ParseError{
 			Input:  input,
@@ -788,9 +785,6 @@ func TestRenderParseError_TabsColorized(t *testing.T) {
 // span that starts with a combining mark is highlighted from the character
 // the mark is drawn on, as the caret marks it.
 func TestRenderParseError_MarkSpanColorized(t *testing.T) {
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = true })
-
 	pe := &ast.ParseError{
 		Input:  "@q | .\r\u0301\b",
 		Issues: []ast.ParseIssue{{Line: 1, Span: &ast.Span{Start: 7, Stop: 8}, Token: "x", Msg: "unexpected 'x'"}},
