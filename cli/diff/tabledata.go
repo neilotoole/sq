@@ -1139,7 +1139,7 @@ type dbResults struct {
 	// collateByKey waits for opened via waitOpen, so it reads recMeta safely (the
 	// close happens-before the receive). Both paths also use opened to tell the
 	// end of the data from a query that returned without invoking Open: next and
-	// waitOpen then return the query's error (see errNotOpened).
+	// waitOpen then return an error (see errNotOpened).
 	opened chan struct{}
 
 	// peer is the other side's dbResults, if set by pairResults. While next,

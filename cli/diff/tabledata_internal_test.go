@@ -906,8 +906,9 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 // that waitOpen, and next, report the error of a query that failed before it
 // invoked Open, as a diff's query does if its first row fails to scan, and
 // report that a query that returned without error, but without invoking Open,
-// returned no results. When the query has returned, the channels of next and
-// waitOpen are ready together, so each case is repeated. See #1602.
+// returned no results. When a query that invoked Open has returned, the
+// channels of next and waitOpen are ready together, so each case is repeated.
+// See #1602.
 func TestDBResultsNext(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id")}
 	errQuery := errz.New("query failed")
@@ -916,7 +917,7 @@ func TestDBResultsNext(t *testing.T) {
 		name     string
 		recs     []record.Record
 		queryErr error
-		noOpen   bool // The query failed before it invoked Open.
+		noOpen   bool // The query returned without invoking Open.
 	}{
 		{name: "success", recs: []record.Record{{int64(1)}, {int64(2)}}},
 		{name: "success_empty"},
