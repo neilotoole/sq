@@ -27,7 +27,7 @@ import (
 // decimal and coerces the float value in its record munge (#853). ClickHouse is
 // skipped (see below) for an insert-pipeline limitation.
 func TestQuery_sum_floatColumn(t *testing.T) {
-	for _, handle := range sakila.SQLLatest() {
+	for _, handle := range sakila.SQLAll() {
 		t.Run(handle, func(t *testing.T) {
 			tu.SkipShort(t, true)
 

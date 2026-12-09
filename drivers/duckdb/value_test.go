@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestRecordMeta_TypeSpectrum exercises every branch in
@@ -30,7 +31,7 @@ import (
 // kind and values through the shared typetest harness; this test covers the
 // runtime value-munging path for this file's types.
 func TestRecordMeta_TypeSpectrum(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	dbPath := filepath.Join(dir, "type_test.duckdb")
 
 	ddl, err := os.ReadFile("testdata/type_test.ddl")
@@ -252,7 +253,7 @@ func TestOpen_Memory(t *testing.T) {
 // Windows CI runner; the loaded-set check catches a return of that
 // eagerness deterministically, without a wall-clock bound.
 func TestConcurrentOpen(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	th := testh.New(t)
 	probe := &source.Source{
 		Handle:   "@conc_probe",

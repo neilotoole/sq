@@ -119,7 +119,7 @@ func TestSmoke(t *testing.T) {
 // (e.g., BLOB, BYTEA, VARBINARY), and data insertion via the batch insert
 // mechanism with proper binary encoding.
 func TestCreateTable_bytes(t *testing.T) {
-	for _, handle := range sakila.SQLLatest() {
+	for _, handle := range sakila.SQLAll() {
 		t.Run(handle, func(t *testing.T) {
 			th, src, _, _, _ := testh.NewWith(t, handle)
 
@@ -162,7 +162,7 @@ func TestCreateTable_bytes(t *testing.T) {
 func TestOutputRaw(t *testing.T) {
 	t.Parallel()
 
-	for _, handle := range sakila.SQLLatest() {
+	for _, handle := range sakila.SQLAll() {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 

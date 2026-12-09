@@ -51,24 +51,37 @@ func (in *Inspector) FindNodes(typ reflect.Type) []Node {
 	return nodes
 }
 
-// FindHandles returns all handles mentioned in the AST.
+// FindHandles returns every source handle mentioned in the AST, in query
+// order, with duplicate mentions removed (the first is kept). It includes
+// a bare handle (@sakila), the handle of a table selector (@sakila.actor),
+// and the handle of a join target table (join(@sakila.film, ...)).
 func (in *Inspector) FindHandles() []string {
 	var handles []string
-
-	if err := walkWith(in.ast, typeHandleNode, func(_ *Walker, node Node) error {
-		handles = append(handles, node.Text())
-		return nil
-	}); err != nil {
-		panic(err)
+	add := func(h string) {
+		if h != "" {
+			handles = append(handles, h)
+		}
 	}
 
-	if err := walkWith(in.ast, typeTblSelectorNode, func(_ *Walker, node Node) error {
-		n, _ := node.(*TblSelectorNode)
-		if n.handle != "" {
-			handles = append(handles, n.handle)
-		}
-		return nil
-	}); err != nil {
+	err := NewWalker(in.ast).
+		AddVisitor(typeHandleNode, func(_ *Walker, node Node) error {
+			add(node.(*HandleNode).Handle())
+			return nil
+		}).
+		AddVisitor(typeTblSelectorNode, func(_ *Walker, node Node) error {
+			add(node.(*TblSelectorNode).Handle())
+			return nil
+		}).
+		AddVisitor(typeJoinNode, func(_ *Walker, node Node) error {
+			// The join's target table is not a child node, so the
+			// TblSelectorNode visitor doesn't see it.
+			if tbl := node.(*JoinNode).Table(); tbl != nil {
+				add(tbl.Handle())
+			}
+			return nil
+		}).
+		Walk()
+	if err != nil {
 		panic(err)
 	}
 

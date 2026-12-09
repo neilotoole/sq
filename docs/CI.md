@@ -34,6 +34,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | DB integration (scheduled) | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch      | Every engine at bookends nightly, every version weekly, with coverage | nothing                                           |
 | DB integration (PR)        | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)                                |
 | Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                                           |
+| Fuzz                       | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                     | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                           |
 | CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                                           |
 | CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                           |
 | Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on eight platforms (eleven legs)       | nothing (post-publish canary)                     |
@@ -108,6 +109,7 @@ All times UTC.
 
 | Time                      | Workflow                   | What                                                                          |
 | ------------------------- | -------------------------- | ----------------------------------------------------------------------------- |
+| 02:41 Sunday              | Fuzz                       | each `libsq` fuzz target for five minutes                                     |
 | 04:00 daily except Monday | DB integration (scheduled) | every engine at bookends, with coverage to Codecov                            |
 | 05:00 Monday              | DB integration (scheduled) | every engine at every version, with coverage                                  |
 | 06:23 Tuesday             | Dev Container              | build image; run gen, lint, `-short` tests                                    |
@@ -185,8 +187,9 @@ it against a release tag; against a branch it starts and skips every job.
 - `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. `FULL_RUN` is true on
   schedule, on `v*` tags and on dispatch; otherwise the run passes `-short`, which skips tests
   marked with `tu.SkipShort` (large-fixture ingest and other slow tests). Tests against the
-  external engines are gated separately: `testh.Helper.Source` skips them whenever the engine's
-  `SQ_TEST_SRC__*` envar is unset, regardless of `-short`.
+  external engines are gated by `testh.Helper.Source`, which skips them under `-short`, and also
+  whenever the engine's `SQ_TEST_SRC__*` envar is unset. `test-nix` sets no such envar, so the
+  external engines only run in the [DB integration](#db-integration) workflow.
   Output goes through `tparse` for a sorted summary. The `macos-15` leg also checks the minimum
   macOS version pin (see [Minimum macOS version](#minimum-macos-version)).
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP test fixtures are otherwise served from
@@ -484,7 +487,9 @@ runs that tag's own, older workflow.
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
 on eight platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
 Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq version` reports the
-tag. The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+tag. The `install.sh` jobs run the `install.sh` attached to the tag's release, the file
+`sq.io/install.sh` serves once that release is the latest (see
+[`docs/RELEASING.md`](./RELEASING.md#installsh)). The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
 Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
 check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
 which Homebrew's maintainers bump some time after the release. Void Linux, Nix and Scoop are the
@@ -521,6 +526,7 @@ blocked release. A manual dispatch runs every job.
   provenance and an SPDX SBOM on both registries, verified in the same job that pushes them.
   See [Channels](#channels).
 - **Coverage**: see [Coverage](#coverage).
+- **Fuzzing**: see [Fuzzing](#fuzzing).
 
 ## Coverage
 
@@ -559,6 +565,53 @@ never a gate and never runs on PRs: the Codecov checks are informational.
 - **Code built only for other platforms.** Coverage runs on Linux, where files such as
   `libsq/core/termz/termz_windows.go` are not compiled. They are absent from the report rather
   than counted as missed.
+
+## Fuzzing
+
+The `libsq` functions that parse user-supplied strings have Go native fuzz tests (`testing.F`,
+[#1537](https://github.com/neilotoole/sq/issues/1537)). `libsq` is meant to be usable as a
+library, so these parsers must return a result or an error for any input string, never panic or
+hang. Each target checks that, plus the function's own invariants:
+
+| Package                 | Target                   | Checks, beyond no panic                                                              |
+| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------ |
+| `libsq/ast`             | `FuzzParse`              | SLQ: an AST or an error; the `Inspector` queries libsq runs on a parsed query        |
+| `libsq/ast`             | `FuzzParseCatalogSchema` | `catalog.schema` round-trips when re-quoted                                          |
+| `libsq/ast`             | `FuzzJoinQueryArgs`      | joining query args matches re-lexing the whole query for each arg                    |
+| `libsq/source/location` | `FuzzParse`              | no password or secret query value in `Parse` errors or in redacted output            |
+| `libsq/source`          | `FuzzHandle`             | validators agree; specific diagnoses; `ParseTableHandle` output round-trips          |
+| `libsq/source`          | `FuzzSuggestHandle`      | the handle suggested for any location is valid and not taken                         |
+| `libsq/core/secret`     | `FuzzPlaceholders`       | `${scheme:path}` parsers agree; `Escape` round-trips and yields no placeholders      |
+| `libsq/core/secret`     | `FuzzExpand`             | fails exactly on parse errors; a resolved userinfo value survives URL parsing intact |
+| `libsq/core/stringz`    | `FuzzStringLiteral`      | SLQ string literal encoding round-trips                                              |
+| `libsq/core/stringz`    | `FuzzParseBool`          | round-trips                                                                          |
+| `libsq/core/timez`      | `FuzzParseTime`          | round-trips; `ParseDateOrTimestampUTC` agrees with the parser it delegates to        |
+| `libsq/core/datasize`   | `FuzzParseString`        | round-trips; `Opt.Process` accepts exactly what `ParseString` accepts                |
+| `libsq/core/options`    | `FuzzOptProcess`         | `Get` agrees on raw and processed values; processing again changes nothing           |
+
+Each target sits next to the table test it is seeded from, sharing that test's case table, so
+`go test` runs every seed as an ordinary test case on every PR. Only the scheduled **Fuzz**
+workflow (`fuzz.yml`, Sunday 02:41 UTC) runs the fuzzing engine: [`scripts/fuzz.sh`](../scripts/fuzz.sh)
+finds every `Fuzz*` under `./libsq` with `go test -list` (skipping the vendored go-udiff copy)
+and runs each for five minutes. The engine's corpus of interesting inputs (`GOCACHE/fuzz`) is
+cached between runs, so each week continues where the last left off. It is saved even when a
+target fails. A manual dispatch takes the time per target as an input; targets run one after
+another, so the whole run takes that times the number of targets.
+
+`make fuzz` runs the same script locally, one minute per target; `FUZZTIME=10s make fuzz`
+shortens it. To fuzz one target:
+
+```sh
+go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 2m ./libsq/ast
+```
+
+When a target fails, Go writes the input to `<package>/testdata/fuzz/<FuzzName>/`, and the
+workflow uploads the new files as the `fuzz-failures` artifact. Copy the file into the same path
+in a checkout and `go test` on that package reproduces the failure. Fix the bug and commit the
+file with the fix: from then on it runs as a regression case in every `go test`.
+
+To add a target, put the `Fuzz*` function in the package that owns the parser, next to its table
+test, and seed it from that table. The script and the workflow pick it up without changes.
 
 ## Site CI
 

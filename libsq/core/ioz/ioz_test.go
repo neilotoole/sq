@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestMarshalYAML(t *testing.T) {
@@ -55,7 +56,7 @@ func TestDelayReader(t *testing.T) {
 func TestWriteToFile(t *testing.T) {
 	const val = `In Xanadu did Kubla Khan a stately pleasure dome decree`
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 
 	fp := filepath.Join(dir, "not_existing_intervening_dir", "test.txt")
 	written, err := ioz.WriteToFile(ctx, fp, strings.NewReader(val))

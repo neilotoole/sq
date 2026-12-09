@@ -221,18 +221,26 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
-	// Open the destination read-write. Open order no longer matters: each
-	// open states its mode explicitly, and the cache keys by handle+mode.
-	destGrip, err := grips.Open(ctx, destSrc, driver.ModeReadWrite)
+	// A destination that isn't embedded SQL (SQLite, DuckDB) is opened here,
+	// before the source, and an embedded SQL one only once the query has
+	// scanned its first row.
+	// See newInsertDestOpener.
+	//
+	// Note: We don't need to worry about closing the grips because they are
+	// closed by grips.Close, which is invoked by ru.Close, and ru is closed
+	// further up the stack.
+	openDest, err := newInsertDestOpener(ctx, grips, destSrc)
 	if err != nil {
 		return err
 	}
 
 	// The source is read: open it read-only so inserting from a read-only
 	// source works. Two exceptions: a self-insert (fromSrc shares destSrc's
-	// handle) opens read-write so it reuses destGrip (DuckDB can't open one
-	// file read-only and read-write at once); and --readonly forces an
-	// explicit read-only open.
+	// handle) opens read-write so that it and the destination share one
+	// cached grip (DuckDB can't open one file read-only and read-write at
+	// once); and --readonly forces an explicit read-only open. A self-insert
+	// from a SQLite file that doesn't exist creates the file here, even if
+	// the query then fails: see execSLQInsert.
 	srcMode := driver.ModeReadOnly
 	switch {
 	case fromSrc.Handle == destSrc.Handle:
@@ -246,13 +254,9 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
-	// Note: We don't need to worry about closing fromGrip and
-	// destGrip because they are closed by grips.Close, which
-	// is invoked by ru.Close, and ru is closed further up the
-	// stack.
-	inserter := libsq.NewDBWriter(
+	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
-		destGrip,
+		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
 		libsq.DBWriterCreateTableIfNotExistsHook(destTbl),

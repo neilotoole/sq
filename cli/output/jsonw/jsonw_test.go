@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // reANSI matches any ANSI color/reset escape sequence.
@@ -530,7 +531,7 @@ func TestJSONRoundtrip(t *testing.T) {
 			src := th.Source(sakila.SL3)
 
 			// Create a temp file path for the JSON output
-			jsonPath := filepath.Join(t.TempDir(), "actor_roundtrip"+tc.ext)
+			jsonPath := filepath.Join(tu.TempDir(t), "actor_roundtrip"+tc.ext)
 
 			// Step 1: Query .actor table and write to JSON file
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)

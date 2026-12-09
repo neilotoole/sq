@@ -671,12 +671,14 @@ func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 
 	// Filter virtual tables out of the m.type='table' set: their
 	// pragma_foreign_key_list may error on some VTAB modules and they
-	// can't carry FK constraints anyway.
+	// can't carry FK constraints anyway. Internal "sqlite_" tables are
+	// filtered too; "_" is escaped, because in LIKE it matches any
+	// character, which would also drop user tables such as "sqlite1data".
 	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", fkl."to", fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
 WHERE m.type = 'table'
-  AND m.name NOT LIKE 'sqlite_%'
+  AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
   AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
   AND fkl."table" = ?
 ORDER BY m.name, fkl.id, fkl.seq`

@@ -1,0 +1,349 @@
+package diff_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/diff"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/tuning"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// TestExecTableDiff_OneSideListingFails verifies a table diff when fetching
+// one source's table names fails, and the other's succeeds. The failure on one
+// side must not discard what the other side's table names say: a listed table
+// that can't be read is still an error. And on the side whose table names are
+// unknown, a table that isn't found can't be told apart from a listed table
+// that can't be read, so the error from fetching the table names is reported,
+// rather than diffing the table as empty. A table that is found on that side
+// is diffed as usual, and so is a table that is confirmed absent on the other
+// side. See #1563.
+//
+// The left source has a SQLite view, broken, whose underlying table was
+// dropped, and a table t with one row. The right source has an empty table,
+// empty, and a table t with two other rows, so t differs in data and in row
+// count.
+func TestExecTableDiff_OneSideListingFails(t *testing.T) {
+	const (
+		handleA = "@onelist_a"
+		handleB = "@onelist_b"
+	)
+
+	testCases := []struct {
+		name      string
+		modes     diff.Modes
+		failFor   string // the handle whose table names can't be fetched
+		tbl1      string // handleA.tbl1, or handleB.tbl1 if reversed
+		tbl2      string
+		reversed  bool
+		wantErr   string // empty means no error, and differences found
+		wantDiffs bool
+	}{
+		{
+			name:    "data_other_side_fails",
+			modes:   diff.Modes{Data: true},
+			failFor: handleB, tbl1: "broken", tbl2: "empty",
+			wantErr: "matches a table in source metadata",
+		},
+		{
+			name:    "data_other_side_fails_reversed",
+			modes:   diff.Modes{Data: true},
+			failFor: handleB, tbl1: "empty", tbl2: "broken", reversed: true,
+			wantErr: "matches a table in source metadata",
+		},
+		{
+			name:    "data_same_side_fails",
+			modes:   diff.Modes{Data: true},
+			failFor: handleA, tbl1: "broken", tbl2: "empty",
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
+		},
+		{
+			name:    "data_same_side_fails_absent",
+			modes:   diff.Modes{Data: true},
+			failFor: handleA, tbl1: "nope", tbl2: "t",
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
+		},
+		{
+			name:    "data_other_side_fails_absent",
+			modes:   diff.Modes{Data: true},
+			failFor: handleB, tbl1: "nope", tbl2: "t",
+			wantDiffs: true,
+		},
+		{
+			name:    "data_same_side_fails_found",
+			modes:   diff.Modes{Data: true},
+			failFor: handleA, tbl1: "t", tbl2: "t",
+			wantDiffs: true,
+		},
+		{
+			name:    "schema_other_side_fails",
+			modes:   diff.Modes{Schema: true, RowCount: true},
+			failFor: handleB, tbl1: "broken", tbl2: "empty",
+			wantErr: "matches a table in source metadata",
+		},
+		{
+			name:    "schema_same_side_fails",
+			modes:   diff.Modes{Schema: true, RowCount: true},
+			failFor: handleA, tbl1: "broken", tbl2: "empty",
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
+		},
+		{
+			name:    "schema_same_side_fails_absent",
+			modes:   diff.Modes{Schema: true, RowCount: true},
+			failFor: handleA, tbl1: "nope", tbl2: "t",
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
+		},
+		{
+			name:    "schema_other_side_fails_absent",
+			modes:   diff.Modes{Schema: true, RowCount: true},
+			failFor: handleB, tbl1: "nope", tbl2: "t",
+			wantDiffs: true,
+		},
+		{
+			name:    "schema_same_side_fails_found",
+			modes:   diff.Modes{Schema: true, RowCount: true},
+			failFor: handleA, tbl1: "t", tbl2: "t",
+			wantDiffs: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) *source.Source {
+				src := &source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc(handleA,
+				"CREATE TABLE gone (v INTEGER)",
+				"CREATE VIEW broken AS SELECT * FROM gone",
+				"DROP TABLE gone",
+				"CREATE TABLE t (v INTEGER)",
+				"INSERT INTO t VALUES (1)",
+			)
+			srcB := newSrc(handleB,
+				"CREATE TABLE empty (v INTEGER)",
+				"CREATE TABLE t (v INTEGER)",
+				"INSERT INTO t VALUES (2), (3)",
+			)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			ru := th.Run()
+			require.NoError(t, cli.FinishRunInit(ctx, ru))
+			require.NoError(t, ru.Config.Collection.Add(srcA))
+			require.NoError(t, ru.Config.Collection.Add(srcB))
+			ru.Out = &bytes.Buffer{}
+
+			pr := output.NewPrinting()
+			modes := tc.modes
+			cfg := &diff.Config{
+				Run:         ru,
+				Modes:       &modes,
+				Lines:       3,
+				Printing:    pr,
+				Colors:      diffdoc.NewColors(),
+				Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
+			}
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+
+			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
+				if handle == tc.failFor {
+					return nil, errz.Errorf("injected failure fetching table names for %s", handle)
+				}
+				return ru.MDCache.TableNames(ctx, handle)
+			})
+
+			src1, src2 := srcA, srcB
+			if tc.reversed {
+				src1, src2 = srcB, srcA
+			}
+
+			hasDiffs, err := diff.ExecTableDiff(ctx, cfg, src1, tc.tbl1, src2, tc.tbl2)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			if tc.wantErr != "" {
+				require.Error(t, err, "diff must not pass as finding no differences")
+				require.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDiffs, hasDiffs)
+		})
+	}
+}
+
+// TestExecTableDiff_HealthyFetchesNoTableNames verifies that a table diff of
+// tables that are found, and have metadata, doesn't fetch the sources' table
+// names. They're needed only to tell a missing table from a listed table that
+// can't be read, and fetching them costs a catalog query per source, which can
+// be slow. See #1563.
+func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
+	testCases := []struct {
+		name  string
+		modes diff.Modes
+	}{
+		{name: "schema", modes: diff.Modes{Schema: true, RowCount: true}},
+		{name: "data", modes: diff.Modes{Data: true}},
+		{name: "all", modes: diff.Modes{Schema: true, RowCount: true, Data: true}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			// The tables differ in data and in row count, so that each mode
+			// finds differences.
+			newSrc := func(handle string, rows int) *source.Source {
+				src := &source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				th.ExecSQL(src, "CREATE TABLE t (v INTEGER)")
+				for i := range rows {
+					th.ExecSQL(src, fmt.Sprintf("INSERT INTO t VALUES (%d)", 10*rows+i))
+				}
+				return src
+			}
+			srcA := newSrc("@healthy_a", 1)
+			srcB := newSrc("@healthy_b", 2)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			ru := th.Run()
+			require.NoError(t, cli.FinishRunInit(ctx, ru))
+			require.NoError(t, ru.Config.Collection.Add(srcA))
+			require.NoError(t, ru.Config.Collection.Add(srcB))
+			ru.Out = &bytes.Buffer{}
+
+			pr := output.NewPrinting()
+			modes := tc.modes
+			cfg := &diff.Config{
+				Run:         ru,
+				Modes:       &modes,
+				Lines:       3,
+				Printing:    pr,
+				Colors:      diffdoc.NewColors(),
+				Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
+			}
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+
+			var fetches atomic.Int32
+			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
+				fetches.Add(1)
+				return ru.MDCache.TableNames(ctx, handle)
+			})
+
+			hasDiffs, err := diff.ExecTableDiff(ctx, cfg, srcA, "t", srcB, "t")
+			require.NoError(t, err)
+			require.True(t, hasDiffs)
+			require.Equal(t, int32(0), fetches.Load(), "table names must not be fetched")
+		})
+	}
+}
+
+// TestExecTableDiff_InterruptedListingReturnsCause verifies that when a diff
+// fails while another of its differs is fetching a source's table names, the
+// fetch is interrupted, and the diff returns the failure, rather than waiting
+// for the fetch, or reporting the interrupted fetch as the error. See #1563.
+//
+// With --all, the schema and data differs run concurrently. The left source
+// has no table v, so the schema differ fetches the left source's table names,
+// which stalls until the fetch's context is canceled. The right source's v is
+// a SQLite view whose second row fails with an integer overflow: reading its
+// metadata succeeds, but its data query fails at once, which cancels the diff.
+func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
+	const stall = 10 * time.Second
+
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+
+	newSrc := func(handle string, stmts ...string) *source.Source {
+		src := &source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		for _, stmt := range stmts {
+			th.ExecSQL(src, stmt)
+		}
+		return src
+	}
+	srcA := newSrc("@stall_a", "CREATE TABLE keep (v INTEGER)")
+	srcB := newSrc("@stall_b",
+		"CREATE TABLE t (v INTEGER)",
+		"INSERT INTO t VALUES (1), (2)",
+		"CREATE VIEW v AS SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
+	)
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	ru := th.Run()
+	require.NoError(t, cli.FinishRunInit(ctx, ru))
+	require.NoError(t, ru.Config.Collection.Add(srcA))
+	require.NoError(t, ru.Config.Collection.Add(srcB))
+	ru.Out = &bytes.Buffer{}
+
+	pr := output.NewPrinting()
+	cfg := &diff.Config{
+		Run:         ru,
+		Modes:       &diff.Modes{Schema: true, RowCount: true, Data: true},
+		Lines:       3,
+		Printing:    pr,
+		Colors:      diffdoc.NewColors(),
+		Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
+	}
+	cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+
+	diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
+		if handle == srcA.Handle {
+			select {
+			case <-ctx.Done():
+				return nil, errz.Err(context.Cause(ctx))
+			case <-time.After(stall):
+			}
+		}
+		return ru.MDCache.TableNames(ctx, handle)
+	})
+
+	start := time.Now()
+	_, err := diff.ExecTableDiff(ctx, cfg, srcA, "v", srcB, "v")
+	elapsed := time.Since(start)
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err)
+	require.Less(t, elapsed, stall/2, "the diff must not wait for the stalled fetch")
+	require.Contains(t, err.Error(), "integer overflow")
+	require.NotContains(t, err.Error(), "listing the tables")
+	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+}

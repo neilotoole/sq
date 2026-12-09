@@ -8,6 +8,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // ExecTableDiff is the entrypoint to diff two tables, src1.table1 and
@@ -19,7 +20,9 @@ import (
 // table. If the table exists in neither source, an error is returned: there's
 // nothing to compare, and the diff mustn't pass as finding no differences.
 // Likewise, if a table is listed by its source's metadata, but its data query
-// fails as not found, an error is returned.
+// or its table metadata fails as not found, an error is returned. The same
+// applies if a table isn't found, and its source's table names couldn't be
+// fetched to tell whether the table is absent.
 //
 // Contrast with [ExecSourceDiff], which diffs two sources.
 func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
@@ -33,18 +36,35 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs []*diffdoc.Differ
 	)
 
+	listed := tableListingPair(cfg, src1, table1, src2, table2)
+
 	// Without a data diff, nothing queries the tables, so check here that the
-	// table exists in at least one source. The metadata cache returns nil
-	// metadata, and no error, for a table that doesn't exist. Any other error is
-	// left to the differs below, which fetch the same (cached) metadata.
+	// table exists in at least one source, and that each side's table either
+	// has metadata or is absent. The metadata cache returns nil metadata, and
+	// no error, for a table that isn't found. Any other error is returned here:
+	// fetching the pair again in the differs below would retry a fetch that
+	// the failure canceled, and wait for it.
 	//
 	// With a data diff, the data queries decide instead (see diffTableData),
 	// because a relation can be queryable without table metadata: SQLite's
 	// sqlite_schema, for example.
 	if !elems.Data {
 		md1, md2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2)
-		if mdErr == nil && md1 == nil && md2 == nil {
+		if mdErr != nil {
+			return false, mdErr
+		}
+		if md1 == nil && md2 == nil && listed.left.absent(ctx) && listed.right.absent(ctx) {
 			return false, errTableNotFoundEither(td1, td2)
+		}
+		if md1 == nil {
+			if err = errTableNoMeta(ctx, td1, listed.left); err != nil {
+				return false, err
+			}
+		}
+		if md2 == nil {
+			if err = errTableNoMeta(ctx, td2, listed.right); err != nil {
+				return false, err
+			}
 		}
 	}
 
@@ -54,12 +74,11 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 			getBufFactory(cfg),
 		)
 		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, _ func(error)) {
-			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, doc)
+			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, listed, doc)
 		}))
 	}
 
 	if elems.Data {
-		listed := tableListingPair(ctx, cfg, src1, table1, src2, table2)
 		differ := differForTableData(cfg, false, td1, td2, listed)
 		differs = append(differs, differ)
 	}
@@ -67,30 +86,71 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	return diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
 }
 
-// tableListingPair reports whether src1's metadata lists table1, and whether
-// src2's lists table2. If the table names can't be fetched, both tables are
-// reported as unlisted, so that a table that isn't found is treated as empty,
-// as for a table that only one source has.
+// tableListingPair returns what src1's metadata says about table1, and what
+// src2's says about table2. Neither is fetched yet: each side fetches its
+// source's table names the first time it's needed, so that a diff of tables
+// that are found and have metadata never fetches them. Each side is fetched
+// separately: if the fetch fails for one source, that side is
+// [listingUnknown], with the error from the fetch, and the other side is still
+// determined from its source's table names.
 //
-// Names are matched ignoring ASCII case (see [equalFoldASCII]). Some engines,
-// such as SQLite and DuckDB, resolve a table name case-insensitively even when
-// it's quoted, so "broken" names a listed view "Broken". On an engine that
-// resolves names exactly, a name that differs from a listed table only in
-// ASCII case is also treated as listed: if it isn't found, that's reported as
-// an error, rather than diffing the table as empty.
-func tableListingPair(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
+// A name is matched the way the source's engine resolves it: see
+// [foldsTableNameCase].
+func tableListingPair(cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
-	tbls1, tbls2, err := cfg.Run.MDCache.TableNamesPair(ctx, src1, src2)
-	if err != nil {
-		lg.FromContext(ctx).Warn("Diff: could not fetch table names; treating tables as unlisted",
-			lga.Left, src1.Handle, lga.Right, src2.Handle, lga.Err, err)
-		return tableListing{}
-	}
-
 	return tableListing{
-		left:  containsFoldASCII(tbls1, table1),
-		right: containsFoldASCII(tbls2, table2),
+		left:  newSideListing(cfg, src1, table1),
+		right: newSideListing(cfg, src2, table2),
+	}
+}
+
+// newSideListing returns a [sideListing] that fetches what src's metadata
+// says about table the first time it's needed, with the context of the
+// differ that needs it.
+func newSideListing(cfg *Config, src *source.Source, table string) *sideListing {
+	return &sideListing{fetch: func(ctx context.Context) (listing, error) {
+		return tableListingOf(ctx, cfg, src, table)
+	}}
+}
+
+// tableListingOf reports what src's metadata says about table: see
+// [tableListingPair]. If src's table names can't be fetched, it returns
+// [listingUnknown] and the error.
+func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string) (listing, error) {
+	names, err := cfg.tableNames(ctx, src.Handle)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Diff: could not fetch table names; table listing is unknown",
+			lga.Src, src.Handle, lga.Table, table, lga.Err, err)
+		return listingUnknown, err
+	}
+	if foldsTableNameCase(src.Type) {
+		if containsFoldASCII(names, table) {
+			return listingPresent, nil
+		}
+	} else if slices.Contains(names, table) {
+		return listingPresent, nil
+	}
+	return listingAbsent, nil
+}
+
+// foldsTableNameCase reports whether the engine of driver type typ resolves a
+// table name ignoring ASCII case, even when the name is quoted. SQLite, rqlite
+// and DuckDB do, so "broken" names a listed view "Broken", and a table diff
+// matches the name against the source's table names ignoring ASCII case (see
+// [equalFoldASCII]).
+//
+// Other engines resolve a quoted name exactly (Postgres, Oracle, ClickHouse),
+// or depend on server configuration (MySQL, SQL Server), so the name must
+// match a listed name exactly. Otherwise, on Postgres, "ACTOR" would match a
+// listed "actor", although no table "ACTOR" exists, and diffing it would be
+// reported as an error rather than as a missing table.
+func foldsTableNameCase(typ drivertype.Type) bool {
+	switch typ { //nolint:exhaustive
+	case drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB:
+		return true
+	default:
+		return false
 	}
 }
 
