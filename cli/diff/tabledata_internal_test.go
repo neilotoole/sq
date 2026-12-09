@@ -902,9 +902,11 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 
 // TestDBResultsNext verifies that dbResults.next returns every record the
 // query sent before it reports the query's error, and treats a closed record
-// channel as the end of the data only if the query succeeded. When the query
-// has returned, both of next's channels are ready, so each case is repeated.
-// See #1602.
+// channel as the end of the data only if the query succeeded. It also verifies
+// that waitOpen reports the error of a query that failed before it invoked
+// Open, as a key-aware diff's query does if its first row fails to scan. When
+// the query has returned, the channels of next and waitOpen are ready
+// together, so each case is repeated. See #1602.
 func TestDBResultsNext(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id")}
 	errQuery := errz.New("query failed")
@@ -935,6 +937,17 @@ func TestDBResultsNext(t *testing.T) {
 					close(recCh)
 				}
 				rs.finish(tc.queryErr)
+
+				// The deadline makes a waitOpen that misses the query's return
+				// fail the test, rather than hang it.
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				err := rs.waitOpen(ctx, nil)
+				cancel()
+				if tc.noOpen {
+					require.ErrorIs(t, err, tc.queryErr)
+					continue
+				}
+				require.NoError(t, err)
 
 				for _, want := range tc.recs {
 					got, err := rs.next(context.Background(), nil)

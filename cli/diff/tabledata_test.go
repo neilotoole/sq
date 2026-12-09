@@ -182,7 +182,9 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 // got to it before the diff stopped. Both were races, so each diff is
 // repeated. Both the positional and the key-aware collation are covered: the
 // right side's x column overflows on one row, in a view (which has no primary
-// key) or a generated column. See #1602.
+// key) or a generated column. And a key-aware diff must report a query that
+// fails on its first row, before it returns any results, on either side. See
+// #1602.
 func TestExecTableDiff_StopQueryError(t *testing.T) {
 	// overflow is a SQLite expression that fails with an integer overflow.
 	const overflow = "abs(-9223372036854775807 - 1)"
@@ -191,10 +193,10 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 		name  string
 		left  []string
 		right []string
-		// wantErr is true if the diff must report the query error: the query
-		// fails before the diff can stop. Otherwise, the diff stops before the
+		// wantErr is the query error the diff must report, if the query fails
+		// before the diff can stop. If it's empty, the diff stops before the
 		// row that fails, and must report that more differences exist.
-		wantErr bool
+		wantErr string
 	}{
 		{
 			// The first row differs, which reaches the limit. The second row
@@ -206,7 +208,7 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 				"INSERT INTO t VALUES (1), (2)",
 				"CREATE VIEW v AS SELECT CASE WHEN id = 2 THEN " + overflow + " ELSE 2 END AS x FROM t",
 			},
-			wantErr: true,
+			wantErr: "integer overflow",
 		},
 		{
 			// The first two rows differ, so the diff stops at the second, before
@@ -233,7 +235,7 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 				"ALTER TABLE v ADD COLUMN x INTEGER GENERATED ALWAYS AS (CASE WHEN id = 2 THEN " +
 					overflow + " ELSE 2 END) VIRTUAL",
 			},
-			wantErr: true,
+			wantErr: "integer overflow",
 		},
 		{
 			// Left rows 1 and 2 are removed, so the key merge stops at row 2,
@@ -254,6 +256,32 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 				"ALTER TABLE v ADD COLUMN x INTEGER GENERATED ALWAYS AS (CASE WHEN id = 4 THEN " +
 					overflow + " ELSE id END) VIRTUAL",
 			},
+		},
+		{
+			// The right query's first row fails to scan, so the query fails
+			// before it returns any results.
+			name: "keyed/fails_first_row",
+			left: []string{
+				"CREATE TABLE v (id INTEGER PRIMARY KEY, x INTEGER)",
+				"INSERT INTO v VALUES (1, 1), (2, 2)",
+			},
+			right: []string{
+				"CREATE TABLE v (id INTEGER PRIMARY KEY, x INTEGER)",
+				"INSERT INTO v VALUES (1, 'bad'), (2, 2)",
+			},
+			wantErr: `"bad"`,
+		},
+		{
+			name: "keyed/left_fails_first_row",
+			left: []string{
+				"CREATE TABLE v (id INTEGER PRIMARY KEY, x INTEGER)",
+				"INSERT INTO v VALUES (1, 'bad'), (2, 2)",
+			},
+			right: []string{
+				"CREATE TABLE v (id INTEGER PRIMARY KEY, x INTEGER)",
+				"INSERT INTO v VALUES (1, 1), (2, 2)",
+			},
+			wantErr: `"bad"`,
 		},
 	}
 
@@ -303,9 +331,9 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 				out := &bytes.Buffer{}
 				ru.Out = out
 				hasDiffs, err := diff.ExecTableDiff(ctx, cfg, left, "v", right, "v")
-				if tc.wantErr {
+				if tc.wantErr != "" {
 					require.Error(t, err, "attempt %d: the query error was lost; output:\n%s", i, out)
-					require.ErrorContains(t, err, "integer overflow", "attempt %d", i)
+					require.ErrorContains(t, err, tc.wantErr, "attempt %d", i)
 					continue
 				}
 				require.NoError(t, err, "attempt %d", i)
