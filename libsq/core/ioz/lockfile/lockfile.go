@@ -1,33 +1,49 @@
-// Package lockfile implements a pid lock file mechanism.
+// Package lockfile implements a process-level lock backed by a lock file.
+//
+// The lock is exclusive across processes: while one process holds it, Lock
+// in another process fails or waits. It uses an OS file lock (flock on Unix,
+// LockFileEx on Windows), which the kernel releases when the holder exits,
+// so a crashed holder never leaves a stale lock behind.
+//
+// Within a process the lock is re-entrant: Lock on a path the process
+// already holds succeeds at once, from any goroutine, and adds a hold. Each
+// Lock must be matched by an Unlock, and the lock is released by the last
+// Unlock. The lock doesn't exclude goroutines of one process from each other.
+//
+// The lock file is created by Lock and removed by the last Unlock. Its
+// content is the holder's PID, written for diagnostics only: it plays no
+// part in locking.
 package lockfile
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"time"
-
-	"github.com/nightlyone/lockfile"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/internal/oslock"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/retry"
 )
 
-// Lockfile is a pid file which can be locked.
+// Lockfile is the absolute path of a lock file. See the package docs for
+// the locking semantics.
 type Lockfile string
 
 // New returns a new Lockfile instance. Arg fp must be
 // an absolute path (but it's legal for the path to not exist).
 func New(fp string) (Lockfile, error) {
-	lf, err := lockfile.New(fp)
-	if err != nil {
-		return "", errz.Err(err)
+	if !filepath.IsAbs(fp) {
+		return "", errz.Errorf("lockfile path must be absolute: %s", fp)
 	}
-	return Lockfile(lf), nil
+	return Lockfile(fp), nil
 }
 
 // Lock attempts to acquire the lock, retrying if necessary, until the timeout
@@ -42,11 +58,14 @@ func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 	}
 
 	if timeout == 0 {
-		if err := lockfile.Lockfile(l).TryLock(); err != nil {
-			log.Warn("Failed to acquire pid lock", lga.Path, string(l), lga.Err, err)
-			return errz.Wrapf(err, "failed to acquire pid lock: %s", l)
+		if err := l.tryLock(); err != nil {
+			log.Warn("Failed to acquire lock", lga.Err, err)
+			if errors.Is(err, oslock.ErrBusy) {
+				return errz.Errorf("locked by other process: %s", l)
+			}
+			return errz.Wrapf(err, "acquire lock: %s", l)
 		}
-		lg.Depth(log, slog.LevelDebug, 1, "Acquired pid lock")
+		lg.Depth(log, slog.LevelDebug, 1, "Acquired lock")
 		return nil
 	}
 
@@ -55,41 +74,51 @@ func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 	err := retry.Do(
 		ctx, timeout,
 		func() error {
-			err := lockfile.Lockfile(l).TryLock()
 			attempts++
-			if err == nil {
-				lg.Depth(log, slog.LevelDebug, 6, "Acquired pid lock")
-				return nil
-			}
-
-			return err
+			return l.tryLock()
 		},
-		errz.Has[lockfile.TemporaryError],
+		func(err error) bool { return errors.Is(err, oslock.ErrBusy) },
 	)
-
-	elapsed := time.Since(start)
 	if err != nil {
 		log.Error(
-			"Failed to acquire pid lock",
+			"Failed to acquire lock",
 			lga.Attempts, attempts,
-			lga.Elapsed, elapsed,
+			lga.Elapsed, time.Since(start),
 			lga.Err, err,
 		)
 
-		if errors.Is(err, lockfile.ErrBusy) {
-			return errz.Errorf("locked by other process")
+		if errors.Is(err, oslock.ErrBusy) {
+			return errz.Errorf("locked by other process: %s", l)
 		}
 
-		return errz.Wrapf(err, "acquire lock")
+		return errz.Wrapf(err, "acquire lock: %s", l)
 	}
 
+	lg.Depth(log, slog.LevelDebug, 1, "Acquired lock")
 	return nil
 }
 
-// Unlock a lock, if we owned it. Returns any error that
-// happened during release of lock.
+// Unlock releases a hold on the lock taken by Lock. The lock itself is
+// released, and the lock file removed, when the process's last hold is
+// released. It is an error to call Unlock without a matching Lock.
 func (l Lockfile) Unlock() error {
-	return errz.Err(lockfile.Lockfile(l).Unlock())
+	heldMu.Lock()
+	defer heldMu.Unlock()
+
+	h := heldBy[l.key()]
+	if h == nil {
+		return errz.Errorf("unlock: lock not held by this process: %s", l)
+	}
+	if h.n--; h.n > 0 {
+		return nil
+	}
+	delete(heldBy, l.key())
+	return release(string(l), h.f)
+}
+
+// key returns the key of l in heldBy.
+func (l Lockfile) key() string {
+	return filepath.Clean(string(l))
 }
 
 // String returns the Lockfile's absolute path.
@@ -99,3 +128,128 @@ func (l Lockfile) String() string {
 
 // LockFunc is a function that encapsulates locking and unlocking.
 type LockFunc func(ctx context.Context) (unlock func(), err error)
+
+// held is a lock held by this process.
+type held struct {
+	// f is the open lock file, which holds the OS lock.
+	f *os.File
+
+	// n is the number of Lock calls not yet matched by Unlock.
+	n int
+}
+
+var (
+	// heldMu guards heldBy.
+	heldMu sync.Mutex
+
+	// heldBy holds the locks held by this process, keyed by path. There is
+	// at most one open lock file per path, which is what makes the lock
+	// re-entrant. It also matters on Linux NFS mounts, where flock is
+	// emulated with per-process fcntl locks: there, closing any handle on
+	// the file would release the process's lock.
+	heldBy = map[string]*held{}
+)
+
+// tryLock makes one attempt to acquire the lock, returning an error that
+// matches oslock.ErrBusy if another process holds it.
+func (l Lockfile) tryLock() error {
+	heldMu.Lock()
+	defer heldMu.Unlock()
+
+	if h := heldBy[l.key()]; h != nil {
+		h.n++
+		return nil
+	}
+
+	f, err := acquire(string(l))
+	if err != nil {
+		return err
+	}
+	heldBy[l.key()] = &held{f: f, n: 1}
+	return nil
+}
+
+// maxAcquireRestarts bounds how many times acquire starts over after locking
+// a file that another process had already removed. Each restart means
+// another process released the lock and a third took it, so hitting the
+// bound under real contention reports the lock as busy, and Lock retries.
+const maxAcquireRestarts = 10
+
+// afterOpenHook, if non-nil, is called by acquire between opening the lock
+// file and locking it. Tests use it to force a race; it is always nil
+// otherwise.
+var afterOpenHook func()
+
+// acquire opens the lock file at path, creating it if needed, and takes the
+// OS lock on it without blocking. It returns an error that matches
+// oslock.ErrBusy if another process holds the lock.
+func acquire(path string) (*os.File, error) {
+	for range maxAcquireRestarts {
+		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			return nil, errz.Err(err)
+		}
+
+		if afterOpenHook != nil {
+			afterOpenHook()
+		}
+
+		if err = oslock.TryLock(f); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+
+		// The previous holder removes the lock file when it releases the
+		// lock. If it did so after we opened the file, we now hold the lock
+		// on a removed file, while a third process can create a new file at
+		// path and lock that. So, check that path still names the file we
+		// locked, and start over if it doesn't.
+		var fiLocked, fiPath os.FileInfo
+		if fiLocked, err = f.Stat(); err != nil {
+			_ = f.Close()
+			return nil, errz.Err(err)
+		}
+		fiPath, err = os.Stat(path)
+		switch {
+		case err == nil && os.SameFile(fiLocked, fiPath):
+			writePID(f)
+			return f, nil
+		case err == nil || errors.Is(err, os.ErrNotExist):
+			_ = f.Close() // Releases the lock on the removed file.
+		default:
+			_ = f.Close()
+			return nil, errz.Err(err)
+		}
+	}
+
+	return nil, errz.Err(oslock.ErrBusy)
+}
+
+// writePID writes the current process's PID to f, for diagnostics only.
+// Errors are ignored, as the content plays no part in locking.
+func writePID(f *os.File) {
+	_ = f.Truncate(0)
+	_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+}
+
+// release releases the OS lock held via f, closes f, and removes the lock
+// file at path.
+func release(path string, f *os.File) error {
+	if oslock.RemoveWhileHeld {
+		// Remove the file before releasing the lock, so that no other
+		// process can lock the file between the release and the removal.
+		// A process already waiting on the removed file restarts; see
+		// acquire.
+		errRm := os.Remove(path)
+		return errz.Append(errz.Err(errRm), errz.Err(f.Close()))
+	}
+
+	// The file can't be removed while any handle to it is open, so close
+	// our handle first. If another process has opened the file since, the
+	// removal fails, the file stays, and that process can lock it.
+	if err := f.Close(); err != nil {
+		return errz.Err(err)
+	}
+	_ = os.Remove(path)
+	return nil
+}

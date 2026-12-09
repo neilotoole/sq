@@ -4,12 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -105,13 +105,8 @@ func TestFiles_CacheClearSourceAll_BlockedByLockHolder(t *testing.T) {
 	require.NoError(t, err)
 	populateLeaf(t, leafDir)
 
-	// Simulate another process holding the leaf's cache lock. The pid
-	// must belong to a live foreign process: the lockfile package treats
-	// a lock held by our own pid as acquirable, so the test process's
-	// parent pid is used.
-	lockPath := filepath.Join(leafDir, "pid.lock")
-	require.NoError(t, os.WriteFile(lockPath,
-		[]byte(strconv.Itoa(os.Getppid())+"\n"), 0o600))
+	// Simulate another process holding the leaf's cache lock.
+	lockfiletest.Hold(t, filepath.Join(leafDir, "pid.lock"))
 
 	// Short lock timeout so the test fails fast.
 	ctx = options.NewContext(ctx, options.Options{

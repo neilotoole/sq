@@ -61,7 +61,6 @@ require (
 	github.com/neilotoole/slogt v1.1.0
 	github.com/neilotoole/streamcache v0.4.0
 	github.com/neilotoole/tailbuf v0.1.1
-	github.com/nightlyone/lockfile v1.0.0
 	github.com/otiai10/copy v1.14.1
 	github.com/pkg/profile v1.7.0
 	github.com/rqlite/gorqlite v0.0.0-20260504155303-50d445fd0ab9

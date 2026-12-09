@@ -352,6 +352,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures. Rerunning
   `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
   signing key.
+- [#1686]: If an `sq` process was killed or crashed while holding the config lock or an ingest
+  cache lock, two `sq` processes started at the same moment could both take the lock, and then
+  write the config, or ingest into or clear the same cache, at the same time. And if the crashed
+  process's ID was later reused by another program, `sq` treated the lock as still held: it waited
+  for [`config.lock.timeout`](https://sq.io/docs/config#configlocktimeout) or
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
+  `locked by other process`. The operating system now releases a lock when the process holding it
+  exits.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2235,6 +2243,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
+[#1686]: https://github.com/neilotoole/sq/issues/1686
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
