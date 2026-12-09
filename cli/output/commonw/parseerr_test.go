@@ -613,42 +613,144 @@ func TestRenderParseError_CaretCoversWideSpan(t *testing.T) {
 	require.Equal(t, "  "+strings.Repeat(" ", 8)+"~~~~", lines[3])
 }
 
-// TestRenderParseError_CaretTabs verifies that a tab before the span is copied
-// into the caret indent. The terminal expands it to the same tab stop it used
-// for the input line above, which a fixed count of spaces cannot match.
-func TestRenderParseError_CaretTabs(t *testing.T) {
+// TestRenderParseError_Tabs verifies that tabs in the input line are
+// expanded to spaces, to the next multiple of 4 columns from the start of the
+// query, in both the input line and the caret line, so that the caret lines
+// up whatever the terminal's tab width.
+func TestRenderParseError_Tabs(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		input     string
-		start     int
+		span      ast.Span
+		line      int
+		echo      string // the input line, less the indent
 		caretLine string
 	}{
 		{
-			name:      "tabs between tokens",
+			name:      "tabs before the span",
 			input:     "@q\t|\t.a, )",
-			start:     9,
-			caretLine: "  " + "  \t \t    " + "~",
+			span:      ast.Span{Start: 9, Stop: 9},
+			line:      1,
+			echo:      "@q  |   .a, )",
+			caretLine: "  " + strings.Repeat(" ", 12) + "~",
 		},
 		{
 			name:      "tab after a wide rune",
 			input:     "@q | .\"日\"\t, )",
-			start:     12,
-			caretLine: "  " + "      " + "    " + "\t" + "  " + "~",
+			span:      ast.Span{Start: 12, Stop: 12},
+			line:      1,
+			echo:      "@q | .\"日\"  , )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			// The span ."a<TAB>b" starts at column 3; ."a ends at column 6,
+			// the tab advances to the tab stop at column 8, and b" ends at
+			// column 10: 7 columns in all.
+			name:      "tab in the span",
+			input:     "@q .\"a\tb\"",
+			span:      ast.Span{Start: 3, Stop: 8},
+			line:      1,
+			echo:      "@q .\"a  b\"",
+			caretLine: "     " + strings.Repeat("~", 7),
+		},
+		{
+			name:      "tab in a quoted alias",
+			input:     "@x | .abcd: \"a\tb\"",
+			span:      ast.Span{Start: 12, Stop: 16},
+			line:      1,
+			echo:      "@x | .abcd: \"a  b\"",
+			caretLine: "  " + strings.Repeat(" ", 12) + strings.Repeat("~", 6),
+		},
+		{
+			// The joined emoji is one character, two columns wide, so the
+			// text before the tab is 10 columns, and the tab advances to 12.
+			name:      "tab after a joined emoji",
+			input:     "@x | .\"👩\u200d💻\"\t, )",
+			span:      ast.Span{Start: 14, Stop: 14},
+			line:      1,
+			echo:      "@x | .\"👩\u200d💻\"  , )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			// A position, such as the end of input, is marked with one '~',
+			// even where a tab expands to several columns.
+			name:      "position on a tab",
+			input:     "@x | .a |\t# c",
+			span:      ast.Span{Start: 9, Stop: 8},
+			line:      1,
+			echo:      "@x | .a |   # c",
+			caretLine: "  " + strings.Repeat(" ", 9) + "~",
+		},
+		{
+			// A carriage return would send the terminal back to the start of
+			// the line, so it's shown as a visible character, one column wide.
+			name:      "carriage return before a tab",
+			input:     "@q\r\t)",
+			span:      ast.Span{Start: 4, Stop: 4},
+			line:      1,
+			echo:      "@q\u240d )",
+			caretLine: "  " + strings.Repeat(" ", 4) + "~",
+		},
+		{
+			// A backspace would move the terminal back a column, so it's
+			// shown as a visible character too.
+			name:      "backspace before a tab",
+			input:     "@x | .a\b\t)",
+			span:      ast.Span{Start: 9, Stop: 9},
+			line:      1,
+			echo:      "@x | .a\u2408    )",
+			caretLine: "  " + strings.Repeat(" ", 12) + "~",
+		},
+		{
+			// An escape would start a terminal control sequence, such as one
+			// that sets a color, so it's shown as a visible character, and
+			// the rest of the sequence as text.
+			name:      "escape",
+			input:     "@x | .a\x1b[31m )",
+			span:      ast.Span{Start: 14, Stop: 14},
+			line:      1,
+			echo:      "@x | .a\u241b[31m )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			name:      "delete",
+			input:     "@x | .a\x7f )",
+			span:      ast.Span{Start: 9, Stop: 9},
+			line:      1,
+			echo:      "@x | .a\u2421 )",
+			caretLine: "  " + strings.Repeat(" ", 9) + "~",
+		},
+		{
+			// A carriage return that ends a line, as in CRLF input, is
+			// written as is.
+			name:      "carriage return ending a line",
+			input:     "@q\t.a )\r\n| .b",
+			span:      ast.Span{Start: 6, Stop: 6},
+			line:      1,
+			echo:      "@q  .a )\r",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
+		{
+			name:      "tab on a later line",
+			input:     "@q | .a |\n\t.b, )",
+			span:      ast.Span{Start: 15, Stop: 15},
+			line:      2,
+			echo:      "    .b, )",
+			caretLine: "  " + strings.Repeat(" ", 8) + "~",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			span := tt.span
 			pe := &ast.ParseError{
 				Input: tt.input,
 				Issues: []ast.ParseIssue{
-					{
-						Line:  1,
-						Col:   tt.start,
-						Span:  &ast.Span{Start: tt.start, Stop: tt.start},
-						Token: ")",
-						Msg:   "unexpected ')'",
-					},
+					{Line: tt.line, Span: &span, Token: "x", Msg: "unexpected 'x'"},
 				},
 			}
 
@@ -657,38 +759,199 @@ func TestRenderParseError_CaretTabs(t *testing.T) {
 
 			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
-			require.Contains(t, lines[0], fmt.Sprintf("col %d:", tt.start+1))
+			require.Equal(t, "  "+tt.echo, lines[2])
 			require.Equal(t, tt.caretLine, lines[3])
 		})
 	}
 }
 
-// TestRenderParseError_CaretTabInSpan verifies that a span containing a tab
-// is underlined to the tab stop the terminal expands it to, rather than
-// treating the tab as zero columns wide.
-func TestRenderParseError_CaretTabInSpan(t *testing.T) {
-	// The span is the quoted selector ."a<TAB>b". With the 2-column indent,
-	// it starts at column 5; ."a ends at column 8, the tab advances to the
-	// tab stop at column 16, and b" ends at column 18: 13 columns in all.
+// TestRenderParseError_TabsColorized verifies that colorized output for a
+// query with tabs is the same as for the query with the spaces they expand
+// to: each token keeps its color after a tab.
+func TestRenderParseError_TabsColorized(t *testing.T) {
+	t.Parallel()
+
+	render := func(input string, span ast.Span) string {
+		pe := &ast.ParseError{
+			Input:  input,
+			Issues: []ast.ParseIssue{{Line: 1, Span: &span, Token: ")", Msg: "unexpected ')'"}},
+		}
+		buf := &bytes.Buffer{}
+		commonw.RenderParseError(buf, newColorPrinting(), pe)
+		return buf.String()
+	}
+
+	got := render("@q\t|\t.a:\t\"b\tc\"\t,\t)", ast.Span{Start: 17, Stop: 17})
+	want := render("@q  |   .a: \"b  c\"  ,   )", ast.Span{Start: 24, Stop: 24})
+	require.Contains(t, want, "\x1b[", "expected colorized output")
+	require.Equal(t, want, got)
+}
+
+// TestRenderParseError_MarkSpanColorized verifies that in colorized output, a
+// span that starts with a combining mark is highlighted from the character
+// the mark is drawn on, as the caret marks it.
+func TestRenderParseError_MarkSpanColorized(t *testing.T) {
+	t.Parallel()
+
 	pe := &ast.ParseError{
-		Input: "@q .\"a\tb\"",
-		Issues: []ast.ParseIssue{
-			{
-				Line:  1,
-				Col:   3,
-				Span:  &ast.Span{Start: 3, Stop: 8},
-				Token: ".\"a\tb\"",
-				Msg:   "unexpected selector",
-			},
+		Input:  "@q | .\r\u0301\b",
+		Issues: []ast.ParseIssue{{Line: 1, Span: &ast.Span{Start: 7, Stop: 8}, Token: "x", Msg: "unexpected 'x'"}},
+	}
+
+	pr := newColorPrinting()
+	buf := &bytes.Buffer{}
+	commonw.RenderParseError(buf, pr, pe)
+	hilite := sgrCode(pr.ErrorHilite.Sprint("x"))
+	require.NotEmpty(t, hilite)
+	require.Contains(t, buf.String(), hilite+"\u240d\u0301\u2408")
+}
+
+// TestRenderParseError_ControlChars verifies that each control character in
+// the input line, other than a tab and a line break, is shown as a symbol one
+// column wide, so that the caret lines up after it: a C0 control or DEL as
+// its symbol from the Control Pictures block, and a C1 control, or a line or
+// paragraph separator, as U+2426.
+func TestRenderParseError_ControlChars(t *testing.T) {
+	t.Parallel()
+
+	var controls []rune
+	for r := rune(0); r < 0x20; r++ {
+		if r != '\t' && r != '\n' {
+			controls = append(controls, r)
+		}
+	}
+	controls = append(controls, 0x7f)
+	for r := rune(0x80); r < 0xa0; r++ {
+		controls = append(controls, r)
+	}
+	controls = append(controls, '\u2028', '\u2029')
+
+	for _, r := range controls {
+		want := rune(0x2426)
+		switch {
+		case r < 0x20:
+			want = 0x2400 + r
+		case r == 0x7f:
+			want = 0x2421
+		}
+
+		t.Run(fmt.Sprintf("%U", r), func(t *testing.T) {
+			t.Parallel()
+
+			pe := &ast.ParseError{
+				Input: "@x | .a" + string(r) + " )",
+				Issues: []ast.ParseIssue{
+					{Line: 1, Span: &ast.Span{Start: 9, Stop: 9}, Token: ")", Msg: "unexpected ')'"},
+				},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, "  @x | .a"+string(want)+" )", lines[2])
+			require.Equal(t, "  "+strings.Repeat(" ", 9)+"~", lines[3])
+		})
+	}
+}
+
+// TestRenderParseError_ZeroWidthSpan verifies the caret for a span that
+// starts with a character of zero display width. A span that starts with a
+// combining mark on its own is marked from the character the mark is drawn
+// on. Any other zero-width character, such as a zero-width space, is marked
+// with one '~' at its own position, not under a character that isn't part of
+// the issue.
+func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		input     string
+		span      ast.Span
+		echo      string // the input line, less the indent
+		caretLine string
+	}{
+		{
+			name:      "combining mark",
+			input:     "@q | .a\u0301",
+			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | .a\u0301",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
+		},
+		{
+			name:      "zero-width space",
+			input:     "@q | .first_name\u200b",
+			span:      ast.Span{Start: 16, Stop: 16},
+			echo:      "@q | .first_name\u200b",
+			caretLine: "  " + strings.Repeat(" ", 16) + "~",
+		},
+		{
+			// The CR is shown as a visible character, which the mark is
+			// drawn on, so the caret steps back onto it.
+			name:      "combining mark after CR",
+			input:     "@q | 日\r\u0301",
+			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | 日\u240d\u0301",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
+		{
+			// A wider span that starts with a combining mark is marked from
+			// the character the mark is drawn on, here the CR's symbol,
+			// which the lexer saw as a control character that no mark joins.
+			name:      "span starting with a mark on a control character",
+			input:     "@q | .\r\u0301\b",
+			span:      ast.Span{Start: 7, Stop: 8},
+			echo:      "@q | .\u240d\u0301\u2408",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
+		},
+		{
+			// An enclosing mark is drawn on the character before it too.
+			name:      "enclosing mark after CR",
+			input:     "@q | 日\r\u20dd",
+			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | 日\u240d\u20dd",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
+		{
+			// A span that starts at the second of two marks is marked from
+			// the character both are drawn on.
+			name:      "second of two marks",
+			input:     "@q | .a\u0301\u0308",
+			span:      ast.Span{Start: 8, Stop: 8},
+			echo:      "@q | .a\u0301\u0308",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
+		},
+		{
+			// The tab expands to one space, at column 7, and the terminal
+			// draws the mark on that space, so the caret steps back onto it.
+			name:      "combining mark after tab",
+			input:     "@q | .a\t\u0301",
+			span:      ast.Span{Start: 8, Stop: 8},
+			echo:      "@q | .a \u0301",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
 		},
 	}
 
-	buf := &bytes.Buffer{}
-	commonw.RenderParseError(buf, newMonoPrinting(), pe)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-	require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
-	require.Equal(t, "  "+"   "+strings.Repeat("~", 13), lines[3])
+			span := tt.span
+			pe := &ast.ParseError{
+				Input:  tt.input,
+				Issues: []ast.ParseIssue{{Line: 1, Span: &span, Token: "x", Msg: "unexpected 'x'"}},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, "  "+tt.echo, lines[2])
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
 }
 
 // TestRenderParseError_EOFCaret_LineLengths verifies the end-of-input caret

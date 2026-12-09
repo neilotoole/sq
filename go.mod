@@ -22,6 +22,7 @@ require (
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/antlr4-go/antlr/v4 v4.13.1
 	github.com/c2h5oh/datasize v0.0.0-20231215233829-aa82cc1e6500
+	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/djherbis/buffer v1.2.1
 	// duckdb-go bundles the DuckDB engine itself, as prebuilt static libraries
 	// pulled in via the duckdb-go-bindings modules below. Its version encodes the
@@ -104,7 +105,6 @@ require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/apache/arrow-go/v18 v18.8.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/disintegration/imaging v1.6.2 // indirect
 	github.com/dlclark/regexp2/v2 v2.8.0 // indirect
