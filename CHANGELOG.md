@@ -111,6 +111,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1568]: `sq diff` of a table missing from one source, such as `sq diff @a.actor @b.actor`,
+  failed with an error on DuckDB, SQL Server, ClickHouse and Oracle. The table is now treated as
+  empty, as on the other databases.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2123,6 +2126,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1544]: https://github.com/neilotoole/sq/issues/1544
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
+[#1568]: https://github.com/neilotoole/sq/issues/1568
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
