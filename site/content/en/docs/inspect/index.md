@@ -499,6 +499,15 @@ creates one partition per distinct value of the key.
 If `sq` can't read the directions of a table's sorting key, which is rare, it leaves `sort_order`
 out rather than guess. So a table without `sort_order` can still have a sorting key.
 
+For example, add an `events` table, which isn't part of Sakila, to `@sakila_ch`:
+
+```sql
+CREATE TABLE events (ts DateTime, user_id UInt64, event String)
+ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
+```
+
+Its layout:
+
 ```shell
 $ sq inspect -y @sakila_ch.events
 name: events
