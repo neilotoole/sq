@@ -54,6 +54,10 @@ func TestExecRowsAffected(t *testing.T) {
 		{"DROP INDEX tbl_a_n; DELETE FROM tbl_a WHERE n > 10", 2},
 		{"CREATE TRIGGER tbl_a_trg AFTER INSERT ON tbl_a BEGIN INSERT INTO tbl_b VALUES (new.n); END", 0},
 		{"INSERT INTO tbl_a VALUES (7)", 1},
+		// The SQLite driver trims the no-break space after the semicolon.
+		{"REINDEX tbl_a;\u00a0INSERT INTO tbl_a VALUES (8)", 1},
+		// rqlite rewrites SQL that calls random(), and drops the no-break space.
+		{"\u00a0INSERT INTO tbl_a VALUES (random())", 1},
 		{"DROP TABLE tbl_b", 0},
 		{"DROP TABLE tbl_a", 0},
 	}
