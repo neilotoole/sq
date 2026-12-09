@@ -83,3 +83,68 @@ func colorFields(t *testing.T, v any) []namedColor {
 	}
 	return clrs
 }
+
+// TestPrinting_Clone_IndependentColors verifies that Printing.Clone handles a
+// nil receiver, handles nil color fields, and returns independent *color.Color
+// instances for Printing and Printing.Diff.
+func TestPrinting_Clone_IndependentColors(t *testing.T) {
+	var nilPr *output.Printing
+	require.Nil(t, nilPr.Clone())
+
+	sparse := &output.Printing{}
+	sparseClone := sparse.Clone()
+	require.NotNil(t, sparseClone)
+	require.Nil(t, sparseClone.Diff)
+	require.Nil(t, sparseClone.Key)
+
+	partial := &output.Printing{Key: color.New(color.FgBlue)}
+	partial.Key.EnableColor()
+	partialClone := partial.Clone()
+	require.NotNil(t, partialClone.Key)
+	require.NotSame(t, partial.Key, partialClone.Key)
+	require.True(t, partial.Key.Equals(partialClone.Key))
+	require.Nil(t, partialClone.Bold)
+	require.Nil(t, partialClone.Diff)
+
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	// Ensure spare slice capacity (cap > len) on Key and Diff.Header.
+	pr.Key.Add(color.Underline)
+	pr.Diff.Header.Add(color.FgCyan)
+	pr.Diff.Header.Add(color.Underline)
+
+	origKeyOut := pr.Key.Sprint("k")
+	origHeaderOut := pr.Diff.Header.Sprint("h")
+
+	cl := pr.Clone()
+	require.NotSame(t, pr, cl)
+	require.NotSame(t, pr.Diff, cl.Diff)
+
+	origClrs := append(colorFields(t, pr), colorFields(t, pr.Diff)...)
+	clonedClrs := append(colorFields(t, cl), colorFields(t, cl.Diff)...)
+	require.Len(t, origClrs, 35)
+	require.Len(t, clonedClrs, 35)
+
+	for i := range origClrs {
+		require.NotSame(t, origClrs[i].clr, clonedClrs[i].clr, origClrs[i].name)
+		require.True(t, origClrs[i].clr.Equals(clonedClrs[i].clr), origClrs[i].name)
+	}
+
+	// Mutating clone colors with Add must not mutate pr's colors.
+	cl.Key.Add(color.Faint)
+	cl.Diff.Header.Add(color.Faint)
+	require.Equal(t, origKeyOut, pr.Key.Sprint("k"))
+	require.Equal(t, origHeaderOut, pr.Diff.Header.Sprint("h"))
+	require.NotEqual(t, origKeyOut, cl.Key.Sprint("k"))
+	require.NotEqual(t, origHeaderOut, cl.Diff.Header.Sprint("h"))
+
+	// Disabling color on a clone must not affect pr.
+	cl2 := pr.Clone()
+	cl2.EnableColor(false)
+	require.True(t, cl2.IsMonochrome())
+	require.False(t, pr.IsMonochrome())
+	require.Equal(t, origKeyOut, pr.Key.Sprint("k"))
+	require.Equal(t, origHeaderOut, pr.Diff.Header.Sprint("h"))
+	require.Equal(t, "k", cl2.Key.Sprint("k"))
+	require.Equal(t, "h", cl2.Diff.Header.Sprint("h"))
+}

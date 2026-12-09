@@ -1,0 +1,61 @@
+# Runs the checked-out install.sh in containers, one job per case in
+# scripts/test-install-sh.sh, before a change to it is released (#1625).
+# test-install.yml tests the released install.sh, after a release.
+#
+# The cases install from the real package repos, so the weekly run also
+# catches a change on their side, such as a distro update or a repo that
+# stops verifying.
+name: Test install.sh
+
+on:
+  pull_request:
+    paths:
+      - install.sh
+      - scripts/test-install-sh.sh
+      - .github/workflows/test-install-sh.yml
+  push:
+    branches: [master]
+    paths:
+      - install.sh
+      - scripts/test-install-sh.sh
+      - .github/workflows/test-install-sh.yml
+  schedule:
+    - cron: "41 8 * * 3" # Wednesday 08:41 UTC
+  workflow_dispatch:
+
+concurrency:
+  # One group per PR, so a new push supersedes the PR's running check. Every
+  # other run (master push, weekly, dispatch) gets a group of its own, so none
+  # cancels or displaces another.
+  group: test-install-sh-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cases:
+    # The case names come from the script, so there is no list to keep in step.
+    runs-on: ubuntu-latest
+    outputs:
+      cases: ${{ steps.list.outputs.cases }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        run: echo "cases=$(scripts/test-install-sh.sh --list | jq -Rsc 'split("\n") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ${{ fromJSON(needs.cases.outputs.cases) }}
+    name: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test install.sh
+        env:
+          CASE: ${{ matrix.case }}
+        run: scripts/test-install-sh.sh "$CASE"

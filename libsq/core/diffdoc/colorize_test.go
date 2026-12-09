@@ -20,15 +20,6 @@ import (
 // former bug where the single-char branch was unreachable (gated on the
 // impossible length == 0) and miscolored "+" as a deletion.
 func TestColorizer_singleCharLines(t *testing.T) {
-	// Neutralize ambient NO_COLOR / FORCE_COLOR and force color on, so the
-	// assertions always exercise non-empty, distinct sequences regardless of
-	// the environment (color.New bakes ambient NO_COLOR into the instance).
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
-	previous := color.NoColor
-	t.Cleanup(func() { color.NoColor = previous })
-	color.NoColor = false
-
 	seqs := func(c *color.Color) (prefix, suffix string) {
 		s := colorz.ExtractSeqs(c)
 		return string(s.Prefix), string(s.Suffix)
@@ -88,4 +79,62 @@ func TestNewColorizer(t *testing.T) {
 	colorFixture, err := os.ReadFile("testdata/kubla.color.patch")
 	require.NoError(t, err)
 	require.Equal(t, colorFixture, got.Bytes())
+}
+
+// TestColors_Clone verifies that Colors.Clone handles a nil receiver, handles
+// nil color fields, produces independent *color.Color instances when cap > len,
+// and keeps EnableColor independent.
+func TestColors_Clone(t *testing.T) {
+	t.Parallel()
+
+	var nilColors *diffdoc.Colors
+	require.Nil(t, nilColors.Clone())
+
+	sparse := &diffdoc.Colors{ShowHeader: true}
+	sparseClone := sparse.Clone()
+	require.NotNil(t, sparseClone)
+	require.True(t, sparseClone.ShowHeader)
+	require.Nil(t, sparseClone.Header)
+
+	c := diffdoc.NewColors()
+	// Grow Header and Insertion via Add so cap > len.
+	c.Header.Add(color.FgCyan)
+	c.Header.Add(color.Underline)
+	c.Insertion.Add(color.Bold)
+	c.Insertion.Add(color.Underline)
+
+	origHeaderOut := c.Header.Sprint("hdr")
+	origInsOut := c.Insertion.Sprint("ins")
+
+	cl := c.Clone()
+	require.NotSame(t, c, cl)
+
+	origFields := []*color.Color{
+		c.CmdTitle, c.Header, c.Section, c.SectionComment,
+		c.Insertion, c.Deletion, c.Context,
+	}
+	clonedFields := []*color.Color{
+		cl.CmdTitle, cl.Header, cl.Section, cl.SectionComment,
+		cl.Insertion, cl.Deletion, cl.Context,
+	}
+	for i := range origFields {
+		require.NotSame(t, origFields[i], clonedFields[i])
+		require.True(t, origFields[i].Equals(clonedFields[i]))
+	}
+
+	// Mutating clone or original with Add must not affect the other.
+	cl.Header.Add(color.Faint)
+	require.Equal(t, origHeaderOut, c.Header.Sprint("hdr"))
+	require.NotEqual(t, origHeaderOut, cl.Header.Sprint("hdr"))
+
+	c.Insertion.Add(color.Faint)
+	require.Equal(t, origInsOut, cl.Insertion.Sprint("ins"))
+
+	// Disabling color on a clone must not affect c.
+	cl2 := c.Clone()
+	cl2.EnableColor(false)
+	require.True(t, cl2.IsMonochrome())
+	require.False(t, c.IsMonochrome())
+	require.Equal(t, origHeaderOut, c.Header.Sprint("hdr"))
+	require.Equal(t, "hdr", cl2.Header.Sprint("hdr"))
 }

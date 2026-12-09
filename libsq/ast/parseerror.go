@@ -53,16 +53,19 @@ type ParseIssue struct {
 	// (some lexer errors). When nil, renderers fall back to Line/Col.
 	Span *Span
 
-	// stage is "lexer" or "parser". Diagnostic-only; not surfaced in
-	// user-facing output or the JSON wire form. Read only by
-	// antlrErrorListener.String(), which parseSLQ logs at debug level.
+	// stage is "lexer" or "parser". It's not in the JSON wire form.
+	// antlrErrorListener.String(), which parseSLQ logs at debug level,
+	// reads it, and so does catalogSchemaIssueMsg, to word the message for
+	// a lexer issue at the start of a catalog.schema value.
 	stage string
 
 	// Token is the offending text. For a parser error, it's the offending
 	// token's text. For a lexer error, it's the run of characters that no
-	// token accepts, such as "日本" in ".日本"; or, when the characters are
-	// fine on their own, the first character of the token that failed, such
-	// as "." in ". x".
+	// token accepts, such as "日本" in ".日本", from the start of the
+	// user-perceived character the run begins in: for "á" written as 'a'
+	// and the combining U+0301, the 'a' is included, though the lexer
+	// accepted it. When the characters are fine on their own, it's the first
+	// character of the token that failed, such as "." in ". x".
 	Token string
 
 	// Msg is the sq-flavored human-friendly message.

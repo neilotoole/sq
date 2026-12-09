@@ -4,6 +4,7 @@ package colorz
 import (
 	"bytes"
 	"io"
+	"reflect"
 
 	"github.com/fatih/color"
 	colorable "github.com/mattn/go-colorable"
@@ -268,6 +269,41 @@ func ExtractSeqs(c *color.Color) Seqs {
 	seqs.Prefix = b[:i]
 	seqs.Suffix = b[i+1:]
 	return seqs
+}
+
+// Clone returns an independent copy of c, or nil if c is nil. The copy has its
+// own SGR attributes, so Add on either color does not affect the other. It
+// keeps c's per-instance color state: enabled, disabled, or unset (following
+// the package-level color.NoColor).
+//
+// fatih/color has no accessors for those fields, so Clone reads them by
+// reflection. TestClone fails if a fatih/color release renames them.
+func Clone(c *color.Color) *color.Color {
+	if c == nil {
+		return nil
+	}
+
+	// Construct the struct directly rather than calling color.New, which reads
+	// NO_COLOR and disables the color when that envar is non-empty.
+	c2 := &color.Color{}
+	rv := reflect.ValueOf(c).Elem()
+
+	params := rv.FieldByName("params")
+	attrs := make([]color.Attribute, params.Len())
+	for i := range attrs {
+		attrs[i] = color.Attribute(params.Index(i).Int())
+	}
+	c2.Add(attrs...)
+
+	if noColor := rv.FieldByName("noColor"); !noColor.IsNil() {
+		if noColor.Elem().Bool() {
+			c2.DisableColor()
+		} else {
+			c2.EnableColor()
+		}
+	}
+
+	return c2
 }
 
 // Strip returns a copy of b with all terminal color sequences removed.

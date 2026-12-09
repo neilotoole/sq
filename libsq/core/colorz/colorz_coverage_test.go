@@ -319,14 +319,8 @@ func TestNewPrinter_mono(t *testing.T) {
 }
 
 func TestNewPrinter_color(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
-
-	previous := color.NoColor
-	t.Cleanup(func() { color.NoColor = previous })
-	color.NoColor = false
-
 	c := color.New(color.FgBlue)
+	c.EnableColor()
 	_, ok := NewPrinter(c).(colorPrinter)
 	require.True(t, ok, "effective color should yield colorPrinter")
 }
@@ -450,14 +444,10 @@ func TestStrip(t *testing.T) {
 // TestStrip_roundTrip confirms that stripping the output of a colorPrinter
 // recovers the original text (for single-line fragments).
 func TestStrip_roundTrip(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
+	c := color.New(color.FgRed, color.Bold)
+	c.EnableColor()
 
-	previous := color.NoColor
-	t.Cleanup(func() { color.NoColor = previous })
-	color.NoColor = false
-
-	p := NewPrinter(color.New(color.FgRed, color.Bold))
+	p := NewPrinter(c)
 	buf := &bytes.Buffer{}
 	_, err := p.Fragment(buf, []byte("round trip"))
 	require.NoError(t, err)

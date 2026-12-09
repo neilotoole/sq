@@ -349,7 +349,9 @@ a redesigned `alias` rule.
 Bare names are ASCII-only, so `.日本` is a syntax error, reported as one issue,
 `unexpected '日本'`. The lexer's error listener (`lexerError` in `parser.go`)
 names the character the lexer failed on when no token can begin with it
-(`canBeginToken`), and merges a run of such characters into one issue. When
+(`canBeginToken`), and merges a run of such characters into one issue. A
+combining mark is reported with the character it's drawn on, as one
+user-perceived character (`graphemeStart`). When
 the failed-on character can begin a token, as the `<` of `.<=`, the issue names
 the start of the failed token, and the lexer resumes at the failed-on
 character, so that `<=` still lexes as written (`resumeAtFailedOnChar`).

@@ -1,0 +1,554 @@
+[
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-12-02T08:24:26Z",
+    "tagName": "v0.56.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-09-10T02:14:40Z",
+    "tagName": "v0.55.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-06-23T15:42:42Z",
+    "tagName": "v0.54.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-06-19T14:19:52Z",
+    "tagName": "v0.54.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-05-26T01:36:06Z",
+    "tagName": "v0.53.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-05-16T04:36:07Z",
+    "tagName": "v0.52.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-05-11T06:59:35Z",
+    "tagName": "v0.51.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-04-24T06:18:11Z",
+    "tagName": "v0.50.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-02-17T03:11:38Z",
+    "tagName": "v0.50.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-02-15T00:21:48Z",
+    "tagName": "v0.49.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-01-30T12:04:08Z",
+    "tagName": "v0.48.12"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2026-01-18T20:52:44Z",
+    "tagName": "v0.48.11"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2025-12-28T10:47:42Z",
+    "tagName": "v0.48.10"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2025-12-28T10:20:17Z",
+    "tagName": "v0.48.9"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2025-01-20T01:40:34Z",
+    "tagName": "v0.48.5"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-11-24T19:16:30Z",
+    "tagName": "v0.48.4"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-03-12T03:02:25Z",
+    "tagName": "v0.48.3"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-03-08T00:58:59Z",
+    "tagName": "v0.48.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-02-10T05:58:27Z",
+    "tagName": "v0.47.4"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-02-03T12:45:55Z",
+    "tagName": "v0.47.3"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-01-30T05:21:42Z",
+    "tagName": "v0.47.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-01-29T20:12:34Z",
+    "tagName": "v0.47.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2024-01-29T19:33:25Z",
+    "tagName": "v0.47.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-12-07T03:41:49Z",
+    "tagName": "v0.46.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-11-22T19:09:44Z",
+    "tagName": "v0.46.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-11-22T03:01:16Z",
+    "tagName": "v0.45.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-11-20T21:59:02Z",
+    "tagName": "v0.44.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-11-19T14:35:55Z",
+    "tagName": "v0.43.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-11-19T02:55:24Z",
+    "tagName": "v0.43.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-09-10T18:07:38Z",
+    "tagName": "v0.42.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-08-22T13:25:01Z",
+    "tagName": "v0.42.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-08-20T15:06:42Z",
+    "tagName": "v0.41.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-08-20T14:33:34Z",
+    "tagName": "v0.41.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-07-03T15:58:46Z",
+    "tagName": "v0.40.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-06-22T18:41:20Z",
+    "tagName": "v0.39.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-06-22T16:28:34Z",
+    "tagName": "v0.39.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-06-19T17:05:13Z",
+    "tagName": "v0.38.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-06-18T13:30:51Z",
+    "tagName": "v0.38.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-06-15T14:17:37Z",
+    "tagName": "v0.37.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-06-13T17:54:50Z",
+    "tagName": "v0.37.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-05-27T03:23:52Z",
+    "tagName": "v0.36.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-05-26T20:55:05Z",
+    "tagName": "v0.36.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-05-26T06:17:22Z",
+    "tagName": "v0.36.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-05-11T02:50:17Z",
+    "tagName": "v0.35.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-05-08T14:01:06Z",
+    "tagName": "v0.34.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-05-07T08:28:46Z",
+    "tagName": "v0.34.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-05-07T06:43:35Z",
+    "tagName": "v0.34.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-04-15T22:59:57Z",
+    "tagName": "v0.33.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-04-10T01:44:03Z",
+    "tagName": "v0.32.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-04-08T19:29:17Z",
+    "tagName": "v0.31.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-28T07:00:01Z",
+    "tagName": "v0.30.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-27T02:24:24Z",
+    "tagName": "v0.29.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-26T08:13:52Z",
+    "tagName": "v0.28.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-26T01:33:09Z",
+    "tagName": "v0.27.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-22T06:28:14Z",
+    "tagName": "v0.26.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-19T08:01:57Z",
+    "tagName": "v0.25.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-19T06:31:12Z",
+    "tagName": "v0.25.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-15T07:59:47Z",
+    "tagName": "v0.24.4"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-15T05:19:46Z",
+    "tagName": "v0.24.3"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-14T04:01:53Z",
+    "tagName": "v0.24.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-03-12T04:33:34Z",
+    "tagName": "v0.24.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2023-01-01T06:18:08Z",
+    "tagName": "v0.24.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-31T06:28:46Z",
+    "tagName": "v0.22.8"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-31T06:11:24Z",
+    "tagName": "v0.22.7"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-31T05:56:41Z",
+    "tagName": "v0.22.6"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-31T04:41:42Z",
+    "tagName": "v0.22.5"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": true,
+    "publishedAt": "2022-12-31T04:21:21Z",
+    "tagName": "v0.22.4-dev"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-30T18:11:33Z",
+    "tagName": "v0.21.3"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-30T17:48:51Z",
+    "tagName": "v0.21.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-30T02:14:15Z",
+    "tagName": "v0.20.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-29T23:30:11Z",
+    "tagName": "v0.19.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-29T22:47:14Z",
+    "tagName": "v0.19.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-29T22:18:47Z",
+    "tagName": "v0.19.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": true,
+    "publishedAt": "2022-12-29T21:49:19Z",
+    "tagName": "v0.19.0-dev1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-25T09:52:56Z",
+    "tagName": "v0.18.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-25T07:30:32Z",
+    "tagName": "v0.18.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": true,
+    "publishedAt": "2022-12-25T07:17:25Z",
+    "tagName": "v0.18.1-dev"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-25T05:18:25Z",
+    "tagName": "v0.18.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-24T06:09:57Z",
+    "tagName": "v0.17.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-23T17:03:05Z",
+    "tagName": "v0.16.1"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-12-17T06:28:33Z",
+    "tagName": "v0.16.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-11-07T07:59:34Z",
+    "tagName": "v0.15.11"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2022-11-07T07:14:55Z",
+    "tagName": "v0.15.10"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-09-19T03:56:31Z",
+    "tagName": "v0.15.4"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-03-13T17:16:12Z",
+    "tagName": "v0.15.3"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-03-08T07:04:46Z",
+    "tagName": "v0.15.2"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-02-22T07:41:52Z",
+    "tagName": "v0.15.0"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-02-20T06:31:14Z",
+    "tagName": "v0.14.9"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-01-04T03:07:25Z",
+    "tagName": "v0.14.8"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-01-03T21:09:33Z",
+    "tagName": "v0.14.7"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2021-01-02T05:45:59Z",
+    "tagName": "v0.14.6"
+  },
+  {
+    "isDraft": false,
+    "isPrerelease": false,
+    "publishedAt": "2020-12-30T19:41:32Z",
+    "tagName": "v0.14.5"
+  }
+]

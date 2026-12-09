@@ -1040,16 +1040,32 @@
     "result": "ok"
   },
   {
+    "query": "@q\t.a )\r\n| .b",
+    "result": "line 1, col 4: unexpected whitespace before '.a'"
+  },
+  {
     "query": "@q\t|\t.a, )",
     "result": "line 1, col 10: unexpected ')'"
+  },
+  {
+    "query": "@q\t|\t.a:\t\"b\tc\"\t,\t)",
+    "result": "line 1, col 10: unexpected whitespace before '\"b\tc\"'"
   },
   {
     "query": "@q\n| .a | .v\n  .w",
     "result": "line 3, col 3: unexpected whitespace before '.w'"
   },
   {
+    "query": "@q\r\t)",
+    "result": "line 1, col 5: unexpected ')'"
+  },
+  {
     "query": "@q  .a | .v",
     "result": "line 1, col 5: unexpected whitespace before '.a'"
+  },
+  {
+    "query": "@q  |   .a: \"b  c\"  ,   )",
+    "result": "line 1, col 13: unexpected whitespace before '\"b  c\"'"
   },
   {
     "query": "@q .\"a\tb\"",
@@ -1084,6 +1100,10 @@
     "result": "ok"
   },
   {
+    "query": "@q | .\ŕ\b",
+    "result": "line 1, col 6: unexpected '.'"
+  },
+  {
     "query": "@q | .\"日\"\t, )",
     "result": "line 1, col 13: unexpected ')'"
   },
@@ -1102,6 +1122,10 @@
   {
     "query": "@q | .3e4",
     "result": "ok"
+  },
+  {
+    "query": "@q | .a\t́",
+    "result": "line 1, col 9: unexpected '́'"
   },
   {
     "query": "@q | .a\n.b",
@@ -1130,6 +1154,10 @@
   {
     "query": "@q | .a garbage",
     "result": "line 1, col 9: unexpected 'garbage'"
+  },
+  {
+    "query": "@q | .a |\n\t.b, )",
+    "result": "line 2, col 6: unexpected ')'"
   },
   {
     "query": "@q | .a | .v .w",
@@ -1188,6 +1216,18 @@
     "result": "line 1, col 8: unexpected '^'"
   },
   {
+    "query": "@q | .á",
+    "result": "line 1, col 7: unexpected 'á'"
+  },
+  {
+    "query": "@q | .á̈",
+    "result": "line 1, col 7: unexpected 'á̈'"
+  },
+  {
+    "query": "@q | .first_name​",
+    "result": "line 1, col 17: unexpected '​'"
+  },
+  {
     "query": "@q | 1",
     "result": "ok"
   },
@@ -1206,6 +1246,14 @@
   {
     "query": "@q | 3e4",
     "result": "ok"
+  },
+  {
+    "query": "@q | 日\ŕ",
+    "result": "line 1, col 6: unexpected '日'"
+  },
+  {
+    "query": "@q | 日\r⃝",
+    "result": "line 1, col 6: unexpected '日'"
   },
   {
     "query": "@q.\"t\\\"1\" | .\"a\\\"b\", .\"c\\\\d\", .plain:\"c\\\\d\" | order_by(.\"a\\\"b\")",
@@ -2944,8 +2992,24 @@
     "result": "line 1, col 10: unexpected '日'"
   },
   {
+    "query": "@x | .\"👩‍💻\"\t, )",
+    "result": "line 1, col 15: unexpected ')'"
+  },
+  {
     "query": "@x | .)",
     "result": "line 1, col 6: unexpected '.'"
+  },
+  {
+    "query": "@x | .a\b\t)",
+    "result": "line 1, col 8: unexpected '\b'"
+  },
+  {
+    "query": "@x | .a\u001b[31m )",
+    "result": "line 1, col 8: unexpected '\u001b'"
+  },
+  {
+    "query": "@x | .a )́",
+    "result": "line 1, col 9: unexpected ')́'"
   },
   {
     "query": "@x | .a == (日",
@@ -2988,6 +3052,10 @@
     "result": "line 1, col 9: unexpected '^^'"
   },
   {
+    "query": "@x | .a |\t# c",
+    "result": "line 1, col 10: unexpected end of input"
+  },
+  {
     "query": "@x | .a |\n  .日本",
     "result": "line 2, col 4: unexpected '日本'"
   },
@@ -3028,8 +3096,28 @@
     "result": "line 1, col 11: unexpected '^'"
   },
   {
+    "query": "@x | .abcd: \"a\tb\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\tb\"'"
+  },
+  {
+    "query": "@x | .a )",
+    "result": "line 1, col 8: unexpected ''"
+  },
+  {
+    "query": "@x | .á",
+    "result": "line 1, col 7: unexpected 'á'"
+  },
+  {
+    "query": "@x | .á日",
+    "result": "line 1, col 7: unexpected 'á日'"
+  },
+  {
     "query": "@x | .a日本",
     "result": "line 1, col 8: unexpected '日本'"
+  },
+  {
+    "query": "@x | .café",
+    "result": "line 1, col 10: unexpected 'é'"
   },
   {
     "query": "@x | .t | (.&& .a)",
