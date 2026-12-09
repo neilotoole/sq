@@ -50,7 +50,9 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getObjectMetadata(ctx, g.db, tblName)
+	md, err := getObjectMetadata(ctx, g.db, tblName)
+	// The lookup searches the user's own schema, not the source's override.
+	return md, driver.NotExistIgnoringOverride(g.src, err)
 }
 
 // SourceMetadata implements driver.Grip.

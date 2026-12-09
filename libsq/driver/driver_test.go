@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
@@ -1680,5 +1681,22 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 			require.NoError(t, err, "DBSemver should be served from the cache primed at open")
 			require.True(t, semver.IsValid(v), "expected a canonical semver, got %q", v)
 		})
+	}
+}
+
+func TestNotExistIgnoringOverride(t *testing.T) {
+	nfe := driver.NewNotExistError(errz.New("table not found: main.orders"), "orders")
+	other := errz.New("connection refused")
+
+	require.NoError(t, driver.NotExistIgnoringOverride(&source.Source{Schema: "x"}, nil))
+	require.Equal(t, nfe, driver.NotExistIgnoringOverride(nil, nfe))
+	require.Equal(t, nfe, driver.NotExistIgnoringOverride(&source.Source{}, nfe))
+	require.Equal(t, other, driver.NotExistIgnoringOverride(&source.Source{Schema: "x"}, other))
+
+	for _, src := range []*source.Source{{Schema: "x"}, {Catalog: "y"}} {
+		got := driver.NotExistIgnoringOverride(src, nfe)
+		require.Error(t, got)
+		require.False(t, errz.Has[*driver.NotExistError](got))
+		require.Equal(t, nfe.Error(), got.Error())
 	}
 }

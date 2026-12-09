@@ -84,7 +84,9 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, g.db, "", tblName)
+	md, err := getTableMetadata(ctx, g.db, "", tblName)
+	// The lookup searches the current database, not the source's override.
+	return md, driver.NotExistIgnoringOverride(g.src, err)
 }
 
 // Close implements driver.Grip. It closes the database connection, ensuring

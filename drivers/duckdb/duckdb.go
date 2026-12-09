@@ -799,7 +799,9 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	if err != nil {
 		return nil, err
 	}
-	return getTableMetadata(ctx, g.db, schemaName, tblName)
+	md, err := getTableMetadata(ctx, g.db, schemaName, tblName)
+	// The lookup searches the current schema, not the source's override.
+	return md, driver.NotExistIgnoringOverride(g.src, err)
 }
 
 // Close implements driver.Grip. Subsequent calls are no-op and return the

@@ -430,3 +430,21 @@ func NewNotExistError(err error, name string) error {
 	}
 	return errz.Err(&NotExistError{error: err, Name: name}, errz.Skip(1))
 }
+
+// NotExistIgnoringOverride is for a driver whose table lookup ignores the
+// source's schema and catalog overrides. If src has either override and err
+// is a NotExistError, it returns a plain error with the same message.
+// Otherwise it returns err unchanged.
+//
+// A query against src applies the overrides, but such a lookup doesn't: the
+// table it didn't find may still exist in the override schema, so not-found
+// isn't reliable.
+func NotExistIgnoringOverride(src *source.Source, err error) error {
+	if err == nil || src == nil || (src.Schema == "" && src.Catalog == "") {
+		return err
+	}
+	if !errz.Has[*NotExistError](err) {
+		return err
+	}
+	return errz.New(err.Error(), errz.Skip(1))
+}
