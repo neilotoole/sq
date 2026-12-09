@@ -159,9 +159,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   boolean values in SQL, so it still rejects both kinds of comparison.
 - [#1685]: SLQ bitwise operators mixed with each other or with arithmetic, such as
   `.actor_id & 6 << 1` or `.actor_id & 1 + 2`, rendered flat. MySQL and MariaDB bind `<<` tighter
-  than `&`, and SQL Server puts `&` at the level of `+`, so they returned different rows from SQLite.
-  The inner expression now renders in parentheses: `("actor_id" & 6) << 1` and
-  `"actor_id" & (1+2)`.
+  than `&`, and SQL Server binds `<<` tighter than `+` and puts `&` at the level of `+`, so they
+  returned different rows from SQLite. The inner expression now renders in parentheses:
+  `("actor_id" & 6) << 1` and `"actor_id" & (1+2)`.
+- [#1685]: An SLQ `*`, `/` or `%` whose right operand starts with a sign, such as
+  `.actor_id % -100 * 10`, returned different rows on SQL Server, which read the flat
+  `"actor_id" % -100*10` as `"actor_id" % -(100*10)`. The operand now renders in parentheses:
+  `"actor_id" % (-100)*10`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.

@@ -408,7 +408,8 @@ the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
 if they move.
 
 Databases disagree on how some other operators group. MySQL binds `<<` tighter
-than `&`, SQL Server puts `&` at the level of `+`, and every engine but SQLite
+than `&`. SQL Server binds `<<` and `>>` tighter than `+`, puts `&` at the level
+of `+`, and binds a sign looser than `*`, `/` and `%`. Every engine but SQLite
 and rqlite grouped a flat comparison chain such as `"a" = 1 < 2` differently or
 rejected it ([#1659](https://github.com/neilotoole/sq/issues/1659)). So where
 the grouping is in question, the renderer parenthesizes the operand:
@@ -419,8 +420,12 @@ the grouping is in question, the renderer parenthesizes the operand:
   `.a & 6 << 1` renders as `("a" & 6) << 1`, and `.a & 1 + 2` as
   `"a" & (1+2)`.
 - A bitwise expression that is an operand of a comparison: `.a & 4 == 4`
-  renders as `("a" & 4) = 4`. The databases sq supports agree on this one, but C
-  binds `==` tighter than `&`, so it's a common trap and gets parentheses too.
+  renders as `("a" & 4) = 4`. The databases that have the bitwise operators
+  agree on this one, but C binds `==` tighter than `&`, so it's a common trap
+  and gets parentheses too.
+- A right operand of `*`, `/` or `%` that starts with a sign:
+  `.a % -100 * 10` renders as `"a" % (-100)*10`. SQL Server reads the flat
+  `"a" % -100*10` as `"a" % -(100*10)`.
 
 Operands the user parenthesized keep their parentheses and get no more. When a
 new operator or pairing could group differently in some database, add
