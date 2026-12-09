@@ -1132,12 +1132,14 @@ type dbResults struct {
 	// done is closed by finish once the query has returned, after err is set.
 	done chan struct{}
 
-	// opened is closed by Open once recMeta has been set. The key-merge collation
-	// path (collateByKey) must read recMeta to resolve the PK column indexes, but
-	// recMeta isn't known until the query engine invokes Open, which happens on a
-	// separate goroutine. Waiting on opened lets collateByKey read recMeta safely
-	// (the close happens-before the receive). The positional path doesn't need
-	// this because it reads recMeta lazily, long after Open, at hunk-write time.
+	// opened is closed by Open once recMeta has been set, or by signalNotExist
+	// when the table doesn't exist. The key-merge collation path (collateByKey)
+	// must read recMeta to resolve the PK column indexes, but recMeta isn't known
+	// until the query engine invokes Open, which happens on a separate goroutine.
+	// collateByKey waits for opened via waitOpen, so it reads recMeta safely (the
+	// close happens-before the receive). Both paths also use opened to tell the
+	// end of the data from a query that returned without invoking Open: next and
+	// waitOpen then return the query's error (see errNotOpened).
 	opened chan struct{}
 
 	// peer is the other side's dbResults, if set by pairResults. While next,

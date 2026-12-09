@@ -1639,8 +1639,12 @@ func TestCollate_CancelBeforeClose(t *testing.T) {
 
 				release()
 				<-done
-				_, ok := <-recPairsCh
-				require.False(t, ok, "recPairsCh must be closed once the collation returns")
+				select {
+				case _, ok := <-recPairsCh:
+					require.False(t, ok, "the collation emitted a pair")
+				default:
+					t.Fatal("recPairsCh must be closed once the collation returns")
+				}
 			})
 		})
 	}

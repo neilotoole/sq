@@ -169,13 +169,13 @@ Changes to this package must preserve these:
   the diff can stop before it reaches the row that failed, which makes the error moot, and if the
   query canceled the diff, the outcome would depend on timing
   ([#1602](https://github.com/neilotoole/sq/issues/1602)). So that a slow other side doesn't delay
-  an error the diff is certain to report, `next` also watches the other side's query. If that query
-  failed, and the collation is certain to read its error before it could stop, given how far it has
-  got, `next` returns the error at once. The positional collation works that out from
-  `stopTracker.minPairsToStop`; the key merge only when it must read that side before it pairs
-  another record, and has none of its records left to read. Otherwise the error waits until the
-  collation reads up to it or stops, as a diff that read both sides in order would, and so does an
-  error that arrives while the collation is blocked handing a pair to the exec goroutine, as when
+  an error the diff is certain to report, `next`, `waitOpen` and `wait` watch the other side's
+  query. If that query failed, and the collation is certain to read its error before it could stop,
+  given how far it has got, they return the error at once. The positional collation works that
+  out from `stopTracker.minPairsToStop`; the key merge only when it must read that side before it
+  pairs another record, and has none of its records left to read. Otherwise the error waits until
+  the collation reads up to it or stops, as a diff that read both sides in order would, and so does
+  an error that arrives while the collation is blocked handing a pair to the exec goroutine, as when
   the hunk writer is slow. The wait is bounded only by those: a hunk writer that never returns holds
   up the error with it, as it would for a diff that read in order. That can be later than a query
   that canceled the diff at once, but it's the price of the same outcome, error or stop, on every
