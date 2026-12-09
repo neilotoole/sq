@@ -1,0 +1,63 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
+)
+
+const (
+	testToken = "dapiSECRET0123456789"
+	testLoc   = "databricks://token:" + testToken + "@dbc-test.cloud.databricks.com:443/sql/1.0/warehouses/abc123"
+)
+
+func TestCheckEnv(t *testing.T) {
+	testCases := []struct {
+		name     string
+		val      string
+		args     []string
+		wantCode int
+	}{
+		{name: "blank", val: "", args: []string{"check-env"}, wantCode: 1},
+		{name: "malformed", val: "databricks://token:" + testToken + "@h/x", args: []string{"check-env"}, wantCode: 1},
+		{name: "valid", val: testLoc, args: []string{"check-env"}, wantCode: 0},
+		{name: "valid_pinned", val: testLoc + "?catalog=sq_test_dev_x", args: []string{"check-env"}, wantCode: 0},
+		{name: "ci_valid", val: testLoc, args: []string{"check-env", "--ci"}, wantCode: 0},
+		{name: "ci_query", val: testLoc + "?schema=default", args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "ci_bare_query", val: testLoc + "?", args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "ci_bare_fragment", val: testLoc + "#", args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "extra_arg", val: testLoc, args: []string{"check-env", "x"}, wantCode: 2},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(dbxfixture.EnvVar, tc.val)
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), tc.args, &stdout, &stderr)
+			require.Equal(t, tc.wantCode, code, "stderr: %s", stderr.String())
+			require.NotContains(t, stdout.String(), testToken)
+			require.NotContains(t, stderr.String(), testToken)
+			if tc.wantCode == 0 {
+				require.Equal(t, "ok\n", stdout.String())
+			}
+		})
+	}
+}
+
+func TestUsage(t *testing.T) {
+	t.Setenv(dbxfixture.EnvVar, "")
+	for _, args := range [][]string{nil, {"bogus"}, {"drop"}, {"ensure", "x"}, {"sweep", "x"}} {
+		var stdout, stderr bytes.Buffer
+		require.Equal(t, 2, run(context.Background(), args, &stdout, &stderr), "%v", args)
+	}
+
+	// A command that needs the workspace fails cleanly when it is not
+	// configured.
+	var stdout, stderr bytes.Buffer
+	require.Equal(t, 1, run(context.Background(), []string{"sweep"}, &stdout, &stderr))
+	require.Contains(t, stderr.String(), dbxfixture.EnvVar)
+}
