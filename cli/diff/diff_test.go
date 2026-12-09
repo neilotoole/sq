@@ -1437,6 +1437,30 @@ func TestDiff_Table_MissingBothSides(t *testing.T) {
 	}
 }
 
+// TestDiff_Table_MissingOneSide_AllDrivers verifies, on every SQL driver,
+// that a table diff of a table and one that doesn't exist treats the missing
+// table as empty: the default diff (schema and row counts) reports
+// differences, with exit code 1, rather than failing. On DuckDB, SQL Server,
+// ClickHouse and Oracle, reading the metadata of the missing table used to
+// fail with an error that diff didn't recognize as not found. See #1568.
+func TestDiff_Table_MissingOneSide_AllDrivers(t *testing.T) {
+	for _, h := range sakila.SQLAll() {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+
+			ctx, cancel := context.WithTimeout(th.Context, time.Minute)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", src.Handle+"."+sakila.TblActor, src.Handle+".does_not_exist")
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err), "want differences (exit 1), got: %v", err)
+		})
+	}
+}
+
 // TestDiff_Table_QueryableWithoutMeta verifies that a table data diff runs the
 // data queries even when neither side has table metadata, as long as the
 // relation can be queried. SQLite's sqlite_schema has no catalog entry of its

@@ -31,8 +31,10 @@ import (
 // that can't be read is still an error. And on the side whose table names are
 // unknown, a table that isn't found can't be told apart from a listed table
 // that can't be read, so the error from fetching the table names is reported,
-// rather than diffing the table as empty. A table that is found on that side
-// is diffed as usual, and so is a table that is confirmed absent on the other
+// rather than diffing the table as empty. That doesn't apply to a missing
+// table whose not-found error names it, as SQLite's does: it's diffed as empty
+// without the table names (#1568). A table that is found on that side is
+// diffed as usual, and so is a table that is confirmed absent on the other
 // side. See #1563.
 //
 // The left source has a SQLite view, broken, whose underlying table was
@@ -77,7 +79,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			name:    "data_same_side_fails_absent",
 			modes:   diff.Modes{Data: true},
 			failFor: handleA, tbl1: "nope", tbl2: "t",
-			wantErr: "listing the tables of @onelist_a failed: injected failure",
+			wantDiffs: true,
 		},
 		{
 			name:    "data_other_side_fails_absent",
@@ -107,7 +109,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			name:    "schema_same_side_fails_absent",
 			modes:   diff.Modes{Schema: true, RowCount: true},
 			failFor: handleA, tbl1: "nope", tbl2: "t",
-			wantErr: "listing the tables of @onelist_a failed: injected failure",
+			wantDiffs: true,
 		},
 		{
 			name:    "schema_other_side_fails_absent",

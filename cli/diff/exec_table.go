@@ -40,8 +40,9 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 
 	// Without a data diff, nothing queries the tables, so check here that the
 	// table exists in at least one source, and that each side's table either
-	// has metadata or is absent. The metadata cache returns nil metadata, and
-	// no error, for a table that isn't found. Any other error is returned here:
+	// has metadata or is absent. The metadata cache returns no metadata, and
+	// no error, for a table that isn't found, with the not-found error in the
+	// result (see [metaAbsent]). Any other error is returned here:
 	// fetching the pair again in the differs below would retry a fetch that
 	// the failure canceled, and wait for it.
 	//
@@ -53,17 +54,16 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		if mdErr != nil {
 			return false, mdErr
 		}
-		md1, md2 := r1.Meta, r2.Meta
-		if md1 == nil && md2 == nil && listed.left.absent(ctx) && listed.right.absent(ctx) {
+		if metaAbsent(ctx, r1, td1, listed.left) && metaAbsent(ctx, r2, td2, listed.right) {
 			return false, errTableNotFoundEither(td1, td2)
 		}
-		if md1 == nil {
-			if err = errTableNoMeta(ctx, td1, listed.left); err != nil {
+		if r1.Meta == nil {
+			if err = errTableNoMeta(ctx, td1, r1.NotExist, listed.left); err != nil {
 				return false, err
 			}
 		}
-		if md2 == nil {
-			if err = errTableNoMeta(ctx, td2, listed.right); err != nil {
+		if r2.Meta == nil {
+			if err = errTableNoMeta(ctx, td2, r2.NotExist, listed.right); err != nil {
 				return false, err
 			}
 		}
