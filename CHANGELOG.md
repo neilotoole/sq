@@ -134,9 +134,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1568]: `sq diff` failed with an error on DuckDB, SQL Server, ClickHouse and Oracle when a table
   existed in only one source, both for a table diff, such as `sq diff @a.actor @b.actor`, and for a
   diff of two sources, such as `sq diff @a @b`. The table is now treated as empty, as on the other
-  databases. As already on Postgres, this includes a table the user has no privileges on, which SQL
-  Server and ClickHouse hide from the catalog; there, `sq diff --data` reports the permission error
-  instead. On Oracle, such a table is treated as empty with `--data` too. See
+  databases. For a table the user has no privileges on, SQL Server and ClickHouse report the
+  permission error, but Oracle fails as for a missing table, so the table is treated as empty. See
   [tables you can't read](https://sq.io/docs/diff#row-matching).
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as

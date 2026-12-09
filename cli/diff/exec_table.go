@@ -17,12 +17,14 @@ import (
 // If differences are found, hasDiffs returns true.
 //
 // A table that exists in only one of the sources is diffed against an empty
-// table. If the table exists in neither source, an error is returned: there's
-// nothing to compare, and the diff mustn't pass as finding no differences.
-// Likewise, if a table is listed by its source's metadata, but its data query
-// or its table metadata fails as not found, an error is returned. The same
-// applies if a table isn't found, and its source's table names couldn't be
-// fetched to tell whether the table is absent.
+// table. A table that isn't found is taken not to exist if the not-found error
+// names it, or else if its source's table names don't include it. If the
+// table exists in neither source, an error is returned: there's nothing to
+// compare, and the diff mustn't pass as finding no differences. Likewise, if a
+// table is listed by its source's metadata, but its data query or its table
+// metadata fails as not found, an error is returned. The same applies if a
+// table isn't found, the not-found error doesn't name it, and its source's
+// table names couldn't be fetched to tell whether the table is absent.
 //
 // Contrast with [ExecSourceDiff], which diffs two sources.
 func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1 string,
