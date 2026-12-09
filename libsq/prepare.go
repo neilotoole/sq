@@ -175,12 +175,20 @@ func qualifyResolved(qm *queryModel, sc *render.SubqueryCols) bool {
 func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	sc := p.rc.SubqueryCols
 	switch {
+	case sc == nil && isInner && !qm.orderAfterProj:
+		// The order_by precedes the projection: it sorts on the table's
+		// columns. One that a result column's name would shadow is
+		// qualified.
+		if quals := qm.shadowedOrderCols(); len(quals) > 0 {
+			p.rc.ColQualifiers = quals
+			defer func() { p.rc.ColQualifiers = nil }()
+		}
+		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
 	case sc == nil && isInner:
 		// The subquery renames result columns whose names differ only in
 		// case: an order_by after the projection that names such a column
-		// sorts on its expression. One before the projection sorts on the
-		// input columns.
-		if colliding := collidingCols(qm); len(colliding) > 0 && qm.orderAfterProj {
+		// sorts on its expression.
+		if colliding := collidingCols(qm); len(colliding) > 0 {
 			exprs := map[string]string{}
 			for _, col := range colliding {
 				expr, err := render.ColExpr(p.rc, col)

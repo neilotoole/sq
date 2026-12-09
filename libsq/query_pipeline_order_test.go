@@ -33,7 +33,9 @@ import (
 //
 // The pipelines read the payment table, and may join the customer table,
 // at the start or after a unique or a row range. Selectors may be qualified
-// with the table's name or alias. Shapes whose meaning is still open (#1616)
+// with the table's name or alias. A group_by may precede the aggregate
+// projection that it groups, with a where, a join, a unique, an order_by or
+// a row range between the two. Shapes whose meaning is still open (#1616)
 // aren't generated: a projection after a projection with aliases or
 // functions, before any unique or row range; and a where after rownum()
 // (#1631), or after an aggregation before any unique or row range.
@@ -284,6 +286,18 @@ func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
 		return false
 	}
 
+	p.segs = append(p.segs, p.joinSeg(rng))
+	p.wrapJoin()
+	for _, c := range []string{"store_id", "address_id", "first_name"} {
+		p.cols = append(p.cols, pipeCol{name: c, table: "customer", base: c})
+	}
+	p.numeric["store_id"], p.numeric["address_id"] = true, true
+	p.joined, p.mustProject = true, true
+	return true
+}
+
+// joinSeg returns an SLQ segment that joins the customer table.
+func (p *orderPipeline) joinSeg(rng *rand.Rand) string {
 	tbl := ".customer"
 	if p.customer != "customer" {
 		tbl = ".customer:" + p.customer
@@ -292,22 +306,34 @@ func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
 	// Every payment has a customer, so a left join gives the same rows.
 	switch rng.IntN(3) {
 	case 0:
-		p.segs = append(p.segs, fmt.Sprintf("join(%s, .customer_id)", tbl))
+		return fmt.Sprintf("join(%s, .customer_id)", tbl)
 	case 1:
-		p.segs = append(p.segs, fmt.Sprintf("join(%s, .%s.customer_id == .%s.customer_id)", tbl, p.payment, p.customer))
+		return fmt.Sprintf("join(%s, .%s.customer_id == .%s.customer_id)", tbl, p.payment, p.customer)
 	default:
-		p.segs = append(p.segs, fmt.Sprintf("left_join(%s, .%s.customer_id == .%s.customer_id)",
-			tbl, p.payment, p.customer))
+		return fmt.Sprintf("left_join(%s, .%s.customer_id == .%s.customer_id)", tbl, p.payment, p.customer)
 	}
+}
 
+// wrapJoin joins the customer table to the reference's rows.
+func (p *orderPipeline) wrapJoin() {
 	p.wrap("SELECT r.*, cu.store_id, cu.address_id, cu.first_name FROM ({R}) r " +
 		"JOIN customer cu ON r.customer_id = cu.customer_id")
-	for _, c := range []string{"store_id", "address_id", "first_name"} {
-		p.cols = append(p.cols, pipeCol{name: c, table: "customer", base: c})
+}
+
+// whereCandidates returns the columns that a where can filter on.
+func (p *orderPipeline) whereCandidates() []pipeCol {
+	var candidates []pipeCol
+	for _, c := range p.cols {
+		if !p.numeric[c.name] {
+			continue
+		}
+		if _, ok := orderThresholds[c.base]; ok {
+			candidates = append(candidates, c)
+		} else if _, ok := orderThresholds[c.name]; ok {
+			candidates = append(candidates, c)
+		}
 	}
-	p.numeric["store_id"], p.numeric["address_id"] = true, true
-	p.joined, p.mustProject = true, true
-	return true
+	return candidates
 }
 
 func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
@@ -321,17 +347,7 @@ func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 		return false
 	}
 
-	var candidates []pipeCol
-	for _, c := range p.cols {
-		if !p.numeric[c.name] {
-			continue
-		}
-		if _, ok := orderThresholds[c.base]; ok {
-			candidates = append(candidates, c)
-		} else if _, ok := orderThresholds[c.name]; ok {
-			candidates = append(candidates, c)
-		}
-	}
+	candidates := p.whereCandidates()
 	if len(candidates) == 0 {
 		return false
 	}
@@ -495,7 +511,7 @@ func (p *orderPipeline) stepAggregate(rng *rand.Rand) bool {
 		}
 	}
 
-	variant := rng.IntN(8)
+	variant := rng.IntN(10)
 	if len(keys) == 0 {
 		variant = 0
 	}
@@ -580,13 +596,109 @@ func (p *orderPipeline) stepAggregate(rng *rand.Rand) bool {
 		p.hasOrder, p.hasRange, p.narrowed, p.narrowedSinceAgg = true, true, true, true
 		p.agg = true
 		return true
-	default:
+	case 7:
 		// A group_by without an aggregate: the distinct keys.
 		p.segs = append(p.segs, ks, "group_by("+ks2+")")
 		grouped("")
+	default:
+		// The group_by groups the aggregate projection after it, with
+		// other segments between the two: a where or a join applies to the
+		// rows before they're grouped, and a unique, an order_by or a row
+		// range applies to the groups.
+		return p.stepGroupBetween(rng, k, ks, ks2, agg.slq, func() { grouped(agg.sql) })
 	}
 
 	p.agg, p.narrowedSinceAgg = true, false
+	return true
+}
+
+// stepGroupBetween adds a group_by on k, then segments that apply before or
+// after the grouping, then the aggregate projection, aggSLQ, that the
+// group_by groups. The grouped function applies the grouping to the
+// reference.
+func (p *orderPipeline) stepGroupBetween(
+	rng *rand.Rand, k pipeCol, ks, ks2, aggSLQ string, grouped func(),
+) bool {
+	// seg is a segment between the group_by and its projection: its SLQ, and
+	// its effect on the reference.
+	type seg struct {
+		ref func()
+		slq string
+	}
+
+	// The segments that apply to the rows, before the grouping.
+	var before []seg
+	if candidates := p.whereCandidates(); !p.hasWhere && len(candidates) > 0 && rng.IntN(2) == 0 {
+		c := candidates[rng.IntN(len(candidates))]
+		threshold := orderThresholds[c.base]
+		if threshold == "" {
+			threshold = orderThresholds[c.name]
+		}
+		before = append(before, seg{
+			slq: fmt.Sprintf("where(%s > %s)", p.sel(rng, c), threshold),
+			ref: func() {
+				p.wrap(fmt.Sprintf("SELECT * FROM ({R}) WHERE %s > %s", c.name, threshold))
+				p.hasWhere = true
+			},
+		})
+	}
+	if c, ok := p.find("customer_id"); ok && c.table == "payment" && !p.joined && rng.IntN(3) == 0 {
+		before = append(before, seg{
+			slq: p.joinSeg(rng),
+			ref: func() {
+				p.wrapJoin()
+				p.joined = true
+			},
+		})
+	}
+
+	// The segments that apply to the groups, in order. An order_by after a
+	// unique, or a row range without an order_by, isn't generated: the
+	// rows' order must be defined for a row range.
+	unique := seg{slq: "unique", ref: func() {
+		p.wrap(fmt.Sprintf("SELECT %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", p.colList(), p.colList()))
+		p.ordered = false
+		p.narrowed, p.narrowedSinceAgg = true, true
+	}}
+	orderBy := seg{slq: "order_by(" + ks + ")", ref: func() {
+		p.wrap(fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s) AS __ord FROM ({R})", p.colList(), k.name))
+		p.hasOrder, p.ordered = true, true
+	}}
+	rowRange := seg{slq: ".[0:3]", ref: func() {
+		p.wrap("SELECT * FROM ({R}) ORDER BY __ord LIMIT 3 OFFSET 0")
+		p.hasRange, p.narrowed, p.narrowedSinceAgg = true, true, true
+	}}
+
+	after := [][]seg{{}, {unique}}
+	if !p.hasOrder && !p.hasRange {
+		after = append(after, []seg{orderBy, rowRange}, []seg{unique, orderBy, rowRange},
+			[]seg{orderBy, rowRange, unique})
+	}
+	groups := after[rng.IntN(len(after))]
+
+	// The segments are written in a random order, which keeps the order of
+	// those that apply before the grouping, and of those that apply after
+	// it.
+	p.segs = append(p.segs, "group_by("+ks2+")")
+	b, g := before, groups
+	for len(b)+len(g) > 0 {
+		if len(g) == 0 || (len(b) > 0 && rng.IntN(2) == 0) {
+			p.segs, b = append(p.segs, b[0].slq), b[1:]
+		} else {
+			p.segs, g = append(p.segs, g[0].slq), g[1:]
+		}
+	}
+	p.segs = append(p.segs, ks+", "+aggSLQ)
+
+	// The reference applies them in pipeline order.
+	for _, s := range before {
+		s.ref()
+	}
+	p.agg, p.narrowedSinceAgg = true, false
+	grouped()
+	for _, s := range groups {
+		s.ref()
+	}
 	return true
 }
 

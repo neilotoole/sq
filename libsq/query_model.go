@@ -287,6 +287,52 @@ func sameSelector(a, b ast.Node) bool {
 	}
 }
 
+// shadowedOrderCols returns the table columns that qm's order_by sorts on,
+// and that the name of one of qm's result columns would shadow in ORDER BY,
+// with the table name or alias to qualify each with. The order_by precedes
+// qm's projection, and qm renders as a subquery of a single table.
+//
+// SQL binds an ORDER BY name to a result column before a table column, and
+// databases such as SQLite match the names case-insensitively. So in
+//
+//	order_by(.actor_id) | 1000 - .actor_id:ACTOR_ID
+//
+// an unqualified ORDER BY "actor_id" sorts on the computed column. A name
+// is only taken as a table column if the projection reads a column of that
+// name: otherwise it may name a result column alone, as in
+// "order_by(.n) | .customer_id, count:n", which sorts on the count, as it
+// always has.
+func (qm *queryModel) shadowedOrderCols() map[string]string {
+	if len(qm.Cols) == 0 || len(qm.Joins) > 0 || qm.Table == nil {
+		return nil
+	}
+
+	names := qm.resultNames()
+	read := readColNames(qm.Cols)
+	var quals map[string]string
+	for _, term := range qm.OrderBy.Terms() {
+		sel, ok := term.Selector().(*ast.ColSelectorNode)
+		if !ok || !read[sel.ColName()] {
+			continue
+		}
+
+		for i, col := range qm.Cols {
+			if !strings.EqualFold(names[i], sel.ColName()) {
+				continue
+			}
+			if names[i] == sel.ColName() && col.Alias() == "" && selectorColName(col) == sel.ColName() {
+				// The result column is the table's column, by its own name.
+				continue
+			}
+			if quals == nil {
+				quals = map[string]string{}
+			}
+			quals[sel.ColName()] = qm.Table.TblAliasOrName().Table
+		}
+	}
+	return quals
+}
+
 // resultColOf returns the name of qm's result column that selects the
 // column name of qm.Inner, or false if qm doesn't select it.
 func (qm *queryModel) resultColOf(name string) (string, bool) {

@@ -52,6 +52,14 @@ type Context struct {
 	// See also SubqueryCols.GroupExprs.
 	ColExprs map[string]string
 
+	// ColQualifiers, if non-nil, maps a column name to the table name or
+	// alias that an unqualified selector of that column is qualified with.
+	// It's set for the ORDER BY of a query that renders as a subquery, and
+	// whose order_by precedes its projection, so that a result column of the
+	// same name doesn't shadow the table's column: some databases match
+	// result column names case-insensitively.
+	ColQualifiers map[string]string
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.
@@ -541,6 +549,9 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 				// The outer query's result column, under the name it renders.
 				return d.Enquote(alias), nil
 			}
+		}
+		if tbl, ok := rc.ColQualifiers[colName]; ok {
+			return d.Enquote(tbl) + "." + d.Enquote(colName), nil
 		}
 		return d.Enquote(colName), nil
 	case *ast.TblSelectorNode:

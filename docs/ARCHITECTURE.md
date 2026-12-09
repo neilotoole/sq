@@ -1083,10 +1083,13 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 any name, and if the outer query is a `SELECT DISTINCT`, so does the outer query. The moved
 `ORDER BY` sorts on the subquery's columns by name, and so does `rownum()`.
 `group_by` and `having` group an aggregate projection: the previous one if it aggregates, else
-the next one. The grouping applies at the earlier of the two, so
-`.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. Without an aggregate
-projection, `group_by` applies at its position. Queries without `unique`
-or a row range render as a single `SELECT`. See `pipeline.renderModel`
+the next one, so `.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. A
+`group_by` that groups the projection after it is planned as if it were written directly before
+that projection (`alignGroupBy`): of the segments between the two, a `where` or a join applies to
+the rows before they're grouped, and a `unique`, an `order_by` or a row range applies to the
+groups, as in a single `SELECT`. Without an aggregate projection, `group_by` applies at its
+position. A query without `unique` or a row range isn't planned at all: it renders as a single
+`SELECT`, as it always has. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
 
 `TestQuery_pipelineOrder`
