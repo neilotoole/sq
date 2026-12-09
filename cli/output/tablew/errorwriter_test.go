@@ -144,30 +144,42 @@ func TestErrorWriter_ParseError_StacktraceControlChars(t *testing.T) {
 }
 
 // TestErrorWriter_ParseError_FirstIssueOnly verifies that of several parse
-// issues, only the first is written, in verbose and non-verbose output.
+// issues, only the first is written, in verbose and non-verbose output, and
+// that with stacktrace on, the message above the stack still lists every
+// issue.
 func TestErrorWriter_ParseError_FirstIssueOnly(t *testing.T) {
-	for _, verbose := range []bool{true, false} {
-		t.Run(fmt.Sprintf("verbose=%v", verbose), func(t *testing.T) {
-			pe := &ast.ParseError{
-				Input: "@x | .a ^ )",
-				Issues: []ast.ParseIssue{
-					{Line: 1, Col: 8, Span: &ast.Span{Start: 8, Stop: 8}, Token: "^", Msg: "unexpected '^'"},
-					{Line: 1, Col: 10, Span: &ast.Span{Start: 10, Stop: 10}, Token: ")", Msg: "unexpected ')'"},
-				},
-			}
-			wrapped := errz.Err(pe)
+	for _, stacktrace := range []bool{false, true} {
+		for _, verbose := range []bool{true, false} {
+			t.Run(fmt.Sprintf("stacktrace=%v/verbose=%v", stacktrace, verbose), func(t *testing.T) {
+				pe := &ast.ParseError{
+					Input: "@x | .a ^ )",
+					Issues: []ast.ParseIssue{
+						{Line: 1, Col: 8, Span: &ast.Span{Start: 8, Stop: 8}, Token: "^", Msg: "unexpected '^'"},
+						{Line: 1, Col: 10, Span: &ast.Span{Start: 10, Stop: 10}, Token: ")", Msg: "unexpected ')'"},
+					},
+				}
+				wrapped := errz.Err(pe)
 
-			buf := &bytes.Buffer{}
-			pr := output.NewPrinting()
-			pr.EnableColor(false)
-			w := tablew.NewErrorWriter(buf, pr, false, verbose)
-			w.Error(wrapped, wrapped)
+				buf := &bytes.Buffer{}
+				pr := output.NewPrinting()
+				pr.EnableColor(false)
+				w := tablew.NewErrorWriter(buf, pr, stacktrace, verbose)
+				w.Error(wrapped, wrapped)
 
-			got := buf.String()
-			require.Contains(t, got, "sq: syntax error at line 1, col 9: unexpected '^'")
-			require.NotContains(t, got, "unexpected ')'")
-			require.Equal(t, 1, strings.Count(got, "sq: "))
-		})
+				got := buf.String()
+				const stackHeader = "*errz.errz: *ast.ParseError\n"
+				main, stack, found := strings.Cut(got, stackHeader)
+				require.Equal(t, stacktrace, found)
+				require.Contains(t, main, "sq: syntax error at line 1, col 9: unexpected '^'")
+				require.NotContains(t, main, "unexpected ')'")
+				require.Equal(t, 1, strings.Count(got, "sq: "))
+				if stacktrace {
+					require.True(t, strings.HasPrefix(stack, "syntax error at line 1, col 9: unexpected '^'; "+
+						"syntax error at line 1, col 11: unexpected ')'\n"),
+						"the message above the stack should list every issue")
+				}
+			})
+		}
 	}
 }
 

@@ -55,7 +55,6 @@ func RenderParseErrorSummary(w io.Writer, pr *output.Printing, pe *ast.ParseErro
 //
 //	  <input line>
 //	  <caret line>
-//
 //	did you mean '<suggestion>'?  // only if Suggestion is set
 //
 // When pr's colors are enabled, the input line is colorized per-token
