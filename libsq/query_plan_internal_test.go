@@ -195,6 +195,101 @@ func TestPlanQuery(t *testing.T) {
 				`.first_name:fn | unique | where(.first_name=="NICK")`,
 			},
 		},
+		{
+			// After a subquery, names are matched in their exact case: the
+			// second unique didn't keep X.
+			name: "unique-col-unique-where-other-case",
+			in:   `@sakila | .actor | .actor_id:x, 1000-.actor_id:X | unique | .x | unique | where(.X > 900)`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,1000-.actor_id:X | unique`,
+				`.x | unique`,
+				`where(.X>900)`,
+			},
+		},
+		{
+			// Likewise for an alias, in an order_by: the second unique kept
+			// a, not A.
+			name: "unique-alias-unique-order-by-other-case",
+			in:   `@sakila | .actor | .actor_id:A, .first_name | unique | .first_name:a | unique | order_by(.A)`,
+			want: []string{
+				`@sakila | .actor | .actor_id:A,.first_name | unique`,
+				`.first_name:a | unique`,
+				`order_by(.A)`,
+			},
+		},
+		{
+			name: "unique-alias-unique-order-by-same-case",
+			in:   `@sakila | .actor | .actor_id:A, .first_name | unique | .first_name:a | unique | order_by(.a)`,
+			want: []string{
+				`@sakila | .actor | .actor_id:A,.first_name | unique`,
+				`.first_name:a | unique | order_by(.a)`,
+			},
+		},
+		{
+			// The projection selects the payment's amount, which the
+			// subquery holds as x, under the name of another of the
+			// subquery's columns: the where reads the projection's column.
+			name: "unique-qualified-col-where-result-col",
+			in:   `@sakila | .payment | .customer_id:amount, .amount:x | unique | .payment.amount | where(.amount > 300)`,
+			want: []string{
+				`@sakila | .payment | .customer_id:amount,.amount:x | unique`,
+				`.payment.amount`,
+				`where(.amount>300)`,
+			},
+		},
+		{
+			// The subquery holds amount under its own name: the projection's
+			// amount is the same column, and the where joins its SELECT.
+			name: "unique-qualified-col-where-same-col",
+			in:   `@sakila | .payment | .customer_id, .amount | unique | .payment.amount | where(.amount > 11 && .customer_id < 100)`,
+			want: []string{
+				`@sakila | .payment | .customer_id,.amount | unique`,
+				`.payment.amount | where(.amount>11&&.customer_id<100)`,
+			},
+		},
+		{
+			// The subquery's columns aren't known: the projection's
+			// first_name is the subquery's column of that name.
+			name: "unique-all-qualified-col-where",
+			in:   `@sakila | .actor | unique | .actor.first_name | where(.first_name == "NICK" && .last_name == "WAHLBERG")`,
+			want: []string{
+				`@sakila | .actor | unique`,
+				`.actor.first_name | where(.first_name=="NICK"&&.last_name=="WAHLBERG")`,
+			},
+		},
+		{
+			// The order_by names x, which isn't a column of the subquery:
+			// it can only be the projection's alias, so the projection joins
+			// the order_by's SELECT.
+			name: "unique-order-by-later-alias",
+			in:   `@sakila | .actor | .first_name, .last_name | unique | order_by(.x-) | .first_name:x`,
+			want: []string{
+				`@sakila | .actor | .first_name,.last_name | unique`,
+				`order_by(.x-) | .first_name:x`,
+			},
+		},
+		{
+			// The projection's alias would shadow the subquery's last_name,
+			// which the order_by sorts on: the projection reads the order_by's
+			// SELECT as a subquery.
+			name: "unique-order-by-shadowing-alias",
+			in:   `@sakila | .actor | .first_name, .last_name | unique | order_by(.last_name-) | .first_name:last_name`,
+			want: []string{
+				`@sakila | .actor | .first_name,.last_name | unique | order_by(.last_name-)`,
+				`.first_name:last_name`,
+			},
+		},
+		{
+			// The row range ends the SELECT of the projection that the
+			// group_by groups, so the order_by, written before that
+			// projection, follows in the next SELECT.
+			name: "group-by-range-order-by-aggregate",
+			in:   `@sakila | .payment | group_by(.customer_id) | .[0:5] | order_by(.customer_id-) | .customer_id:n, count:customer_id`,
+			want: []string{
+				`@sakila | .payment | group_by(.customer_id) | .customer_id:n,count:customer_id | .[0:5]`,
+				`order_by(.customer_id-)`,
+			},
+		},
 	}
 
 	for _, tc := range testCases {

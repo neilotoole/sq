@@ -52,6 +52,16 @@ type Context struct {
 	// See also SubqueryCols.GroupExprs.
 	ColExprs map[string]string
 
+	// ColRefs, if non-nil, maps a column name to the rendered reference that
+	// an unqualified selector of that name renders as, such as
+	// "payment"."customer_id", or the result column "n". It takes precedence
+	// over every other way of resolving the selector. It's set for the ORDER
+	// BY and GROUP BY of a query that reads from a subquery, for an order_by
+	// term whose column is known: one that the query's projection reads,
+	// though a result column takes its name, or a result column that isn't a
+	// column of the subquery.
+	ColRefs map[string]string
+
 	// ColQualifiers, if non-nil, maps a column name to the table name or
 	// alias that an unqualified selector of that column is qualified with.
 	// It's set for the ORDER BY of a query that reads from tables, and whose
@@ -506,6 +516,11 @@ const (
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
+	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColRefs != nil && !inFuncArgs(node) {
+		if ref, ok := rc.ColRefs[col.ColName()]; ok {
+			return ref, nil
+		}
+	}
 	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColExprs != nil && !inFuncArgs(node) {
 		if expr, ok := rc.ColExprs[col.ColName()]; ok {
 			return "(" + expr + ")", nil

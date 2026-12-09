@@ -34,16 +34,20 @@ import (
 //
 // The pipelines read the payment table, and may join the customer table,
 // at the start or after a unique or a row range. Selectors may be qualified
-// with the table's name or alias. A group_by may precede the aggregate
-// projection that it groups, with a where, a join, a having, a unique, an
-// order_by or a row range between the two: the order_by sorts the groups on
-// their key or on the aggregate's alias, in either direction, and the
-// projection may swap the names of the key and the aggregate. An order_by
-// may also precede the grouping: on the group key, with a unique between the
-// two, and a projection that may omit the key, or in the first SELECT on the
-// aggregate's alias. A projection after an order_by, before any unique or
-// row range, may swap the names of the sort column and another column: the
-// order_by sorts on the table's column.
+// with the table's name or alias. A unique may select every column of the
+// table. A group_by may precede the aggregate projection that it groups,
+// with a where, a join, a having, a unique, an order_by or a row range
+// between the two: the order_by sorts the groups on their key or on the
+// aggregate's alias, in either direction, and may name the key otherwise
+// than the projection does, with or without its table. The order_by may
+// follow a row range that takes every group. The projection may swap the
+// names of the key and the aggregate, or give the key's name to an
+// expression. An order_by may also precede the grouping: on the group key,
+// with a unique between the two, and a projection that may omit the key, or
+// on the aggregate's alias, where that name can only be the alias. A
+// projection after an order_by, before any unique or row range, may swap the
+// names of the sort column and another column: the order_by sorts on the
+// table's column.
 // Shapes whose meaning is still open (#1616) aren't generated: a projection
 // after a projection with aliases or functions, before any unique or row
 // range; a where after a projection whose alias shadows a column, before any
@@ -62,7 +66,7 @@ func TestQuery_pipelineOrder(t *testing.T) {
 	rng := rand.New(rand.NewPCG(seed, 1604))
 	seen := map[string]bool{}
 	var failures []string
-	var checked, parseErrs, swapped, keySwapped int
+	var checked, parseErrs, swapped, keySwapped, keyShadowed int
 
 	for attempts := 0; checked < pipelines && attempts < pipelines*50; attempts++ {
 		p := genPipeline(rng)
@@ -83,6 +87,9 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		}
 		if p.keySwapped {
 			keySwapped++
+		}
+		if p.keyShadowed {
+			keyShadowed++
 		}
 
 		gotSink, err := th.QuerySLQ(slq, nil)
@@ -105,9 +112,10 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		}
 	}
 
-	t.Logf("checked %d pipelines, of which %d swap column names after an order_by, and %d swap the names "+
-		"of a group key and its aggregate (%d more weren't valid SLQ), %d mismatches",
-		checked, swapped, keySwapped, parseErrs, len(failures))
+	t.Logf("checked %d pipelines, of which %d swap column names after an order_by, %d swap the names "+
+		"of a group key and its aggregate, and %d give the key's name to an expression "+
+		"(%d more weren't valid SLQ), %d mismatches",
+		checked, swapped, keySwapped, keyShadowed, parseErrs, len(failures))
 	for i, f := range failures {
 		if i == 30 {
 			t.Errorf("... and %d more", len(failures)-i)
@@ -167,13 +175,24 @@ type orderPipeline struct {
 	mustProject bool
 
 	// keySwapped is true if an aggregate projection swapped the names of
-	// its group key and its aggregate.
-	keySwapped bool
+	// its group key and its aggregate, and keyShadowed is true if it gave
+	// the key's name to an expression.
+	keySwapped, keyShadowed bool
+
+	// projected is true if the pipeline has a projection, and knownInput is
+	// true if it had one before its latest unique or row range: the columns
+	// that the SELECT after them reads are then known.
+	projected, knownInput bool
 
 	// sortKeyOmitted is true if an aggregate projection omits the group key
-	// that its groups are sorted on. The rows of a later segment then have
-	// no defined order: they don't hold the key.
+	// that its groups are sorted on. A row range right after it takes the
+	// sorted groups, in order. The rows of any other later segment have no
+	// defined order: they don't hold the key.
 	sortKeyOmitted bool
+
+	// rangeAfterOmitted is true if a row range followed the projection that
+	// set sortKeyOmitted.
+	rangeAfterOmitted bool
 
 	// swapped is true if a projection swapped the names of the sort column
 	// and another column, before any unique or row range.
@@ -284,9 +303,15 @@ func genPipeline(rng *rand.Rand) *orderPipeline {
 // step adds a random segment to p, and returns false if the chosen kind
 // doesn't apply in p's state.
 func (p *orderPipeline) step(rng *rand.Rand) bool {
-	omitted := p.sortKeyOmitted
+	omitted, n := p.sortKeyOmitted, len(p.segs)
 	ok := p.stepKind(rng)
-	if ok && omitted {
+	switch {
+	case !ok || !omitted:
+	case len(p.segs) == n+1 && strings.HasPrefix(p.segs[n], ".[") && !p.rangeAfterOmitted:
+		// The row range shares the grouped query's SELECT, which sorts its
+		// groups.
+		p.rangeAfterOmitted = true
+	default:
 		p.ordered = false
 	}
 	return ok
@@ -306,7 +331,7 @@ func (p *orderPipeline) stepKind(rng *rand.Rand) bool {
 	case 2:
 		return p.stepRange(rng)
 	case 3:
-		return p.stepUnique()
+		return p.stepUnique(rng)
 	case 4:
 		return p.stepProject(rng)
 	case 5:
@@ -437,13 +462,16 @@ func (p *orderPipeline) stepRange(rng *rand.Rand) bool {
 	p.segs = append(p.segs, fmt.Sprintf(".[%d:%d]", r[0], r[1]))
 	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) ORDER BY __ord LIMIT %d OFFSET %d", r[1]-r[0], r[0]))
 	p.hasRange, p.narrowed, p.narrowedSinceAgg = true, true, true
+	p.knownInput = p.projected
 	p.projNonPlain, p.projRowNum = false, false
 	return true
 }
 
-func (p *orderPipeline) stepUnique() bool {
-	if p.unique == "payment_id" && len(p.cols) > 1 {
-		// Unique over rows with a unique column changes nothing.
+func (p *orderPipeline) stepUnique(rng *rand.Rand) bool {
+	if p.unique == "payment_id" && len(p.cols) > 1 && rng.IntN(4) != 0 {
+		// Unique over rows with a unique column changes nothing: it's
+		// generated less often. It still makes a subquery, whose columns
+		// aren't known if it selects every column of the table.
 		return false
 	}
 
@@ -454,6 +482,7 @@ func (p *orderPipeline) stepUnique() bool {
 		p.unique = p.cols[0].name
 	}
 	p.narrowed, p.narrowedSinceAgg = true, true
+	p.knownInput = p.projected
 	p.projNonPlain, p.projRowNum = false, false
 	return true
 }
@@ -509,11 +538,13 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	// After a unique or a row range, an alias may take the name of a column
 	// that the projection drops, so that it shadows that column. Before
 	// them, a where after such an alias reads the column, as on master
-	// (#1613).
+	// (#1613). The column isn't one that both tables have: a later join
+	// would make the alias's selector ambiguous.
 	shadow := ""
 	if aliasIdx >= 0 && p.narrowed && rng.IntN(2) == 0 {
 		for _, c := range p.cols {
-			if !slices.ContainsFunc(picked, func(pc pipeCol) bool { return pc.name == c.name }) {
+			if c.name != "customer_id" && c.name != "last_update" &&
+				!slices.ContainsFunc(picked, func(pc pipeCol) bool { return pc.name == c.name }) {
 				shadow = c.name
 				break
 			}
@@ -565,6 +596,7 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	p.segs = append(p.segs, strings.Join(slqCols, ", "))
 	p.wrap(fmt.Sprintf("SELECT %s, __ord FROM ({R})", strings.Join(refCols, ", ")))
 	p.cols, p.numeric, p.unique = newCols, numeric, unique
+	p.projected = true
 	p.projNonPlain = aliasIdx >= 0 || swapA >= 0
 	p.swapped = p.swapped || swapA >= 0
 	p.mustProject = false
@@ -765,9 +797,9 @@ type groupBetween struct {
 // group_by on g.k and the aggregate projection that it groups, in either
 // order. On the group key, the groups keep the order_by's order, as a single
 // SELECT's do, so that a row range can follow, and the projection may omit
-// the key. In the first SELECT, the order_by may instead name the
-// aggregate's alias, which sorts the groups on the aggregate, as it always
-// has.
+// the key. The order_by may instead name the aggregate's alias, which sorts
+// the groups on the aggregate, as it always has: in the first SELECT, or in
+// a later one whose columns are known not to include that name.
 func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) bool {
 	if p.hasOrder || p.hasRange {
 		return false
@@ -780,7 +812,7 @@ func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) boo
 		alias    bool
 	}
 	orders := []order{{ko, k.name, false}, {ko + "-", k.name + " DESC", false}}
-	if g.aggExact && !p.narrowed && !between {
+	if g.aggExact && !between && (!p.narrowed || (p.knownInput && !p.joined)) {
 		orders = append(orders,
 			order{".n-, " + ko, "n DESC, " + k.name, true},
 			order{".n, " + ko + "-", "n, " + k.name + " DESC", true})
@@ -881,9 +913,9 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 	}
 	rng.Shuffle(len(before), func(i, j int) { before[i], before[j] = before[j], before[i] })
 
-	// The segments that apply to the groups, in order. An order_by after a
-	// unique, or a row range without an order_by, isn't generated: the
-	// rows' order must be defined for a row range.
+	// The segments that apply to the groups, in order. A row range without
+	// an order_by before it isn't generated: the rows' order must be defined
+	// for a row range.
 	//
 	// A unique after the order_by keeps the groups' order: the projection
 	// selects the columns that the order_by sorts on.
@@ -892,14 +924,21 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 		p.narrowed, p.narrowedSinceAgg = true, true
 	}}
 
-	// The projection may swap the names of the group key and the aggregate.
-	// An order_by on the key precedes the projection, so it sorts the groups
-	// on the key, though the aggregate takes the key's name. Without a join,
-	// the order_by names the key without its table, so that only its
-	// position tells the key from the aggregate.
-	swap := rng.IntN(2) == 0
-	ko := ks
-	if swap && !joins {
+	// The projection may swap the names of the group key and the aggregate,
+	// or give the key's name to an expression. An order_by on the key
+	// precedes the projection, so it sorts the groups on the key, though
+	// another result column takes the key's name. Without a join, the
+	// order_by may name the key without its table, so that only its position
+	// tells the key from that result column. Otherwise it names the key with
+	// or without its table, whatever the projection does.
+	const (
+		projKey = iota
+		projSwap
+		projShadow
+	)
+	proj := rng.IntN(3)
+	ko := p.sel(rng, k)
+	if proj != projKey && !joins && rng.IntN(2) == 0 {
 		ko = "." + k.name
 	}
 
@@ -907,10 +946,10 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 	// alias and then the key. With swapped names, it doesn't name the
 	// aggregate's alias, which would name the key.
 	orders := [][2]string{{ko, k.name}, {ko + "-", k.name + " DESC"}}
-	if g.aggExact && !swap {
+	if g.aggExact && proj != projSwap {
 		orders = append(orders,
-			[2]string{".n-, " + ks, "n DESC, " + k.name},
-			[2]string{".n, " + ks + "-", "n, " + k.name + " DESC"})
+			[2]string{".n-, " + ko, "n DESC, " + k.name},
+			[2]string{".n, " + ko + "-", "n, " + k.name + " DESC"})
 	}
 	order := orders[rng.IntN(len(orders))]
 	orderBy := seg{slq: "order_by(" + order[0] + ")", ref: func() {
@@ -922,10 +961,18 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 		p.hasRange, p.narrowed, p.narrowedSinceAgg = true, true, true
 	}}
 
+	// A row range that takes every group, so that the groups needn't be
+	// ordered before it. An order_by after it is in a later SELECT than the
+	// projection, which it precedes.
+	allRange := seg{slq: ".[0:100000]", ref: func() {
+		p.hasRange, p.narrowed, p.narrowedSinceAgg = true, true, true
+	}}
+
 	after := [][]seg{{}, {unique}}
 	if !p.hasOrder && !p.hasRange {
 		after = append(after, []seg{orderBy, rowRange}, []seg{unique, orderBy, rowRange},
-			[]seg{orderBy, rowRange, unique})
+			[]seg{orderBy, rowRange, unique}, []seg{orderBy}, []seg{unique, orderBy}, []seg{orderBy, unique},
+			[]seg{allRange, orderBy})
 	}
 	groups := after[rng.IntN(len(after))]
 
@@ -941,19 +988,22 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 			p.segs, a = append(p.segs, a[0].slq), a[1:]
 		}
 	}
-	if swap {
-		// In a join, the projection names the key's table, so that the
-		// order_by's column is known to be that table's.
-		kp := ks
-		if joins && k.table != "" && k.name == k.base {
-			tbl := p.payment
-			if k.table == "customer" {
-				tbl = p.customer
-			}
-			kp = "." + tbl + "." + k.base
+	// In a join, a projection that renames the key names the key's table, so
+	// that the order_by's column is known to be that table's.
+	kp := ks
+	if joins && k.table != "" && k.name == k.base {
+		tbl := p.payment
+		if k.table == "customer" {
+			tbl = p.customer
 		}
+		kp = "." + tbl + "." + k.base
+	}
+	switch proj {
+	case projSwap:
 		p.segs = append(p.segs, kp+":n, "+strings.TrimSuffix(g.aggSLQ, ":n")+":"+k.name)
-	} else {
+	case projShadow:
+		p.segs = append(p.segs, kp+":orig, 1000-"+kp+":"+k.name+", "+g.aggSLQ)
+	default:
 		p.segs = append(p.segs, ks+", "+g.aggSLQ)
 	}
 
@@ -966,14 +1016,22 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 	for _, s := range groups {
 		s.ref()
 	}
-	if swap {
+	switch proj {
+	case projSwap:
 		p.wrap(fmt.Sprintf("SELECT %s AS n, n AS %s, __ord FROM ({R})", k.name, k.name))
 		// The key is now a result column, n: a later selector names it
 		// without its table.
 		p.cols = []pipeCol{{name: "n", base: k.base}, {name: k.name}}
 		p.unique = "n"
 		p.keySwapped = true
+	case projShadow:
+		p.wrap(fmt.Sprintf("SELECT %s AS orig, 1000-%s AS %s, n, __ord FROM ({R})", k.name, k.name, k.name))
+		p.cols = []pipeCol{{name: "orig", base: k.base}, {name: k.name}, {name: "n"}}
+		p.numeric = map[string]bool{"orig": true, k.name: true, "n": true}
+		p.unique = "orig"
+		p.keyShadowed = true
 	}
+	p.projected = true
 	return true
 }
 
@@ -988,7 +1046,7 @@ func (p *orderPipeline) stepRowNum(rng *rand.Rand) bool {
 	p.cols = []pipeCol{{name: "rn"}, c}
 	p.numeric = map[string]bool{"rn": true, c.name: p.numeric[c.name]}
 	p.unique = "rn"
-	p.hasRowNum, p.projNonPlain, p.projRowNum = true, true, true
+	p.hasRowNum, p.projNonPlain, p.projRowNum, p.projected = true, true, true, true
 	return true
 }
 

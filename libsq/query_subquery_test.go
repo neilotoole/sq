@@ -697,6 +697,33 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "122"), assertSinkCellValue(0, 1, "WALTER")},
 		},
 		{
+			// The second unique doesn't select payment_id, which the rows are
+			// sorted on, so the query can't sort on it: rownum() still
+			// numbers the rows in that order. The newest payment is staff
+			// 2's. MySQL's rownum() doesn't follow the query's order: see
+			// #1652.
+			name: "unique-order-by-rownum-unique-where",
+			in:   `@sakila | .payment | .payment_id, .staff_id | unique | order_by(.payment_id-) | rownum():rn, .staff_id | unique | where(.rn == 1)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "2")},
+		},
+		{
+			// As above, after a unique over every column of the table. The
+			// fourth newest payment is staff 1's.
+			name: "unique-all-order-by-rownum-unique-where",
+			in:   `@sakila | .payment | unique | order_by(.payment_id-) | rownum():rn, .staff_id | unique | where(.rn == 4)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "4"), assertSinkCellString(0, 1, "1")},
+		},
+		{
 			// The count reads from a subquery that doesn't select the where's
 			// column.
 			name:            "unique-count-where",
@@ -1454,6 +1481,334 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .actor:a | join(.actor:b, .a.last_name == .b.last_name) | .a.first_name, .b.first_name | unique | .first_name | unique | where(.b.first_name == "PENELOPE")`,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "PENELOPE")},
+		},
+		{
+			// The projection selects the payment's amount under the name
+			// amount, which is another column of the subquery: the where
+			// after it reads the projection's column, as a subquery.
+			// ClickHouse resolves the first projection's own amount to the
+			// alias: see #1635.
+			name: "unique-qualified-col-where-result-col",
+			in:   `@sakila | .payment | .customer_id:amount, .amount:x | unique | .payment.amount | where(.amount > 300) | count`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "0")},
+		},
+		{
+			// The subquery holds amount under its own name, so the where
+			// filters in the projection's SELECT, and can read a column that
+			// the projection doesn't select.
+			name:         "unique-qualified-col-where-other-col",
+			in:           `@sakila | .payment | .customer_id, .amount | unique | .payment.amount | where(.amount > 11 && .customer_id < 100) | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1")},
+		},
+		{
+			// x and X are two columns: the second unique kept only x.
+			name:            "unique-col-unique-where-other-case",
+			in:              `@sakila | .actor | .actor_id:x, 1000-.actor_id:X | unique | .x | unique | where(.X > 900) | count`,
+			wantErrContains: "column {.X} isn't selected by the subquery",
+		},
+		{
+			name:         "unique-col-unique-where-same-case",
+			in:           `@sakila | .actor | .actor_id:x, 1000-.actor_id:X | unique | .x | unique | where(.x > 900) | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "0")},
+		},
+		{
+			// Likewise for an alias, in an order_by: the second unique kept
+			// a, the first names, and not the first subquery's A, the actor
+			// IDs.
+			name:            "unique-alias-unique-order-by-other-case",
+			in:              `@sakila | .actor | .actor_id:A, .first_name | unique | .first_name:a | unique | order_by(.A) | .[0:3]`,
+			wantErrContains: "column {.A} isn't selected by the subquery",
+		},
+		{
+			name:         "unique-alias-unique-order-by-same-case",
+			in:           `@sakila | .actor | .actor_id:A, .first_name | unique | .first_name:a | unique | order_by(.a-) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "ZERO"), assertSinkCellValue(1, 0, "WOODY"), assertSinkCellValue(2, 0, "WILLIAM"),
+			},
+		},
+		{
+			// The order_by names a result column that isn't a column of the
+			// subquery: it sorts on that result column, though it precedes
+			// the projection.
+			name:         "unique-order-by-later-alias-range",
+			in:           `@sakila | .actor | .first_name, .last_name | unique | order_by(.x-) | .first_name:x | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "ZERO"), assertSinkCellValue(1, 0, "WOODY"), assertSinkCellValue(2, 0, "WOODY"),
+			},
+		},
+		{
+			// The query that reads the sorted rows keeps their order.
+			name:         "unique-order-by-later-alias-range-where",
+			in:           `@sakila | .actor | .first_name, .last_name | unique | order_by(.x-) | .first_name:x | .[0:3] | where(.x != "ZERO")`,
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "WOODY"), assertSinkCellValue(1, 0, "WOODY")},
+		},
+		{
+			// The ordering on the result column x moves out to the SELECT
+			// of the row range.
+			name:         "unique-order-by-later-alias-unique-project-range",
+			in:           `@sakila | .actor | .first_name, .last_name | unique | order_by(.x-) | .first_name:x | unique | .x | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "ZERO"), assertSinkCellValue(1, 0, "WOODY"), assertSinkCellValue(2, 0, "WILLIAM"),
+			},
+		},
+		{
+			name:         "unique-order-by-later-aggregate-alias-range",
+			in:           `@sakila | .payment | .customer_id, .amount | unique | order_by(.n-) | .customer_id, count:n | group_by(.customer_id) | .[0:2]`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "448"), assertSinkCellString(0, 1, "13"),
+				assertSinkCellString(1, 0, "163"), assertSinkCellString(1, 1, "12"),
+			},
+		},
+		{
+			name:         "unique-order-by-later-aggregate-alias-range-where",
+			in:           `@sakila | .payment | .customer_id, .amount | unique | order_by(.n-) | .customer_id, count:n | group_by(.customer_id) | .[0:2] | where(.n > 0)`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "448"), assertSinkCellString(0, 1, "13"),
+				assertSinkCellString(1, 0, "163"), assertSinkCellString(1, 1, "12"),
+			},
+		},
+		{
+			// The grouped query selects one sort column, and groups by the
+			// other: it sorts its groups on both.
+			name:         "unique-order-by-aggregate-group-by-unselected-key-range",
+			in:           `@sakila | .payment | .customer_id, .staff_id, .payment_id | unique | order_by(.customer_id-, .staff_id-) | .customer_id, count:n | group_by(.customer_id, .staff_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "11"),
+				assertSinkCellString(1, 0, "599"), assertSinkCellString(1, 1, "8"),
+				assertSinkCellString(2, 0, "598"), assertSinkCellString(2, 1, "12"),
+			},
+		},
+		{
+			// The order_by between the group_by and its projection sorts on
+			// the group key, film_actor's film_id, which the projection reads
+			// with its table: not on the film_id alias.
+			name:         "unique-join-group-by-order-by-joined-key-shadowing-alias-range",
+			in:           `@sakila | .actor | .actor_id | unique | join(.film_actor, .actor_id) | group_by(.film_actor.film_id) | order_by(.film_id-) | .film_actor.film_id:orig, 1000-.film_actor.film_id:film_id, count:n | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1000"), assertSinkCellString(0, 1, "0"), assertSinkCellString(0, 2, "3"),
+				assertSinkCellString(2, 0, "998"), assertSinkCellString(2, 1, "2"), assertSinkCellString(2, 2, "6"),
+			},
+		},
+		{
+			// As above, for a group key that's a column of the subquery,
+			// whose columns aren't known: the projection names it with its
+			// table.
+			name:         "unique-group-by-join-order-by-key-shadowing-alias-range",
+			in:           `@sakila | .payment | unique | group_by(.staff_id) | join(.customer, .customer_id) | order_by(.staff_id-) | 10-.payment.staff_id:staff_id, count:n | .[0:3]`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "8"), assertSinkCellString(0, 1, "7992"),
+				assertSinkCellString(1, 0, "9"), assertSinkCellString(1, 1, "8057"),
+			},
+		},
+		{
+			// The outer query keeps the groups' order: it sorts on k, the
+			// result column that selects the group key.
+			name:         "unique-group-by-join-order-by-key-shadowing-alias-range-where",
+			in:           `@sakila | .payment | unique | group_by(.staff_id) | join(.customer, .customer_id) | order_by(.staff_id-) | .payment.staff_id:k, 10-.payment.staff_id:staff_id, count:n | .[0:3] | where(.n > 0)`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "8"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "9"),
+			},
+		},
+		{
+			// The group key names the alias of the result column that
+			// selects actor_id: the order_by sorts on the subquery's
+			// actor_id, not on the computed actor_id. ClickHouse resolves the
+			// projection's own actor_id to the alias: see #1635.
+			name: "unique-group-by-alias-order-by-key-shadowing-alias-range",
+			in:   `@sakila | .actor | .actor_id | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "999"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "997"),
+			},
+		},
+		{
+			// As above, after a unique that selects every column. SQL Server
+			// can't group by an alias.
+			name: "unique-all-group-by-alias-order-by-key-shadowing-alias-range",
+			in:   `@sakila | .actor | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "999"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "997"),
+			},
+		},
+		{
+			// The subquery renames its two customer_id columns: the order_by
+			// still sorts on the table's customer_id, not on the computed
+			// column's expression.
+			name:         "group-by-order-by-key-colliding-alias-range-where",
+			in:           `@sakila | .payment | group_by(.customer_id) | order_by(.customer_id-) | .customer_id, 1000-.customer_id:customer_id, count:n | .[0:3] | where(.n > 0)`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "401"), assertSinkCellString(0, 2, "19"),
+				assertSinkCellString(2, 0, "597"), assertSinkCellString(2, 1, "403"), assertSinkCellString(2, 2, "25"),
+			},
+		},
+		{
+			// The order_by is written before the projection that the
+			// group_by groups, and the unique puts it in a later SELECT: it
+			// sorts on sk, the result column that selects the group key.
+			name:         "unique-group-by-unique-order-by-key-renamed",
+			in:           `@sakila | .payment | unique | group_by(.staff_id) | unique | order_by(.staff_id-) | .payment.staff_id:sk, count:n`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "8057"),
+			},
+		},
+		{
+			// A SELECT DISTINCT sorts only on the columns that it selects.
+			// This one doesn't select the group key, so the order_by sorts
+			// on the result column that has the key's name: customers 599,
+			// 598 and 597. With the key selected too, it sorts on the key:
+			// customers 1, 2 and 3.
+			name:         "unique-group-by-unique-order-by-unselected-key-shadowing-alias-range",
+			in:           `@sakila | .payment | .customer_id, .amount | unique | group_by(.customer_id) | unique | order_by(.customer_id) | 1000-.customer_id:customer_id, count:n | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "401"), assertSinkCellString(0, 1, "8"),
+				assertSinkCellString(1, 0, "402"), assertSinkCellString(1, 1, "7"),
+				assertSinkCellString(2, 0, "403"), assertSinkCellString(2, 1, "7"),
+			},
+		},
+		{
+			// ClickHouse resolves the projection's customer_id to the alias:
+			// see #1635.
+			name: "unique-group-by-unique-order-by-selected-key-shadowing-alias-range",
+			in:   `@sakila | .payment | .customer_id, .amount | unique | group_by(.customer_id) | unique | order_by(.customer_id) | .customer_id:k, 1000-.customer_id:customer_id, count:n | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "999"), assertSinkCellString(0, 2, "8"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "998"), assertSinkCellString(1, 2, "6"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "997"), assertSinkCellString(2, 2, "10"),
+			},
+		},
+		{
+			name:         "unique-group-by-unique-order-by-key-renamed-range",
+			in:           `@sakila | .payment | .customer_id, .amount | unique | group_by(.customer_id) | unique | order_by(.customer_id-) | .payment.customer_id:n, count:c | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "8"),
+				assertSinkCellString(1, 0, "598"), assertSinkCellString(1, 1, "7"),
+				assertSinkCellString(2, 0, "597"), assertSinkCellString(2, 1, "7"),
+			},
+		},
+		{
+			// As above, where the count takes a group key's name, and the
+			// order_by names the other key with its table. ClickHouse binds
+			// n's customer_id to the count's alias: see #1635.
+			name: "unique-group-by-unique-order-by-qualified-key-shadowing-alias-range",
+			in:   `@sakila | .payment | .customer_id, .staff_id, .amount | unique | group_by(.customer_id, .staff_id) | unique | order_by(.payment.staff_id, .customer_id-) | .staff_id:sk, .customer_id:n, count:customer_id | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "599"), assertSinkCellString(0, 2, "5"),
+				assertSinkCellString(2, 0, "1"), assertSinkCellString(2, 1, "597"), assertSinkCellString(2, 2, "6"),
+			},
+		},
+		{
+			// The row range puts the order_by in a later SELECT than the
+			// projection: it sorts the five groups on n, which selects the
+			// group key, not on the count that takes the key's name.
+			// ClickHouse groups by the alias: see #1635.
+			name: "group-by-range-order-by-key-shadowing-aggregate-alias",
+			in:   `@sakila | .payment | where(.customer_id <= 5) | group_by(.customer_id) | .[0:5] | order_by(.customer_id-) | .customer_id:n, count:customer_id`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 5,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "5"), assertSinkCellString(0, 1, "38"),
+				assertSinkCellString(1, 0, "4"), assertSinkCellString(1, 1, "22"),
+				assertSinkCellString(4, 0, "1"), assertSinkCellString(4, 1, "32"),
+			},
+		},
+		{
+			// As above: the query that reads the sorted groups keeps their
+			// order.
+			name: "group-by-range-order-by-key-shadowing-aggregate-alias-where",
+			in:   `@sakila | .payment | where(.customer_id <= 5) | group_by(.customer_id) | .[0:5] | order_by(.customer_id-) | .customer_id:n, count:customer_id | where(.n > 2)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "5"), assertSinkCellString(1, 0, "4"), assertSinkCellString(2, 0, "3"),
+			},
+		},
+		{
+			name: "group-by-range-order-by-keys-shadowing-aggregate-alias",
+			in:   `@sakila | .payment | where(.customer_id <= 3) | group_by(.customer_id, .staff_id) | .[0:6] | order_by(.staff_id-, .customer_id-) | .customer_id:n, .staff_id, count:customer_id`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 6,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "3"), assertSinkCellString(0, 1, "2"), assertSinkCellString(0, 2, "12"),
+				assertSinkCellString(2, 0, "1"), assertSinkCellString(2, 1, "2"), assertSinkCellString(2, 2, "15"),
+				assertSinkCellString(5, 0, "1"), assertSinkCellString(5, 1, "1"), assertSinkCellString(5, 2, "17"),
+			},
+		},
+		{
+			// The projection doesn't select the group key that the order_by
+			// sorts on, so the query that reads the five groups can't sort
+			// them on it.
+			name:            "group-by-range-order-by-key-not-selected",
+			in:              `@sakila | .payment | where(.customer_id <= 5) | group_by(.customer_id) | .[0:5] | order_by(.customer_id-) | count:n`,
+			wantErrContains: "column {.customer_id} isn't selected by the subquery",
+		},
+		{
+			// The subquery's columns aren't known, and the projection reads
+			// staff_id: the order_by sorts on sk, which selects it.
+			// ClickHouse binds sk's staff_id to the count's alias: see #1635.
+			name: "unique-group-by-range-order-by-key-shadowing-aggregate-alias",
+			in:   `@sakila | .payment | unique | group_by(.staff_id) | .[0:5] | order_by(.staff_id-) | .staff_id:sk, count:staff_id`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "8057"),
+			},
 		},
 		{
 			name:            "table-after-subquery",

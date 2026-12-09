@@ -1082,7 +1082,9 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 `ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns under
 any name. An outer query that is a `SELECT DISTINCT` or that aggregates must select them too, or
 group by them: a grouped outer query then sorts its groups. The moved `ORDER BY` sorts on the
-subquery's columns by name, and so does `rownum()`.
+subquery's columns by name, and so does `rownum()`. The window of `rownum()` sorts on them even in
+an outer query that can't, such as a `SELECT DISTINCT` that doesn't select them
+(`queryModel.rowNumCols`): it numbers the subquery's rows in their order.
 `group_by` and `having` group an aggregate projection: the previous one if it aggregates, else
 the next one, so `.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. A
 `group_by` that groups the projection after it is planned as if it were written directly before
@@ -1092,9 +1094,12 @@ groups, as in a single `SELECT`. Without an aggregate projection, `group_by` app
 position. A `where` or an `order_by` after `unique` joins the `unique`'s `SELECT` only if it reads
 columns that the `unique` kept (`planChunk.keeps`): otherwise it reads that `SELECT` as a subquery,
 which doesn't select the column, an error. In a `SELECT` that itself reads from a subquery, a
-column is kept only by a selector that's written the same way, with or without its table, since
-`.amount` and `.payment.amount` can be two columns of the subquery. A query without `unique` or a
-row range isn't planned at all: it renders as a single `SELECT`. See `pipeline.renderModel`
+column is kept only by a selector that's written the same way, with or without its table and in
+the same case, since `.amount` and `.payment.amount` can be two columns of the subquery, and so
+can `.x` and `.X`. Likewise, a projection such as `.payment.amount` there can select another
+column than the subquery's `amount` (`planChunk.renames`): a `where` after it that names `.amount`
+reads the projection as a subquery. A query without `unique` or a row range isn't planned at all:
+it renders as a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
 
 An `order_by` that precedes the projection sorts on the table's columns, in a single `SELECT` too.
@@ -1103,11 +1108,18 @@ projection reads, and that a result column's name would shadow, is qualified wit
 (`queryModel.shadowedOrderCols`): `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` renders
 `ORDER BY "actor"."actor_id"`. The window of `rownum()` and the `GROUP BY` qualify the column
 likewise. A name that the projection doesn't read is left for the database to bind, so
-`order_by(.n) | .customer_id, count:n` sorts on the count. An `order_by` that the plan moves after
-an aggregate projection, because it's written between that projection and its `group_by`, is still
-one that precedes the projection (`queryModel.orderMoved`): it sorts the groups on the group key,
-though a result column takes the key's name, whether the `SELECT` reads from tables or from a
-subquery (`queryModel.shadowedGroupKeys`).
+`order_by(.n) | .customer_id, count:n` sorts on the count. In a `SELECT` that reads from a
+subquery whose columns are known, a name that isn't one of them is a result column's
+(`pipeline.resultColRefs`), and the projection joins the `order_by`'s `SELECT`
+(`planChunk.shadowsOrderKey`). An `order_by` that the plan moves after an aggregate projection,
+because it's written between that projection and its `group_by`, is still one that precedes the
+projection (`queryModel.orderMoved`): it sorts the groups on the group key, though a result column
+takes the key's name, whether the key is a column of a table or of a subquery
+(`queryModel.movedOrderKeys`). The `ORDER BY` and the `GROUP BY` then render the key by its full
+name (`render.Context.ColRefs`). If a `unique` or a row range between the `group_by` and its
+projection puts that `order_by` in a later `SELECT` than the projection, it sorts on the result
+column that selects the key (`queryModel.resolveMovedOrder`), and it's an error if the projection
+doesn't select the key.
 
 `TestQuery_pipelineOrder`
 ([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the
