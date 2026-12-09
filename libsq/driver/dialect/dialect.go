@@ -135,9 +135,11 @@ type StableRead struct {
 	TxStmts []string
 
 	// OrderByColumns indicates that the read must be ordered by all of the
-	// table's columns, apart from those that Unsortable reports. Use it where
-	// the sort is cheap, as on ClickHouse, which stores each part of a table
-	// sorted by its sorting key.
+	// table's columns, apart from those that Unsortable reports. The columns
+	// of the table's sort order (metadata.Layout.SortOrder) come first, so
+	// that a database that keeps the rows in that order needn't sort the
+	// whole table. ClickHouse, for example, stores each part of a table sorted
+	// by its sorting key, and merges the sorted parts.
 	OrderByColumns bool
 }
 

@@ -11,7 +11,27 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-func TestStableOrderCols(t *testing.T) {
+// sortOrder returns a metadata.Layout whose sort order is parts: each is a
+// column name, or, if it starts with "expr:", an expression. A trailing " desc"
+// makes the position descending.
+func sortOrder(parts ...string) *metadata.Layout {
+	layout := &metadata.Layout{}
+	for _, p := range parts {
+		part := &metadata.SortKeyPart{Direction: metadata.SortAsc}
+		if name, ok := strings.CutSuffix(p, " desc"); ok {
+			p, part.Direction = name, metadata.SortDesc
+		}
+		if expr, ok := strings.CutPrefix(p, "expr:"); ok {
+			part.Expr = expr
+		} else {
+			part.Column = p
+		}
+		layout.SortOrder = append(layout.SortOrder, part)
+	}
+	return layout
+}
+
+func TestStableOrderTerms(t *testing.T) {
 	md := &metadata.Table{Columns: []*metadata.Column{
 		{Name: "id", ColumnType: "UInt32"},
 		{Name: "v", ColumnType: "Variant(String, UInt8)"},
@@ -21,35 +41,179 @@ func TestStableOrderCols(t *testing.T) {
 	unsortable := func(colType string) bool { return strings.HasPrefix(colType, "Variant(") }
 
 	testCases := []struct {
-		name string
-		md   *metadata.Table
-		sr   dialect.StableRead
-		want []string
+		name   string
+		md     *metadata.Table
+		sr     dialect.StableRead
+		prefix []orderTerm
+		want   []orderTerm
 	}{
 		{name: "zero_value", md: md, sr: dialect.StableRead{}, want: nil},
-		{name: "tx_stmts_only", md: md, sr: dialect.StableRead{TxStmts: []string{"SET LOCAL x = 1"}}, want: nil},
+		{
+			name: "tx_stmts_only", md: md,
+			sr: dialect.StableRead{TxStmts: []string{"SET LOCAL x = 1"}}, want: nil,
+		},
 		{name: "nil_metadata", md: nil, sr: dialect.StableRead{OrderByColumns: true}, want: nil},
 		{
 			name: "all_columns",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true},
-			want: []string{"id", "v", "name"},
+			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "name"}},
 		},
 		{
 			name: "skip_unsortable",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
-			want: []string{"id", "name"},
+			want: []orderTerm{{col: "id"}, {col: "name"}},
+		},
+		{
+			name:   "prefix_first",
+			md:     md,
+			sr:     dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
+			prefix: []orderTerm{{col: "name", desc: true}},
+			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}},
+		},
+		{
+			name:   "prefix_unused_without_order_by_columns",
+			md:     md,
+			sr:     dialect.StableRead{},
+			prefix: []orderTerm{{col: "name"}},
+			want:   nil,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, stableOrderCols(tc.md, tc.sr))
+			require.Equal(t, tc.want, stableOrderTerms(tc.md, tc.sr, tc.prefix))
+		})
+	}
+}
+
+func TestSortPrefix(t *testing.T) {
+	testCases := []struct {
+		name   string
+		layout *metadata.Layout
+		want   []orderTerm
+	}{
+		{name: "no_layout", layout: nil, want: nil},
+		{name: "no_sort_order", layout: &metadata.Layout{}, want: nil},
+		{
+			name:   "columns",
+			layout: sortOrder("a", "b desc"),
+			want:   []orderTerm{{col: "a"}, {col: "b", desc: true}},
+		},
+		{
+			name:   "stops_at_expr",
+			layout: sortOrder("a", "expr:toDate(ts)", "b"),
+			want:   []orderTerm{{col: "a"}},
+		},
+		{name: "expr_first", layout: sortOrder("expr:toDate(ts)", "a"), want: nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, sortPrefix(&metadata.Table{Layout: tc.layout}))
 		})
 	}
 
+	require.Nil(t, sortPrefix(nil))
+}
+
+func TestStableOrders(t *testing.T) {
+	cols := []*metadata.Column{
+		{Name: "a", ColumnType: "UInt32"},
+		{Name: "b", ColumnType: "UInt32"},
+		{Name: "c", ColumnType: "String"},
+	}
+	table := func(layout *metadata.Layout) *metadata.Table {
+		return &metadata.Table{Columns: cols, Layout: layout}
+	}
+	ch := dialect.StableRead{OrderByColumns: true}
+	pg := dialect.StableRead{TxStmts: []string{"SET LOCAL x = 1"}}
+
+	testCases := []struct {
+		name         string
+		md1, md2     *metadata.Table
+		sr1, sr2     dialect.StableRead
+		want1, want2 []orderTerm
+	}{
+		{
+			name: "same_key",
+			md1:  table(sortOrder("b", "a")), md2: table(sortOrder("b", "a")),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "b"}, {col: "a"}, {col: "c"}},
+			want2: []orderTerm{{col: "b"}, {col: "a"}, {col: "c"}},
+		},
+		{
+			name: "shared_start",
+			md1:  table(sortOrder("b", "a")), md2: table(sortOrder("b", "c")),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "b"}, {col: "a"}, {col: "c"}},
+			want2: []orderTerm{{col: "b"}, {col: "a"}, {col: "c"}},
+		},
+		{
+			name: "different_keys",
+			md1:  table(sortOrder("b")), md2: table(sortOrder("c")),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+		},
+		{
+			name: "different_directions",
+			md1:  table(sortOrder("b desc")), md2: table(sortOrder("b")),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+		},
+		{
+			name: "same_desc_key",
+			md1:  table(sortOrder("b desc")), md2: table(sortOrder("b desc")),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "b", desc: true}, {col: "a"}, {col: "c"}},
+			want2: []orderTerm{{col: "b", desc: true}, {col: "a"}, {col: "c"}},
+		},
+		{
+			name: "one_side_no_key",
+			md1:  table(sortOrder("b")), md2: table(nil),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+		},
+		{
+			name: "other_side_unordered",
+			md1:  table(sortOrder("b")), md2: table(nil),
+			sr1: ch, sr2: pg,
+			want1: []orderTerm{{col: "b"}, {col: "a"}, {col: "c"}},
+			want2: nil,
+		},
+		{
+			name: "first_side_unordered",
+			md1:  table(nil), md2: table(sortOrder("c")),
+			sr1: pg, sr2: ch,
+			want1: nil,
+			want2: []orderTerm{{col: "c"}, {col: "a"}, {col: "b"}},
+		},
+		{
+			name: "other_side_no_metadata",
+			md1:  table(sortOrder("b")), md2: nil,
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "b"}, {col: "a"}, {col: "c"}},
+			want2: nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got1, got2 := stableOrders(tc.md1, tc.md2, tc.sr1, tc.sr2)
+			require.Equal(t, tc.want1, got1)
+			require.Equal(t, tc.want2, got2)
+		})
+	}
+}
+
+func TestOrderedDataQuery(t *testing.T) {
 	td := source.Table{Handle: "@ch", Name: "t"}
-	got := dataQuery(td, stableOrderCols(md, dialect.StableRead{OrderByColumns: true, Unsortable: unsortable}))
-	require.Equal(t, `@ch."t" | order_by(."id", ."name")`, got)
+	require.Equal(t, `@ch."t"`, orderedDataQuery(td, nil))
+
+	terms := []orderTerm{{col: "b", desc: true}, {col: "a"}, {col: "my-col", desc: true}}
+	require.Equal(t, `@ch."t" | order_by(."b"-, ."a", ."my-col"-)`, orderedDataQuery(td, terms))
 }

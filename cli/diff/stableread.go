@@ -2,6 +2,7 @@ package diff
 
 import (
 	"context"
+	"slices"
 
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -35,25 +36,106 @@ func stableRead(ctx context.Context, ru *run.Run, td source.Table) dialect.Stabl
 	return drvr.Dialect().StableRead
 }
 
-// stableOrderCols returns the names of the columns of md to order a
-// positional read by, per sr: nil if sr.OrderByColumns is false or md is nil,
-// otherwise every column except those sr.Unsortable reports. A column with an
-// empty name, which SQLite permits, is skipped, because the SLQ parser rejects
-// the empty selector `.""`.
-func stableOrderCols(md *metadata.Table, sr dialect.StableRead) []string {
+// orderTerm is one term of an SLQ order_by: a column, and its direction.
+type orderTerm struct {
+	col  string
+	desc bool
+}
+
+// ascTerms returns an ascending orderTerm for each of cols.
+func ascTerms(cols []string) []orderTerm {
+	if len(cols) == 0 {
+		return nil
+	}
+	terms := make([]orderTerm, len(cols))
+	for i, col := range cols {
+		terms[i] = orderTerm{col: col}
+	}
+	return terms
+}
+
+// stableOrders returns the order_by terms of the stable reads of md1 and md2,
+// the two sides of a positional diff, per sr1 and sr2 (see stableOrderTerms).
+// A side whose StableRead doesn't set OrderByColumns gets nil.
+//
+// Each read is ordered by its table's sort order first (see sortPrefix), which
+// makes the read cheap on ClickHouse, because each part of a table is stored
+// sorted by its sorting key. If both sides are ordered, both must be read in
+// the same order for their rows to line up, so both use the positions that
+// the two sort orders share at their start. Two tables with different sort
+// orders share none, and are ordered by all their columns, in column order.
+func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1, terms2 []orderTerm) {
+	ordered1 := sr1.OrderByColumns && md1 != nil
+	ordered2 := sr2.OrderByColumns && md2 != nil
+
+	var prefix1, prefix2 []orderTerm
+	switch {
+	case ordered1 && ordered2:
+		prefix1 = commonPrefix(sortPrefix(md1), sortPrefix(md2))
+		prefix2 = prefix1
+	case ordered1:
+		prefix1 = sortPrefix(md1)
+	case ordered2:
+		prefix2 = sortPrefix(md2)
+	}
+
+	return stableOrderTerms(md1, sr1, prefix1), stableOrderTerms(md2, sr2, prefix2)
+}
+
+// sortPrefix returns the leading positions of md's sort order (its
+// metadata.Layout.SortOrder) that are plain columns, up to the first
+// expression: SLQ order_by takes only columns. It returns nil if md has no
+// sort order.
+func sortPrefix(md *metadata.Table) []orderTerm {
+	if md == nil || md.Layout == nil {
+		return nil
+	}
+
+	var terms []orderTerm
+	for _, part := range md.Layout.SortOrder {
+		if part == nil || part.Column == "" {
+			break
+		}
+		terms = append(terms, orderTerm{col: part.Column, desc: part.Direction == metadata.SortDesc})
+	}
+	return terms
+}
+
+// commonPrefix returns the terms that a and b share at their start: the same
+// column, in the same direction.
+func commonPrefix(a, b []orderTerm) []orderTerm {
+	var n int
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	return a[:n:n]
+}
+
+// stableOrderTerms returns the order_by terms of a stable read of md, per sr:
+// nil if sr.OrderByColumns is false or md is nil, otherwise prefix, followed
+// by every other column of md, ascending, except those sr.Unsortable reports.
+// A column with an empty name, which SQLite permits, is skipped, because the
+// SLQ parser rejects the empty selector `.""`.
+func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm) []orderTerm {
 	if !sr.OrderByColumns || md == nil {
 		return nil
 	}
 
-	var cols []string
+	terms := slices.Clone(prefix)
 	for _, col := range md.Columns {
 		if col == nil || col.Name == "" {
+			continue
+		}
+		if slices.ContainsFunc(prefix, func(t orderTerm) bool { return t.col == col.Name }) {
 			continue
 		}
 		if sr.Unsortable != nil && sr.Unsortable(col.ColumnType) {
 			continue
 		}
-		cols = append(cols, col.Name)
+		terms = append(terms, orderTerm{col: col.Name})
 	}
-	return cols
+	return terms
 }

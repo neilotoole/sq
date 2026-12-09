@@ -269,11 +269,12 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	var txStmts1, txStmts2 []string
 	if pkColNames == nil {
 		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
-		if cols := stableOrderCols(md1, sr1); len(cols) > 0 {
-			query1, fallback1 = dataQuery(td1, cols), query1
+		terms1, terms2 := stableOrders(md1, md2, sr1, sr2)
+		if len(terms1) > 0 {
+			query1, fallback1 = orderedDataQuery(td1, terms1), query1
 		}
-		if cols := stableOrderCols(md2, sr2); len(cols) > 0 {
-			query2, fallback2 = dataQuery(td2, cols), query2
+		if len(terms2) > 0 {
+			query2, fallback2 = orderedDataQuery(td2, terms2), query2
 		}
 		txStmts1, txStmts2 = sr1.TxStmts, sr2.TxStmts
 	}

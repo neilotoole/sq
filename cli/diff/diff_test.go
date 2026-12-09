@@ -865,27 +865,52 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 // holds its rows in one part, and the right table holds the even rows and the
 // odd rows in separate parts. A plain read returns the rows in part order (and
 // in parallel, in a different order each time), so the positional diff must
-// order both sides by their columns.
+// read both sides in the same order: the sorting key positions the two tables
+// share, then the other columns.
 func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 	const rows = 20000
 
-	th := testh.New(t)
-	src := th.Source(sakila.CH)
-	left := stringz.UniqTableName("sq1598_left")
-	right := stringz.UniqTableName("sq1598_right")
-	for _, tbl := range []string{left, right} {
-		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	testCases := []struct {
+		name string
+		// left and right are the ORDER BY clauses of the two tables. v sorts
+		// in a different order from id: "10" sorts before "2".
+		left, right string
+	}{
+		{name: "no_sorting_key", left: "tuple()", right: "tuple()"},
+		{name: "same_sorting_key", left: "(v, id)", right: "(v, id)"},
+		{name: "shared_start", left: "(v, id)", right: "v"},
+		{name: "different_sorting_keys", left: "id", right: "v"},
+		{name: "one_sorting_key", left: "v", right: "tuple()"},
+		{name: "expr_in_sorting_key", left: "(v, -id)", right: "(v, -id)"},
+		{
+			name:  "desc_sorting_key",
+			left:  "v DESC SETTINGS allow_experimental_reverse_key = 1",
+			right: "v DESC SETTINGS allow_experimental_reverse_key = 1",
+		},
 	}
 
-	insert := "INSERT INTO `%s` SELECT number, toString(number) FROM numbers(%d)"
-	th.ExecSQL(src, fmt.Sprintf(insert, left, rows))
-	th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 0", right, rows))
-	th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 1", right, rows))
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
 
-	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
-	err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
-	require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, orderBy := range map[string]string{left: tc.left, right: tc.right} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY "+orderBy)
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			}
+
+			insert := "INSERT INTO `%s` SELECT number, toString(number %% 1000) FROM numbers(%d)"
+			th.ExecSQL(src, fmt.Sprintf(insert, left, rows))
+			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 0", right, rows))
+			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 1", right, rows))
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
+			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+		})
+	}
 }
 
 // TestExecDataQuery_Fallback verifies that a stable read whose ORDER BY the

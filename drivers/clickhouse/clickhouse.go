@@ -258,11 +258,11 @@ var unsortableTypeNames = map[string]struct{}{
 // the identifiers in colType, skipping quoted literals such as Enum labels. It
 // implements dialect.StableRead.Unsortable.
 //
-// Reading a table in a stable order is cheap on ClickHouse, because each part
-// of a MergeTree table is stored sorted by its sorting key, so ClickHouse
-// merges sorted parts rather than sorting the whole table. A plain read, on the
-// other hand, reads parts in parallel and returns rows in a different order
-// from one read to the next.
+// A plain read of a ClickHouse table reads its parts in parallel, and returns
+// the rows in a different order from one read to the next, so sq diff orders
+// the read. That's cheap when the order starts with the table's sorting key,
+// because each part of a MergeTree table is stored sorted by it, and ClickHouse
+// merges the sorted parts rather than sorting the whole table.
 func unsortableType(colType string) bool {
 	var inQuote bool
 	start := -1

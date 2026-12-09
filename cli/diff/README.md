@@ -128,7 +128,7 @@ differences between identical tables
   large part, comes back in a different order each time.
 
 So each side reads its table as its dialect's `dialect.StableRead` describes (`stableRead` and
-`stableOrderCols` in `stableread.go`):
+`stableOrders` in `stableread.go`):
 
 - **PostgreSQL** runs the query in a read-only transaction after
   `SET LOCAL synchronize_seqscans = off` (`StableRead.TxStmts`, run by the query pipeline from
@@ -137,15 +137,30 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   measurable. Ordering the query instead would cost a full sort of the table before the first row
   arrives: on 5M rows, an early `--stop` took 1.4 s with an integer first column and about 9 s
   with a text first column, against 0.2 to 0.5 s unordered.
-- **ClickHouse** orders the query by all of the table's columns (`StableRead.OrderByColumns`),
-  except those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`
-  and `QBit`, alone or nested). The sort is cheap, because each part is stored sorted by its
-  sorting key and ClickHouse merges the sorted parts. Ordering also makes the result independent
-  of the part layout: `max_threads = 1` would make a read repeatable, but two copies of a table
-  with different part layouts, which background merges change at any time, would still differ.
-  If ClickHouse rejects the `ORDER BY` anyway, such as for a type added in a later release,
-  `execDataQuery` logs a warning and reads the table unordered, as before. The rejection comes
-  before any row is returned, so the retry is safe.
+- **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except
+  those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction` and
+  `QBit`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
+  reports it in `layout.sort_order`, and the other columns follow in column order. Each part is
+  stored sorted by the sorting key, so ClickHouse merges the sorted parts, and sorts only the rows
+  that share a key value. Ordered by the columns in column order instead, unless that order starts
+  with the sorting key, it sorts the whole table before it returns the first row. On a 50M-row table whose sorting key is its second column, an
+  early `--stop` read about 5M rows of each table and used 60 MiB of server memory, against all
+  50M rows and 1.2 GiB ordered by the columns in column order.
+  - The sorting key is used up to its first expression, such as `toDate(ts)`, because SLQ's
+    `order_by` takes only columns.
+  - Both tables must be read in the same order for their rows to line up, so if both are
+    ClickHouse tables, both use only the sorting key columns that the two keys share at their
+    start, in the same direction. Two copies of a table with the same sorting key share all of
+    it.
+  - A table with no sorting key, or none that it shares with the other table, is sorted in full.
+    Diffing two keyless 50M-row tables used 1.2 GiB of server memory, and took 1.4 to 6 s to stop
+    early.
+
+  Ordering also makes the result independent of the part layout: `max_threads = 1` would make a
+  read repeatable, but two copies of a table with different part layouts, which background merges
+  change at any time, would still differ. If ClickHouse rejects the `ORDER BY` anyway, such as
+  for a type added in a later release, `execDataQuery` logs a warning and reads the table
+  unordered, as before. The rejection comes before any row is returned, so the retry is safe.
 - Every other driver reads the table as is. SQLite, DuckDB, MySQL and SQL Server returned the
   same order on every repeated read tested, and MySQL and SQL Server also during concurrent scans
   of the same table.

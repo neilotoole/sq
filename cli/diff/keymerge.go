@@ -230,19 +230,28 @@ func compareIntKey(rec1, rec2 record.Record, idxs1, idxs2 []int) (int, error) {
 
 // dataQuery returns the SLQ query that the diff engine executes for one side of
 // a table-data diff. With no orderCols it returns the bare table query. With
-// orderCols it appends an order_by on those columns: the key columns, so that
-// the rows arrive sorted by key as the key-merge collation requires, or, on the
-// positional path, the columns from stableOrderCols, so that the rows arrive in
-// a stable order.
+// orderCols it appends an ascending order_by on those columns, the key columns,
+// so that the rows arrive sorted by key as the key-merge collation requires.
+// See also orderedDataQuery.
 func dataQuery(td source.Table, orderCols []string) string {
+	return orderedDataQuery(td, ascTerms(orderCols))
+}
+
+// orderedDataQuery is like dataQuery, but each term of the order_by has its
+// own direction. The positional path uses it with the terms from
+// stableOrders, so that the rows arrive in a stable order.
+func orderedDataQuery(td source.Table, terms []orderTerm) string {
 	q := td.Handle + "." + stringz.EncodeStringLiteral(td.Name)
-	if len(orderCols) == 0 {
+	if len(terms) == 0 {
 		return q
 	}
 
-	sel := make([]string, len(orderCols))
-	for i, name := range orderCols {
-		sel[i] = slqQuotedSelector(name)
+	sel := make([]string, len(terms))
+	for i, term := range terms {
+		sel[i] = slqQuotedSelector(term.col)
+		if term.desc {
+			sel[i] += "-"
+		}
 	}
 	return q + " | order_by(" + strings.Join(sel, ", ") + ")"
 }
