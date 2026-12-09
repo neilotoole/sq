@@ -204,7 +204,7 @@ GROUP BY database_id) AS total_size_bytes`
 		return md, nil
 	}
 
-	tblNames, tblTypes, err := getAllTables(ctx, db, schema)
+	tblNames, tblTypes, err := getAllTablesRetry(ctx, db, schema)
 	if err != nil {
 		return nil, err
 	}
@@ -882,6 +882,20 @@ ORDER BY parent_t.name, fk.name, fkc.constraint_column_id`
 		fk.RefColumns = append(fk.RefColumns, refCol)
 	}
 	return fks, errw(rows.Err())
+}
+
+// getAllTablesRetry is getAllTables, retried if its query is chosen as a
+// deadlock victim (error 1205) by concurrent DDL, as the per-table loaders
+// in getSourceMetadata are.
+func getAllTablesRetry(ctx context.Context, db sqlz.DB, tblSchema string) (tblNames, tblTypes []string,
+	err error,
+) {
+	err = doRetryDeadlock(ctx, func() error {
+		var e error
+		tblNames, tblTypes, e = getAllTables(ctx, db, tblSchema)
+		return e
+	})
+	return tblNames, tblTypes, err
 }
 
 // getAllTables returns all of the table names, and the table types
