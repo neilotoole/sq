@@ -108,6 +108,7 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		start, stop := spanWithinLine(srcLine, lineStarts[lineIdx], iss)
 
 		srcRunes := []rune(srcLine)
+		showCarriageReturns(srcRunes)
 
 		// Expand tabs to spaces, so that the input line and the caret line
 		// below it agree whatever the terminal's tab width. From here on,
@@ -298,6 +299,21 @@ func zeroWidthCaret(runes []rune, start int) (caretStart, caretWidth int) {
 		}
 	}
 	return start, 1
+}
+
+// carriageReturnGlyph is shown in place of a carriage return inside a line.
+const carriageReturnGlyph = '\u240d' // ␍
+
+// showCarriageReturns replaces each carriage return in runes, other than one
+// that ends it, as in CRLF input, with carriageReturnGlyph. Written as is, it
+// would send the terminal back to the start of the line, and the text after
+// it would overwrite the text before it, out of line with the caret.
+func showCarriageReturns(runes []rune) {
+	for i := range len(runes) - 1 {
+		if runes[i] == '\r' {
+			runes[i] = carriageReturnGlyph
+		}
+	}
 }
 
 // tabWidth is the tab stop interval to which tabs in the input line are

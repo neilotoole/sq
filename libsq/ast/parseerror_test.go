@@ -1066,6 +1066,22 @@ func TestParse_RejectedTextIssues(t *testing.T) {
 			want:  []wantIssue{{"unexpected '\u0301'", 1, 0, Span{Start: 0, Stop: 0}}},
 		},
 		{
+			// The mark is drawn on the ')', which the parser would report on
+			// its own: it's reported once, with the mark.
+			input: "@x | .a )\u0301",
+			want:  []wantIssue{{"unexpected ')\u0301'", 1, 8, Span{Start: 8, Stop: 9}}},
+		},
+		{
+			// U+0600 is a prepended mark, which joins the character after it,
+			// so the grapheme that the second issue's mark ends starts at the
+			// U+0600 in the first issue. The second issue starts after it.
+			input: "^\u06001\u0308",
+			want: []wantIssue{
+				{"unexpected '^\u0600'", 1, 0, Span{Start: 0, Stop: 1}},
+				{"unexpected '1\u0308'", 1, 2, Span{Start: 2, Stop: 3}},
+			},
+		},
+		{
 			// Each '.' needs a name after it.
 			input: `..`,
 			want: []wantIssue{

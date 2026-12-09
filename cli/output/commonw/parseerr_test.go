@@ -665,6 +665,26 @@ func TestRenderParseError_Tabs(t *testing.T) {
 			caretLine: "  " + strings.Repeat(" ", 9) + "~",
 		},
 		{
+			// A carriage return would send the terminal back to the start of
+			// the line, so it's shown as a visible character, one column wide.
+			name:      "carriage return before a tab",
+			input:     "@q\r\t)",
+			span:      ast.Span{Start: 4, Stop: 4},
+			line:      1,
+			echo:      "@q\u240d )",
+			caretLine: "  " + strings.Repeat(" ", 4) + "~",
+		},
+		{
+			// A carriage return that ends a line, as in CRLF input, is
+			// written as is.
+			name:      "carriage return ending a line",
+			input:     "@q\t.a )\r\n| .b",
+			span:      ast.Span{Start: 6, Stop: 6},
+			line:      1,
+			echo:      "@q  .a )\r",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
+		{
 			name:      "tab on a later line",
 			input:     "@q | .a |\n\t.b, )",
 			span:      ast.Span{Start: 15, Stop: 15},
@@ -695,6 +715,29 @@ func TestRenderParseError_Tabs(t *testing.T) {
 	}
 }
 
+// TestRenderParseError_TabsColorized verifies that colorized output for a
+// query with tabs is the same as for the query with the spaces they expand
+// to: each token keeps its color after a tab.
+func TestRenderParseError_TabsColorized(t *testing.T) {
+	color.NoColor = false
+	t.Cleanup(func() { color.NoColor = true })
+
+	render := func(input string, span ast.Span) string {
+		pe := &ast.ParseError{
+			Input:  input,
+			Issues: []ast.ParseIssue{{Line: 1, Span: &span, Token: ")", Msg: "unexpected ')'"}},
+		}
+		buf := &bytes.Buffer{}
+		commonw.RenderParseError(buf, newColorPrinting(), pe)
+		return buf.String()
+	}
+
+	got := render("@q\t|\t.a:\t\"b\tc\"\t,\t)", ast.Span{Start: 17, Stop: 17})
+	want := render("@q  |   .a: \"b  c\"  ,   )", ast.Span{Start: 24, Stop: 24})
+	require.Contains(t, want, "\x1b[", "expected colorized output")
+	require.Equal(t, want, got)
+}
+
 // TestRenderParseError_ZeroWidthSpan verifies the caret for a span of zero
 // display width. A combining mark on its own is marked under the character
 // it's drawn on. Any other zero-width character, such as a zero-width space,
@@ -720,8 +763,8 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			caretLine: "  " + strings.Repeat(" ", 16) + "~",
 		},
 		{
-			// The mark follows a CR, which it isn't drawn on, so the caret
-			// doesn't step back across it.
+			// The CR is shown as a visible character, which the mark is
+			// drawn on, so the caret steps back onto it.
 			name:      "combining mark after CR",
 			input:     "@q | 日\r\u0301",
 			span:      ast.Span{Start: 7, Stop: 7},
@@ -731,7 +774,7 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			// The tab expands to one space, at column 7, and the terminal
 			// draws the mark on that space, so the caret steps back onto it.
 			name:      "combining mark after tab",
-			input:     "@q | .a\t́",
+			input:     "@q | .a\t\u0301",
 			span:      ast.Span{Start: 8, Stop: 8},
 			caretLine: "  " + strings.Repeat(" ", 7) + "~",
 		},
