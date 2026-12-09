@@ -154,8 +154,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   and DuckDB, Postgres, SQL Server and Oracle rejected it. The inner comparisons now render in
   parentheses: `("actor_id" < 5) = ("actor_id" < 3)`. SQL Server still rejects it, since it has no
   boolean values. Comparing a number with a comparison, as in `.actor_id == 1 < 2`, now keeps that
-  grouping too, but its result still depends on the database: Oracle treats any non-zero number as
-  true and returns every row, and Postgres and SQL Server reject it.
+  grouping too, but its result still depends on the database: Oracle 23ai treats any non-zero number
+  as true and returns every row, and Postgres and SQL Server reject it. Oracle before 23ai has no
+  boolean values in SQL, so it still rejects both kinds of comparison.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
