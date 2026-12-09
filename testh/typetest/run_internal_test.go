@@ -101,4 +101,14 @@ func Test_diffColumns(t *testing.T) {
 	require.Contains(t, msgs[0][0], "kind: want text, got int")
 	require.Contains(t, msgs[0][1], `column_type rebuilt from {"base_type":"varchar","nullable":false}: `+
 		`want "varchar(16)", got "varchar"`)
+
+	// An exempt column skips only the rebuild: DiffMeta's checks still run.
+	exempt := c
+	exempt.Want.RebuildExempt = Is("free-form name")
+	cols, err = Resolve([]Case{exempt}, "v9.1.0")
+	require.NoError(t, err)
+	msgs = diffColumns("TableMetadata", cfg, "v9.1.0", tbl, cols)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0], 1)
+	require.Contains(t, msgs[0][0], "kind: want text, got int")
 }

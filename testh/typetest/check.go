@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -121,11 +124,12 @@ type RebuildFunc func(f TypeFields) string
 //
 // The fields are read from got as sq inspect --json prints a table: got is
 // written by the JSON metadata writer's table output and decoded, so a field
-// that output drops can't be used. Columns from both inspect paths are
+// that output drops can't be used, and each field is read only under its
+// exact key (see checkExactKeys). Columns from both inspect paths are
 // written as a table, so a field dropped only from the source output (sq
-// inspect --json @src) isn't caught here. The result is compared with the expected value, not
-// with got's column_type, so that a bug in the driver's formatter can't pass
-// its own test.
+// inspect --json @src) isn't caught here. The result is compared with the
+// expected value, not with got's column_type, so that a bug in the driver's
+// formatter can't pass its own test.
 //
 // DiffRebuild returns nil if rebuild is nil or the column is exempt
 // (want.RebuildExempt), and otherwise one message per failure, as DiffMeta
@@ -150,11 +154,14 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 		return []string{fmt.Sprintf("%s: %v", prefix, err)}
 	}
 	var fields struct {
-		UnderlyingType *TypeFields `json:"underlying_type"`
+		UnderlyingType *underlyingFields `json:"underlying_type,omitempty"`
 		TypeFields
 	}
 	if err = json.Unmarshal(b, &fields); err != nil {
 		return []string{fmt.Sprintf("%s: decode inspect JSON: %v", prefix, err)}
+	}
+	if err = checkExactKeys(b, &fields); err != nil {
+		return []string{fmt.Sprintf("%s: %v", prefix, err)}
 	}
 
 	wantRebuilt := want.RebuiltColumnType
@@ -190,10 +197,7 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	// An underlying type has no nullable or type_schema of its own: only
 	// its base_type and type_params are passed to the rule.
 	uFields := TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams}
-	uShown := fmtJSON(struct {
-		TypeParams *sqlz.TypeParams `json:"type_params,omitzero"`
-		BaseType   string           `json:"base_type"`
-	}{TypeParams: u.TypeParams, BaseType: u.BaseType})
+	uShown := fmtJSON(u)
 	uRebuilt, err := callRebuild(rebuild, uFields)
 	if err != nil {
 		return append(msgs, fmt.Sprintf("%s: underlying_type rebuild from %s: %v", prefix, uShown, err))
@@ -203,6 +207,76 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 			prefix, uShown, fmtVal(want.UnderlyingType.ColumnType), fmtVal(uRebuilt)))
 	}
 	return msgs
+}
+
+// underlyingFields holds the fields an underlying_type is rebuilt from, as
+// they appear in sq inspect's JSON output.
+type underlyingFields struct {
+	TypeParams *sqlz.TypeParams `json:"type_params,omitzero"`
+	BaseType   string           `json:"base_type"`
+}
+
+// checkExactKeys returns an error unless every field of decoded, which was
+// decoded from raw, appears in raw under its exact key, with the same value.
+// json.Unmarshal matches keys regardless of case, so without this check a
+// field the output spells "TYPE_SCHEMA" would be read as type_schema, which
+// a client reading .type_schema can't do. Nested keys, such as those of
+// type_params, are checked too. Keys in raw that decoded has no field for,
+// at any depth, are ignored.
+func checkExactKeys(raw []byte, decoded any) error {
+	canon, err := json.Marshal(decoded)
+	if err != nil {
+		return errz.Wrap(err, "encode decoded inspect JSON")
+	}
+	want, err := decodeObject(canon)
+	if err != nil {
+		return err
+	}
+	got, err := decodeObject(raw)
+	if err != nil {
+		return err
+	}
+	return checkSubset("", want, got)
+}
+
+// checkSubset returns an error unless got has every key of want, at every
+// depth, with the same value. path is the dotted path of want and got.
+func checkSubset(path string, want, got map[string]any) error {
+	for _, k := range slices.Sorted(maps.Keys(want)) {
+		keyPath := k
+		if path != "" {
+			keyPath = path + "." + k
+		}
+		gotVal, ok := got[k]
+		if !ok {
+			return errz.Errorf("inspect JSON: no %s key, but decoding read %s for it", keyPath, fmtJSON(want[k]))
+		}
+		if wantObj, isObj := want[k].(map[string]any); isObj {
+			if gotObj, ok := gotVal.(map[string]any); ok {
+				if err := checkSubset(keyPath, wantObj, gotObj); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if !reflect.DeepEqual(want[k], gotVal) {
+			return errz.Errorf("inspect JSON: %s key: has %s, but decoding read %s", keyPath, fmtJSON(gotVal),
+				fmtJSON(want[k]))
+		}
+	}
+	return nil
+}
+
+// decodeObject decodes the JSON object b into a map, keeping numbers as
+// json.Number so that they compare exactly.
+func decodeObject(b []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return nil, errz.Wrap(err, "decode inspect JSON")
+	}
+	return m, nil
 }
 
 // callRebuild returns rebuild(f), or an error if rebuild panics, so that a
