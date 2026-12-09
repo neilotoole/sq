@@ -156,6 +156,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   boolean values. Comparing a number with a comparison, as in `.actor_id == 1 < 2`, now keeps that
   grouping too, but its result still depends on the database: Oracle treats any non-zero number as
   true and returns every row, and Postgres and SQL Server reject it.
+- [#1685]: SLQ bitwise operators mixed with each other or with arithmetic, such as
+  `.actor_id & 6 << 1` or `.actor_id & 1 + 2`, rendered flat. MySQL and MariaDB bind `<<` tighter
+  than `&`, and SQL Server puts `&` at the level of `+`, so they returned different rows from SQLite.
+  The inner expression now renders in parentheses: `("actor_id" & 6) << 1` and
+  `"actor_id" & (1+2)`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2237,6 +2242,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1659]: https://github.com/neilotoole/sq/issues/1659
+[#1685]: https://github.com/neilotoole/sq/pull/1685
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
