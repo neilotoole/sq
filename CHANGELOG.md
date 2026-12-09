@@ -122,6 +122,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1662]: [`sq sql`](https://sq.io/docs/cmd/sql) can run a single `VACUUM` statement on rqlite.
+  Previously it failed with `cannot VACUUM from within a transaction`.
+
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2274,3 +2277,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.54.1]: https://github.com/neilotoole/sq/compare/v0.54.0...v0.54.1
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
+[#1662]: https://github.com/neilotoole/sq/issues/1662

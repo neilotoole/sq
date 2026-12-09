@@ -1292,3 +1292,17 @@ func TestCmdInsert_ServerDestOpenedBeforeQuery(t *testing.T) {
 		require.NotContains(t, err.Error(), "no such table")
 	})
 }
+
+// TestCmdSQL_RqliteVacuum exercises VACUUM through sq sql against the rqlite
+// integration source. Its rows-affected value is intentionally not asserted:
+// SQLite leaves changes() unchanged for VACUUM, as tracked in gh1661.
+func TestCmdSQL_RqliteVacuum(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	tr := testrun.New(th.Context, t, nil)
+	tr.Add(*src)
+	for _, query := range []string{"VACUUM", "-- lead\n/* block */ vacuum main;"} {
+		tr.Reset()
+		require.NoError(t, tr.Exec("sql", "--", query))
+	}
+}

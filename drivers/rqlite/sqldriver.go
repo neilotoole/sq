@@ -13,6 +13,7 @@ import (
 	"github.com/rqlite/gorqlite"
 	"github.com/rqlite/gorqlite/stdlib"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 )
@@ -122,8 +123,20 @@ func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (dr
 // reports zero rows affected: the rqlite server's count for DDL is SQLite's
 // changes() value, which the statement does not reset, so it carries the row
 // count of an earlier write, possibly another client's (gh1592). The count is
-// the only thing changed; the statement executes as the server sees it.
+// the only result adjustment. A single VACUUM runs without the transaction
+// wrapper, because SQLite rejects it within a transaction (gh1662).
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	// VACUUM cannot run inside rqlite's transaction wrapper (gh1662).
+	// Parse the full input so a multi-statement batch never loses atomicity.
+	if firstSQLKeyword(s.query) == "VACUUM" && sqlparser.IsVacuumStmt(s.query) {
+		var res driver.Result
+		err := withoutTransaction(ctx, s.Conn, func() error {
+			var execErr error
+			res, execErr = s.Stmt.ExecContext(ctx, args)
+			return execErr
+		})
+		return res, err
+	}
 	res, err := s.Stmt.ExecContext(ctx, args)
 	if err != nil {
 		return res, err
