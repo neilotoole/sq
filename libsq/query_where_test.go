@@ -29,6 +29,12 @@ var bitwiseDrivers = []drivertype.Type{
 	drivertype.MySQL, drivertype.MSSQL,
 }
 
+// shiftMinVersion is the minDBVersion for the << and >> operators. SQL Server
+// has them only from 2022.
+var shiftMinVersion = map[drivertype.Type]string{
+	drivertype.MSSQL: "v16.0.0",
+}
+
 //nolint:exhaustive,lll
 func TestQuery_where(t *testing.T) {
 	testCases := []queryTestCase{
@@ -224,7 +230,21 @@ func TestQuery_where(t *testing.T) {
 				drivertype.MySQL: "SELECT * FROM `actor` WHERE ((`actor_id` & 6) << 1) = 8",
 			},
 			onlyFor:      bitwiseDrivers,
+			minDBVersion: shiftMinVersion,
 			wantRecCount: 50,
+		},
+		{
+			// Rendered flat, as "actor_id" << 1+1 = 4, SQL Server bound <<
+			// tighter than + and returned no rows.
+			name:    "where_shift_arithmetic_operand",
+			in:      `@sakila | .actor | where(.actor_id << 1 + 1 == 4)`,
+			wantSQL: `SELECT * FROM "actor" WHERE ("actor_id" << (1+1)) = 4`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT * FROM `actor` WHERE (`actor_id` << (1+1)) = 4",
+			},
+			onlyFor:      bitwiseDrivers,
+			minDBVersion: shiftMinVersion,
+			wantRecCount: 1,
 		},
 		{
 			// Rendered flat, as "actor_id" & 1+2 = 1, SQL Server put & at the
@@ -237,6 +257,23 @@ func TestQuery_where(t *testing.T) {
 			},
 			onlyFor:      bitwiseDrivers,
 			wantRecCount: 50,
+		},
+		{
+			// Rendered flat, as "actor_id" % -100*10 = 50, SQL Server bound the
+			// sign looser than * and %, read "actor_id" % -1000, and returned
+			// 1 row. Oracle has no % operator.
+			name:    "where_signed_modulo_operand",
+			in:      `@sakila | .actor | where(.actor_id % -100 * 10 == 50)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" % (-100)*10 = 50`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` % (-100)*10 = 50",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` % (-100)*10 = 50",
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.ClickHouse,
+			},
+			wantRecCount: 2,
 		},
 		{
 			name:    "where_using_col_alias",

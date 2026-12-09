@@ -65,6 +65,14 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			val = "(" + val + ")"
 		}
 
+		if i == 2 && isMultiplicativeOperator(op) && startsWithSign(val) {
+			// The right operand of *, / or % starts with a sign, as in
+			// .a % -100 * 10. SQL Server binds a sign looser than *, / and %,
+			// so it reads a % -100*10 as a % -(100*10). Parenthesize the
+			// operand: a % (-100)*10.
+			val = "(" + val + ")"
+		}
+
 		if i != 1 && operandNeedsParens(op, child) {
 			// Databases disagree on how some operators group, so the
 			// operand keeps the AST's grouping in parentheses. See
@@ -125,11 +133,11 @@ func binaryOperator(children []ast.Node) string {
 //     Postgres, SQL Server and Oracle reject it. See #1659.
 //   - A bitwise operator whose operand is an arithmetic or bitwise expression,
 //     as in .a & 6 << 1 or .a & 1 + 2. MySQL and MariaDB bind << and >>
-//     tighter than &, and SQL Server puts & at the level of + and -, while
-//     SLQ puts <<, >> and & together, below + and -.
+//     tighter than &. SQL Server binds << and >> tighter than + and -, and
+//     puts & at their level. SLQ puts <<, >> and & together, below + and -.
 //   - A comparison whose operand is a bitwise expression, as in .a & 4 == 4.
-//     The databases sq supports agree on this one, but it's a classic
-//     precedence trap (C binds == tighter than &), so it gets parentheses
+//     The databases that have the bitwise operators agree on this one, but
+//     C binds == tighter than &, so it's a common trap and gets parentheses
 //     too.
 //
 // An operand that the user already parenthesized keeps those parentheses and
@@ -168,6 +176,11 @@ func isBitwiseOperator(op string) bool {
 	default:
 		return false
 	}
+}
+
+// isMultiplicativeOperator reports whether op is *, / or %.
+func isMultiplicativeOperator(op string) bool {
+	return op == "*" || op == "/" || op == "%"
 }
 
 // isArithmeticOperator reports whether op is a binary arithmetic operator.

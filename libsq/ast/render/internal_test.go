@@ -236,6 +236,24 @@ func TestRenderBitwiseOperand(t *testing.T) {
 		{in: `-.a & 1 == 1`, want: `WHERE (-"a" & 1) = 1`},
 		{in: `.a + 1 * 2 == 3`, want: `WHERE "a"+1*2 = 3`},
 		{in: `_abs(.a & 1) == 1`, want: `WHERE abs("a" & 1) = 1`},
+		{in: `.a << 1 + 1 == 4`, want: `WHERE ("a" << (1+1)) = 4`},
+	})
+}
+
+// TestRenderSignedOperand verifies that a right operand of *, / or % that
+// starts with a sign renders in parentheses. SQL Server binds a sign looser
+// than *, / and %, so it reads a % -100*10 as a % -(100*10).
+func TestRenderSignedOperand(t *testing.T) {
+	testRenderWhere(t, []renderWhereCase{
+		{in: `.a % -100 * 10 == 50`, want: `WHERE "a" % (-100)*10 = 50`},
+		{in: `-100 / -100 * 10 == .a`, want: `WHERE -100/(-100)*10 = "a"`},
+		{in: `.a * -.b / 3 == 0`, want: `WHERE "a"*(-"b")/3 = 0`},
+		{in: `.a / +.b == 1`, want: `WHERE "a"/(+"b") = 1`},
+		{in: `.a / (-2) == 1`, want: `WHERE "a"/(-2) = 1`},
+		{in: `-.a * 2 == 4`, want: `WHERE -"a"*2 = 4`},
+		{in: `.a - -1 == 2`, want: `WHERE "a"- -1 = 2`},
+		{in: `.a + -1 * 2 == 0`, want: `WHERE "a"+-1*2 = 0`},
+		{in: `.a == -1`, want: `WHERE "a" = -1`},
 	})
 }
 
