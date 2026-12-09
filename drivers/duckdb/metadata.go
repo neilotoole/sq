@@ -468,7 +468,7 @@ LIMIT 1`
 
 	// Fetch row count. Schema-qualify the table reference so the count is
 	// correct even if the connection's current schema differs from schemaName.
-	if err := db.QueryRowContext(ctx,
+	if err = db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM "+stringz.DoubleQuote(schemaName)+"."+stringz.DoubleQuote(tblName)).
 		Scan(&tbl.RowCount); err != nil {
 		return nil, errw(err)

@@ -40,8 +40,8 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 
 	listed := tableListingPair(cfg, src1, table1, src2, table2)
 
-	// Without a data diff, nothing queries the tables, so check here that the
-	// table exists in at least one source, and that each side's table either
+	// Without a data diff, no data query runs, so check here that the table
+	// exists in at least one source, and that each side's table either
 	// has metadata or is absent. The metadata cache returns no metadata, and
 	// no error, for a table that isn't found, with the not-found error in the
 	// result (see [metaAbsent]). Any other error is returned here:
