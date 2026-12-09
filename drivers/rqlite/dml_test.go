@@ -33,6 +33,8 @@ func TestContainsDML(t *testing.T) {
 			true,
 		},
 		{"with update", `WITH v(n) AS (SELECT 1) UPDATE t SET n = 0 WHERE n IN (SELECT n FROM v)`, true},
+		{"with replace", `WITH v(n) AS (SELECT 1) REPLACE INTO t SELECT n FROM v`, true},
+		{"with not materialized cte then update", `WITH a AS NOT MATERIALIZED (SELECT 1) UPDATE t SET n = 1`, true},
 		{"with two ctes then insert", `WITH a AS (SELECT 1), b AS (SELECT 2) INSERT INTO t SELECT * FROM a`, true},
 		{"with materialized cte then delete", `WITH a AS MATERIALIZED (SELECT 1) DELETE FROM t`, true},
 		{
@@ -77,6 +79,23 @@ func TestContainsDML(t *testing.T) {
 		{"with second cte named replace", `WITH a AS (SELECT 1), replace AS (SELECT 2) SELECT * FROM replace`, false},
 		{"explain insert", `EXPLAIN INSERT INTO t VALUES (1)`, false},
 		{"explain query plan delete", `EXPLAIN QUERY PLAN DELETE FROM t`, false},
+		{"explain with insert", `EXPLAIN WITH v(n) AS (SELECT 1) INSERT INTO t SELECT n FROM v`, false},
+		{
+			"explain create trigger",
+			`EXPLAIN CREATE TRIGGER trg AFTER INSERT ON a BEGIN SELECT 1; INSERT INTO c VALUES (1); END`,
+			false,
+		},
+		{
+			"explain query plan create trigger",
+			`EXPLAIN QUERY PLAN CREATE TRIGGER trg AFTER INSERT ON a BEGIN SELECT 1; DELETE FROM c; END`,
+			false,
+		},
+		{
+			"explain create temp trigger then insert",
+			`EXPLAIN CREATE TEMP TRIGGER trg AFTER INSERT ON a BEGIN SELECT 1; DELETE FROM c; END; INSERT INTO a VALUES (1)`,
+			true,
+		},
+		{"semicolon in virtual table arguments", `CREATE VIRTUAL TABLE b USING rtree(id, lo; INSERT, hi)`, false},
 		{"identifier starting with a dml keyword", `CREATE TABLE insert_log (n INTEGER)`, false},
 		{"dml keyword followed by digit", `CREATE TABLE delete1 (n INTEGER)`, false},
 
@@ -139,6 +158,11 @@ func TestContainsDML(t *testing.T) {
 			false,
 		},
 		{
+			"create trigger with comment before end",
+			"CREATE TRIGGER trg AFTER INSERT ON a BEGIN DELETE FROM b; -- done\nEND; VACUUM",
+			false,
+		},
+		{
 			"create trigger with end column then insert",
 			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN DELETE FROM b WHERE n = new.end; END; INSERT INTO a VALUES (1)`,
 			true,
@@ -155,6 +179,7 @@ func TestContainsDML(t *testing.T) {
 		{"pragma then delete", `PRAGMA foreign_keys = OFF; DELETE FROM t`, true},
 		{"insert then create", `INSERT INTO a VALUES (7); CREATE TABLE c (n INTEGER)`, true},
 		{"string with semicolon then insert", `SELECT ';'; INSERT INTO t VALUES (1)`, true},
+		{"byte order mark after semicolon", "VACUUM;\uFEFFDELETE FROM t", true},
 		{"two ddl statements", `CREATE TABLE e (n INTEGER); CREATE TABLE f (n INTEGER)`, false},
 		{"ddl with semicolons only", `;; CREATE TABLE e (n INTEGER) ;;`, false},
 

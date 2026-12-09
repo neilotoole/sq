@@ -93,7 +93,7 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 	if !ok {
 		return s, nil
 	}
-	return &sqStmt{Stmt: ss, query: query}, nil
+	return &sqStmt{Stmt: ss, dml: containsDML(query)}, nil
 }
 
 // sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows and its
@@ -105,9 +105,10 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 type sqStmt struct {
 	*stdlib.Stmt
 
-	// query is the statement text given to Prepare. It is retained so that
-	// ExecContext can tell whether it contains DML; see containsDML.
-	query string
+	// dml reports whether the statement text given to Prepare contains DML;
+	// see containsDML. It is computed once, because a prepared statement
+	// such as a batch insert may be executed many times.
+	dml bool
 }
 
 // Query implements driver.Stmt.
@@ -133,7 +134,7 @@ func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dri
 	if err != nil {
 		return res, err
 	}
-	if containsDML(s.query) {
+	if s.dml {
 		return res, nil
 	}
 	return noRowsResult{Result: res}, nil

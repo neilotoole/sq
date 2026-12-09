@@ -16,8 +16,9 @@ import (
 // gh1661, rqlite/rqlite#3127). For text with DML, the server's count belongs
 // to the text's last DML statement, which is what SQLite reports.
 //
-// The text is split into statements on semicolons outside string literals,
-// quoted identifiers and comments. A CREATE TRIGGER statement runs to the
+// The text is split into statements on semicolons outside parentheses,
+// string literals, quoted identifiers and comments. A CREATE TRIGGER
+// statement runs to the
 // END of its body, so the statements in a trigger body are part of the
 // trigger, and don't count as DML. Each statement in a trigger body ends
 // with a semicolon, so the END that closes the body is the one right after a
@@ -27,14 +28,16 @@ import (
 // first keyword is WITH and the statement that follows the WITH clause is
 // DML. That statement starts right after the closing parenthesis of the last
 // common table expression, so a table expression named replace isn't taken
-// for a REPLACE statement. EXPLAIN INSERT and the like don't count: they
-// don't change rows.
+// for a REPLACE statement. A statement that starts with EXPLAIN [QUERY PLAN]
+// doesn't count: it changes no rows. The statement it explains still
+// decides where it ends, as for EXPLAIN CREATE TRIGGER.
 func containsDML(sql string) bool {
 	var (
 		first       string // The statement's first keyword.
 		last        string // The previous token in the statement.
 		words       int    // The number of words so far in the statement.
 		depth       int    // The parenthesis depth.
+		explain     bool   // The statement starts with EXPLAIN [QUERY PLAN].
 		trigger     bool   // The statement is CREATE [TEMP] TRIGGER.
 		bodyEnded   bool   // The trigger body has ended.
 		withDecided bool   // The statement after a WITH clause has started.
@@ -56,28 +59,34 @@ func containsDML(sql string) bool {
 		case ",":
 			continue
 		case ";":
-			if trigger && !bodyEnded {
-				// A semicolon inside a trigger body.
+			if depth > 0 || (trigger && !bodyEnded) {
+				// A semicolon inside parentheses, such as in a virtual table's
+				// arguments, or inside a trigger body.
 				continue
 			}
 			if dml {
 				return true
 			}
-			first, last, words, depth = "", "", 0, 0
-			trigger, bodyEnded, withDecided = false, false, false
+			first, last, words = "", "", 0
+			explain, trigger, bodyEnded, withDecided = false, false, false, false
 			continue
 		}
 
 		words++
 		switch {
+		case words == 1 && tok == "EXPLAIN",
+			words == 1 && explain && (tok == "QUERY" || tok == "PLAN"):
+			// Count the explained statement's words from its first keyword.
+			explain = true
+			words = 0
 		case words == 1:
 			first = tok
-			dml = isDMLKeyword(tok)
+			dml = !explain && isDMLKeyword(tok)
 		case first == "WITH" && !withDecided && depth == 0 && prev == ")" &&
 			(isDMLKeyword(tok) || tok == "SELECT" || tok == "VALUES"):
 			// The statement that follows the WITH clause. A later word can't
 			// change it: in SELECT replace(...), REPLACE is a function.
-			dml = isDMLKeyword(tok)
+			dml = !explain && isDMLKeyword(tok)
 			withDecided = true
 		case first == "CREATE" && tok == "TRIGGER" &&
 			(words == 2 || (words == 3 && (prev == "TEMP" || prev == "TEMPORARY"))):
@@ -106,8 +115,8 @@ func isDMLKeyword(word string) bool {
 // keyword, unquoted identifier or number) in upper case, and each ";", ",",
 // "(" and ")". It skips whitespace, comments, string literals, quoted
 // identifiers and other punctuation. Like SQLite, it treats a UTF-8 byte
-// order mark at the start of a token as whitespace. An unterminated comment, string literal
-// or quoted identifier runs to the end of the text.
+// order mark at the start of a token as whitespace. An unterminated
+// comment, string literal or quoted identifier runs to the end of the text.
 func sqlTokens(sql string) []string {
 	var toks []string
 	for i := 0; i < len(sql); {
