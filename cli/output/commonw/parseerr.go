@@ -123,6 +123,7 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 				// '~', even on a tab expanded to several columns.
 				stop = start + 1
 			}
+			start = markBase(srcRunes, start)
 		}
 
 		// Emit the input line. For single-line input we use token-driven
@@ -151,13 +152,9 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		// stop sits one past the end of the line, so clamp it before slicing.
 		if start >= 0 && stop > start {
 			end := min(stop, len(srcRunes))
-			caretWidth := runewidth.StringWidth(string(srcRunes[start:end]))
-			if caretWidth == 0 {
-				// A span of zero width is marked with one '~' at its place,
-				// but a combining mark on its own is marked under the
-				// character it's drawn on.
-				start, caretWidth = zeroWidthCaret(srcRunes, start)
-			}
+			// A span of zero width, such as a zero-width space, is marked
+			// with one '~' at its place.
+			caretWidth := max(runewidth.StringWidth(string(srcRunes[start:end])), 1)
 			fmt.Fprint(w, parseErrIndent)
 			fmt.Fprint(w, strings.Repeat(" ", runewidth.StringWidth(string(srcRunes[:start]))))
 			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, caretWidth))
@@ -283,31 +280,32 @@ func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) 
 	}
 }
 
-// zeroWidthCaret returns where to put the caret, and how wide to make it,
-// for a span of zero display width that starts at runes[start]. A combining
-// mark, or several, is drawn on the character before it, so the caret goes
-// under that character, if it has width. Otherwise, as for a zero-width
-// space or a mark after a line break, the caret is one column wide at start.
-func zeroWidthCaret(runes []rune, start int) (caretStart, caretWidth int) {
+// markBase returns where a span that starts at runes[start] is drawn from.
+// A combining mark, or several, is drawn on the character before it, so a
+// span that starts with one is drawn from that character, if it has width,
+// such as the symbol for a control character, which the lexer saw as a
+// character no mark joins. Otherwise, as for a mark after a zero-width
+// character, it's start.
+func markBase(runes []rune, start int) int {
 	b := start
 	for b > 0 && b < len(runes) && unicode.In(runes[b], unicode.Mn, unicode.Me) {
 		b--
 	}
-	if b != start && b < len(runes) {
-		if w := runewidth.RuneWidth(runes[b]); w > 0 {
-			return b, w
-		}
+	if b != start && runewidth.RuneWidth(runes[b]) > 0 {
+		return b
 	}
-	return start, 1
+	return start
 }
 
-// showControlChars replaces each control character in runes with its symbol
-// from the Unicode Control Pictures block, such as '␍' for a carriage
-// return, other than a tab, which expandTabs expands, and a carriage return
-// that ends runes, as in CRLF input. Written as is, a control character
-// would move the terminal's cursor, as a carriage return or backspace does,
-// or start a control sequence, as an escape does, and the text after it
-// wouldn't line up with the caret.
+// showControlChars replaces each control character in runes, other than a
+// tab, which expandTabs expands, and a carriage return that ends runes, as in
+// CRLF input, with a symbol one column wide. A C0 control character or DEL
+// is shown as its symbol from the Control Pictures block, such as '␍' for a
+// carriage return. A C1 control character, or a line or paragraph separator,
+// none of which has a symbol of its own, is shown as substituteGlyph. Written
+// as is, a control character would move the terminal's cursor, as a carriage
+// return or backspace does, or start a control sequence, as an escape or
+// U+009B does, and the text after it wouldn't line up with the caret.
 func showControlChars(runes []rune) {
 	for i, r := range runes {
 		switch {
@@ -316,9 +314,16 @@ func showControlChars(runes []rune) {
 			runes[i] = 0x2400 + r
 		case r == 0x7f:
 			runes[i] = '\u2421' // ␡
+		case r >= 0x80 && r < 0xa0, r == '\u2028', r == '\u2029':
+			runes[i] = substituteGlyph
 		}
 	}
 }
+
+// substituteGlyph is shown in place of a control character that has no
+// symbol of its own. U+FFFD would be the usual choice, but it's of ambiguous
+// width, two columns in an East Asian locale, where this is one column in any.
+const substituteGlyph = '\u2426' // ␦
 
 // tabWidth is the tab stop interval to which tabs in the input line are
 // expanded. See expandTabs.

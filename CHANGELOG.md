@@ -130,8 +130,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1542]: The SLQ error caret now lines up after wide characters such as CJK, and a wide token is
   underlined across all of its columns. Tabs in the query are shown as spaces, to 4-column tab
   stops, so the caret lines up after a tab, or under one, whatever the terminal's tab width. A
-  control character in the query, such as a carriage return inside a line, a backspace or an
-  escape, is shown as its symbol, such as `␍`, instead of moving the cursor or coloring the text.
+  control character in the echoed query, such as a carriage return inside a line, a backspace or
+  an escape, is shown as a symbol, such as `␍`, instead of moving the cursor or coloring the text.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was

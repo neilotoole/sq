@@ -2,6 +2,7 @@ package commonw_test
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -767,11 +768,58 @@ func TestRenderParseError_TabsColorized(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-// TestRenderParseError_ZeroWidthSpan verifies the caret for a span of zero
-// display width. A combining mark on its own is marked under the character
-// it's drawn on. Any other zero-width character, such as a zero-width space,
-// is marked with one '~' at its own position, not under a character that
-// isn't part of the issue.
+// TestRenderParseError_ControlChars verifies that each control character in
+// the input line, other than a tab and a line break, is shown as a symbol one
+// column wide, so that the caret lines up after it: a C0 control or DEL as
+// its symbol from the Control Pictures block, and a C1 control, or a line or
+// paragraph separator, as U+2426.
+func TestRenderParseError_ControlChars(t *testing.T) {
+	var controls []rune
+	for r := rune(0); r < 0x20; r++ {
+		if r != '\t' && r != '\n' {
+			controls = append(controls, r)
+		}
+	}
+	controls = append(controls, 0x7f)
+	for r := rune(0x80); r < 0xa0; r++ {
+		controls = append(controls, r)
+	}
+	controls = append(controls, '\u2028', '\u2029')
+
+	for _, r := range controls {
+		want := rune(0x2426)
+		switch {
+		case r < 0x20:
+			want = 0x2400 + r
+		case r == 0x7f:
+			want = 0x2421
+		}
+
+		t.Run(fmt.Sprintf("%U", r), func(t *testing.T) {
+			pe := &ast.ParseError{
+				Input: "@x | .a" + string(r) + " )",
+				Issues: []ast.ParseIssue{
+					{Line: 1, Span: &ast.Span{Start: 9, Stop: 9}, Token: ")", Msg: "unexpected ')'"},
+				},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, "  @x | .a"+string(want)+" )", lines[2])
+			require.Equal(t, "  "+strings.Repeat(" ", 9)+"~", lines[3])
+		})
+	}
+}
+
+// TestRenderParseError_ZeroWidthSpan verifies the caret for a span that
+// starts with a character of zero display width. A span that starts with a
+// combining mark on its own is marked from the character the mark is drawn
+// on. Any other zero-width character, such as a zero-width space, is marked
+// with one '~' at its own position, not under a character that isn't part of
+// the issue.
 func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -802,6 +850,16 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			span:      ast.Span{Start: 7, Stop: 7},
 			echo:      "@q | 日\u240d\u0301",
 			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
+		{
+			// A wider span that starts with a combining mark is marked from
+			// the character the mark is drawn on, here the CR's symbol,
+			// which the lexer saw as a control character that no mark joins.
+			name:      "span starting with a mark on a control character",
+			input:     "@q | .\r\u0301\b",
+			span:      ast.Span{Start: 7, Stop: 8},
+			echo:      "@q | .\u240d\u0301\u2408",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
 		},
 		{
 			// The tab expands to one space, at column 7, and the terminal
