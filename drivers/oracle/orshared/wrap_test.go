@@ -26,11 +26,14 @@ func TestWrap(t *testing.T) {
 	require.ErrorAs(t, tableNotFound, &notExist,
 		"ORA-00942 must classify as NotExistError")
 
+	// ORA-00904 "invalid identifier" is usually about a column, not a
+	// table: a caller that treats NotExistError as "the table doesn't
+	// exist", such as sq diff, would treat the table as absent.
 	notExist = nil
 	invalidIdent := Wrap(goora.NewOracleError(ErrCodeInvalidIdentifier))
 	require.Error(t, invalidIdent)
-	require.ErrorAs(t, invalidIdent, &notExist,
-		"ORA-00904 must classify as NotExistError")
+	require.False(t, errors.As(invalidIdent, &notExist),
+		"ORA-00904 must not classify as NotExistError")
 
 	// A different Oracle code is annotated but not reclassified.
 	notExist = nil
