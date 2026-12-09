@@ -179,7 +179,10 @@ uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it i
   build takes about 15 to 40 seconds. Run catalogs older than the sweep's age threshold are
   deleted by later runs.
 - **Pinned copies:** add `?catalog=sq_test_dev_<name>` to the location to build a copy once and
-  reuse it across runs, for example from an IDE. Pinned copies are never rebuilt or swept
+  reuse it across runs. Pin locally; CI never pins, so between them both paths are exercised.
+  Every unpinned run builds a new copy, and a dropped copy's tables still count against the
+  workspace's table quota until Databricks purges them (after 7 days by default). Free Edition
+  allows 500 tables, about 21 copies a week. Pinned copies are never rebuilt or swept
   automatically. If the Sakila SQL (or the fixture's build logic) changes, the copy's hash no
   longer matches and the tests fail, naming both hashes. Reset a copy with
   `go run ./drivers/databricks/dbxfixture/cmd/dbxfixture drop <catalog>`; the next run rebuilds
