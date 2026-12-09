@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/internal/oslock"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -493,8 +494,80 @@ func TestLockfile_Lock_unsupported(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, lockfile.ErrUnsupported)
 	require.ErrorIs(t, err, syscall.ENOSYS)
-	require.Contains(t, err.Error(), "file locking not supported")
 	require.Equal(t, 1, calls, "an unsupported filesystem must not be retried")
+	require.Equal(t,
+		"acquire lock: "+lf.String()+": file locking not supported: "+syscall.ENOSYS.Error(),
+		err.Error())
+}
+
+// TestLockfile_Lock_dirRemovedWhileWaiting covers a waiter whose lock dir
+// is removed while it waits: sq cache clear @handle releases a cache leaf's
+// lock, removing the lock file, and then removes the leaf dir. The waiter's
+// next attempt must recreate the dir and take the lock.
+func TestLockfile_Lock_dirRemovedWhileWaiting(t *testing.T) {
+	lf, fp := newLockfile(t)
+	var calls int
+	t.Cleanup(lockfile.SetTryLockFn(func(f *os.File) error {
+		calls++
+		if calls > 1 {
+			return oslock.TryLock(f)
+		}
+		// The first attempt finds the lock busy. Meanwhile the holder
+		// releases it and removes the lock file and its dir.
+		_ = f.Close()
+		require.NoError(t, os.Remove(fp))
+		require.NoError(t, os.Remove(filepath.Dir(fp)))
+		return oslock.ErrBusy
+	}))
+
+	require.NoError(t, lf.Lock(context.Background(), 10*time.Second))
+	require.True(t, lockfiletest.Held(t, fp))
+	require.NoError(t, lf.Unlock())
+}
+
+// TestLockfile_Lock_symlinkDotDot verifies that the lock is taken on the
+// file that the cleaned path names. filepath.Clean resolves ".." lexically,
+// but the OS resolves it after following symlinks, so a path through a
+// symlink and ".." names a different file before and after cleaning. The
+// process's holds are keyed by the cleaned path, so locking the other file
+// would let another process lock the cleaned path's file while this process
+// believes it holds it.
+func TestLockfile_Lock_symlinkDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
+	}
+	root := tu.TempDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "real", "sub"), 0o700))
+	require.NoError(t, os.Symlink(filepath.Join(root, "real", "sub"), filepath.Join(root, "link")))
+
+	// Not filepath.Join, which would clean away the "..".
+	sep := string(filepath.Separator)
+	lf := lockfile.Lockfile(root + sep + "link" + sep + ".." + sep + "x.lock")
+	require.NotEqual(t, filepath.Clean(lf.String()), lf.String())
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	t.Cleanup(func() { _ = lf.Unlock() })
+	require.True(t, lockfiletest.Held(t, filepath.Join(root, "x.lock")))
+	require.False(t, fileExists(filepath.Join(root, "real", "x.lock")))
+}
+
+// TestLockfile_Lock_restartsExhausted verifies that when every attempt
+// locks a file that has already been removed, Lock reports the lock as busy
+// rather than looping forever.
+func TestLockfile_Lock_restartsExhausted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows, a file can't be removed while a handle to it is open")
+	}
+	lf, fp := newLockfile(t)
+	var opens int
+	t.Cleanup(lockfile.SetAfterOpenHook(func() {
+		opens++
+		require.NoError(t, os.Remove(fp))
+	}))
+
+	err := lf.Lock(context.Background(), 0)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "locked by other process")
+	require.Equal(t, 10, opens)
 }
 
 // TestLockfile_contention runs several processes that repeatedly take and
@@ -520,6 +593,11 @@ func TestLockfile_contention(t *testing.T) {
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		require.NoError(t, cmd.Start())
 		cmds[i] = cmd
+		t.Cleanup(func() {
+			// Stop a helper left running by a failed step. After a successful
+			// Wait, Kill fails harmlessly.
+			_ = cmd.Process.Kill()
+		})
 	}
 
 	for i, cmd := range cmds {

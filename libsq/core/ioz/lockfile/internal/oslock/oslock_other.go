@@ -26,6 +26,13 @@ func IsUnsupported(err error) bool {
 	return errors.Is(err, errors.ErrUnsupported)
 }
 
+// IsStale reports whether err means that an open lock file on a network
+// filesystem was removed by another host. It's always false on this
+// platform.
+func IsStale(error) bool {
+	return false
+}
+
 // IsBusyOpen reports whether err, from opening a lock file, means that
 // another process holds the file in a way that will soon end. It's always
 // false on this platform.

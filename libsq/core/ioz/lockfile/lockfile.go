@@ -11,12 +11,15 @@
 // Unlock. The lock doesn't exclude goroutines of one process from each other.
 // Holds are keyed by the cleaned path (filepath.Clean), so a symlink or a
 // differently cased spelling of the same file is a different lock within the
-// process, and waits on the first.
+// process, and waits on the first. (On Linux NFS mounts, where flock is
+// emulated with per-process locks, it doesn't wait: avoid locking one file
+// through two spellings.)
 //
 // The lock file is created by Lock and removed by the last Unlock, unless
-// the file at the path is no longer the one that was locked. Its content is
-// the holder's PID, written for diagnostics only: it plays no part in
-// locking.
+// the file at the path is no longer the one that was locked. On Windows the
+// removal is best-effort: it fails while another process has the file open,
+// and that process can then lock it. The file's content is the holder's
+// PID, written for diagnostics only: it plays no part in locking.
 //
 // On a filesystem without file locking support, such as an NFS mount
 // without lock support, Lock fails with ErrUnsupported.
@@ -47,13 +50,13 @@ var ErrUnsupported = errors.New("file locking not supported")
 
 // unsupportedError is returned when the filesystem doesn't support file
 // locking. It matches both ErrUnsupported and the OS error with errors.Is.
+// Lock adds the path when it wraps the error.
 type unsupportedError struct {
-	err  error
-	path string
+	err error
 }
 
 func (e *unsupportedError) Error() string {
-	return ErrUnsupported.Error() + ": " + e.path + ": " + e.err.Error()
+	return ErrUnsupported.Error() + ": " + e.err.Error()
 }
 
 func (e *unsupportedError) Unwrap() []error {
@@ -140,10 +143,13 @@ func (l Lockfile) Unlock() error {
 		return nil
 	}
 	delete(heldBy, l.key())
-	return release(string(l), h.f)
+	return release(l.key(), h.f)
 }
 
-// key returns the key of l in heldBy.
+// key returns the key of l in heldBy, which is also the path that is
+// opened and removed. It must be both: filepath.Clean resolves ".."
+// lexically, while the OS resolves it after following symlinks, so the raw
+// path can name a different file than the key.
 func (l Lockfile) key() string {
 	return filepath.Clean(string(l))
 }
@@ -188,7 +194,7 @@ func (l Lockfile) tryLock() error {
 		return nil
 	}
 
-	f, err := acquire(string(l))
+	f, err := acquire(l.key())
 	if err != nil {
 		return err
 	}
@@ -196,10 +202,11 @@ func (l Lockfile) tryLock() error {
 	return nil
 }
 
-// maxAcquireRestarts bounds how many times acquire starts over after locking
-// a file that another process had already removed. Each restart means
-// another process released the lock and a third took it, so hitting the
-// bound under real contention reports the lock as busy, and Lock retries.
+// maxAcquireRestarts bounds how many times acquire starts over: after
+// locking a file that another process had already removed, after finding
+// the lock file's dir removed, or after a stale NFS file handle. Each
+// restart means other processes are releasing and removing the lock, so
+// hitting the bound reports the lock as busy, and Lock retries.
 const maxAcquireRestarts = 10
 
 // afterOpenHook, if non-nil, is called by acquire between opening the lock
@@ -218,10 +225,22 @@ func acquire(path string) (*os.File, error) {
 	for range maxAcquireRestarts {
 		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
-			if oslock.IsBusyOpen(err) {
+			switch {
+			case oslock.IsBusyOpen(err):
 				return nil, errz.Err(oslock.ErrBusy)
+			case errors.Is(err, os.ErrNotExist):
+				// The lock file's dir was removed after Lock created it,
+				// as sq cache clear does to a cache leaf after releasing
+				// its lock. Recreate it and start over.
+				if err = ioz.RequireDir(filepath.Dir(path)); err != nil {
+					return nil, errz.Err(err)
+				}
+				continue
+			case oslock.IsStale(err):
+				continue
+			default:
+				return nil, errz.Err(err)
 			}
-			return nil, errz.Err(err)
 		}
 
 		if afterOpenHook != nil {
@@ -230,8 +249,12 @@ func acquire(path string) (*os.File, error) {
 
 		if err = tryLockFn(f); err != nil {
 			_ = f.Close()
+			if oslock.IsStale(err) {
+				// On NFS, another host removed the file after we opened it.
+				continue
+			}
 			if oslock.IsUnsupported(err) {
-				return nil, errz.Err(&unsupportedError{path: path, err: err})
+				return nil, errz.Err(&unsupportedError{err: err})
 			}
 			return nil, errz.Err(err)
 		}
@@ -251,7 +274,7 @@ func acquire(path string) (*os.File, error) {
 		case err == nil && os.SameFile(fiLocked, fiPath):
 			writePID(f)
 			return f, nil
-		case err == nil || errors.Is(err, os.ErrNotExist):
+		case err == nil || errors.Is(err, os.ErrNotExist) || oslock.IsStale(err):
 			_ = f.Close() // Releases the lock on the removed file.
 		default:
 			_ = f.Close()
@@ -293,10 +316,13 @@ func release(path string, f *os.File) error {
 
 	// The file can't be removed while any handle to it is open, so close
 	// our handle first. If another process has opened the file since, the
-	// removal fails, the file stays, and that process can lock it.
+	// removal fails, the file stays, and that process can lock it. Unlock
+	// explicitly before closing: closing also releases the lock, but
+	// Windows documents that it may do so after a delay.
+	errUnlock := oslock.Unlock(f)
 	if err := f.Close(); err != nil {
-		return errz.Err(err)
+		return errz.Append(errUnlock, errz.Err(err))
 	}
 	_ = os.Remove(path)
-	return nil
+	return errUnlock
 }

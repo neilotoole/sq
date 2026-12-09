@@ -45,13 +45,22 @@ func IsUnsupported(err error) bool {
 	return errors.Is(err, errors.ErrUnsupported)
 }
 
+// IsStale reports whether err means that an open lock file on a network
+// filesystem was removed by another host. It's always false on Windows.
+func IsStale(error) bool {
+	return false
+}
+
 // IsBusyOpen reports whether err, from opening a lock file, means that
 // another process holds the file in a way that will soon end. That is
 // ERROR_SHARING_VIOLATION: Go opens files without FILE_SHARE_DELETE, so
 // while a releasing holder removes the lock file, which opens it for
 // deletion, other opens of the file fail with a sharing violation.
-// ERROR_ACCESS_DENIED, which a file pending deletion can also cause, is not
-// included, as it's indistinguishable from a real permission error.
+// ERROR_ACCESS_DENIED is not included, although opening a file that is
+// pending deletion also fails with it: that happens where deletion isn't
+// immediate (FAT, many SMB shares, older Windows) and another program, such
+// as a virus scanner, has the file open. It's indistinguishable from a real
+// permission error, so Lock fails rather than retrying until the timeout.
 func IsBusyOpen(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
