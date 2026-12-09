@@ -34,8 +34,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 ### Changed
 
 - [#1636]: When an SLQ query has more than one syntax error, the text error format shows only the
-  first (by default, with its highlighted query and caret), instead of each one in turn. Later
-  errors were often consequences of the first. The JSON error format still lists every one in
+  first (by default, with the line of the query it's on and a caret), instead of each one in turn.
+  Later errors were often consequences of the first. The JSON error format still lists every one in
   `parse_error.issues`.
 - ☢️ [#1483]: [`sq inspect`](https://sq.io/docs/cmd/inspect) and the JSON `kind` field report
   `uuid` instead of `text` for a UUID column on Postgres, SQL Server, DuckDB and ClickHouse, and
