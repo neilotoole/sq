@@ -1,0 +1,4 @@
+-- Sakila for Databricks: data.
+--
+-- Placeholder: generated from sakiladb/mysql by
+-- go run ./drivers/databricks/dbxfixture/sakila/gen

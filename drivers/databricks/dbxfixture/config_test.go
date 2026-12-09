@@ -2,11 +2,15 @@ package dbxfixture
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 const (
@@ -32,6 +36,7 @@ func TestParseLocation(t *testing.T) {
 		},
 		{name: "legacy_endpoints", loc: "databricks://" + testCreds + ":443/sql/1.0/endpoints/e1", wantWH: "e1"},
 		{name: "fragment", loc: testLoc + "#x", wantErr: true},
+		{name: "bare_fragment", loc: testLoc + "#", wantErr: true},
 		{name: "wrong_scheme", loc: "postgres://" + testCreds + ":443" + testWH, wantErr: true},
 		{name: "user_not_token", loc: "databricks://bob:" + testToken + "@" + testHost + ":443" + testWH, wantErr: true},
 		{name: "empty_token", loc: "databricks://token:@" + testHost + ":443" + testWH, wantErr: true},
@@ -40,6 +45,11 @@ func TestParseLocation(t *testing.T) {
 		{name: "cluster_path", loc: "databricks://" + testCreds + ":443/sql/protocolv1/o/1/c1", wantErr: true},
 		{name: "catalog_workspace", loc: testLoc + "?catalog=workspace", wantErr: true},
 		{name: "catalog_upper", loc: testLoc + "?catalog=SQ_TEST_X", wantErr: true},
+		{name: "catalog_run_prefix", loc: testLoc + "?catalog=sq_test_run_mine", wantErr: true},
+		{
+			name: "catalog_ci_run", loc: testLoc + "?catalog=sq_test_run_gh123_1",
+			wantWH: "abc123", wantCatalog: "sq_test_run_gh123_1",
+		},
 		{name: "not_url", loc: "databricks://" + testCreds + ":443/%zz", wantErr: true},
 	}
 
@@ -127,10 +137,10 @@ func TestRunCatalogName(t *testing.T) {
 	}{
 		{"/var/folders/x/T/go-build2393949020/b001/a.test", "sq_test_run_ab12cd34_2393949020"},
 		{`C:\Users\x\AppData\Local\Temp\go-build777\b001\a.test.exe`, "sq_test_run_ab12cd34_777"},
-		{"/tmp/a.test", "sq_test_run_ab12cd34_42"},
+		{"/tmp/a.test", "sq_test_run_ab12cd34_p42t1796800000"},
 	}
 	for _, tc := range testCases {
-		got := runCatalogName("ab12cd34", tc.exe, 42)
+		got := runCatalogName("ab12cd34", tc.exe, 42, time.Unix(1796800000, 0))
 		require.Equal(t, tc.want, got)
 		require.NoError(t, ValidateCatalogName(got))
 	}
@@ -145,12 +155,27 @@ func TestRedact(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "a xxxxx b", cfg.Redact("a "+testToken+" b"))
 
+	escaped := "dapi/SECRET+x y:a;b"
+	cfg = &Config{Token: escaped}
+	userinfo := strings.TrimPrefix(url.UserPassword("u", escaped).String(), "u:")
+	require.Equal(t, "a xxxxx b xxxxx c xxxxx d xxxxx",
+		cfg.Redact("a "+escaped+" b "+url.PathEscape(escaped)+" c "+url.QueryEscape(escaped)+" d "+userinfo))
+
 	t.Setenv(EnvVar, testLoc)
 	sentinel := errors.New("sentinel")
 	wrapped := Redact(errorWrap(sentinel, "failed with "+testToken))
 	require.NotContains(t, wrapped.Error(), testToken)
 	require.ErrorIs(t, wrapped, sentinel)
 	require.Nil(t, Redact(nil))
+
+	// The token must not appear under any verb, even when the original
+	// error is an errz error, whose %+v prints its cause.
+	orig := errz.Wrap(errorWrap(sentinel, "driver said "+testToken), "query failed")
+	red := Redact(orig)
+	for _, verb := range []string{"%v", "%+v", "%s", "%q"} {
+		require.NotContains(t, fmt.Sprintf(verb, red), testToken, verb)
+	}
+	require.ErrorIs(t, red, sentinel)
 
 	t.Setenv(EnvVar, "")
 	plain := errors.New("has " + testToken)

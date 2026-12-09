@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -33,6 +34,10 @@ const (
 // catalogNameRe is the rule every catalog name must satisfy before the
 // fixture uses it in SQL, in a REST path, or in a lock file name.
 var catalogNameRe = regexp.MustCompile(`^sq_test_[a-z0-9_]{1,100}$`)
+
+// ciRunCatalogRe matches the run catalog names CI passes explicitly:
+// sq_test_run_gh<run_id>_<run_attempt>.
+var ciRunCatalogRe = regexp.MustCompile(`^sq_test_run_gh\d+_\d+$`)
 
 // goBuildRe matches the per-invocation build directory that "go test" runs
 // test binaries from, with either path separator.
@@ -107,7 +112,7 @@ func ParseLocation(loc string) (*Config, error) {
 	c.WarehouseID = segs[3]
 
 	if c.Catalog = u.Query().Get("catalog"); c.Catalog != "" {
-		if err = ValidateCatalogName(c.Catalog); err != nil {
+		if err = validatePinnedCatalog(c.Catalog); err != nil {
 			return nil, err
 		}
 	}
@@ -151,12 +156,29 @@ func (c *Config) HasQuery() bool {
 	return c.u.RawQuery != "" || c.u.ForceQuery
 }
 
-// Redact returns s with the access token replaced.
+// Redact returns s with the access token replaced, in its decoded form, its
+// URL path- and query-escaped forms, and the form URL userinfo serializes it
+// in.
 func (c *Config) Redact(s string) string {
 	if c == nil || c.Token == "" {
 		return s
 	}
-	return strings.ReplaceAll(s, c.Token, redactedToken)
+	forms := []string{
+		c.Token,
+		url.PathEscape(c.Token),
+		url.QueryEscape(c.Token),
+		strings.TrimPrefix(url.UserPassword("u", c.Token).String(), "u:"),
+	}
+	for _, form := range forms {
+		s = strings.ReplaceAll(s, form, redactedToken)
+	}
+	return s
+}
+
+// containsToken reports whether s contains the access token in any form
+// that Redact replaces.
+func (c *Config) containsToken(s string) bool {
+	return c != nil && c.Token != "" && c.Redact(s) != s
 }
 
 // String returns the location with the access token redacted.
@@ -183,6 +205,22 @@ func ValidateCatalogName(name string) error {
 	return nil
 }
 
+// validatePinnedCatalog validates a catalog named explicitly in the
+// location. Besides the naming rule, the sq_test_run_ prefix is reserved
+// for run catalogs, which the sweep deletes: an explicit name may use it
+// only in CI's form, sq_test_run_gh<run_id>_<run_attempt>, which is unique
+// per CI run. Any other pinned name must sit outside the sweep's namespace.
+func validatePinnedCatalog(name string) error {
+	if err := ValidateCatalogName(name); err != nil {
+		return err
+	}
+	if strings.HasPrefix(name, runCatalogPref) && !ciRunCatalogRe.MatchString(name) {
+		return errz.Errorf("invalid pinned catalog name {%s}: prefix %s is reserved for run catalogs",
+			name, runCatalogPref)
+	}
+	return nil
+}
+
 // hostHash returns the first 8 hex characters of the SHA-256 of the host
 // name.
 func hostHash() string {
@@ -191,23 +229,27 @@ func hostHash() string {
 	return hex.EncodeToString(sum[:])[:8]
 }
 
+// processStart is when this process started, approximately.
+var processStart = time.Now()
+
 // RunCatalogName returns the catalog name for this "go test" invocation:
 // sq_test_run_<host>_<runid>, where <runid> identifies the invocation's
-// build directory. Test binaries of one invocation share it.
+// build directory. Test binaries of one invocation share it. Run names are
+// never reused.
 func RunCatalogName() string {
 	exe, _ := os.Executable()
-	return runCatalogName(hostHash(), exe, os.Getpid())
+	return runCatalogName(hostHash(), exe, os.Getpid(), processStart)
 }
 
 // runCatalogName returns sq_test_run_<host8>_<runid>, where <runid> is the
-// N of the go-build<N> directory in exePath, or pid if exePath is not in
-// such a directory (for example, a binary built with "go test -c").
-func runCatalogName(host8, exePath string, pid int) string {
-	runID := strconv.Itoa(pid)
+// N of the go-build<N> directory in exePath, or p<pid>t<unix start> if
+// exePath is not in such a directory (for example, a binary built with
+// "go test -c"), since PIDs recur.
+func runCatalogName(host8, exePath string, pid int, start time.Time) string {
 	if m := goBuildRe.FindStringSubmatch(exePath); m != nil {
-		runID = m[1]
+		return runCatalogPref + host8 + "_" + m[1]
 	}
-	return runCatalogPref + host8 + "_" + runID
+	return runCatalogPref + host8 + "_p" + strconv.Itoa(pid) + "t" + strconv.FormatInt(start.Unix(), 10)
 }
 
 // Redact returns err with the access token from envar
@@ -219,14 +261,15 @@ func Redact(err error) error {
 		return nil
 	}
 	cfg, _, _ := LoadConfig()
-	if cfg == nil || !strings.Contains(err.Error(), cfg.Token) {
+	if !cfg.containsToken(err.Error()) && !cfg.containsToken(fmt.Sprintf("%+v", err)) {
 		return err
 	}
 	return &redactedError{err: err, msg: cfg.Redact(err.Error())}
 }
 
 // redactedError is an error whose message has the token redacted, and which
-// wraps the original error.
+// wraps the original error. It deliberately has no Format method, so every
+// fmt verb, including %+v, prints only the redacted message.
 type redactedError struct {
 	err error
 	msg string
