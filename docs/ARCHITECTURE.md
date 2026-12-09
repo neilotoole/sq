@@ -1089,14 +1089,25 @@ the next one, so `.customer_id, count | group_by(.customer_id)` stays a single `
 that projection (`alignGroupBy`): of the segments between the two, a `where` or a join applies to
 the rows before they're grouped, and a `unique`, an `order_by` or a row range applies to the
 groups, as in a single `SELECT`. Without an aggregate projection, `group_by` applies at its
-position. A query without `unique` or a row range isn't planned at all: it renders as a single
-`SELECT`, as it always has. See `pipeline.renderModel`
+position. A `where` or an `order_by` after `unique` joins the `unique`'s `SELECT` only if it reads
+columns that the `unique` kept (`planChunk.keeps`): otherwise it reads that `SELECT` as a subquery,
+which doesn't select the column, an error. A query without `unique` or a row range isn't planned
+at all: it renders as a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
+
+An `order_by` that precedes the projection sorts on the table's columns, in a single `SELECT` too.
+SQL binds an `ORDER BY` name to a result column before a table column, so a sort column that the
+projection reads, and that a result column's name would shadow, is qualified with its table
+(`queryModel.shadowedOrderCols`): `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` renders
+`ORDER BY "actor"."actor_id"`. The window of `rownum()` and the `GROUP BY` qualify the column
+likewise. A name that the projection doesn't read is left for the database to bind, so
+`order_by(.n) | .customer_id, count:n` sorts on the count.
 
 `TestQuery_pipelineOrder`
 ([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the
 planner against reference SQL that applies each segment in pipeline order, for generated
-pipelines that hold `unique` or a row range.
+pipelines that hold `unique` or a row range, or an `order_by` before a projection that swaps two
+columns' names.
 
 #### Custom Rendering per Driver
 

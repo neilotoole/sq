@@ -334,7 +334,7 @@ func sameSelector(a, b ast.Node) bool {
 // shadowedOrderCols returns the table columns that qm's order_by sorts on,
 // and that the name of one of qm's result columns would shadow in ORDER BY,
 // with the table name or alias to qualify each with. The order_by precedes
-// qm's projection, and qm reads from tables, and renders as a subquery.
+// qm's projection, and qm reads from tables.
 //
 // SQL binds an ORDER BY name to a result column before a table column, and
 // databases such as SQLite match the names case-insensitively. So in

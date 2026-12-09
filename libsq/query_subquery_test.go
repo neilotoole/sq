@@ -1041,8 +1041,8 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// The order_by names a column that the query groups by, and that
 			// the count's alias would shadow: it sorts on the group's
-			// customer_id. ClickHouse binds the GROUP BY name to the alias:
-			// see #1635.
+			// customer_id. ClickHouse binds c's customer_id to the count's
+			// alias: see #1635.
 			name: "order-by-group-key-before-shadowing-aggregate-alias-range",
 			in:   `@sakila | .payment | order_by(.customer_id-) | group_by(.customer_id) | .customer_id:c, count:customer_id | .[0:3] | where(.c > 0)`,
 			onlyFor: []drivertype.Type{
@@ -1106,6 +1106,133 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .payment | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | where(.n > 30) | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "148"), assertSinkCellString(0, 1, "46"), assertSinkCellString(2, 0, "144")},
+		},
+		{
+			// The where reads amount, which the unique didn't keep.
+			name:            "unique-where-dropped-col",
+			in:              `@sakila | .payment | .customer_id | unique | where(.amount > 10) | count`,
+			wantErrContains: "column {.amount} isn't selected by the subquery",
+		},
+		{
+			// The where reads a column that the unique kept: it filters in
+			// the same SELECT, which keeps the same distinct rows.
+			name:    "unique-where-kept-col",
+			in:      `@sakila | .actor | .first_name | unique | where(.first_name == "NICK")`,
+			wantSQL: `SELECT DISTINCT "first_name" FROM "actor" WHERE "first_name" = 'NICK'`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT DISTINCT `first_name` FROM `actor` WHERE `first_name` = 'NICK'",
+				drivertype.ClickHouse: "SELECT DISTINCT `first_name` FROM `actor` WHERE `first_name` = 'NICK'",
+			},
+			wantRecCount: 1,
+		},
+		{
+			// The unique kept first_name, as fn: the where still reads it
+			// by its own name.
+			name:         "unique-where-kept-col-renamed",
+			in:           `@sakila | .actor | .first_name:fn | unique | where(.first_name == "NICK")`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "NICK")},
+		},
+		{
+			// The unique kept the doubled amount, not the amount.
+			name:            "unique-where-dropped-col-computed",
+			in:              `@sakila | .payment | .customer_id, .amount*2:d | unique | where(.amount > 10) | count`,
+			wantErrContains: "column {.amount} isn't selected by the subquery",
+		},
+		{
+			// The where applies before the grouping, to the rows of the
+			// unique, which didn't keep amount.
+			name:            "unique-group-by-where-dropped-col-aggregate",
+			in:              `@sakila | .payment | .customer_id | unique | group_by(.customer_id) | where(.amount > 10) | .customer_id, count:n | order_by(.customer_id)`,
+			wantErrContains: "column {.amount} isn't selected by the subquery",
+		},
+		{
+			// The unique kept the actor's first_name, not the film_actor's
+			// film_id.
+			name:            "join-unique-where-dropped-col",
+			in:              `@sakila | .actor | join(.film_actor, .actor_id) | .actor.first_name | unique | where(.film_actor.film_id > 990) | count`,
+			wantErrContains: "column {.film_actor.film_id} isn't selected by the subquery",
+		},
+		{
+			// The unique kept the actor's actor_id, not the film_actor's.
+			name:            "join-unique-where-other-table-col",
+			in:              `@sakila | .actor | join(.film_actor, .actor_id) | .actor.actor_id | unique | where(.film_actor.actor_id > 190) | count`,
+			wantErrContains: "column {.film_actor.actor_id} isn't selected by the subquery",
+		},
+		{
+			name:         "join-unique-where-kept-col",
+			in:           `@sakila | .actor | join(.film_actor, .actor_id) | .actor.first_name, .film_actor.film_id | unique | where(.film_actor.film_id > 990) | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(48))},
+		},
+		{
+			// The order_by sorts on actor_id, which the unique didn't keep.
+			name:            "unique-order-by-dropped-col-range",
+			in:              `@sakila | .actor | .first_name | unique | order_by(.actor_id) | .[0:3]`,
+			wantErrContains: "column {.actor_id} isn't selected by the subquery",
+		},
+		{
+			// The unique kept first_name, as fn: the order_by still sorts on
+			// it by its own name.
+			name:         "unique-order-by-kept-col-renamed-range",
+			in:           `@sakila | .actor | .first_name:fn | unique | order_by(.first_name-) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "ZERO"), assertSinkCellValue(2, 0, "WILLIAM")},
+		},
+		{
+			// The unique of the groups kept customer_id and the count, not
+			// amount.
+			name:            "aggregate-unique-order-by-dropped-col-range",
+			in:              `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | unique | order_by(.amount) | .[0:3]`,
+			wantErrContains: "column {.amount} isn't selected by the subquery",
+		},
+		{
+			// The order_by precedes the projection: it sorts on the table's
+			// actor_id, not the computed actor_id alias, as it does without
+			// the row range, and with a segment after the range.
+			name:    "order-by-before-shadowing-alias-range",
+			in:      `@sakila | .actor | order_by(.actor_id) | 1000-.actor_id:actor_id | .[0:3]`,
+			wantSQL: `SELECT 1000-"actor_id" AS "actor_id" FROM "actor" ORDER BY "actor"."actor_id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`actor_id` AS `actor_id` FROM `actor` ORDER BY `actor`.`actor_id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT 1000-"actor_id" AS "actor_id" FROM "actor" ORDER BY "actor"."actor_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT 1000-"ACTOR_ID" AS "ACTOR_ID" FROM "ACTOR" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "999"), assertSinkCellString(2, 0, "997")},
+		},
+		{
+			name:         "order-by-before-shadowing-alias-range-where",
+			in:           `@sakila | .actor | order_by(.actor_id) | 1000-.actor_id:actor_id | .[0:3] | where(.actor_id > 0)`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "999"), assertSinkCellString(2, 0, "997")},
+		},
+		{
+			// The window of rownum() sorts on the same column as the ORDER
+			// BY: the rows are numbered in their order.
+			name:         "order-by-before-shadowing-alias-rownum-range",
+			in:           `@sakila | .actor | order_by(.actor_id) | rownum():rn, 1000-.actor_id:actor_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "999"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "997"),
+			},
+		},
+		{
+			// The order_by sorts on the group key, which the GROUP BY also
+			// names by its table: the three highest customer IDs.
+			name:    "order-by-group-key-before-shadowing-alias-range",
+			in:      `@sakila | .payment | order_by(.customer_id-) | group_by(.customer_id) | 1000-.customer_id:customer_id, count:n | .[0:3]`,
+			wantSQL: `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "401"), assertSinkCellString(0, 1, "19"), assertSinkCellString(2, 0, "403")},
 		},
 		{
 			name:            "table-after-subquery",

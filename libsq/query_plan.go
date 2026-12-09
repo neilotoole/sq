@@ -45,6 +45,13 @@ const (
 	segRange
 )
 
+// keptCol is a table column that a projection selects: its name,
+// lowercased, and the name of its table, or empty if the selector doesn't
+// name the table.
+type keptCol struct {
+	tbl, col string
+}
+
 // planChunk is a run of segments that renders as one SELECT.
 type planChunk struct {
 	// orderKeys holds the column names that the chunk's order_by sorts on.
@@ -52,6 +59,10 @@ type planChunk struct {
 
 	// projAliases holds the aliases of the chunk's most recent projection.
 	projAliases map[string]bool
+
+	// projCols holds the table columns that the chunk's most recent
+	// projection selects, by a column selector, with or without an alias.
+	projCols []keptCol
 
 	segs []*ast.SegmentNode
 
@@ -99,7 +110,15 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	case segProject:
 		c.projPlain = isPlainProjection(seg)
 		c.projAliases = map[string]bool{}
+		c.projCols = nil
 		for _, child := range seg.Children() {
+			switch sel := child.(type) {
+			case *ast.ColSelectorNode:
+				c.projCols = append(c.projCols, keptCol{col: strings.ToLower(sel.ColName())})
+			case *ast.TblColSelectorNode:
+				c.projCols = append(c.projCols, keptCol{tbl: sel.TblName(), col: strings.ToLower(sel.ColName())})
+			}
+
 			if col, ok := child.(ast.ResultColumn); ok && col.Alias() != "" {
 				c.projAliases[strings.ToLower(col.Alias())] = true
 				continue
@@ -141,6 +160,48 @@ func (c *planChunk) narrowed() bool {
 	return c.has[segUnique] || c.has[segRange]
 }
 
+// keeps returns true if c's projection selects every column that seg reads,
+// so that a unique after the projection kept them. Without a projection, the
+// chunk selects every column. A column is kept if a column selector of the
+// projection selects it, whatever its alias, or if it's the alias of a
+// result column. A table-qualified column is a different column from one
+// that the projection qualifies with another table. Names are matched
+// case-insensitively, as databases such as SQLite match them.
+//
+// A segment that reads another column doesn't join the chunk: it reads the
+// chunk as a subquery, which doesn't select that column.
+func (c *planChunk) keeps(seg *ast.SegmentNode) bool {
+	if !c.has[segProject] {
+		return true
+	}
+
+	kept := func(tbl, col string) bool {
+		col = strings.ToLower(col)
+		if tbl == "" && c.projAliases[col] {
+			return true
+		}
+		return slices.ContainsFunc(c.projCols, func(pc keptCol) bool {
+			return pc.col == col && (pc.tbl == "" || tbl == "" || pc.tbl == tbl)
+		})
+	}
+
+	keepsAll := true
+	_ = ast.NewWalker(seg).
+		AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+			if !kept("", n.(*ast.ColSelectorNode).ColName()) {
+				keepsAll = false
+			}
+			return nil
+		}).
+		AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+			if sel := n.(*ast.TblColSelectorNode); !kept(sel.TblName(), sel.ColName()) {
+				keepsAll = false
+			}
+			return nil
+		}).Walk()
+	return keepsAll
+}
+
 // accepts returns true if seg, of kind, can be added to c without changing
 // the query's result. SQL evaluates a SELECT's clauses in a fixed order
 // (FROM and JOIN, WHERE, GROUP BY, HAVING, the projection, DISTINCT, ORDER
@@ -179,12 +240,12 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 
 	switch kind {
 	case segWhere:
-		// Filtering before a unique keeps the same distinct rows, but
-		// filtering before an aggregation, or rownum(), doesn't. Nor can
-		// a where that refers to an alias of the projection filter before
-		// it.
+		// Filtering before a unique keeps the same distinct rows, if the
+		// where reads only columns that the unique kept. Filtering before
+		// an aggregation, or rownum(), doesn't. Nor can a where that
+		// refers to an alias of the projection filter before it.
 		return !c.has[segRange] && !c.has[segGroup] && !c.projAgg && !c.has[segWhere] &&
-			!refersToAny(seg, c.projAliases)
+			!refersToAny(seg, c.projAliases) && c.keeps(seg)
 	case segProject:
 		if c.has[segUnique] {
 			// DISTINCT applies to the projected columns.
@@ -204,9 +265,13 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 		return !c.has[segRange] || c.rangeOffset == 0 || !ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
 			return fn.FuncName() == ast.FuncNameRowNum
 		})
-	case segUnique, segOrderBy, segRange:
+	case segUnique, segRange:
 		// SQL applies DISTINCT, then ORDER BY, then LIMIT.
 		return !c.has[segRange]
+	case segOrderBy:
+		// An order_by after a unique sorts on the columns that the unique
+		// kept.
+		return !c.has[segRange] && (!c.has[segUnique] || c.keeps(seg))
 	case segJoin:
 		return false
 	case segOther, segSource, segGroup:
@@ -229,7 +294,7 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 // an aggregate before DISTINCT, so the count reads from a subquery.
 //
 // Only unique and a row range are planned for: a query that has neither is
-// one chunk, the query itself, and renders as it always has.
+// one chunk, the query itself, and renders as one SELECT.
 //
 // The group_by and having segments group an aggregate projection: the
 // previous projection, if it aggregates, or else the next projection, if it

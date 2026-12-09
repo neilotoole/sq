@@ -21,7 +21,8 @@ import (
 
 // TestQuery_pipelineOrder checks the query planner against a reference
 // rendering of SLQ's pipeline semantics, for generated pipelines that hold
-// a unique or a row range. See #1583, #1604 and #1617.
+// a unique or a row range, or an order_by before a projection that swaps
+// two columns' names. See #1583, #1604 and #1617.
 //
 // Each generated segment has an SLQ form, and a reference SQL form that
 // applies it to the rows of the previous segment, as a subquery. The
@@ -38,11 +39,14 @@ import (
 // order_by or a row range between the two: the order_by sorts the groups on
 // their key or on the aggregate's alias, in either direction. An order_by
 // may also precede the grouping: on the group key, with a unique between the
-// two, or in the first SELECT on the aggregate's alias. Shapes whose meaning
-// is still open (#1616)
-// aren't generated: a projection after a projection with aliases or
-// functions, before any unique or row range; and a where after rownum()
-// (#1631), or after an aggregation before any unique or row range.
+// two, or in the first SELECT on the aggregate's alias. A projection after
+// an order_by, before any unique or row range, may swap the names of the
+// sort column and another column: the order_by sorts on the table's column.
+// Shapes whose meaning is still open (#1616) aren't generated: a projection
+// after a projection with aliases or functions, before any unique or row
+// range; a where after a projection whose alias shadows a column, before any
+// unique or row range (#1613); and a where after rownum() (#1631), or after
+// an aggregation before any unique or row range.
 func TestQuery_pipelineOrder(t *testing.T) {
 	const seed = 1583
 	pipelines := 800
@@ -56,7 +60,7 @@ func TestQuery_pipelineOrder(t *testing.T) {
 	rng := rand.New(rand.NewPCG(seed, 1604))
 	seen := map[string]bool{}
 	var failures []string
-	var checked, parseErrs int
+	var checked, parseErrs, swapped int
 
 	for attempts := 0; checked < pipelines && attempts < pipelines*50; attempts++ {
 		p := genPipeline(rng)
@@ -72,6 +76,9 @@ func TestQuery_pipelineOrder(t *testing.T) {
 			continue
 		}
 		checked++
+		if p.swapped {
+			swapped++
+		}
 
 		gotSink, err := th.QuerySLQ(slq, nil)
 		if err != nil {
@@ -93,7 +100,8 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		}
 	}
 
-	t.Logf("checked %d pipelines (%d more weren't valid SLQ), %d mismatches", checked, parseErrs, len(failures))
+	t.Logf("checked %d pipelines, %d of which swap column names after an order_by "+
+		"(%d more weren't valid SLQ), %d mismatches", checked, swapped, parseErrs, len(failures))
 	for i, f := range failures {
 		if i == 30 {
 			t.Errorf("... and %d more", len(failures)-i)
@@ -151,6 +159,10 @@ type orderPipeline struct {
 	// next, since MySQL and SQL Server reject the duplicate column names of
 	// "SELECT *" on a join in a subquery (#1618).
 	mustProject bool
+
+	// swapped is true if a projection swapped the names of the sort column
+	// and another column, before any unique or row range.
+	swapped bool
 
 	narrowed, joined, hasWhere, hasOrder, hasRange, hasRowNum bool
 }
@@ -244,9 +256,9 @@ func genPipeline(rng *rand.Rand) *orderPipeline {
 		}
 	}
 
-	if !p.narrowed || p.mustProject {
-		// Pipelines without a unique or a row range render as one SELECT,
-		// as they always have: out of scope here.
+	if (!p.narrowed && !p.swapped) || p.mustProject {
+		// Other pipelines without a unique or a row range render as one
+		// SELECT, as they always have: out of scope here.
 		return nil
 	}
 
@@ -351,6 +363,11 @@ func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 		// from a subquery is planned.
 		return false
 	}
+	if p.swapped && !p.narrowed {
+		// The where would share a SELECT with the projection, and read the
+		// table's column, not the result column of that name (#1613).
+		return false
+	}
 
 	candidates := p.whereCandidates()
 	if len(candidates) == 0 {
@@ -442,6 +459,28 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 		aliasIdx = rng.IntN(len(picked))
 	}
 
+	// Before any unique or row range, a projection after the order_by may
+	// swap the names of the sort column and another column. The order_by
+	// precedes the projection, so it sorts on the table's column, whatever
+	// the result columns are named. The other column isn't one that both
+	// tables have: a later join would make its new selector ambiguous.
+	swapA, swapB := -1, -1
+	if !p.narrowed && p.hasOrder && p.ordered && rng.IntN(2) == 0 {
+		swapA = slices.IndexFunc(picked, func(c pipeCol) bool { return c.name == p.unique })
+		var others []int
+		for i, c := range picked {
+			if i != swapA && c.name != "customer_id" && c.name != "last_update" {
+				others = append(others, i)
+			}
+		}
+		if swapA >= 0 && len(others) > 0 {
+			swapB = others[rng.IntN(len(others))]
+			aliasIdx = -1
+		} else {
+			swapA = -1
+		}
+	}
+
 	// After a unique or a row range, an alias may take the name of a column
 	// that the projection drops, so that it shadows that column. Before
 	// them, a where after such an alias reads the column, as on master
@@ -463,14 +502,31 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	unique := ""
 	for i, c := range picked {
 		nc := c
-		if i == aliasIdx {
+		switch i {
+		case swapA:
+			// In a join, the projection names the sort column's table.
+			nc.name = picked[swapB].name
+			slqCols[i] = p.sel(rng, c) + ":" + nc.name
+			if p.joined {
+				tbl := p.payment
+				if c.table == "customer" {
+					tbl = p.customer
+				}
+				slqCols[i] = "." + tbl + "." + c.base + ":" + nc.name
+			}
+			refCols[i] = c.name + " AS " + nc.name
+		case swapB:
+			nc.name = picked[swapA].name
+			slqCols[i] = p.sel(rng, c) + ":" + nc.name
+			refCols[i] = c.name + " AS " + nc.name
+		case aliasIdx:
 			nc.name = c.name + "_a"
 			if shadow != "" {
 				nc.name = shadow
 			}
 			slqCols[i] = p.sel(rng, c) + ":" + nc.name
 			refCols[i] = c.name + " AS " + nc.name
-		} else {
+		default:
 			slqCols[i] = p.sel(rng, c)
 			refCols[i] = c.name
 		}
@@ -484,7 +540,8 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	p.segs = append(p.segs, strings.Join(slqCols, ", "))
 	p.wrap(fmt.Sprintf("SELECT %s, __ord FROM ({R})", strings.Join(refCols, ", ")))
 	p.cols, p.numeric, p.unique = newCols, numeric, unique
-	p.projNonPlain = aliasIdx >= 0
+	p.projNonPlain = aliasIdx >= 0 || swapA >= 0
+	p.swapped = p.swapped || swapA >= 0
 	p.mustProject = false
 	return true
 }

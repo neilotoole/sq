@@ -73,8 +73,13 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		// name, so the names must be distinct.
 		p.rc.ColAliases = qm.renamedResultCols()
 	}
+	if sc == nil && qm.OrderBy != nil && !qm.orderAfterProj {
+		// The window of rownum() sorts on the same columns as the ORDER BY:
+		// see renderOrderBy.
+		p.rc.RowNumQualifiers = qm.shadowedOrderCols()
+	}
 	frags.Columns, err = rndr.SelectCols(p.rc, qm.Cols)
-	p.rc.ColAliases = nil
+	p.rc.ColAliases, p.rc.RowNumQualifiers = nil, nil
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +180,7 @@ func qualifyResolved(qm *queryModel, sc *render.SubqueryCols) bool {
 func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	sc := p.rc.SubqueryCols
 	switch {
-	case sc == nil && isInner && !qm.orderAfterProj:
+	case sc == nil && !qm.orderAfterProj:
 		// The order_by precedes the projection: it sorts on the table's
 		// columns. One that a result column's name would shadow is
 		// qualified.
@@ -299,10 +304,22 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 // projection groups the columns that the projection reads, and names a
 // result column only if no column that it reads has that name.
 func (p *pipeline) renderGroupBy(qm *queryModel) (string, error) {
-	if sc := p.rc.SubqueryCols; sc != nil && qm.groupBeforeProj {
+	sc := p.rc.SubqueryCols
+	if sc != nil && qm.groupBeforeProj {
 		prefer := sc.PreferAliases
 		sc.PreferAliases, sc.GroupInputFirst, sc.ReadCols = false, true, readColNames(qm.Cols)
 		defer func() { sc.PreferAliases, sc.GroupInputFirst, sc.ReadCols = prefer, false, nil }()
+	}
+
+	if sc == nil && qm.OrderBy != nil && !qm.orderAfterProj {
+		// The ORDER BY sorts on a group key that it qualifies with its table
+		// (see renderOrderBy), so the GROUP BY qualifies it too. A database
+		// such as ClickHouse otherwise groups by the result column of that
+		// name, and then can't sort on the table's column.
+		if quals := qm.shadowedOrderCols(); len(quals) > 0 {
+			p.rc.ColQualifiers = quals
+			defer func() { p.rc.ColQualifiers = nil }()
+		}
 	}
 	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
 }

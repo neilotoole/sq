@@ -108,6 +108,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `unexpected whitespace before ':'`. This applies to every alias, such as on a table
   (`.actor:a`), a join table or a function (`count:n`). Write the alias without the whitespace.
   Whitespace inside a row range, such as `.[ 0 : 1 ]`, is still allowed.
+- ☢️ [#1606]: An SLQ `order_by` that precedes a projection sorts on the table's column, where the
+  projection reads that column and gives its name to another result column. For example,
+  `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` sorted on the computed column, and
+  returned 800, 801, 802 first. It now sorts on the table's `actor_id`, and returns 999, 998, 997
+  first. To sort on the computed column, write the `order_by` after the projection:
+  `.actor | 1000-.actor_id:actor_id | order_by(.actor_id)`. An `order_by` on a name that only the
+  projection defines, such as `order_by(.n-) | .customer_id, count:n | group_by(.customer_id)`,
+  still sorts on that result column.
 - [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
   schema. It used to query every table at once, so diffing two 100-table sources ran about 200
   queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
@@ -126,8 +134,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   affected an aggregate, `where`, `order_by`, `join` or `rownum()` after a row range, and an
   aggregate or a projection after `unique`. Such a query now reads from a subquery, which
   [`--render-sql`](https://sq.io/docs/cmd/sq) shows. After such a subquery, a column that it doesn't
-  select is an error: `.actor | .first_name | unique | .actor_id`. So is an `order_by` whose columns
-  a later segment drops before a row range, as in
+  select is an error: `.actor | .first_name | unique | .actor_id`. That includes a `where` or an
+  `order_by` after `unique` that reads a column the `unique` didn't keep, such as
+  `.payment | .customer_id | unique | where(.amount > 10)`, which used to filter the payments before
+  the `unique`: write the `where` before the projection instead. An `order_by` whose columns a later
+  segment drops before a row range is also an error, as in
   `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
   join can't follow such a subquery. If the subquery selects all the columns of a join, a selector
   of a joined table other than the first, such as `.film_actor.film_id`, is an error: select the
@@ -2197,6 +2208,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1583]: https://github.com/neilotoole/sq/issues/1583
 [#1604]: https://github.com/neilotoole/sq/issues/1604
+[#1606]: https://github.com/neilotoole/sq/pull/1606
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1599]: https://github.com/neilotoole/sq/issues/1599

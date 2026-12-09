@@ -54,11 +54,17 @@ type Context struct {
 
 	// ColQualifiers, if non-nil, maps a column name to the table name or
 	// alias that an unqualified selector of that column is qualified with.
-	// It's set for the ORDER BY of a query that renders as a subquery, and
-	// whose order_by precedes its projection, so that a result column of the
-	// same name doesn't shadow the table's column: some databases match
-	// result column names case-insensitively.
+	// It's set for the ORDER BY of a query that reads from tables, and whose
+	// order_by precedes its projection, so that a result column of the same
+	// name doesn't shadow the table's column: some databases match result
+	// column names case-insensitively.
 	ColQualifiers map[string]string
+
+	// RowNumQualifiers, if non-nil, is the ColQualifiers for the window of
+	// rownum(), which sorts on the same columns as the query's ORDER BY. A
+	// database such as ClickHouse binds a name in the window to a result
+	// column before a table column.
+	RowNumQualifiers map[string]string
 
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.

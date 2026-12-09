@@ -129,5 +129,11 @@ func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) 
 	if obNode == nil {
 		return fallback, nil
 	}
+
+	if rc.RowNumQualifiers != nil {
+		quals := rc.ColQualifiers
+		rc.ColQualifiers = rc.RowNumQualifiers
+		defer func() { rc.ColQualifiers = quals }()
+	}
 	return rc.Renderer.OrderBy(rc, obNode)
 }

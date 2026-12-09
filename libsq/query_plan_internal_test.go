@@ -95,6 +95,63 @@ func TestPlanQuery(t *testing.T) {
 				`group_by(.first_name) | .first_name`,
 			},
 		},
+		{
+			// The where reads amount, which the unique didn't keep: it reads
+			// the unique's rows as a subquery, which doesn't select amount.
+			name: "unique-where-dropped-col",
+			in:   `@sakila | .payment | .customer_id | unique | where(.amount > 10) | count`,
+			want: []string{
+				`@sakila | .payment | .customer_id | unique`,
+				`where(.amount>10) | count`,
+			},
+		},
+		{
+			// The where reads columns that the unique kept, one by the name
+			// that its alias replaced, and one in another case: it filters
+			// in the same SELECT.
+			name: "unique-where-kept-cols",
+			in:   `@sakila | .actor | .first_name:fn, .last_name | unique | where(.first_name == "NICK" && .LAST_NAME != "WAHLBERG") | count`,
+			want: []string{
+				`@sakila | .actor | .first_name:fn,.last_name | unique | where(.first_name=="NICK"&&.LAST_NAME!="WAHLBERG")`,
+				`count`,
+			},
+		},
+		{
+			// Without a projection, the unique keeps every column.
+			name: "unique-where-no-projection",
+			in:   `@sakila | .film | unique | where(.length > 180) | count`,
+			want: []string{
+				`@sakila | .film | unique | where(.length>180)`,
+				`count`,
+			},
+		},
+		{
+			// The unique kept the actor's actor_id, not the film_actor's.
+			name: "join-unique-where-other-table-col",
+			in:   `@sakila | .actor | join(.film_actor, .actor_id) | .actor.actor_id | unique | where(.film_actor.actor_id > 190)`,
+			want: []string{
+				`@sakila | .actor | join(.film_actor,.actor_id) | .actor.actor_id | unique`,
+				`where(.film_actor.actor_id>190)`,
+			},
+		},
+		{
+			// The order_by sorts on actor_id, which the unique didn't keep.
+			name: "unique-order-by-dropped-col",
+			in:   `@sakila | .actor | .first_name | unique | order_by(.actor_id) | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .first_name | unique`,
+				`order_by(.actor_id) | .[0:3]`,
+			},
+		},
+		{
+			// The order_by sorts on a column that the unique kept, by the
+			// name that its alias replaced, and on a result column's alias.
+			name: "unique-order-by-kept-cols",
+			in:   `@sakila | .actor | .first_name:fn, .actor_id+1:n | unique | order_by(.first_name, .n-) | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .first_name:fn,.actor_id+1:n | unique | order_by(.first_name,.n-) | .[0:3]`,
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -116,7 +173,7 @@ func TestPlanQuery(t *testing.T) {
 
 // TestPlanQuery_noUniqueOrRange verifies that a query that has neither a
 // unique nor a row range isn't planned: it's one chunk, the query itself,
-// which renders as it always has. See #1583.
+// which renders as one SELECT. See #1583.
 //
 //nolint:lll
 func TestPlanQuery_noUniqueOrRange(t *testing.T) {
