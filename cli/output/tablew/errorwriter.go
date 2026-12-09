@@ -32,7 +32,8 @@ func NewErrorWriter(w io.Writer, pr *output.Printing, stacktrace, verbose bool) 
 // Error implements output.ErrorWriter.
 func (w *errorWriter) Error(systemErr, humanErr error) {
 	var pe *ast.ParseError
-	if errors.As(systemErr, &pe) && len(pe.Issues) > 0 {
+	isParseErr := errors.As(systemErr, &pe) && len(pe.Issues) > 0
+	if isParseErr {
 		if w.verbose {
 			commonw.RenderParseError(w.w, w.pr, pe)
 		} else {
@@ -74,7 +75,13 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 
 		if stack.Error != nil {
 			w.pr.StackErrorType.Fprintln(buf, errz.SprintTreeTypes(stack.Error))
-			w.pr.StackError.Fprintln(buf, stack.Error.Error())
+			msg := stack.Error.Error()
+			if isParseErr {
+				// The message quotes the query's text, so show a control
+				// character in it as a symbol, as the rendering above does.
+				msg = commonw.ShowControlCharsInText(msg)
+			}
+			w.pr.StackError.Fprintln(buf, msg)
 		}
 
 		lines := strings.SplitSeq(stackPrint, "\n")
