@@ -119,7 +119,7 @@ func TestErrorWriter_ParseError_StacktraceControlChars(t *testing.T) {
 					{
 						Line:  1,
 						Col:   12,
-						Span:  &ast.Span{Start: 12, Stop: 19},
+						Span:  &ast.Span{Start: 12, Stop: 18},
 						Token: "\"a\rb\nc\"",
 						Msg:   "unexpected whitespace before '\"a\rb\nc\"'",
 					},
