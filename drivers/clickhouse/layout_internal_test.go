@@ -76,7 +76,12 @@ func TestSplitKey(t *testing.T) {
 		{key: "(a, b)", list: []string{"(a, b)"}, wrapped: []string{"a", "b"}},
 		{key: "(toYear(d), s)", list: []string{"(toYear(d), s)"}, wrapped: []string{"toYear(d)", "s"}},
 		{key: "tuple(tuple(a, b))", list: []string{"tuple(tuple(a, b))"}, wrapped: []string{"tuple(a, b)"}},
-		{key: "((a, b))", list: []string{"(a, b)"}, wrapped: []string{"(a, b)"}},
+		// ClickHouse 26.11 keeps redundant parentheses around a DDL key.
+		{key: "((a, b))", list: []string{"(a, b)"}, wrapped: []string{"a", "b"}},
+		{key: "(((a, b)))", list: []string{"(a, b)"}, wrapped: []string{"a", "b"}},
+		{key: "(tuple(a, b))", list: []string{"tuple(a, b)"}, wrapped: []string{"a", "b"}},
+		{key: "(tuple())", list: []string{"tuple()"}, wrapped: nil},
+		{key: "tuple((a, b))", list: []string{"tuple((a, b))"}, wrapped: []string{"(a, b)"}},
 		{key: "tuple(a, b DESC, c)", list: []string{"tuple(a, b DESC, c)"}, wrapped: []string{"a", "b DESC", "c"}},
 		{
 			key:     "tuple((a, b) DESC, c)",
@@ -268,6 +273,14 @@ func TestClauseDirections(t *testing.T) {
 			want:      []string{metadata.SortAsc},
 		},
 		{
+			// ClickHouse 26.11, for ORDER BY ((tuple())).
+			name:      "empty_tuple_parens",
+			clause:    "(tuple())",
+			sortElems: []string{"ver"},
+			versioned: true,
+			want:      []string{metadata.SortAsc},
+		},
+		{
 			name:      "empty_parens",
 			clause:    "()",
 			sortElems: []string{"ver"},
@@ -447,12 +460,28 @@ func TestSortDirections(t *testing.T) {
 			want:       []string{desc},
 		},
 		{
-			// ClickHouse reports ORDER BY ((a, b)) as the sorting key "a, b",
-			// which the clause doesn't match.
+			// ClickHouse 26.11 keeps the redundant parentheses of ORDER BY
+			// ((a, b)), whose sorting key is "a, b".
 			name:       "double_parens",
 			engineFull: "MergeTree ORDER BY ((a, b))" + settings,
 			sortingKey: "a, b",
-			want:       nil,
+			want:       []string{asc, asc},
+		},
+		{
+			// ClickHouse 26.11, for ORDER BY ((tuple())), with a version
+			// column named DESC.
+			name:       "versioned_no_key_parens",
+			engineFull: "VersionedCollapsingMergeTree(sign, DESC) ORDER BY (tuple())" + settings,
+			sortingKey: "DESC",
+			want:       []string{asc},
+		},
+		{
+			// ClickHouse 26.11, for ORDER BY ((tuple())), with a TTL on a
+			// column named DESC.
+			name:       "versioned_no_key_parens_ttl",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY (tuple()) TTL DESC + toIntervalDay(1)" + settings,
+			sortingKey: "ver",
+			want:       []string{asc},
 		},
 		{
 			// VersionedCollapsingMergeTree appends its version column, ver,
@@ -756,14 +785,48 @@ func TestBuildLayout(t *testing.T) {
 			}},
 		},
 		{
-			name:       "double_parens",
-			sortingKey: "a, b",
-			engineFull: "MergeTree ORDER BY ((a, b))" + settings,
-			cols:       cols("a", "b"),
+			// ClickHouse 26.11 keeps redundant parentheses around a DDL key.
+			name:         "double_parens",
+			sortingKey:   "a, b",
+			partitionKey: "((a, b))",
+			engineFull:   "MergeTree PARTITION BY ((a, b)) ORDER BY ((a, b))" + settings,
+			cols:         cols("a", "b"),
+			want: &metadata.Layout{
+				SortOrder: []*metadata.SortKeyPart{
+					sortCol("a", metadata.SortAsc),
+					sortCol("b", metadata.SortAsc),
+				},
+				Partitioning: &metadata.Partitioning{
+					Method: metadata.PartitionValue,
+					Keys:   []*metadata.KeyPart{{Column: "a"}, {Column: "b"}},
+				},
+			},
+		},
+		{
+			// PARTITION BY (tuple()) in ClickHouse 26.11: not partitioned.
+			name:         "empty_partition_parens",
+			sortingKey:   "a",
+			partitionKey: "(tuple())",
+			engineFull:   "MergeTree PARTITION BY (tuple()) ORDER BY a" + settings,
+			cols:         cols("a"),
 			want: &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
 				sortCol("a", metadata.SortAsc),
-				sortCol("b", metadata.SortAsc),
 			}},
+		},
+		{
+			// A single tuple-valued partition position.
+			name:         "tuple_valued_partition",
+			sortingKey:   "a",
+			partitionKey: "tuple((a, b))",
+			engineFull:   "MergeTree PARTITION BY tuple((a, b)) ORDER BY a" + settings,
+			cols:         cols("a", "b"),
+			want: &metadata.Layout{
+				SortOrder: []*metadata.SortKeyPart{sortCol("a", metadata.SortAsc)},
+				Partitioning: &metadata.Partitioning{
+					Method: metadata.PartitionValue,
+					Keys:   []*metadata.KeyPart{{Expr: "(a, b)"}},
+				},
+			},
 		},
 		{
 			name:         "partition_tuple_of_tuple",

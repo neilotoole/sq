@@ -745,6 +745,8 @@ func TestClickHouse_Layout(t *testing.T) {
 	tblDescExprDesc := stringz.UniqTableName("layout_desc_expr_desc")
 	tblDirCols := stringz.UniqTableName("layout_dir_cols")
 	tblVersionedDesc := stringz.UniqTableName("layout_versioned_desc")
+	tblParens := stringz.UniqTableName("layout_parens")
+	tblEmptyParens := stringz.UniqTableName("layout_empty_parens")
 
 	// A descending key position needs allow_experimental_reverse_key, which
 	// every ClickHouse version that sq tests against supports.
@@ -809,6 +811,16 @@ func TestClickHouse_Layout(t *testing.T) {
 		" SETTINGS allow_experimental_reverse_key = 1")
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblVersionedDesc) })
 
+	// ClickHouse 26.11 keeps redundant parentheses around a key: ((a, b)) is
+	// two positions, and (tuple()) is none.
+	th.ExecSQL(src, "CREATE TABLE "+tblParens+" (a UInt32, b UInt32)"+
+		" ENGINE = MergeTree PARTITION BY ((a, b)) ORDER BY ((a, b))")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblParens) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblEmptyParens+" (sign Int8, `DESC` UInt32)"+
+		" ENGINE = VersionedCollapsingMergeTree(sign, `DESC`) PARTITION BY ((tuple())) ORDER BY ((tuple()))")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblEmptyParens) })
+
 	want := map[string]*metadata.Layout{
 		tblKeys: {
 			SortOrder: []*metadata.SortKeyPart{
@@ -863,6 +875,19 @@ func TestClickHouse_Layout(t *testing.T) {
 				{Column: "a", Direction: metadata.SortDesc},
 				{Column: "DESC", Direction: metadata.SortAsc},
 			},
+		},
+		tblParens: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "a", Direction: metadata.SortAsc},
+				{Column: "b", Direction: metadata.SortAsc},
+			},
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Column: "a"}, {Column: "b"}},
+			},
+		},
+		tblEmptyParens: {
+			SortOrder: []*metadata.SortKeyPart{{Column: "DESC", Direction: metadata.SortAsc}},
 		},
 		tblVersioned: {
 			SortOrder: []*metadata.SortKeyPart{

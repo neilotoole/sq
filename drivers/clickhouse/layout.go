@@ -82,13 +82,17 @@ func buildLayout(log *slog.Logger, tblName, sortingKey, partitionKey, engineFull
 // If wrapped is true, the key is as written in the table's DDL, where a key
 // of several positions is a tuple: "(a, s)" or "tuple(a, s)". The tuple's
 // elements are then the positions, and "tuple()" has none. That's the form of
-// partition_key, and of the ORDER BY clause in engine_full. If wrapped is
-// false, the key is already a list of positions, which is the form of
-// sorting_key: ClickHouse reports ORDER BY (a, s) as "a, s", and so a
-// sorting_key of "tuple(a, s)" is a single, tuple-valued position.
+// partition_key, and of the ORDER BY clause in engine_full. ClickHouse 26.11
+// keeps redundant parentheses around the whole key, as in "(tuple(a, s))" or
+// "((a, s))", so those are dropped first; a tuple-valued position is written
+// inside the outer tuple, as in "tuple((a, s))". If wrapped is false, the key
+// is already a list of positions, which is the form of sorting_key:
+// ClickHouse reports ORDER BY (a, s) as "a, s", and so a sorting_key of
+// "tuple(a, s)" is a single, tuple-valued position.
 func splitKey(key string, wrapped bool) []string {
 	key = strings.TrimSpace(key)
 	if wrapped {
+		key = unwrapKeyParens(key)
 		if inner, ok := strings.CutPrefix(key, "tuple("); ok && wrapsWhole(key, len("tuple")) {
 			key = strings.TrimSpace(inner[:len(inner)-1])
 		} else if wrapsWhole(key, 0) {
@@ -178,7 +182,7 @@ func clauseDirections(clause string, sortElems []string, versioned bool) []strin
 	// position, such as "a DESC". Splitting the clause with splitKey handles
 	// all of these.
 	elems := splitKey(clause, true)
-	if elems == nil && clause != "tuple()" && clause != "()" {
+	if elems == nil && !isEmptyTuple(clause) {
 		// Malformed, such as a candidate that ends after a comma in a TTL
 		// clause. Only an empty tuple has no positions.
 		return nil
@@ -200,6 +204,13 @@ func clauseDirections(clause string, sortElems []string, versioned bool) []strin
 		dirs[i] = dir
 	}
 	return dirs
+}
+
+// isEmptyTuple reports whether key, as written in DDL, is an empty tuple:
+// "tuple()" or "()", in any redundant parentheses, such as "(tuple())".
+func isEmptyTuple(key string) bool {
+	key = unwrapKeyParens(strings.TrimSpace(key))
+	return key == "tuple()" || key == "()"
 }
 
 // elemDirection returns the direction of elem, a position of an ORDER BY
