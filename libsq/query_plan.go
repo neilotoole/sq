@@ -63,6 +63,10 @@ type planChunk struct {
 	// readsSubquery is true if the chunk reads from the chunk before it.
 	readsSubquery bool
 
+	// groupWaiting is true if the chunk's group_by waits for the aggregate
+	// projection after it: the grouping hasn't applied yet. See planQuery.
+	groupWaiting bool
+
 	// projPlain is true if the chunk's most recent projection holds only
 	// column selectors without aliases.
 	projPlain bool
@@ -88,6 +92,13 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		for _, child := range seg.Children() {
 			if col, ok := child.(ast.ResultColumn); ok && col.Alias() != "" {
 				c.projAliases[strings.ToLower(col.Alias())] = true
+				continue
+			}
+			if col, ok := child.(*ast.TblColSelectorNode); ok && c.readsSubquery {
+				// The subquery can hold more than one column of that name,
+				// under distinct names: the result column may be another
+				// subquery column than the one that the name selects.
+				c.projAliases[strings.ToLower(col.ColName())] = true
 			}
 		}
 		c.projGroups = ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
@@ -113,6 +124,12 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	}
 	c.segs = append(c.segs, seg)
 	c.has[kind] = true
+}
+
+// grouped returns true if c's rows are grouped: it holds a group_by whose
+// grouping has applied.
+func (c *planChunk) grouped() bool {
+	return c.has[segGroup] && !c.groupWaiting
 }
 
 // narrowed returns true if c holds a unique or a row range.
@@ -147,9 +164,9 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 		// the projection as a subquery.
 		switch kind {
 		case segWhere:
-			return !c.has[segGroup] && !c.projAgg && !refersToAny(seg, c.projAliases)
+			return !c.grouped() && !c.projAgg && !refersToAny(seg, c.projAliases)
 		case segJoin:
-			return !c.has[segGroup] && !c.projAgg
+			return !c.grouped() && !c.projAgg
 		case segOther, segSource, segProject, segGroup, segUnique, segOrderBy, segRange:
 			return true
 		}
@@ -162,7 +179,7 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 		// filtering before an aggregation, or rownum(), doesn't. Nor can
 		// a where that refers to an alias of the projection filter before
 		// it.
-		return !c.has[segRange] && !c.has[segGroup] && !c.projAgg && !c.has[segWhere] &&
+		return !c.has[segRange] && !c.grouped() && !c.projAgg && !c.has[segWhere] &&
 			!refersToAny(seg, c.projAliases)
 	case segProject:
 		if c.has[segUnique] {
@@ -250,6 +267,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 				cur.add(seg, kind)
 				if nextProjectionAggregates(segs, i) {
 					groupChunk = len(chunks) - 1
+					cur.groupWaiting = true
 				}
 			}
 			continue
@@ -265,6 +283,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 				// The aggregate projection that a group_by before it waits
 				// for: it applies with the group_by.
 				chunks[groupChunk].add(seg, kind)
+				chunks[groupChunk].groupWaiting = false
 				projChunk, groupChunk = groupChunk, -1
 				continue
 			}
@@ -292,15 +311,15 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 }
 
 // nextProjectionAggregates returns true if the next projection after
-// segs[i] aggregates, and no join comes before it.
+// segs[i] aggregates.
 func nextProjectionAggregates(segs []*ast.SegmentNode, i int) bool {
 	for _, seg := range segs[i+1:] {
 		switch classifySegment(seg) {
 		case segProject:
 			return ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
-		case segJoin, segSource:
+		case segSource:
 			return false
-		case segOther, segWhere, segGroup, segOrderBy, segUnique, segRange:
+		case segOther, segJoin, segWhere, segGroup, segOrderBy, segUnique, segRange:
 		}
 	}
 	return false

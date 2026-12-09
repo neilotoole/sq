@@ -75,15 +75,17 @@ type SubqueryCols struct {
 	// the subquery's column "col".
 	Cols map[string]string
 
-	// Aliases holds the outer query's result column names. See
+	// Aliases maps a name of the outer query's result columns, as a selector
+	// can name it, to the name that the query renders the column as. See
 	// PreferAliases.
-	Aliases map[string]bool
+	Aliases map[string]string
 
 	// GroupExprs, if non-nil, maps the outer query's result column aliases
 	// to their rendered expressions. While it's set, as in GROUP BY and
 	// HAVING, an unqualified selector of such an alias renders as its
 	// expression: Postgres and SQLite bind a GROUP BY name to an input
-	// column of that name before a result column alias.
+	// column of that name before a result column alias. See also
+	// GroupInputFirst.
 	GroupExprs map[string]string
 
 	// Bare holds the names of subquery columns that the subquery's
@@ -130,6 +132,12 @@ type SubqueryCols struct {
 	// projection reads.
 	BySource bool
 
+	// GroupInputFirst, if true, renders a selector of one of GroupExprs as
+	// its expression only if the selector isn't a subquery column. It's set
+	// for a group_by that precedes the projection: it groups the columns
+	// that the projection reads.
+	GroupInputFirst bool
+
 	// Joined is true if the outer query joins other tables to the subquery.
 	// Then an unqualified selector that isn't a subquery column may be a
 	// joined table's column, and is left as it is.
@@ -147,8 +155,10 @@ type SubqueryCols struct {
 // but to the outer query's result column col, or to a joined table's
 // column: see SubqueryCols.Aliases and SubqueryCols.Joined.
 func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, outer bool, err error) {
-	if tbl == "" && sc.PreferAliases && sc.Aliases[col] {
-		return col, true, nil
+	if tbl == "" && sc.PreferAliases {
+		if _, ok := sc.Aliases[col]; ok {
+			return col, true, nil
+		}
 	}
 
 	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable {
@@ -260,6 +270,13 @@ func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 		return "", false, err
 	}
 	return name, true, nil
+}
+
+// isSubqueryCol returns true if the column selector node refers to a column
+// of the subquery that the query reads from.
+func isSubqueryCol(rc *Context, node ast.Node) bool {
+	_, ok, err := subqueryColName(rc, node)
+	return err == nil && ok
 }
 
 // FromSubquery renders a FROM clause that reads from rc.Subquery, aliased
@@ -462,7 +479,9 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	if sc := rc.SubqueryCols; sc != nil && sc.GroupExprs != nil && !inFuncArgs(node) {
 		if col, ok := node.(*ast.ColSelectorNode); ok {
 			if expr, ok := sc.GroupExprs[col.ColName()]; ok {
-				return "(" + expr + ")", nil
+				if !sc.GroupInputFirst || !isSubqueryCol(rc, node) {
+					return "(" + expr + ")", nil
+				}
 			}
 		}
 	}
@@ -485,7 +504,14 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 		if node, ok := node.(*ast.TblColSelectorNode); ok {
 			return d.Enquote(node.TblName()) + "." + d.Enquote(node.ColName()), nil
 		}
-		return d.Enquote(node.(*ast.ColSelectorNode).ColName()), nil
+		colName := node.(*ast.ColSelectorNode).ColName()
+		if sc := rc.SubqueryCols; sc != nil && sc.PreferAliases && !inFuncArgs(node) {
+			if alias, ok := sc.Aliases[colName]; ok {
+				// The outer query's result column, under the name it renders.
+				return d.Enquote(alias), nil
+			}
+		}
+		return d.Enquote(colName), nil
 	case *ast.TblSelectorNode:
 		return node.Table().Render(d.Enquote), nil
 	default:

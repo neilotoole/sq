@@ -687,7 +687,7 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// 121 distinct first names sort before WALTER. MySQL's rownum() is
 			// a session variable, which MySQL can evaluate in the order it
-			// reads the subquery's rows, not in the query's order.
+			// reads the subquery's rows, not in the query's order: see #1652.
 			name: "unique-rownum-where",
 			in:   `@sakila | .actor | .first_name | unique | order_by(.first_name) | rownum():rn, .first_name | where(.first_name > "W")`,
 			onlyFor: []drivertype.Type{
@@ -751,6 +751,79 @@ func TestQuery_subquery(t *testing.T) {
 			name:         "unique-group-by-renamed",
 			in:           `@sakila | .actor | order_by(.actor_id) | .[0:50] | .first_name:fn, .last_name | unique | .first_name, count | group_by(.first_name)`,
 			wantRecCount: 45,
+		},
+		{
+			// The where applies before the grouping, as on master: the
+			// group_by waits for the aggregate projection after it.
+			name:         "range-group-by-where-aggregate",
+			in:           `@sakila | .payment | order_by(.payment_id) | .[0:40] | group_by(.customer_id) | where(.amount > 3) | .customer_id, sum(.amount):amount`,
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "89.84"), assertSinkCellString(1, 1, "34.94")},
+		},
+		{
+			// The subquery renames the customer's last_name, which the
+			// projection selects as last_name: the where filters it, not the
+			// actor's last_name.
+			name:         "unique-renamed-col-where",
+			in:           `@sakila | .actor | join(.customer, .first_name) | .actor.last_name, .customer.last_name | unique | .customer.last_name | where(.last_name == "DAVIS")`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "DAVIS")},
+		},
+		{
+			// The order_by precedes the projection: it sorts on the actor's
+			// last_name, not the projection's last_name, the customer's.
+			name:         "unique-join-order-by-before-renamed-col",
+			in:           `@sakila | .actor | join(.customer, .first_name) | .actor.last_name, .customer.last_name, .actor.actor_id | unique | join(.film_actor, .actor_id) | order_by(.last_name, .film_actor.film_id) | .customer.last_name, .film_actor.film_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "REYES"), assertSinkCellValue(1, 0, "JUNG")},
+		},
+		{
+			// No subquery column is named c, so the group_by groups by the
+			// projection's c alias, as on master.
+			name:         "unique-group-by-before-alias-only",
+			in:           `@sakila | .payment | .customer_id, .amount | unique | where(.customer_id < 4) | group_by(.c) | .customer_id:c, count:n | order_by(.c)`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "8"), assertSinkCellString(2, 1, "10")},
+		},
+		{
+			// The group_by groups the joined rows, with the aggregate
+			// projection after the join. The rows' order isn't defined.
+			name:         "range-group-by-join-aggregate",
+			in:           `@sakila | .payment | order_by(.payment_id) | .[0:40] | group_by(.payment.customer_id) | join(.customer, .customer_id) | .payment.customer_id, sum(.amount):s`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
+				tb.Helper()
+				sums := []string{fmt.Sprintf("%v", sink.Recs[0][1]), fmt.Sprintf("%v", sink.Recs[1][1])}
+				require.ElementsMatch(tb, []string{"118.68", "40.92"}, sums)
+			}},
+		},
+		{
+			// The order_by names the subquery's id column, which the
+			// projection selects as x.
+			name:         "unique-order-by-subquery-name-where-range",
+			in:           `@sakila | .actor | .actor_id:id | unique | .actor.actor_id:x | order_by(.id-) | where(.x > 0) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200"), assertSinkCellString(2, 0, "198")},
+		},
+		{
+			// The window sorts on the joined table's film_id. MySQL's
+			// rownum() doesn't follow the query's order: see #1652.
+			name: "unique-join-rownum-order-by",
+			in:   `@sakila | .actor | unique | join(.film_actor, .actor_id) | rownum():rn, .film_actor.film_id, .actor.actor_id | order_by(.film_id, .actor.actor_id) | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 2, "10")},
+		},
+		{
+			// The aliases x and X differ only in case, which SQLite and SQL
+			// Server can't tell apart in ORDER BY: it sorts on X's expression.
+			name:         "unique-order-by-case-only-alias",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | .actor_id:x, 1000-.actor_id:X | order_by(.X) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "800")},
 		},
 		{
 			name:            "table-after-subquery",

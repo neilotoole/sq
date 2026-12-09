@@ -162,6 +162,32 @@ func (qm *queryModel) resultNames() []string {
 	return names
 }
 
+// aliasNames maps the names of qm's result columns, as a selector can name
+// them, to the names that qm renders them as: see render.SubqueryCols.Aliases.
+// If isInner is true, qm renders as a subquery, which renames a repeated
+// result column name: see resultNames.
+func (qm *queryModel) aliasNames(isInner bool) map[string]string {
+	names := qm.resultNames()
+	aliases := map[string]string{}
+	for i, col := range qm.Cols {
+		rendered := naturalName(col)
+		if isInner {
+			rendered = names[i]
+		}
+		if rendered != "" {
+			aliases[rendered] = rendered
+		}
+	}
+	for i, col := range qm.Cols {
+		if natural := naturalName(col); natural != "" && names[i] != "" {
+			if _, ok := aliases[natural]; !ok {
+				aliases[natural] = names[i]
+			}
+		}
+	}
+	return aliases
+}
+
 // orderResultCols returns qm's result columns that qm's ordering sorts on,
 // so that a query that reads from qm can sort on them too, or false if qm
 // doesn't select them all. An order_by that follows qm's projection sorts on
@@ -178,6 +204,10 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 			cols = append(cols, render.OrderCol{Name: name, Direction: oc.Direction})
 		}
 		return cols, true
+	}
+
+	if qm.Inner != nil {
+		return qm.orderResultColsFromInner()
 	}
 
 	sc := qm.subqueryCols()
@@ -199,6 +229,62 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
 	}
 	return cols, true
+}
+
+// orderResultColsFromInner implements orderResultCols for qm that reads
+// from a subquery, qm.Inner, and whose order_by is its own. It resolves each
+// term as the ORDER BY renders it: an order_by that follows the projection
+// names a result column first, and otherwise a subquery column, which the
+// projection must select.
+func (qm *queryModel) orderResultColsFromInner() ([]render.OrderCol, bool) {
+	sc := subqueryScope(qm)
+	names := qm.resultNames()
+	aliases := qm.aliasNames(true)
+	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
+	for _, term := range qm.OrderBy.Terms() {
+		sel := term.Selector()
+		name, ok := "", false
+		if col, isCol := sel.(*ast.ColSelectorNode); isCol && (qm.orderAfterProj || len(qm.Cols) == 0) {
+			name, ok = aliases[col.ColName()]
+		}
+		if !ok {
+			// A selector that the projection selects, such as a joined
+			// table's column.
+			for i, col := range qm.Cols {
+				if sameSelector(col, sel) && names[i] != "" {
+					name, ok = names[i], true
+					break
+				}
+			}
+		}
+		if !ok {
+			sub, isSub, err := sc.ColName(sel)
+			if err != nil || !isSub {
+				return nil, false
+			}
+			if name, ok = qm.resultColOf(sub); !ok {
+				return nil, false
+			}
+		}
+		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
+	}
+	return cols, true
+}
+
+// sameSelector returns true if a and b are column selectors of the same
+// column, as written: ".actor.first_name" and ".actor.first_name", or
+// ".first_name" and ".first_name".
+func sameSelector(a, b ast.Node) bool {
+	switch a := a.(type) {
+	case *ast.ColSelectorNode:
+		b, ok := b.(*ast.ColSelectorNode)
+		return ok && a.ColName() == b.ColName()
+	case *ast.TblColSelectorNode:
+		b, ok := b.(*ast.TblColSelectorNode)
+		return ok && a.TblName() == b.TblName() && a.ColName() == b.ColName()
+	default:
+		return false
+	}
 }
 
 // resultColOf returns the name of qm's result column that selects the
