@@ -104,7 +104,14 @@ if "$here/repology-check.sh" --now $dec8 --repology "$data/repology.json" --rele
   fail "bad input: empty release list accepted"
 fi
 
-# 7. --issue keeps one issue in step. Without --issue, gh isn't run.
+# 7. A draft release, which has no publish date, is not the latest release.
+jq '[{tagName: "v0.57.0", publishedAt: null, isDraft: true, isPrerelease: false}] + .' \
+  "$data/releases.json" > "$tmp/draft.json"
+out="$("$here/repology-check.sh" --now $dec8 --repology "$data/repology.json" --releases "$tmp/draft.json")"
+has "$out" "Latest release: [v0.56.0]" draft
+has "$out" "| [Homebrew](https://github.com/Homebrew/homebrew-core/blob/main/Formula/s/sq.rb) | 0.56.0 | current |" draft
+
+# 8. --issue keeps one issue in step. Without --issue, gh isn't run.
 title="Downstream packages are behind the latest sq release"
 open="[{\"number\": 12, \"title\": \"Something else\"}, {\"number\": 77, \"title\": \"$title\"}]"
 
