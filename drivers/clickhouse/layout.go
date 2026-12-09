@@ -178,6 +178,11 @@ func clauseDirections(clause string, sortElems []string, versioned bool) []strin
 	// position, such as "a DESC". Splitting the clause with splitKey handles
 	// all of these.
 	elems := splitKey(clause, true)
+	if elems == nil && clause != "tuple()" && clause != "()" {
+		// Malformed, such as a candidate that ends after a comma in a TTL
+		// clause. Only an empty tuple has no positions.
+		return nil
+	}
 	switch {
 	case len(elems) == len(sortElems):
 	case len(elems) == len(sortElems)-1 && versioned:

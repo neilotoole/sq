@@ -252,6 +252,49 @@ func TestOrderByClauses(t *testing.T) {
 	}
 }
 
+func TestClauseDirections(t *testing.T) {
+	testCases := []struct {
+		name      string
+		clause    string
+		sortElems []string
+		versioned bool
+		want      []string
+	}{
+		{
+			name:      "empty_tuple",
+			clause:    "tuple()",
+			sortElems: []string{"ver"},
+			versioned: true,
+			want:      []string{metadata.SortAsc},
+		},
+		{
+			name:      "empty_parens",
+			clause:    "()",
+			sortElems: []string{"ver"},
+			versioned: true,
+			want:      []string{metadata.SortAsc},
+		},
+		{
+			// A malformed candidate has no positions to match, not zero
+			// positions. This one is from ClickHouse 26.11: a
+			// VersionedCollapsingMergeTree with ORDER BY tuple(), and a
+			// second TTL rule that starts with a column named COMMENT.
+			name:      "malformed",
+			clause:    "tuple() TTL d + toIntervalDay(1) WHERE sign = -1,",
+			sortElems: []string{"ver"},
+			versioned: true,
+			want:      nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clauseDirections(tc.clause, tc.sortElems, tc.versioned)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestSortDirections(t *testing.T) {
 	const (
 		asc  = metadata.SortAsc
@@ -458,6 +501,15 @@ func TestSortDirections(t *testing.T) {
 			// appended version column alone.
 			name:       "versioned_no_key",
 			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY tuple()" + settings,
+			sortingKey: "ver",
+			want:       []string{asc},
+		},
+		{
+			// From ClickHouse 26.11: a TTL rule that starts with a column
+			// named COMMENT gives a later, malformed candidate clause.
+			name: "versioned_no_key_comment_column",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY tuple() TTL d + toIntervalDay(1) " +
+				"WHERE sign = -1, COMMENT + toIntervalDay(1) WHERE sign = 1" + settings,
 			sortingKey: "ver",
 			want:       []string{asc},
 		},
