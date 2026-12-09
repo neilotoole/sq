@@ -26,6 +26,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	}
 
 	children := swapNullFirstComparison(expr.Children())
+	isComparison := isComparisonExpr(children)
 	for i, child := range children {
 		var val string
 		var err error
@@ -64,6 +65,14 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			val = "(" + val + ")"
 		}
 
+		if isComparison && i != 1 && isBareComparison(child) {
+			// The operand of a comparison is itself a comparison, as in
+			// .a == 1 < 2. Databases disagree on how a flat chain such as
+			// a = 1 < 2 groups, and some reject it, so parenthesize the
+			// operand to keep the AST's grouping: a = (1 < 2). See #1659.
+			val = "(" + val + ")"
+		}
+
 		writeExprFragment(&sb, val)
 	}
 
@@ -91,6 +100,31 @@ func swapNullFirstComparison(children []ast.Node) []ast.Node {
 		return children
 	}
 	return []ast.Node{children[2], children[1], children[0]}
+}
+
+// isComparisonExpr reports whether children, the children of an expression,
+// are a binary comparison: an operand, a comparison operator, and an operand.
+func isComparisonExpr(children []ast.Node) bool {
+	if len(children) != 3 {
+		return false
+	}
+	op, ok := children[1].(*ast.OperatorNode)
+	if !ok {
+		return false
+	}
+	switch op.Text() {
+	case "==", "!=", "<", "<=", ">", ">=":
+		return true
+	default:
+		return false
+	}
+}
+
+// isBareComparison reports whether node is a comparison expression that
+// the user didn't parenthesize.
+func isBareComparison(node ast.Node) bool {
+	expr, ok := node.(*ast.ExprNode)
+	return ok && !expr.HasParens() && isComparisonExpr(expr.Children())
 }
 
 // writeExprFragment appends fragment to sb. Expression fragments are joined

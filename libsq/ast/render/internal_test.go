@@ -193,3 +193,46 @@ func TestRenderNullComparison(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderComparisonChain verifies that a comparison whose operand is
+// itself a comparison renders that operand in parentheses, so the SQL keeps
+// the AST's grouping. Databases disagree on how a flat chain such as
+// a = 1 < 2 groups, and some reject it. See #1659.
+func TestRenderComparisonChain(t *testing.T) {
+	testCases := []struct {
+		in   string
+		want string
+	}{
+		{in: `.a == 1 < 2`, want: `WHERE "a" = (1 < 2)`},
+		{in: `.a < 5 == true`, want: `WHERE ("a" < 5) = true`},
+		{in: `.a == .b == .c`, want: `WHERE ("a" = "b") = "c"`},
+		{in: `.a != .b <= .c`, want: `WHERE "a" != ("b" <= "c")`},
+		{in: `.a >= .b > .c`, want: `WHERE ("a" >= "b") > "c"`},
+		{in: `true == (null) < 1`, want: `WHERE true = (NULL < 1)`},
+		{in: `null == .a == 1`, want: `WHERE ("a" IS NULL) = 1`},
+		{in: `.a == null != true`, want: `WHERE ("a" IS NULL) != true`},
+		{in: `null != (.a == 1)`, want: `WHERE ("a" = 1) IS NOT NULL`},
+		{in: `.a == (.b < 1)`, want: `WHERE "a" = ("b" < 1)`},
+		{in: `.a == 1 && .b < 2 || .c > 3`, want: `WHERE "a" = 1 AND "b" < 2 OR "c" > 3`},
+		{in: `.a + 1 == 2 * .b`, want: `WHERE "a"+1 = 2*"b"`},
+		{in: `_abs(.a == 1) == .b`, want: `WHERE abs("a" = 1) = "b"`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			rc := &Context{
+				Renderer: NewDefaultRenderer(),
+				Dialect:  dialect.Dialect{Enquote: stringz.DoubleQuote, Ops: dialect.DefaultOps()},
+			}
+
+			parsed, err := ast.Parse(lgt.New(t), `@q.t | where(`+tc.in+`)`)
+			require.NoError(t, err)
+			wheres := ast.FindNodes[*ast.WhereNode](parsed)
+			require.Len(t, wheres, 1)
+
+			got, err := rc.Renderer.Where(rc, wheres[0])
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

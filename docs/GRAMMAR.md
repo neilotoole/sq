@@ -389,8 +389,9 @@ so `.a == 1 || .b == 2 && .c == 3` parses as
 
 The renderer emits an expression flat. It keeps the parentheses the user
 wrote around expressions (except around a lone `null`), and adds none of its
-own except in a few special cases, such as `- -1`, which renders as `-(-1)`. So
-the target database's precedence decides how the SQL groups:
+own except in a few special cases, such as `- -1`, which renders as `-(-1)`,
+and a comparison whose operand is a comparison (see below). So the target
+database's precedence decides how the SQL groups:
 `"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters where the
 renderer reads it. `== null` renders as `IS NULL` only when one of the
 operator's operands in the AST is the `null` literal, bare or inside any number
@@ -407,8 +408,10 @@ the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
 if they move. Other operators can still group differently in the AST and in
 the database. MySQL binds `<<` tighter than `&`, and SQL Server puts `&` at the
 level of `+`, while the SLQ ladder puts `<<`, `>>` and `&` together, below `+`.
-And on every engine but SQLite and rqlite, a chain of comparisons such as
-`.a == 1 < 2` groups differently, or fails
+Comparisons are the exception: when a comparison's operand is itself a
+comparison, the renderer parenthesizes that operand, so `.a == 1 < 2` renders
+as `"a" = (1 < 2)`. Rendered flat, as `"a" = 1 < 2`, every engine but SQLite
+and rqlite grouped such a chain differently or rejected it
 ([#1659](https://github.com/neilotoole/sq/issues/1659)).
 
 ## Working with the grammar

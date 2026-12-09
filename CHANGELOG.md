@@ -148,6 +148,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   rendered as `NULL = "return_date"`, which is never true, so the query returned no rows. It now
   renders as `"return_date" IS NULL`, the same as `.return_date == null`. Likewise, `null != .x`
   renders as `"x" IS NOT NULL`.
+- [#1659]: An SLQ comparison whose operand is itself a comparison, such as
+  `where(.actor_id < 5 == .actor_id < 3)`, rendered flat, as `"actor_id" < 5 = "actor_id" < 3`.
+  MySQL, MariaDB and ClickHouse grouped that differently from SQLite and returned different rows,
+  and DuckDB, Postgres, SQL Server and Oracle rejected it. The inner comparisons now render in
+  parentheses: `("actor_id" < 5) = ("actor_id" < 3)`. SQL Server still rejects it, since it has no
+  boolean values.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2228,6 +2234,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
+[#1659]: https://github.com/neilotoole/sq/issues/1659
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

@@ -8,6 +8,13 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
+// comparisonChainDrivers are the driver types that can compare the result of
+// one comparison with another. SQL Server can't: it has no boolean values.
+var comparisonChainDrivers = []drivertype.Type{
+	drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+	drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+}
+
 //nolint:exhaustive,lll
 func TestQuery_where(t *testing.T) {
 	testCases := []queryTestCase{
@@ -163,6 +170,33 @@ func TestQuery_where(t *testing.T) {
 				drivertype.ClickHouse: "SELECT * FROM `rental` WHERE `return_date` IS NOT NULL OR `rental_id` = 11496",
 			},
 			wantRecCount: 15862,
+		},
+		{
+			// A comparison whose operand is a comparison renders that operand in
+			// parentheses. Flat, as "actor_id" < 5 = "actor_id" < 3, MySQL and
+			// ClickHouse grouped it differently from SQLite, and DuckDB,
+			// Postgres and Oracle rejected it. See #1659. SQL Server has no
+			// boolean values, so it can't compare two comparisons.
+			name:    "where_comparison_chain",
+			in:      `@sakila | .actor | where(.actor_id < 5 == .actor_id < 3)`,
+			wantSQL: `SELECT * FROM "actor" WHERE ("actor_id" < 5) = ("actor_id" < 3)`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE (`actor_id` < 5) = (`actor_id` < 3)",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE (`actor_id` < 5) = (`actor_id` < 3)",
+			},
+			onlyFor:      comparisonChainDrivers,
+			wantRecCount: 198,
+		},
+		{
+			name:    "where_null_comparison_chain",
+			in:      `@sakila | .rental | where(null == .return_date == true)`,
+			wantSQL: `SELECT * FROM "rental" WHERE ("return_date" IS NULL) = true`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `rental` WHERE (`return_date` IS NULL) = true",
+				drivertype.ClickHouse: "SELECT * FROM `rental` WHERE (`return_date` IS NULL) = true",
+			},
+			onlyFor:      comparisonChainDrivers,
+			wantRecCount: 183,
 		},
 		{
 			name:    "where_using_col_alias",
