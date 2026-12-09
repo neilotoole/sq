@@ -1369,12 +1369,17 @@ func TestCollate_PeerError(t *testing.T) {
 // first pair differs, and the look-ahead then reads up to stopLookaheadRows
 // matching pairs. If the failed read comes before the cap, the collation
 // reads it, and must report the error. If it comes after, the collation stops
-// at the cap without reading it. Each case runs with the two sides unpaired,
-// so the collation reads the error itself, and paired, so that the peer watch
-// may return it early, which it must not do past the cap. See #1602.
+// at the cap without reading it.
+//
+// The right query fails after its last row, while the left query holds back
+// its rows from the cap's row on, so the collation waits for the left side at
+// the last pair it could need. With the two sides unpaired, the collation must
+// wait, and then read the error itself or stop at the cap. With them paired,
+// the peer watch must return the error while the collation waits if it's
+// certain to be read, with no right row unread, and must not if a right row
+// is unread, since the pair it makes reaches the cap. Each case runs in a
+// synctest bubble, so the check that the collation waits is exact. See #1602.
 func TestCollate_LookaheadCapQueryError(t *testing.T) {
-	errQuery := errz.New("query failed")
-
 	for _, keyed := range []bool{false, true} {
 		for _, paired := range []bool{false, true} {
 			for _, matching := range []int{stopLookaheadRows - 1, stopLookaheadRows} {
@@ -1383,60 +1388,123 @@ func TestCollate_LookaheadCapQueryError(t *testing.T) {
 					name = fmt.Sprintf("keyed/paired_%t/matching_%d", paired, matching)
 				}
 				t.Run(name, func(t *testing.T) {
-					// Positionally, the first pair is (100, 200). Keyed, left
-					// row 0 is removed. Rows 1 to matching match, and then the
-					// left side has one more row, while the right query fails.
-					left, right := []int64{100}, []int64{200}
-					if keyed {
-						left, right = []int64{0}, nil
-					}
-					for id := int64(1); id <= int64(matching); id++ {
-						left, right = append(left, id), append(right, id)
-					}
-					left = append(left, int64(matching)+1)
-
-					lq, rq := newFakeQuery(t, left...), newFakeQuery(t, right...)
-					if paired {
-						pairResults(lq.rs, rq.rs)
-					}
-					lq.end()
-					rq.fail(errQuery)
-
-					// The collation runs on this goroutine, so recPairsCh holds
-					// every pair it could emit, so that a collation that emits
-					// look-ahead pairs fails the test rather than blocking it.
-					recPairsCh := make(chan record.Pair, len(left)+1)
-					canceled := make(chan error, 1)
-					stopped := make(chan error, 1)
-					c := collation{
-						rs1: lq.rs, rs2: rq.rs, recPairsCh: recPairsCh,
-						cfg: &Config{StopAfter: 1}, incr: func(int64) {},
-						dbCancel: func(cause error) { stopped <- cause },
-						cancelFn: func(cause error) { canceled <- cause },
-					}
-					ctx := context.Background()
-					if keyed {
-						c.pkColNames = []string{"id"}
-						_ = collateByKey(ctx, c)
-					} else {
-						collatePositional(ctx, c)
-					}
-
-					// Only the first pair, the difference, is emitted.
-					require.Len(t, recPairsCh, 1)
-					require.False(t, (<-recPairsCh).Equal())
-
-					if matching < stopLookaheadRows {
-						require.Len(t, canceled, 1)
-						require.ErrorIs(t, <-canceled, errQuery)
-						require.Empty(t, stopped)
-						return
-					}
-					require.Empty(t, canceled)
-					require.Len(t, stopped, 1)
-					require.ErrorIs(t, <-stopped, errStopUnchecked)
+					synctest.Test(t, func(t *testing.T) {
+						testLookaheadCapQueryError(t, keyed, paired, matching)
+					})
 				})
 			}
 		}
 	}
+}
+
+// testLookaheadCapQueryError runs one case of
+// TestCollate_LookaheadCapQueryError, in a synctest bubble.
+func testLookaheadCapQueryError(t *testing.T, keyed, paired bool, matching int) {
+	t.Helper()
+	errQuery := errz.New("query failed")
+
+	// Positionally, the first pair is (100, 200). Keyed, left row 0 is
+	// removed. Rows 1 to matching match, and then the left side has one more
+	// row, while the right query fails. The left side holds back its rows
+	// from row stopLookaheadRows on.
+	left, right := []int64{100}, []int64{200}
+	if keyed {
+		left, right = []int64{0}, nil
+	}
+	var held []int64
+	for id := int64(1); id <= int64(matching)+1; id++ {
+		if id <= int64(matching) {
+			right = append(right, id)
+		}
+		if id < stopLookaheadRows {
+			left = append(left, id)
+		} else {
+			held = append(held, id)
+		}
+	}
+
+	lq, rq := newFakeQuery(t, left...), newFakeQuery(t, right...)
+	if paired {
+		pairResults(lq.rs, rq.rs)
+	}
+	rq.fail(errQuery)
+
+	// recPairsCh holds every pair the collation could emit, so that a
+	// collation that emits look-ahead pairs fails the test rather than
+	// blocking.
+	recPairsCh := make(chan record.Pair, len(left)+len(held)+1)
+	canceled := make(chan error, 1)
+	stopped := make(chan error, 1)
+	c := collation{
+		rs1: lq.rs, rs2: rq.rs, recPairsCh: recPairsCh,
+		cfg: &Config{StopAfter: 1}, incr: func(int64) {},
+		dbCancel: func(cause error) { stopped <- cause },
+		cancelFn: func(cause error) { canceled <- cause },
+	}
+	if keyed {
+		c.pkColNames = []string{"id"}
+	}
+
+	ctx := context.Background()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if keyed {
+			_ = collateByKey(ctx, c)
+			return
+		}
+		collatePositional(ctx, c)
+	}()
+	// Send the held rows and end the left query, once. Deferred too, so that
+	// if a check fails while the collation waits, it returns rather than
+	// synctest reporting a deadlock that aborts the test binary.
+	var released bool
+	release := func() {
+		if !released {
+			released = true
+			lq.send(held...)
+			lq.end()
+		}
+	}
+	defer func() {
+		release()
+		<-done
+	}()
+
+	// Wait until the collation is blocked, or has returned.
+	synctest.Wait()
+	if paired && matching < stopLookaheadRows {
+		select {
+		case err := <-canceled:
+			require.ErrorIs(t, err, errQuery)
+		default:
+			t.Fatal("the collation waited for the left query")
+		}
+		<-done
+	} else {
+		select {
+		case err := <-canceled:
+			t.Fatalf("the collation reported an error it might not need: %v", err)
+		case <-done:
+			t.Fatal("the collation returned before the left query's held rows")
+		default:
+		}
+		release()
+		<-done
+		if matching < stopLookaheadRows {
+			require.Len(t, canceled, 1)
+			require.ErrorIs(t, <-canceled, errQuery)
+		}
+	}
+
+	// Only the first pair, the difference, is emitted.
+	require.Len(t, recPairsCh, 1)
+	require.False(t, (<-recPairsCh).Equal())
+	if matching < stopLookaheadRows {
+		require.Empty(t, stopped)
+		return
+	}
+	require.Empty(t, canceled)
+	require.Len(t, stopped, 1)
+	require.ErrorIs(t, <-stopped, errStopUnchecked)
 }
