@@ -93,7 +93,7 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 	if !ok {
 		return s, nil
 	}
-	return &sqStmt{Stmt: ss, dml: containsDML(query)}, nil
+	return &sqStmt{Stmt: ss, query: query}, nil
 }
 
 // sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows and its
@@ -105,10 +105,16 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 type sqStmt struct {
 	*stdlib.Stmt
 
-	// dml reports whether the statement text given to Prepare contains DML;
-	// see containsDML. It is computed once, because a prepared statement
-	// such as a batch insert may be executed many times.
-	dml bool
+	// query is the statement text given to Prepare.
+	query string
+
+	// dml reports whether query contains DML; see containsDML. ExecContext
+	// computes it on first use, so a statement that is only queried never
+	// scans its text, and one executed many times, such as a batch insert,
+	// scans it once. database/sql doesn't use a driver.Stmt from more than
+	// one goroutine at a time, so these fields need no lock.
+	dml        bool
+	classified bool
 }
 
 // Query implements driver.Stmt.
@@ -133,6 +139,9 @@ func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dri
 	res, err := s.Stmt.ExecContext(ctx, args)
 	if err != nil {
 		return res, err
+	}
+	if !s.classified {
+		s.dml, s.classified = containsDML(s.query), true
 	}
 	if s.dml {
 		return res, nil

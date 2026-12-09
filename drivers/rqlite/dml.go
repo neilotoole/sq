@@ -2,6 +2,7 @@ package rqlite
 
 import (
 	"database/sql/driver"
+	"iter"
 	"strings"
 )
 
@@ -17,11 +18,11 @@ import (
 // to the text's last DML statement, which is what SQLite reports.
 //
 // The text is split into statements on semicolons outside parentheses,
-// string literals, quoted identifiers and comments. A CREATE TRIGGER
-// statement runs to the
-// END of its body, so the statements in a trigger body are part of the
-// trigger, and don't count as DML. Each statement in a trigger body ends
-// with a semicolon, so the END that closes the body is the one right after a
+// string literals, quoted identifiers and comments. Like SQLite, the scan
+// stops at a NUL byte. A CREATE TRIGGER statement runs to the END of its
+// body, so the statements in a trigger body are part of the trigger, and
+// don't count as DML. Each statement in a trigger body ends with a
+// semicolon, so the END that closes the body is the one right after a
 // semicolon; any other END is a CASE expression's, or a column named end.
 //
 // A statement counts as DML if its first keyword is a DML keyword, or if its
@@ -31,6 +32,10 @@ import (
 // for a REPLACE statement. A statement that starts with EXPLAIN [QUERY PLAN]
 // doesn't count: it changes no rows. The statement it explains still
 // decides where it ends, as for EXPLAIN CREATE TRIGGER.
+//
+// The scan doesn't parse Tcl-style bind parameters such as $name(...), whose
+// names may contain parentheses, semicolons or "--". Text with such a
+// parameter may be misclassified.
 func containsDML(sql string) bool {
 	var (
 		first       string // The statement's first keyword.
@@ -44,7 +49,7 @@ func containsDML(sql string) bool {
 		dml         bool   // The statement is DML.
 	)
 
-	for _, tok := range sqlTokens(sql) {
+	for tok := range sqlTokens(sql) {
 		prev := last
 		last = tok
 		switch tok {
@@ -111,44 +116,52 @@ func isDMLKeyword(word string) bool {
 	}
 }
 
-// sqlTokens returns the tokens of sql that containsDML needs: each word (a
+// sqlTokens yields the tokens of sql that containsDML needs: each word (a
 // keyword, unquoted identifier or number) in upper case, and each ";", ",",
 // "(" and ")". It skips whitespace, comments, string literals, quoted
 // identifiers and other punctuation. Like SQLite, it treats a UTF-8 byte
-// order mark at the start of a token as whitespace. An unterminated
-// comment, string literal or quoted identifier runs to the end of the text.
-func sqlTokens(sql string) []string {
-	var toks []string
-	for i := 0; i < len(sql); {
-		c := sql[i]
-		switch {
-		case c == ';' || c == ',' || c == '(' || c == ')':
-			toks = append(toks, sql[i:i+1])
-			i++
-		case c == '-' && strings.HasPrefix(sql[i:], "--"):
-			i = skipPast(sql, i+2, "\n")
-		case c == '/' && strings.HasPrefix(sql[i:], "/*"):
-			i = skipPast(sql, i+2, "*/")
-		case c == '\'' || c == '"' || c == '`':
-			// A doubled quote inside the literal is an escaped quote, which
-			// skipPast handles as two literals back to back.
-			i = skipPast(sql, i+1, string(c))
-		case c == '[':
-			i = skipPast(sql, i+1, "]")
-		case strings.HasPrefix(sql[i:], byteOrderMark):
-			i += len(byteOrderMark)
-		case isWordByte(c):
-			j := i + 1
-			for j < len(sql) && isWordByte(sql[j]) {
-				j++
+// order mark at the start of a token as whitespace, and stops at a NUL
+// byte. An unterminated comment, string literal or quoted identifier runs to
+// the end of the text.
+func sqlTokens(sql string) iter.Seq[string] {
+	if i := strings.IndexByte(sql, 0); i >= 0 {
+		sql = sql[:i]
+	}
+	return func(yield func(string) bool) {
+		for i := 0; i < len(sql); {
+			c := sql[i]
+			switch {
+			case c == ';' || c == ',' || c == '(' || c == ')':
+				if !yield(sql[i : i+1]) {
+					return
+				}
+				i++
+			case c == '-' && strings.HasPrefix(sql[i:], "--"):
+				i = skipPast(sql, i+2, "\n")
+			case c == '/' && strings.HasPrefix(sql[i:], "/*"):
+				i = skipPast(sql, i+2, "*/")
+			case c == '\'' || c == '"' || c == '`':
+				// A doubled quote inside the literal is an escaped quote, which
+				// skipPast handles as two literals back to back.
+				i = skipPast(sql, i+1, string(c))
+			case c == '[':
+				i = skipPast(sql, i+1, "]")
+			case strings.HasPrefix(sql[i:], byteOrderMark):
+				i += len(byteOrderMark)
+			case isWordByte(c):
+				j := i + 1
+				for j < len(sql) && isWordByte(sql[j]) {
+					j++
+				}
+				if !yield(strings.ToUpper(sql[i:j])) {
+					return
+				}
+				i = j
+			default:
+				i++
 			}
-			toks = append(toks, strings.ToUpper(sql[i:j]))
-			i = j
-		default:
-			i++
 		}
 	}
-	return toks
 }
 
 // byteOrderMark is the UTF-8 encoding of U+FEFF.

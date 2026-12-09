@@ -96,6 +96,11 @@ func TestContainsDML(t *testing.T) {
 			true,
 		},
 		{"semicolon in virtual table arguments", `CREATE VIRTUAL TABLE b USING rtree(id, lo; INSERT, hi)`, false},
+		{
+			"semicolon in virtual table arguments then delete",
+			`CREATE VIRTUAL TABLE b USING rtree(id, lo; INSERT, hi); DELETE FROM b`,
+			true,
+		},
 		{"identifier starting with a dml keyword", `CREATE TABLE insert_log (n INTEGER)`, false},
 		{"dml keyword followed by digit", `CREATE TABLE delete1 (n INTEGER)`, false},
 
@@ -190,6 +195,10 @@ func TestContainsDML(t *testing.T) {
 		{"unterminated line comment", `-- INSERT INTO t VALUES (1)`, false},
 		{"unterminated block comment", `/* INSERT INTO t VALUES (1)`, false},
 		{"unterminated string", `SELECT 'x; INSERT INTO t VALUES (1)`, false},
+
+		// SQLite stops reading the text at a NUL byte.
+		{"insert after nul", "CREATE TABLE b (n INTEGER);\x00INSERT INTO t VALUES (3)", false},
+		{"insert before nul", "INSERT INTO t VALUES (3);\x00", true},
 	}
 
 	for _, tc := range testCases {
