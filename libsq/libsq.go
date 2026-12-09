@@ -12,6 +12,7 @@ package libsq
 import (
 	"context"
 	"errors"
+	"runtime/debug"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -417,7 +418,20 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	// toRecord returns the row in scanRow as a Record.
-	toRecord := func() (record.Record, error) {
+	toRecord := func() (rec record.Record, err error) {
+		// Every driver's row conversion runs here, so a conversion bug in any
+		// driver, such as an unhandled value type, fails the query instead
+		// of crashing sq (gh1684). The recovered error's stack trace includes
+		// the frames that panicked, because the deferred func runs on top of
+		// them.
+		defer func() {
+			if r := recover(); r != nil {
+				rec = nil
+				err = errz.Errorf("query against %s: convert row: panic: %v", grip.Source().Handle, r)
+				log.Error("Recovered from panic converting row", lga.Err, err, lga.Stack, string(debug.Stack()))
+			}
+		}()
+
 		// recFromScanRowFn returns a new Record with appropriate
 		// copies of scanRow's data, thus freeing up scanRow
 		// for reuse on the next call to rows.Scan.

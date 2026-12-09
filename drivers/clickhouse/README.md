@@ -55,6 +55,9 @@ sq's kind system has no `kind.Array`, and `record.Valid()` restricts values to
 mapped to `kind.Text` in `metadata.go`: their scan type is overridden to
 `sqlz.RTypeAny`, and `getNewRecordFunc()` converts the resulting Go slice to a
 comma-separated string (`convertArrayToString()`). This loses structure, so the
-original array cannot be reconstructed. Serialization happens early because
+original array cannot be reconstructed. Only string, integer, float, bool and enum
+element types are converted. For any other element type, such as `Nullable(String)`,
+`Date` or `UUID`, the query fails with an error that names the column and its type
+([#1684](https://github.com/neilotoole/sq/issues/1684)). Serialization happens early because
 multi-source joins copy ClickHouse data into a scratch SQLite database. See
 [#545](https://github.com/neilotoole/sq/issues/545).

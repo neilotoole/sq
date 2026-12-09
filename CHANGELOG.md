@@ -352,6 +352,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures. Rerunning
   `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
   signing key.
+- [#1684]: Querying a ClickHouse `Array(T)` column crashed `sq` with a panic when `T` was anything
+  other than a string, integer, float, bool or enum type, such as `Nullable(String)`, `Date`,
+  `UUID` or `Decimal`. The query now fails with an error that names the column and its type, such
+  as `column "a": unsupported type Array(Nullable(String)) (scanned as []*string)`. Reading these
+  element types is tracked in [#545]. A failure converting a row from any database now fails the
+  query with an error, instead of crashing `sq`.
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2082,6 +2088,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#531]: https://github.com/neilotoole/sq/issues/531
 [#532]: https://github.com/neilotoole/sq/issues/532
 [#542]: https://github.com/neilotoole/sq/issues/542
+[#545]: https://github.com/neilotoole/sq/issues/545
 [#527]: https://github.com/neilotoole/sq/issues/527
 [#546]: https://github.com/neilotoole/sq/pull/546
 [#552]: https://github.com/neilotoole/sq/pull/552
@@ -2235,6 +2242,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
+[#1684]: https://github.com/neilotoole/sq/issues/1684
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
