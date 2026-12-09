@@ -19,6 +19,9 @@
 #
 # The Arch images are amd64 only. On an arm64 machine, Docker runs them under
 # emulation, which sq doesn't support, so run those cases on amd64.
+#
+# Docker uses a cached image if there is one, so a local run can test an old
+# ":latest". CI always pulls. Run "docker pull IMAGE" first for a current run.
 
 # The scenarios are single-quoted: they expand in the container, not here.
 # shellcheck disable=SC2016
@@ -42,11 +45,13 @@ cases=(
   yum-amazonlinux
   yum-other-sq
   yum-repo-down
+  yum-wrong-key
   apk-alpine
   pacman-arch
   yay-arch
   xbps-void
   nix
+  brew-linux
 )
 
 if [ "${1:-}" = "--list" ]; then
@@ -237,12 +242,12 @@ ok "no sq package installed"
     esac
     sq_want=latest
     # The packages aren't signed (gpgcheck=0), so yum imports our key only to
-    # check the repo metadata's signature (repo_gpgcheck=1). The import line
-    # shows that check ran. 0x227C47D1 is the fury.io key's ID.
+    # check the repo metadata's signature (repo_gpgcheck=1). The import shows
+    # that check ran. Match the key's URL, not its ID, which can change.
     script='
 install_twice
-grep -Eq "Importing (OpenPGP|GPG) key 0x227C47D1" /tmp/install.log || fail "yum didn'"'"'t import our key: repo metadata not verified"
-ok "repo metadata verified with key 0x227C47D1"
+grep -Eq "From +: https://yum\.fury\.io/neilotoole/gpg\.key" /tmp/install.log || fail "yum didn'"'"'t import our key: repo metadata not verified"
+ok "repo metadata verified with the key from yum.fury.io"
 if rpm -q sequoia-sq > /dev/null; then fail "sequoia-sq was installed"; fi
 ok "$(rpm -q sq) installed"
 '
@@ -262,6 +267,26 @@ ok "$before kept"
     docker_args=(--add-host yum.fury.io:127.0.0.1)
     script='
 install_must_fail "No match for argument: sq"
+for p in sq sequoia-sq; do
+  if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
+done
+ok "no sq package installed"
+'
+    ;;
+  yum-wrong-key)
+    # Our repo's metadata, checked against the wrong key: yum must reject it,
+    # and not fall back to Fedora's sequoia-sq. install.sh is run with its
+    # gpgkey changed to a throwaway key; nothing else changes.
+    image=fedora:latest
+    script='
+export GNUPGHOME=/tmp/gnupg
+mkdir -m 700 "$GNUPGHOME"
+gpg -q --batch --pinentry-mode loopback --passphrase "" --quick-gen-key "wrong key <wrong@example.com>" default default never
+gpg -q --armor --export > /tmp/wrong.key
+sed "s|^gpgkey=https://yum.fury.io/neilotoole/gpg.key\$|gpgkey=file:///tmp/wrong.key|" /install.sh > /tmp/install-wrong-key.sh
+grep -q "^gpgkey=file:///tmp/wrong.key\$" /tmp/install-wrong-key.sh || fail "can'"'"'t find the gpgkey line in install.sh"
+run_install() { /bin/sh -c "$(cat /tmp/install-wrong-key.sh)" < /dev/null; }
+install_must_fail "repomd.xml GPG signature verification error"
 for p in sq sequoia-sq; do
   if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
 done
@@ -301,6 +326,22 @@ install_twice
     # install.sh takes the nix-env path.
     image=nixos/nix:latest
     script='install_twice'
+    ;;
+  brew-linux)
+    # Homebrew on Linux, the path for a distro install.sh has no package
+    # manager for (openSUSE's zypper, for one). The image is Ubuntu, so hide
+    # /etc/debian_version, or install.sh takes the apt path. Brew refuses to
+    # run as root, so install.sh runs as the image's linuxbrew user. The
+    # formula is bumped by Homebrew's maintainers, so any version.
+    image=homebrew/brew:latest
+    docker_args=(--user root)
+    script='
+mv /etc/debian_version /etc/debian_version.hidden
+run_install() { sudo -u linuxbrew env PATH="$PATH" HOME=/home/linuxbrew /bin/sh -c "$(cat /install.sh)" < /dev/null; }
+install_twice
+grep -q "Using brew to install sq" /tmp/install.log || fail "install.sh didn'"'"'t take the brew path"
+ok "installed with brew"
+'
     ;;
   *)
     echo "unknown case: $test_case (see --list)" >&2

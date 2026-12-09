@@ -24,10 +24,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: test-install-sh-${{ github.ref }}
-  # A new push to a PR supersedes its run; on master, a push and the weekly
-  # run must not cancel each other.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # One group per PR, so a new push supersedes the PR's running check. Every
+  # other run (master push, weekly, dispatch) gets a group of its own, so none
+  # cancels or displaces another.
+  group: test-install-sh-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

@@ -34,7 +34,7 @@ package, which can lag behind the latest release. On Alpine, it currently instal
 | `yay`           | Arch Linux                           | `amd64`         | the AUR `sq-bin` package                          |
 | `xbps`          | Void Linux                           | `arm64` `amd64` | Void's `sq` package                               |
 | `brew`          | macOS                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
-| `brew`          | Linux                                | `arm64`         | Homebrew's `sq` formula                           |
+| `brew`          | Linux                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
 | `nix`           | Linux with Nix installed             | `arm64` `amd64` | the nixpkgs `sq` package                          |
 
 `sq.io/install.sh` serves the copy of `install.sh` attached to the

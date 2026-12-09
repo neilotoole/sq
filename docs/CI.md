@@ -526,11 +526,14 @@ succeed and that `sq version` reports the latest release; Void and Nix only chec
 as in `test-install`. A case where `install.sh` must fail also checks its output for the expected
 error, so it can't pass by failing for some other reason. The cases cover:
 
-- Each package manager path except Homebrew and paru: apt (Ubuntu, Ubuntu 22.04, Debian), yum
-  (Fedora, Rocky 9 and 8, Amazon Linux 2023), apk, pacman, yay, xbps, and Nix through `nix-env`
-  (not `nix profile`, which flake-only installs use).
+- Each package manager path except paru: apt (Ubuntu, Ubuntu 22.04, Debian), yum (Fedora, Rocky 9
+  and 8, Amazon Linux 2023), apk, pacman, yay, xbps, Homebrew on Linux, and Nix through `nix-env`
+  (not `nix profile`, which flake-only installs use). The Homebrew case runs in an Ubuntu image
+  with `/etc/debian_version` hidden, standing in for a distro `install.sh` has no package manager
+  for.
 - The yum cases check that yum imported our key, which it does only to verify the repo metadata's
-  signature (`repo_gpgcheck`). No case serves a bad signature.
+  signature (`repo_gpgcheck`). `yum-wrong-key` runs `install.sh` with its `gpgkey` changed to a
+  throwaway key: yum must reject our repo's metadata, and not fall back to Fedora's `sequoia-sq`.
 - An older and a newer release `.deb` already installed: `install.sh` upgrades the older and keeps
   the newer, and a later `apt-get upgrade` doesn't replace either with Sequoia.
 - Sequoia, the distros' own `sq`, already installed (Debian, Fedora), or only unpacked (Debian):
@@ -544,7 +547,8 @@ catch a change on the repos' side, which is what the weekly run is for. Right af
 until the repos have it, the version checks fail.
 
 Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required). The Arch images are
-amd64 only, so run those cases on an amd64 machine.
+amd64 only, so run those cases on an amd64 machine. Docker uses a cached image if there is one, so
+`docker pull` the image first to test the current one.
 
 ## Quality, security, supply chain
 
