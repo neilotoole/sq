@@ -366,7 +366,7 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 
 ```text
 (expr)                     -- parens (tightest)
-selector / literal / arg
+selector / literal / arg / func(...)
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
 *  /  %
 +  -
@@ -375,21 +375,26 @@ unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
 ==  !=
 &&                          -- logical AND
 ||                          -- logical OR (see note below)
-func(...)                   -- function call
 ```
+
+`func` is the last alternative in `SLQ.g4`, but like `selector` it's an
+operand, not an operator, so its position doesn't affect precedence.
 
 **Watch out:** in SLQ, `||` means logical OR, **not** SQL string
 concatenation. It binds loosest of the binary operators, as OR does in SQL,
 so `.a == 1 || .b == 2 && .c == 3` parses as
 `(.a == 1) || ((.b == 2) && (.c == 3))`.
 
-The renderer emits an expression flat, adding only the parentheses the user
-wrote, so the target database's precedence decides how the SQL groups:
-`"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters where the
-renderer reads it. `== null` renders as `IS NULL` only when the operator's
-right operand in the AST is the `null` literal. When `||` bound tighter than
-`==`, `.a == null || .b == 1` had `null || .b` as that operand, and rendered
-as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
+The renderer emits an expression flat. It keeps the parentheses the user
+wrote, and adds none of its own except in a few special cases, such as `- -1`,
+which renders as `-(-1)`. So the target database's precedence decides how the
+SQL groups: `"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters
+where the renderer reads it. `== null` renders as `IS NULL` only when the
+operator's right operand in the AST is the `null` literal, or `(null)`, whose
+parentheses the renderer drops, since SQL doesn't accept `IS (NULL)`. A
+function of null, such as `_abs(null)`, doesn't count. When `||` bound tighter
+than `==`, `.a == null || .b == 1` had `null || .b` as that operand, and
+rendered as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
 
 Keep `&&` and `||` the loosest of the binary operators, in that order, so that
 the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails

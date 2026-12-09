@@ -131,6 +131,18 @@ func TestQuery_where(t *testing.T) {
 			wantRecCount: 15862,
 		},
 		{
+			// A parenthesized null gets the same rewrite, and the parentheses are
+			// dropped, since SQL doesn't accept IS (NULL).
+			name:    "where_paren_null_or",
+			in:      `@sakila | .rental | where(.return_date == (null) || .rental_id == 1)`,
+			wantSQL: `SELECT * FROM "rental" WHERE "return_date" IS NULL OR "rental_id" = 1`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `rental` WHERE `return_date` IS NULL OR `rental_id` = 1",
+				drivertype.ClickHouse: "SELECT * FROM `rental` WHERE `return_date` IS NULL OR `rental_id` = 1",
+			},
+			wantRecCount: 184,
+		},
+		{
 			name:    "where_using_col_alias",
 			in:      `@sakila | .actor | .first_name:given_name | where(.given_name == "TOM")`,
 			wantSQL: `SELECT "first_name" AS "given_name" FROM "actor" WHERE "given_name" = 'TOM'`,

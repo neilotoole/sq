@@ -529,16 +529,17 @@ exprElement: expr (alias)?;
 //     10. ==  !=
 //     11. &&                   -- logical AND
 //     12. ||                   -- logical OR
-//     13. func                 -- function call
+//     13. func                 -- function call: an operand, like selector,
+//                                 so its position doesn't matter
 //
 // `||` is logical OR, not SQL string concatenation, and binds loosest of
 // the binary operators, as OR does in SQL: `.a == 1 || .b == 2 && .c == 3`
 // parses as `(.a == 1) || ((.b == 2) && (.c == 3))`. The renderer emits the
-// expression flat, adding only the parentheses the user wrote, so the
-// rendered SQL (`"a" = 1 OR "b" = 2 AND "c" = 3`) groups the same way. The
-// grouping still matters to the renderer: it renders `== null` as `IS NULL`
-// only when the right operand in the AST is the `null` literal. See
-// docs/GRAMMAR.md, "Operator precedence".
+// expression flat, without parentheses of its own except in a few special
+// cases, so the rendered SQL (`"a" = 1 OR "b" = 2 AND "c" = 3`) groups the
+// same way. The grouping still matters to the renderer: it renders `== null`
+// as `IS NULL` only when the right operand in the AST is the `null` literal.
+// See docs/GRAMMAR.md, "Operator precedence".
 expr:
 	'(' expr ')'
 	| selector

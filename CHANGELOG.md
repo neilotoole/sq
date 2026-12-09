@@ -125,9 +125,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
-  never true, so the query silently left out rows it should have returned. It now renders as
-  `IS NULL` or `IS NOT NULL`. `||` now binds looser than `&&` and the comparison operators, as `OR`
-  does in SQL.
+  never true, so a `where` or join silently left out rows it should have returned. It now renders
+  as `IS NULL` or `IS NOT NULL`. `||` now binds looser than `&&` and the comparison operators, as
+  `OR` does in SQL.
+- [#1647]: An SLQ comparison with a parenthesized null, such as `where(.return_date == (null))`,
+  rendered as `IS (NULL)`, which every database but SQLite and rqlite rejects. It now renders as
+  `IS NULL`. A comparison with a function of null, such as `.x != _abs(null)`, rendered as
+  `IS NOT abs(NULL)` instead of `!= abs(NULL)`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.

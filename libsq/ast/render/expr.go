@@ -14,8 +14,12 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	}
 	r := rc.Renderer
 
+	// Parentheses around a lone null, as in .v == (null), are dropped: the
+	// operator renders as IS, and SQL doesn't accept IS (NULL).
+	parens := expr.HasParens() && !isNullLiteral(expr)
+
 	var sb strings.Builder
-	if expr.HasParens() {
+	if parens {
 		sb.WriteRune('(')
 	}
 
@@ -61,7 +65,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		writeExprFragment(&sb, val)
 	}
 
-	if expr.HasParens() {
+	if parens {
 		sb.WriteRune(')')
 	}
 

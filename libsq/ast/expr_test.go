@@ -11,8 +11,9 @@ import (
 
 // TestParse_LogicalOperatorPrecedence verifies that the AST groups the logical
 // operators as SQL does: '&&' binds tighter than '||', and both bind looser
-// than comparisons. The renderer emits an expression flat, so SQL results
-// don't depend on this, but code that walks the AST does.
+// than comparisons. The renderer emits an expression flat, so the database
+// groups the rendered SQL by its own precedence, but the renderer's == null
+// rewrite reads the AST: see TestQuery_where's where_null_or.
 func TestParse_LogicalOperatorPrecedence(t *testing.T) {
 	testCases := []struct {
 		in   string

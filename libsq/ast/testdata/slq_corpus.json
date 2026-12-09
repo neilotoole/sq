@@ -32,7 +32,31 @@
     "result": "ok"
   },
   {
+    "query": ".a != _abs(null) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null || .b == 1",
+    "result": "ok"
+  },
+  {
     "query": ".a + 1 || .b < 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a == ((null)) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (.b)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (null)",
     "result": "ok"
   },
   {
@@ -45,6 +69,18 @@
   },
   {
     "query": ".a == 1 || .b == 2 && .c == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == _abs(null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null || .b == 1",
     "result": "ok"
   },
   {
@@ -533,6 +569,10 @@
   },
   {
     "query": ".actor:a | join(.film_actor:fa, .actor_id) | .first_name, .a.actor_id, .fa.actor_id",
+    "result": "ok"
+  },
+  {
+    "query": ".b == 1 || .a == null",
     "result": "ok"
   },
   {
@@ -2621,6 +2661,10 @@
   },
   {
     "query": "@sakila | .rental | where(.return_date != null || .rental_id == 11496)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == (null) || .rental_id == 1)",
     "result": "ok"
   },
   {
