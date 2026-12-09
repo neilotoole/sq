@@ -133,10 +133,15 @@ func checkNamespace(t *testing.T, db *sakilaDB) {
 func checkRowCounts(t *testing.T, db *sakilaDB) {
 	t.Helper()
 	require.Len(t, wantRowCounts, len(sakila.AllTbls()))
+	// One statement for all tables: each statement costs a second or two.
+	parts := make([]string, 0, len(sakila.AllTbls()))
+	want := make([][]string, 0, len(sakila.AllTbls()))
 	for _, tbl := range sakila.AllTbls() {
-		got := db.query(t, "SELECT count(*) FROM "+tbl)
-		require.Equal(t, [][]string{{strconv.Itoa(wantRowCounts[tbl])}}, got, tbl)
+		parts = append(parts, "SELECT '"+tbl+"', count(*) FROM "+tbl)
+		want = append(want, []string{tbl, strconv.Itoa(wantRowCounts[tbl])})
 	}
+	got := db.query(t, "SELECT * FROM ("+strings.Join(parts, " UNION ALL ")+") ORDER BY 1")
+	require.Equal(t, want, got)
 }
 
 func checkPrimaryKeys(t *testing.T, db *sakilaDB) {
