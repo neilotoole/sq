@@ -98,6 +98,13 @@ type Config struct {
 	// AUTOINCREMENT must, for example.
 	IdentityRowIDDecl string
 
+	// Rebuild, if set, is the driver's rule for rebuilding a column_type
+	// from base_type, type_params, type_schema and nullable. Run then checks
+	// it on every column not exempted by Want.RebuildExempt: see
+	// DiffRebuild. Nil means the rule isn't checked, for a driver that
+	// doesn't report type_params yet.
+	Rebuild RebuildFunc
+
 	// Cases is the driver's case table.
 	Cases []Case
 }
@@ -208,7 +215,7 @@ func checkTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, 
 	t.Run("TableMetadata", func(t *testing.T) {
 		tblMeta, err := th.TableMetadata(src, fold(tbl))
 		require.NoError(t, err)
-		checkMeta(t, "TableMetadata", fold, serverVer, tblMeta, cols, checks)
+		checkMeta(t, "TableMetadata", cfg, serverVer, tblMeta, cols, checks)
 	})
 
 	t.Run("SourceMetadata", func(t *testing.T) {
@@ -216,7 +223,7 @@ func checkTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, 
 		require.NoError(t, err)
 		tblMeta := srcMeta.Table(fold(tbl))
 		require.NotNil(t, tblMeta, "SourceMetadata: table %s not found", fold(tbl))
-		checkMeta(t, "SourceMetadata", fold, serverVer, tblMeta, cols, checks)
+		checkMeta(t, "SourceMetadata", cfg, serverVer, tblMeta, cols, checks)
 	})
 
 	for _, col := range cols {
@@ -407,11 +414,12 @@ func setupTable(th *testh.Helper, src *source.Source, cfg Config, serverVer stri
 
 // checkMeta checks tblMeta, from the inspect path named by path, against
 // cols: the column names in order, the table-level fields (see diffTable),
-// then each column's fields.
-func checkMeta(t *testing.T, path string, fold func(string) string, serverVer string, tblMeta *metadata.Table,
-	cols []Column, checks []string,
+// then each column's fields, and its rebuild rule if cfg.Rebuild is set.
+func checkMeta(t *testing.T, path string, cfg Config, serverVer string, tblMeta *metadata.Table, cols []Column,
+	checks []string,
 ) {
 	t.Helper()
+	fold := foldName(cfg)
 
 	wantNames := []string{fold(rowIDCol)}
 	for _, col := range cols {
@@ -428,7 +436,10 @@ func checkMeta(t *testing.T, path string, fold func(string) string, serverVer st
 
 	for i, col := range cols {
 		t.Run(col.Name, func(t *testing.T) {
-			if msgs := DiffMeta(path, serverVer, tblMeta.Columns[i+1], col); len(msgs) > 0 {
+			got := tblMeta.Columns[i+1]
+			msgs := DiffMeta(path, serverVer, got, col)
+			msgs = append(msgs, DiffRebuild(path, serverVer, cfg.Rebuild, got, col)...)
+			if len(msgs) > 0 {
 				t.Error(strings.Join(msgs, "\n"))
 			}
 		})

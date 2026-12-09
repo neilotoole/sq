@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
@@ -282,6 +283,55 @@ func TestResolve_FlagsLayer(t *testing.T) {
 	cols, err = typetest.Resolve([]typetest.Case{c}, "v7.0.0")
 	require.NoError(t, err)
 	require.False(t, cols[0].Generated, "the override applies on the old server")
+}
+
+func TestResolve_TypeFields(t *testing.T) {
+	// Unset type fields resolve to none.
+	cols := mustResolve(t, intCase("int"))
+	require.Empty(t, cols[0].TypeSchema)
+	require.True(t, cols[0].TypeParams.IsZero())
+	require.Nil(t, cols[0].UnderlyingType)
+	require.Empty(t, cols[0].RebuildExempt)
+
+	underlying := sqlz.TypeInfo{
+		BaseType: "varchar", ColumnType: "varchar(11)",
+		TypeParams: &sqlz.TypeParams{Length: new(int64(11))},
+	}
+	c := intCase("ssn").
+		WithWantTypeSchema("dbo").
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(2))}).
+		WithWantUnderlyingType(underlying).
+		WithRebuildExempt("not in the vocabulary").
+		WithVersionOverrides(typetest.Override{
+			Before: "v8.0.0",
+			Want:   typetest.Want{TypeParams: typetest.Is(sqlz.TypeParams{Precision: new(int64(10))})},
+		})
+
+	cols = mustResolve(t, c)
+	require.Equal(t, "dbo", cols[0].TypeSchema)
+	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
+	require.Equal(t, int64(2), *cols[0].TypeParams.Scale)
+	require.Equal(t, "varchar(11)", cols[0].UnderlyingType.ColumnType)
+	require.Equal(t, "not in the vocabulary", cols[1].RebuildExempt)
+
+	// A resolved column's TypeParams shares no memory with the case's.
+	*cols[0].TypeParams.Precision = 99
+	*cols[0].UnderlyingType.TypeParams.Length = 99
+	cols = mustResolve(t, c)
+	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
+	require.Equal(t, int64(11), *cols[0].UnderlyingType.TypeParams.Length)
+	require.Equal(t, int64(11), *underlying.TypeParams.Length, "the builder copies its argument")
+
+	// An override replaces TypeParams whole, not field by field.
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
+	require.Nil(t, cols[0].TypeParams.Scale)
+}
+
+func TestResolve_RebuildExemptEmpty(t *testing.T) {
+	_, err := typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("")}, "v9.1.0")
+	require.ErrorContains(t, err, "RebuildExempt is set but empty")
 }
 
 func TestResolve_InvalidServerVer(t *testing.T) {

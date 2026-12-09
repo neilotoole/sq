@@ -2,11 +2,13 @@ package typetest_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/typetest"
 )
@@ -102,6 +104,228 @@ func TestDiffMeta_Flags(t *testing.T) {
 			require.Contains(t, msgs[0], tc.wantMsg)
 		})
 	}
+}
+
+func TestDiffMeta_TypeFields(t *testing.T) {
+	params := sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(0))}
+	underlying := sqlz.TypeInfo{
+		BaseType: "varchar", ColumnType: "varchar(11)",
+		TypeParams: &sqlz.TypeParams{Length: new(int64(11))},
+	}
+	base := func() *metadata.Column {
+		return &metadata.Column{Name: "col_int", BaseType: "int", ColumnType: "int", Kind: kind.Int}
+	}
+
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		mutate  func(c *metadata.Column)
+		wantMsg string // empty: no message
+	}{
+		{name: "none"},
+		{
+			name: "empty_params_is_none", mutate: func(c *metadata.Column) { c.TypeParams = &sqlz.TypeParams{} },
+		},
+		{
+			name: "params_missing", c: intCase("int").WithWantTypeParams(params),
+			wantMsg: `type_params: want {"precision":5,"scale":0}, got none`,
+		},
+		{
+			name: "params_unexpected", mutate: func(c *metadata.Column) { c.TypeParams = params.Clone() },
+			wantMsg: `type_params: want none, got {"precision":5,"scale":0}`,
+		},
+		{
+			name: "params_match", c: intCase("int").WithWantTypeParams(params),
+			mutate: func(c *metadata.Column) { c.TypeParams = params.Clone() },
+		},
+		{
+			// A scale of 0 is a value, not the absence of one.
+			name: "params_zero_scale", c: intCase("int").WithWantTypeParams(params),
+			mutate: func(c *metadata.Column) {
+				c.TypeParams = &sqlz.TypeParams{Precision: new(int64(5))}
+			},
+			wantMsg: `type_params: want {"precision":5,"scale":0}, got {"precision":5}`,
+		},
+		{
+			name: "type_schema", c: intCase("int").WithWantTypeSchema("dbo"),
+			wantMsg: `type_schema: want "dbo", got ""`,
+		},
+		{
+			name: "underlying_missing", c: intCase("int").WithWantUnderlyingType(underlying),
+			wantMsg: `underlying_type: want {"base_type":"varchar","column_type":"varchar(11)",` +
+				`"type_params":{"length":11}}, got none`,
+		},
+		{
+			name: "underlying_match", c: intCase("int").WithWantUnderlyingType(underlying),
+			mutate: func(c *metadata.Column) { c.UnderlyingType = underlying.Clone() },
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tc.c
+			if c.Name == "" {
+				c = intCase("int")
+			}
+			got := base()
+			if tc.mutate != nil {
+				tc.mutate(got)
+			}
+			msgs := typetest.DiffMeta("TableMetadata", "v9.1.0", got, mustResolve(t, c)[0])
+			if tc.wantMsg == "" {
+				require.Empty(t, msgs)
+				return
+			}
+			require.Len(t, msgs, 1)
+			require.Contains(t, msgs[0], tc.wantMsg)
+		})
+	}
+}
+
+// testRebuild is a rebuild rule for DiffRebuild's tests: the base type, then
+// the length ("max" for length_max) or the precision and scale in
+// parentheses, qualified by the type's schema, and wrapped in Nullable(...)
+// for a nullable column.
+func testRebuild(f typetest.TypeFields) string {
+	s := f.BaseType
+	if p := f.TypeParams; p != nil {
+		switch {
+		case p.LengthMax:
+			s += "(max)"
+		case p.Length != nil:
+			s += fmt.Sprintf("(%d)", *p.Length)
+		case p.Precision != nil && p.Scale != nil:
+			s += fmt.Sprintf("(%d,%d)", *p.Precision, *p.Scale)
+		}
+	}
+	if f.TypeSchema != "" {
+		s = f.TypeSchema + "." + s
+	}
+	if f.Nullable {
+		s = "Nullable(" + s + ")"
+	}
+	return s
+}
+
+func TestDiffRebuild(t *testing.T) {
+	newCase := func(baseType, columnType string) typetest.Case {
+		c := intCase("x")
+		c.Want.BaseType = typetest.Is(baseType)
+		c.Want.ColumnType = typetest.Is(columnType)
+		return c
+	}
+	col := func(baseType, columnType string, p *sqlz.TypeParams) *metadata.Column {
+		return &metadata.Column{
+			Name: "col_x", BaseType: baseType, ColumnType: columnType, TypeParams: p, Kind: kind.Int,
+		}
+	}
+	underlying := sqlz.TypeInfo{
+		BaseType: "varchar", ColumnType: "varchar(11)",
+		TypeParams: &sqlz.TypeParams{Length: new(int64(11))},
+	}
+
+	testCases := []struct {
+		name     string
+		c        typetest.Case
+		got      *metadata.Column
+		nullable bool
+		wantMsgs []string // empty: no message
+	}{
+		{
+			name: "match",
+			c:    newCase("decimal", "decimal(5,2)"),
+			got:  col("decimal", "decimal(5,2)", &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}),
+		},
+		{
+			name: "length_max",
+			c:    newCase("varchar", "varchar(max)"),
+			got:  col("varchar", "varchar(max)", &sqlz.TypeParams{LengthMax: true}),
+		},
+		{
+			// The rebuild is compared with the expected column_type, not
+			// with the one the driver reports, so a driver whose reported
+			// column_type and type_params agree but are both wrong fails.
+			name: "compared_with_expected",
+			c:    newCase("decimal", "decimal(5,2)"),
+			got:  col("decimal", "decimal(5,0)", &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(0))}),
+			wantMsgs: []string{
+				`column_type rebuilt from {"type_params":{"precision":5,"scale":0},"base_type":"decimal",` +
+					`"nullable":false}: want "decimal(5,2)", got "decimal(5,0)"`,
+			},
+		},
+		{
+			// The column_type is in the output, but not in the fields the
+			// rebuild reads.
+			name: "params_missing",
+			c:    newCase("varchar", "varchar(16)"),
+			got:  col("varchar", "varchar(16)", nil),
+			wantMsgs: []string{
+				`column_type rebuilt from {"base_type":"varchar","nullable":false}: want "varchar(16)", ` +
+					`got "varchar"`,
+			},
+		},
+		{
+			name:     "nullable",
+			c:        newCase("String", "Nullable(String)"),
+			got:      col("String", "Nullable(String)", nil),
+			nullable: true,
+		},
+		{
+			name: "user_defined",
+			c:    newCase("ssn", "dbo.ssn").WithWantTypeSchema("dbo").WithWantUnderlyingType(underlying),
+			got: func() *metadata.Column {
+				c := col("ssn", "dbo.ssn", nil)
+				c.TypeSchema = "dbo"
+				c.UnderlyingType = underlying.Clone()
+				return c
+			}(),
+		},
+		{
+			name: "underlying_wrong",
+			c:    newCase("ssn", "dbo.ssn").WithWantTypeSchema("dbo").WithWantUnderlyingType(underlying),
+			got: func() *metadata.Column {
+				c := col("ssn", "dbo.ssn", nil)
+				c.TypeSchema = "dbo"
+				c.UnderlyingType = underlying.Clone()
+				c.UnderlyingType.TypeParams = &sqlz.TypeParams{Length: new(int64(12))}
+				return c
+			}(),
+			wantMsgs: []string{
+				`underlying_type column_type rebuilt from {"type_params":{"length":12},"base_type":"varchar",` +
+					`"nullable":false}: want "varchar(11)", got "varchar(12)"`,
+			},
+		},
+		{
+			name: "exempt",
+			c:    newCase("WHATEVER", "WHATEVER(7, 2)").WithRebuildExempt("free-form SQLite name"),
+			got:  col("WHATEVER", "WHATEVER(7, 2)", nil),
+		},
+		{
+			name: "exempt_but_rebuilds",
+			c:    newCase("varchar", "varchar(16)").WithRebuildExempt("stale"),
+			got:  col("varchar", "varchar(16)", &sqlz.TypeParams{Length: new(int64(16))}),
+			wantMsgs: []string{
+				`exempt from the rebuild rule (stale), but rebuilds as "varchar(16)"`,
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := mustResolve(t, tc.c)[0]
+			tc.got.Nullable = tc.nullable
+			msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, tc.got, want)
+			require.Len(t, msgs, len(tc.wantMsgs), "messages: %v", msgs)
+			for i, wantMsg := range tc.wantMsgs {
+				for _, s := range []string{"TableMetadata", "col_x", "INT", "v9.1.0", wantMsg} {
+					require.Contains(t, msgs[i], s)
+				}
+			}
+		})
+	}
+
+	t.Run("nil_rebuild", func(t *testing.T) {
+		want := mustResolve(t, newCase("varchar", "varchar(16)"))[0]
+		require.Nil(t, typetest.DiffRebuild("TableMetadata", "v9.1.0", nil, col("varchar", "x", nil), want))
+	})
 }
 
 func TestDiffMeta_KindByName(t *testing.T) {

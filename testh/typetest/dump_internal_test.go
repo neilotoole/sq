@@ -8,6 +8,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -32,6 +33,28 @@ func TestFormatActual(t *testing.T) {
 
 	got = formatActual(col, md, "", kind.Unknown, nil, nil)
 	require.Contains(t, got, "values <query failed>")
+}
+
+func TestFormatActual_TypeFields(t *testing.T) {
+	c := Case{Name: "ssn", Decl: "dbo.ssn"}
+	col := Column{Case: &c, Name: "col_ssn", Variant: NotNull}
+	md := &metadata.Column{
+		Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn",
+		TypeParams: &sqlz.TypeParams{}, // empty: not printed
+		UnderlyingType: &sqlz.TypeInfo{
+			BaseType: "varchar", ColumnType: "varchar(11)", TypeParams: &sqlz.TypeParams{Length: new(int64(11))},
+		},
+		Kind: kind.Text,
+	}
+
+	got := formatActual(col, md, "", kind.Text, []any{"a"}, nil)
+	require.Contains(t, got, `base_type "ssn", column_type "dbo.ssn", type_schema "dbo", `+
+		`underlying_type {"base_type":"varchar","column_type":"varchar(11)","type_params":{"length":11}}, kind text`)
+	require.NotContains(t, got, "type_params {")
+
+	md.TypeParams = &sqlz.TypeParams{Length: new(int64(11))}
+	got = formatActual(col, md, "", kind.Text, []any{"a"}, nil)
+	require.Contains(t, got, `column_type "dbo.ssn", type_schema "dbo", type_params {"length":11}, underlying_type`)
 }
 
 func TestExpandTableToken(t *testing.T) {

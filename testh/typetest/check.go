@@ -1,33 +1,46 @@
 package typetest
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 // DiffMeta compares the inspect metadata got with want's expected
-// base_type, column_type, kind, nullable, default_value, identity,
-// auto_increment, generated and generated_expr, and its collation if
-// want.Collation is set. path names the
+// base_type, type_schema, column_type, type_params, underlying_type, kind,
+// nullable, default_value, identity, auto_increment, generated and
+// generated_expr, and its collation if want.Collation is set. path names the
 // inspect path that produced got, e.g. "TableMetadata" or "SourceMetadata".
 // It returns one message per mismatched field, or nil if all match. Each
 // message names path, the column, its declaration, serverVer and the field.
+// type_params and underlying_type are compared, and shown, as JSON.
 func DiffMeta(path, serverVer string, got *metadata.Column, want Column) []string {
 	var msgs []string
-	diff := func(field string, wantVal, gotVal any) {
-		if wantVal == gotVal {
-			return
-		}
+	add := func(field, wantVal, gotVal string) {
 		msgs = append(msgs, fmt.Sprintf("%s: column %s (%s) on server %s: %s: want %s, got %s",
-			path, want.Name, want.Case.Decl, serverVer, field, fmtVal(wantVal), fmtVal(gotVal)))
+			path, want.Name, want.Case.Decl, serverVer, field, wantVal, gotVal))
+	}
+	diff := func(field string, wantVal, gotVal any) {
+		if wantVal != gotVal {
+			add(field, fmtVal(wantVal), fmtVal(gotVal))
+		}
+	}
+	diffJSON := func(field string, wantVal, gotVal any) {
+		if w, g := fmtJSON(wantVal), fmtJSON(gotVal); w != g {
+			add(field, w, g)
+		}
 	}
 
 	diff("base_type", want.BaseType, got.BaseType)
+	diff("type_schema", want.TypeSchema, got.TypeSchema)
 	diff("column_type", want.ColumnType, got.ColumnType)
+	diffJSON("type_params", &want.TypeParams, got.TypeParams)
+	diffJSON("underlying_type", want.UnderlyingType, got.UnderlyingType)
 	diff("kind", want.Kind, got.Kind)
 	diff("nullable", want.Nullable, got.Nullable)
 	diff("default_value", want.Default, got.DefaultValue)
@@ -75,6 +88,100 @@ func MatchQueryErr(err error, col Column, query string) error {
 			col.Name, col.Case.Decl, col.QueryErr.Val, msg)
 	}
 	return nil
+}
+
+// TypeFields holds the fields a column_type is rebuilt from, as they appear in
+// sq inspect's JSON output: base_type, type_schema, type_params and nullable.
+// For an underlying_type, only BaseType and TypeParams are set. See
+// Config.Rebuild.
+type TypeFields struct {
+	TypeParams *sqlz.TypeParams `json:"type_params,omitzero"`
+	BaseType   string           `json:"base_type"`
+	TypeSchema string           `json:"type_schema,omitempty"`
+	Nullable   bool             `json:"nullable"`
+}
+
+// RebuildFunc rebuilds a column_type from f by the driver's rebuild rule.
+type RebuildFunc func(f TypeFields) string
+
+// DiffRebuild checks the rebuild rule on got, the inspect metadata from the
+// path named by path: the column_type that rebuild builds from got's type
+// fields must be want.ColumnType, and, where got has an underlying_type,
+// the one it builds from that object's fields must be
+// want.UnderlyingType.ColumnType. The fields are read from got serialized
+// as JSON, as sq inspect --json prints them, so a field the output drops
+// can't be used. The result is compared with the expected column_type, not
+// with got's, so that a bug in the driver's formatter can't pass its own
+// test.
+//
+// A column with want.RebuildExempt set is checked the other way round: its
+// rebuild must not give want.ColumnType, so that an exemption the driver no
+// longer needs is removed. DiffRebuild returns nil if rebuild is nil, and
+// otherwise one message per failure, as DiffMeta does.
+func DiffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Column, want Column) []string {
+	if rebuild == nil {
+		return nil
+	}
+
+	prefix := fmt.Sprintf("%s: column %s (%s) on server %s", path, want.Name, want.Case.Decl, serverVer)
+	b, err := json.Marshal(got)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: marshal metadata: %v", prefix, err)}
+	}
+	var fields struct {
+		UnderlyingType *TypeFields `json:"underlying_type"`
+		TypeFields
+	}
+	if err = json.Unmarshal(b, &fields); err != nil {
+		return []string{fmt.Sprintf("%s: unmarshal metadata: %v", prefix, err)}
+	}
+
+	rebuilt := rebuild(fields.TypeFields)
+	if want.RebuildExempt != "" {
+		if rebuilt == want.ColumnType {
+			return []string{fmt.Sprintf("%s: exempt from the rebuild rule (%s), but rebuilds as %s",
+				prefix, want.RebuildExempt, fmtVal(rebuilt))}
+		}
+		return nil
+	}
+
+	var msgs []string
+	if rebuilt != want.ColumnType {
+		msgs = append(msgs, fmt.Sprintf("%s: column_type rebuilt from %s: want %s, got %s",
+			prefix, fmtJSON(fields.TypeFields), fmtVal(want.ColumnType), fmtVal(rebuilt)))
+	}
+	if u := fields.UnderlyingType; u != nil && want.UnderlyingType != nil {
+		uRebuilt := rebuild(TypeFields{BaseType: u.BaseType, TypeParams: u.TypeParams})
+		if uRebuilt != want.UnderlyingType.ColumnType {
+			msgs = append(msgs, fmt.Sprintf("%s: underlying_type column_type rebuilt from %s: want %s, got %s",
+				prefix, fmtJSON(u), fmtVal(want.UnderlyingType.ColumnType), fmtVal(uRebuilt)))
+		}
+	}
+	return msgs
+}
+
+// fmtJSON formats v as JSON for a failure message, or as "none" if v is a
+// nil pointer or a zero TypeParams, which inspect output omits.
+func fmtJSON(v any) string {
+	switch v := v.(type) {
+	case *sqlz.TypeParams:
+		if v.IsZero() {
+			return "none"
+		}
+	case *sqlz.TypeInfo:
+		if v == nil {
+			return "none"
+		}
+	case *TypeFields:
+		if v == nil {
+			return "none"
+		}
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("%+v (marshal: %v)", v, err)
+	}
+	return string(b)
 }
 
 // fmtVal formats v for a failure message: strings quoted, so that an empty

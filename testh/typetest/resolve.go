@@ -33,10 +33,11 @@ var caseNameRx = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // (Case.Variants or Override.Variants), colliding column names, a required
 // expectation left unset (Default, for a Defaulted column; GeneratedExpr and
 // Rows, for a Generated one), a SQL input with no expected value, an empty
-// QueryErr, Zero or LiteralZero set for the Defaulted variant, which has no
-// Zero row, or a misused Matcher: one as an input (Zero, Val or NullInput),
-// one that reaches a NotNull or Nullable column through any layer, or one on
-// a Defaulted column whose case doesn't set DefaultExpr. For a Generated or
+// QueryErr, an empty RebuildExempt, Zero or LiteralZero set for the
+// Defaulted variant, which has no Zero row, or a misused Matcher: one as an
+// input (Zero, Val or NullInput), one that reaches a NotNull or Nullable
+// column through any layer, or one on a Defaulted column whose case doesn't
+// set DefaultExpr. For a Generated or
 // Identity case it also returns an error for: another variant listed with
 // it, in Case.Variants or an override; an override that switches variants;
 // an input, or a Zero, Val, LiteralZero or LiteralVal expectation; Want.Rows
@@ -280,8 +281,18 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 		col.Nullable = w.Nullable.Val
 	}
 	col.BaseType = w.BaseType.Val
+	col.TypeSchema = w.TypeSchema.Val
 	col.ColumnType = w.ColumnType.Val
+	col.TypeParams = *w.TypeParams.Val.Clone()
+	col.UnderlyingType = w.UnderlyingType.Val.Clone()
 	col.Kind = w.Kind.Val
+	if w.RebuildExempt.Set {
+		if w.RebuildExempt.Val == "" {
+			return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: RebuildExempt is set but empty: "+
+				"say why the column is exempt", c.Name, v)
+		}
+		col.RebuildExempt = w.RebuildExempt.Val
+	}
 
 	col.QueryKind = col.Kind
 	if w.QueryKind.Set {
@@ -431,6 +442,10 @@ func resolveLayer(dst *Want, src Want) {
 func layer(dst *Want, src Want) {
 	setIf(&dst.BaseType, src.BaseType)
 	setIf(&dst.ColumnType, src.ColumnType)
+	setIf(&dst.TypeSchema, src.TypeSchema)
+	setIf(&dst.TypeParams, src.TypeParams)
+	setIf(&dst.UnderlyingType, src.UnderlyingType)
+	setIf(&dst.RebuildExempt, src.RebuildExempt)
 	setIf(&dst.Kind, src.Kind)
 	setIf(&dst.QueryKind, src.QueryKind)
 	setIf(&dst.Default, src.Default)

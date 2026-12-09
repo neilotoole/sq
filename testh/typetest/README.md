@@ -22,7 +22,8 @@ For each column, on the server version under test, a run checks:
 
 - **Inspect metadata**, from both `TableMetadata` and `SourceMetadata` (the
   paths behind `sq inspect @src.tbl` and `sq inspect @src`): `base_type`,
-  `column_type`, `kind`, `nullable`, `default_value`, the `identity`,
+  `type_schema`, `column_type`, `type_params`, `underlying_type`, `kind`,
+  `nullable`, `default_value`, the `identity`,
   `auto_increment` and `generated` flags, `generated_expr`, and `collation`
   where a case sets it. The flags default to false or empty, so a flag reported
   where it shouldn't be fails too. The column names and their order are
@@ -36,6 +37,9 @@ For each column, on the server version under test, a run checks:
   and `row_id` must read back 1, 2 and 3, so a value failure is about the
   value, not the row order. Where querying a column fails today, the expected
   error is checked instead.
+- **The rebuild rule**, for a driver that sets `Config.Rebuild`: the
+  `column_type` rebuilt from each column's type fields is the one the case
+  expects (see [Type fields and the rebuild rule](#type-fields-and-the-rebuild-rule)).
 - **Declared defaults**: the value the database fills in for a column left out
   of the `INSERT`.
 - **SQL literals**: the `ddl` subtest creates the tables again from the
@@ -217,6 +221,40 @@ These cases go at the end of the case table, after an
 case's name is at most 20 characters, so that its table's name and a sequence
 named after it fit every database's identifier limit; `Resolve` rejects a
 longer one.
+
+### Type fields and the rebuild rule
+
+`sq inspect` reports a column's type in several fields, defined in
+[#1365](https://github.com/neilotoole/sq/issues/1365): `base_type`, the bare
+type name; `column_type`, the type as the engine's DDL writes it; `type_params`,
+its parameters and modifiers; and, for a user-defined type, `type_schema` and
+`underlying_type`. A case expects `type_params`, `type_schema` and
+`underlying_type` to be absent unless it says otherwise, with
+`WithWantTypeParams`, `WithWantTypeSchema` and `WithWantUnderlyingType`. This is
+For example, a `DECIMAL(5,2)` column:
+
+```go
+typetest.NewCase("decimal_5_2", "DECIMAL(5,2)", fixt.DecimalZ, msDecimal5_2Max, "decimal", "decimal(5,2)",
+	kind.Decimal).
+	WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}),
+```
+
+A driver's `Config.Rebuild` is its rule for writing `column_type` from
+`base_type`, `type_params`, `type_schema` and `nullable`. When it's set, every
+column's `column_type` must be rebuilt from those fields, read from the column's
+inspect metadata serialized as JSON, as `sq inspect --json` prints it, and the
+result must equal the `column_type` the case expects. The expectation is written
+out in the case rather than taken from what the driver reports, so that a bug
+in the driver's formatter can't pass its own test. An `underlying_type`'s
+`column_type` is rebuilt the same way, from its own `base_type` and
+`type_params`.
+
+A column whose type is outside the `type_params` vocabulary (an enum, an array,
+a free-form SQLite type name such as `WHATEVER(7, 2)`) is exempt from the
+rebuild rule. Exempt it with `WithRebuildExempt`, giving the reason. An exempt
+column that rebuilds anyway fails, so that an exemption the driver no longer
+needs is removed. A driver that doesn't report `type_params` yet leaves
+`Config.Rebuild` nil, and nothing is rebuilt.
 
 ## Dump mode
 
