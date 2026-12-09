@@ -143,6 +143,28 @@ func TestQuery_where(t *testing.T) {
 			wantRecCount: 184,
 		},
 		{
+			// With null on the left, the operands are swapped: most databases
+			// accept IS NULL only after its operand.
+			name:    "where_null_left",
+			in:      `@sakila | .rental | where(null == .return_date)`,
+			wantSQL: `SELECT * FROM "rental" WHERE "return_date" IS NULL`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `rental` WHERE `return_date` IS NULL",
+				drivertype.ClickHouse: "SELECT * FROM `rental` WHERE `return_date` IS NULL",
+			},
+			wantRecCount: 183,
+		},
+		{
+			name:    "where_not_null_left_or",
+			in:      `@sakila | .rental | where(null != .return_date || .rental_id == 11496)`,
+			wantSQL: `SELECT * FROM "rental" WHERE "return_date" IS NOT NULL OR "rental_id" = 11496`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `rental` WHERE `return_date` IS NOT NULL OR `rental_id` = 11496",
+				drivertype.ClickHouse: "SELECT * FROM `rental` WHERE `return_date` IS NOT NULL OR `rental_id` = 11496",
+			},
+			wantRecCount: 15862,
+		},
+		{
 			name:    "where_using_col_alias",
 			in:      `@sakila | .actor | .first_name:given_name | where(.given_name == "TOM")`,
 			wantSQL: `SELECT "first_name" AS "given_name" FROM "actor" WHERE "given_name" = 'TOM'`,
