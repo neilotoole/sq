@@ -33,6 +33,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Changed
 
+- [#1636]: When an SLQ query has more than one syntax error, the text error format shows only the
+  first, with its highlighted query and caret, instead of each one in turn. Later errors were often
+  consequences of the first. The JSON error format still lists every one in `parse_error.issues`.
 - ☢️ [#1483]: [`sq inspect`](https://sq.io/docs/cmd/inspect) and the JSON `kind` field report
   `uuid` instead of `text` for a UUID column on Postgres, SQL Server, DuckDB and ClickHouse, and
   `uuid` instead of `unknown` for a SQLite or rqlite column declared `UUID` (or instead of `text`,
@@ -2197,6 +2200,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

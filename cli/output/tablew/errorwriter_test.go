@@ -143,6 +143,34 @@ func TestErrorWriter_ParseError_StacktraceControlChars(t *testing.T) {
 	}
 }
 
+// TestErrorWriter_ParseError_FirstIssueOnly verifies that of several parse
+// issues, only the first is written, in verbose and non-verbose output.
+func TestErrorWriter_ParseError_FirstIssueOnly(t *testing.T) {
+	for _, verbose := range []bool{true, false} {
+		t.Run(fmt.Sprintf("verbose=%v", verbose), func(t *testing.T) {
+			pe := &ast.ParseError{
+				Input: "@x | .a ^ )",
+				Issues: []ast.ParseIssue{
+					{Line: 1, Col: 8, Span: &ast.Span{Start: 8, Stop: 8}, Token: "^", Msg: "unexpected '^'"},
+					{Line: 1, Col: 10, Span: &ast.Span{Start: 10, Stop: 10}, Token: ")", Msg: "unexpected ')'"},
+				},
+			}
+			wrapped := errz.Err(pe)
+
+			buf := &bytes.Buffer{}
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			w := tablew.NewErrorWriter(buf, pr, false, verbose)
+			w.Error(wrapped, wrapped)
+
+			got := buf.String()
+			require.Contains(t, got, "sq: syntax error at line 1, col 9: unexpected '^'")
+			require.NotContains(t, got, "unexpected ')'")
+			require.Equal(t, 1, strings.Count(got, "sq: "))
+		})
+	}
+}
+
 func TestErrorWriter_ParseError_NonVerbose(t *testing.T) {
 	// With verbose=false, only the one-line summary is shown: no input line,
 	// caret, or "did you mean" suggestion.
