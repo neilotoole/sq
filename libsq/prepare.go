@@ -175,6 +175,22 @@ func qualifyResolved(qm *queryModel, sc *render.SubqueryCols) bool {
 func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	sc := p.rc.SubqueryCols
 	switch {
+	case sc == nil && isInner:
+		// The subquery renames result columns whose names differ only in
+		// case: such a column sorts on its expression.
+		if colliding := collidingCols(qm); len(colliding) > 0 {
+			exprs := map[string]string{}
+			for _, col := range colliding {
+				expr, err := render.ColExpr(p.rc, col)
+				if err != nil {
+					return "", err
+				}
+				exprs[naturalName(col)] = expr
+			}
+			p.rc.ColExprs = exprs
+			defer func() { p.rc.ColExprs = nil }()
+		}
+		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
 	case sc == nil:
 		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
 	case qm.orderFromInner:
@@ -275,8 +291,8 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 func (p *pipeline) renderGroupBy(qm *queryModel) (string, error) {
 	if sc := p.rc.SubqueryCols; sc != nil && qm.groupBeforeProj {
 		prefer := sc.PreferAliases
-		sc.PreferAliases, sc.GroupInputFirst = false, true
-		defer func() { sc.PreferAliases, sc.GroupInputFirst = prefer, false }()
+		sc.PreferAliases, sc.GroupInputFirst, sc.ReadCols = false, true, readColNames(qm.Cols)
+		defer func() { sc.PreferAliases, sc.GroupInputFirst, sc.ReadCols = prefer, false, nil }()
 	}
 	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
 }

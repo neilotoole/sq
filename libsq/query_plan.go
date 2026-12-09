@@ -2,6 +2,7 @@ package libsq
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -63,6 +64,11 @@ type planChunk struct {
 	// readsSubquery is true if the chunk reads from the chunk before it.
 	readsSubquery bool
 
+	// innerJoins is true if a chunk before this one joins tables. Then the
+	// subquery that it reads from can rename a column, to keep the names of
+	// two tables' columns distinct.
+	innerJoins bool
+
 	// groupWaiting is true if the chunk's group_by waits for the aggregate
 	// projection after it: the grouping hasn't applied yet. See planQuery.
 	groupWaiting bool
@@ -80,8 +86,15 @@ type planChunk struct {
 	projGroups bool
 }
 
-func newPlanChunk(readsSubquery bool) *planChunk {
-	return &planChunk{readsSubquery: readsSubquery}
+// newPlanChunk returns a chunk that follows prev, the chunks before it.
+func newPlanChunk(prev []*planChunk) *planChunk {
+	c := &planChunk{readsSubquery: len(prev) > 0}
+	for _, p := range prev {
+		if p.has[segJoin] {
+			c.innerJoins = true
+		}
+	}
+	return c
 }
 
 func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
@@ -94,7 +107,7 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 				c.projAliases[strings.ToLower(col.Alias())] = true
 				continue
 			}
-			if col, ok := child.(*ast.TblColSelectorNode); ok && c.readsSubquery {
+			if col, ok := child.(*ast.TblColSelectorNode); ok && c.innerJoins {
 				// The subquery can hold more than one column of that name,
 				// under distinct names: the result column may be another
 				// subquery column than the one that the name selects.
@@ -124,6 +137,12 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	}
 	c.segs = append(c.segs, seg)
 	c.has[kind] = true
+}
+
+// remove removes segs, the segments of a group_by and any having, from c.
+func (c *planChunk) remove(segs []*ast.SegmentNode) {
+	c.segs = slices.DeleteFunc(c.segs, func(s *ast.SegmentNode) bool { return slices.Contains(segs, s) })
+	c.has[segGroup], c.groupWaiting = false, false
 }
 
 // grouped returns true if c's rows are grouped: it holds a group_by whose
@@ -234,12 +253,14 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 // applies at its position.
 func planQuery(a *ast.AST) ([]*ast.AST, error) {
 	segs := a.Segments()
-	chunks := []*planChunk{newPlanChunk(false)}
+	chunks := []*planChunk{newPlanChunk(nil)}
 	projChunk := -1 // Index of the chunk with the most recent projection.
 
 	// groupChunk is the index of the chunk that holds a group_by that waits
-	// for the aggregate projection after it, or -1.
+	// for the aggregate projection after it, or -1. groupSegs holds the
+	// group_by, and any having.
 	groupChunk := -1
+	var groupSegs []*ast.SegmentNode
 
 	for i, seg := range segs {
 		kind := classifySegment(seg)
@@ -254,6 +275,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 			case groupChunk >= 0:
 				// A having after a waiting group_by.
 				chunks[groupChunk].add(seg, kind)
+				groupSegs = append(groupSegs, seg)
 			case projChunk >= 0 && chunks[projChunk].projGroups:
 				// The grouping applies with the aggregate projection.
 				chunks[projChunk].add(seg, kind)
@@ -261,12 +283,13 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 				// The grouping applies here: with the aggregate projection
 				// after it, if there is one.
 				if cur.narrowed() {
-					cur = newPlanChunk(true)
+					cur = newPlanChunk(chunks)
 					chunks = append(chunks, cur)
 				}
 				cur.add(seg, kind)
 				if nextProjectionAggregates(segs, i) {
 					groupChunk = len(chunks) - 1
+					groupSegs = []*ast.SegmentNode{seg}
 					cur.groupWaiting = true
 				}
 			}
@@ -282,6 +305,21 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 			if groupChunk >= 0 {
 				// The aggregate projection that a group_by before it waits
 				// for: it applies with the group_by.
+				if groupChunk != len(chunks)-1 {
+					// A segment between them, such as a join after unique,
+					// or a where that reads the projection before the
+					// group_by, started a chunk: the grouping applies after
+					// it, with the projection.
+					chunks[groupChunk].remove(groupSegs)
+					if cur.narrowed() {
+						cur = newPlanChunk(chunks)
+						chunks = append(chunks, cur)
+					}
+					for _, g := range groupSegs {
+						cur.add(g, segGroup)
+					}
+					groupChunk = len(chunks) - 1
+				}
 				chunks[groupChunk].add(seg, kind)
 				chunks[groupChunk].groupWaiting = false
 				projChunk, groupChunk = groupChunk, -1
@@ -291,7 +329,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		}
 
 		if !cur.accepts(seg, kind) {
-			cur = newPlanChunk(true)
+			cur = newPlanChunk(chunks)
 			chunks = append(chunks, cur)
 		}
 
@@ -339,6 +377,24 @@ func refersToAny(seg *ast.SegmentNode, names map[string]bool) bool {
 		return nil
 	}).Walk()
 	return found
+}
+
+// readColNames returns the column names of the column selectors, at any
+// depth, in cols.
+func readColNames(cols []ast.ResultColumn) map[string]bool {
+	names := map[string]bool{}
+	for _, col := range cols {
+		_ = ast.NewWalker(col).
+			AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+				names[n.(*ast.ColSelectorNode).ColName()] = true
+				return nil
+			}).
+			AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+				names[n.(*ast.TblColSelectorNode).ColName()] = true
+				return nil
+			}).Walk()
+	}
+	return names
 }
 
 // aliasesAny returns true if seg's projection has a column alias in names.

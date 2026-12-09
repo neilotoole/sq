@@ -44,6 +44,14 @@ type Context struct {
 	// column names in a subquery.
 	ColAliases map[int]string
 
+	// ColExprs, if non-nil, maps a result column name to its rendered
+	// expression. While it's set, an unqualified selector of such a name
+	// renders as its expression. It's set for the ORDER BY of a query that
+	// renders as a subquery, and that doesn't read from one, when result
+	// column names differ only in case: the subquery renames such columns.
+	// See also SubqueryCols.GroupExprs.
+	ColExprs map[string]string
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.
@@ -87,6 +95,11 @@ type SubqueryCols struct {
 	// column of that name before a result column alias. See also
 	// GroupInputFirst.
 	GroupExprs map[string]string
+
+	// ReadCols holds the names of the columns that the outer query's
+	// projection reads, such as staff_id in ".staff_id * 0". While
+	// GroupInputFirst is set, such a name is known to be an input column.
+	ReadCols map[string]bool
 
 	// Bare holds the names of subquery columns that the subquery's
 	// projection selects with unqualified selectors, such as ".film_id".
@@ -135,7 +148,10 @@ type SubqueryCols struct {
 	// GroupInputFirst, if true, renders a selector of one of GroupExprs as
 	// its expression only if the selector isn't a subquery column. It's set
 	// for a group_by that precedes the projection: it groups the columns
-	// that the projection reads.
+	// that the projection reads. If the query's input columns aren't known,
+	// because Cols is nil or a joined table may have the column, the
+	// selector renders as its name, which the database binds to an input
+	// column first, as for a single SELECT. See also ReadCols.
 	GroupInputFirst bool
 
 	// Joined is true if the outer query joins other tables to the subquery.
@@ -476,10 +492,25 @@ const (
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
+	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColExprs != nil && !inFuncArgs(node) {
+		if expr, ok := rc.ColExprs[col.ColName()]; ok {
+			return "(" + expr + ")", nil
+		}
+	}
 	if sc := rc.SubqueryCols; sc != nil && sc.GroupExprs != nil && !inFuncArgs(node) {
 		if col, ok := node.(*ast.ColSelectorNode); ok {
 			if expr, ok := sc.GroupExprs[col.ColName()]; ok {
-				if !sc.GroupInputFirst || !isSubqueryCol(rc, node) {
+				switch {
+				case !sc.GroupInputFirst:
+					return "(" + expr + ")", nil
+				case sc.Cols == nil && !sc.Joined && sc.ReadCols[col.ColName()]:
+					// The projection reads the subquery's column of that
+					// name: it's rendered as that column, below.
+				case sc.Cols == nil || (sc.Joined && !isSubqueryCol(rc, node)):
+					// The query's input columns aren't known: the
+					// database binds the name to an input column first.
+					return d.Enquote(col.ColName()), nil
+				case !isSubqueryCol(rc, node):
 					return "(" + expr + ")", nil
 				}
 			}

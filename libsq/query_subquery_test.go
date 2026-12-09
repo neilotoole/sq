@@ -826,6 +826,70 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "800")},
 		},
 		{
+			// The join after unique starts a subquery: the group_by applies
+			// with the aggregate projection after the join.
+			name:         "range-group-by-unique-join-aggregate",
+			in:           `@sakila | .customer | order_by(.customer_id) | .[0:2] | group_by(.customer.customer_id) | unique | join(.payment, .customer_id) | .customer.customer_id, count:n`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
+				tb.Helper()
+				counts := []string{fmt.Sprintf("%v", sink.Recs[0][1]), fmt.Sprintf("%v", sink.Recs[1][1])}
+				require.ElementsMatch(tb, []string{"32", "27"}, counts)
+			}},
+		},
+		{
+			name:         "group-by-unique-join-aggregate",
+			in:           `@sakila | .actor | .actor.actor_id | group_by(.film_actor.film_id) | unique | join(.film_actor, .actor_id) | .film_actor.film_id, count:n`,
+			wantRecCount: 997,
+		},
+		{
+			// The where filters the payments before the grouping, though it
+			// reads from a further subquery.
+			name:         "unique-group-by-where-split-aggregate",
+			in:           `@sakila | .payment | .customer_id, .amount, .payment_id | unique | .payment.customer_id, .payment.amount | group_by(.customer_id) | where(.amount > 3) | .customer_id, count:n | order_by(.customer_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "16"), assertSinkCellString(2, 1, "17")},
+		},
+		{
+			// The subquery selects all columns, and none is named bucket: the
+			// group_by groups by the alias. SQL Server and Oracle can't group
+			// by an alias, as on master.
+			name: "range-group-by-alias-select-all",
+			in:   `@sakila | .actor | order_by(.actor_id) | .[0:5] | group_by(.bucket) | .actor_id % 2:bucket, count`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.ClickHouse,
+			},
+			wantRecCount: 2,
+		},
+		{
+			// film_id is the joined film_actor's column, not the alias.
+			// ClickHouse groups by the alias: see #1635.
+			name: "unique-join-group-by-joined-col-alias",
+			in:   `@sakila | .actor | .actor_id | unique | join(.film_actor, .actor_id) | group_by(.film_id) | max(.actor.actor_id):film_id, count`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 997,
+		},
+		{
+			// The first SELECT renames C, whose name differs from c only in
+			// case: its ORDER BY sorts on C's expression.
+			name:         "group-by-order-by-case-only-alias-range",
+			in:           `@sakila | .payment | .customer_id:c, sum(.amount):C | group_by(.customer_id) | order_by(.C-) | .[0:3] | .c`,
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "526"), assertSinkCellString(2, 0, "144")},
+		},
+		{
+			// The subquery doesn't join, so it doesn't rename first_name: the
+			// where stays with the projection, which can read last_name.
+			name:         "unique-qualified-project-where",
+			in:           `@sakila | .actor | unique | .actor.first_name | where(.first_name == "NICK" && .last_name == "WAHLBERG")`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "NICK")},
+		},
+		{
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",
