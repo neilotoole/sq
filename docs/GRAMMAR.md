@@ -368,21 +368,25 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 (expr)                     -- parens (tightest)
 selector / literal / arg
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
-||                          -- logical-or (see note below)
+||                          -- logical OR (see note below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
 <  <=  >  >=
 ==  !=
-&&                          -- logical-and
+&&                          -- logical AND
 func(...)                   -- function call
 ```
 
-**Watch out:** in SLQ, `||` means logical-or, **not** SQL string
-concatenation. Its grammar alternative is ordered before the multiplicative
-and additive alternatives as shown above, but the AST renderer emits infix
-SQL without preserving this ladder. The target database's operator
-precedence therefore applies to the rendered SQL.
+**Watch out:** in SLQ, `||` means logical OR, **not** SQL string
+concatenation. Its grammar alternative comes before every other binary
+operator, including `==` and `&&`, so the parse tree groups
+`.a == 1 || .b == 2` as `(.a == (1 || .b)) == 2`. Results are still
+correct, because the renderer emits the expression flat, adding only the
+parentheses the user wrote: `"a" = 1 OR "b" = 2`. The target database's
+operator precedence then applies. Code that inspects the structure of an
+`expr` parse tree, or of the AST built from it, sees the grammar's grouping,
+not the database's.
 
 ## Working with the grammar
 

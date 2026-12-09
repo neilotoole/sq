@@ -522,20 +522,21 @@ exprElement: expr (alias)?;
 //     3.  literal              -- number / string / bool / null
 //     4.  arg                  -- $param reference
 //     5.  unary  -x  +x  ~x  !x
-//     6.  ||                   -- logical-or (see note below)
+//     6.  ||                   -- logical OR (see note below)
 //     7.  *  /  %
 //     8.  +  -
 //     9.  <<  >>  &            -- bitwise
 //     10. <  <=  >  >=
 //     11. ==  !=
-//     12. &&                   -- logical-and
+//     12. &&                   -- logical AND
 //     13. func                 -- function call
 //
-// IMPORTANT: `||` is logical-or, matching the user documentation; it is
-// not SQL string concatenation. Its grammar alternative currently appears
-// before the multiplicative and additive alternatives as shown above, but
-// rendering emits infix SQL without preserving this ladder, so the target
-// database's precedence applies to the rendered expression.
+// IMPORTANT: `||` is logical OR, matching the user documentation; it is
+// not SQL string concatenation. Its alternative comes before every other
+// binary operator, including `==` and `&&`, so `.a == 1 || .b == 2` parses
+// as `(.a == (1 || .b)) == 2`. The renderer emits the expression flat,
+// adding only the parentheses the user wrote (`"a" = 1 OR "b" = 2`), so the
+// target database's precedence applies and results are correct.
 expr:
 	'(' expr ')'
 	| selector
