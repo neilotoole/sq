@@ -34,6 +34,7 @@ cases=(
   apt-older-sq
   apt-newer-sq
   apt-other-sq
+  apt-other-sq-unpacked
   apt-repo-down
   yum-fedora
   yum-rocky-9
@@ -88,23 +89,27 @@ check_sq() {
 }
 
 # Install, check, then run install.sh again: a rerun must succeed and leave
-# the same sq.
+# the same sq. The first run'"'"'s output is kept in /tmp/install.log.
 install_twice() {
   echo "--- install"
-  run_install || fail "install.sh: exit $?"
+  run_install > /tmp/install.log 2>&1 && st=0 || st=$?
+  cat /tmp/install.log
+  [ "$st" -eq 0 ] || fail "install.sh: exit $st"
   check_sq
   echo "--- rerun"
   run_install || fail "install.sh rerun: exit $?"
   check_sq
 }
 
-# install.sh must fail without installing anything.
+# install_must_fail PATTERN: install.sh must fail, with output matching the
+# extended regex PATTERN, so that it fails for the reason the case is about.
 install_must_fail() {
   echo "--- install (must fail)"
-  if run_install; then
-    fail "install.sh succeeded"
-  fi
-  ok "install.sh failed"
+  run_install > /tmp/install.log 2>&1 && st=0 || st=$?
+  cat /tmp/install.log
+  [ "$st" -ne 0 ] || fail "install.sh succeeded"
+  grep -Eq "$1" /tmp/install.log || fail "install.sh failed, but its output doesn'"'"'t match: $1"
+  ok "install.sh failed: $(grep -Eo "$1" /tmp/install.log | head -n 1)"
 }
 '
 
@@ -162,43 +167,63 @@ ok "apt-get upgrade kept sq"
   apt-newer-sq)
     # Our .deb with a version newer than our repo's, as when a release .deb is
     # installed before the repo has it. install.sh must keep it, and a later
-    # apt-get upgrade must not replace it with Sequoia, whose version (1.3.1
-    # on Debian 13) is higher still. Hence 0.99.0, between the two.
+    # apt-get upgrade must not replace it with Sequoia. That needs Sequoia's
+    # version to be higher than ours too (1.3.1 on Debian 13), else apt has
+    # nothing to upgrade to and the case tests nothing, so check that first.
+    # The relabeled version, e.g. 0.56.0+test1, is just above the release.
     image=debian:stable
     sq_want=latest
     script="$deb_helpers"'
+ver="${SQ_WANT#v}+test1"
+seq_ver=$(apt-cache policy sq | awk "/Candidate:/ { print \$2 }")
+dpkg --compare-versions "$seq_ver" gt "$ver" || fail "Sequoia ($seq_ver) is not newer than $ver"
 get_deb "$SQ_WANT" /tmp/sq.deb
 dpkg-deb -R /tmp/sq.deb /tmp/deb
-sed -i "s/^Version: .*/Version: 0.99.0/" /tmp/deb/DEBIAN/control
-dpkg-deb -b /tmp/deb /tmp/sq-0.99.deb > /dev/null
-apt-get install -y -qq /tmp/sq-0.99.deb > /dev/null
+sed -i "s/^Version: .*/Version: $ver/" /tmp/deb/DEBIAN/control
+dpkg-deb -b /tmp/deb /tmp/sq-relabeled.deb > /dev/null
+apt-get install -y -qq /tmp/sq-relabeled.deb > /dev/null
+ok "installed sq $ver; Sequoia is $seq_ver"
 install_twice
 apt-get upgrade -y -qq > /dev/null
 got=$(dpkg-query -W -f="\${Version} \${Homepage}" sq)
-[ "$got" = "0.99.0 https://sq.io" ] || fail "after apt-get upgrade, sq is: $got"
+[ "$got" = "$ver https://sq.io" ] || fail "after apt-get upgrade, sq is: $got"
 ok "apt-get upgrade kept sq $got"
 '
     ;;
-  apt-other-sq)
+  apt-other-sq | apt-other-sq-unpacked)
+    # Sequoia installed, or only unpacked (as after an interrupted install):
+    # install.sh must stop before it changes any apt config.
     image=debian:stable
+    if [ "$test_case" = apt-other-sq ]; then
+      setup='apt-get install -y -qq sq > /dev/null'
+    else
+      setup='(cd /tmp && apt-get download -qq sq && dpkg --unpack sq_*.deb > /dev/null)'
+    fi
     script='
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq sq > /dev/null
-before=$(dpkg-query -W -f="\${Version} \${Homepage}" sq)
-install_must_fail
-[ "$(dpkg-query -W -f="\${Version} \${Homepage}" sq)" = "$before" ] || fail "Sequoia changed"
-[ ! -e /etc/apt/sources.list.d/sq.list ] || fail "sq.list was written"
-[ ! -e /etc/apt/preferences.d/sq ] || fail "apt pin was written"
-ok "Sequoia $before kept, apt config unchanged"
+apt-get update -qq
+'"$setup"'
+before=$(dpkg-query -W -f="\${db:Status-Status} \${Version} \${Homepage}" sq)
+ok "Sequoia: $before"
+install_must_fail "A different sq package is installed"
+[ "$(dpkg-query -W -f="\${db:Status-Status} \${Version} \${Homepage}" sq)" = "$before" ] || fail "Sequoia changed"
+for f in /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /usr/share/keyrings/sq.gpg; do
+  [ ! -e "$f" ] || fail "$f was written"
+done
+ok "Sequoia kept, apt config unchanged"
 '
     ;;
   apt-repo-down)
+    # The key download works, but apt can'"'"'t reach our repo: apt update then
+    # only warns, and Debian'"'"'s own sq (Sequoia) is still installable. An apt
+    # proxy on a closed port blocks apt.fury.io for apt alone; curl ignores it.
     image=debian:stable
-    docker_args=(--add-host apt.fury.io:127.0.0.1)
     script='
-install_must_fail
+echo "Acquire::https::Proxy::apt.fury.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-fury
+install_must_fail "The sq package isn.t available from https://apt.fury.io/neilotoole"
+[ -s /usr/share/keyrings/sq.gpg ] || fail "the key download didn'"'"'t work, so the case tests nothing"
 if [ "$(dpkg-query -W -f="\${db:Status-Status}" sq 2> /dev/null || true)" = installed ]; then
-  fail "an sq package was installed"
+  fail "an sq package was installed: $(dpkg-query -W -f="\${Version} \${Homepage}" sq)"
 fi
 ok "no sq package installed"
 '
@@ -211,8 +236,13 @@ ok "no sq package installed"
       yum-amazonlinux) image=amazonlinux:2023 ;;
     esac
     sq_want=latest
+    # The packages aren't signed (gpgcheck=0), so yum imports our key only to
+    # check the repo metadata's signature (repo_gpgcheck=1). The import line
+    # shows that check ran. 0x227C47D1 is the fury.io key's ID.
     script='
 install_twice
+grep -Eq "Importing (OpenPGP|GPG) key 0x227C47D1" /tmp/install.log || fail "yum didn'"'"'t import our key: repo metadata not verified"
+ok "repo metadata verified with key 0x227C47D1"
 if rpm -q sequoia-sq > /dev/null; then fail "sequoia-sq was installed"; fi
 ok "$(rpm -q sq) installed"
 '
@@ -222,7 +252,7 @@ ok "$(rpm -q sq) installed"
     script='
 dnf install -y -q sequoia-sq > /dev/null
 before=$(rpm -q sequoia-sq)
-install_must_fail
+install_must_fail "conflicts with file from package sequoia-sq"
 [ "$(rpm -q sequoia-sq)" = "$before" ] || fail "sequoia-sq changed"
 ok "$before kept"
 '
@@ -231,7 +261,7 @@ ok "$before kept"
     image=fedora:latest
     docker_args=(--add-host yum.fury.io:127.0.0.1)
     script='
-install_must_fail
+install_must_fail "No match for argument: sq"
 for p in sq sequoia-sq; do
   if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
 done

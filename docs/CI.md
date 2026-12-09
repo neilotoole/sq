@@ -523,16 +523,21 @@ one leg per case, so adding a case to the script adds a leg.
 Each case starts from a fresh container and runs `install.sh` as a user would
 (`/bin/sh -c "$(...)"`). A case that installs `sq` runs it twice, and checks that both runs
 succeed and that `sq version` reports the latest release; Void and Nix only check that `sq` runs,
-as in `test-install`. The cases cover:
+as in `test-install`. A case where `install.sh` must fail also checks its output for the expected
+error, so it can't pass by failing for some other reason. The cases cover:
 
-- Every package manager path: apt (Ubuntu, Ubuntu 22.04, Debian), yum (Fedora, Rocky 9 and 8,
-  Amazon Linux 2023), apk, pacman, yay, xbps and Nix.
+- Each package manager path except Homebrew and paru: apt (Ubuntu, Ubuntu 22.04, Debian), yum
+  (Fedora, Rocky 9 and 8, Amazon Linux 2023), apk, pacman, yay, xbps, and Nix through `nix-env`
+  (not `nix profile`, which flake-only installs use).
+- The yum cases check that yum imported our key, which it does only to verify the repo metadata's
+  signature (`repo_gpgcheck`). No case serves a bad signature.
 - An older and a newer release `.deb` already installed: `install.sh` upgrades the older and keeps
   the newer, and a later `apt-get upgrade` doesn't replace either with Sequoia.
-- Sequoia, the distros' own `sq`, already installed (Debian, Fedora): `install.sh` fails and
-  leaves it alone.
-- fury.io unreachable (Debian, Fedora): `install.sh` fails and installs nothing, Sequoia
-  included.
+- Sequoia, the distros' own `sq`, already installed (Debian, Fedora), or only unpacked (Debian):
+  `install.sh` fails and leaves it alone, and on Debian writes no apt config.
+- Our repo unreachable: on Debian, `apt.fury.io` blocked for apt but not for the key download,
+  where `apt update` only warns; on Fedora, `yum.fury.io` blocked. `install.sh` fails and installs
+  nothing, Sequoia included.
 
 The cases install from the real package repos, not from this checkout's build. So they also
 catch a change on the repos' side, which is what the weekly run is for. Right after a release,
