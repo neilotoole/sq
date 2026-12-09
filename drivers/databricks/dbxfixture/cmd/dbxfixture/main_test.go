@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,10 @@ const (
 )
 
 func TestCheckEnv(t *testing.T) {
+	// Valid locations whose masked text would not be the token sent.
+	upperScheme := "DATABRICKS" + strings.TrimPrefix(testLoc, "databricks")
+	encodedToken := strings.Replace(testLoc, "token:d", "token:%64", 1)
+
 	testCases := []struct {
 		name     string
 		val      string
@@ -32,6 +37,9 @@ func TestCheckEnv(t *testing.T) {
 		{name: "ci_bare_fragment", val: testLoc + "#", args: []string{"check-env", "--ci"}, wantCode: 1},
 		{name: "ci_trailing_newline", val: testLoc + "\n", args: []string{"check-env", "--ci"}, wantCode: 1},
 		{name: "ci_leading_space", val: " " + testLoc, args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "ci_upper_scheme", val: upperScheme, args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "ci_encoded_token", val: encodedToken, args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "encoded_token", val: encodedToken, args: []string{"check-env"}, wantCode: 0},
 		{name: "extra_arg", val: testLoc, args: []string{"check-env", "x"}, wantCode: 2},
 	}
 

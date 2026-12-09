@@ -387,7 +387,8 @@ against a real workspace instead, using the fixture in
   `if: always()` step. A failed drop is a warning, not a failure: the next run's sweep removes
   any `sq_test_run_*` catalog older than its age threshold.
 - **Steps:** mask the bare access token (`::add-mask::`), build the `dbxfixture` command,
-  `check-env --ci` (fails on an empty, malformed or query-bearing secret), sweep, test, drop.
+  `check-env --ci` (fails on an empty, malformed or query-bearing secret, or one whose token is
+  not exactly the masked text), sweep, test, drop.
   A failed sweep, like a failed drop, is a warning, so it never blocks the tests. Each step has its
   own timeout, and the job's (50 minutes) exceeds their sum, so a slow step
   cannot pre-empt the drop.

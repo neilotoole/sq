@@ -68,9 +68,6 @@ type Fixture struct {
 	sweepAge     time.Duration
 	sweepTimeout time.Duration
 
-	// dropTimeout bounds dropping a run catalog whose build failed.
-	dropTimeout time.Duration
-
 	// parallelism is how many statements run at once.
 	parallelism int
 }
@@ -107,7 +104,6 @@ func newFixture(cfg *Config, be backend) (*Fixture, error) {
 		buildTimeout: 7 * time.Minute,
 		sweepAge:     6 * time.Hour,
 		sweepTimeout: time.Minute,
-		dropTimeout:  time.Minute,
 		parallelism:  8,
 	}, nil
 }
@@ -121,19 +117,20 @@ func (f *Fixture) CatalogName() string {
 	return RunCatalogName()
 }
 
-// ensureMu serializes Fixture.Ensure calls within the process. The lock
+// ensureSem serializes Fixture.Ensure calls within the process. The lock
 // file is per process (it records the PID), so it cannot order two callers
-// in the same process: without ensureMu, a second caller could take a run
-// catalog that the first is still building for an interrupted build.
-var ensureMu sync.Mutex
+// in the same process: without ensureSem, a second caller could take a run
+// catalog that the first is still building for an interrupted build. It is
+// a channel, not a mutex, so that a waiting caller can give up when its ctx
+// ends.
+var ensureSem = make(chan struct{}, 1)
 
 // Ensure returns the Sakila catalog and schema, building the catalog if it
 // does not exist. If the catalog exists but is not the fixture's, was built
 // from different Sakila SQL, or is an abandoned build, Ensure returns an
 // error and changes nothing. If another process is building a pinned
 // catalog, Ensure waits for it. A run catalog found mid-build is an error:
-// only this host builds it, so its build failed or was interrupted. A run
-// catalog whose own build fails is dropped.
+// only this host builds it, so its build failed or was interrupted.
 //
 // After a successful Ensure, run catalogs older than 6 hours are swept.
 // Ensure is safe for concurrent use.
@@ -155,11 +152,15 @@ func (f *Fixture) Ensure(ctx context.Context) (catalog, schema string, err error
 	return name, Schema, nil
 }
 
-// ensureExclusive runs ensureLocked holding ensureMu and the catalog's lock
-// file.
+// ensureExclusive runs ensureLocked holding ensureSem and the catalog's
+// lock file.
 func (f *Fixture) ensureExclusive(ctx context.Context, name string) error {
-	ensureMu.Lock()
-	defer ensureMu.Unlock()
+	select {
+	case ensureSem <- struct{}{}:
+	case <-ctx.Done():
+		return errz.Err(ctx.Err())
+	}
+	defer func() { <-ensureSem }()
 
 	lf, err := lockfile.New(filepath.Join(f.lockDir, "sq-test-dbx-"+name+".lock"))
 	if err != nil {
@@ -248,29 +249,22 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 
 // createAndBuild creates catalog name with a building marker and builds it,
 // all under the build deadline. It reports created false, with a nil error,
-// if the catalog already exists. If the build of a run catalog fails, the
-// catalog is dropped: run names are never reused, so nothing else can be
-// using it. A pinned catalog stays marked as building.
+// if the catalog already exists. A failed build leaves the catalog marked as
+// building, so that the other test processes of the invocation, which share
+// a run catalog's name, fail fast on it instead of rebuilding it.
 func (f *Fixture) createAndBuild(ctx context.Context, name string) (created bool, err error) {
-	bctx, cancel := context.WithTimeout(ctx, f.buildTimeout)
+	ctx, cancel := context.WithTimeout(ctx, f.buildTimeout)
 	defer cancel()
 
 	comment := buildingComment(f.now())
-	err = f.be.createCatalog(bctx, name, comment)
+	err = f.be.createCatalog(ctx, name, comment)
 	if errors.Is(err, errCatalogExists) {
 		return false, nil
 	}
-	if err == nil {
-		err = f.build(bctx, name, comment)
+	if err != nil {
+		return true, err
 	}
-	if err != nil && strings.HasPrefix(name, runCatalogPref) {
-		dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), f.dropTimeout)
-		if derr := f.Drop(dctx, name); derr != nil {
-			f.log.Warn("Drop failed run catalog", "catalog", name, "error", Redact(derr))
-		}
-		dcancel()
-	}
-	return true, err
+	return true, f.build(ctx, name, comment)
 }
 
 // build runs the build stages in catalog name, which this process has just

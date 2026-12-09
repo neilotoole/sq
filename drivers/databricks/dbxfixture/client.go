@@ -11,6 +11,9 @@ package dbxfixture
 //   - A statement submitted with wait_timeout "0s" returns its statement ID
 //     in about 0.25 s, with state PENDING.
 //   - Canceling a statement that already finished returns HTTP 200.
+//   - GET of a missing statement returns HTTP 404 with error_code NOT_FOUND
+//     (observed 2026-12-09); an unknown endpoint returns HTTP 404 with an
+//     empty body.
 //   - The catalog list pages with next_page_token.
 
 import (
@@ -87,14 +90,14 @@ func newClient(cfg *Config, hc *http.Client) *client {
 	hc2 := *hc
 	hc2.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	hc = &hc2
-	host := cfg.Host
-	if cfg.Port != "" && cfg.Port != "443" {
-		host = net.JoinHostPort(cfg.Host, cfg.Port)
+	port := cfg.Port
+	if port == "" {
+		port = "443"
 	}
 	return &client{
 		cfg:           cfg,
 		hc:            hc,
-		baseURL:       "https://" + host,
+		baseURL:       "https://" + net.JoinHostPort(cfg.Host, port),
 		pollEvery:     time.Second,
 		submitTimeout: time.Minute,
 		drainTimeout:  30 * time.Second,
@@ -427,9 +430,11 @@ func isCatalogNotFound(err error) bool {
 }
 
 // isStatementGone reports whether err says the statement no longer exists.
+// Any other 404 (a wrong endpoint answers with an empty body) is a real
+// error: it cannot confirm that the statement finished.
 func isStatementGone(err error) bool {
 	ae, ok := errors.AsType[*apiError](err)
-	return ok && ae.Status == http.StatusNotFound
+	return ok && ae.Status == http.StatusNotFound && ae.Code == "NOT_FOUND"
 }
 
 // get performs a GET, retrying on network errors and on HTTP 429 and 5xx.
@@ -490,6 +495,9 @@ func (c *client) do(ctx context.Context, method, path string, body, out any) err
 
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errz.Wrapf(ctxErr, "%s %s: read response", method, redactPath(path))
+		}
 		return errz.Errorf("%s %s: read response: %s", method, redactPath(path), c.cfg.Redact(err.Error()))
 	}
 

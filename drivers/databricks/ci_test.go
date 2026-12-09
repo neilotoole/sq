@@ -118,16 +118,19 @@ func (db *sakilaDB) query(t *testing.T, q string) [][]string {
 	return out
 }
 
-// testContext returns a context that ends two minutes before the test
-// binary's deadline, so that a statement stuck on the warehouse is canceled
-// on the server, and cleanups still run, before "go test -timeout" kills
-// the process.
+// testContext returns a context that ends before the test binary's
+// deadline, so that a statement stuck on the warehouse is canceled on the
+// server, and cleanups still run, before "go test -timeout" kills the
+// process. The margin is 3 minutes (a statement's submit, its cancel and
+// drain, then a cleanup statement), or a quarter of the time left if that
+// is less, so that a short -timeout still leaves time to run.
 func testContext(t *testing.T) context.Context {
 	t.Helper()
 	ctx := context.Background()
 	if dl, ok := t.Deadline(); ok {
+		margin := min(3*time.Minute, time.Until(dl)/4)
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, dl.Add(-2*time.Minute))
+		ctx, cancel = context.WithDeadline(ctx, dl.Add(-margin))
 		t.Cleanup(cancel)
 	}
 	return ctx

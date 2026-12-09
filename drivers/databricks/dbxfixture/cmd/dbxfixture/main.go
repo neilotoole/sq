@@ -29,6 +29,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
+// maskPrefix is what the CI workflow strips from the envar to find the text
+// to mask.
+const maskPrefix = "databricks://token:"
+
 // cmdTimeout bounds the drop and sweep commands, below the 3-minute timeout
 // of their CI steps, so a slow API yields an error the step can report, not
 // a killed step.
@@ -147,6 +151,16 @@ func checkEnv(ci bool) error {
 	}
 	if ci && cfg.HasQuery() {
 		return errz.Errorf("envar {%s} must have no query string in CI", dbxfixture.EnvVar)
+	}
+	if ci {
+		// The workflow masks the text between this prefix and the "@". It
+		// must be exactly the token the client sends, so the prefix must be
+		// lowercase and the token not percent-encoded.
+		rest, ok := strings.CutPrefix(val, maskPrefix)
+		if raw, _, _ := strings.Cut(rest, "@"); !ok || raw != cfg.Token {
+			return errz.Errorf("envar {%s} must begin with %s and hold the token unencoded in CI",
+				dbxfixture.EnvVar, maskPrefix)
+		}
 	}
 	return nil
 }

@@ -78,7 +78,9 @@ jobs:
         run: |
           # Fails on an empty secret (an unavailable secret reads as empty),
           # a malformed one, or one with a query string or fragment, since
-          # the test step appends the catalog.
+          # the test step appends the catalog. Also fails unless the masked
+          # text above is exactly the token sent: a lowercase prefix and an
+          # unencoded token.
           "$RUNNER_TEMP/dbxfixture" check-env --ci
 
       - name: Sweep old run catalogs

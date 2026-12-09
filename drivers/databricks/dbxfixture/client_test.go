@@ -419,6 +419,48 @@ func TestExecStatementGoneDuringCleanup(t *testing.T) {
 	require.NotErrorIs(t, err, errCleanupFailed, "a statement that is gone is finished")
 }
 
+// TestExecOtherNotFoundDuringCleanup checks that a 404 other than the
+// statement's own NOT_FOUND, such as a wrong endpoint, does not confirm that
+// a canceled statement finished.
+func TestExecOtherNotFoundDuringCleanup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	api := &fakeAPI{
+		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
+			writeJSON(w, http.StatusOK, stmtJSON("s6", statePending, nil))
+		},
+		onPoll: func(_ string, n int) map[string]any {
+			if n == 1 {
+				cancel()
+				return stmtJSON("s6", stateRunning, nil)
+			}
+			return map[string]any{"_status": http.StatusNotFound, "error_code": "ENDPOINT_NOT_FOUND"}
+		},
+	}
+	c := newTestClient(t, api)
+
+	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, errCleanupFailed)
+}
+
+// TestResponseBodyDeadline checks that a deadline hit while reading a
+// response body keeps its identity.
+func TestResponseBodyDeadline(t *testing.T) {
+	stop := make(chan struct{})
+	defer close(stop)
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{"))
+		w.(http.Flusher).Flush()
+		<-stop // Stall the rest of the body.
+	}))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := c.getCatalog(ctx, "sq_test_x")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 func TestNoRedirects(t *testing.T) {
 	var submits atomic.Int32
 	mux := http.NewServeMux()

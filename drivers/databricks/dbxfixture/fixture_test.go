@@ -720,9 +720,10 @@ func TestRunGroupsStoppedBeforeStart(t *testing.T) {
 	require.Zero(t, be.submits.Load())
 }
 
-// TestEnsureRunCatalogFailedBuildDropped checks that a run catalog whose
-// own build fails is dropped, unlike a pinned one (TestEnsureStatementFailure).
-func TestEnsureRunCatalogFailedBuildDropped(t *testing.T) {
+// TestEnsureRunCatalogFailedBuildKept checks that a run catalog whose build
+// fails stays marked as building, so that a sibling test process of the same
+// invocation, which shares its name, fails fast instead of rebuilding it.
+func TestEnsureRunCatalogFailedBuildKept(t *testing.T) {
 	be := newFakeBackend()
 	f := newRunTestFixture(t, be)
 	be.execHook = func(_ context.Context, stmt string) error {
@@ -734,8 +735,37 @@ func TestEnsureRunCatalogFailedBuildDropped(t *testing.T) {
 
 	_, _, err := f.Ensure(context.Background())
 	require.ErrorContains(t, err, "quota exceeded")
-	require.NotContains(t, be.catalogs, testRunCatalog)
-	require.Contains(t, be.mutations(), "delete "+testRunCatalog)
+	require.Equal(t, markerBuilding, parseMarker(be.catalogs[testRunCatalog].Comment).state)
+	require.NotContains(t, be.mutations(), "delete "+testRunCatalog)
+
+	sibling := newRunTestFixture(t, be)
+	sibling.lockDir = f.lockDir
+	_, _, err = sibling.Ensure(context.Background())
+	require.ErrorContains(t, err, "build failed or was interrupted")
+	var creates int
+	for _, call := range be.callLog() {
+		if strings.HasPrefix(call, "create ") {
+			creates++
+		}
+	}
+	require.Equal(t, 1, creates, "the sibling must not rebuild the catalog")
+}
+
+// TestEnsureWaitHonorsContext checks that a caller waiting for another
+// Ensure in the same process returns when its ctx ends.
+func TestEnsureWaitHonorsContext(t *testing.T) {
+	be := newFakeBackend()
+	f := newTestFixture(t, be)
+	ensureSem <- struct{}{} // Another Ensure is running.
+	defer func() { <-ensureSem }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, _, err := f.Ensure(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), time.Second)
+	require.Empty(t, be.callLog())
 }
 
 // TestEnsureConcurrentCallers checks that concurrent Ensure calls in one
