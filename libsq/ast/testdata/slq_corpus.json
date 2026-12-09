@@ -1076,6 +1076,10 @@
     "result": "line 2, col 1: unexpected whitespace before '.b'"
   },
   {
+    "query": "@q | .a )",
+    "result": "line 1, col 9: unexpected ')'"
+  },
+  {
     "query": "@q | .a .b",
     "result": "line 1, col 9: unexpected whitespace before '.b'"
   },
@@ -3022,6 +3026,14 @@
   {
     "query": "@x | .abcd: \"a\tb\"",
     "result": "line 1, col 13: unexpected whitespace before '\"a\tb\"'"
+  },
+  {
+    "query": "@x | .abcd: \"a\rb\nc\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\rb\nc\"'"
+  },
+  {
+    "query": "@x | .abcd: \"a\rb\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\rb\"'"
   },
   {
     "query": "@x | .a )",

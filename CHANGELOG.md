@@ -135,6 +135,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   stops, so the caret lines up after a tab, or under one, whatever the terminal's tab width. A
   control character in the echoed query, such as a carriage return inside a line, a backspace or
   an escape, is shown as a symbol, such as `␍`, instead of moving the cursor or coloring the text.
+- [#1648]: The one-line summary of an SLQ syntax error shows a control character in the offending
+  text as a symbol too, as the echoed query does, and so does the message above the stack trace
+  with `--error.stack`. A carriage return no longer sends the cursor back to overwrite
+  `sq: syntax error`, a line feed no longer splits the summary, and an escape no longer starts a
+  control sequence.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2192,6 +2197,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1648]: https://github.com/neilotoole/sq/issues/1648
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
