@@ -11,16 +11,17 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// Oracle error codes used by Wrap and HasErrCode. Wrap maps only
-// ErrCodeTableNotFound to driver.NotExistError: ErrCodeInvalidIdentifier is
-// usually about a column, not a table.
+// Oracle error codes used by Wrap and HasErrCode. Wrap maps
+// ErrCodeTableNotFound and ErrCodeNotAllowedHere to driver.NotExistError, but
+// not ErrCodeInvalidIdentifier, which is usually about a column, not a table.
 const (
 	ErrCodeTableNotFound     = 942 // ORA-00942: table or view does not exist
 	ErrCodeInvalidIdentifier = 904 // ORA-00904: invalid identifier
 
 	// ErrCodeNotAllowedHere is ORA-04044: procedure, function, package, or
 	// type is not allowed here. A query gets it for a name, in place of a
-	// table, that resolves to such an object.
+	// table, that resolves to such an object, such as the public synonym JOB
+	// for a type: there's no table of that name.
 	ErrCodeNotAllowedHere = 4044
 )
 
@@ -42,7 +43,7 @@ func Wrap(err error) error {
 		return nil
 	}
 
-	if IsErrTableNotExist(err) {
+	if IsErrTableNotExist(err) || HasErrCode(err, ErrCodeNotAllowedHere) {
 		return driver.NewNotExistError(err, "")
 	}
 

@@ -6,8 +6,6 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/neilotoole/sq/drivers/oracle/orshared"
-	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
@@ -54,12 +52,8 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 
 	md, err := getObjectMetadata(ctx, g.db, tblName)
 	// The lookup searches the user's own tables and views, not the source's
-	// override, nor synonyms. A query fails with ORA-04044 for a name that
-	// isn't a table or view, such as the public synonym JOB for a type: there's
-	// no table of that name either.
-	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err, func(err error) bool {
-		return errz.Has[*driver.NotExistError](err) || hasErrCode(err, orshared.ErrCodeNotAllowedHere)
-	})
+	// override, nor synonyms.
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 }
 
 // SourceMetadata implements driver.Grip.

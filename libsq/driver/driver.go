@@ -444,11 +444,14 @@ func NewNotExistError(err error, name string) error {
 //     and a plain error is returned.
 //   - If the query fails otherwise, its error is returned.
 //
-// Otherwise lookupErr is returned unchanged. The isNotExist func reports
-// whether the query's error, wrapped by drvr's ErrWrapFunc, means that the
-// table doesn't exist. If it's nil, the error must be a NotExistError.
+// Otherwise lookupErr is returned unchanged. The query fails as not found if
+// its error, wrapped by drvr's ErrWrapFunc, is a NotExistError.
+//
+// The query can't tell a missing table from a view whose table is missing,
+// which also fails as not found. So the driver's lookup should search where
+// a query does, and find such a view.
 func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *source.Source,
-	tblName string, lookupErr error, isNotExist func(error) bool,
+	tblName string, lookupErr error,
 ) error {
 	if !errz.Has[*NotExistError](lookupErr) {
 		return lookupErr
@@ -457,10 +460,6 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 		// A catalog without a schema can't be rendered as a qualified name.
 		return errz.New(lookupErr.Error(), errz.Skip(1))
 	}
-	if isNotExist == nil {
-		isNotExist = errz.Has[*NotExistError]
-	}
-
 	tbl := tablefq.T{Catalog: src.Catalog, Schema: src.Schema, Table: tblName}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
 	rows, err := db.QueryContext(ctx, query)
@@ -474,7 +473,7 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 	switch err = drvr.ErrWrapFunc()(err); {
 	case err == nil:
 		return errz.Errorf("metadata of {%s} not found, but it can be queried", tblName)
-	case isNotExist(err):
+	case errz.Has[*NotExistError](err):
 		return lookupErr
 	default:
 		return err

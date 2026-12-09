@@ -17,11 +17,10 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestTableMetadata_SchemaOverride verifies that TableMetadata doesn't return
-// a driver.NotExistError when the source has a schema override. The lookup
-// searches the default schema, not the override, so a table that exists only
-// in the override schema isn't found there, and isn't missing either: a query
-// against the source, which applies the override, finds it.
+// TestTableMetadata_SchemaOverride verifies that TableMetadata searches the
+// source's schema override, as a query against the source does. DuckDB
+// ignores case in a schema name, so "REPORTING" names the schema reporting
+// too.
 func TestTableMetadata_SchemaOverride(t *testing.T) {
 	dbPath := filepath.Join(tu.TempDir(t), "override.duckdb")
 	rawDB, err := sql.Open("duckdb", dbPath)
@@ -32,27 +31,64 @@ func TestTableMetadata_SchemaOverride(t *testing.T) {
 	require.NoError(t, rawDB.Close())
 
 	th := testh.New(t)
+	for i, override := range []string{"reporting", "REPORTING"} {
+		src := &source.Source{
+			Handle:   "@override_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + dbPath,
+			Schema:   override,
+		}
+		th.Add(src)
+
+		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
+		require.NoError(t, err, "override %q", override)
+		require.Equal(t, "reporting.orders", md.FQName)
+	}
+
+	// Without the override, the table isn't in the default schema.
 	src := &source.Source{
-		Handle:   "@override",
+		Handle:   "@no_override",
 		Type:     drivertype.DuckDB,
 		Location: "duckdb://" + dbPath,
-		Schema:   "reporting",
 	}
 	th.Add(src)
-
-	md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
-	require.Error(t, err)
-	require.Nil(t, md)
-	require.False(t, errz.Has[*driver.NotExistError](err),
-		"with a schema override, not found in the default schema isn't NotExistError")
-
-	// Without the override, the same lookup is authoritative.
-	src2 := src.Clone()
-	src2.Handle = "@no_override"
-	src2.Schema = ""
-	th.Add(src2)
-	_, err = openReadOnly(t, th, src2).TableMetadata(th.Context, "orders")
+	_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
 	require.True(t, errz.Has[*driver.NotExistError](err))
+}
+
+// TestTableMetadata_BrokenView verifies that TableMetadata doesn't return a
+// driver.NotExistError for a view whose table was dropped. Reading the view
+// fails because its table doesn't exist, but the view does, so sq diff
+// mustn't treat it as absent. The view is tested in the default schema, and
+// in a schema override.
+func TestTableMetadata_BrokenView(t *testing.T) {
+	dbPath := filepath.Join(tu.TempDir(t), "broken_view.duckdb")
+	rawDB, err := sql.Open("duckdb", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.ExecContext(context.Background(), `CREATE SCHEMA reporting;
+CREATE TABLE main.base (id INTEGER);
+CREATE VIEW main.v AS SELECT * FROM main.base;
+DROP TABLE main.base;
+CREATE TABLE reporting.base (id INTEGER);
+CREATE VIEW reporting.v AS SELECT * FROM reporting.base;
+DROP TABLE reporting.base`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	th := testh.New(t)
+	for i, override := range []string{"", "reporting"} {
+		src := &source.Source{
+			Handle:   "@broken_view_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + dbPath,
+			Schema:   override,
+		}
+		th.Add(src)
+
+		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "v")
+		require.Error(t, err, "override %q", override)
+		require.False(t, errz.Has[*driver.NotExistError](err), "override %q: %v", override, err)
+	}
 }
 
 // openReadOnly opens src read-only. The tests in this file open the same file

@@ -795,14 +795,79 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
-	schemaName, err := g.drvr.CurrentSchema(ctx, g.db)
+	schemaName, err := g.lookupSchema(ctx)
 	if err != nil {
 		return nil, err
 	}
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName)
-	// The lookup searches the current schema, not the source's override, and
-	// only the catalog's tables and views, not internal views.
-	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err, nil)
+	// The lookup searches only the catalog's tables and views, not internal
+	// views, and with a catalog override, the current catalog.
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+}
+
+// lookupSchema returns the schema that TableMetadata searches: the source's
+// schema override, as a query against the source applies it, or else the
+// current schema. The metadata queries are scoped to the current catalog, so
+// with a catalog override, it's the current schema, and ConfirmNotExist
+// applies the overrides.
+func (g *grip) lookupSchema(ctx context.Context) (string, error) {
+	if g.src.Schema == "" || g.src.Catalog != "" {
+		return g.drvr.CurrentSchema(ctx, g.db)
+	}
+
+	// The metadata queries match the schema name exactly, but DuckDB ignores
+	// case in an identifier, so find the name as the catalog spells it.
+	rows, err := g.db.QueryContext(ctx,
+		`SELECT schema_name FROM duckdb_schemas() WHERE database_name = current_database()`)
+	if err != nil {
+		return "", errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	var match string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return "", errw(err)
+		}
+		if name == g.src.Schema {
+			return name, nil
+		}
+		if match == "" && identEqualFold(name, g.src.Schema) {
+			match = name
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return "", errw(err)
+	}
+	if match == "" {
+		// No such schema: the lookup doesn't find the table, and neither
+		// does a query.
+		return g.src.Schema, nil
+	}
+	return match, nil
+}
+
+// identEqualFold reports whether a and b name the same identifier. DuckDB
+// ignores case in an identifier, even a quoted one, but only in ASCII
+// letters: unlike strings.EqualFold, "ä" and "Ä" differ.
+func identEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
 
 // Close implements driver.Grip. Subsequent calls are no-op and return the

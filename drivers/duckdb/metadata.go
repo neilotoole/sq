@@ -418,7 +418,7 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 }
 
 // getTableMetadata returns metadata for a single named table in db.
-func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName string) (_ *metadata.Table, err error) {
 	tbl := &metadata.Table{
 		Name:   tblName,
 		FQName: schemaName + "." + tblName,
@@ -436,7 +436,7 @@ LIMIT 1`
 
 	var tblType string
 	var comment sql.NullString
-	if err := db.QueryRowContext(ctx, q, schemaName, tblName, schemaName, tblName).
+	if err = db.QueryRowContext(ctx, q, schemaName, tblName, schemaName, tblName).
 		Scan(&tblType, &comment); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// The lookup matches the name exactly, but DuckDB resolves names
@@ -448,6 +448,14 @@ LIMIT 1`
 		}
 		return nil, errw(err)
 	}
+
+	// The table exists, so a not-found error from here on is about something
+	// else, such as the table of a view whose table was dropped.
+	defer func() {
+		if errz.Has[*driver.NotExistError](err) {
+			err = errz.New(err.Error())
+		}
+	}()
 
 	tbl.DBTableType = tblType
 	tbl.Comment = comment.String
@@ -466,7 +474,6 @@ LIMIT 1`
 		return nil, errw(err)
 	}
 
-	var err error
 	tbl.Columns, err = getColumnMetadata(ctx, db, schemaName, tblName)
 	if err != nil {
 		return nil, err

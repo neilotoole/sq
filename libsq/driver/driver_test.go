@@ -1678,9 +1678,31 @@ func TestSQLDriver_TableMetadata_QueryableNotInCatalog(t *testing.T) {
 // of that name. See #1568.
 func TestSQLDriver_TableMetadata_NotARelation(t *testing.T) {
 	th := testh.New(t)
-	_, err := th.Open(th.Source(sakila.Ora)).TableMetadata(th.Context, "job")
+	src := th.Source(sakila.Ora)
+	_, err := th.Open(src).TableMetadata(th.Context, "job")
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+	// A query fails as not found too, so sq diff --data agrees.
+	_, err = th.QuerySLQ(src.Handle+".job", nil)
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}
+
+// TestSQLDriver_TableMetadata_SchemaOverrideFound verifies that, on
+// ClickHouse, TableMetadata searches the source's database override, as a
+// query against the source does. The override names the system database,
+// which every ClickHouse server has.
+func TestSQLDriver_TableMetadata_SchemaOverrideFound(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_system"
+	src.Schema = "system"
+	th.Add(src)
+
+	md, err := th.Open(src).TableMetadata(th.Context, "one")
+	require.NoError(t, err)
+	require.Equal(t, "system.one", md.FQName)
 }
 
 func TestMungeColNames(t *testing.T) {

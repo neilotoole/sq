@@ -63,7 +63,7 @@ WHERE TABLE_NAME = @p1`
 			// using the database's collation, as SQL Server resolves it. But
 			// it doesn't list synonyms, which a query finds.
 			err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
-			return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err, nil)
+			return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 		}
 		return nil, errw(err)
 	}
