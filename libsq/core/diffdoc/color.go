@@ -77,20 +77,24 @@ func NewColors() *Colors {
 	return c
 }
 
-// Clone returns a clone of c.
+// Clone returns a clone of c, or nil if c is nil.
 func (c *Colors) Clone() *Colors {
+	if c == nil {
+		return nil
+	}
+
 	c2 := &Colors{
 		monochrome: c.monochrome,
 		ShowHeader: c.ShowHeader,
 	}
 
-	c2.CmdTitle = new(*c.CmdTitle)
-	c2.Header = new(*c.Header)
-	c2.Section = new(*c.Section)
-	c2.SectionComment = new(*c.SectionComment)
-	c2.Deletion = new(*c.Deletion)
-	c2.Insertion = new(*c.Insertion)
-	c2.Context = new(*c.Context)
+	c2.CmdTitle = colorz.Clone(c.CmdTitle)
+	c2.Header = colorz.Clone(c.Header)
+	c2.Section = colorz.Clone(c.Section)
+	c2.SectionComment = colorz.Clone(c.SectionComment)
+	c2.Deletion = colorz.Clone(c.Deletion)
+	c2.Insertion = colorz.Clone(c.Insertion)
+	c2.Context = colorz.Clone(c.Context)
 
 	return c2
 }
