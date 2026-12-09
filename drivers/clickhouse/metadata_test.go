@@ -741,6 +741,10 @@ func TestClickHouse_Layout(t *testing.T) {
 	tblTuple := stringz.UniqTableName("layout_tuple")
 	tblVersioned := stringz.UniqTableName("layout_versioned")
 	tblKeyword := stringz.UniqTableName("layout_keyword")
+	tblDescExpr := stringz.UniqTableName("layout_desc_expr")
+	tblDescExprDesc := stringz.UniqTableName("layout_desc_expr_desc")
+	tblDirCols := stringz.UniqTableName("layout_dir_cols")
+	tblVersionedDesc := stringz.UniqTableName("layout_versioned_desc")
 
 	// A descending key position needs allow_experimental_reverse_key, which
 	// every ClickHouse version that sq tests against supports.
@@ -782,6 +786,29 @@ func TestClickHouse_Layout(t *testing.T) {
 		" SETTINGS allow_experimental_reverse_key = 1")
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblKeyword) })
 
+	// Columns named DESC and ASC, which ClickHouse writes unquoted, so that
+	// a direction keyword and a column name can look alike.
+	th.ExecSQL(src, "CREATE TABLE "+tblDescExpr+" (a UInt32, `DESC` UInt32)"+
+		" ENGINE = MergeTree ORDER BY a + `DESC`")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblDescExpr) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblDescExprDesc+" (a UInt32, `DESC` UInt32)"+
+		" ENGINE = MergeTree ORDER BY (a + `DESC`) DESC"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblDescExprDesc) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblDirCols+" (`ASC` UInt32, `DESC` UInt32, a UInt32, b UInt32)"+
+		" ENGINE = MergeTree ORDER BY (`ASC` DESC, `DESC`, a - `DESC`, b + `ASC` DESC)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblDirCols) })
+
+	// A VersionedCollapsingMergeTree whose version column, appended to the
+	// sorting key, is named DESC.
+	th.ExecSQL(src, "CREATE TABLE "+tblVersionedDesc+" (a UInt32, sign Int8, `DESC` UInt32)"+
+		" ENGINE = VersionedCollapsingMergeTree(sign, `DESC`) ORDER BY a DESC"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblVersionedDesc) })
+
 	want := map[string]*metadata.Layout{
 		tblKeys: {
 			SortOrder: []*metadata.SortKeyPart{
@@ -816,6 +843,26 @@ func TestClickHouse_Layout(t *testing.T) {
 		},
 		tblKeyword: {
 			SortOrder: []*metadata.SortKeyPart{{Expr: "a + TTL", Direction: metadata.SortDesc}},
+		},
+		tblDescExpr: {
+			SortOrder: []*metadata.SortKeyPart{{Expr: "a + DESC", Direction: metadata.SortAsc}},
+		},
+		tblDescExprDesc: {
+			SortOrder: []*metadata.SortKeyPart{{Expr: "a + DESC", Direction: metadata.SortDesc}},
+		},
+		tblDirCols: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "ASC", Direction: metadata.SortDesc},
+				{Column: "DESC", Direction: metadata.SortAsc},
+				{Expr: "a - DESC", Direction: metadata.SortAsc},
+				{Expr: "b + ASC", Direction: metadata.SortDesc},
+			},
+		},
+		tblVersionedDesc: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "a", Direction: metadata.SortDesc},
+				{Column: "DESC", Direction: metadata.SortAsc},
+			},
 		},
 		tblVersioned: {
 			SortOrder: []*metadata.SortKeyPart{
