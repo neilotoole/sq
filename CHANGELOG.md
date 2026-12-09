@@ -16,9 +16,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 ### Added
 
 - [#718]: [Parquet driver](https://sq.io/docs/drivers/parquet): add Apache Parquet as a first-class
-  document source. Reads via the bundled DuckDB `parquet` and `httpfs` extensions, so column and
-  predicate pushdown apply for local and remote files. Supports `sq add`, `sq inspect`, `sq diff`,
-  SLQ queries, and stdin piping (`cat events.parquet | sq '.data'`) on `.parquet` and `.pq` files.
+  document source. Reads go through DuckDB, so column and predicate pushdown apply for local and
+  remote files. Supports `sq add`, `sq inspect`, `sq diff`, SLQ queries, and stdin piping
+  (`cat events.parquet | sq '.data'`) on `.parquet` and `.pq` files. Remote files (HTTPS, S3 and
+  other object stores) are read by DuckDB's `httpfs` extension, which DuckDB downloads the first
+  time it's used, so the first remote read needs network access.
 - [#1497]: SLQ supports unary minus and plus on any expression, such as `-.amount`, `-(1 + 2)` or
   `-sum(.amount)`. Previously only a number, such as `-1`, could be negated; other uses failed with
   `unknown node type`. The `~` and `!` unary operators are not supported, and now fail with

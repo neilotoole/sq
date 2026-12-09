@@ -1,8 +1,9 @@
 # Parquet (`parquet` driver)
 
 [Apache Parquet](https://parquet.apache.org) columnar binary files. **Read-only** document source.
-Backed by DuckDB; the bundled `parquet` and `httpfs` extensions handle local and remote files with
-column- and predicate-pushdown.
+Backed by DuckDB, with column- and predicate-pushdown for local and remote files. DuckDB's
+`parquet` extension is statically linked; remote reads use `httpfs`, which DuckDB downloads on
+first use (needs network once per DuckDB version; cached in `~/.duckdb`).
 
 **Canonical docs:** [Parquet driver](https://sq.io/docs/drivers/parquet/)
 
@@ -23,17 +24,6 @@ Parquet isn't streamable.
 ## Monotable
 
 Data is accessed via the synthetic **`.data`** table, e.g. `@handle.data`.
-
-## Connection options
-
-For local files, DuckDB options are forwarded via the location query string:
-
-```shell
-sq add './big.parquet?threads=4&memory_limit=2GB'
-```
-
-For remote URLs the query string belongs to the URL (presigned S3 URLs etc.), so the
-above syntax is not available. Use env vars or `sq config set` for those.
 
 ## Remote files
 

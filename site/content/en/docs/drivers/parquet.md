@@ -11,9 +11,10 @@ url: /docs/drivers/parquet
 The `sq` Parquet driver reads [Apache Parquet](https://parquet.apache.org) files.
 Parquet is a columnar binary format widely used in analytics pipelines.
 
-Under the hood, the driver delegates to the [DuckDB driver](/docs/drivers/duckdb),
-which statically bundles the `parquet` and `httpfs` extensions. No `INSTALL` or
-`LOAD` step is required.
+Under the hood, the driver delegates to the [DuckDB driver](/docs/drivers/duckdb).
+DuckDB's `parquet` extension is statically linked, so local files work offline with
+no setup. Remote files need DuckDB's `httpfs` extension, which is downloaded the
+first time it's used (see [Remote files](#remote-files)).
 
 {{< alert icon="👉" >}}
 A Parquet source is read-only; you can't [insert](/docs/output#insert) values into it.
@@ -69,9 +70,12 @@ $ sq add https://example.com/data.parquet
 @data  parquet  https://example.com/data.parquet
 ```
 
-DuckDB's bundled `httpfs` extension handles remote reads transparently. A `SELECT count(*)`
-only fetches the Parquet footer, so it returns quickly. Column projection limits the bytes
-pulled across the wire.
+DuckDB's `httpfs` extension handles remote reads. It isn't statically linked: the first
+remote read downloads it into DuckDB's extension directory (`~/.duckdb` by default), so it
+needs network access once per DuckDB version; after that it is cached.
+
+A `SELECT count(*)` only fetches the Parquet footer, so it returns quickly. Column
+projection limits the bytes pulled across the wire.
 
 An S3 presigned URL works the same way, which is one way to read an object in a private
 bucket. Quote the URL so the shell doesn't interpret the `&` characters:
@@ -92,21 +96,6 @@ $ sq add 's3://my-bucket/events.parquet'
 ```
 
 Explicit per-source S3 options are planned for a future release.
-
-## Connection options
-
-For local file sources, DuckDB connection parameters can be appended as query-string values
-on the location:
-
-```shell
-$ sq add './big.parquet?threads=4&memory_limit=2GB'
-```
-
-The supported parameters are the same as the [DuckDB driver](/docs/drivers/duckdb#connection-parameters).
-
-For remote sources (HTTPS, S3, etc.), the query string belongs to the URL itself
-(e.g. presigned S3 URLs carry signature parameters), so this syntax is not available.
-Use environment variables (`AWS_REGION` etc.) or [`sq config set`](/docs/config) instead.
 
 ## Limitations
 

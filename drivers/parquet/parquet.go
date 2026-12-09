@@ -1,6 +1,8 @@
 // Package parquet implements the sq driver for Apache Parquet files.
 // Parquet is a columnar binary format; this driver delegates reads to an
-// in-memory DuckDB grip via the bundled "parquet" and "httpfs" extensions.
+// in-memory DuckDB grip. DuckDB's "parquet" extension is statically linked.
+// Remote locations are read by its "httpfs" extension, which is not: DuckDB
+// downloads it on first use, so the first remote read needs network access.
 package parquet
 
 import (
@@ -77,6 +79,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		Type:     drivertype.DuckDB,
 		Handle:   src.Handle + "_pq",
 		Location: memLoc,
+		Options:  src.Options,
 	}
 
 	duckdbDrvr, err := d.registry.DriverFor(drivertype.DuckDB)
@@ -193,8 +196,8 @@ func errw(err error) error {
 // or gs://), the query string belongs to the URL itself. Presigned S3 URLs,
 // for example, carry signature/expiry as query parameters that must reach
 // read_parquet(...) intact. The full location is returned as the path and
-// no DSN query is extracted. To set DuckDB connection options for a remote
-// source, use environment variables or sq config.
+// no DSN query is extracted, so there's no way yet to set DuckDB connection
+// options for a remote source.
 func parseLocation(loc string) (path, dsnQuery string, err error) {
 	if loc == "" {
 		// No "parquet:" prefix here; callers wrap via errw.
