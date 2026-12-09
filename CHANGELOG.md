@@ -292,6 +292,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
   partway through, after the rows read so far had matched: for example, a SQLite view whose second
   row fails to compute. It now reports the error and exits 2.
+- [#1602]: `sq diff --data` could report a failed table read as a stopped diff: it took the row that
+  failed to read for a missing row, reported a difference, and exited 1. This could happen whenever
+  the diff reached its [`--stop`](https://sq.io/docs/diff#--stop) limit, which is 3 by default. It
+  now reports the error and exits 2. A read that fails beyond the row where the diff stops is not
+  reported, since the diff doesn't need that row. Previously, whether it was reported depended on
+  timing.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -2252,6 +2258,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1602]: https://github.com/neilotoole/sq/issues/1602
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1647]: https://github.com/neilotoole/sq/pull/1647
