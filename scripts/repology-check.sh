@@ -112,7 +112,7 @@ $cfg[0] as $c
 | ($listed | map(. as $n | select(any($c.frozen[]; . as $g | $n | glob($g))))) as $frozen
 | ($listed - ($c.tracked | map(.repo)) - $frozen) as $unknown
 | ($tracked | map(select(.flagged))) as $behind
-| ($behind | length) + ($unknown | length) as $flagged
+| (($behind | length) + ($unknown | length)) as $flagged
 | def version_of($n): $main | map(select(.repo == $n)) | first | .version // "(subpackages only)";
   def table($head; $rows): ([$head, ($head | gsub("[^|]"; "-"))] + $rows) | join("\n");
   (if $flagged == 0 then "Nothing flagged: no tracked package has been behind for more than \(plural($c.graceDays; "day"; "days"))."
