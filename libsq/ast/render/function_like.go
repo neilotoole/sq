@@ -73,16 +73,15 @@ func buildLikePattern(s string, mode LikeMode, extraMeta string) string {
 // at the first non-ExprNode, or at any ExprNode without exactly one
 // child.
 //
-// Unlike [ast.NodeUnwrap], which walks through any single-child chain
-// regardless of node kind, this stops at user-meaningful nodes like
-// [*ast.FuncNode] so the caller can reject them with a clear error
-// rather than silently stripping the wrapper and matching against the
-// inner leaf (see #640).
+// It doesn't walk into other single-child nodes, such as a one-argument
+// [*ast.FuncNode]. A function is an operand in its own right: the LIKE
+// family rejects one with a clear error rather than matching against
+// the inner leaf (see #640), and [isNullLiteral] doesn't treat _abs(null)
+// as null.
 //
-// Precondition: node is non-nil. Callers in this package get this
-// invariant for free — the SLQ AST visitor never inserts nil children,
-// and the arg-count guard in [parseLikeColArg] rejects under-arity
-// before any child is accessed.
+// Precondition: node is non-nil. The SLQ AST visitor never inserts nil
+// children, the arg-count guard in [parseLikeColArg] rejects under-arity
+// before any child is accessed, and [isNullLiteral] checks for nil.
 func unwrapExpr(node ast.Node) ast.Node {
 	for {
 		expr, ok := node.(*ast.ExprNode)

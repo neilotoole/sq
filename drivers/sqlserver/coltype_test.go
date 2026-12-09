@@ -66,81 +66,63 @@ var msConfig = typetest.Config{
 	Literal:       msLiteral,
 }
 
-// msTypeCases are the SQL Server column-type cases. Issue "#1363" marks a
-// column_type that #1363 says is wrong: a precision or storage size appended
-// to a type that can't declare one (int(10), datetime(3), text(2147483647)),
-// MAX reported as -1 (varchar(-1)), or a scale left out (DECIMAL(5,2) as
-// decimal(5), and DECIMAL(10) as decimal(10) where #1363 expects
-// decimal(10,0)). A default precision on a type that can declare one
-// (datetime2(7), time(7), datetimeoffset(7), float(53)) is correct, so those
-// cases aren't marked. ROWVERSION isn't here: see TestColumnTypes_ROWVERSION.
+// msTypeCases are the SQL Server column-type cases. Types that declare a
+// default precision (datetime2(7), time(7), datetimeoffset(7), float(53))
+// include it in column_type. ROWVERSION isn't here: see
+// TestColumnTypes_ROWVERSION.
 var msTypeCases = []typetest.Case{
 	typetest.NewCase("bit", "BIT", fixt.BoolZ, fixt.Bool, "bit", "bit", kind.Bool).
 		WithWantDefault("((1))"),
-	typetest.NewCase("tinyint", "TINYINT", fixt.IntZ, int64(math.MaxUint8), "tinyint", "tinyint(3)", kind.Int).
-		WithIssue("#1363").
+	typetest.NewCase("tinyint", "TINYINT", fixt.IntZ, int64(math.MaxUint8), "tinyint", "tinyint", kind.Int).
 		WithWantDefault("((255))"),
-	typetest.NewCase("smallint", "SMALLINT", fixt.IntZ, int64(math.MaxInt16), "smallint", "smallint(5)", kind.Int).
-		WithIssue("#1363").
+	typetest.NewCase("smallint", "SMALLINT", fixt.IntZ, int64(math.MaxInt16), "smallint", "smallint", kind.Int).
 		WithWantDefault("((32767))"),
-	typetest.NewCase("int", "INT", fixt.IntZ, int64(math.MaxInt32), "int", "int(10)", kind.Int).
-		WithIssue("#1363").
+	typetest.NewCase("int", "INT", fixt.IntZ, int64(math.MaxInt32), "int", "int", kind.Int).
 		WithWantDefault("((2147483647))"),
-	typetest.NewCase("bigint", "BIGINT", fixt.IntZ, int64(math.MaxInt64), "bigint", "bigint(19)", kind.Int).
-		WithIssue("#1363").
+	typetest.NewCase("bigint", "BIGINT", fixt.IntZ, int64(math.MaxInt64), "bigint", "bigint", kind.Int).
 		WithWantDefault("((9223372036854775807.))"),
 
 	// DECIMAL is DECIMAL(18,0): SQL Server rounds 77.77 to 78.
-	typetest.NewCase("decimal", "DECIMAL", fixt.DecimalZ, fixt.Decimal, "decimal", "decimal(18)", kind.Decimal).
+	typetest.NewCase("decimal", "DECIMAL", fixt.DecimalZ, fixt.Decimal, "decimal", "decimal(18,0)", kind.Decimal).
 		WithWantVal(decimal.New(78, 0)).
-		WithIssue("#1363").
 		WithWantDefault("((77.77))"),
-	typetest.NewCase("decimal_5_2", "DECIMAL(5,2)", fixt.DecimalZ, msDecimal5_2Max, "decimal", "decimal(5)",
+	typetest.NewCase("decimal_5_2", "DECIMAL(5,2)", fixt.DecimalZ, msDecimal5_2Max, "decimal", "decimal(5,2)",
 		kind.Decimal).
 		WithWantZero(decimal.New(0, -2)).
-		WithIssue("#1363").
 		WithWantDefault("((999.99))"),
-	typetest.NewCase("decimal_10", "DECIMAL(10)", fixt.DecimalZ, msDecimal10Max, "decimal", "decimal(10)",
+	typetest.NewCase("decimal_10", "DECIMAL(10)", fixt.DecimalZ, msDecimal10Max, "decimal", "decimal(10,0)",
 		kind.Decimal).
-		WithIssue("#1363").
 		WithWantDefault("((9999999999.))"),
-	typetest.NewCase("numeric", "NUMERIC", fixt.DecimalZ, fixt.Decimal, "numeric", "numeric(18)", kind.Decimal).
+	typetest.NewCase("numeric", "NUMERIC", fixt.DecimalZ, fixt.Decimal, "numeric", "numeric(18,0)", kind.Decimal).
 		WithWantVal(decimal.New(78, 0)).
-		WithIssue("#1363").
 		WithWantDefault("((77.77))"),
 
 	// MONEY and SMALLMONEY have a scale of 4.
-	typetest.NewCase("money", "MONEY", fixt.MoneyZ, fixt.Money, "money", "money(19)", kind.Decimal).
+	typetest.NewCase("money", "MONEY", fixt.MoneyZ, fixt.Money, "money", "money", kind.Decimal).
 		WithWantZero(decimal.New(0, -4)).
 		WithWantVal(decimal.New(777700, -4)).
-		WithIssue("#1363").
 		WithWantDefault("((77.77))"),
-	typetest.NewCase("smallmoney", "SMALLMONEY", fixt.MoneyZ, fixt.Money, "smallmoney", "smallmoney(10)",
+	typetest.NewCase("smallmoney", "SMALLMONEY", fixt.MoneyZ, fixt.Money, "smallmoney", "smallmoney",
 		kind.Decimal).
 		WithWantZero(decimal.New(0, -4)).
 		WithWantVal(decimal.New(777700, -4)).
-		WithIssue("#1363").
 		WithWantDefault("((77.77))"),
 
 	typetest.NewCase("float", "FLOAT", fixt.FloatZ, fixt.Float, "float", "float(53)", kind.Float).
 		WithWantDefault("((7.7))"),
 
 	// FLOAT(24) is REAL, which is single precision.
-	typetest.NewCase("float_24", "FLOAT(24)", fixt.FloatZ, fixt.Float, "real", "real(24)", kind.Float).
+	typetest.NewCase("float_24", "FLOAT(24)", fixt.FloatZ, fixt.Float, "real", "real", kind.Float).
 		WithWantVal(float64(float32(fixt.Float))).
-		WithIssue("#1363").
 		WithWantDefault("((7.7))"),
-	typetest.NewCase("real", "REAL", fixt.FloatZ, fixt.Float, "real", "real(24)", kind.Float).
+	typetest.NewCase("real", "REAL", fixt.FloatZ, fixt.Float, "real", "real", kind.Float).
 		WithWantVal(float64(float32(fixt.Float))).
-		WithIssue("#1363").
 		WithWantDefault("((7.7))"),
 
-	typetest.NewCase("date", "DATE", fixt.DateZ, fixt.Date, "date", "date(0)", kind.Date).
-		WithIssue("#1363").
+	typetest.NewCase("date", "DATE", fixt.DateZ, fixt.Date, "date", "date", kind.Date).
 		WithWantDefault("('2017-07-07T00:00:00')"),
-	typetest.NewCase("datetime", "DATETIME", fixt.DatetimeZ, fixt.Datetime, "datetime", "datetime(3)",
+	typetest.NewCase("datetime", "DATETIME", fixt.DatetimeZ, fixt.Datetime, "datetime", "datetime",
 		kind.Datetime).
-		WithIssue("#1363").
 		WithWantDefault("('2017-07-07T07:07:07')"),
 	typetest.NewCase("datetime2", "DATETIME2", fixt.DatetimeZ, fixt.Datetime, "datetime2", "datetime2(7)",
 		kind.Datetime).
@@ -151,9 +133,8 @@ var msTypeCases = []typetest.Case{
 
 	// SMALLDATETIME has minute precision: 07:07:07 is stored as 07:07:00.
 	typetest.NewCase("smalldatetime", "SMALLDATETIME", fixt.DatetimeZ, fixt.Datetime, "smalldatetime",
-		"smalldatetime(0)", kind.Datetime).
+		"smalldatetime", kind.Datetime).
 		WithWantVal(fixt.Datetime.Truncate(time.Minute)).
-		WithIssue("#1363").
 		WithWantDefault("('2017-07-07T07:07:07')"),
 
 	// DATETIMEOFFSET values come back in a fixed zone with no name.
@@ -181,11 +162,9 @@ var msTypeCases = []typetest.Case{
 	typetest.NewCase("varchar_16", "VARCHAR(16)", fixt.TextZ, "0123456789abcdef", "varchar", "varchar(16)",
 		kind.Text).
 		WithWantDefault("(N'0123456789abcdef')"),
-	typetest.NewCase("varchar_max", "VARCHAR(MAX)", fixt.TextZ, fixt.Text, "varchar", "varchar(-1)", kind.Text).
-		WithIssue("#1363").
+	typetest.NewCase("varchar_max", "VARCHAR(MAX)", fixt.TextZ, fixt.Text, "varchar", "varchar(max)", kind.Text).
 		WithWantDefault("(N'seven')"),
-	typetest.NewCase("text", "TEXT", fixt.TextZ, fixt.Text, "text", "text(2147483647)", kind.Text).
-		WithIssue("#1363").
+	typetest.NewCase("text", "TEXT", fixt.TextZ, fixt.Text, "text", "text", kind.Text).
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("nchar_255", "NCHAR(255)", fixt.TextZ, fixt.Text, "nchar", "nchar(255)", kind.Text).
 		WithWantZero(typetest.SpacePadded(fixt.TextZ, msFixedLen)).
@@ -194,12 +173,10 @@ var msTypeCases = []typetest.Case{
 	typetest.NewCase("nvarchar_255", "NVARCHAR(255)", fixt.TextZ, fixt.Text, "nvarchar", "nvarchar(255)",
 		kind.Text).
 		WithWantDefault("(N'seven')"),
-	typetest.NewCase("nvarchar_max", "NVARCHAR(MAX)", fixt.TextZ, fixt.Text, "nvarchar", "nvarchar(-1)",
+	typetest.NewCase("nvarchar_max", "NVARCHAR(MAX)", fixt.TextZ, fixt.Text, "nvarchar", "nvarchar(max)",
 		kind.Text).
-		WithIssue("#1363").
 		WithWantDefault("(N'seven')"),
-	typetest.NewCase("ntext", "NTEXT", fixt.TextZ, fixt.Text, "ntext", "ntext(1073741823)", kind.Text).
-		WithIssue("#1363").
+	typetest.NewCase("ntext", "NTEXT", fixt.TextZ, fixt.Text, "ntext", "ntext", kind.Text).
 		WithWantDefault("(N'seven')"),
 
 	// go-mssqldb sends a Go nil as an nvarchar NULL, which binary columns
@@ -215,22 +192,19 @@ var msTypeCases = []typetest.Case{
 		kind.Bytes).
 		WithNullInput([]byte(nil)).
 		WithWantDefault("(0x736576656E)"),
-	typetest.NewCase("varbinary_max", "VARBINARY(MAX)", fixt.BytesZ, fixt.Bytes, "varbinary", "varbinary(-1)",
+	typetest.NewCase("varbinary_max", "VARBINARY(MAX)", fixt.BytesZ, fixt.Bytes, "varbinary", "varbinary(max)",
 		kind.Bytes).
 		WithNullInput([]byte(nil)).
-		WithIssue("#1363").
 		WithWantDefault("(0x736576656E)"),
-	typetest.NewCase("image", "IMAGE", fixt.BytesZ, fixt.Bytes, "image", "image(2147483647)", kind.Bytes).
+	typetest.NewCase("image", "IMAGE", fixt.BytesZ, fixt.Bytes, "image", "image", kind.Bytes).
 		WithNullInput([]byte(nil)).
-		WithIssue("#1363").
 		WithWantDefault("(0x736576656E)"),
 
 	typetest.NewCase("uniqueidentifier", "UNIQUEIDENTIFIER", "00000000-0000-0000-0000-000000000000",
 		"77777777-7777-7777-7777-777777777777", "uniqueidentifier", "uniqueidentifier", kind.UUID).
 		WithWantDefault("(N'77777777-7777-7777-7777-777777777777')"),
 
-	typetest.NewCase("xml", "XML", "", "<val>7</val>", "xml", "xml(-1)", kind.Text).
-		WithIssue("#1363").
+	typetest.NewCase("xml", "XML", "", "<val>7</val>", "xml", "xml", kind.Text).
 		WithWantDefault("(N'<val>7</val>')"),
 
 	// SQL_VARIANT holds values of other types, each with its own base type.
@@ -238,43 +212,39 @@ var msTypeCases = []typetest.Case{
 	//
 	// candidate issue (#1388): the integer reads back as int64 from the NOT NULL
 	// column, but as the string "0" from the nullable column.
-	typetest.NewCase("sql_variant", "SQL_VARIANT", fixt.IntZ, fixt.Text, "sql_variant", "sql_variant(0)",
+	typetest.NewCase("sql_variant", "SQL_VARIANT", fixt.IntZ, fixt.Text, "sql_variant", "sql_variant",
 		kind.Unknown).
 		WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{Zero: typetest.Is[any]("0")}}).
-		WithIssue("#1363").
 		WithWantDefault("(N'seven')"),
 
 	// candidate issue (#1388): the CLR types HIERARCHYID, GEOMETRY and GEOGRAPHY have
 	// no kind, and their values come back as a string of their raw
 	// serialized bytes.
 	typetest.NewCase("hierarchyid", "HIERARCHYID", typetest.SQL("hierarchyid::Parse('/')"),
-		typetest.SQL("hierarchyid::Parse('/1/')"), "hierarchyid", "hierarchyid(892)", kind.Unknown).
+		typetest.SQL("hierarchyid::Parse('/1/')"), "hierarchyid", "hierarchyid", kind.Unknown).
 		WithWantZero("").
 		WithWantVal("X").
-		WithIssue("#1363").
 		WithWantDefault("([hierarchyid]::Parse('/1/'))"),
 	typetest.NewCase("geometry", "GEOMETRY", typetest.SQL("geometry::STGeomFromText('POINT(1 1)', 0)"),
-		typetest.SQL("geometry::STGeomFromText('POINT(2 2)', 0)"), "geometry", "geometry(-1)", kind.Unknown).
+		typetest.SQL("geometry::STGeomFromText('POINT(2 2)', 0)"), "geometry", "geometry", kind.Unknown).
 		WithWantZero(msSRID0 + msPoint11).
 		WithWantVal(msSRID0 + msPoint22).
-		WithIssue("#1363").
 		WithWantDefault("([geometry]::STGeomFromText('POINT(2 2)',(0)))"),
 	typetest.NewCase("geography", "GEOGRAPHY", typetest.SQL("geography::STGeomFromText('POINT(1 1)', 4326)"),
-		typetest.SQL("geography::STGeomFromText('POINT(2 2)', 4326)"), "geography", "geography(-1)",
+		typetest.SQL("geography::STGeomFromText('POINT(2 2)', 4326)"), "geography", "geography",
 		kind.Unknown).
 		WithWantZero(msSRID4326 + msPoint11).
 		WithWantVal(msSRID4326 + msPoint22).
-		WithIssue("#1363").
 		WithWantDefault("([geography]::STGeomFromText('POINT(2 2)',(4326)))"),
 
 	// Expression defaults.
 	// A value that changes every row is checked only as a non-NULL value of
 	// its Go type, never against the clock. See typetest.NewExprCase.
 	typetest.NewExprCase("expr_getdate", "DATETIME", "GETDATE()", typetest.NotNullOf[time.Time](), "datetime",
-		"datetime(3)", kind.Datetime).
+		"datetime", kind.Datetime).
 		WithWantDefault("(getdate())"),
 	typetest.NewExprCase("expr_current_timestamp", "DATETIME", "CURRENT_TIMESTAMP", typetest.NotNullOf[time.Time](),
-		"datetime", "datetime(3)", kind.Datetime).
+		"datetime", "datetime", kind.Datetime).
 		WithWantDefault("(getdate())"),
 	typetest.NewExprCase("expr_sysdatetime", "DATETIME2", "SYSDATETIME()", typetest.NotNullOf[time.Time](),
 		"datetime2", "datetime2(7)", kind.Datetime).
@@ -286,7 +256,7 @@ var msTypeCases = []typetest.Case{
 		typetest.NotNullOf[time.Time](), "datetimeoffset", "datetimeoffset(7)", kind.Datetime).
 		WithWantDefault("(sysdatetimeoffset())"),
 	typetest.NewExprCase("expr_cast_getdate_date", "DATE", "CAST(GETDATE() AS DATE)", typetest.NotNullOf[time.Time](),
-		"date", "date(0)", kind.Date).
+		"date", "date", kind.Date).
 		WithWantDefault("(CONVERT([date],getdate()))"),
 	typetest.NewExprCase("expr_newid", "UNIQUEIDENTIFIER", "NEWID()", typetest.NotNullOf[string](),
 		"uniqueidentifier", "uniqueidentifier", kind.UUID).
@@ -302,7 +272,7 @@ var msTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_suser_sname", "NVARCHAR(128)", "SUSER_SNAME()", typetest.NotNullOf[string](),
 		"nvarchar", "nvarchar(128)", kind.Text).
 		WithWantDefault("(suser_sname())"),
-	typetest.NewExprCase("expr_seven", "INT", "(1 + 6)", int64(7), "int", "int(10)", kind.Int).
+	typetest.NewExprCase("expr_seven", "INT", "(1 + 6)", int64(7), "int", "int", kind.Int).
 		WithWantDefault("((1)+(6))"),
 	typetest.NewExprCase("expr_lower", "NVARCHAR(20)", "LOWER(N'SEVEN')", "seven", "nvarchar", "nvarchar(20)",
 		kind.Text).
@@ -311,28 +281,28 @@ var msTypeCases = []typetest.Case{
 	// Identity, sequences and generated columns.
 	// A table can have one IDENTITY column, so each identity or sequence case
 	// gets a table of its own.
-	typetest.NewIdentityCase("ident_tinyint", "TINYINT IDENTITY(1,1)", "tinyint", "tinyint(3)", kind.Int).
+	typetest.NewIdentityCase("ident_tinyint", "TINYINT IDENTITY(1,1)", "tinyint", "tinyint", kind.Int).
 		WithWant(msIdentity),
-	typetest.NewIdentityCase("ident_smallint", "SMALLINT IDENTITY(1,1)", "smallint", "smallint(5)", kind.Int).
+	typetest.NewIdentityCase("ident_smallint", "SMALLINT IDENTITY(1,1)", "smallint", "smallint", kind.Int).
 		WithWant(msIdentity),
-	typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int(10)", kind.Int).
+	typetest.NewIdentityCase("ident_int", "INT IDENTITY(1,1)", "int", "int", kind.Int).
 		WithWant(msIdentity),
-	typetest.NewIdentityCase("ident_bigint", "BIGINT IDENTITY(1,1)", "bigint", "bigint(19)", kind.Int).
+	typetest.NewIdentityCase("ident_bigint", "BIGINT IDENTITY(1,1)", "bigint", "bigint", kind.Int).
 		WithWant(msIdentity),
-	typetest.NewIdentityCase("ident_decimal", "DECIMAL(10,0) IDENTITY(1,1)", "decimal", "decimal(10)", kind.Decimal).
+	typetest.NewIdentityCase("ident_decimal", "DECIMAL(10,0) IDENTITY(1,1)", "decimal", "decimal(10,0)", kind.Decimal).
 		WithWant(msIdentity).
 		WithWant(typetest.Want{Rows: typetest.Is([3]any{decimal.New(1, 0), decimal.New(2, 0), decimal.New(3, 0)})}),
 	// An INT sequence starts at its minimum unless told otherwise.
-	typetest.NewIdentityCase("seq_int", "INT DEFAULT NEXT VALUE FOR {table}_seq", "int", "int(10)", kind.Int).
+	typetest.NewIdentityCase("seq_int", "INT DEFAULT NEXT VALUE FOR {table}_seq", "int", "int", kind.Int).
 		WithWant(typetest.Want{Default: typetest.Is("(NEXT VALUE FOR [" + typetest.TableToken + "_seq])")}).
 		WithSetup("CREATE SEQUENCE {table}_seq AS INT START WITH 1").
 		WithTeardown("DROP SEQUENCE {table}_seq"),
 	// A computed column has no declared type.
 	typetest.NewGeneratedCase("gen_int", "", "AS (row_id * 2)", [3]any{int64(2), int64(4), int64(6)}, "int",
-		"int(10)", kind.Int).
+		"int", kind.Int).
 		WithWant(typetest.Want{GeneratedExpr: typetest.Is("([row_id]*(2))")}),
 	typetest.NewGeneratedCase("gen_int_p", "", "AS (row_id * 2) PERSISTED", [3]any{int64(2), int64(4), int64(6)},
-		"int", "int(10)", kind.Int).
+		"int", "int", kind.Int).
 		WithWant(typetest.Want{GeneratedExpr: typetest.Is("([row_id]*(2))")}),
 	// CONCAT never returns NULL, so SQL Server makes the column NOT NULL.
 	typetest.NewGeneratedCase("gen_text", "", "AS (CONCAT('g', row_id))", [3]any{"g1", "g2", "g3"}, "varchar",

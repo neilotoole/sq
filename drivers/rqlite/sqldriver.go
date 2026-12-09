@@ -93,13 +93,17 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 	if !ok {
 		return s, nil
 	}
-	return &sqStmt{Stmt: ss}, nil
+	return &sqStmt{Stmt: ss, query: query}, nil
 }
 
-// sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows.
-// Exec / ExecContext are inherited from the embedded *stdlib.Stmt.
+// sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows and its
+// ExecContext zeroes the rows-affected count for DDL.
 type sqStmt struct {
 	*stdlib.Stmt
+
+	// query is the statement text given to Prepare. It is retained so that
+	// ExecContext can tell DDL from DML; see isDDLStmt.
+	query string
 }
 
 // Query implements driver.Stmt.
@@ -112,6 +116,22 @@ func (s *sqStmt) Query(args []driver.Value) (driver.Rows, error) {
 func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
 	r, err := s.Stmt.QueryContext(ctx, args)
 	return wrapRows(r), err
+}
+
+// ExecContext implements driver.StmtExecContext. For a DDL statement it
+// reports zero rows affected: the rqlite server's count for DDL is SQLite's
+// changes() value, which the statement does not reset, so it carries the row
+// count of an earlier write, possibly another client's (gh1592). The count is
+// the only thing changed; the statement executes as the server sees it.
+func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	res, err := s.Stmt.ExecContext(ctx, args)
+	if err != nil {
+		return res, err
+	}
+	if !isDDLStmt(s.query) {
+		return res, nil
+	}
+	return ddlResult{Result: res}, nil
 }
 
 // CheckNamedValue implements driver.NamedValueChecker. Arguments go
