@@ -23,6 +23,14 @@ on:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
+# The install.sh attached to this tag's release. sq.io/install.sh redirects to
+# the latest release's copy, but the site is published by a separate workflow
+# (site-publish-release.yml) that may not have finished when these jobs run,
+# and "latest" can be a different release on a rerun. So test the tag's own
+# install.sh; the site publish smoke check covers the sq.io redirect.
+env:
+  INSTALL_SH_URL: https://github.com/neilotoole/sq/releases/download/${{ github.ref_name }}/install.sh
+
 jobs:
   docker:
     # Smoke-test the just-published image on ghcr.io, Docker Hub, or both
@@ -79,7 +87,7 @@ jobs:
   #        shell: bash
   #        run: |
   #          set -e pipefail
-  #          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+  #          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
   #          if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
   #            echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
   #            exit 1
@@ -114,7 +122,7 @@ jobs:
 
           set -e
 
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -129,7 +137,7 @@ jobs:
         run: |
           set -e pipefail
           apk add curl
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -162,7 +170,7 @@ jobs:
           # sudo -u moi
 
           # Should be installed via pacman
-          sudo -u moi /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          sudo -u moi /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -202,7 +210,7 @@ jobs:
           set -e pipefail
 
           # Should be installed via yay
-          sudo -u moi /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          sudo -u moi /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -217,7 +225,7 @@ jobs:
         run: |-
           set -e
           (xbps-install -Syu || true) && xbps-install -yu xbps curl
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $1}')" != "sq" ]; then
             # NOTE: The Void package release is a manual process.
             # Thus, the released version will not match this particular
@@ -239,7 +247,7 @@ jobs:
           # Actions sets HOME to /github/home in a container. The image's
           # profile, whose bin is on PATH, is root's, so restore root's HOME.
           export HOME=/root
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)" < /dev/null
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")" < /dev/null
           # nixpkgs packages sq some time after a release, so the installed
           # version won't match this release. Just check that sq runs. The
           # image has no awk, so match the output with case.
@@ -253,6 +261,12 @@ jobs:
           esac
 
   windows-scoop:
+    # Installs sq from Scoop's default 'main' bucket, the channel the docs
+    # recommend. Scoop's Excavator workflow polls our GitHub releases every 4
+    # hours and bumps main/sq from our release zip and checksums.txt, so
+    # main/sq can lag a release by up to about 4 hours, and usually still
+    # serves the previous version when this job runs. Just check that sq runs.
+    # See https://github.com/neilotoole/sq/issues/1446.
     runs-on: windows-latest
     if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'docker'
     steps:
@@ -261,32 +275,10 @@ jobs:
           Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
           iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
 
-          scoop bucket add sq https://github.com/neilotoole/sq
-
-          # Install explicitly from our bucket (sq/sq), not the unqualified
-          # 'sq': Scoop's community 'main' bucket also carries an 'sq' manifest,
-          # and an unqualified install resolves to it (serving an older version).
-          # The manifest in our bucket is bumped shortly after the tag is pushed,
-          # and this job runs in the same release pipeline, so refresh and retry
-          # until the bucket serves the just-released version or we time out.
-          # See https://github.com/neilotoole/sq/issues/688.
-          $want = "sq $env:GITHUB_REF_NAME"
-          $deadline = (Get-Date).AddMinutes(20)
-          $ok = $false
-          $attempt = 0
-          while ((Get-Date) -lt $deadline) {
-            $attempt++
-            scoop update *> $null
-            scoop uninstall sq *> $null
-            scoop install sq/sq *> $null
-            $got = (sq version | Select-Object -First 1)
-            Write-Host "Attempt ${attempt}: got '$got' (want '$want')"
-            if ($got -eq $want) { $ok = $true; break }
-            Start-Sleep -Seconds 30
-          }
-
-          if (-not $ok) {
-            Write-Host "Timed out waiting for Scoop to serve $want"
+          scoop install sq
+          $got = (sq version | Select-Object -First 1)
+          if ($got -notlike 'sq v*') {
+            Write-Host "FAIL: sq install not working, got: $got"
             exit 1
           }
-          Write-Host "OK: installed $got"
+          Write-Host "OK: $got"

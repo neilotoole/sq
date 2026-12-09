@@ -1,10 +1,12 @@
 package diff
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -74,5 +76,74 @@ func Test_adjustHunkOffset(t *testing.T) {
 				require.Equal(t, tc.want, got)
 			}
 		})
+	}
+}
+
+func TestEqualFoldASCII(t *testing.T) {
+	testCases := []struct {
+		a, b string
+		want bool
+	}{
+		{"", "", true},
+		{"actor", "actor", true},
+		{"actor", "ACTOR", true},
+		{"Broken", "bROKEN", true},
+		{"a_b-1", "A_B-1", true},
+		{"actor", "actors", false},
+		{"actor", "act0r", false},
+		{"K", "K", false}, // KELVIN SIGN vs K
+		{"K", "k", false}, // KELVIN SIGN vs k
+		{"ſ", "s", false}, // LATIN SMALL LETTER LONG S vs s
+		{"é", "É", false}, // é vs É: non-ASCII, matched exactly
+		{"é", "é", true},
+		{"[", "{", false}, // differ by 0x20 but aren't letters
+		{"@", "`", false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.a+"_"+tc.b, func(t *testing.T) {
+			require.Equal(t, tc.want, equalFoldASCII(tc.a, tc.b))
+			require.Equal(t, tc.want, equalFoldASCII(tc.b, tc.a))
+		})
+	}
+}
+
+func TestSourceTableListings(t *testing.T) {
+	tblNames, listings := sourceTableListings(
+		[]string{"b", "a", "Both", "left"},
+		[]string{"right", "Both", "a", "B"},
+	)
+	require.Equal(t, []string{"B", "Both", "a", "b", "left", "right"}, tblNames)
+
+	got := make([][2]listing, len(listings))
+	for i, tl := range listings {
+		left, leftErr := tl.left.get(context.Background())
+		right, rightErr := tl.right.get(context.Background())
+		require.NoError(t, leftErr)
+		require.NoError(t, rightErr)
+		got[i] = [2]listing{left, right}
+	}
+	require.Equal(t, [][2]listing{
+		{listingAbsent, listingPresent},  // B
+		{listingPresent, listingPresent}, // Both
+		{listingPresent, listingPresent}, // a
+		{listingPresent, listingAbsent},  // b
+		{listingPresent, listingAbsent},  // left
+		{listingAbsent, listingPresent},  // right
+	}, got)
+
+	tblNames, listings = sourceTableListings(nil, nil)
+	require.Empty(t, tblNames)
+	require.Empty(t, listings)
+}
+
+func TestFoldsTableNameCase(t *testing.T) {
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB} {
+		require.True(t, foldsTableNameCase(typ), typ)
+	}
+	for _, typ := range []drivertype.Type{
+		drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.Oracle, drivertype.ClickHouse, drivertype.CSV,
+	} {
+		require.False(t, foldsTableNameCase(typ), typ)
 	}
 }

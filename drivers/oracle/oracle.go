@@ -678,7 +678,7 @@ func (d *driveri) RecordMeta(
 func (d *driveri) setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind) {
 	// For nullable columns, use nullable scan types
 	switch knd {
-	case kind.Null, kind.Text, kind.Unknown:
+	case kind.Null, kind.Text, kind.Unknown, kind.UUID:
 		colTypeData.ScanType = sqlz.RTypeNullString
 	case kind.Int:
 		colTypeData.ScanType = sqlz.RTypeNullInt64
@@ -751,7 +751,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	binder := &arrayBinder{db: db, stmt: stmt, query: query, numCols: len(destColsMeta)}
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil),
 		binder.exec, destColsMeta)
 	return execer, nil
 }
@@ -792,7 +792,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 		return nil, errw(err)
 	}
 
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, nil),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }

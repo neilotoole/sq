@@ -64,6 +64,8 @@ make deps        # install dev deps (bun packages + Go modules)
 make all         # gen + fmt + lint + test + build + install
 make test        # run all tests (may require Docker for SQL driver tests)
 make test-short  # skip long-running / container-backed tests
+make test-race   # -short tests under the race detector (CI: master merges + nightly, not PRs)
+make fuzz        # fuzz each libsq parser for FUZZTIME (default 1m); CI: weekly
 make fmt         # goimports-reviser (Go imports) + dprint fmt (everything else)
 make fmt-check   # dprint check (read-only; verify formatting)
 make lint        # golangci-lint + shellcheck + dprint check + biome (site JS)
@@ -122,8 +124,11 @@ func TestExample(t *testing.T) {
 }
 ```
 
-Integration tests that need a real database should call [`tu.SkipShort(t, true)`](./testh/tu/skip.go)
-so they're skipped under `go test -short`. See
+Integration tests that need an external database get it from the test harness
+(`th.Source`), which skips the test under `go test -short`, or when the
+database's `SQ_TEST_SRC__*` envar is unset. The embedded engines, SQLite and
+DuckDB, always run. Call
+[`tu.SkipShort(t, true)`](./testh/tu/skip.go) in other long-running tests. See
 [`docs/DRIVERS.md`](./docs/DRIVERS.md#test-handles) for driver test handle
 conventions.
 

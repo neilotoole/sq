@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fatih/color"
 	colorable "github.com/mattn/go-colorable"
 	wordwrap "github.com/mitchellh/go-wordwrap"
 	"github.com/spf13/cobra"
@@ -596,15 +595,13 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		noProg = false
 	}
 
-	if monochrome {
-		color.NoColor = true
-		pr.EnableColor(false)
-		progColors.EnableColor(false)
-	} else {
-		color.NoColor = false
-		pr.EnableColor(true)
-		progColors.EnableColor(true)
-	}
+	// Don't set fatih/color's package-level color.NoColor here. Every
+	// *color.Color in pr and progColors carries its own enabled flag, set by
+	// EnableColor, which takes precedence over the global. And because
+	// getOutputConfig runs for every command, a write to the global races
+	// when commands execute concurrently, as they do in tests (#1510).
+	pr.EnableColor(!monochrome)
+	progColors.EnableColor(!monochrome)
 
 	outCfg.outPr = pr.Clone()
 	outCfg.errOutPr = pr.Clone()

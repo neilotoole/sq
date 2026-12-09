@@ -1,0 +1,47 @@
+# Checks, through Repology, which downstream packages of sq are behind the
+# latest release (#1559). scripts/repology-check.sh writes the report to the job
+# summary, and on master keeps one tracking issue in step with it. Packages
+# being behind doesn't fail the run: only the check itself breaking does.
+#
+# Dispatch it to check on demand, such as a few days after a release. A run on
+# a PR, or a dispatch from another branch, writes the report only, leaving the
+# issue alone.
+name: Repology check
+
+on:
+  pull_request:
+    paths:
+      - .github/repology.json
+      - .github/workflows/repology.yml
+      - scripts/repology-check.sh
+  schedule:
+    - cron: "53 8 * * 4" # Thursday 08:53 UTC
+  workflow_dispatch:
+
+concurrency:
+  # One group per ref. Master runs write to the same issue, so a second one
+  # waits for the first. A dispatch from another branch gets a group of its
+  # own, so it can't displace a pending master run (a newer run replaces the
+  # pending one even without cancel-in-progress). A PR's runs write nothing, so
+  # a new push supersedes the PR's running check.
+  group: repology-check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check Repology
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.ref == 'refs/heads/master' && '--issue' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # ISSUE is empty or one flag.
+          scripts/repology-check.sh $ISSUE | tee -a "$GITHUB_STEP_SUMMARY"

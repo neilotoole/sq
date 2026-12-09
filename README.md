@@ -4,6 +4,7 @@
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/neilotoole/sq/blob/master/LICENSE)
 ![Main pipeline](https://github.com/neilotoole/sq/actions/workflows/main.yml/badge.svg)
 [![codecov](https://codecov.io/gh/neilotoole/sq/graph/badge.svg)](https://codecov.io/gh/neilotoole/sq)
+[![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
 
 `sq` is a command line tool that provides [jq](https://jqlang.org)-style access to
 structured data sources: SQL databases, or document formats like CSV or Excel.
@@ -84,15 +85,31 @@ brew install sq
 ### Windows
 
 ```shell
-scoop bucket add sq https://github.com/neilotoole/sq
 scoop install sq
 ```
+
+> [!NOTE]
+> `sq` is in Scoop's default
+> [main bucket](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json). The old
+> `neilotoole/sq` bucket is deprecated and will stop receiving updates. If `scoop list sq` shows
+> `sq` in the Source column, you installed from the old bucket. Switch to `main`:
+>
+> ```shell
+> scoop uninstall sq
+> scoop bucket rm sq
+> scoop install sq
+> ```
+
+### Other packages
+
+Other package managers carry `sq` too, maintained by others. They can lag behind the latest
+release; see [Other packages](https://sq.io/docs/install#other-packages) on the install page.
 
 ### Source
 
 Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
 `go install` needs the SQLite build tags, and its binary reports version `v0.0.0-dev`; use
-`make install` from a clone for a version-stamped build.
+`make install` from a clone with its tags for a version-stamped build.
 
 ```shell
 go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \

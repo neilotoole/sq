@@ -93,7 +93,7 @@ func TestDsnFromLocation(t *testing.T) {
 // with "database is locked" (SQLITE_BUSY) on loaded CI runners.
 func TestGetDBPropertiesNoSideEffects(t *testing.T) {
 	ctx := context.Background()
-	dbFile := filepath.Join(t.TempDir(), "gh699.db")
+	dbFile := filepath.Join(tu.TempDir(t), "gh699.db")
 
 	db, err := sql.Open(dbDrvr, dbFile)
 	require.NoError(t, err)

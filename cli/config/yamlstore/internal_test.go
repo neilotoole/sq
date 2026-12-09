@@ -79,7 +79,7 @@ func Test_getConfigDirFromFlag(t *testing.T) {
 // the config path.
 func writeTestConfig(t *testing.T, content string) (cfgDir, cfgPath string) {
 	t.Helper()
-	cfgDir = t.TempDir()
+	cfgDir = tu.TempDir(t)
 	cfgPath = filepath.Join(cfgDir, "sq.yml")
 	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o644))
 	return cfgDir, cfgPath
@@ -875,7 +875,7 @@ func Test_Store_writeConfigBackupOnce_DirError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("ENOTDIR path semantics differ on Windows")
 	}
-	tmp := t.TempDir()
+	tmp := tu.TempDir(t)
 	notDir := filepath.Join(tmp, "notdir")
 	require.NoError(t, os.WriteFile(notDir, []byte("x"), 0o600))
 
@@ -1122,7 +1122,7 @@ func Test_Store_backupNewerConfig_StatError(t *testing.T) {
 	// backup path fails with a permission error, not fs.ErrNotExist.
 	require.NoError(t, os.Chmod(cfgDir, 0o600))
 	t.Cleanup(func() {
-		// Restore perms so t.TempDir cleanup can remove the dir.
+		// Restore perms so tu.TempDir cleanup can remove the dir.
 		require.NoError(t, os.Chmod(cfgDir, 0o755))
 	})
 
@@ -1212,7 +1212,7 @@ func Test_Load_FreshConfig_StampsSchemaVersion(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			setBuildVersion(t, "v0.99.0")
-			t.Setenv(config.EnvarConfig, t.TempDir())
+			t.Setenv(config.EnvarConfig, tu.TempDir(t))
 			ctx := lg.NewContext(context.Background(), lgt.New(t))
 
 			cfg, _, err := Load(ctx, nil, &options.Registry{}, tc.registry)
@@ -1231,7 +1231,7 @@ func Test_Store_Load_newerConfigVersion(t *testing.T) {
 	setBuildVersion(t, "v0.48.0")
 
 	// Create a minimal valid config with a newer version.
-	cfgDir := t.TempDir()
+	cfgDir := tu.TempDir(t)
 	cfgPath := filepath.Join(cfgDir, "sq.yml")
 	cfgContent := `config.version: v99.0.0
 `

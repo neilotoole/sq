@@ -186,18 +186,20 @@ A handle names an engine, not a driver. If your driver serves more than one engi
 own handle, as the `mysql` driver's MySQL and MariaDB have `sakila.My` and `sakila.Maria`, and run
 the driver's tests as a subtest per handle.
 
-Integration tests that require a running database should use [`tu.SkipShort(t, true)`](../testh/tu/skip.go)
-to skip when running in short mode (`go test -short`):
+An integration test gets its database from `th.Source`. For an external database, `th.Source` skips
+the test when running in short mode (`go test -short`), or when the handle's `SQ_TEST_SRC__*`
+envar is unset. The embedded engines, SQLite and DuckDB, always run. Use
+`th.SourceConfigured` to check first, for example to build the list of handles a test runs against:
 
 ```go
 func TestSmoke(t *testing.T) {
-    tu.SkipShort(t, true)
-
     th := testh.New(t)
-    src := th.Source(sakila.CH)
+    src := th.Source(sakila.CH) // Skips under -short, or if SQ_TEST_SRC__SAKILA_CH is unset.
     // ... test code
 }
 ```
+
+Mark other long-running tests with [`tu.SkipShort(t, true)`](../testh/tu/skip.go).
 
 #### Oracle (optional)
 
@@ -217,7 +219,7 @@ regression runs, for example:
 
 ```shell
 go test ./libsq/driver/... -run 'Oracle|SourceMetadata_Oracle'
-go test ./drivers/oracle/... -short
+go test ./drivers/oracle/...
 ```
 
 ### SQL drivers
@@ -317,8 +319,10 @@ SQL drivers must return a properly configured `dialect.Dialect` from the
 `Dialect()` method. Key settings include:
 
 - **Enquote function**: How to quote identifiers. Most drivers use
-  `stringz.DoubleQuote`; MySQL and ClickHouse use `stringz.BacktickQuote`;
-  Oracle double-quotes and uppercases, because it folds unquoted identifiers to
+  `stringz.DoubleQuote`; MySQL uses `stringz.BacktickQuote`. ClickHouse also
+  backtick-quotes, but reads backslash escapes inside a quoted identifier, so
+  its `enquoteClickHouse` doubles backslashes as well as backticks. Oracle
+  double-quotes and uppercases, because it folds unquoted identifiers to
   uppercase but stores quoted ones as written.
 - **Placeholder style**: `?` positional (SQLite, rqlite, MySQL, ClickHouse),
   `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
@@ -343,5 +347,15 @@ Key considerations:
   [`csv/ingest.go`](../drivers/csv/ingest.go) for an example.
 - **Type detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
+  Types are detected from a sample of the data (`ingest.sample-size` rows), so
+  pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from
+  the sample's detectors, and apply each munge func via `Widener.Munge`, which
+  handles a value that the munge func can't parse. After the insert, call
+  `driver.WidenIngestColKinds`. Otherwise a later value that
+  doesn't fit its column, such as `1.5` in an int column, is stored anyway and
+  every query of the source fails with a scan error. Treat the input as a stream
+  that is read once: don't read it again to redo the insert. The values inserted
+  before a column widens keep their conversion to the sampled type, so `"0001"`
+  in an int column becomes `"1"`.
 - **Header detection**: For tabular formats, detect whether the first row
   contains headers. See [`csv/detect_header.go`](../drivers/csv/detect_header.go).

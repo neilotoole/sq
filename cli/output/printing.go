@@ -6,6 +6,7 @@ import (
 
 	"github.com/fatih/color"
 
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/timez"
@@ -243,8 +244,12 @@ func NewPrinting() *Printing {
 	return pr
 }
 
-// Clone returns a clone of pr.
+// Clone returns a clone of pr, or nil if pr is nil.
 func (pr *Printing) Clone() *Printing {
+	if pr == nil {
+		return nil
+	}
+
 	pr2 := &Printing{
 		NewBufferFn:            pr.NewBufferFn,
 		monochrome:             pr.monochrome,
@@ -267,34 +272,34 @@ func (pr *Printing) Clone() *Printing {
 		Diff:                   pr.Diff.Clone(),
 	}
 
-	pr2.Active = new(*pr.Active)
-	pr2.Bold = new(*pr.Bold)
-	pr2.Bool = new(*pr.Bool)
-	pr2.Bytes = new(*pr.Bytes)
-	pr2.Datetime = new(*pr.Datetime)
-	pr2.Disabled = new(*pr.Disabled)
-	pr2.Duration = new(*pr.Duration)
-	pr2.Enabled = new(*pr.Enabled)
-	pr2.Error = new(*pr.Error)
-	pr2.ErrorHilite = new(*pr.ErrorHilite)
-	pr2.Faint = new(*pr.Faint)
-	pr2.Handle = new(*pr.Handle)
-	pr2.Header = new(*pr.Header)
-	pr2.Hilite = new(*pr.Hilite)
-	pr2.Key = new(*pr.Key)
-	pr2.Location = new(*pr.Location)
-	pr2.Null = new(*pr.Null)
-	pr2.Normal = new(*pr.Normal)
-	pr2.Number = new(*pr.Number)
-	pr2.Punc = new(*pr.Punc)
-	pr2.String = new(*pr.String)
-	pr2.Subdued = new(*pr.Subdued)
-	pr2.Success = new(*pr.Success)
-	pr2.Stack = new(*pr.Stack)
-	pr2.StackError = new(*pr.StackError)
-	pr2.StackErrorType = new(*pr.StackErrorType)
-	pr2.Warning = new(*pr.Warning)
-	pr2.UpdateAvailable = new(*pr.UpdateAvailable)
+	pr2.Active = colorz.Clone(pr.Active)
+	pr2.Bold = colorz.Clone(pr.Bold)
+	pr2.Bool = colorz.Clone(pr.Bool)
+	pr2.Bytes = colorz.Clone(pr.Bytes)
+	pr2.Datetime = colorz.Clone(pr.Datetime)
+	pr2.Disabled = colorz.Clone(pr.Disabled)
+	pr2.Duration = colorz.Clone(pr.Duration)
+	pr2.Enabled = colorz.Clone(pr.Enabled)
+	pr2.Error = colorz.Clone(pr.Error)
+	pr2.ErrorHilite = colorz.Clone(pr.ErrorHilite)
+	pr2.Faint = colorz.Clone(pr.Faint)
+	pr2.Handle = colorz.Clone(pr.Handle)
+	pr2.Header = colorz.Clone(pr.Header)
+	pr2.Hilite = colorz.Clone(pr.Hilite)
+	pr2.Key = colorz.Clone(pr.Key)
+	pr2.Location = colorz.Clone(pr.Location)
+	pr2.Null = colorz.Clone(pr.Null)
+	pr2.Normal = colorz.Clone(pr.Normal)
+	pr2.Number = colorz.Clone(pr.Number)
+	pr2.Punc = colorz.Clone(pr.Punc)
+	pr2.String = colorz.Clone(pr.String)
+	pr2.Subdued = colorz.Clone(pr.Subdued)
+	pr2.Success = colorz.Clone(pr.Success)
+	pr2.Stack = colorz.Clone(pr.Stack)
+	pr2.StackError = colorz.Clone(pr.StackError)
+	pr2.StackErrorType = colorz.Clone(pr.StackErrorType)
+	pr2.Warning = colorz.Clone(pr.Warning)
+	pr2.UpdateAvailable = colorz.Clone(pr.UpdateAvailable)
 
 	return pr2
 }

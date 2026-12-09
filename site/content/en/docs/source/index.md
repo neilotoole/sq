@@ -176,7 +176,7 @@ The _active source_ is the source upon which `sq` acts if no other source is spe
 By default, `sq` requires that the first element of a query be the source handle:
 
 ```shell
-$ sq '@sakila | .actor | .first_name, last_name'
+$ sq '@sakila | .actor | .first_name, .last_name'
 ```
 
 But if an active source is set, you can omit the handle:

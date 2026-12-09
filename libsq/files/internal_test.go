@@ -2,16 +2,21 @@ package files
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // newInternalFiles constructs a *Files for white-box tests.
@@ -21,7 +26,7 @@ func newInternalFiles(t *testing.T) *Files {
 	lockFn := func(context.Context) (unlock func(), err error) {
 		return func() {}, nil
 	}
-	fs, err := New(ctx, nil, lockfile.LockFunc(lockFn), t.TempDir(), t.TempDir())
+	fs, err := New(ctx, nil, lockfile.LockFunc(lockFn), tu.TempDir(t), tu.TempDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	return fs
@@ -99,4 +104,57 @@ func TestDriverFromFileExt(t *testing.T) {
 			require.Equal(t, tc.wantType, gotType)
 		})
 	}
+}
+
+// TestFiles_CachePaths_Versioned verifies that the ingest cache DB and
+// checksum file names carry the ingest cache version, while the cache dir
+// stays the unversioned CacheDirFor (which also locates downloads).
+func TestFiles_CachePaths_Versioned(t *testing.T) {
+	fs := newInternalFiles(t)
+	src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: "/tmp/a.csv"}
+
+	srcCacheDir, cacheDB, checksums, err := fs.CachePaths(src)
+	require.NoError(t, err)
+
+	wantDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.Equal(t, wantDir, srcCacheDir)
+
+	require.Equal(t, filepath.Join(srcCacheDir, "cache.v2.sqlite.db"), cacheDB)
+	require.Equal(t, filepath.Join(srcCacheDir, "checksums.v2.txt"), checksums)
+}
+
+// TestFiles_CachedBackingSourceFor_IgnoresOldCache verifies that an ingest
+// cache written by an older sq, under the unversioned file names, isn't
+// used, even though its checksum matches the unchanged source file.
+func TestFiles_CachedBackingSourceFor_IgnoresOldCache(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	fs := newInternalFiles(t)
+
+	fp := filepath.Join(tu.TempDir(t), "data.csv")
+	require.NoError(t, os.WriteFile(fp, []byte("a,b\n1,2\n"), 0o600))
+	src := &source.Source{Handle: "@h", Type: drivertype.CSV, Location: fp}
+
+	srcCacheDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.NoError(t, ioz.RequireDir(srcCacheDir))
+
+	sum, err := checksum.ForFile(fp)
+	require.NoError(t, err)
+	require.NoError(t, checksum.WriteFile(filepath.Join(srcCacheDir, "checksums.txt"), sum, fp))
+	require.NoError(t, os.WriteFile(filepath.Join(srcCacheDir, "cache.sqlite.db"), []byte("old"), 0o600))
+
+	_, ok, err := fs.CachedBackingSourceFor(ctx, src)
+	require.NoError(t, err)
+	require.False(t, ok, "old unversioned cache must not be used")
+
+	// The same files under the current names are used.
+	_, cacheDB, checksums, err := fs.CachePaths(src)
+	require.NoError(t, err)
+	require.NoError(t, checksum.WriteFile(checksums, sum, fp))
+	require.NoError(t, os.WriteFile(cacheDB, []byte("current"), 0o600))
+
+	_, ok, err = fs.CachedBackingSourceFor(ctx, src)
+	require.NoError(t, err)
+	require.True(t, ok)
 }

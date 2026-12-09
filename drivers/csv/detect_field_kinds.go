@@ -5,10 +5,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 )
 
-// detectColKinds detects the kinds of recs' columns.
-func detectColKinds(recs [][]string) ([]kind.Kind, []kind.MungeFunc, error) {
+// detectColKinds detects the kinds of recs' columns. It also returns the
+// detectors, which hold the samples, for use with kind.NewWidener.
+func detectColKinds(recs [][]string) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	if len(recs) == 0 || len(recs[0]) == 0 {
-		return nil, nil, errz.New("no records")
+		return nil, nil, nil, errz.New("no records")
 	}
 
 	fieldCount := len(recs[0])
@@ -31,9 +32,9 @@ func detectColKinds(recs [][]string) ([]kind.Kind, []kind.MungeFunc, error) {
 	for i := range detectors {
 		kinds[i], mungers[i], err = detectors[i].Detect()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 
-	return kinds, mungers, nil
+	return kinds, mungers, detectors, nil
 }

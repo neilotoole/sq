@@ -155,7 +155,7 @@ func TestFiles_CacheClearAll_TempDirUnusable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 
 	// Real, writable workspace, created before TMPDIR is clobbered.
-	work := t.TempDir()
+	work := tu.TempDir(t)
 	cacheDir := filepath.Join(work, "cache")
 	tmpDir := filepath.Join(work, "ftmp")
 	require.NoError(t, os.MkdirAll(cacheDir, 0o700))
@@ -230,7 +230,7 @@ func TestFiles_CacheClearAll_RemovesStrayDeadCache(t *testing.T) {
 func TestFiles_CacheClearAll_StrayCleanupGlobMetacharParent(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 
-	base := t.TempDir()
+	base := tu.TempDir(t)
 	// Parent dir name contains a glob metacharacter.
 	parent := filepath.Join(base, "weird[name]")
 	cacheDir := filepath.Join(parent, "cache")
@@ -350,7 +350,7 @@ func TestFiles_WriteIngestChecksum_File(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ioz.FileAccessible(checksumsPath), "checksums file written")
 
-	// Still no cache.sqlite.db, so ok=false.
+	// Still no cache DB file, so ok=false.
 	_, ok, err = fs.CachedBackingSourceFor(ctx, src)
 	require.NoError(t, err)
 	require.False(t, ok)
@@ -462,7 +462,7 @@ func TestFiles_WriteIngestChecksum_HTTP_Cacheable(t *testing.T) {
 
 	// CachedBackingSourceFor for the remote source drives
 	// cachedBackingSourceForRemoteFile -> maybeStartDownload(checkFresh) ->
-	// cachedBackingSourceForFile. With no cache.sqlite.db it reports ok=false.
+	// cachedBackingSourceForFile. With no cache DB file it reports ok=false.
 	// Note: the remote ok=true happy path is not reachable in this synthetic
 	// single-instance setup, because maybeStartDownload(checkFresh=true)
 	// re-checks freshness and reports the body absent.
@@ -529,7 +529,7 @@ func TestFiles_DoCacheClearAll_WithFiles(t *testing.T) {
 	// Populate the cache dir with a nested file.
 	sub := filepath.Join(fs.CacheDir(), "sources", "h", "abc")
 	require.NoError(t, os.MkdirAll(sub, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(sub, "cache.sqlite.db"), []byte("data"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "cache.v2.sqlite.db"), []byte("data"), 0o600))
 	require.True(t, ioz.DirExists(fs.CacheDir()))
 
 	require.NoError(t, fs.CacheClearAll(ctx))

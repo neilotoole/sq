@@ -137,6 +137,11 @@ func setScanType(ctx context.Context, colType *record.ColumnTypeData) {
 
 	case kind.Time:
 		scanType = sqlz.RTypeNullString
+
+	case kind.UUID:
+		// go-sqlite3 scans both TEXT and BLOB into sql.NullString, so
+		// leave the scan type open and let the driver distinguish them.
+		scanType = sqlz.RTypeAny
 	}
 
 	colType.ScanType = scanType
@@ -192,6 +197,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		dbTypeName = dbTypeName[0:i]
 	}
 
+	// SQLite reports a multi-word declared type as written, so collapse
+	// its whitespace. Thus "UUID  TEXT " becomes "UUID TEXT".
+	dbTypeName = strings.Join(strings.Fields(dbTypeName), " ")
+
 	// Try direct matches against common type names
 	switch dbTypeName {
 	case "INT", "INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "UNSIGNED BIG INT", "INT2", "INT8":
@@ -204,6 +213,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		knd = kind.Text
 	case "BLOB":
 		knd = kind.Bytes
+	case "UUID", "UUID TEXT":
+		// sq creates a kind.UUID column as UUID TEXT, which has TEXT
+		// affinity. A column declared plain UUID has NUMERIC affinity.
+		knd = kind.UUID
 	case "DATETIME", "TIMESTAMP":
 		knd = kind.Datetime
 	case "DATE":
@@ -277,6 +290,12 @@ func DBTypeForKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Time:
 		return "TIME"
+	case kind.UUID:
+		// The declared type contains TEXT, so that the column has TEXT
+		// affinity, and SQLite stores a non-UUID value such as 00123
+		// unchanged, rather than as the integer 123. A declared type of
+		// plain UUID would have NUMERIC affinity.
+		return "UUID TEXT"
 	}
 }
 
@@ -652,12 +671,14 @@ func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 
 	// Filter virtual tables out of the m.type='table' set: their
 	// pragma_foreign_key_list may error on some VTAB modules and they
-	// can't carry FK constraints anyway.
+	// can't carry FK constraints anyway. Internal "sqlite_" tables are
+	// filtered too; "_" is escaped, because in LIKE it matches any
+	// character, which would also drop user tables such as "sqlite1data".
 	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", fkl."to", fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
 WHERE m.type = 'table'
-  AND m.name NOT LIKE 'sqlite_%'
+  AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
   AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
   AND fkl."table" = ?
 ORDER BY m.name, fkl.id, fkl.seq`
@@ -1086,36 +1107,32 @@ func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Ta
 	}
 	log := lg.FromContext(ctx)
 
-	if checks, err := sqlparser.ExtractCheckConstraints(ddl); err != nil {
-		log.Debug("sqlite3: failed to parse CHECK constraints from DDL; skipping",
-			lga.Table, tblMeta.Name, lga.Err, err)
-	} else {
-		for _, c := range checks {
-			tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-				Name:   c.Name,
-				Table:  tblMeta.Name,
-				Clause: c.Clause,
-			})
-		}
-	}
-
-	colInfo, err := sqlparser.ExtractColumnDDLInfo(ddl)
+	info, err := sqlparser.ExtractTableDDLInfo(ddl)
 	if err != nil {
-		log.Debug("sqlite3: failed to parse column DDL info; skipping",
+		log.Debug("sqlite3: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
 		return
 	}
+
+	for _, c := range info.Checks {
+		tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
+			Name:   c.Name,
+			Table:  tblMeta.Name,
+			Clause: c.Clause,
+		})
+	}
+
 	for _, col := range tblMeta.Columns {
-		info, ok := colInfo[col.Name]
+		colInfo, ok := info.Columns[col.Name]
 		if !ok {
 			continue
 		}
-		col.AutoIncrement = info.AutoIncrement
+		col.AutoIncrement = colInfo.AutoIncrement
 		// Only attach an expression to a column the pragma already
 		// flagged as generated, so a stray AS-clause parse can't
 		// mislabel an ordinary column.
-		if col.Generated && info.GeneratedExpr != "" {
-			col.GeneratedExpr = info.GeneratedExpr
+		if col.Generated && colInfo.GeneratedExpr != "" {
+			col.GeneratedExpr = colInfo.GeneratedExpr
 		}
 	}
 }

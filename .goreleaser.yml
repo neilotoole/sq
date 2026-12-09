@@ -25,6 +25,10 @@ builds:
       path: dist-{{ .Os }}/sq_{{ .Os }}_{{ .Arch }}{{ with .Amd64 }}_{{ . }}{{ end }}{{ with .Arm64 }}_{{ . }}{{ end }}/sq{{ .Ext }}
     binary: sq
 
+# Scoop's main bucket (main/sq) autoupdates from the windows-amd64 zip by
+# name (sq-$version-windows-amd64.zip), expects sq.exe at the root of the zip,
+# and verifies the zip against checksums.txt. Renaming either file, or moving
+# sq.exe, breaks Windows updates silently. See docs/RELEASING.md.
 archives:
   - #    name_template: "{{.ProjectName}}-{{ .Version }}-{{.Os}}-{{.Arch}}"
     name_template: >-
@@ -56,6 +60,11 @@ release:
     name: sq
   draft: false
   prerelease: auto
+  # sq.io/install.sh redirects to the install.sh attached to the latest
+  # release (site/static/_redirects), so changes to install.sh reach users
+  # with a release, not when they merge.
+  extra_files:
+    - glob: ./install.sh
 
 scoops:
   - repository:

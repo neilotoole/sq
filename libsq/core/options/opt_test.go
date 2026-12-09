@@ -18,58 +18,59 @@ import (
 // Each case is asserted twice: once against the raw Options, and once against
 // the same Options after processing. Get must agree with itself either way,
 // which is the invariant whose absence caused #1165.
-func TestOptGetRawValue(t *testing.T) {
-	testCases := []struct {
-		name string
-		opt  options.Opt
-		raw  any
-		want any
-	}{
-		{
-			name: "duration from string",
-			opt:  options.NewDuration("d", nil, 2*time.Second, "", ""),
-			raw:  "100s",
-			want: 100 * time.Second,
-		},
-		{
-			name: "duration already typed",
-			opt:  options.NewDuration("d", nil, 2*time.Second, "", ""),
-			raw:  90 * time.Second,
-			want: 90 * time.Second,
-		},
-		{
-			name: "int from string",
-			opt:  options.NewInt("i", nil, 7, nil, "", ""),
-			raw:  "42",
-			want: 42,
-		},
-		{
-			name: "int from float64",
-			opt:  options.NewInt("i", nil, 7, nil, "", ""),
-			raw:  float64(42),
-			want: 42,
-		},
-		{
-			name: "bool from string",
-			opt:  options.NewBool("b", nil, false, "", ""),
-			raw:  "true",
-			want: true,
-		},
-		{
-			name: "string from int",
-			opt:  options.NewString("s", nil, "fallback", nil, "", ""),
-			raw:  123,
-			want: "123",
-		},
-		{
-			name: "string from bool",
-			opt:  options.NewString("s", nil, "fallback", nil, "", ""),
-			raw:  true,
-			want: "true",
-		},
-	}
+// optGetRawValueTests seeds both TestOptGetRawValue and FuzzOptProcess.
+var optGetRawValueTests = []struct {
+	name string
+	opt  options.Opt
+	raw  any
+	want any
+}{
+	{
+		name: "duration from string",
+		opt:  options.NewDuration("d", nil, 2*time.Second, "", ""),
+		raw:  "100s",
+		want: 100 * time.Second,
+	},
+	{
+		name: "duration already typed",
+		opt:  options.NewDuration("d", nil, 2*time.Second, "", ""),
+		raw:  90 * time.Second,
+		want: 90 * time.Second,
+	},
+	{
+		name: "int from string",
+		opt:  options.NewInt("i", nil, 7, nil, "", ""),
+		raw:  "42",
+		want: 42,
+	},
+	{
+		name: "int from float64",
+		opt:  options.NewInt("i", nil, 7, nil, "", ""),
+		raw:  float64(42),
+		want: 42,
+	},
+	{
+		name: "bool from string",
+		opt:  options.NewBool("b", nil, false, "", ""),
+		raw:  "true",
+		want: true,
+	},
+	{
+		name: "string from int",
+		opt:  options.NewString("s", nil, "fallback", nil, "", ""),
+		raw:  123,
+		want: "123",
+	},
+	{
+		name: "string from bool",
+		opt:  options.NewString("s", nil, "fallback", nil, "", ""),
+		raw:  true,
+		want: "true",
+	},
+}
 
-	for _, tc := range testCases {
+func TestOptGetRawValue(t *testing.T) {
+	for _, tc := range optGetRawValueTests {
 		t.Run(tc.name, func(t *testing.T) {
 			key := tc.opt.Key()
 			raw := options.Options{key: tc.raw}
@@ -99,6 +100,49 @@ func TestOptGetUnconvertibleValue(t *testing.T) {
 
 	optBool := options.NewBool("b", nil, false, "", "")
 	require.Equal(t, false, optBool.Get(options.Options{"b": "not-a-bool"}))
+}
+
+// FuzzOptProcess feeds arbitrary strings, the form a value takes in a
+// config file or on the command line, to each Opt type. Process must not
+// panic. When Process accepts the value, Get must agree on the raw and
+// processed Options (the invariant whose absence caused #1165), and
+// processing again must change nothing. When Process rejects it, Get on
+// the raw Options must fall back to the default.
+func FuzzOptProcess(f *testing.F) {
+	opts := []options.Opt{
+		options.NewString("s", nil, "fallback", nil, "", ""),
+		options.NewInt("i", nil, 7, nil, "", ""),
+		options.NewBool("b", nil, false, "", ""),
+		options.NewDuration("d", nil, 2*time.Second, "", ""),
+	}
+
+	for _, tc := range optGetRawValueTests {
+		if s, ok := tc.raw.(string); ok {
+			f.Add(s)
+		}
+	}
+	for _, s := range []string{"", "not-a-duration", "not-an-int", "not-a-bool", "-1", "1e3", "1h2m3.5s"} {
+		f.Add(s)
+	}
+
+	f.Fuzz(func(t *testing.T, s string) {
+		for _, opt := range opts {
+			raw := options.Options{opt.Key(): s}
+			processed, err := opt.Process(raw)
+			if err != nil {
+				require.Equal(t, opt.DefaultAny(), opt.GetAny(raw),
+					"%s: Get must yield the default for a value Process rejects", opt.Key())
+				continue
+			}
+
+			require.Equal(t, opt.GetAny(raw), opt.GetAny(processed),
+				"%s: Get must agree on raw and processed options", opt.Key())
+
+			again, err := opt.Process(processed)
+			require.NoError(t, err, opt.Key())
+			require.Equal(t, processed, again, opt.Key())
+		}
+	})
 }
 
 // TestIntValidFn verifies that Int.Process invokes the Int's validator on the

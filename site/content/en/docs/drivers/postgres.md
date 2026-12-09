@@ -35,6 +35,11 @@ sq add 'postgres://sakila:p_ssW0rd@localhost/sakila?search_path=customer'
 
 Note that the location string should be quoted due to the `?` character.
 
+## UUID
+
+A `UUID` column is reported as kind `uuid`, and its values are read as lowercase text. When `sq`
+creates a table with a `uuid` column, e.g. on `--insert` into a new table, it uses `UUID`.
+
 ## Inspect field provenance
 
 `sq inspect` populates the fields below from the Postgres system catalogs.

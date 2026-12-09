@@ -55,8 +55,11 @@ func AllHandles() []string {
 
 // SQLAll returns every sakila SQL handle: the embedded sources (SQLite,
 // DuckDB) and all external engines, including rqlite. It is the union of
-// [SQLEmbedded] and [SQLAllExternal]. See [SQLLatest] for the same set minus
-// rqlite.
+// [SQLEmbedded] and [SQLAllExternal]. It is the standard cross-engine test
+// matrix: a test that can't run on an engine skips that engine itself, with a
+// reason, rather than using a smaller set. DuckDB is included because, being
+// embedded, it exercises read-only/access-mode paths the others don't
+// (gh #779).
 func SQLAll() []string {
 	return []string{SL3, Duck, Pg, My, Maria, MS, CH, Ora, RQ}
 }
@@ -95,7 +98,7 @@ func IsSQLEmbedded(handle string) bool {
 
 // CrossSourceDests returns the destination handles that origin should be
 // paired with in cross-source (origin x dest) tests. Embedded origins
-// (SQLite/DuckDB) pair with every handle in [SQLLatest]; external origins pair
+// (SQLite/DuckDB) pair with every handle in [SQLAll]; external origins pair
 // only with the embedded sources plus themselves. This yields
 // {embedded} x {target} coverage in both directions, plus same-source
 // self-inserts, while excluding the external x external cross pairs: those need
@@ -103,27 +106,11 @@ func IsSQLEmbedded(handle string) bool {
 // engines, and can't run under the per-engine CI model. See gh #964.
 func CrossSourceDests(origin string) []string {
 	if IsSQLEmbedded(origin) {
-		return SQLLatest()
+		return SQLAll()
 	}
 	// External origin: embedded dests (both directions of {embedded}x{target})
 	// plus origin itself (the single-container same-source insert path).
 	return append(SQLEmbedded(), origin)
-}
-
-// SQLLatest returns one handle per SQL engine for the standard cross-engine
-// test matrix: the embedded sources (SQLite, DuckDB) plus the external engines,
-// but excluding rqlite. It is therefore [SQLAll] without rqlite — that single
-// handle is the only difference between the two. rqlite is omitted here because
-// its driver supports a narrower feature set than the other engines; coverage
-// of rqlite goes through [SQLAll].
-//
-// The name is historical: it dates from when sources were versioned and this
-// returned the latest version of each engine. Versions are now a CI matrix
-// dimension (gh #958), so there is a single handle per engine. DuckDB is
-// included because, being embedded, it exercises read-only/access-mode paths
-// the others don't (gh #779).
-func SQLLatest() []string {
-	return []string{SL3, Duck, Pg, My, Maria, MS, CH, Ora}
 }
 
 // Facts regarding the sakila database.

@@ -113,7 +113,9 @@ output ends with a note:
 ```
 
 A table that exists in only one of the sources is treated as empty, so its rows are all shown as
-removed or added.
+removed or added. If the table exists in neither source, `sq diff` reports an error and exits 2.
+It does the same if a source lists the table but can't read it, such as a SQLite view whose
+underlying table was dropped, with or without `--data`.
 
 ### `--stop`
 

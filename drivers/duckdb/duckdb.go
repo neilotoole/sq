@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -506,12 +507,20 @@ func newRecordFuncForDuckDB(log *slog.Logger, recMeta record.Meta) driver.NewRec
 
 			// ---- bytes / blob ----
 			case []byte:
-				if recMeta[i].Kind() == kind.Bytes {
+				switch recMeta[i].Kind() { //nolint:exhaustive // Other kinds are text.
+				case kind.Bytes:
 					b := make([]byte, len(v))
 					copy(b, v)
 					rec[i] = b
-				} else {
-					// UUID and similar types scan as []byte but are treated as text.
+				case kind.UUID:
+					// UUID scans as 16 bytes in RFC order.
+					u, err := uuidz.FromBytes(v)
+					if err != nil {
+						return nil, err
+					}
+					rec[i] = u
+				default:
+					// Other types scan as []byte but are treated as text.
 					record.SetKindIfUnknown(recMeta, i, kind.Text)
 					rec[i] = string(v)
 				}

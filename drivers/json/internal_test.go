@@ -27,6 +27,7 @@ var (
 	IngestJSONL     = ingestJSONL
 	ColumnOrderFlat = columnOrderFlat
 	NewIngestJob    = newIngestJob
+	ExecInsertJSONA = execInsertJSONA
 )
 
 // IngestJob is exported for testing.
@@ -47,7 +48,7 @@ func newIngestJob(fromSrc *source.Source, newRdrFn files.NewReaderFunc, destGrip
 		destGrip:   destGrip,
 		sampleSize: sampleSize,
 		flatten:    flatten,
-		stmtCache:  map[string]*driver.StmtExecer{},
+		stmtCache:  map[string]map[string]*driver.StmtExecer{},
 	}
 }
 
@@ -71,7 +72,7 @@ func TestDetectColKindsJSONA(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, f.Close()) })
 
-			kinds, _, err := detectColKindsJSONA(context.Background(), f, 1000)
+			kinds, _, _, err := detectColKindsJSONA(context.Background(), f, 1000)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantKinds, kinds)
 		})

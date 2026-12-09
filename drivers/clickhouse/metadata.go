@@ -812,7 +812,7 @@ func baseTypeFromClickHouseType(chType string) string {
 //	DateTime, DateTime64             -> kind.Datetime
 //	DateTime('tz'), DateTime64(N)    -> kind.Datetime
 //	DateTime64(N,'tz')               -> kind.Datetime
-//	UUID                             -> kind.Text
+//	UUID                             -> kind.UUID
 //	Decimal(P,S)                     -> kind.Decimal
 //	Array(T)                         -> kind.Text (serialized as CSV text)
 //	Unknown types                    -> kind.Text (safe fallback)
@@ -839,7 +839,7 @@ func kindFromClickHouseType(chType string) kind.Kind {
 	case "DateTime", "DateTime64":
 		return kind.Datetime
 	case "UUID":
-		return kind.Text
+		return kind.UUID
 	default:
 		// Check for DateTime/DateTime64 with parameters, e.g.
 		// DateTime('UTC'), DateTime64(3), DateTime64(6,'UTC').
@@ -1138,11 +1138,12 @@ func convertArrayToString(val any) any {
 //	Time        | sql.NullTime     | time.Time
 //	Decimal     | NullDecimal      | string
 //	Bytes       | []byte           | []byte
+//	UUID        | sql.NullString   | string
 func setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind, nullable bool) {
 	if nullable {
 		// Use nullable scan types to properly handle NULL values
 		switch knd {
-		case kind.Unknown, kind.Null, kind.Text:
+		case kind.Unknown, kind.Null, kind.Text, kind.UUID:
 			colTypeData.ScanType = sqlz.RTypeNullString
 		case kind.Decimal:
 			colTypeData.ScanType = sqlz.RTypeNullDecimal
@@ -1162,7 +1163,7 @@ func setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind, nullable boo
 
 	// Non-nullable columns use regular scan types
 	switch knd {
-	case kind.Unknown, kind.Null, kind.Text, kind.Decimal:
+	case kind.Unknown, kind.Null, kind.Text, kind.Decimal, kind.UUID:
 		colTypeData.ScanType = sqlz.RTypeString
 	case kind.Int:
 		colTypeData.ScanType = sqlz.RTypeInt64

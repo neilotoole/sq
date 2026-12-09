@@ -255,6 +255,8 @@ var oraTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_localtimestamp", "TIMESTAMP", "LOCALTIMESTAMP", typetest.NotNullOf[time.Time](),
 		"TIMESTAMP", "TIMESTAMP(6)", kind.Datetime).
 		WithWantDefault(""),
+	// Oracle has no native UUID type, and sq doesn't treat RAW(16) as a UUID:
+	// SYS_GUID() reads back as 16 bytes.
 	typetest.NewExprCase("expr_sys_guid", "RAW(16)", "SYS_GUID()", typetest.NotNullOf[[]byte](), "RAW", "RAW(16)",
 		kind.Bytes).
 		WithWantDefault(""),

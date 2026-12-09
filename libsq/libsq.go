@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -203,6 +204,19 @@ func newRenderResult(sql string, dialect drivertype.Type, target string, inputs 
 	}, nil
 }
 
+// CheckSLQ parses query and checks that every source handle in it exists in
+// qc.Collection, without opening any source. It is for a caller that must
+// check a query before it opens something, such as an insert destination.
+// ExecSLQ and SLQ2SQL run the same check.
+func CheckSLQ(ctx context.Context, qc *QueryContext, query string) error {
+	a, err := ast.Parse(lg.FromContext(ctx), query)
+	if err != nil {
+		return err
+	}
+
+	return checkHandles(qc, a)
+}
+
 // SLQ2SQL renders a SLQ query into the SQL that would be executed
 // against the target database, without executing it. The pipeline
 // is built the same way as for ExecSLQ — sources referenced in the
@@ -387,6 +401,60 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		return errw(err)
 	}
 
+	// scanRow is used by rows.Scan to get the DB vals.
+	// It's relatively expensive to invoke NewScanRow, as it uses
+	// pkg reflect to build scanRow (and also some drivers munge
+	// the scan types, e.g. switching to sql.NullString instead
+	// of *string). Therefore we reuse scanRow for each call to rows.Scan.
+	scanRow := recMeta.NewScanRow()
+
+	// scanCurrent scans the current row into scanRow.
+	scanCurrent := func() error {
+		if scanErr := rows.Scan(scanRow...); scanErr != nil {
+			return errz.Wrapf(errw(scanErr), "query against %s", grip.Source().Handle)
+		}
+		return nil
+	}
+
+	// toRecord returns the row in scanRow as a Record.
+	toRecord := func() (record.Record, error) {
+		// recFromScanRowFn returns a new Record with appropriate
+		// copies of scanRow's data, thus freeing up scanRow
+		// for reuse on the next call to rows.Scan.
+		rec, convErr := recFromScanRowFn(scanRow)
+		if convErr != nil {
+			return nil, convErr
+		}
+
+		// Note: ultimately we should be able to ditch this
+		//  check when we have more confidence in the codebase.
+		if i, validErr := record.Valid(rec); validErr != nil {
+			return nil, errz.Wrapf(validErr, "column [%d] (%s): unacceptable munged type %T",
+				i, recMeta[i].Name(), rec[i])
+		}
+
+		return rec, nil
+	}
+
+	// The first row is scanned before recw is opened, so that a query whose
+	// first row fails to scan fails before recw.Open. A RecordWriter may do
+	// something in Open that shouldn't happen for a failed query: an
+	// --insert writer opens its destination there, which creates a missing
+	// SQLite file (gh1599).
+	//
+	// The row is only scanned here, not converted to a Record: converting a
+	// row can set the kind of a column whose kind is unknown, from the row's
+	// value (record.SetKindIfUnknown). recw.Open must get recMeta as the
+	// query result describes it, before any row: an --insert writer creates
+	// the destination table from its kinds. Given "SELECT 1 AS x UNION ALL
+	// SELECT '001'", converting first would make column x INTEGER, and store
+	// '001' as 1.
+	if hasNext {
+		if err = scanCurrent(); err != nil {
+			return err
+		}
+	}
+
 	// We create a new ctx to pass to recw.Open; we use
 	// the new ctx/cancelFn to stop recw if a problem happens
 	// in this function.
@@ -398,38 +466,12 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 	defer close(recordCh)
 
-	// scanRow is used by rows.Scan to get the DB vals.
-	// It's relatively expensive to invoke NewScanRow, as it uses
-	// pkg reflect to build scanRow (and also some drivers munge
-	// the scan types, e.g. switching to sql.NullString instead
-	// of *string). Therefore we reuse scanRow for each call to rows.Scan.
-	scanRow := recMeta.NewScanRow()
-
 	for hasNext {
+		// The current row has been scanned into scanRow.
 		var rec record.Record
-
-		err = rows.Scan(scanRow...)
-		if err != nil {
-			cancelFn()
-			return errz.Wrapf(errw(err), "query against %s", grip.Source().Handle)
-		}
-
-		// recFromScanRowFn returns a new Record with appropriate
-		// copies of scanRow's data, thus freeing up scanRow
-		// for reuse on the next call to rows.Scan.
-		rec, err = recFromScanRowFn(scanRow)
-		if err != nil {
+		if rec, err = toRecord(); err != nil {
 			cancelFn()
 			return err
-		}
-
-		// Note: ultimately we should be able to ditch this
-		//  check when we have more confidence in the codebase.
-		var i int
-		i, err = record.Valid(rec)
-		if err != nil {
-			cancelFn()
-			return errz.Wrapf(err, "column [%d] (%s): unacceptable munged type %T", i, recMeta[i].Name(), rec[i])
 		}
 
 		// We've got our new Record, now we need to decide
@@ -459,7 +501,12 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		case recordCh <- rec:
 		}
 
-		hasNext = rows.Next()
+		if hasNext = rows.Next(); hasNext {
+			if err = scanCurrent(); err != nil {
+				cancelFn()
+				return err
+			}
+		}
 	}
 
 	// For extra safety, check rows.Err.

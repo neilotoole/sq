@@ -7,7 +7,7 @@ type BaseSLQVisitor struct {
 	*antlr.BaseParseTreeVisitor
 }
 
-func (v *BaseSLQVisitor) VisitStmtList(ctx *StmtListContext) interface{} {
+func (v *BaseSLQVisitor) VisitStatement(ctx *StatementContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 

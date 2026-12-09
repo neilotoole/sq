@@ -34,7 +34,11 @@ type sheetTable struct {
 	sheet             *xSheet
 	def               *schema.Table
 	colIngestMungeFns []kind.MungeFunc
-	hasHeaderRow      bool
+	// colDetectors holds the kind detector for each column, which holds the
+	// sample that the column's kind was detected from. It is nil if the sheet
+	// has no data rows.
+	colDetectors []*kind.Detector
+	hasHeaderRow bool
 }
 
 // xSheet encapsulates access to a worksheet.
@@ -164,12 +168,10 @@ func ingestXLSX(ctx context.Context, src *source.Source, destGrip driver.Grip, x
 // in destGrip. The scratch table must already exist.
 func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *sheetTable) error {
 	var (
-		log          = lg.FromContext(ctx)
-		startTime    = time.Now()
-		sheet        = sheetTbl.sheet
-		hasHeader    = sheetTbl.hasHeaderRow
-		tblDef       = sheetTbl.def
-		destColKinds = tblDef.ColKinds()
+		log       = lg.FromContext(ctx)
+		startTime = time.Now()
+		sheet     = sheetTbl.sheet
+		tblDef    = sheetTbl.def
 	)
 
 	db, err := destGrip.DB(ctx)
@@ -183,10 +185,20 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 	}
 	defer lg.WarnIfCloseError(log, lgm.CloseDB, conn)
 
-	drvr := destGrip.SQLDriver()
+	iter, err := sheet.file.Rows(sheet.name)
+	if err != nil {
+		return errw(err)
+	}
+	defer lg.WarnIfCloseError(log, msgCloseRowIter, iter)
 
+	// biCtx is canceled if sending the rows fails, to stop the batch
+	// inserter. See insertSheetRows.
+	biCtx, cancelFn := context.WithCancel(ctx)
+	defer cancelFn()
+
+	drvr := destGrip.SQLDriver()
 	bi, err := drvr.NewBatchInsert(
-		ctx,
+		biCtx,
 		fmt.Sprintf("Ingest {%s}", sheet.name),
 		conn,
 		destGrip.Source(),
@@ -197,28 +209,82 @@ func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *she
 		return err
 	}
 
-	iter, err := sheetTbl.sheet.file.Rows(sheetTbl.sheet.name)
-	if err != nil {
-		return errw(err)
+	widener := kind.NewWidener(tblDef.ColKinds(), sheetTbl.colDetectors)
+	if err = insertSheetRows(ctx, cancelFn, bi, iter, sheetTbl, widener); err != nil {
+		return err
 	}
 
-	defer lg.WarnIfCloseError(log, msgCloseRowIter, iter)
+	if err = driver.WidenIngestColKinds(ctx, drvr, conn, tblDef.Name, tblDef.ColNames(), widener); err != nil {
+		return err
+	}
 
-	var cells []string
+	log.Debug("Inserted rows from sheet into table",
+		lga.Count, bi.Written(),
+		laSheet, sheet.name,
+		lga.Target, source.Target(destGrip.Source(), tblDef.Name),
+		lga.Elapsed, time.Since(startTime))
+
+	return nil
+}
+
+// rowIter iterates over the rows of a sheet. It is implemented by
+// *excelize.Rows, and exists so that tests can supply a fake.
+type rowIter interface {
+	Next() bool
+	Columns(opts ...excelize.Options) ([]string, error)
+	Error() error
+}
+
+// insertSheetRows sends the data rows of sheetTbl from iter to bi, and waits
+// for bi to complete. The cancelFn arg must cancel the ctx that bi was created
+// with. Each row is checked by widener: see sendSheetRows.
+//
+// On failure, insertSheetRows cancels bi before it closes bi.RecordCh, so that
+// bi stops rather than flushes its last batch. And it waits for bi before it
+// returns, whether or not it failed: the caller may close the DB and delete
+// its file next, which must not happen while bi is still writing (gh1463).
+func insertSheetRows(ctx context.Context, cancelFn context.CancelFunc, bi *driver.BatchInsert, iter rowIter,
+	sheetTbl *sheetTable, widener *kind.Widener,
+) error {
+	if err := sendSheetRows(ctx, bi, iter, sheetTbl, widener); err != nil {
+		// Cancel before closing RecordCh: a closed RecordCh with ctx not
+		// canceled tells bi to flush its last batch.
+		cancelFn()
+		close(bi.RecordCh)
+		_ = waitBatchInsert(bi)
+		return err
+	}
+
+	close(bi.RecordCh) // Indicate that we're finished writing records
+	return waitBatchInsert(bi)
+}
+
+// sendSheetRows sends the data rows of sheetTbl from iter on bi.RecordCh,
+// skipping empty rows and the header row. Each row is checked by widener,
+// which may be nil, for the caller to widen the columns once bi completes. It
+// returns any error from iter, including one that ended the iteration. It
+// doesn't close bi.RecordCh.
+func sendSheetRows(ctx context.Context, bi *driver.BatchInsert, iter rowIter, sheetTbl *sheetTable,
+	widener *kind.Widener,
+) error {
+	var (
+		sheet        = sheetTbl.sheet
+		destColKinds = sheetTbl.def.ColKinds()
+		cells        []string
+		err          error
+	)
 
 	// headerSkipped is set once the header row has been skipped. The header
 	// is the first non-empty row, as in loadSampleRows, not the first
 	// physical row: the sheet may have blank rows above it. See #1420.
-	headerSkipped := !hasHeader
+	headerSkipped := !sheetTbl.hasHeaderRow
 
 	i := -1
-LOOP:
 	for iter.Next() {
 		i++
 
 		if cells, err = iter.Columns(); err != nil {
-			close(bi.RecordCh)
-			return err
+			return errw(err)
 		}
 
 		if langz.IsSliceZeroed(cells) {
@@ -231,46 +297,45 @@ LOOP:
 			continue
 		}
 
-		rec := rowToRecord(ctx, destColKinds, sheetTbl.colIngestMungeFns, sheet.name, i, cells)
+		widener.CheckStrings(cells)
+		rec := rowToRecord(ctx, destColKinds, sheetTbl.colIngestMungeFns, widener, sheet.name, i, cells)
 		if err = bi.Munge(rec); err != nil {
-			close(bi.RecordCh)
 			return err
 		}
 
 		select {
 		case <-ctx.Done():
-			close(bi.RecordCh)
-			return ctx.Err()
+			return errz.Err(ctx.Err())
 		case err = <-bi.ErrCh:
 			if err != nil {
-				close(bi.RecordCh)
 				return err
 			}
 
 			// The batch inserter successfully completed
-			break LOOP
+			return nil
 		case bi.RecordCh <- rec:
 		}
 	}
 
-	close(bi.RecordCh) // Indicate that we're finished writing records
-
-	err = <-bi.ErrCh // Stop for bi to complete
-	if err != nil {
-		return err
-	}
-
+	// Check the iterator here, not after bi is done: an iterator error must
+	// take the cancel path in insertSheetRows, rather than let bi flush.
 	if err = iter.Error(); err != nil {
 		return errz.Wrap(err, "excel: sheet iterator")
 	}
 
-	log.Debug("Inserted rows from sheet into table",
-		lga.Count, bi.Written(),
-		laSheet, sheet.name,
-		lga.Target, source.Target(destGrip.Source(), tblDef.Name),
-		lga.Elapsed, time.Since(startTime))
-
 	return nil
+}
+
+// waitBatchInsert waits for bi to complete, which is when bi.ErrCh is closed,
+// and returns the first error received on bi.ErrCh.
+func waitBatchInsert(bi *driver.BatchInsert) error {
+	var err error
+	for e := range bi.ErrCh {
+		if err == nil {
+			err = e
+		}
+	}
+	return err
 }
 
 // buildSheetTables executes buildSheetTable for each sheet. If sheet is
@@ -372,6 +437,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	colNames := make([]string, maxCols)
 	colKinds := make([]kind.Kind, maxCols)
 	colIngestMungeFns := make([]kind.MungeFunc, maxCols)
+	var colDetectors []*kind.Detector
 
 	firstDataRow := 0
 
@@ -397,7 +463,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	} else {
 		// we have at least one data row, let's get the column types
 		var err error
-		colKinds, colIngestMungeFns, err = detectSheetColumnKinds(sheet, firstDataRow)
+		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(sheet, firstDataRow)
 		if err != nil {
 			return nil, err
 		}
@@ -425,6 +491,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 		def:               tblDef,
 		hasHeaderRow:      hasHeader,
 		colIngestMungeFns: colIngestMungeFns,
+		colDetectors:      colDetectors,
 	}, nil
 }
 
@@ -479,9 +546,12 @@ func syncColNamesKinds(colNames []string, colKinds []kind.Kind) (names []string,
 }
 
 // rowToRecord accepts a row (in arg cells), and converts it into an appropriate
-// format for insertion to the DB.
+// format for insertion to the DB. Each munge func is applied via
+// widener.Munge: if a cell's munge func fails, and the cell's column widens as
+// a result, the cell's string value is kept, for when the caller alters the
+// column.
 func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns []kind.MungeFunc,
-	sheetName string, rowi int, cells []string,
+	widener *kind.Widener, sheetName string, rowi int, cells []string,
 ) []any {
 	log := lg.FromContext(ctx)
 
@@ -503,8 +573,8 @@ func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns [
 			continue
 		}
 
-		if fn := ingestMungeFns[coli]; fn != nil {
-			v, err := fn(str)
+		if ingestMungeFns[coli] != nil {
+			v, err := widener.Munge(ingestMungeFns, coli, str, str)
 			if err != nil {
 				// This shouldn't happen, but if it does, fall back
 				// to the string value.

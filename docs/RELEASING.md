@@ -109,6 +109,50 @@ GitHub release is published,
 For the job-by-job detail of that pipeline (fast loop vs. full suites, what
 gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).
 
+### Release asset names
+
+Scoop's `main` bucket, the channel the install docs recommend on Windows, packages our release
+zip. Its [`sq.json`](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json)
+autoupdates from `sq-$version-windows-amd64.zip`, expects `sq.exe` at the root of the zip, and
+verifies the zip against `checksums.txt`. Renaming the zip or `checksums.txt`, or moving `sq.exe`
+inside the zip, breaks Windows updates, and nothing on our side fails. If a change to
+`.goreleaser.yml` does any of these, open a PR against
+[ScoopInstaller/Main](https://github.com/ScoopInstaller/Main) to update the manifest's
+`autoupdate` block when the release ships.
+
+### `install.sh`
+
+[sq.io/install.sh](https://sq.io/install.sh) redirects
+([`site/static/_redirects`](../site/static/_redirects)) to
+`https://github.com/neilotoole/sq/releases/latest/download/install.sh`: the `install.sh` that
+GoReleaser attaches to each release (`release.extra_files` in `.goreleaser.yml`). So a change to
+`install.sh` reaches users with the next release, not when it merges. GoReleaser uploads it while
+the release is still a draft, so `latest` never points at a release without it. Renaming or
+dropping that asset breaks the install command.
+
+Four checks cover it:
+
+- Before a release, `test-install-sh.yml` runs the checked-out `install.sh` in containers, on
+  every PR that changes it (see [`docs/CI.md`](./CI.md#test-install-sh-installsh-before-release)).
+- `test-install` runs the `install.sh` attached to the tag's own release
+  (`releases/download/<tag>/install.sh`), not `sq.io/install.sh`. The site is published by a
+  separate workflow that may not have finished when `test-install` runs, and `latest` can be a
+  different release when a job is rerun.
+- Site Publish checks that the `/install.sh` target in `_redirects` resolves before it deploys, so
+  a publish can't point the install command at a missing file. This is what stops a manual publish
+  while the latest release has no `install.sh`.
+- The post-deploy smoke check (`site/scripts/smoke-production.sh`) checks that `sq.io/install.sh`
+  returns the redirect from `_redirects`, with `max-age=0`, and that it ends in a shell script.
+
+To fix a broken `install.sh` without cutting a release, merge the fix, then replace the asset on
+the latest release:
+
+```shell
+gh release upload vX.Y.Z install.sh --clobber -R neilotoole/sq
+```
+
+`install.sh` isn't listed in `checksums.txt`, so replacing it doesn't leave a stale checksum.
+
 ### No prereleases
 
 sq does not cut prerelease tags (`-rc.1`, `-dev` and the like). Every release tag is a plain

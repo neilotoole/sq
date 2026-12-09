@@ -115,8 +115,9 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	}
 
 	var (
-		kinds   []kind.Kind
-		mungers []kind.MungeFunc
+		kinds     []kind.Kind
+		mungers   []kind.MungeFunc
+		detectors []*kind.Detector
 	)
 	if len(recs) == 0 {
 		// The source holds only a header row: the sample would otherwise
@@ -128,7 +129,7 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 			kinds[i] = kind.Text
 		}
 		mungers = make([]kind.MungeFunc, len(header))
-	} else if kinds, mungers, err = detectColKinds(recs); err != nil {
+	} else if kinds, mungers, detectors, err = detectColKinds(recs); err != nil {
 		return err
 	}
 
@@ -152,6 +153,8 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 
 	if OptEmptyAsNull.Get(src.Options) {
 		configureEmptyNullMunge(mungers, recMeta)
+	} else {
+		configureEmptyKeepMunge(mungers, recMeta)
 	}
 
 	insertWriter := libsq.NewDBWriter(
@@ -161,12 +164,13 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		tuning.OptRecBufSize.Get(destGrip.Source().Options),
 	)
 
-	err = execInsert(ctx, insertWriter, recMeta, mungers, recs, cr)
+	widener := kind.NewWidener(kinds, detectors)
+	inserted, err := execInsert(ctx, insertWriter, recMeta, mungers, widener, recs, cr)
 	if err != nil {
 		return err
 	}
 
-	inserted, err := insertWriter.Wait()
+	err = driver.WidenIngestColKinds(ctx, destGrip.SQLDriver(), db, tblDef.Name, tblDef.ColNames(), widener)
 	if err != nil {
 		return err
 	}
@@ -202,6 +206,26 @@ func configureEmptyNullMunge(mungers []kind.MungeFunc, recMeta record.Meta) {
 
 				return kind.MungeEmptyStringAsNil(v)
 			}
+		}
+	}
+}
+
+// configureEmptyKeepMunge configures mungers so that an empty string in a
+// kind.UUID column is kept, as it is in a text column, instead of munged to
+// nil. It is used when OptEmptyAsNull is false.
+func configureEmptyKeepMunge(mungers []kind.MungeFunc, recMeta record.Meta) {
+	kinds := recMeta.Kinds()
+	for i := range mungers {
+		if kinds[i] != kind.UUID || mungers[i] == nil {
+			continue
+		}
+
+		existing := mungers[i]
+		mungers[i] = func(v any) (any, error) {
+			if s, ok := v.(string); ok && s == "" {
+				return s, nil
+			}
+			return existing(v)
 		}
 	}
 }

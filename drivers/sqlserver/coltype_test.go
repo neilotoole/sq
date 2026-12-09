@@ -200,12 +200,8 @@ var msTypeCases = []typetest.Case{
 		WithNullInput([]byte(nil)).
 		WithWantDefault("(0x736576656E)"),
 
-	// candidate issue (#1388): UNIQUEIDENTIFIER is kind text, but its values come back
-	// as a string of the raw 16 bytes, not the GUID's text form.
 	typetest.NewCase("uniqueidentifier", "UNIQUEIDENTIFIER", "00000000-0000-0000-0000-000000000000",
-		"77777777-7777-7777-7777-777777777777", "uniqueidentifier", "uniqueidentifier", kind.Text).
-		WithWantZero(strings.Repeat("\x00", 16)).
-		WithWantVal(strings.Repeat("w", 16)).
+		"77777777-7777-7777-7777-777777777777", "uniqueidentifier", "uniqueidentifier", kind.UUID).
 		WithWantDefault("(N'77777777-7777-7777-7777-777777777777')"),
 
 	typetest.NewCase("xml", "XML", "", "<val>7</val>", "xml", "xml", kind.Text).
@@ -262,13 +258,11 @@ var msTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_cast_getdate_date", "DATE", "CAST(GETDATE() AS DATE)", typetest.NotNullOf[time.Time](),
 		"date", "date", kind.Date).
 		WithWantDefault("(CONVERT([date],getdate()))"),
-	// candidate issue (#1388): the GUIDs read back as their raw 16 bytes, as
-	// the uniqueidentifier case does.
 	typetest.NewExprCase("expr_newid", "UNIQUEIDENTIFIER", "NEWID()", typetest.NotNullOf[string](),
-		"uniqueidentifier", "uniqueidentifier", kind.Text).
+		"uniqueidentifier", "uniqueidentifier", kind.UUID).
 		WithWantDefault("(newid())"),
 	typetest.NewExprCase("expr_newsequentialid", "UNIQUEIDENTIFIER", "NEWSEQUENTIALID()",
-		typetest.NotNullOf[string](), "uniqueidentifier", "uniqueidentifier", kind.Text).
+		typetest.NotNullOf[string](), "uniqueidentifier", "uniqueidentifier", kind.UUID).
 		WithWantDefault("(newsequentialid())"),
 	typetest.NewExprCase("expr_rand", "FLOAT", "RAND()", typetest.NotNullOf[float64](), "float", "float(53)",
 		kind.Float).
@@ -527,4 +521,29 @@ func checkMSSettings(ctx context.Context, db sqlz.DB, serverVer string) error {
 		return errz.Errorf("SQL Server %s: settings are %+v, expected %+v", serverVer, got, want)
 	}
 	return nil
+}
+
+// TestUniqueIdentifier_Asymmetric checks that a UNIQUEIDENTIFIER value, which
+// the driver returns as 16 bytes in mixed-endian order, reads back as
+// canonical text, and that NULL reads back as nil. The input has no symmetric
+// byte pattern, so a wrong byte order would show.
+func TestUniqueIdentifier_Asymmetric(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.MS) {
+		t.Skipf("source %s not configured", sakila.MS)
+	}
+	src := th.Source(sakila.MS)
+
+	sink, err := th.QuerySQL(src, nil,
+		"SELECT CAST('01234567-89AB-CDEF-0123-456789ABCDEF' AS UNIQUEIDENTIFIER) AS u, "+
+			"CAST(NULL AS UNIQUEIDENTIFIER) AS n")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, kind.UUID, sink.RecMeta[0].Kind())
+	require.Equal(t, kind.UUID, sink.RecMeta[1].Kind())
+	require.Equal(t, "01234567-89ab-cdef-0123-456789abcdef", sink.Recs[0][0])
+	require.Nil(t, sink.Recs[0][1])
 }

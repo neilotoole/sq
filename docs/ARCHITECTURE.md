@@ -265,7 +265,9 @@ classDiagram
 
         class `metadata.Column` {
             +string Name
+            +string BaseType
             +string ColumnType
+            +*sqlz.TypeParams TypeParams
             +kind.Kind Kind
             +bool Nullable
         }
@@ -333,7 +335,7 @@ classDiagram
     note for `metadata.Table` "Table metadata
      (name, columns, row count)"
     note for `metadata.Column` "Column metadata
-     (name, type, nullable)"
+     (name, type, type parameters, nullable)"
     note for `record.Record` "A Record represents a row
      of data from a query result"
     note for `record.Meta` "Meta holds column metadata
@@ -636,9 +638,10 @@ Three fields are set by exactly one driver each. They are easy to miss when addi
 - **`IsRowsAffectedUnsupported`** is true only for **ClickHouse**, which always returns 0 from
   `sql.Result.RowsAffected()` for INSERT, UPDATE and DELETE because of protocol-level limits.
   Callers must read a 0 from `ExecSQL` as "unknown", not "zero rows".
-- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL and ClickHouse
-  (backtick) and **Oracle**, which double-quotes _and_ uppercases, because Oracle stores quoted
-  identifiers case-sensitively while folding unquoted ones to uppercase.
+- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL (backtick),
+  **ClickHouse**, which backtick-quotes and also doubles backslashes because it reads backslash
+  escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_ uppercases, because
+  Oracle stores quoted identifiers case-sensitively while folding unquoted ones to uppercase.
 
 ---
 
@@ -666,6 +669,7 @@ const (
     Datetime             // 8: date + time
     Date                 // 9: date only
     Time                 // 10: time only
+    UUID                 // 11: UUID, canonical text is lowercase 8-4-4-4-12 hex
 )
 ```
 
@@ -742,17 +746,25 @@ for `kind.Date`; Oracle cannot use `EMPTY_BLOB()` as a default at all).
 
 This is what `dbTypeNameFromKind` (or `DBTypeForKind`) returns for each `Kind`:
 
-| Kind       | SQLite     | rqlite     | DuckDB          | PostgreSQL         | SQL Server       | MySQL        | ClickHouse      | Oracle           |
-| ---------- | ---------- | ---------- | --------------- | ------------------ | ---------------- | ------------ | --------------- | ---------------- |
-| `Text`     | `TEXT`     | `TEXT`     | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`  | `TEXT`       | `String`        | `VARCHAR2(4000)` |
-| `Int`      | `INTEGER`  | `INTEGER`  | `BIGINT`        | `BIGINT`           | `BIGINT`         | `INT`        | `Int64`         | `NUMBER(19,0)`   |
-| `Float`    | `REAL`     | `REAL`     | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`          | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  |
-| `Decimal`  | `NUMERIC`  | `NUMERIC`  | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`        | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         |
-| `Bool`     | `BOOLEAN`  | `BOOLEAN`  | `BOOLEAN`       | `BOOLEAN`          | `BIT`            | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    |
-| `Bytes`    | `BLOB`     | `BLOB`     | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)` | `BLOB`       | `String`        | `BLOB`           |
-| `Datetime` | `DATETIME` | `DATETIME` | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`       | `DATETIME`   | `DateTime`      | `TIMESTAMP`      |
-| `Date`     | `DATE`     | `DATE`     | `DATE`          | `DATE`             | `DATE`           | `DATE`       | `Date`          | `DATE`           |
-| `Time`     | `TIME`     | `TIME`     | `TIME`          | `TIME`             | `TIME`           | `TIME`       | `DateTime`      | `TIMESTAMP`      |
+| Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           |
+| ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- |
+| `Text`     | `TEXT`          | `TEXT`          | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`    | `TEXT`       | `String`        | `VARCHAR2(4000)` |
+| `Int`      | `INTEGER`       | `INTEGER`       | `BIGINT`        | `BIGINT`           | `BIGINT`           | `INT`        | `Int64`         | `NUMBER(19,0)`   |
+| `Float`    | `REAL`          | `REAL`          | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`            | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  |
+| `Decimal`  | `NUMERIC`       | `NUMERIC`       | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`          | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         |
+| `Bool`     | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`          | `BIT`              | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    |
+| `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           |
+| `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      |
+| `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           |
+| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      |
+| `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   |
+
+[^1]: The CREATE TABLE builders, `AlterTableAddColumn` and the `AlterTableColumnKinds` rebuild
+    of SQLite and rqlite append `COLLATE NOCASE`, so the column is declared
+    `UUID TEXT COLLATE NOCASE`. The declared type contains `TEXT`, so the column has TEXT
+    affinity, and SQLite stores a non-UUID value such as `00123` unchanged. When the rebuild
+    changes a UUID column to another kind, it removes the `COLLATE NOCASE`, so the column is
+    declared as `CREATE TABLE` would declare that kind.
 
 Notes on the gaps that table papers over:
 
@@ -762,6 +774,9 @@ Notes on the gaps that table papers over:
   `NUMBER(1,0)`. MySQL and Oracle therefore set `IntBool: true` in their dialect so that value
   scanning reads the column as an integer.
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
+- **No native `UUID`.** SQLite and rqlite declare the column `UUID TEXT` (TEXT affinity, with
+  `COLLATE NOCASE`); MySQL uses `CHAR(36)`; Oracle uses `VARCHAR2(36)`. MariaDB has a native
+  `UUID` type, but sq doesn't use it when creating a table: it uses `CHAR(36)`, as for MySQL.
 - **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB,
   ClickHouse and Oracle fall back to their text type; PostgreSQL and SQL Server map `Unknown` to
   text but panic on `Null`; MySQL panics on both. A driver only meets `Null` or `Unknown` here if
@@ -1288,7 +1303,9 @@ Complete the [driver ship checklist](DRIVERS.md#driver-ship-checklist): an sq.io
 
 ### Adding a New Data Type
 
-To add support for a new data type (e.g., `UUID`, `JSON`, `Geometry`):
+These steps add support for a new data type, such as `JSON` or `Geometry`. Steps 1 to 3 cover
+the driver side. Step 4 lists the rest of what a new kind touches: `UUID` (kind 11) needed all of
+it.
 
 #### Step 1: Add to Kind Enum
 
@@ -1298,16 +1315,13 @@ To add support for a new data type (e.g., `UUID`, `JSON`, `Geometry`):
 const (
     Unknown Kind = iota // 0
     Null                // 1
-    // ... existing kinds, through Time (10)
-    UUID                // 11: new kind
-    Geometry            // 12: another new kind
+    // ... existing kinds, through UUID (11)
+    Geometry            // 12: new kind
 )
 
 func (k Kind) String() string {
     switch k {
     // ... existing cases
-    case UUID:
-        return "uuid"
     case Geometry:
         return "geometry"
     default:
@@ -1318,8 +1332,6 @@ func (k Kind) String() string {
 func (k Kind) MarshalText() ([]byte, error) {
     // Add marshaling for new types
     switch k {
-    case UUID:
-        return []byte("uuid"), nil
     case Geometry:
         return []byte("geometry"), nil
     // ... existing cases
@@ -1337,8 +1349,6 @@ For **each** SQL driver, update the type mapping functions:
 func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind {
     switch strings.ToUpper(dbTypeName) {
     // ... existing cases
-    case "UUID":
-        return kind.UUID
     case "GEOMETRY", "GEOGRAPHY":
         return kind.Geometry
     // ... rest of cases
@@ -1352,8 +1362,6 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 func dbTypeNameFromKind(knd kind.Kind) string {
     switch knd {
     // ... existing cases
-    case kind.UUID:
-        return "UUID"
     case kind.Geometry:
         return "GEOMETRY"
     // ... rest of cases
@@ -1368,8 +1376,6 @@ func kindFromDBTypeName(colName, dbTypeName string) kind.Kind {
     dbTypeName = strings.ToUpper(dbTypeName)
     switch {
     // ... existing cases
-    case strings.HasPrefix(dbTypeName, "UUID"):
-        return kind.UUID
     case strings.HasPrefix(dbTypeName, "GEOMETRY"),
          strings.HasPrefix(dbTypeName, "POINT"),
          strings.HasPrefix(dbTypeName, "POLYGON"):
@@ -1385,8 +1391,6 @@ func kindFromDBTypeName(colName, dbTypeName string) kind.Kind {
 func dbTypeNameFromKind(knd kind.Kind) string {
     switch knd {
     // ... existing cases
-    case kind.UUID:
-        return "VARCHAR(36)"  // MySQL doesn't have native UUID
     case kind.Geometry:
         return "GEOMETRY"
     // ... rest of cases
@@ -1415,8 +1419,6 @@ func (d *driveri) RecordMeta(ctx context.Context,
 
         // Special handling for new types
         switch knd {
-        case kind.UUID:
-            scanDests[i] = &sql.NullString{}  // Scan as string
         case kind.Geometry:
             scanDests[i] = &[]byte{}  // Scan as bytes
         default:
@@ -1425,6 +1427,27 @@ func (d *driveri) RecordMeta(ctx context.Context,
     }
 }
 ```
+
+#### Step 4: Update Ingest, Output and the Rest
+
+A new kind reaches further than the drivers. Check each of these:
+
+- **Ingest detection:** `kind.Detector` in `libsq/core/kind/detect.go`, and its munge func, if
+  ingested values need to be normalized.
+- **Header row detection:** CSV and XLSX compare the kinds of the first row with those of the
+  rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
+  `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as
+  `Text` there.
+- **Output writers:** the record writers under `cli/output/` that switch on kind, such as
+  `tablew`, `xlsxw`, `xmlw` and `yamlw`.
+- **Insert munging:** `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
+  `libsq/driver/record.go`. The MySQL driver has its own copies, `newInsertMungeFunc` and
+  `mungeSetZeroValue` in `drivers/mysql/metadata.go`, which need the same change.
+- **Column defaults:** the `createTblKindDefaults` map of each driver that has one.
+- **SQLite and rqlite table rebuild:** `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
+  `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
+- **Ingest cache version:** if ingest output changes, bump `cacheDBName` in
+  `libsq/files/cache.go`, so that sources ingested by an older version are ingested again.
 
 ### Adding a Non-SQL Document Driver
 

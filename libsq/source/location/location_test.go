@@ -213,6 +213,17 @@ func TestShort(t *testing.T) {
 		// Bare filepath whose final segment embeds credential-shaped
 		// text is masked best-effort.
 		{loc: "/path/to/user:p_ssW0rd@host.db", want: "user:xxxxx@host.db"},
+		// A file name has no query, so query-shaped text in it is kept.
+		{loc: "/data/report;token=summary.csv", want: "report;token=summary.csv"},
+		{loc: "/data/a&api_key=b.csv", want: "a&api_key=b.csv"},
+		// An unknown scheme takes the best-effort fallback, which masks a
+		// literal secret query value.
+		{loc: "rqlites://host/data?token=p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
+		{loc: "rqlites://host/data?token=ab;p_ssW0rd", want: "rqlites://host/data?token=xxxxx"},
+		{loc: "rqlites://alice:pw=p_ssW0rd@db/sakila", want: "rqlites://alice:xxxxx@db/sakila"},
+		{loc: "rqlites://host/data?caption=a?token=b", want: "rqlites://host/data?caption=a?token=b"},
+		// An ODBC-style string containing a URL is not a URL.
+		{loc: "Server=host;Password=p_ssW0rd/x;Url=http://x", want: "Server=host;Password=xxxxx;Url=http://x"},
 		{loc: "postgres://sakila:p_ssW0rd@localhost:5432/sakila", want: "sakila@localhost:5432/sakila"},
 		{loc: "mysql://sakila:p_ssW0rd@localhost:3306/sakila", want: "sakila@localhost:3306/sakila"},
 		{loc: "oracle://sakila:p_ssW0rd@localhost:1521/sakila", want: "sakila@localhost:1521/sakila"},
@@ -297,6 +308,17 @@ func TestShort_Placeholders(t *testing.T) {
 			want: "sakila@localhost:9000/${env:DB}",
 		},
 		{
+			// rqlites:// is unknown to dburl, so Short takes the
+			// best-effort fallback, which keeps a secret query value
+			// made up entirely of placeholders.
+			loc:  "rqlites://host/data?token=${keyring:demo}",
+			want: "rqlites://host/data?token=${keyring:demo}",
+		},
+		{
+			loc:  "rqlites://host/data?password=${keyring:demo}#section",
+			want: "rqlites://host/data?password=${keyring:demo}#section",
+		},
+		{
 			loc:  "rqlite://alice:${env:RQ_PW}@localhost:4001",
 			want: "alice@localhost:4001",
 		},
@@ -361,6 +383,49 @@ func TestParseRqliteMalformedRedaction(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "secret")
 	require.Contains(t, err.Error(), "xxxxx")
+}
+
+// TestParseErrorRedaction covers malformed locations whose inline
+// password leaked into Parse's error, or past Redact and RedactLiteral,
+// before #1537's fuzz target found them.
+func TestParseErrorRedaction(t *testing.T) {
+	const password = "s3cretpw"
+	locs := []string{
+		// Port out of int range: the dburl path echoed the raw location.
+		"postgres://alice:s3cretpw@db:99999999999999999999/sakila",
+		"https://alice:s3cretpw@db:99999999999999999999/data.csv",
+		// Whitespace in the userinfo: the best-effort redactor skipped it.
+		"postgres://alice smith:s3cretpw@db/sakila",
+		"sqlserver://alice smith:s3cretpw@db?database=sakila",
+		"postgres://alice:s3cret pw s3cretpw@db/sakila",
+		// An unescaped '@' in the password: only the part after the
+		// last '@' but one was masked.
+		"postgres://alice smith:s3cretpw@xyz@db/sakila",
+		"postgres://alice:s3cretpw@xyz@db:99999999999999999999/sakila",
+		// An unescaped ':' in the password: the part before it was shown.
+		"postgres://alice smith:s3cretpw:xyz@db/sakila",
+		"postgres://alice:xyz:s3cretpw@db:99999999999999999999/sakila",
+		// A secret query parameter other than "password": the
+		// best-effort redactor masked only "password=" and its short
+		// forms.
+		"postgres://alice@db:99999999999999999999/sakila?sslpassword=s3cretpw",
+		"postgres://alice@db:99999999999999999999/sakila?sslmode=require&ssl%70assword=s3cretpw",
+		"sqlserver://alice@db:99999999999999999999?database=sakila&access_token=s3cretpw",
+		"https://db:99999999999999999999/data.csv?api_key=s3cretpw#top",
+		"https://db:99999999999999999999/a&b=c.csv?token=s3cretpw",
+		// The userinfo pattern reads ":&token=@" as a password, and
+		// masking it hid the "&token=" before the secret value.
+		"https://db:99999999999999999999/a.csv?/:&token=@s3cretpw",
+	}
+	for _, loc := range locs {
+		t.Run(tu.Name(location.RedactLiteral(loc)), func(t *testing.T) {
+			_, err := location.Parse(loc)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), password)
+			require.NotContains(t, location.Redact(loc), password)
+			require.NotContains(t, location.RedactLiteral(loc), password)
+		})
+	}
 }
 
 func TestMergeQuery(t *testing.T) {
@@ -650,6 +715,78 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			name: "placeholder secret query value kept verbatim",
 			loc:  "sqlite3:///data/app.db?_auth_user=admin&_auth_pass=${keyring:app-db}",
 			want: "sqlite3:///data/app.db?_auth_user=admin&_auth_pass=${keyring:app-db}",
+		},
+		{
+			// rqlites:// is unknown to dburl, so Redact takes the
+			// best-effort fallback, which must also keep a value made up
+			// entirely of placeholders.
+			name: "placeholder secret query value kept verbatim in fallback",
+			loc:  "rqlites://host/data?token=${keyring:demo}",
+			want: "rqlites://host/data?token=${keyring:demo}",
+		},
+		{
+			name: "literal secret query value masked in fallback",
+			loc:  "rqlites://host/data?token=t0kt0k",
+			want: "rqlites://host/data?token=xxxxx",
+		},
+		{
+			name: "placeholder password query value kept verbatim in fallback",
+			loc:  "rqlites://host/data?password=${keyring:demo}",
+			want: "rqlites://host/data?password=${keyring:demo}",
+		},
+		{
+			name: "literal password query value masked in fallback",
+			loc:  "rqlites://host/data?password=t0kt0k",
+			want: "rqlites://host/data?password=xxxxx",
+		},
+		{
+			// The fallback looks for secrets in the query only, not in
+			// the fragment or the path.
+			name: "query-shaped fragment unchanged in fallback",
+			loc:  "rqlites://host/data#section?token=overview",
+			want: "rqlites://host/data#section?token=overview",
+		},
+		{
+			name: "query-shaped path unchanged in fallback",
+			loc:  "rqlites://host/report;token=summary.csv",
+			want: "rqlites://host/report;token=summary.csv",
+		},
+		{
+			// By URL rules, the only key is "caption".
+			name: "query-shaped value unchanged in fallback",
+			loc:  "rqlites://host/data?caption=section?token=overview",
+			want: "rqlites://host/data?caption=section?token=overview",
+		},
+		{
+			name: "placeholder password query value and fragment kept in fallback",
+			loc:  "rqlites://host/data?password=${keyring:demo}#section",
+			want: "rqlites://host/data?password=${keyring:demo}#section",
+		},
+		{
+			name: "secret query value with semicolon masked whole in fallback",
+			loc:  "rqlites://host/data?token=ab;cd12",
+			want: "rqlites://host/data?token=xxxxx",
+		},
+		{
+			name: "password= in userinfo password keeps host in fallback",
+			loc:  "rqlites://alice:pw=abc@db/sakila",
+			want: "rqlites://alice:xxxxx@db/sakila",
+		},
+		{
+			name: "password= in path masked in fallback",
+			loc:  "rqlites://host/x;password=abc12",
+			want: "rqlites://host/x;password=xxxxx",
+		},
+		{
+			// A URL inside a field doesn't make the string a URL.
+			name: "odbc string containing a URL masks the whole password",
+			loc:  "Server=host;Password=ab/cd12;Url=http://x",
+			want: "Server=host;Password=xxxxx;Url=http://x",
+		},
+		{
+			name: "odbc string containing a URL masks a secret key",
+			loc:  "Server=host;Password=hunter2;token=abc12;Url=http://x",
+			want: "Server=host;Password=xxxxx;token=xxxxx;Url=http://x",
 		},
 		{
 			name: "placeholder secret query value in DSN kept verbatim",

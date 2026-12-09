@@ -563,3 +563,62 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	require.Contains(t, buf.String(), "Applied default ClickHouse port at connection time")
 	require.NotContains(t, buf.String(), passwd, "password leaked to log")
 }
+
+// TestCompareBatchColumns verifies that a prepared batch whose columns differ
+// from the insert columns, in name or order, is rejected. With no column list
+// in the INSERT, the batch's columns are the table's at prepare time, so a
+// concurrent ALTER could otherwise send values to the wrong columns.
+func TestCompareBatchColumns(t *testing.T) {
+	want := []string{`col\q`, "plain"}
+	require.NoError(t, compareBatchColumns("t", []string{`col\q`, "plain"}, want))
+
+	err := compareBatchColumns("t", []string{"plain", `col\q`}, want)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "don't match insert columns")
+
+	require.Error(t, compareBatchColumns("t", []string{`col\q`}, want))
+	require.Error(t, compareBatchColumns("t", []string{`col\q`, "plain", "extra"}, want))
+}
+
+// TestParenListBreak verifies which column lists parenListBreak accepts, and
+// which name it blames for the others. The integration cases in cli's
+// TestCmdSLQ_Insert_ClickHouseEscapedColumnNames check the same names against
+// clickhouse-go. See #1501.
+func TestParenListBreak(t *testing.T) {
+	testCases := []struct {
+		name string
+		cols []string
+		want int
+	}{
+		{name: "plain", cols: []string{"a", "b"}, want: -1},
+		{name: "balanced", cols: []string{"count(x)", "plain"}, want: -1},
+		{name: "whole_name", cols: []string{"(x)"}, want: -1},
+		{name: "two_groups", cols: []string{"f(a)(b)"}, want: -1},
+		{name: "empty_parens", cols: []string{"f()"}, want: -1},
+		{name: "space_inside", cols: []string{"f( x)"}, want: -1},
+		{name: "pair_across_names", cols: []string{"open(", "close)", "plain"}, want: -1},
+		{name: "pair_across_three", cols: []string{"a(", "b", "c)"}, want: -1},
+		{name: "close_only", cols: []string{"plain", "col)q"}, want: 1},
+		{name: "open_only", cols: []string{"col(q", "plain"}, want: 0},
+		{name: "open_last", cols: []string{"plain", "col(q"}, want: 1},
+		{name: "reversed_pair", cols: []string{"close)", "open("}, want: 0},
+		{name: "nested", cols: []string{"plain", "f((x))"}, want: 1},
+		{name: "nested_across_names", cols: []string{"a(", "b(", "c))"}, want: 1},
+		{name: "space_before", cols: []string{"f (x)"}, want: 0},
+		{name: "tab_before", cols: []string{"f\t(x)"}, want: 0},
+		{name: "newline_before", cols: []string{"f\n(x)"}, want: 0},
+		// Go's regexp \s doesn't match a vertical tab, so clickhouse-go
+		// doesn't take "\v(" for the start of the list.
+		{name: "vtab_before", cols: []string{"f\v(x)"}, want: -1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			quoted := make([]string, len(tc.cols))
+			for i, col := range tc.cols {
+				quoted[i] = enquoteClickHouse(col)
+			}
+			require.Equal(t, tc.want, parenListBreak(quoted))
+		})
+	}
+}

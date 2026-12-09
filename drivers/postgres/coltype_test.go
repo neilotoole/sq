@@ -233,7 +233,7 @@ var pgTypeCases = []typetest.Case{
 		WithWantDefault("'07:07:07:07:07:07:07:07'::macaddr8"),
 
 	typetest.NewCase("uuid", "UUID", "00000000-0000-0000-0000-000000000000", "77777777-7777-7777-7777-777777777777",
-		"uuid", "uuid", kind.Text).
+		"uuid", "uuid", kind.UUID).
 		WithWantDefault("'77777777-7777-7777-7777-777777777777'::uuid"),
 	typetest.NewCase("json", "JSON", fixt.JSONZ, fixt.JSON, "json", "json", kind.Text).
 		WithWantDefault("'{\"val\": 7}'::json"),
@@ -287,9 +287,14 @@ var pgTypeCases = []typetest.Case{
 		WithVersionOverrides(pgExprDefaultBefore10("('now'::text)::date")).
 		WithWantDefault("CURRENT_DATE"),
 	typetest.NewExprCase("expr_gen_random_uuid", "UUID", "gen_random_uuid()", typetest.NotNullOf[string](), "uuid",
-		"uuid", kind.Text).
+		"uuid", kind.UUID).
 		WithMinVer("v13.0.0").
 		WithWantDefault("gen_random_uuid()"),
+	// uuidv7() is time-ordered. It was added in Postgres 18.
+	typetest.NewExprCase("expr_uuidv7", "UUID", "uuidv7()", typetest.NotNullOf[string](), "uuid",
+		"uuid", kind.UUID).
+		WithMinVer("v18.0.0").
+		WithWantDefault("uuidv7()"),
 	// The value is the connecting user's name, so it's checked only as a
 	// string.
 	typetest.NewExprCase("expr_current_user", "TEXT", "current_user", typetest.NotNullOf[string](), "text", "text",
