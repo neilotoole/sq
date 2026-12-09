@@ -25,7 +25,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 		sb.WriteRune('(')
 	}
 
-	children := expr.Children()
+	children := swapNullFirstComparison(expr.Children())
 	for i, child := range children {
 		var val string
 		var err error
@@ -72,6 +72,25 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	}
 
 	return sb.String(), nil
+}
+
+// swapNullFirstComparison returns children with the operands swapped if
+// children is a comparison of the null literal with something else, null
+// first, as in null == .x. Otherwise it returns children unchanged. The
+// comparison renders as IS NULL (see doOperator), and SQL accepts that only
+// after its operand: "x" IS NULL, not NULL IS "x".
+func swapNullFirstComparison(children []ast.Node) []ast.Node {
+	if len(children) != 3 {
+		return children
+	}
+	op, ok := children[1].(*ast.OperatorNode)
+	if !ok || (op.Text() != "==" && op.Text() != "!=") {
+		return children
+	}
+	if !isNullLiteral(children[0]) || isNullLiteral(children[2]) {
+		return children
+	}
+	return []ast.Node{children[2], children[1], children[0]}
 }
 
 // writeExprFragment appends fragment to sb. Expression fragments are joined

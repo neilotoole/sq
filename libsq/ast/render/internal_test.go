@@ -144,6 +144,8 @@ func TestWriteExprFragment(t *testing.T) {
 // TestRenderNullComparison verifies that == null and != null render as IS NULL
 // and IS NOT NULL wherever they occur in an expression, including before ||,
 // and that only the null literal, not a function of it, gets that rewrite.
+// With null on the left, the operands are swapped, since SQL accepts IS NULL
+// only after its operand.
 func TestRenderNullComparison(t *testing.T) {
 	testCases := []struct {
 		in   string
@@ -159,6 +161,16 @@ func TestRenderNullComparison(t *testing.T) {
 		{in: `.a == _abs(null)`, want: `WHERE "a" = abs(NULL)`},
 		{in: `.a != _abs(null) || .b == 1`, want: `WHERE "a" != abs(NULL) OR "b" = 1`},
 		{in: `.a == (.b)`, want: `WHERE "a" = ("b")`},
+		{in: `null == .a`, want: `WHERE "a" IS NULL`},
+		{in: `null != .a`, want: `WHERE "a" IS NOT NULL`},
+		{in: `(null) == .a || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.b == 1 || null != .a`, want: `WHERE "b" = 1 OR "a" IS NOT NULL`},
+		{in: `(null == .a)`, want: `WHERE ("a" IS NULL)`},
+		{in: `null == .a + 1`, want: `WHERE "a"+1 IS NULL`},
+		{in: `null == _abs(.a)`, want: `WHERE abs("a") IS NULL`},
+		{in: `_abs(null) == .a`, want: `WHERE abs(NULL) = "a"`},
+		{in: `null == null`, want: `WHERE NULL IS NULL`},
+		{in: `null < .a`, want: `WHERE NULL < "a"`},
 	}
 
 	for _, tc := range testCases {
