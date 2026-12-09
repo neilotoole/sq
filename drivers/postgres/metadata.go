@@ -595,7 +595,7 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
 		// canonical not-found error is typed driver.NotExistError so that the
 		// source-wide scan in getSourceMetadata can tolerate a relation
 		// dropped mid-scan, the same as a 42P01 wrapped by errw (#945).
-		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", name), "")
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", name), name)
 	}
 	if err != nil {
 		return nil, errw(err)

@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -229,6 +230,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 		&tableName, &engine, &totalRows, &totalBytes,
 	)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// The lookup matches the name exactly, as ClickHouse resolves it.
+			return nil, driver.NewNotExistError(
+				errz.Errorf("table {%s} not found in database {%s}", tblName, dbName), tblName,
+			)
+		}
 		return nil, errw(err)
 	}
 

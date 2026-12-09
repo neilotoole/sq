@@ -439,7 +439,12 @@ LIMIT 1`
 	if err := db.QueryRowContext(ctx, q, schemaName, tblName, schemaName, tblName).
 		Scan(&tblType, &comment); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errz.Errorf("table not found: %s.%s", schemaName, tblName)
+			// The lookup matches the name exactly, but DuckDB resolves names
+			// ignoring case, so the name isn't recorded: the table may exist
+			// under a different case.
+			return nil, driver.NewNotExistError(
+				errz.Errorf("table not found: %s.%s", schemaName, tblName), "",
+			)
 		}
 		return nil, errw(err)
 	}

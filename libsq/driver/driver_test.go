@@ -1525,6 +1525,49 @@ func TestSQLDriver_ErrWrap_IsErrNotExist(t *testing.T) {
 	}
 }
 
+// TestSQLDriver_TableMetadata_NotExist verifies that, on every SQL driver,
+// reading the metadata of a table that doesn't exist fails with a
+// driver.NotExistError. Its Name is set only by drivers whose lookup matches
+// names at least as broadly as the engine resolves them: DuckDB's lookup is
+// exact but DuckDB ignores case, and Oracle's upper-cases the name, so those
+// leave it empty, as does MySQL, whose error isn't parsed. See #1568.
+func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
+	const tbl = "does_not_exist"
+	wantName := map[string]string{
+		sakila.SL3: tbl,
+		sakila.RQ:  tbl,
+		sakila.Pg:  tbl,
+		sakila.MS:  tbl,
+		sakila.CH:  tbl,
+	}
+
+	for _, h := range sakila.SQLAll() {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			grip := th.Open(th.Source(h))
+			_, err := grip.TableMetadata(th.Context, tbl)
+			require.Error(t, err)
+			nfe, ok := errz.As[*driver.NotExistError](err)
+			require.True(t, ok, "want driver.NotExistError, got: %v", err)
+			require.Equal(t, wantName[h], nfe.Name)
+		})
+	}
+
+	// DuckDB resolves "ACTOR" to the existing table actor, even though its
+	// catalog lookup is exact: the not-found error must not name ACTOR.
+	t.Run("duckdb_case", func(t *testing.T) {
+		th := testh.New(t)
+		grip := th.Open(th.Source(sakila.Duck))
+		_, err := grip.TableMetadata(th.Context, "ACTOR")
+		if err == nil {
+			return
+		}
+		nfe, ok := errz.As[*driver.NotExistError](err)
+		require.True(t, ok, "want driver.NotExistError, got: %v", err)
+		require.Empty(t, nfe.Name)
+	})
+}
+
 func TestMungeColNames(t *testing.T) {
 	testCases := []struct {
 		in   []string
