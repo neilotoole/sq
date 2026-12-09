@@ -3,7 +3,8 @@
 # 2026-12-08: Repology's API response for sq, and `gh release list` for
 # neilotoole/sq, whose latest release then was v0.56.0 (2026-12-02). `gh` is
 # stubbed on PATH, so --issue runs without GitHub: the stub logs its arguments
-# and answers `gh issue list` with STUB_ISSUES.
+# and answers `gh issue list` with STUB_ISSUES and `gh issue view` with
+# STUB_BODY, the body of the issue found.
 # The expected output has markdown code spans, in single quotes on purpose.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -18,8 +19,9 @@ cat > "$tmp/gh" << 'STUB'
 echo "$*" >> "$STUB_LOG"
 case "$1 $2" in
   "issue list") echo "${STUB_ISSUES:-[]}" ;;
+  "issue view") jq -n --arg body "${STUB_BODY:-}" '{body: $body}' ;;
   "issue create") echo "https://github.com/neilotoole/sq/issues/99" ;;
-  "issue edit" | "issue close") ;;
+  "issue edit" | "issue close" | "issue comment") ;;
   *) echo "gh stub: unexpected: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -28,6 +30,7 @@ export PATH="$tmp:$PATH"
 export STUB_LOG="$tmp/gh.log"
 # The script takes the repo from the Actions envar; a fork's CI sets its own.
 export GITHUB_REPOSITORY=neilotoole/sq
+export GITHUB_ACTIONS=true
 unset GITHUB_RUN_ID
 
 dec8=1796731200  # 2026-12-08T12:00Z: v0.56.0 is 6 days old.
@@ -83,7 +86,7 @@ f="$(variant '. + [{repo: "debian_unstable", srcname: "sq", binname: "sq", versi
 out="$(check $dec8 "$f")"
 has "$out" '2 repositories not in `.github/repology.json`: `debian_unstable`, `gentoo`.' unknown
 has "$out" '| `debian_unstable` | 0.56.0 |' unknown
-has "$out" '| `gentoo` | (subpackages only) |' unknown
+has "$out" '| `gentoo` | (no `sq` package) |' unknown
 
 # 4. A tracked repository where Repology stops listing sq is flagged, as
 #    missing rather than behind, also when every package is current.
@@ -103,6 +106,11 @@ out="$(check $dec8 "$current")"
 has "$out" "Nothing flagged: no tracked package has been behind for more than 14 days." current
 hasnt "$out" "behind since" current
 
+# 5b. A two-part version is the same as its three-part form.
+f="$(variant 'map(if .repo == "homebrew" then .version = "0.56" else . end)')"
+out="$(check $dec8 "$f")"
+has "$out" "| [Homebrew](https://github.com/Homebrew/homebrew-core/blob/main/Formula/s/sq.rb) | 0.56 | current |" twopart
+
 # 6. Unusable input fails the run.
 echo '{}' > "$tmp/object.json"
 echo '[]' > "$tmp/empty.json"
@@ -121,7 +129,13 @@ out="$("$here/repology-check.sh" --now $dec8 --repology "$data/repology.json" --
 has "$out" "Latest release: [v0.56.0]" draft
 has "$out" "| [Homebrew](https://github.com/Homebrew/homebrew-core/blob/main/Formula/s/sq.rb) | 0.56.0 | current |" draft
 
-# 8. --issue keeps one issue in step. Without --issue, gh isn't run.
+# 8. --issue keeps one issue in step, and only runs in Actions.
+: > "$STUB_LOG"
+if GITHUB_ACTIONS='' check $dec8 "$data/repology.json" --issue > /dev/null 2>&1; then
+  fail "--issue ran outside Actions"
+fi
+[ ! -s "$STUB_LOG" ] || fail "gh run by --issue outside Actions: $(cat "$STUB_LOG")"
+
 title="Downstream packages are behind the latest sq release"
 bot='{"login": "app/github-actions", "is_bot": true}'
 human='{"login": "someone", "is_bot": false}'
@@ -130,6 +144,7 @@ open="[{\"number\": 12, \"title\": \"Something else\", \"author\": $bot},
   {\"number\": 50, \"title\": \"$title\", \"author\": $human},
   {\"number\": 77, \"title\": \"$title\", \"author\": $bot}]"
 
+# Without --issue, gh isn't run.
 : > "$STUB_LOG"
 check $dec8 "$data/repology.json" > /dev/null
 [ ! -s "$STUB_LOG" ] || fail "gh run without --issue: $(cat "$STUB_LOG")"
@@ -149,6 +164,9 @@ hasnt "$log" "issue close" create
 STUB_ISSUES="$open" check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
 log="$(cat "$STUB_LOG")"
 has "$log" "issue edit 77 --repo neilotoole/sq --body-file" edit
+has "$log" "issue view 77 --repo neilotoole/sq --json body" edit
+# No marker from an earlier run, so everything flagged is new.
+has "$log" "issue comment 77 --repo neilotoole/sq --body Newly flagged: Void, Chimera. See the table above." edit
 hasnt "$log" "issue create" edit
 hasnt "$log" "issue edit 12" edit
 hasnt "$log" "issue edit 50" edit
@@ -165,5 +183,38 @@ STUB_ISSUES='[]' check $dec8 "$current" --issue > /dev/null 2>&1
 log="$(cat "$STUB_LOG")"
 hasnt "$log" "issue create" quiet
 hasnt "$log" "issue close" quiet
+
+# 9. A comment, which notifies watchers, only when a package is newly flagged:
+#    not when the flagged set is unchanged or shrinks.
+: > "$STUB_LOG"
+STUB_BODY="table
+<!-- repology-check flagged: void_x86_64,chimera -->" STUB_ISSUES="$open" \
+  check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
+log="$(cat "$STUB_LOG")"
+has "$log" "issue edit 77" unchanged
+hasnt "$log" "issue comment" unchanged
+
+: > "$STUB_LOG"
+STUB_BODY="<!-- repology-check flagged: void_x86_64,chimera,macports -->" STUB_ISSUES="$open" \
+  check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
+hasnt "$(cat "$STUB_LOG")" "issue comment" shrunk
+
+: > "$STUB_LOG"
+STUB_BODY="<!-- repology-check flagged: void_x86_64 -->" STUB_ISSUES="$open" \
+  check $((grace + 1)) "$data/repology.json" --issue > /dev/null 2>&1
+has "$(cat "$STUB_LOG")" "issue comment 77 --repo neilotoole/sq --body Newly flagged: MacPorts, Alpine edge, nixpkgs unstable, Chimera. See the table above." grown
+
+# The issue body carries the marker the next run reads.
+cat > "$tmp/gh-body" << 'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "issue list") echo "[]" ;;
+  "issue create") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cat "$2"; shift; done ;;
+esac
+STUB
+chmod +x "$tmp/gh-body"
+mkdir "$tmp/bodybin" && cp "$tmp/gh-body" "$tmp/bodybin/gh"
+body="$(PATH="$tmp/bodybin:$PATH" check $dec8 "$data/repology.json" --issue 2>&1 > /dev/null)"
+has "$body" "<!-- repology-check flagged: void_x86_64,chimera -->" marker
 
 echo "repology-check_test.sh: ok"

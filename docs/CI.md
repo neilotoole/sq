@@ -572,10 +572,14 @@ lists that isn't in the config, so a new package gets noticed. Frozen stable bra
 
 The report goes to the job summary. On master, the script also keeps one issue, "Downstream packages
 are behind the latest sq release" (label `packaging`), in step with it: created or updated while
-anything is flagged, closed when nothing is. A run on a PR that changes the script, the config or
-the workflow, or a dispatch from another branch, writes only the summary. Packages being behind
-doesn't fail the run, since nothing here can fix it; only the check itself breaking does, such as
-Repology being unreachable or returning unexpected data.
+anything is flagged, closed when nothing is. Editing an issue body notifies no one, so when a
+package is newly flagged, the run also comments on the issue; the body carries a hidden list of what
+was flagged, for the next run to compare with. The issue is found by its title and its author, the
+Actions bot, so `--issue` only runs in Actions. Closing the issue by hand doesn't silence a package:
+the next run opens a new one. To stop tracking a package, remove it from `tracked`. A run on a PR
+that changes the script, the config or the workflow, or a dispatch from another branch, writes only
+the summary. Packages being behind doesn't fail the run, since nothing here can fix it; only the
+check itself breaking does, such as Repology being unreachable or returning unexpected data.
 
 Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). The hermetic
 `scripts/repology-check_test.sh`, run by `make lint` and the `lint` job, uses saved Repology and

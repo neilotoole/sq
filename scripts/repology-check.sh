@@ -19,7 +19,10 @@
 #
 # With --issue, it also keeps one open GitHub issue in step with the report:
 # created or updated while anything is flagged, and closed once nothing is.
-# This needs gh with issues: write.
+# Editing an issue body notifies no one, so when a package is newly flagged it
+# also comments. --issue only runs in GitHub Actions (with issues: write): the
+# issue is found by its author, the Actions bot, so an issue opened by anyone
+# else would never be updated or closed.
 #
 # --repology and --releases read saved input instead of fetching it, for tests:
 # the body of https://repology.org/api/v1/project/sq, and the output of
@@ -51,6 +54,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+if [ "$issue" -eq 1 ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+  echo "$0: --issue only runs in GitHub Actions" >&2
+  exit 2
+fi
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -81,7 +89,8 @@ jq -e 'type == "array" and any(.[]; (.isDraft or .isPrerelease) | not)' "$releas
 # Builds the report as {flagged: N, summary: "...", markdown: "..."}.
 jq -n --slurpfile cfg "$config" --slurpfile pkgs "$repology_file" \
   --slurpfile rels "$releases_file" --argjson now "$now" --arg repo "$repo" '
-def ver: ltrimstr("v") | split(".") | map(tonumber? // 0);
+# A version as numbers, padded to three parts so 0.56 sorts with 0.56.0.
+def ver: ltrimstr("v") | split(".") | map(tonumber? // 0) | . + [range(3 - length) | 0];
 def day: strftime("%Y-%m-%d");
 def glob($p): test("^" + ($p | gsub("\\*"; ".*")) + "$");
 def days($t): ($now - $t) / 86400 | floor;
@@ -114,7 +123,7 @@ $cfg[0] as $c
 | ($tracked | map(select(.flagged and (.missing | not)))) as $behind
 | ($tracked | map(select(.missing))) as $missing
 | (($behind | length) + ($missing | length) + ($unknown | length)) as $flagged
-| def version_of($n): $main | map(select(.repo == $n)) | first | .version // "(subpackages only)";
+| def version_of($n): $main | map(select(.repo == $n)) | first | .version // "(no `sq` package)";
   def table($head; $rows): ([$head, ($head | gsub("[^|]"; "-"))] + $rows) | join("\n");
   (if $flagged == 0 then "Nothing flagged: no tracked package has been behind for more than \(plural($c.graceDays; "day"; "days"))."
    else [
@@ -125,6 +134,8 @@ $cfg[0] as $c
    end) as $summary
 | {
     flagged: $flagged,
+    # What is flagged, keyed by repository, to tell newly flagged ones apart.
+    items: (($behind + $missing | map({key: .repo, name})) + ($unknown | map({key: ., name: "`\(.)`"}))),
     summary: $summary,
     markdown: ([
       $summary,
@@ -167,16 +178,30 @@ if [ -n "${GITHUB_RUN_ID:-}" ]; then
 fi
 
 if [ "$flagged" -gt 0 ]; then
+  keys="$(jq -r '.items | map(.key) | join(",")' "$tmp/report.json")"
   {
     jq -r .markdown "$tmp/report.json"
     echo
     echo "---"
     echo
     echo "Kept up to date by \`scripts/repology-check.sh\` (#1559)${run:+, last run $run}. It closes this issue once nothing is flagged."
+    echo
+    # What this run flagged, for the next run to compare with.
+    echo "<!-- repology-check flagged: $keys -->"
   } > "$tmp/body.md"
   if [ -n "$number" ]; then
+    prev="$(gh issue view "$number" --repo "$repo" --json body |
+      jq -r '(.body | capture("<!-- repology-check flagged: (?<k>[^ ]*) -->").k) // ""')"
     gh issue edit "$number" --repo "$repo" --body-file "$tmp/body.md" > /dev/null
     echo "Updated issue #$number." >&2
+    added="$(jq -r --arg prev "$prev" \
+      '($prev | split(",")) as $p | .items | map(select(.key as $k | $p | index($k) | not)) | map(.name) | join(", ")' \
+      "$tmp/report.json")"
+    if [ -n "$added" ]; then
+      gh issue comment "$number" --repo "$repo" \
+        --body "Newly flagged: $added. See the table above${run:+ ($run)}." > /dev/null
+      echo "Commented on issue #$number: newly flagged: $added." >&2
+    fi
   else
     gh issue create --repo "$repo" --title "$issue_title" --label "$issue_label" \
       --body-file "$tmp/body.md" >&2
