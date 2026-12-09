@@ -976,6 +976,39 @@ func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 	require.ErrorContains(t, err, "in sorted order")
 }
 
+// TestDiff_Data_StableRead_ClickHouse_Note verifies that a diff of two keyless
+// ClickHouse tables that differ ends with the positional note that leaves out
+// the same rows in a different order, because both tables are sorted, and those
+// rows line up (sq#1598).
+func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	}
+	// The same rows, in a different order, each insert its own part, and the
+	// right table has one more row.
+	for _, row := range []string{"(3,'c')", "(1,'a')", "(2,'b')"} {
+		th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
+	}
+	for _, row := range []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"} {
+		th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+row)
+	}
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Contains(t, got, "+4  d")
+	require.Contains(t, got, "rows aligned by position, so an insert or a delete shows as changes")
+	require.NotContains(t, got, "different order")
+}
+
 // TestDiff_Data_StableRead_ClickHouse_Materialized verifies that the stable
 // read of two keyless ClickHouse tables with a MATERIALIZED column pairs the
 // same rows (sq#1598). SELECT * doesn't return such a column by default, so the

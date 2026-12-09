@@ -445,6 +445,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			td1:        td1,
 			td2:        td2,
 			pkColNames: pkColNames,
+			sorted:     sorted1 && sorted2,
 			cancelFn:   cancelFn,
 			recMetaFn: func() (meta1, meta2 record.Meta) {
 				return rs1.recMeta, rs2.recMeta
@@ -824,6 +825,11 @@ type recordDiffer struct {
 	// to positional (ordinal) alignment because no usable integer PK was found.
 	pkColNames []string
 
+	// sorted is true if both tables were read sorted by their columns (see
+	// stableOrders), so that two tables that store the same rows in a different
+	// order line up. It picks the positional note.
+	sorted bool
+
 	// hadDiffs is set to true by exec the first time a differing hunk is
 	// created. execAndSeal uses it to decide whether to emit the positional
 	// fallback note.
@@ -1087,12 +1093,16 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 
 	// If there were differences and no usable primary key was found, note that
 	// rows were aligned by position: an inserted or deleted row puts the rows
-	// after it out of step, and the same rows in a different order don't line
-	// up. If one side's table doesn't exist, every row is one-sided and nothing
-	// can cascade, so the note is omitted.
+	// after it out of step, and, unless both tables were sorted, the same rows
+	// in a different order don't line up. If one side's table doesn't exist,
+	// every row is one-sided and nothing can cascade, so the note is omitted.
 	if rd.pkColNames == nil && rd.hadDiffs && !notExist1 && !notExist2 {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
-			_, _ = io.WriteString(h, positionalNote)
+			note := positionalNote
+			if rd.sorted {
+				note = positionalNoteSorted
+			}
+			_, _ = io.WriteString(h, note)
 			h.Seal(nil, nil)
 		}
 	}
@@ -1131,6 +1141,13 @@ func execDataQuery(ctx context.Context, qc *libsq.QueryContext, query string, so
 // different order don't line up.
 const positionalNote = "… (no usable primary key; rows aligned by position, " +
 	"so an insert, a delete, or the same rows in a different order show as changes)\n"
+
+// positionalNoteSorted is positionalNote for a diff whose tables were both
+// read sorted by their columns, such as two ClickHouse tables: the same rows
+// in a different order line up, but an insert or a delete still shifts the
+// rows after it.
+const positionalNoteSorted = "… (no usable primary key; rows aligned by position, " +
+	"so an insert or a delete shows as changes)\n"
 
 // stopTrailer returns the trailer line written when the diff stopped after
 // stopAfter differences: either because a further difference was found, or,

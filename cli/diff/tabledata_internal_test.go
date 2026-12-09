@@ -510,6 +510,15 @@ func runRecordDifferWithPK(t *testing.T, pkColNames []string,
 	numLines, hunkMaxSize int, equal []bool,
 ) string {
 	t.Helper()
+	return runRecordDifferSorted(t, pkColNames, false, numLines, hunkMaxSize, equal)
+}
+
+// runRecordDifferSorted is like runRecordDifferWithPK, and also sets
+// recordDiffer.sorted.
+func runRecordDifferSorted(t *testing.T, pkColNames []string, sorted bool,
+	numLines, hunkMaxSize int, equal []bool,
+) string {
+	t.Helper()
 
 	fake := &fakeHunkWriter{}
 	rd := &recordDiffer{
@@ -519,6 +528,7 @@ func runRecordDifferWithPK(t *testing.T, pkColNames []string,
 			RecordHunkWriter: fake,
 		},
 		pkColNames: pkColNames,
+		sorted:     sorted,
 		recMetaFn:  func() (rm1, rm2 record.Meta) { return nil, nil },
 	}
 
@@ -564,6 +574,18 @@ func TestPositionalFallbackNote(t *testing.T) {
 	// Has eligible PK, tables differ: note must NOT be present.
 	out = runRecordDifferWithPK(t, []string{"id"}, 1, 5000, makeAllDiff(3))
 	require.NotContains(t, out, noteText, "note must not appear when an eligible PK exists")
+}
+
+// TestPositionalFallbackNote_Sorted verifies that the positional note doesn't
+// mention the same rows in a different order when both tables were read
+// sorted, because those rows line up.
+func TestPositionalFallbackNote_Sorted(t *testing.T) {
+	out := runRecordDifferSorted(t, nil, false, 1, 5000, makeAllDiff(3))
+	require.Contains(t, out, strings.TrimSuffix(positionalNote, "\n"))
+
+	out = runRecordDifferSorted(t, nil, true, 1, 5000, makeAllDiff(3))
+	require.Contains(t, out, strings.TrimSuffix(positionalNoteSorted, "\n"))
+	require.NotContains(t, out, "different order")
 }
 
 // TestCollateByKey_MissingSide verifies that collateByKey treats a side whose
