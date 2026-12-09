@@ -18,13 +18,20 @@ import (
 // no other process has it open.
 const RemoveWhileHeld = false
 
+// lockOffset is the start of the one-byte range that TryLock locks. A
+// locked range can't be read or written through any other handle, so the
+// range lies far beyond the file's content (the holder's PID), which stays
+// readable. Locking beyond the end of a file is allowed. SQLite locks bytes
+// at the same offset for the same reason.
+const lockOffset = 1 << 30
+
 // TryLock takes an exclusive lock on f without blocking. It returns ErrBusy
 // if another file handle holds the lock.
 func TryLock(f *os.File) error {
 	err := control(f, func(h windows.Handle) error {
 		return windows.LockFileEx(h,
 			windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
-			0, 1, 0, &windows.Overlapped{})
+			0, 1, 0, &windows.Overlapped{Offset: lockOffset})
 	})
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 		return errz.Err(ErrBusy)
@@ -32,10 +39,27 @@ func TryLock(f *os.File) error {
 	return errz.Err(err)
 }
 
+// IsUnsupported reports whether err, from TryLock, means that the
+// filesystem doesn't support file locking.
+func IsUnsupported(err error) bool {
+	return errors.Is(err, errors.ErrUnsupported)
+}
+
+// IsBusyOpen reports whether err, from opening a lock file, means that
+// another process holds the file in a way that will soon end. That is
+// ERROR_SHARING_VIOLATION: Go opens files without FILE_SHARE_DELETE, so
+// while a releasing holder removes the lock file, which opens it for
+// deletion, other opens of the file fail with a sharing violation.
+// ERROR_ACCESS_DENIED, which a file pending deletion can also cause, is not
+// included, as it's indistinguishable from a real permission error.
+func IsBusyOpen(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
 // Unlock releases the lock on f taken by TryLock.
 func Unlock(f *os.File) error {
 	return errz.Err(control(f, func(h windows.Handle) error {
-		return windows.UnlockFileEx(h, 0, 1, 0, &windows.Overlapped{})
+		return windows.UnlockFileEx(h, 0, 1, 0, &windows.Overlapped{Offset: lockOffset})
 	}))
 }
 

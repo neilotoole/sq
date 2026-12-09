@@ -1,0 +1,39 @@
+//go:build !(unix && !aix) && !windows
+
+package oslock
+
+import (
+	"errors"
+	"os"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+)
+
+// RemoveWhileHeld is true if a lock file can be removed while its handle is
+// open. File locking isn't supported on this platform, so the value doesn't
+// matter.
+const RemoveWhileHeld = true
+
+// TryLock returns errors.ErrUnsupported: this platform has no file locking
+// that the package supports.
+func TryLock(*os.File) error {
+	return errz.Err(errors.ErrUnsupported)
+}
+
+// IsUnsupported reports whether err, from TryLock, means that file locking
+// isn't supported.
+func IsUnsupported(err error) bool {
+	return errors.Is(err, errors.ErrUnsupported)
+}
+
+// IsBusyOpen reports whether err, from opening a lock file, means that
+// another process holds the file in a way that will soon end. It's always
+// false on this platform.
+func IsBusyOpen(error) bool {
+	return false
+}
+
+// Unlock returns errors.ErrUnsupported.
+func Unlock(*os.File) error {
+	return errz.Err(errors.ErrUnsupported)
+}

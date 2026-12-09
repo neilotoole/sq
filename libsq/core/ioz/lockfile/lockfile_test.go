@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -405,7 +406,9 @@ func TestLockfile_otherProcessKilled(t *testing.T) {
 	require.True(t, errors.As(err, &exitErr), "helper should have been killed: %v", err)
 
 	require.True(t, fileExists(fp), "a killed holder leaves its lock file behind")
-	require.NoError(t, lf.Lock(context.Background(), 0))
+	// The OS releases a dead process's locks, but on Windows possibly after a
+	// short delay, so allow Lock a little time.
+	require.NoError(t, lf.Lock(context.Background(), 5*time.Second))
 	require.NoError(t, lf.Unlock())
 }
 
@@ -437,6 +440,61 @@ func TestLockfile_Lock_fileRemovedBeforeLocked(t *testing.T) {
 	require.True(t, fired)
 	require.True(t, fileExists(fp), "Lock must hold the lock on a file at the path")
 	require.True(t, lockfiletest.Held(t, fp))
+}
+
+// TestLockfile_Unlock_fileReplaced covers sq cache clear moving the cache
+// dir aside while a lock in it is held: another process then creates and
+// locks a new lock file at the same path. The first holder's Unlock must not
+// remove the new file, or a third process could lock yet another new file
+// while the second still holds its lock.
+func TestLockfile_Unlock_fileReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows, a dir can't be moved while a file in it is open")
+	}
+	root := tu.TempDir(t)
+	dir := filepath.Join(root, "cache")
+	fp := filepath.Join(dir, "pid.lock")
+	lf, err := lockfile.New(fp)
+	require.NoError(t, err)
+	require.NoError(t, lf.Lock(context.Background(), 0))
+
+	require.NoError(t, os.Rename(dir, filepath.Join(root, "moved")))
+	lockfiletest.Hold(t, fp)
+
+	require.NoError(t, lf.Unlock())
+	require.True(t, fileExists(fp), "Unlock must not remove another holder's lock file")
+	require.True(t, lockfiletest.Held(t, fp))
+}
+
+// TestLockfile_Unlock_fileRemoved verifies that Unlock succeeds if the lock
+// file was removed while held.
+func TestLockfile_Unlock_fileRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows, a file can't be removed while a handle to it is open")
+	}
+	lf, fp := newLockfile(t)
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.NoError(t, os.Remove(fp))
+	require.NoError(t, lf.Unlock())
+}
+
+// TestLockfile_Lock_unsupported verifies that a filesystem without file
+// locking support fails Lock at once with ErrUnsupported, keeping the OS
+// error, rather than retrying until the timeout.
+func TestLockfile_Lock_unsupported(t *testing.T) {
+	var calls int
+	t.Cleanup(lockfile.SetTryLockFn(func(*os.File) error {
+		calls++
+		return syscall.ENOSYS
+	}))
+
+	lf, _ := newLockfile(t)
+	err := lf.Lock(context.Background(), time.Minute)
+	require.Error(t, err)
+	require.ErrorIs(t, err, lockfile.ErrUnsupported)
+	require.ErrorIs(t, err, syscall.ENOSYS)
+	require.Contains(t, err.Error(), "file locking not supported")
+	require.Equal(t, 1, calls, "an unsupported filesystem must not be retried")
 }
 
 // TestLockfile_contention runs several processes that repeatedly take and

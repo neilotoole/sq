@@ -359,7 +359,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   for [`config.lock.timeout`](https://sq.io/docs/config#configlocktimeout) or
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
-  exits.
+  exits. On a filesystem that doesn't support file locking, such as an NFS mount without lock
+  support, these commands now fail with `file locking not supported`.
 
 ## [v0.56.0] - 2026-12-02
 

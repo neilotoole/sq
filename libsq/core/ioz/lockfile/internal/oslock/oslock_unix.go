@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix && !aix
 
 package oslock
 
@@ -26,6 +26,21 @@ func TryLock(f *os.File) error {
 		return errz.Err(ErrBusy)
 	}
 	return errz.Err(err)
+}
+
+// IsUnsupported reports whether err, from TryLock, means that the
+// filesystem doesn't support file locking. ENOLCK is what flock reports on
+// an NFS mount without lock support; the stdlib's errors.ErrUnsupported
+// covers ENOSYS, ENOTSUP and EOPNOTSUPP.
+func IsUnsupported(err error) bool {
+	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, unix.ENOLCK)
+}
+
+// IsBusyOpen reports whether err, from opening a lock file, means that
+// another process holds the file in a way that will soon end. On Unix, no
+// open error means that.
+func IsBusyOpen(error) bool {
+	return false
 }
 
 // Unlock releases the lock on f taken by TryLock.

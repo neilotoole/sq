@@ -50,3 +50,19 @@ func TestTryLock_closeReleases(t *testing.T) {
 	require.NoError(t, oslock.TryLock(f2))
 	require.NoError(t, oslock.Unlock(f2))
 }
+
+// TestTryLock_contentReadable verifies that holding the lock doesn't block
+// other handles from reading the file's content. On Windows, a locked byte
+// range can't be read through another handle, so the lock must not cover
+// the content.
+func TestTryLock_contentReadable(t *testing.T) {
+	fp := filepath.Join(tu.TempDir(t), "x.lock")
+	require.NoError(t, os.WriteFile(fp, []byte("1234\n"), 0o600))
+	f := openFile(t, fp)
+	require.NoError(t, oslock.TryLock(f))
+
+	b, err := os.ReadFile(fp)
+	require.NoError(t, err)
+	require.Equal(t, "1234\n", string(b))
+	require.NoError(t, oslock.Unlock(f))
+}

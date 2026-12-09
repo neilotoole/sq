@@ -1,0 +1,33 @@
+//go:build windows
+
+package lockfile_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
+)
+
+// TestLockfile_Lock_sharingViolation covers a contender opening the lock
+// file while another process has it open without sharing, as DeleteFile
+// does when the holder removes the file on release. The open fails with
+// ERROR_SHARING_VIOLATION, which Lock must treat as busy and retry.
+func TestLockfile_Lock_sharingViolation(t *testing.T) {
+	lf, fp := newLockfile(t)
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.NoError(t, lf.Unlock())
+
+	p, err := windows.UTF16PtrFromString(fp)
+	require.NoError(t, err)
+	// Create the file if needed, and open it with no sharing.
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil,
+		windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	require.NoError(t, err)
+	time.AfterFunc(200*time.Millisecond, func() { _ = windows.CloseHandle(h) })
+
+	require.NoError(t, lf.Lock(context.Background(), 10*time.Second))
+	require.NoError(t, lf.Unlock())
+}

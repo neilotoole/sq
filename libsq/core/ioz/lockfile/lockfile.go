@@ -9,10 +9,17 @@
 // already holds succeeds at once, from any goroutine, and adds a hold. Each
 // Lock must be matched by an Unlock, and the lock is released by the last
 // Unlock. The lock doesn't exclude goroutines of one process from each other.
+// Holds are keyed by the cleaned path (filepath.Clean), so a symlink or a
+// differently cased spelling of the same file is a different lock within the
+// process, and waits on the first.
 //
-// The lock file is created by Lock and removed by the last Unlock. Its
-// content is the holder's PID, written for diagnostics only: it plays no
-// part in locking.
+// The lock file is created by Lock and removed by the last Unlock, unless
+// the file at the path is no longer the one that was locked. Its content is
+// the holder's PID, written for diagnostics only: it plays no part in
+// locking.
+//
+// On a filesystem without file locking support, such as an NFS mount
+// without lock support, Lock fails with ErrUnsupported.
 package lockfile
 
 import (
@@ -32,6 +39,26 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/retry"
 )
+
+// ErrUnsupported is returned by Lockfile.Lock when the filesystem holding
+// the lock file doesn't support file locking, as on an NFS mount without lock
+// support. The error also wraps the OS error.
+var ErrUnsupported = errors.New("file locking not supported")
+
+// unsupportedError is returned when the filesystem doesn't support file
+// locking. It matches both ErrUnsupported and the OS error with errors.Is.
+type unsupportedError struct {
+	err  error
+	path string
+}
+
+func (e *unsupportedError) Error() string {
+	return ErrUnsupported.Error() + ": " + e.path + ": " + e.err.Error()
+}
+
+func (e *unsupportedError) Unwrap() []error {
+	return []error{ErrUnsupported, e.err}
+}
 
 // Lockfile is the absolute path of a lock file. See the package docs for
 // the locking semantics.
@@ -180,6 +207,10 @@ const maxAcquireRestarts = 10
 // otherwise.
 var afterOpenHook func()
 
+// tryLockFn takes the OS lock on an open lock file. Tests replace it to
+// simulate filesystem behavior.
+var tryLockFn = oslock.TryLock
+
 // acquire opens the lock file at path, creating it if needed, and takes the
 // OS lock on it without blocking. It returns an error that matches
 // oslock.ErrBusy if another process holds the lock.
@@ -187,6 +218,9 @@ func acquire(path string) (*os.File, error) {
 	for range maxAcquireRestarts {
 		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
+			if oslock.IsBusyOpen(err) {
+				return nil, errz.Err(oslock.ErrBusy)
+			}
 			return nil, errz.Err(err)
 		}
 
@@ -194,9 +228,12 @@ func acquire(path string) (*os.File, error) {
 			afterOpenHook()
 		}
 
-		if err = oslock.TryLock(f); err != nil {
+		if err = tryLockFn(f); err != nil {
 			_ = f.Close()
-			return nil, err
+			if oslock.IsUnsupported(err) {
+				return nil, errz.Err(&unsupportedError{path: path, err: err})
+			}
+			return nil, errz.Err(err)
 		}
 
 		// The previous holder removes the lock file when it releases the
@@ -240,7 +277,17 @@ func release(path string, f *os.File) error {
 		// process can lock the file between the release and the removal.
 		// A process already waiting on the removed file restarts; see
 		// acquire.
-		errRm := os.Remove(path)
+		//
+		// Remove it only if path still names the file we locked. If our
+		// file was moved or removed while held, for example by sq cache
+		// clear moving the cache dir aside, another process may have
+		// created and locked a new file at path, which we must not remove.
+		var errRm error
+		fiLocked, errLocked := f.Stat()
+		fiPath, errPath := os.Stat(path)
+		if errLocked == nil && errPath == nil && os.SameFile(fiLocked, fiPath) {
+			errRm = os.Remove(path)
+		}
 		return errz.Append(errz.Err(errRm), errz.Err(f.Close()))
 	}
 
