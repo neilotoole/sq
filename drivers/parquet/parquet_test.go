@@ -240,9 +240,15 @@ func TestOpen_MissingFileFails(t *testing.T) {
 // TestPing_NonHTTPRemoteVerifiesReachability verifies that Ping performs a
 // real reachability check for s3-style remotes (by opening the grip, whose
 // eager DESCRIBE reads the parquet footer via DuckDB httpfs) rather than
-// returning unconditional success: pinging a nonexistent bucket must fail.
+// returning unconditional success: pinging a nonexistent bucket must fail
+// with S3's 404.
+//
+// This contacts Amazon S3 (and downloads httpfs on a cold extension cache),
+// so it's gated by tu.SkipNoNetwork rather than tu.SkipShort: a -short gate
+// would still run it on release tags. Asserting the 404 keeps an httpfs
+// download failure from passing as a ping failure.
 func TestPing_NonHTTPRemoteVerifiesReachability(t *testing.T) {
-	tu.SkipShort(t, true)
+	tu.SkipNoNetwork(t)
 
 	provider := newParquetProviderForTest(t)
 	drvr, err := provider.DriverFor(drivertype.Parquet)
@@ -256,7 +262,9 @@ func TestPing_NonHTTPRemoteVerifiesReachability(t *testing.T) {
 		Handle:   "@remote_missing",
 		Location: "s3://sq-test-nonexistent-bucket-d41d8cd9/k.parquet",
 	}
-	require.Error(t, drvr.Ping(ctx, src, driver.ModeReadWrite))
+	err = drvr.Ping(ctx, src, driver.ModeReadWrite)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "404")
 }
 
 func TestOpen_WithConnOptions(t *testing.T) {

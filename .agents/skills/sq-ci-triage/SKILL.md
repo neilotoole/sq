@@ -210,7 +210,7 @@ A pull request runs the fast loop: `lint`, `test-nix` with `-short` on Linux and
   (the `changes` job in `main.yml`, #1436). A fix in `testh/`, `cli/` or anywhere else does not
   trigger it.
 - The DB matrix beyond the touched driver's bookends.
-- `Coverage`, `CodeQL`, and the nightly live-network test (`SQ_TEST_NETWORK`, gh #1158).
+- `Coverage`, `CodeQL`, and the nightly live-network tests (`SQ_TEST_NETWORK`, gh #1158).
 
 PRs #1197 and #1200 both showed every check green while `test-windows-full`, the job that had
 failed, was skipped. Neither change was verified by anything.
@@ -236,8 +236,8 @@ Main Pipeline dispatch only proves failures in Main Pipeline. Two others need a 
   ```bash
   gh workflow run db-integration.yml --ref <your-branch> -f oracle=latest
   ```
-- **The live-network test.** `SQ_TEST_NETWORK` is set on the nightly schedule only, not on
-  dispatch, so no run you can start will exercise it. A fix for it cannot be proven before merge.
+- **The live-network tests.** `SQ_TEST_NETWORK` is set on the nightly schedule only, not on
+  dispatch, so no run you can start will exercise them. A fix for it cannot be proven before merge.
   File an issue with the proposed fix rather than opening a PR.
 
 Dispatch needs `actions: write`. If your token does not have it, or the workflow refuses, the fix is

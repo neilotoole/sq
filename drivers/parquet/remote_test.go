@@ -47,6 +47,12 @@ func newRemoteParquetServer(t *testing.T) *httptest.Server {
 // parquet sources served over HTTP. Driver-level tests that call Open directly
 // bypass sq add's ping and inspect's SourceMetadata, which is where remote
 // sources previously failed.
+//
+// The server is local, but DuckDB reads it with its httpfs extension, which
+// isn't statically linked: on a cold extension cache, DuckDB downloads it
+// from its extension repository first. Like the DuckDB driver's
+// TestExtensions_AutoloadOnDemand, these tests deliberately run under -short,
+// and CI caches ~/.duckdb/extensions.
 func TestRemote_CLI(t *testing.T) {
 	srv := newRemoteParquetServer(t)
 
