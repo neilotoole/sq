@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -216,7 +217,30 @@ func TestLockfile_Lock_ignoresPIDInFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(fp, fmt.Appendf(nil, "%d\n", os.Getppid()), 0o600))
 
 	require.NoError(t, lf.Lock(context.Background(), 0))
+	b, err := os.ReadFile(fp)
+	require.NoError(t, err)
+	require.Equal(t, strconv.Itoa(os.Getpid())+"\n", string(b), "a stale PID is overwritten")
 	require.NoError(t, lf.Unlock())
+}
+
+// TestLockfile_Lock_otherContentKept verifies that Lock doesn't overwrite a
+// lock file whose content isn't a PID, such as a file hard-linked at the
+// lock path: writing the PID would destroy the other name's content.
+func TestLockfile_Lock_otherContentKept(t *testing.T) {
+	dir := tu.TempDir(t)
+	backup := filepath.Join(dir, "sq.yml.bak")
+	require.NoError(t, os.WriteFile(backup, []byte("precious\n"), 0o600))
+	fp := filepath.Join(dir, "config.pid.lock")
+	require.NoError(t, os.Link(backup, fp))
+
+	lf := lockfile.Lockfile(fp)
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.True(t, lockfiletest.Held(t, fp))
+	require.NoError(t, lf.Unlock())
+
+	b, err := os.ReadFile(backup)
+	require.NoError(t, err)
+	require.Equal(t, "precious\n", string(b))
 }
 
 func TestLockfile_Lock_noTimeout_busy(t *testing.T) {
@@ -587,8 +611,7 @@ func TestLockfile_Lock_otherErrorNotRetried(t *testing.T) {
 }
 
 // TestLockfile_Lock_symlink verifies that Lock refuses a lock file that is
-// a symlink. Following it would write the PID into, and on release remove,
-// whatever it points to.
+// a symlink. Following it would write the PID into whatever it points to.
 func TestLockfile_Lock_symlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
@@ -614,8 +637,8 @@ func TestLockfile_Lock_symlink(t *testing.T) {
 }
 
 // TestLockfile_Lock_symlinkSwappedIn verifies that a symlink swapped in at
-// the lock path after Lock checked it, but before Lock opened the path, is
-// not written through.
+// the lock path after Lock opened it is caught by the check after locking,
+// and not written through.
 func TestLockfile_Lock_symlinkSwappedIn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
@@ -628,22 +651,43 @@ func TestLockfile_Lock_symlinkSwappedIn(t *testing.T) {
 	var swapped bool
 	t.Cleanup(lockfile.SetTryLockFn(func(f *os.File) error {
 		if !swapped {
-			// Between Lock's open and lock, the lock file is replaced by a
-			// symlink to the target.
+			// After Lock opened the lock file, it is replaced by a symlink
+			// to the target.
 			swapped = true
 			require.NoError(t, os.Remove(fp))
 			require.NoError(t, os.Symlink(target, fp))
 		}
 		return oslock.TryLock(f)
 	}))
+	var opens int
+	t.Cleanup(lockfile.SetAfterOpenHook(func() { opens++ }))
 
 	lf := lockfile.Lockfile(fp)
 	err := lf.Lock(context.Background(), 0)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "lock file is a symlink")
+	require.Equal(t, 1, opens, "the check after locking must catch the symlink, without a restart")
 	b, err := os.ReadFile(target)
 	require.NoError(t, err)
 	require.Equal(t, "precious\n", string(b))
+}
+
+// TestLockfile_Lock_notExistNotTransient verifies that a lock path whose
+// dir can't be found, even after Lock recreates it, fails Lock at once with
+// that error, rather than being reported as busy after the timeout.
+func TestLockfile_Lock_notExistNotTransient(t *testing.T) {
+	var calls int
+	t.Cleanup(lockfile.SetOpenFn(func(path string) (*os.File, error) {
+		calls++
+		return nil, &os.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+	}))
+
+	lf, _ := newLockfile(t)
+	err := lf.Lock(context.Background(), time.Second)
+	require.Error(t, err)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.NotContains(t, err.Error(), "locked by other process")
+	require.Equal(t, lockfile.MaxAcquireRestarts, calls, "one Lock attempt, not retried")
 }
 
 // TestLockfile_contention runs several processes that repeatedly take and

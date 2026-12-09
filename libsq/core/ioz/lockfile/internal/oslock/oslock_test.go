@@ -1,3 +1,5 @@
+//go:build (unix && !aix) || windows
+
 package oslock_test
 
 import (

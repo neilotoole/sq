@@ -36,3 +36,13 @@ func SetPathStatFn(fn func(path string) (os.FileInfo, error)) (restore func()) {
 	pathStatFn = fn
 	return func() { pathStatFn = os.Lstat }
 }
+
+// DefaultOpen is the default func that acquire uses to open the lock file.
+var DefaultOpen = openLockFile
+
+// SetOpenFn sets the func that acquire uses to open the lock file, and
+// returns a func that restores the default.
+func SetOpenFn(fn func(path string) (*os.File, error)) (restore func()) {
+	openFn = fn
+	return func() { openFn = openLockFile }
+}

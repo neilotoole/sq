@@ -54,6 +54,17 @@ func IsStale(error) bool {
 	return false
 }
 
+// NoFollow is the open flag that makes opening a symlink fail, rather than
+// open the file it points to. It's zero on Windows, where Lock checks for a
+// symlink with Lstat instead.
+const NoFollow = 0
+
+// IsSymlinkOpen reports whether err, from opening with NoFollow, means the
+// path is a symlink. It's always false on this platform.
+func IsSymlinkOpen(error) bool {
+	return false
+}
+
 // IsBusyOpen reports whether err, from opening a lock file, means that
 // another process holds the file in a way that will soon end. That is
 // ERROR_SHARING_VIOLATION: Go opens files without FILE_SHARE_DELETE, so

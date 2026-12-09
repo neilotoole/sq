@@ -10,13 +10,14 @@ import (
 )
 
 // TestIsBusyLock verifies which flock errors mean "another handle holds the
-// lock". A Linux CIFS (SMB) mount reports a conflicting lock as EACCES;
-// local filesystems never return EACCES from flock, as permissions are
-// checked at open.
+// lock". A Linux CIFS (SMB) mount reports a conflicting lock as EACCES.
+// Elsewhere EACCES is a real error, such as an SELinux or AppArmor denial of
+// the lock, and must not be retried as busy.
 func TestIsBusyLock(t *testing.T) {
-	require.True(t, isBusyLock(unix.EWOULDBLOCK))
-	require.True(t, isBusyLock(unix.EAGAIN))
-	require.True(t, isBusyLock(unix.EACCES))
-	require.False(t, isBusyLock(unix.EBADF))
-	require.False(t, isBusyLock(unix.ENOLCK))
+	require.True(t, isBusyLock(unix.EWOULDBLOCK, false))
+	require.True(t, isBusyLock(unix.EAGAIN, false))
+	require.False(t, isBusyLock(unix.EACCES, false))
+	require.True(t, isBusyLock(unix.EACCES, true))
+	require.False(t, isBusyLock(unix.EBADF, true))
+	require.False(t, isBusyLock(unix.ENOLCK, true))
 }

@@ -22,7 +22,10 @@ func Hold(tb testing.TB, path string) (release func()) {
 	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o700))
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	require.NoError(tb, err)
-	require.NoError(tb, oslock.TryLock(f), "hold lock: %s", path)
+	if err = oslock.TryLock(f); err != nil {
+		_ = f.Close()
+		require.NoError(tb, err, "hold lock: %s", path)
+	}
 
 	release = func() {
 		// Unlock explicitly: closing the handle also releases the lock, but

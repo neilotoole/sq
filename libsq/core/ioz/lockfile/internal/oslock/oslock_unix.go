@@ -16,13 +16,24 @@ import (
 // lock, so no other process can lock the file between release and removal.
 const RemoveWhileHeld = true
 
+// NoFollow is the open flag that makes opening a symlink fail, rather than
+// open the file it points to.
+const NoFollow = unix.O_NOFOLLOW
+
+// IsSymlinkOpen reports whether err, from opening with NoFollow, means the
+// path is a symlink. Most Unix systems report ELOOP; FreeBSD and DragonFly
+// report EMLINK.
+func IsSymlinkOpen(err error) bool {
+	return errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EMLINK)
+}
+
 // TryLock takes an exclusive lock on f without blocking. It returns ErrBusy
 // if another file handle holds the lock.
 func TryLock(f *os.File) error {
 	err := control(f, func(fd int) error {
 		return unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
 	})
-	if isBusyLock(err) {
+	if isBusyLock(err, errors.Is(err, unix.EACCES) && isCIFS(f)) {
 		return errz.Err(ErrBusy)
 	}
 	return errz.Err(err)
@@ -30,11 +41,10 @@ func TryLock(f *os.File) error {
 
 // isBusyLock reports whether err, from flock, means that another file
 // handle holds the lock. That's EWOULDBLOCK, or EACCES on a Linux CIFS (SMB)
-// mount, which reports a conflicting lock that way. flock never returns
-// EACCES for any other reason: permissions are checked when the file is
-// opened.
-func isBusyLock(err error) bool {
-	return errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EACCES)
+// mount (onCIFS), which reports a conflicting lock that way. Elsewhere,
+// EACCES is a real error, such as an SELinux or AppArmor denial of the lock.
+func isBusyLock(err error, onCIFS bool) bool {
+	return errors.Is(err, unix.EWOULDBLOCK) || (onCIFS && errors.Is(err, unix.EACCES))
 }
 
 // IsUnsupported reports whether err, from TryLock, means that the
