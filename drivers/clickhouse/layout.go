@@ -188,18 +188,35 @@ func clauseDirections(clause string, sortElems []string, versioned bool) []strin
 	dirs := make([]string, len(sortElems))
 	dirs[len(dirs)-1] = metadata.SortAsc // Maybe the appended version column.
 	for i, elem := range elems {
-		dirs[i] = metadata.SortAsc
-		if rest, ok := cutKeyword(elem, "DESC"); ok {
-			dirs[i] = metadata.SortDesc
-			elem = rest
-		} else if rest, ok = cutKeyword(elem, "ASC"); ok {
-			elem = rest
-		}
-		if unwrapKeyParens(elem) != sortElems[i] {
+		dir, ok := elemDirection(elem, sortElems[i])
+		if !ok {
 			return nil
 		}
+		dirs[i] = dir
 	}
 	return dirs
+}
+
+// elemDirection returns the direction of elem, a position of an ORDER BY
+// clause, and true, if elem is sortElem, the matching sorting_key position,
+// with or without a direction keyword: "a" or "a ASC" is ascending, and
+// "a DESC" is descending. It returns false if elem isn't sortElem.
+//
+// elem is first compared whole, because a column named DESC or ASC can end
+// an expression: in "ORDER BY a + DESC", DESC is a column. Only one of elem,
+// and elem without its last keyword, can equal sortElem, so the result isn't
+// ambiguous.
+func elemDirection(elem, sortElem string) (string, bool) {
+	if unwrapKeyParens(elem) == sortElem {
+		return metadata.SortAsc, true
+	}
+	if rest, ok := cutKeyword(elem, "DESC"); ok && unwrapKeyParens(rest) == sortElem {
+		return metadata.SortDesc, true
+	}
+	if rest, ok := cutKeyword(elem, "ASC"); ok && unwrapKeyParens(rest) == sortElem {
+		return metadata.SortAsc, true
+	}
+	return "", false
 }
 
 // isVersionedCollapsing reports whether engineFull is the definition of a

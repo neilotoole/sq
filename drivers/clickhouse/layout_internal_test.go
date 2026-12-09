@@ -364,6 +364,25 @@ func TestSortDirections(t *testing.T) {
 			want:       []string{desc},
 		},
 		{
+			// A column named DESC or ASC can end an expression.
+			name:       "column_named_desc_in_expr",
+			engineFull: "MergeTree ORDER BY a + DESC" + settings,
+			sortingKey: "a + DESC",
+			want:       []string{asc},
+		},
+		{
+			name:       "column_named_desc_in_expr_desc",
+			engineFull: "MergeTree ORDER BY a + DESC DESC" + settingsRevKey,
+			sortingKey: "a + DESC",
+			want:       []string{desc},
+		},
+		{
+			name:       "column_named_asc_in_expr",
+			engineFull: "MergeTree ORDER BY tuple(b DESC, a + ASC)" + settingsRevKey,
+			sortingKey: "b, a + ASC",
+			want:       []string{desc, asc},
+		},
+		{
 			name:       "leading_keyword_desc",
 			engineFull: "MergeTree PARTITION BY TTL ORDER BY TTL DESC" + settingsRevKey,
 			sortingKey: "TTL",
