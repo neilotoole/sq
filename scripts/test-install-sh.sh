@@ -14,8 +14,8 @@
 # distros), so they test install.sh against the current state of those repos.
 # Where we publish the repo (apt, yum, the AUR) or the package (apk), sq must
 # report the latest release's version. Right after a release, until the repos
-# have it, those cases fail. The Void and Nix cases only check that sq runs:
-# those packages are updated by others, some time after a release.
+# have it, those cases fail. The Void, Nix and Homebrew cases only check that
+# sq runs: those packages are updated by others, some time after a release.
 #
 # The Arch images are amd64 only. On an arm64 machine, Docker runs them under
 # emulation, which sq doesn't support, so run those cases on amd64.

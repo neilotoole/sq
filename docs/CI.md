@@ -522,8 +522,8 @@ one leg per case, so adding a case to the script adds a leg.
 
 Each case starts from a fresh container and runs `install.sh` as a user would
 (`/bin/sh -c "$(...)"`). A case that installs `sq` runs it twice, and checks that both runs
-succeed and that `sq version` reports the latest release; Void and Nix only check that `sq` runs,
-as in `test-install`. A case where `install.sh` must fail also checks its output for the expected
+succeed and that `sq version` reports the latest release; Void, Nix and Homebrew only check that
+`sq` runs, since others update those packages after a release. A case where `install.sh` must fail also checks its output for the expected
 error, so it can't pass by failing for some other reason. The cases cover:
 
 - Each package manager path except paru: apt (Ubuntu, Ubuntu 22.04, Debian), yum (Fedora, Rocky 9
