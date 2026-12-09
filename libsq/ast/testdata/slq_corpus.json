@@ -48,6 +48,38 @@
     "result": "ok"
   },
   {
+    "query": ".a & (6 << 1) == 4",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 1 + 2 == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 4 == 4",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 4 == 4 && .b << 1 > 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 6 << 1 == 8",
+    "result": "ok"
+  },
+  {
+    "query": ".a * 2 >> 1 == .a",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 & 2 == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 * 2 == 3",
+    "result": "ok"
+  },
+  {
     "query": ".a + 1 == 2 * .b",
     "result": "ok"
   },
@@ -57,6 +89,10 @@
   },
   {
     "query": ".a < 5 == true",
+    "result": "ok"
+  },
+  {
+    "query": ".a << 1 & 6 == 2",
     "result": "ok"
   },
   {
@@ -2229,6 +2265,14 @@
   },
   {
     "query": "@sakila | .actor | where(.actor_id != 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id & 1 + 2 == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id & 6 << 1 == 8)",
     "result": "ok"
   },
   {

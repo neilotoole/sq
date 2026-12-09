@@ -390,7 +390,7 @@ so `.a == 1 || .b == 2 && .c == 3` parses as
 The renderer emits an expression flat. It keeps the parentheses the user
 wrote around expressions (except around a lone `null`), and adds none of its
 own except in a few special cases, such as `- -1`, which renders as `-(-1)`,
-and a comparison whose operand is a comparison (see below). So the target
+and operands whose grouping databases disagree on (see below). So the target
 database's precedence decides how the SQL groups:
 `"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters where the
 renderer reads it. `== null` renders as `IS NULL` only when one of the
@@ -405,14 +405,27 @@ rendered as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
 
 Keep `&&` and `||` the loosest of the binary operators, in that order, so that
 the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
-if they move. Other operators can still group differently in the AST and in
-the database. MySQL binds `<<` tighter than `&`, and SQL Server puts `&` at the
-level of `+`, while the SLQ ladder puts `<<`, `>>` and `&` together, below `+`.
-Comparisons are the exception: when a comparison's operand is itself a
-comparison, the renderer parenthesizes that operand, so `.a == 1 < 2` renders
-as `"a" = (1 < 2)`. Rendered flat, as `"a" = 1 < 2`, every engine but SQLite
-and rqlite grouped such a chain differently or rejected it
-([#1659](https://github.com/neilotoole/sq/issues/1659)).
+if they move.
+
+Databases disagree on how some other operators group. MySQL binds `<<` tighter
+than `&`, SQL Server puts `&` at the level of `+`, and every engine but SQLite
+and rqlite grouped a flat comparison chain such as `"a" = 1 < 2` differently or
+rejected it ([#1659](https://github.com/neilotoole/sq/issues/1659)). So where
+the grouping is in question, the renderer parenthesizes the operand:
+
+- A comparison that is an operand of a comparison: `.a == 1 < 2` renders as
+  `"a" = (1 < 2)`.
+- An arithmetic or bitwise expression that is an operand of a bitwise operator:
+  `.a & 6 << 1` renders as `("a" & 6) << 1`, and `.a & 1 + 2` as
+  `"a" & (1+2)`.
+- A bitwise expression that is an operand of a comparison: `.a & 4 == 4`
+  renders as `("a" & 4) = 4`. The databases sq supports agree on this one, but C
+  binds `==` tighter than `&`, so it's a common trap and gets parentheses too.
+
+Operands the user parenthesized keep their parentheses and get no more. When a
+new operator or pairing could group differently in some database, add
+parentheses. ClickHouse and Oracle have no bitwise operators at all
+([#1683](https://github.com/neilotoole/sq/issues/1683)).
 
 ## Working with the grammar
 
