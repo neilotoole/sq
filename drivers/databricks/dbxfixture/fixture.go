@@ -68,6 +68,9 @@ type Fixture struct {
 	sweepAge     time.Duration
 	sweepTimeout time.Duration
 
+	// dropTimeout bounds dropping a run catalog whose build failed.
+	dropTimeout time.Duration
+
 	// parallelism is how many statements run at once.
 	parallelism int
 }
@@ -104,6 +107,7 @@ func newFixture(cfg *Config, be backend) (*Fixture, error) {
 		buildTimeout: 7 * time.Minute,
 		sweepAge:     6 * time.Hour,
 		sweepTimeout: time.Minute,
+		dropTimeout:  time.Minute,
 		parallelism:  8,
 	}, nil
 }
@@ -117,31 +121,29 @@ func (f *Fixture) CatalogName() string {
 	return RunCatalogName()
 }
 
+// ensureMu serializes Fixture.Ensure calls within the process. The lock
+// file is per process (it records the PID), so it cannot order two callers
+// in the same process: without ensureMu, a second caller could take a run
+// catalog that the first is still building for an interrupted build.
+var ensureMu sync.Mutex
+
 // Ensure returns the Sakila catalog and schema, building the catalog if it
 // does not exist. If the catalog exists but is not the fixture's, was built
 // from different Sakila SQL, or is an abandoned build, Ensure returns an
-// error and changes nothing. If another process is building the catalog,
-// Ensure waits for it.
+// error and changes nothing. If another process is building a pinned
+// catalog, Ensure waits for it. A run catalog found mid-build is an error:
+// only this host builds it, so its build failed or was interrupted. A run
+// catalog whose own build fails is dropped.
 //
 // After a successful Ensure, run catalogs older than 6 hours are swept.
+// Ensure is safe for concurrent use.
 func (f *Fixture) Ensure(ctx context.Context) (catalog, schema string, err error) {
 	name := f.CatalogName()
 	if err = ValidateCatalogName(name); err != nil {
 		return "", "", err
 	}
 
-	lf, err := lockfile.New(filepath.Join(f.lockDir, "sq-test-dbx-"+name+".lock"))
-	if err != nil {
-		return "", "", err
-	}
-	if err = lf.Lock(ctx, f.lockTimeout); err != nil {
-		return "", "", errz.Wrapf(err, "lock catalog {%s}", name)
-	}
-	err = f.ensureLocked(ctx, name)
-	if uerr := lf.Unlock(); uerr != nil {
-		f.log.Warn("Unlock fixture lock file", "catalog", name, "error", uerr)
-	}
-	if err != nil {
+	if err = f.ensureExclusive(ctx, name); err != nil {
 		return "", "", err
 	}
 
@@ -151,6 +153,26 @@ func (f *Fixture) Ensure(ctx context.Context) (catalog, schema string, err error
 		f.log.Warn("Sweep fixture run catalogs", "error", serr)
 	}
 	return name, Schema, nil
+}
+
+// ensureExclusive runs ensureLocked holding ensureMu and the catalog's lock
+// file.
+func (f *Fixture) ensureExclusive(ctx context.Context, name string) error {
+	ensureMu.Lock()
+	defer ensureMu.Unlock()
+
+	lf, err := lockfile.New(filepath.Join(f.lockDir, "sq-test-dbx-"+name+".lock"))
+	if err != nil {
+		return err
+	}
+	if err = lf.Lock(ctx, f.lockTimeout); err != nil {
+		return errz.Wrapf(err, "lock catalog {%s}", name)
+	}
+	err = f.ensureLocked(ctx, name)
+	if uerr := lf.Unlock(); uerr != nil {
+		f.log.Warn("Unlock fixture lock file", "catalog", name, "error", uerr)
+	}
+	return err
 }
 
 // ensureLocked implements Ensure's state machine, with the lock held.
@@ -226,25 +248,34 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 
 // createAndBuild creates catalog name with a building marker and builds it,
 // all under the build deadline. It reports created false, with a nil error,
-// if the catalog already exists.
+// if the catalog already exists. If the build of a run catalog fails, the
+// catalog is dropped: run names are never reused, so nothing else can be
+// using it. A pinned catalog stays marked as building.
 func (f *Fixture) createAndBuild(ctx context.Context, name string) (created bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, f.buildTimeout)
+	bctx, cancel := context.WithTimeout(ctx, f.buildTimeout)
 	defer cancel()
 
 	comment := buildingComment(f.now())
-	err = f.be.createCatalog(ctx, name, comment)
+	err = f.be.createCatalog(bctx, name, comment)
 	if errors.Is(err, errCatalogExists) {
 		return false, nil
 	}
-	if err != nil {
-		return true, err
+	if err == nil {
+		err = f.build(bctx, name, comment)
 	}
-	return true, f.build(ctx, name, comment)
+	if err != nil && strings.HasPrefix(name, runCatalogPref) {
+		dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), f.dropTimeout)
+		if derr := f.Drop(dctx, name); derr != nil {
+			f.log.Warn("Drop failed run catalog", "catalog", name, "error", Redact(derr))
+		}
+		dcancel()
+	}
+	return true, err
 }
 
 // build runs the build stages in catalog name, which this process has just
 // created with the building marker comment, then verifies it and marks it
-// complete. On failure, the catalog stays marked as building.
+// complete. On failure, it leaves the catalog marked as building.
 func (f *Fixture) build(ctx context.Context, name, comment string) error {
 	// The catalog must be the one this build created: its exact marker, and
 	// a known creation time, which identifies it from here on.
@@ -306,7 +337,7 @@ func (f *Fixture) runConstraints(ctx context.Context, name string, byTable map[s
 // stops scheduling at once, before the failed statement's cleanup finishes,
 // and cancels the statements still running. The returned error is the first
 // failure, joined with any statement that could not be confirmed finished
-// after it was cancelled.
+// after it was canceled.
 func (f *Fixture) runGroups(ctx context.Context, name string, groups [][]stmt) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(f.parallelism)
@@ -323,10 +354,12 @@ func (f *Fixture) runGroups(ctx context.Context, name string, groups [][]stmt) e
 		errs     = make([]error, len(groups))
 		cleanups []error
 	)
+	scheduled := 0
 	for i, group := range groups {
 		if sctx.Err() != nil {
 			break
 		}
+		scheduled++
 		fail := func() {
 			mu.Lock()
 			if first < 0 {
@@ -355,6 +388,11 @@ func (f *Fixture) runGroups(ctx context.Context, name string, groups [][]stmt) e
 
 	err := g.Wait()
 	if err == nil {
+		if scheduled < len(groups) {
+			// Stopped before any statement failed: ctx is done.
+			return errz.Wrapf(sctx.Err(), "%d of %d statement groups not run",
+				len(groups)-scheduled, len(groups))
+		}
 		return nil
 	}
 	cause := err
@@ -374,7 +412,7 @@ func (f *Fixture) runGroups(ctx context.Context, name string, groups [][]stmt) e
 // calls onFail as soon as s fails, before its cleanup.
 func (f *Fixture) execStmt(ctx context.Context, name string, s stmt, onFail func()) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return errz.Err(err)
 	}
 	if _, err := f.be.exec(ctx, name, Schema, s.SQL, onFail); err != nil {
 		onFail()

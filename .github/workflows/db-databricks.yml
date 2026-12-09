@@ -86,7 +86,11 @@ jobs:
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
         run: |
-          "$RUNNER_TEMP/dbxfixture" sweep
+          # A failure here does not block the tests: the catalogs it could
+          # not delete are retried by the next run's sweep.
+          if ! "$RUNNER_TEMP/dbxfixture" sweep; then
+            echo "::warning::Could not sweep old run catalogs; the next run retries."
+          fi
 
       - name: Test
         timeout-minutes: 27

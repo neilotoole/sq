@@ -367,7 +367,7 @@ func TestEnsureStatementFailure(t *testing.T) {
 			return errors.New("quota exceeded")
 		}
 		<-ctx.Done() // The others are held until the failure cancels them.
-		return errors.New("cancelled by sibling failure")
+		return errors.New("canceled by sibling failure")
 	}
 
 	_, _, err := f.Ensure(context.Background())
@@ -413,7 +413,7 @@ func TestEnsureFailureCause(t *testing.T) {
 		default:
 			<-ctx.Done()
 			once.Do(func() { close(siblingDone) })
-			return errors.New("cancelled by sibling failure")
+			return errors.New("canceled by sibling failure")
 		}
 	}
 
@@ -421,7 +421,7 @@ func TestEnsureFailureCause(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, strings.HasPrefix(err.Error(), "catalog {"+testCatalog+"}"), err.Error())
 	require.ErrorContains(t, err, "quota exceeded")
-	require.NotContains(t, strings.SplitN(err.Error(), "\n", 2)[0], "cancelled by sibling failure")
+	require.NotContains(t, strings.SplitN(err.Error(), "\n", 2)[0], "canceled by sibling failure")
 	require.ErrorIs(t, err, errCleanupFailed)
 	require.ErrorContains(t, err, "cancel not confirmed")
 }
@@ -667,7 +667,7 @@ func TestGate(t *testing.T) {
 		require.ErrorContains(t, err, "not configured")
 	})
 
-	t.Run("cancelled_first_caller", func(t *testing.T) {
+	t.Run("canceled_first_caller", func(t *testing.T) {
 		var g gate
 		release := make(chan struct{})
 		be := newFakeBackend()
@@ -680,11 +680,93 @@ func TestGate(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		_, _, err := g.ensure(ctx, mk)
-		require.ErrorIs(t, err, context.Canceled, "the cancelled caller returns early")
+		require.ErrorIs(t, err, context.Canceled, "the canceled caller returns early")
 
 		close(release)
 		catalog, _, err := g.ensure(context.Background(), mk)
-		require.NoError(t, err, "the build was not cancelled with the first caller")
+		require.NoError(t, err, "the build was not canceled with the first caller")
 		require.Equal(t, testCatalog, catalog)
 	})
+}
+
+// newRunTestFixture returns a fixture using be, with the run catalog name
+// sq_test_run_gh1_1, as CI passes it, and short timings.
+func newRunTestFixture(t *testing.T, be backend) *Fixture {
+	t.Helper()
+	cfg, err := ParseLocation(testLoc + "?catalog=" + testRunCatalog)
+	require.NoError(t, err)
+	f, err := newFixture(cfg, be)
+	require.NoError(t, err)
+	f.lockDir = tu.TempDir(t)
+	f.lockTimeout = 2 * time.Second
+	f.pollEvery = 10 * time.Millisecond
+	f.log = slog.New(slog.DiscardHandler)
+	return f
+}
+
+const testRunCatalog = "sq_test_run_gh1_1"
+
+// TestRunGroupsStoppedBeforeStart checks that runGroups reports ctx's error,
+// not success, when ctx ends before it starts every group.
+func TestRunGroupsStoppedBeforeStart(t *testing.T) {
+	be := newFakeBackend()
+	f := newTestFixture(t, be)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := f.runGroups(ctx, testCatalog, [][]stmt{{{File: "x.sql", SQL: "SELECT 1"}}})
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "1 of 1 statement groups not run")
+	require.Zero(t, be.submits.Load())
+}
+
+// TestEnsureRunCatalogFailedBuildDropped checks that a run catalog whose
+// own build fails is dropped, unlike a pinned one (TestEnsureStatementFailure).
+func TestEnsureRunCatalogFailedBuildDropped(t *testing.T) {
+	be := newFakeBackend()
+	f := newRunTestFixture(t, be)
+	be.execHook = func(_ context.Context, stmt string) error {
+		if strings.HasPrefix(stmt, "INSERT") {
+			return errors.New("quota exceeded")
+		}
+		return nil
+	}
+
+	_, _, err := f.Ensure(context.Background())
+	require.ErrorContains(t, err, "quota exceeded")
+	require.NotContains(t, be.catalogs, testRunCatalog)
+	require.Contains(t, be.mutations(), "delete "+testRunCatalog)
+}
+
+// TestEnsureConcurrentCallers checks that concurrent Ensure calls in one
+// process share one build of a run catalog. The lock file cannot order them
+// (it is per process), and a second caller that saw the first's build in
+// progress would report it as interrupted.
+func TestEnsureConcurrentCallers(t *testing.T) {
+	be := newFakeBackend()
+	f := newRunTestFixture(t, be)
+	be.execHook = func(_ context.Context, stmt string) error {
+		if strings.HasPrefix(stmt, "INSERT") {
+			time.Sleep(5 * time.Millisecond) // Keep the build in progress.
+		}
+		return nil
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Go(func() { _, _, errs[i] = f.Ensure(context.Background()) })
+	}
+	wg.Wait()
+	for i, err := range errs {
+		require.NoError(t, err, "caller %d", i)
+	}
+
+	var schemas int
+	for _, call := range be.callLog() {
+		if strings.HasPrefix(call, "exec CREATE SCHEMA") {
+			schemas++
+		}
+	}
+	require.Equal(t, 1, schemas, "the catalog must be built once")
 }

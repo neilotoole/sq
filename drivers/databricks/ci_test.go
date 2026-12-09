@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -74,7 +75,7 @@ func TestDatabricksSakila(t *testing.T) {
 		t.Skip(skip)
 	}
 
-	ctx := context.Background()
+	ctx := testContext(t)
 	catalog, schema, err := dbxfixture.Ensure(ctx)
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Equal(t, dbxfixture.Schema, schema)
@@ -117,11 +118,41 @@ func (db *sakilaDB) query(t *testing.T, q string) [][]string {
 	return out
 }
 
+// testContext returns a context that ends two minutes before the test
+// binary's deadline, so that a statement stuck on the warehouse is canceled
+// on the server, and cleanups still run, before "go test -timeout" kills
+// the process.
+func testContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx := context.Background()
+	if dl, ok := t.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, dl.Add(-2*time.Minute))
+		t.Cleanup(cancel)
+	}
+	return ctx
+}
+
 // exec runs q, returning its error with the token redacted.
 func (db *sakilaDB) exec(t *testing.T, q string) error {
 	t.Helper()
 	_, err := db.fx.Query(db.ctx, db.catalog, q)
 	return dbxfixture.Redact(err)
+}
+
+// dropOnCleanup drops scratch table tbl when the test ends. Call it before
+// creating tbl: a CREATE whose response is lost may still have committed.
+// The drop runs under its own deadline, so it runs even if db.ctx has
+// ended, and a failed drop fails the test: a pinned catalog is never swept.
+func (db *sakilaDB) dropOnCleanup(t *testing.T, tbl string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(db.ctx), time.Minute)
+		defer cancel()
+		if _, err := db.fx.Query(ctx, db.catalog, "DROP TABLE IF EXISTS "+tbl); err != nil {
+			t.Errorf("drop scratch table {%s}: %v", tbl, dbxfixture.Redact(err))
+		}
+	})
 }
 
 func checkNamespace(t *testing.T, db *sakilaDB) {
@@ -213,8 +244,8 @@ func checkChecks(t *testing.T, db *sakilaDB) {
 
 	// Enforcement, on a scratch copy: Sakila's own rows never change.
 	tbl := stringz.UniqTableName("film")
+	db.dropOnCleanup(t, tbl)
 	require.NoError(t, db.exec(t, "CREATE TABLE "+tbl+" AS SELECT * FROM film WHERE film_id = 1"))
-	t.Cleanup(func() { _ = db.exec(t, "DROP TABLE IF EXISTS "+tbl) })
 	require.NoError(t, db.exec(t, "ALTER TABLE "+tbl+
 		" ADD CONSTRAINT CHECK_special_rating CHECK (rating IN ('G','PG','PG-13','R','NC-17'))"))
 	require.NoError(t, db.exec(t, "INSERT INTO "+tbl+" SELECT * FROM film WHERE film_id = 2"))
@@ -276,8 +307,8 @@ ORDER BY table_name`)
 func checkScratchWrite(t *testing.T, db *sakilaDB) {
 	t.Helper()
 	tbl := stringz.UniqTableName("actor")
+	db.dropOnCleanup(t, tbl)
 	require.NoError(t, db.exec(t, "CREATE TABLE "+tbl+" AS SELECT * FROM actor"))
-	t.Cleanup(func() { _ = db.exec(t, "DROP TABLE IF EXISTS "+tbl) })
 	require.NoError(t, db.exec(t, "INSERT INTO "+tbl+
 		" VALUES (9001, 'ADA', 'LOVELACE', TIMESTAMP_NTZ'2026-12-09 00:00:00')"))
 	require.NoError(t, db.exec(t, "UPDATE "+tbl+" SET last_name = 'BYRON' WHERE actor_id = 9001"))

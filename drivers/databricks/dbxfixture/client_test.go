@@ -147,7 +147,7 @@ func TestExecSucceeded(t *testing.T) {
 	require.Nil(t, rows[0][1])
 }
 
-func TestExecPreCancelledDoesNotSubmit(t *testing.T) {
+func TestExecPreCanceledDoesNotSubmit(t *testing.T) {
 	api := &fakeAPI{}
 	c := newTestClient(t, api)
 
@@ -187,18 +187,18 @@ func TestExecFailedStates(t *testing.T) {
 // TestExecPollOmittedState checks that a poll response with no state is not
 // read as the previous poll's state.
 func TestExecPollOmittedState(t *testing.T) {
-	var cancelled atomic.Bool
+	var canceled atomic.Bool
 	api := &fakeAPI{
 		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
 			writeJSON(w, http.StatusOK, stmtJSON("s9", statePending, nil))
 		},
 		onPoll: func(id string, _ int) map[string]any {
-			if cancelled.Load() {
+			if canceled.Load() {
 				return stmtJSON(id, "CANCELED", nil)
 			}
 			return map[string]any{"statement_id": id, "status": map[string]any{}}
 		},
-		onCancel: func(string) { cancelled.Store(true) },
+		onCancel: func(string) { canceled.Store(true) },
 	}
 	c := newTestClient(t, api)
 
@@ -285,7 +285,7 @@ func TestExecCancelDuringHeldSubmit(t *testing.T) {
 
 func TestExecCancelDuringPolling(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	var cancelled bool
+	var canceled bool
 	var mu sync.Mutex
 	api := &fakeAPI{
 		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -294,7 +294,7 @@ func TestExecCancelDuringPolling(t *testing.T) {
 		onPoll: func(id string, n int) map[string]any {
 			mu.Lock()
 			defer mu.Unlock()
-			if cancelled {
+			if canceled {
 				return stmtJSON(id, "CANCELED", nil)
 			}
 			if n == 2 {
@@ -304,7 +304,7 @@ func TestExecCancelDuringPolling(t *testing.T) {
 		},
 		onCancel: func(string) {
 			mu.Lock()
-			cancelled = true
+			canceled = true
 			mu.Unlock()
 		},
 	}
@@ -313,13 +313,13 @@ func TestExecCancelDuringPolling(t *testing.T) {
 	var failed atomic.Bool
 	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", func() { failed.Store(true) })
 	require.ErrorIs(t, err, context.Canceled)
-	require.False(t, failed.Load(), "a cancelled caller is not a statement failure")
+	require.False(t, failed.Load(), "a canceled caller is not a statement failure")
 	_, cancels := api.counts()
 	require.Equal(t, []string{"s2"}, cancels)
 }
 
 func TestExecPollFailureCancels(t *testing.T) {
-	var cancelled bool
+	var canceled bool
 	var mu sync.Mutex
 	api := &fakeAPI{
 		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -328,14 +328,14 @@ func TestExecPollFailureCancels(t *testing.T) {
 		onPoll: func(id string, _ int) map[string]any {
 			mu.Lock()
 			defer mu.Unlock()
-			if cancelled {
+			if canceled {
 				return stmtJSON(id, "CANCELED", nil)
 			}
 			return map[string]any{"_status": http.StatusInternalServerError, "error_code": "INTERNAL_ERROR"}
 		},
 		onCancel: func(string) {
 			mu.Lock()
-			cancelled = true
+			canceled = true
 			mu.Unlock()
 		},
 	}
@@ -345,7 +345,7 @@ func TestExecPollFailureCancels(t *testing.T) {
 	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)", func() {
 		mu.Lock()
 		defer mu.Unlock()
-		require.False(t, cancelled, "onFail must be called before the cleanup")
+		require.False(t, canceled, "onFail must be called before the cleanup")
 		failed.Store(true)
 	})
 	require.ErrorContains(t, err, "poll statement s3")
@@ -376,18 +376,18 @@ func TestExecDrainTimeout(t *testing.T) {
 
 func TestExecUnknownStateCancels(t *testing.T) {
 	var failed atomic.Bool
-	var cancelled atomic.Bool
+	var canceled atomic.Bool
 	api := &fakeAPI{
 		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
 			writeJSON(w, http.StatusOK, stmtJSON("s4", "", nil)) // No state.
 		},
 		onPoll: func(id string, _ int) map[string]any {
-			if cancelled.Load() {
+			if canceled.Load() {
 				return stmtJSON(id, "CANCELED", nil)
 			}
 			return map[string]any{} // An empty status is not final.
 		},
-		onCancel: func(string) { cancelled.Store(true) },
+		onCancel: func(string) { canceled.Store(true) },
 	}
 	c := newTestClient(t, api)
 

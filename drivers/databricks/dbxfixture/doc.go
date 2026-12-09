@@ -15,6 +15,8 @@
 // the fixture it is tested against.
 //
 // The catalog's comment records both ownership and build state. The
-// fixture only ever creates, drops or rebuilds catalogs whose names start
-// with sq_test_ and whose comment carries its marker.
+// fixture only ever creates or drops catalogs whose names start with
+// sq_test_ and whose comment carries its marker. It never rebuilds an
+// existing catalog: a stale or abandoned one is an error until it is
+// dropped.
 package dbxfixture

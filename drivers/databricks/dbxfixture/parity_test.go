@@ -28,6 +28,21 @@ import (
 
 const envMySQL = "SQ_TEST_SRC__SAKILA_MY"
 
+// testContext returns a context that ends two minutes before the test
+// binary's deadline, so that a statement stuck on the warehouse is canceled
+// on the server, and cleanups still run, before "go test -timeout" kills
+// the process.
+func testContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx := context.Background()
+	if dl, ok := t.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, dl.Add(-2*time.Minute))
+		t.Cleanup(cancel)
+	}
+	return ctx
+}
+
 // parityPageSize is how many rows a Databricks page query returns: well
 // within one inline result chunk.
 const parityPageSize = 1000
@@ -69,7 +84,7 @@ func newParity(t *testing.T) *parity {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = my.Close() })
 
-	ctx := context.Background()
+	ctx := testContext(t)
 	catalog, _, err := Ensure(ctx)
 	require.NoError(t, Redact(err))
 	fx, err := New(cfg)

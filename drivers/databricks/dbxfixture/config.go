@@ -51,6 +51,9 @@ type Config struct {
 	// Host is the workspace host, without port.
 	Host string
 
+	// Port is the workspace port, for example "443".
+	Port string
+
 	// Token is the personal access token.
 	Token string
 
@@ -107,6 +110,7 @@ func ParseLocation(loc string) (*Config, error) {
 	if _, err = strconv.Atoi(u.Port()); err != nil {
 		return nil, invalid("invalid port")
 	}
+	c.Port = u.Port()
 
 	c.HTTPPath = u.Path
 	segs := strings.Split(strings.Trim(u.Path, "/"), "/")

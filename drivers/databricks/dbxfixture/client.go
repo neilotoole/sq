@@ -10,7 +10,7 @@ package dbxfixture
 //     CATALOG_DOES_NOT_EXIST.
 //   - A statement submitted with wait_timeout "0s" returns its statement ID
 //     in about 0.25 s, with state PENDING.
-//   - Cancelling a statement that already finished returns HTTP 200.
+//   - Canceling a statement that already finished returns HTTP 200.
 //   - The catalog list pages with next_page_token.
 
 import (
@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -33,7 +34,7 @@ import (
 var errCatalogExists = errors.New("catalog already exists")
 
 // errCleanupFailed is in the chain of an error from client.exec when a
-// statement could not be confirmed finished after it was cancelled.
+// statement could not be confirmed finished after it was canceled.
 var errCleanupFailed = errors.New("statement cleanup failed")
 
 // Statement states reported by the Statement Execution API.
@@ -66,7 +67,7 @@ type client struct {
 	// submitTimeout bounds a statement submission request.
 	submitTimeout time.Duration
 
-	// drainTimeout bounds cancelling a statement and waiting for it to reach
+	// drainTimeout bounds canceling a statement and waiting for it to reach
 	// a final state.
 	drainTimeout time.Duration
 
@@ -86,10 +87,14 @@ func newClient(cfg *Config, hc *http.Client) *client {
 	hc2 := *hc
 	hc2.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	hc = &hc2
+	host := cfg.Host
+	if cfg.Port != "" && cfg.Port != "443" {
+		host = net.JoinHostPort(cfg.Host, cfg.Port)
+	}
 	return &client{
 		cfg:           cfg,
 		hc:            hc,
-		baseURL:       "https://" + cfg.Host,
+		baseURL:       "https://" + host,
 		pollEvery:     time.Second,
 		submitTimeout: time.Minute,
 		drainTimeout:  30 * time.Second,
@@ -182,7 +187,7 @@ func isFinal(state string) bool {
 //
 // If ctx is already done, exec returns its error without submitting. The
 // statement is submitted once, never retried, under a context detached from
-// ctx, so that cancelling ctx cannot discard the statement ID. If ctx is
+// ctx, so that canceling ctx cannot discard the statement ID. If ctx is
 // done, or polling fails, or the statement reports an unknown state, after
 // the statement was accepted, exec cancels the statement and waits for it to
 // reach a final state before returning. For a failure other than ctx being
@@ -190,7 +195,7 @@ func isFinal(state string) bool {
 // can stop scheduling sibling statements at once.
 func (c *client) exec(ctx context.Context, catalog, schema, stmt string, onFail func()) ([][]*string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, errz.Err(err)
 	}
 
 	req := map[string]string{
@@ -233,7 +238,7 @@ func (c *client) exec(ctx context.Context, catalog, schema, stmt string, onFail 
 		}
 		select {
 		case <-ctx.Done():
-			return nil, c.abort(id, ctx.Err())
+			return nil, c.abort(id, errz.Err(ctx.Err()))
 		case <-time.After(c.pollEvery):
 		}
 
@@ -242,7 +247,7 @@ func (c *client) exec(ctx context.Context, catalog, schema, stmt string, onFail 
 		resp = stmtResponse{}
 		if err = c.get(ctx, "/api/2.0/sql/statements/"+id, &resp); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, c.abort(id, ctxErr)
+				return nil, c.abort(id, errz.Err(ctxErr))
 			}
 			return nil, fail(errz.Wrapf(err, "poll statement %s", id))
 		}

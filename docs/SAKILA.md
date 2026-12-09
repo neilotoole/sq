@@ -176,15 +176,16 @@ uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it i
   tests skip; set but malformed, they fail, without printing the token.
 - **One copy per `go test` invocation:** the first test process that needs Sakila builds catalog
   `sq_test_run_<host>_<runid>`, schema `sakila`; the invocation's other processes reuse it. A
-  build takes about 15 to 40 seconds. Run catalogs older than the sweep's age threshold are
-  deleted by later runs.
+  build takes about 15 to 40 seconds. A run catalog whose build fails is dropped at once. Run
+  catalogs older than the sweep's age threshold are deleted by later runs.
 - **Pinned copies:** add `?catalog=sq_test_dev_<name>` to the location to build a copy once and
-  reuse it across runs. Pin locally; CI never pins, so between them both paths are exercised.
+  reuse it across runs. Pin locally; CI never pins (its explicit `?catalog=` names a run catalog,
+  `sq_test_run_gh<run_id>_<run_attempt>`), so between them both paths are exercised.
   Every unpinned run builds a new copy, and a dropped copy's tables still count against the
   workspace's table quota until Databricks purges them (after 7 days by default). Free Edition
   allows 500 tables, about 21 copies a week. Pinned copies are never rebuilt or swept
-  automatically. If the Sakila SQL (or the fixture's build logic) changes, the copy's hash no
-  longer matches and the tests fail, naming both hashes. Reset a copy with
+  automatically. If the Sakila SQL changes, or a change to the build logic bumps the fixture's
+  version, the copy's hash no longer matches and the tests fail, naming both hashes. Reset a copy with
   `go run ./drivers/databricks/dbxfixture/cmd/dbxfixture drop <catalog>`; the next run rebuilds
   it. The `sq_test_run_` prefix is reserved for run catalogs.
 - **Ownership:** the fixture only touches catalogs named `sq_test_*` whose comment carries its

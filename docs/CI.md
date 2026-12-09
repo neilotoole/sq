@@ -388,17 +388,19 @@ against a real workspace instead, using the fixture in
   any `sq_test_run_*` catalog older than its age threshold.
 - **Steps:** mask the bare access token (`::add-mask::`), build the `dbxfixture` command,
   `check-env --ci` (fails on an empty, malformed or query-bearing secret), sweep, test, drop.
-  Each step has its own timeout, and the job's (50 minutes) exceeds their sum, so a slow step
+  A failed sweep, like a failed drop, is a warning, so it never blocks the tests. Each step has its
+  own timeout, and the job's (50 minutes) exceeds their sum, so a slow step
   cannot pre-empt the drop.
 - **Only `./drivers/databricks/...` runs.** The shared Sakila suites join when the Databricks
   driver exists.
 - **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, sq's `databricks://` location
   (`databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`) with no query string, since the
   workflow appends `?catalog=`. The token is a personal access token scoped to `sql` and
-  `unity-catalog` only, with auto-scoping off, so it cannot create tokens, run jobs or read
-  workspace secrets.
+  `unity-catalog` only, with auto-scoping off, so it cannot create tokens, run jobs or call the
+  Secrets API.
 - **Accepted risk:** scopes limit APIs, not data. Through SQL the token can read and write
-  anything its owner can. The workspace holds only test data, so a leaked token exposes nothing
+  anything its owner can, including the values of any secret scope its owner can read (SQL's
+  `secret()` function). The workspace holds only test data, so a leaked token exposes nothing
   beyond Sakila and the test catalogs.
 
 ## Release

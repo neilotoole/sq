@@ -206,3 +206,17 @@ type wrappedError struct {
 func (e *wrappedError) Error() string { return e.msg + ": " + e.err.Error() }
 
 func (e *wrappedError) Unwrap() error { return e.err }
+
+// TestClientPort checks that the client connects to the location's port,
+// and leaves the default HTTPS port implicit.
+func TestClientPort(t *testing.T) {
+	cfg, err := ParseLocation(testLoc)
+	require.NoError(t, err)
+	require.Equal(t, "443", cfg.Port)
+	require.Equal(t, "https://"+testHost, newClient(cfg, nil).baseURL)
+
+	cfg, err = ParseLocation("databricks://" + testCreds + ":8443" + testWH)
+	require.NoError(t, err)
+	require.Equal(t, "8443", cfg.Port)
+	require.Equal(t, "https://"+testHost+":8443", newClient(cfg, nil).baseURL)
+}

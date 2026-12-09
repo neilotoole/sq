@@ -29,8 +29,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-// dropTimeout bounds the drop command, below CI's 3-minute teardown step.
-const dropTimeout = 2 * time.Minute
+// cmdTimeout bounds the drop and sweep commands, below the 3-minute timeout
+// of their CI steps, so a slow API yields an error the step can report, not
+// a killed step.
+const cmdTimeout = 2 * time.Minute
 
 const usage = `usage: dbxfixture <command>
 
@@ -92,8 +94,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		var fx *dbxfixture.Fixture
 		if fx, err = newFixture(); err == nil {
+			sctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 			var deleted []string
-			deleted, err = fx.Sweep(ctx, *olderThan)
+			deleted, err = fx.Sweep(sctx, *olderThan)
+			cancel()
 			for _, name := range deleted {
 				fmt.Fprintln(stdout, "deleted", name)
 			}
@@ -106,9 +110,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		var fx *dbxfixture.Fixture
 		if fx, err = newFixture(); err == nil {
-			// Bounded below CI's teardown step timeout, so a slow API
-			// yields an error the step can report, not a killed step.
-			dctx, cancel := context.WithTimeout(ctx, dropTimeout)
+			dctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 			err = fx.Drop(dctx, rest[0])
 			cancel()
 		}
