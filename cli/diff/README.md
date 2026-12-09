@@ -176,14 +176,14 @@ Changes to this package must preserve these:
   another record, and has none of its records left to read. Otherwise the error waits until the
   collation reads up to it or stops, as a diff that read both sides in order would, and so does an
   error that arrives while the collation is blocked handing a pair to the exec goroutine, as when
-  the hunk writer is slow. The wait is bounded only by those: a hunk writer that never takes another
-  pair holds up the error with it, as it would for a diff that read in order. That can be later than
-  a query that canceled the diff at once, but it's the price of the same outcome, error or stop, on
-  every run, and it's deliberate. (If both sides fail, which of their errors is reported can vary.)
-  With `--stop 0`, every error is certain to be reported, so the query cancels the diff at once,
-  without waiting for the collation to read up to it. (A command that writes more than one diff, for
-  several tables or for `--schema` with `--data`, still returns only once any write of an earlier
-  diff to its output has returned.)
+  the hunk writer is slow. The wait is bounded only by those: a hunk writer that never returns holds
+  up the error with it, as it would for a diff that read in order. That can be later than a query
+  that canceled the diff at once, but it's the price of the same outcome, error or stop, on every
+  run, and it's deliberate. (If both sides fail, which of their errors is reported can vary.) With
+  `--stop 0`, every error is certain to be reported, so the query cancels the diff at once, without
+  waiting for the collation to read up to it. (A command that writes more than one diff, for several
+  tables, or for another mode such as `--schema` with `--data`, still returns only once any write of
+  an earlier diff to its output has returned.)
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,
