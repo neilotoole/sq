@@ -44,9 +44,11 @@ endif
 
 # CGO build tags enabling the SQLite features sq depends on (vtable, FTS5, JSON,
 # math functions, etc.). The same SQLite tags are in the BUILD_TAGS envar of
-# the CI workflows, the tags of the .goreleaser-*.yml files, and the go install
-# line in README.md and site/content/en/docs/install.md, so that local builds,
-# CI, release builds and go install behave the same. Keep all of them in sync.
+# the CI workflows, the build tags of the four per-platform goreleaser configs
+# (.goreleaser-darwin.yml, -linux-amd64, -linux-arm64, -windows), and the go
+# install line in README.md and site/content/en/docs/install.md, so that local
+# builds, CI, release builds and go install behave the same. Keep all of them in
+# sync.
 # sqlite_icu is left out on purpose: it adds a runtime dependency on ICU. See
 # #1518.
 BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions

@@ -129,13 +129,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
   changes to the script ship with a release.
 - ☢️ [#1518]: `make build` and `make install` no longer build SQLite with ICU, matching the release
-  binaries, which are unchanged. This affects packages built with the `Makefile`, such as MacPorts.
-  In such a package, SQLite's `upper()`, `lower()` and `LIKE` now change case only for ASCII
-  letters. That includes SLQ's case-insensitive matching, such as `icontains` and `ilike`, on CSV,
-  JSON, Excel and other document sources. `REGEXP` and `icu_load_collation()` now fail, and a
-  SQLite database with an FTS3 or FTS4 table that uses the `icu` tokenizer can't be read. An index
-  on an expression such as `upper(name)`, built with ICU, can return wrong results until you run
-  `REINDEX` on it.
+  binaries. This only affects builds from the `Makefile`, such as MacPorts: SQLite's `upper()`,
+  `lower()` and `LIKE` now handle case for ASCII letters only, and `REGEXP` is not available.
 
 ### Fixed
 
