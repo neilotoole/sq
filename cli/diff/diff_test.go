@@ -874,6 +874,9 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 		left, right string
 		// cols are more column definitions, after id and v.
 		cols string
+		// alter, if set, is run on both tables after the rows are inserted,
+		// as ALTER TABLE <table> <alter>.
+		alter string
 	}{
 		{name: "no_sorting_key", left: "tuple()", right: "tuple()"},
 		{name: "same_sorting_key", left: "(v, id)", right: "(v, id)"},
@@ -896,6 +899,15 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			left:  "tuple()",
 			right: "tuple()",
 			cols:  ", d Date ALIAS toDate(v)",
+		},
+		{
+			// A MATERIALIZED column that ALTER TABLE adds isn't stored in the
+			// parts written before, so reading it computes toDate(v) for every
+			// row, which fails. SELECT * doesn't read it.
+			name:  "materialized_column_added_later",
+			left:  "tuple()",
+			right: "tuple()",
+			alter: "ADD COLUMN d Date MATERIALIZED toDate(v)",
 		},
 		{
 			name:  "desc_sorting_key",
@@ -921,6 +933,11 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			th.ExecSQL(src, fmt.Sprintf(insert, left, rows))
 			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 0", right, rows))
 			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 1", right, rows))
+			if tc.alter != "" {
+				for _, tbl := range []string{left, right} {
+					th.ExecSQL(src, "ALTER TABLE `"+tbl+"` "+tc.alter)
+				}
+			}
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 			err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)

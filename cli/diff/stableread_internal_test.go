@@ -39,9 +39,9 @@ func TestStableOrderTerms(t *testing.T) {
 		{Name: "m", ColumnType: "String", Invisible: true},
 		{Name: "name", ColumnType: "String"},
 		// An ALIAS column that a source setting makes SELECT * return.
-		{Name: "pa", ColumnType: "UInt32", Unstored: true},
-		{Name: "e", ColumnType: "UInt8", Invisible: true, Unstored: true},
-		{Name: "al", ColumnType: "UInt64", Invisible: true, Unstored: true},
+		{Name: "pa", ColumnType: "UInt32"},
+		{Name: "e", ColumnType: "UInt8", Invisible: true},
+		{Name: "al", ColumnType: "UInt64", Invisible: true},
 	}}
 	unsortable := func(colType string) bool { return strings.HasPrefix(colType, "Variant(") }
 
@@ -59,30 +59,30 @@ func TestStableOrderTerms(t *testing.T) {
 		},
 		{name: "nil_metadata", md: nil, sr: dialect.StableRead{OrderByColumns: true}, want: nil},
 		{
-			name: "all_columns_invisible_last",
+			name: "all_visible_columns",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true},
-			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "name"}, {col: "pa"}, {col: "m"}},
+			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "name"}, {col: "pa"}},
 		},
 		{
 			name: "skip_unsortable",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
-			want: []orderTerm{{col: "id"}, {col: "name"}, {col: "pa"}, {col: "m"}},
+			want: []orderTerm{{col: "id"}, {col: "name"}, {col: "pa"}},
 		},
 		{
 			name:   "prefix_first",
 			md:     md,
 			sr:     dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
 			prefix: []orderTerm{{col: "name", desc: true}},
-			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}, {col: "pa"}, {col: "m"}},
+			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}, {col: "pa"}},
 		},
 		{
-			name:   "skip_unstored_with_prefix",
+			name:   "skip_invisible_with_prefix",
 			md:     md,
 			sr:     dialect.StableRead{OrderByColumns: true},
 			prefix: []orderTerm{{col: "v"}},
-			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "pa"}, {col: "m"}},
+			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "pa"}},
 		},
 		{
 			name:   "prefix_unused_without_order_by_columns",

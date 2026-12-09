@@ -384,9 +384,6 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			Nullable:  isNullableType(colType),
 			Comment:   comment.String,
 			Invisible: invisible,
-			// An EPHEMERAL column has no value, and an ALIAS column is
-			// computed when it's read.
-			Unstored: defaultKind.String == "EPHEMERAL" || defaultKind.String == "ALIAS",
 		}
 
 		// ClickHouse doesn't have traditional primary keys in the SQL sense

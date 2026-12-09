@@ -153,22 +153,20 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   - The sorting key is used up to its first expression, such as `toDate(ts)`, because SLQ's
     `order_by` takes only columns
     ([#1671](https://github.com/neilotoole/sq/issues/1671)), or its first column that `SELECT *`
-    doesn't return, a MATERIALIZED column. The diff doesn't compare such a column, so two copies
-    can hold different values in it for the same compared row, such as a value set explicitly on
-    insert, and ordering by it would put their rows in a different order. A table whose sorting
-    key starts with a MATERIALIZED column is sorted in full.
-  - `SELECT *` doesn't return EPHEMERAL columns, and by default doesn't return MATERIALIZED and
-    ALIAS columns; the source settings `asterisk_include_materialized_columns` and
-    `asterisk_include_alias_columns` make it return those. The metadata query reads the settings
-    with `getSetting`, and `metadata.Column.Invisible` marks the columns `SELECT *` doesn't
-    return on that source. The columns it returns, which the diff compares, come first. The
-    stored columns it doesn't return, MATERIALIZED ones, come last, where they only order rows
-    that are the same in every compared column, so they can't change which rows are paired.
-  - Hidden columns without a stored value (`metadata.Column.Unstored`) are left out. ClickHouse
-    rejects an `ORDER BY` on an EPHEMERAL column, which has no value. An ALIAS column is computed
-    from stored columns, and ordering by a hidden one would evaluate its expression for every
-    row, which `SELECT *` doesn't, and which can fail, as `toDate(s)` does on a string that isn't
-    a date.
+    doesn't return, a hidden MATERIALIZED column. The diff doesn't compare such a column, so two
+    copies can hold different values in it for the same compared row, such as a value set
+    explicitly on insert, and ordering by it would put their rows in a different order. A table
+    whose sorting key starts with a hidden MATERIALIZED column is sorted in full.
+  - Only the columns that `SELECT *` returns, which the diff compares, are ordered by. It doesn't
+    return EPHEMERAL columns, and by default doesn't return MATERIALIZED and ALIAS columns; the
+    source settings `asterisk_include_materialized_columns` and `asterisk_include_alias_columns`
+    make it return those. The metadata query reads the settings with `getSetting`, and
+    `metadata.Column.Invisible` marks the columns that `SELECT *` doesn't return on that source.
+    Ordering by a hidden column can't change which rows are paired, and can fail where `SELECT *`
+    doesn't: ClickHouse rejects an `ORDER BY` on an EPHEMERAL column, which has no value, and
+    computes an ALIAS column, or a MATERIALIZED column that `ALTER TABLE` added after a part was
+    written, for every row, which fails if its expression does, as `toDate(s)` does on a string
+    that isn't a date.
   - Both tables must be read in the same order for their rows to line up, so if both are
     ClickHouse tables, both use only the sorting key columns that the two keys share at their
     start, in the same direction. Two copies of a table with the same sorting key share all of

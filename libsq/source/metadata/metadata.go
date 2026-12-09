@@ -588,13 +588,6 @@ type Column struct { //nolint:govet // field alignment
 	// it. Only the ClickHouse driver sets it. It's not part of the JSON or YAML
 	// output.
 	Invisible bool `json:"-" yaml:"-"`
-
-	// Unstored is true for a column that has no stored value, such as a
-	// ClickHouse EPHEMERAL column, which only an INSERT can set, for use in
-	// the default value of other columns, or a ClickHouse ALIAS column, which
-	// is computed from other columns when it's read. Only the ClickHouse
-	// driver sets it. It's not part of the JSON or YAML output.
-	Unstored bool `json:"-" yaml:"-"`
 }
 
 // Clone returns a deep copy of c. If c is nil, nil is returned.
@@ -622,7 +615,6 @@ func (c *Column) Clone() *Column {
 		GeneratedExpr:  c.GeneratedExpr,
 		Collation:      c.Collation,
 		Invisible:      c.Invisible,
-		Unstored:       c.Unstored,
 	}
 }
 

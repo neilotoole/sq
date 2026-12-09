@@ -124,18 +124,14 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 // nil if sr.OrderByColumns is false or md is nil, otherwise prefix, followed
 // by every other column of md, ascending, except those sr.Unsortable reports.
 //
-// The columns that SELECT * returns, which the diff compares, come first, in
-// column order. The stored columns that SELECT * doesn't return
-// (metadata.Column.Invisible), such as ClickHouse MATERIALIZED columns, come
-// last: there, they only order rows that are the same in every compared
-// column, so they can't change which rows the diff pairs.
-//
-// A column that SELECT * doesn't return and that has no stored value
-// (metadata.Column.Unstored) is skipped. A ClickHouse EPHEMERAL column has no
-// value, so ClickHouse rejects ordering by it. A ClickHouse ALIAS column is
-// computed from the stored columns, and ordering by it would evaluate its
-// expression for every row, which SELECT * doesn't, and which can fail, as
-// toDate does on a string that isn't a date. A column with an empty name,
+// A column that SELECT * doesn't return (metadata.Column.Invisible), such as a
+// ClickHouse EPHEMERAL column, or a MATERIALIZED or ALIAS column by default,
+// is skipped. The diff doesn't compare it, so ordering by it can't change which
+// rows the diff pairs, and ordering by it can fail where SELECT * doesn't:
+// ClickHouse rejects ordering by an EPHEMERAL column, which has no value, and
+// computes an ALIAS column, or a MATERIALIZED column that ALTER TABLE added
+// after a part was written, for every row, which fails if the expression does,
+// as toDate does on a string that isn't a date. A column with an empty name,
 // which SQLite permits, is skipped too, because the SLQ parser rejects the
 // empty selector `.""`.
 func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm) []orderTerm {
@@ -144,9 +140,8 @@ func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderT
 	}
 
 	terms := slices.Clone(prefix)
-	var invisible []orderTerm
 	for _, col := range md.Columns {
-		if col == nil || col.Name == "" || (col.Invisible && col.Unstored) {
+		if col == nil || col.Name == "" || col.Invisible {
 			continue
 		}
 		if slices.ContainsFunc(prefix, func(t orderTerm) bool { return t.col == col.Name }) {
@@ -155,11 +150,7 @@ func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderT
 		if sr.Unsortable != nil && sr.Unsortable(col.ColumnType) {
 			continue
 		}
-		if col.Invisible {
-			invisible = append(invisible, orderTerm{col: col.Name})
-			continue
-		}
 		terms = append(terms, orderTerm{col: col.Name})
 	}
-	return append(terms, invisible...)
+	return terms
 }
