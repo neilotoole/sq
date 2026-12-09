@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/rqlite/gorqlite"
+
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -27,11 +29,31 @@ func errw(err error) error {
 	case strings.Contains(err.Error(), "no such table:"):
 		// rqlite returns SQLite-formatted error messages over the wire,
 		// so the "no such table:" prefix carries through verbatim.
-		name, _ := sqlparser.NoSuchTableName(err.Error())
-		return driver.NewNotExistError(err, name)
+		return driver.NewNotExistError(err, noSuchTableName(err))
 	default:
 		return errz.Err(err)
 	}
+}
+
+// noSuchTableName returns the name of the missing table if err holds a
+// statement error from the server that is a SQLite "no such table" error, as
+// in "no such table: actor". It returns empty otherwise. Only a statement
+// error is SQLite's own message: other errors, such as an HTTP error, can
+// carry arbitrary text, like the body of an error response.
+func noSuchTableName(err error) string {
+	stmtErrs, ok := errors.AsType[gorqlite.StatementErrors](err)
+	if !ok {
+		return ""
+	}
+	for _, e := range stmtErrs {
+		msg := e.Error()
+		if !strings.HasPrefix(msg, "no such table: ") {
+			continue
+		}
+		name, _ := sqlparser.NoSuchTableName(msg)
+		return name
+	}
+	return ""
 }
 
 // stripURLError unwraps a *url.Error so its embedded raw URL, which may

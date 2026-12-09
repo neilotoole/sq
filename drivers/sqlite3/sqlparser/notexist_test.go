@@ -21,6 +21,11 @@ func TestNoSuchTableName(t *testing.T) {
 		{msg: "there were 1 statement errors: no such table: t", wantName: "t", wantOK: true},
 		{msg: "no such table: t\nsecond line", wantName: "t", wantOK: true},
 		{msg: "no such table: ", wantName: "", wantOK: true},
+		// A table named "daily\nrollup", or " pad ", gets a name that isn't
+		// the table's. That's safe: the name doesn't match the queried
+		// table, so diff falls back to listing the source's tables.
+		{msg: "no such table: daily\nrollup", wantName: "daily", wantOK: true},
+		{msg: "no such table:  pad ", wantName: "pad", wantOK: true},
 		{msg: "no such column: x", wantName: "", wantOK: false},
 		{msg: "", wantName: "", wantOK: false},
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rqlite/gorqlite"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
@@ -85,16 +86,30 @@ func TestErrWrapFunc(t *testing.T) {
 	require.NotNil(t, fn)
 	require.Nil(t, fn(nil))
 
-	notExist := fn(errors.New("no such table: actor"))
+	// gorqlite returns a SQL error from the server as StatementErrors.
+	notExist := fn(gorqlite.StatementErrors{errors.New("no such table: actor")})
 	require.Error(t, notExist)
 	nfe, ok := errz.As[*driver.NotExistError](notExist)
 	require.True(t, ok)
 	require.Equal(t, "actor", nfe.Name)
 
 	// A qualified name, as for a table a view refers to, isn't recorded.
-	nfe, ok = errz.As[*driver.NotExistError](fn(errors.New("no such table: main.gone")))
+	nfe, ok = errz.As[*driver.NotExistError](
+		fn(gorqlite.StatementErrors{errors.New("no such table: main.gone")}),
+	)
 	require.True(t, ok)
 	require.Empty(t, nfe.Name)
+
+	// Text outside a statement error, such as the body of an HTTP error
+	// response, still classifies the error, but doesn't name the table.
+	for _, err := range []error{
+		errors.New("no such table: actor"),
+		errors.New("got: 503 Service Unavailable, message: no such table: actor"),
+	} {
+		nfe, ok = errz.As[*driver.NotExistError](fn(err))
+		require.True(t, ok)
+		require.Empty(t, nfe.Name, err.Error())
+	}
 
 	require.Error(t, fn(errors.New("boom")))
 }
