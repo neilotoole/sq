@@ -4,6 +4,8 @@ import (
 	"database/sql/driver"
 	"iter"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // containsDML reports whether the SQL text contains a top-level DML
@@ -121,15 +123,28 @@ func isDMLKeyword(word string) bool {
 // "(" and ")". It skips whitespace, comments, string literals, quoted
 // identifiers and other punctuation. Like SQLite, it treats a UTF-8 byte
 // order mark at the start of a token as whitespace, and stops at a NUL
-// byte. An unterminated comment, string literal or quoted identifier runs to
-// the end of the text.
+// byte. Like the SQLite driver, which trims the text that follows a
+// statement with strings.TrimSpace before running it, it treats Unicode
+// whitespace at the start of a statement as whitespace. An unterminated
+// comment, string literal or quoted identifier runs to the end of the text.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]
 	}
 	return func(yield func(string) bool) {
+		start := true // Only whitespace since the start of the text or a ";".
 		for i := 0; i < len(sql); {
 			c := sql[i]
+			if start && c >= utf8.RuneSelf {
+				if r, size := utf8.DecodeRuneInString(sql[i:]); unicode.IsSpace(r) {
+					i += size
+					continue
+				}
+			}
+			if !isASCIISpace(c) {
+				start = c == ';'
+			}
+
 			switch {
 			case c == ';' || c == ',' || c == '(' || c == ')':
 				if !yield(sql[i : i+1]) {
@@ -175,6 +190,12 @@ func skipPast(sql string, i int, end string) int {
 		return len(sql)
 	}
 	return i + j + len(end)
+}
+
+// isASCIISpace reports whether c is an ASCII whitespace byte, as
+// strings.TrimSpace defines it.
+func isASCIISpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
 }
 
 // isWordByte reports whether c can be part of a word: an ASCII letter or

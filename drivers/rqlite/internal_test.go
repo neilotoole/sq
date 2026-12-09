@@ -30,7 +30,11 @@ var (
 	KindFromDBTypeName = kindFromDBTypeName
 	RTypeNullTime      = rtypeNullTime
 	GetTblRowCounts    = getTblRowCounts
+	ContainsDML        = containsDML
 )
+
+// NoRowsResult is noRowsResult, exported for external_test consumers.
+type NoRowsResult = noRowsResult
 
 // ExecNonTx executes query as a single non-transactional request via
 // writeNonTx. Exported for external_test consumers that need to toggle

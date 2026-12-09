@@ -1,9 +1,11 @@
-package rqlite
+package rqlite_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/drivers/rqlite"
 )
 
 // TestContainsDML checks the statement scan that decides whether the
@@ -185,6 +187,11 @@ func TestContainsDML(t *testing.T) {
 		{"insert then create", `INSERT INTO a VALUES (7); CREATE TABLE c (n INTEGER)`, true},
 		{"string with semicolon then insert", `SELECT ';'; INSERT INTO t VALUES (1)`, true},
 		{"byte order mark after semicolon", "VACUUM;\uFEFFDELETE FROM t", true},
+		// The SQLite driver trims Unicode whitespace from the text that follows
+		// a statement before it runs the next one.
+		{"no-break space at start", "\u00a0INSERT INTO t VALUES (1)", true},
+		{"no-break space after semicolon", "REINDEX t;\u00a0INSERT INTO t VALUES (1)", true},
+		{"newline and ideographic space after semicolon", "VACUUM;\n\u3000DELETE FROM t", true},
 		{"two ddl statements", `CREATE TABLE e (n INTEGER); CREATE TABLE f (n INTEGER)`, false},
 		{"ddl with semicolons only", `;; CREATE TABLE e (n INTEGER) ;;`, false},
 
@@ -203,7 +210,7 @@ func TestContainsDML(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, containsDML(tc.sql), "sql: %q", tc.sql)
+			require.Equal(t, tc.want, rqlite.ContainsDML(tc.sql), "sql: %q", tc.sql)
 		})
 	}
 }
@@ -222,7 +229,7 @@ func (r fakeResult) RowsAffected() (int64, error) { return r.rowsAffected, nil }
 // TestNoRowsResult verifies that noRowsResult reports zero rows affected,
 // whatever the server returned, and passes LastInsertId through.
 func TestNoRowsResult(t *testing.T) {
-	res := noRowsResult{Result: fakeResult{lastInsertID: 42, rowsAffected: 6}}
+	res := rqlite.NoRowsResult{Result: fakeResult{lastInsertID: 42, rowsAffected: 6}}
 
 	affected, err := res.RowsAffected()
 	require.NoError(t, err)
