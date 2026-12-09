@@ -117,8 +117,11 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 // stableOrderTerms returns the order_by terms of a stable read of md, per sr:
 // nil if sr.OrderByColumns is false or md is nil, otherwise prefix, followed
 // by every other column of md, ascending, except those sr.Unsortable reports.
-// A column with an empty name, which SQLite permits, is skipped, because the
-// SLQ parser rejects the empty selector `.""`.
+// A column that SELECT * doesn't return (metadata.Column.Invisible) is
+// skipped: it isn't compared, and a ClickHouse EPHEMERAL column, which isn't
+// stored, can't be ordered by. A column with an empty name, which SQLite
+// permits, is skipped, because the SLQ parser rejects the empty selector
+// `.""`.
 func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm) []orderTerm {
 	if !sr.OrderByColumns || md == nil {
 		return nil
@@ -126,7 +129,7 @@ func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderT
 
 	terms := slices.Clone(prefix)
 	for _, col := range md.Columns {
-		if col == nil || col.Name == "" {
+		if col == nil || col.Name == "" || col.Invisible {
 			continue
 		}
 		if slices.ContainsFunc(prefix, func(t orderTerm) bool { return t.col == col.Name }) {

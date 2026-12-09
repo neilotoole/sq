@@ -12,14 +12,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/testrun"
-	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
-	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -875,6 +872,8 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 		// left and right are the ORDER BY clauses of the two tables. v sorts
 		// in a different order from id: "10" sorts before "2".
 		left, right string
+		// cols are more column definitions, after id and v.
+		cols string
 	}{
 		{name: "no_sorting_key", left: "tuple()", right: "tuple()"},
 		{name: "same_sorting_key", left: "(v, id)", right: "(v, id)"},
@@ -882,6 +881,14 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 		{name: "different_sorting_keys", left: "id", right: "v"},
 		{name: "one_sorting_key", left: "v", right: "tuple()"},
 		{name: "expr_in_sorting_key", left: "(v, -id)", right: "(v, -id)"},
+		{
+			// SELECT * returns none of these columns, and an EPHEMERAL column,
+			// which isn't stored, can't be ordered by.
+			name:  "invisible_columns",
+			left:  "tuple()",
+			right: "tuple()",
+			cols:  ", e UInt8 EPHEMERAL, m String MATERIALIZED upper(v), al UInt64 ALIAS id * 2",
+		},
 		{
 			name:  "desc_sorting_key",
 			left:  "v DESC SETTINGS allow_experimental_reverse_key = 1",
@@ -897,11 +904,12 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			left := stringz.UniqTableName("sq1598_left")
 			right := stringz.UniqTableName("sq1598_right")
 			for tbl, orderBy := range map[string]string{left: tc.left, right: tc.right} {
-				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY "+orderBy)
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String"+tc.cols+
+					") ENGINE = MergeTree ORDER BY "+orderBy)
 				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 			}
 
-			insert := "INSERT INTO `%s` SELECT number, toString(number %% 1000) FROM numbers(%d)"
+			insert := "INSERT INTO `%s` (id, v) SELECT number, toString(number %% 1000) FROM numbers(%d)"
 			th.ExecSQL(src, fmt.Sprintf(insert, left, rows))
 			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 0", right, rows))
 			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 1", right, rows))
@@ -913,45 +921,34 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 	}
 }
 
-// TestExecDataQuery_Fallback verifies that a stable read whose ORDER BY the
-// database rejects falls back to the plain read of the table (sq#1598). Here
-// the order_by names a column that doesn't exist, which DuckDB rejects before
-// it returns any row, as ClickHouse does for a column type that can't be
-// ordered. (SQLite wouldn't do: it reads an unknown double-quoted identifier
-// as a string literal, and sorts by it without error.)
-func TestExecDataQuery_Fallback(t *testing.T) {
+// TestDiff_Data_StableRead_ClickHouse_SortFails verifies that a data diff of
+// two keyless ClickHouse tables fails if ClickHouse rejects the ORDER BY of the
+// stable read, rather than reading the tables unordered, which could pair
+// unrelated rows (sq#1598). Here the source's max_rows_to_sort setting is below
+// the tables' row count.
+func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 	th := testh.New(t)
-	src := th.Source(sakila.Duck)
-	newQC := func() *libsq.QueryContext {
-		return &libsq.QueryContext{
-			Collection: th.NewCollection(sakila.Duck),
-			Grips:      th.Grips(),
-			AccessMode: driver.ModeReadOnly,
-		}
+	src := th.Source(sakila.CH)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		th.ExecSQL(src, "INSERT INTO `"+tbl+"` SELECT number, toString(number) FROM numbers(1000)")
 	}
 
-	plain := src.Handle + "." + sakila.TblActor
-	ordered := plain + " | order_by(.sq_no_such_col)"
+	limited := src.Clone()
+	limited.Handle = "@sq1598_sort_limit"
+	sep := "?"
+	if strings.Contains(limited.Location, "?") {
+		sep = "&"
+	}
+	limited.Location += sep + "max_rows_to_sort=10"
 
-	t.Run("fallback", func(t *testing.T) {
-		n, err := diff.ExecDataQuery(th.Context, newQC, ordered, plain)
-		require.NoError(t, err)
-		require.Equal(t, sakila.TblActorCount, n)
-	})
-
-	t.Run("no_fallback", func(t *testing.T) {
-		// The key-aware path passes no fallback, because it requires the order.
-		_, err := diff.ExecDataQuery(th.Context, newQC, ordered, "")
-		require.Error(t, err)
-	})
-
-	t.Run("missing_table", func(t *testing.T) {
-		// A missing table isn't retried: it's reported as is, so that a table
-		// missing from one source is treated as empty.
-		bad := src.Handle + ".sq_no_such_table"
-		_, err := diff.ExecDataQuery(th.Context, newQC, bad+" | order_by(.id)", bad)
-		require.Error(t, err)
-	})
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*limited)
+	err := tr.Exec("diff", "--data", limited.Handle+"."+left, limited.Handle+"."+right)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "in sorted order")
 }
 
 // TestDiff_Data_StableRead_Postgres verifies that a data diff of two identical

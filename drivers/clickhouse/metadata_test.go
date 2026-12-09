@@ -921,3 +921,37 @@ func TestClickHouse_Layout(t *testing.T) {
 		{Column: "actor_id", Direction: metadata.SortAsc},
 	}}, md.Layout)
 }
+
+// TestClickHouse_InvisibleColumns verifies that the columns that SELECT *
+// doesn't return, EPHEMERAL, MATERIALIZED and ALIAS columns, are reported as
+// invisible, by the per-table and source-wide metadata paths.
+func TestClickHouse_InvisibleColumns(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	tbl := stringz.UniqTableName("invisible_cols")
+	th.ExecSQL(src, "CREATE TABLE "+tbl+" (id UInt32, d UInt32 DEFAULT 1, e UInt8 EPHEMERAL,"+
+		" m String MATERIALIZED toString(id), al UInt64 ALIAS id * 2) ENGINE = MergeTree ORDER BY id")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tbl) })
+
+	want := map[string]bool{"id": false, "d": false, "e": true, "m": true, "al": true}
+	invisible := func(cols []*metadata.Column) map[string]bool {
+		got := make(map[string]bool, len(cols))
+		for _, col := range cols {
+			got[col.Name] = col.Invisible
+		}
+		return got
+	}
+
+	grip := th.Open(src)
+	md, err := grip.TableMetadata(th.Context, tbl)
+	require.NoError(t, err)
+	require.Equal(t, want, invisible(md.Columns))
+
+	srcMd, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	srcTbl := srcMd.Table(tbl)
+	require.NotNil(t, srcTbl)
+	require.Equal(t, want, invisible(srcTbl.Columns))
+}

@@ -117,15 +117,24 @@ func (d *driveri) Dialect() dialect.Dialect {
 	}
 }
 
-// stableReadTxStmts make a sequential scan start at the first block of the
-// table. With synchronize_seqscans on (the default), a scan of a table larger
-// than a quarter of shared_buffers can start where an earlier scan of the same
-// table stopped, or join a concurrent scan, so two reads of the table return
-// its rows in a different order. SET LOCAL limits the setting to the
-// transaction: it can't stay on a pooled connection or affect other sessions,
-// and a session with the setting off neither uses nor records the shared scan
-// position. See dialect.StableRead and sq#1598.
-var stableReadTxStmts = []string{"SET LOCAL synchronize_seqscans = off"}
+// stableReadTxStmts make a read of a table a single sequential scan from the
+// first block of the table, so that two reads return its rows in the same
+// order:
+//
+//   - With synchronize_seqscans on (the default), a scan of a table larger
+//     than a quarter of shared_buffers can start where an earlier scan of the
+//     same table stopped, or join a concurrent scan. A session with the setting
+//     off neither uses nor records the shared scan position.
+//   - The planner can choose a parallel sequential scan, whose workers return
+//     rows in whatever order they read them. It rarely does for a plain read of
+//     a whole table, but a server tuned for parallel queries can.
+//
+// SET LOCAL limits each setting to the transaction: it can't stay on a pooled
+// connection or affect other sessions. See dialect.StableRead and sq#1598.
+var stableReadTxStmts = []string{
+	"SET LOCAL synchronize_seqscans = off",
+	"SET LOCAL max_parallel_workers_per_gather = 0",
+}
 
 func placeholders(numCols, numRows int) string {
 	rows := make([]string, numRows)

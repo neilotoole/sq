@@ -37,6 +37,7 @@ func TestStableOrderTerms(t *testing.T) {
 		{Name: "v", ColumnType: "Variant(String, UInt8)"},
 		{Name: "", ColumnType: "TEXT"},
 		{Name: "name", ColumnType: "String"},
+		{Name: "e", ColumnType: "UInt8", Invisible: true},
 	}}
 	unsortable := func(colType string) bool { return strings.HasPrefix(colType, "Variant(") }
 
@@ -71,6 +72,13 @@ func TestStableOrderTerms(t *testing.T) {
 			sr:     dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
 			prefix: []orderTerm{{col: "name", desc: true}},
 			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}},
+		},
+		{
+			name:   "skip_invisible_with_prefix",
+			md:     md,
+			sr:     dialect.StableRead{OrderByColumns: true},
+			prefix: []orderTerm{{col: "v"}},
+			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}},
 		},
 		{
 			name:   "prefix_unused_without_order_by_columns",

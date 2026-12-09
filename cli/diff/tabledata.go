@@ -261,20 +261,21 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// databases otherwise return the rows in a different order each time. The
 	// key-aware path is already ordered by the key. See sq#1598.
 	//
-	// If a stable read orders the query, fallback1 or fallback2 is the plain
-	// read of the table, which execDataQuery runs if the database rejects the
-	// ORDER BY. The key-aware path has no fallback: it requires the order.
+	// If the database rejects the ORDER BY of a stable read, such as when the
+	// sort exceeds a server limit, the diff fails. Reading the table unordered
+	// instead could pair unrelated rows, and report differences between
+	// identical tables.
 	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
-	var fallback1, fallback2 string
+	var sorted1, sorted2 bool
 	var txStmts1, txStmts2 []string
 	if pkColNames == nil {
 		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
 		terms1, terms2 := stableOrders(md1, md2, sr1, sr2)
 		if len(terms1) > 0 {
-			query1, fallback1 = orderedDataQuery(td1, terms1), query1
+			query1, sorted1 = orderedDataQuery(td1, terms1), true
 		}
 		if len(terms2) > 0 {
-			query2, fallback2 = orderedDataQuery(td2, terms2), query2
+			query2, sorted2 = orderedDataQuery(td2, terms2), true
 		}
 		txStmts1, txStmts2 = sr1.TxStmts, sr2.TxStmts
 	}
@@ -345,8 +346,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	wg.Go(func() {
 		defer queries.Done()
 		// Execute DB query1; records will be sent to rs1.recCh.
-		newQC1 := func() *libsq.QueryContext { return newQC(txStmts1) }
-		if err := execDataQuery(dbCtx, newQC1, query1, fallback1, rs1); err != nil {
+		if err := execDataQuery(dbCtx, newQC(txStmts1), query1, sorted1, td1, rs1); err != nil {
 			switch {
 			case errz.Has[*driver.NotExistError](err) && listed.left.absent(ctx):
 				// For diffing, it's ok if an absent table is not found: it's
@@ -377,8 +377,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	wg.Go(func() {
 		defer queries.Done()
 		// Execute DB query2; records will be sent to rs2.recCh.
-		newQC2 := func() *libsq.QueryContext { return newQC(txStmts2) }
-		if err := execDataQuery(dbCtx, newQC2, query2, fallback2, rs2); err != nil {
+		if err := execDataQuery(dbCtx, newQC(txStmts2), query2, sorted2, td2, rs2); err != nil {
 			switch {
 			case errz.Has[*driver.NotExistError](err) && listed.right.absent(ctx):
 				// For diffing, it's ok if an absent table is not found: it's
@@ -1108,35 +1107,20 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	doc.Seal(err)
 }
 
-// execDataQuery executes query, one side of a table-data diff, sending its
-// records to rs. If fallback is non-empty, query orders the read for a stable
-// order (see stableRead), and fallback is the same read without the order. If
-// query then fails before any record was sent, execDataQuery logs a warning and
-// executes fallback instead. That covers a column of a type that the
-// dialect's StableRead.Unsortable doesn't know can't be ordered, such as a type
-// added in a later ClickHouse release: the database rejects the ORDER BY before
-// it returns any row. The fallback reads the rows in the order the database
-// returns them, as a diff without a stable read did. If query failed for some
-// other reason, fallback fails too, and its error is returned.
-func execDataQuery(ctx context.Context, newQC func() *libsq.QueryContext,
-	query, fallback string, rs *dbResults,
+// execDataQuery executes query, one side of a table-data diff of table td,
+// sending its records to rs. If sorted is true, query orders the read of td
+// for a stable order (see stableRead), and an error is wrapped to say so: the
+// user didn't write that ORDER BY, and the database's error, such as a sort
+// that exceeds a server limit, may not name the table.
+func execDataQuery(ctx context.Context, qc *libsq.QueryContext, query string, sorted bool,
+	td source.Table, rs *dbResults,
 ) error {
-	err := libsq.ExecSLQ(ctx, newQC(), query, rs)
-	switch {
-	case err == nil,
-		fallback == "",
-		rs.isOpened(),
-		errors.Is(err, errz.ErrStop),
-		errz.IsContextStop(ctx),
-		errz.IsErrContext(err),
-		errz.Has[*driver.NotExistError](err):
+	err := libsq.ExecSLQ(ctx, qc, query, rs)
+	if err == nil || !sorted || errors.Is(err, errz.ErrStop) || errz.IsContextStop(ctx) ||
+		errz.Has[*driver.NotExistError](err) {
 		return err
-	default:
 	}
-
-	lg.FromContext(ctx).Warn("Diff: ordered read of table failed; reading it unordered",
-		lga.SLQ, query, lga.Err, err)
-	return libsq.ExecSLQ(ctx, newQC(), fallback, rs)
+	return errz.Wrapf(err, "read %s in sorted order", td.String())
 }
 
 // positionalNote is the trailer of a data diff whose rows were aligned by
@@ -1210,18 +1194,6 @@ func (rs *dbResults) signalNotExist() {
 		}
 		close(rs.recCh)
 	})
-}
-
-// isOpened reports whether the query engine has invoked Open, or
-// signalNotExist has been called. Before then, no record has been sent on
-// rs.recCh.
-func (rs *dbResults) isOpened() bool {
-	select {
-	case <-rs.opened:
-		return true
-	default:
-		return false
-	}
 }
 
 // Open implements libsq.RecordWriter.

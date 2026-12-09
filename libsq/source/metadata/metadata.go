@@ -581,6 +581,11 @@ type Column struct { //nolint:govet // field alignment
 	// where the driver reports one. The SQLite and rqlite drivers don't, even
 	// for a column declared with COLLATE.
 	Collation string `json:"collation,omitempty" yaml:"collation,omitempty"`
+
+	// Invisible is true for a column that SELECT * doesn't return, such as a
+	// ClickHouse EPHEMERAL, MATERIALIZED or ALIAS column. Only the ClickHouse
+	// driver sets it. It's not part of the JSON or YAML output.
+	Invisible bool `json:"-" yaml:"-"`
 }
 
 // Clone returns a deep copy of c. If c is nil, nil is returned.
@@ -607,6 +612,7 @@ func (c *Column) Clone() *Column {
 		Generated:      c.Generated,
 		GeneratedExpr:  c.GeneratedExpr,
 		Collation:      c.Collation,
+		Invisible:      c.Invisible,
 	}
 }
 

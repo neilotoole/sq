@@ -333,7 +333,8 @@ SQL drivers must return a properly configured `dialect.Dialect` from the
 - **StableRead**: Set when a plain read of a table can return its rows in a
   different order each time, as with parallel or shared scans. `sq diff --data`
   pairs the rows of keyless tables by position, so it needs a repeatable order.
-  PostgreSQL sets `TxStmts` (`SET LOCAL synchronize_seqscans = off`), and
+  PostgreSQL sets `TxStmts` (`SET LOCAL synchronize_seqscans = off` and
+  `SET LOCAL max_parallel_workers_per_gather = 0`), and
   ClickHouse sets `OrderByColumns` and `Unsortable`. See
   [#1598](https://github.com/neilotoole/sq/issues/1598).
 

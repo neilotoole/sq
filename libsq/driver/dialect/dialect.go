@@ -114,8 +114,8 @@ type Dialect struct {
 // doesn't guarantee row order without ORDER BY, and some databases return a
 // plain table read in a different order each time. For example, PostgreSQL
 // can start a sequential scan of a large table partway through it, where an
-// earlier scan stopped (synchronize_seqscans), and ClickHouse reads a table's
-// parts in parallel. See [sq#1598].
+// earlier scan stopped (synchronize_seqscans), or scan it in parallel, and
+// ClickHouse reads a table's parts in parallel. See [sq#1598].
 //
 // The zero value means a plain read of the table is already stable.
 //
@@ -135,7 +135,8 @@ type StableRead struct {
 	TxStmts []string
 
 	// OrderByColumns indicates that the read must be ordered by all of the
-	// table's columns, apart from those that Unsortable reports. The columns
+	// table's columns, apart from those that Unsortable reports, and those
+	// that SELECT * doesn't return (metadata.Column.Invisible). The columns
 	// of the table's sort order (metadata.Layout.SortOrder) come first, so
 	// that a database that keeps the rows in that order needn't sort the
 	// whole table. ClickHouse, for example, stores each part of a table sorted

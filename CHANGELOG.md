@@ -247,11 +247,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1598]: `sq diff --data` could report differences between identical tables, or pair unrelated
   rows, when the tables have no usable primary key and their rows are compared by position. On
   Postgres, this happened with a table larger than a quarter of `shared_buffers` (32 MB by default)
-  after an earlier read of the table stopped partway, such as a `sq diff` that stopped at `--stop`.
-  On ClickHouse, it happened with any table stored in more than one part, or in one large part.
-  `sq diff` now reads such tables in an order that repeats from one read to the next. Tables that
-  hold the same rows in a different order are still reported as different, and the note at the end
-  of the output now says so.
+  after an earlier read of the table stopped partway, such as a `sq diff` that stopped at `--stop`,
+  and on a server set up to read tables with parallel scans. On ClickHouse, it happened with any
+  table stored in more than one part, or in one large part. `sq diff` now reads such tables in an
+  order that repeats from one read to the next. On ClickHouse, that means sorting the table, so a
+  diff of a large table can now fail with an error from ClickHouse, such as when the sort exceeds
+  the server's memory limit. Tables that hold the same rows in a different order are still
+  reported as different, and the note at the end of the output now says so.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
