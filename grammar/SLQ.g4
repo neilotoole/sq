@@ -514,8 +514,9 @@ exprElement: expr (alias)?;
 
 // expr is the expression grammar. ANTLR resolves operator precedence by
 // the *order* in which alternatives are listed: earlier rules bind
-// tighter. The order below matches SQL/C-family precedence, from
-// tightest to loosest:
+// tighter. The order below runs from tightest to loosest. It follows SQL
+// for the arithmetic, comparison and logical operators; databases disagree
+// on the bitwise ones (see docs/GRAMMAR.md):
 //
 //     1.  '(' expr ')'         -- parenthesized
 //     2.  selector             -- column reference
