@@ -890,6 +890,14 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			cols:  ", e UInt8 EPHEMERAL, m String MATERIALIZED upper(v), al UInt64 ALIAS id * 2",
 		},
 		{
+			// v holds strings such as "5", which toDate can't parse. SELECT *
+			// doesn't evaluate the ALIAS column, but ORDER BY would.
+			name:  "alias_column_that_fails",
+			left:  "tuple()",
+			right: "tuple()",
+			cols:  ", d Date ALIAS toDate(v)",
+		},
+		{
 			name:  "desc_sorting_key",
 			left:  "v DESC SETTINGS allow_experimental_reverse_key = 1",
 			right: "v DESC SETTINGS allow_experimental_reverse_key = 1",
@@ -955,12 +963,15 @@ func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 // read of two keyless ClickHouse tables with a MATERIALIZED column pairs the
 // same rows (sq#1598). SELECT * doesn't return such a column by default, so the
 // diff doesn't compare it, unless the source sets
-// asterisk_include_materialized_columns.
+// asterisk_include_materialized_columns. The same goes for an ALIAS column and
+// asterisk_include_alias_columns.
 func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
 	testCases := []struct {
 		name string
-		// orderBy is the ORDER BY clause of both tables, (id UInt32, m UInt32
-		// MATERIALIZED id).
+		// cols are more column definitions, after id UInt32 and m UInt32
+		// MATERIALIZED id.
+		cols string
+		// orderBy is the ORDER BY clause of both tables.
 		orderBy string
 		// left and right are the (id, m) rows inserted into each table, with
 		// m set explicitly.
@@ -986,6 +997,19 @@ func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
 			right:     "(1, 1), (1, 2)",
 			dsnParams: "asterisk_include_materialized_columns=1",
 		},
+		{
+			// The source setting makes SELECT * return a, computed from m,
+			// which it doesn't return. The two tables hold different m values
+			// for the same (id, a) rows, so the read must order by a, before
+			// m: ordered by m first, the rows would come back in a different
+			// order on each side.
+			name:      "asterisk_include_alias_columns",
+			cols:      ", a UInt32 ALIAS m % 2",
+			orderBy:   "tuple()",
+			left:      "(1, 2), (1, 3)",
+			right:     "(1, 2), (1, 1)",
+			dsnParams: "asterisk_include_alias_columns=1",
+		},
 	}
 
 	th := testh.New(t)
@@ -996,7 +1020,7 @@ func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
 			left := stringz.UniqTableName("sq1598_left")
 			right := stringz.UniqTableName("sq1598_right")
 			for tbl, rows := range map[string]string{left: tc.left, right: tc.right} {
-				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, m UInt32 MATERIALIZED id)"+
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, m UInt32 MATERIALIZED id"+tc.cols+")"+
 					" ENGINE = MergeTree ORDER BY "+tc.orderBy)
 				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 				th.ExecSQL(src, "INSERT INTO `"+tbl+"` (id, m) SETTINGS insert_allow_materialized_columns = 1"+

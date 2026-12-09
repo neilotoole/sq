@@ -142,27 +142,33 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   0.2 to 0.5 s unordered.
 - **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except
   those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction` and
-  `QBit`, alone or nested), and EPHEMERAL columns (`metadata.Column.Ephemeral`), which aren't
-  stored, so ClickHouse rejects an `ORDER BY` on them. The columns of the table's sorting key come
-  first, as `sq inspect` reports it in `layout.sort_order`, and the other columns follow in column
-  order. Each part is stored sorted by the sorting key, so ClickHouse merges the sorted parts, and
-  usually sorts only the rows that share a key value. Ordered by the columns in column order
-  instead, unless that order starts with the sorting key, it sorts the whole table before it
-  returns the first row. On a 50M-row table whose sorting key is its second column, an early
-  `--stop` read about 2.5M rows of each table and used 60 MiB of server memory, against all 50M
-  rows and 1.2 GiB ordered by the columns in column order.
+  `QBit`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
+  reports it in `layout.sort_order`, and the other columns follow in column order. Each part is
+  stored sorted by the sorting key, so ClickHouse merges the sorted parts, and usually sorts only
+  the rows that share a key value. Ordered by the columns in column order instead, unless that
+  order starts with the sorting key, it sorts the whole table before it returns the first row. On
+  a 50M-row table whose sorting key is its second column, an early `--stop` read about 2.5M rows
+  of each table and used 60 MiB of server memory, against all 50M rows and 1.2 GiB ordered by the
+  columns in column order.
   - The sorting key is used up to its first expression, such as `toDate(ts)`, because SLQ's
     `order_by` takes only columns
     ([#1671](https://github.com/neilotoole/sq/issues/1671)), or its first column that `SELECT *`
-    doesn't return by default (`metadata.Column.Invisible`), a MATERIALIZED column. The diff
-    doesn't compare such a column, so two copies can hold different values in it for the same
-    compared row, such as a value set explicitly on insert, and ordering by it would put their
-    rows in a different order. A table whose sorting key starts with a MATERIALIZED column is
-    sorted in full.
-  - MATERIALIZED and ALIAS columns come last. Ordering by them there only orders rows that are the
-    same in every compared column, so it can't change which rows are paired, and a source setting
-    such as `asterisk_include_materialized_columns` can make `SELECT *` return them, so that the
-    diff compares them too.
+    doesn't return, a MATERIALIZED column. The diff doesn't compare such a column, so two copies
+    can hold different values in it for the same compared row, such as a value set explicitly on
+    insert, and ordering by it would put their rows in a different order. A table whose sorting
+    key starts with a MATERIALIZED column is sorted in full.
+  - `SELECT *` doesn't return EPHEMERAL columns, and by default doesn't return MATERIALIZED and
+    ALIAS columns; the source settings `asterisk_include_materialized_columns` and
+    `asterisk_include_alias_columns` make it return those. The metadata query reads the settings
+    with `getSetting`, and `metadata.Column.Invisible` marks the columns `SELECT *` doesn't
+    return on that source. The columns it returns, which the diff compares, come first. The
+    stored columns it doesn't return, MATERIALIZED ones, come last, where they only order rows
+    that are the same in every compared column, so they can't change which rows are paired.
+  - Hidden columns without a stored value (`metadata.Column.Unstored`) are left out. ClickHouse
+    rejects an `ORDER BY` on an EPHEMERAL column, which has no value. An ALIAS column is computed
+    from stored columns, and ordering by a hidden one would evaluate its expression for every
+    row, which `SELECT *` doesn't, and which can fail, as `toDate(s)` does on a string that isn't
+    a date.
   - Both tables must be read in the same order for their rows to line up, so if both are
     ClickHouse tables, both use only the sorting key columns that the two keys share at their
     start, in the same direction. Two copies of a table with the same sorting key share all of

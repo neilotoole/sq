@@ -136,12 +136,13 @@ type StableRead struct {
 
 	// OrderByColumns indicates that the read must be ordered by all of the
 	// table's columns, apart from those that Unsortable reports, and those
-	// without a stored value (metadata.Column.Ephemeral). The columns of the
-	// table's sort order (metadata.Layout.SortOrder) come first, so that a
-	// database that keeps the rows in that order needn't sort the whole
-	// table. ClickHouse, for example, stores each part of a table sorted by
-	// its sorting key, and merges the sorted parts. The columns that SELECT *
-	// doesn't return (metadata.Column.Invisible) come last.
+	// that SELECT * doesn't return (metadata.Column.Invisible) and that have
+	// no stored value (metadata.Column.Unstored). The columns of the table's
+	// sort order (metadata.Layout.SortOrder) come first, so that a database
+	// that keeps the rows in that order needn't sort the whole table.
+	// ClickHouse, for example, stores each part of a table sorted by its
+	// sorting key, and merges the sorted parts. The columns that SELECT *
+	// doesn't return come last.
 	OrderByColumns bool
 }
 

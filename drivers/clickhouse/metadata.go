@@ -310,7 +310,8 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 	return names, nil
 }
 
-// the system.columns catalog table.
+// getColumnsMetadata returns the metadata of the columns of table tblName in
+// database dbName, from the system.columns catalog table.
 //
 // For each column, it retrieves:
 //   - name: Column name
@@ -319,6 +320,12 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 //   - default_kind: Type of default (e.g., "DEFAULT", "MATERIALIZED")
 //   - default_expression: Default value expression
 //   - comment: Column comment
+//   - invisible: Whether SELECT * doesn't return the column. That's always
+//     so for an EPHEMERAL column, and for a MATERIALIZED or ALIAS column
+//     unless the session's asterisk_include_materialized_columns or
+//     asterisk_include_alias_columns setting is on. getSetting reads the
+//     setting as it applies to this connection, as it would to a query of the
+//     table.
 //
 // The Kind field is derived from the ClickHouse type using kindFromClickHouseType.
 // The Nullable field is determined using isNullableType, which checks if the
@@ -335,7 +342,11 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			position,
 			default_kind,
 			default_expression,
-			comment
+			comment,
+			default_kind = 'EPHEMERAL'
+				OR (default_kind = 'MATERIALIZED' AND NOT getSetting('asterisk_include_materialized_columns'))
+				OR (default_kind = 'ALIAS' AND NOT getSetting('asterisk_include_alias_columns'))
+				AS invisible
 		FROM system.columns
 		WHERE database = ? AND table = ?
 		ORDER BY position
@@ -352,8 +363,9 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 		var colName, colType string
 		var position int
 		var defaultKind, defaultExpression, comment sql.NullString
+		var invisible bool
 
-		err = rows.Scan(&colName, &colType, &position, &defaultKind, &defaultExpression, &comment)
+		err = rows.Scan(&colName, &colType, &position, &defaultKind, &defaultExpression, &comment, &invisible)
 		if err != nil {
 			return nil, errw(err)
 		}
@@ -369,12 +381,12 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			// reports the declared type directly. If a column is declared as
 			// LowCardinality(Nullable(T)), that's what we get, and the column metadata
 			// should reflect the declared nullability, not the unwrapped form.
-			Nullable: isNullableType(colType),
-			Comment:  comment.String,
-			// SELECT * doesn't return an EPHEMERAL column, which isn't
-			// stored, or, by default, a MATERIALIZED or ALIAS column.
-			Invisible: invisibleDefaultKinds[defaultKind.String],
-			Ephemeral: defaultKind.String == "EPHEMERAL",
+			Nullable:  isNullableType(colType),
+			Comment:   comment.String,
+			Invisible: invisible,
+			// An EPHEMERAL column has no value, and an ALIAS column is
+			// computed when it's read.
+			Unstored: defaultKind.String == "EPHEMERAL" || defaultKind.String == "ALIAS",
 		}
 
 		// ClickHouse doesn't have traditional primary keys in the SQL sense
@@ -385,17 +397,6 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 	}
 
 	return cols, errw(rows.Err())
-}
-
-// invisibleDefaultKinds are the values of system.columns.default_kind of the
-// columns that SELECT * doesn't return by default. The settings
-// asterisk_include_materialized_columns and asterisk_include_alias_columns
-// make it return MATERIALIZED and ALIAS columns. See
-// metadata.Column.Invisible.
-var invisibleDefaultKinds = map[string]bool{
-	"EPHEMERAL":    true,
-	"MATERIALIZED": true,
-	"ALIAS":        true,
 }
 
 // tableTypeFromEngine returns the canonical table type (sqlz.TableTypeTable or

@@ -38,7 +38,10 @@ func TestStableOrderTerms(t *testing.T) {
 		{Name: "", ColumnType: "TEXT"},
 		{Name: "m", ColumnType: "String", Invisible: true},
 		{Name: "name", ColumnType: "String"},
-		{Name: "e", ColumnType: "UInt8", Invisible: true, Ephemeral: true},
+		// An ALIAS column that a source setting makes SELECT * return.
+		{Name: "pa", ColumnType: "UInt32", Unstored: true},
+		{Name: "e", ColumnType: "UInt8", Invisible: true, Unstored: true},
+		{Name: "al", ColumnType: "UInt64", Invisible: true, Unstored: true},
 	}}
 	unsortable := func(colType string) bool { return strings.HasPrefix(colType, "Variant(") }
 
@@ -59,27 +62,27 @@ func TestStableOrderTerms(t *testing.T) {
 			name: "all_columns_invisible_last",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true},
-			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "name"}, {col: "m"}},
+			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "name"}, {col: "pa"}, {col: "m"}},
 		},
 		{
 			name: "skip_unsortable",
 			md:   md,
 			sr:   dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
-			want: []orderTerm{{col: "id"}, {col: "name"}, {col: "m"}},
+			want: []orderTerm{{col: "id"}, {col: "name"}, {col: "pa"}, {col: "m"}},
 		},
 		{
 			name:   "prefix_first",
 			md:     md,
 			sr:     dialect.StableRead{OrderByColumns: true, Unsortable: unsortable},
 			prefix: []orderTerm{{col: "name", desc: true}},
-			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}, {col: "m"}},
+			want:   []orderTerm{{col: "name", desc: true}, {col: "id"}, {col: "pa"}, {col: "m"}},
 		},
 		{
-			name:   "skip_ephemeral_with_prefix",
+			name:   "skip_unstored_with_prefix",
 			md:     md,
 			sr:     dialect.StableRead{OrderByColumns: true},
 			prefix: []orderTerm{{col: "v"}},
-			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "m"}},
+			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "pa"}, {col: "m"}},
 		},
 		{
 			name:   "prefix_unused_without_order_by_columns",

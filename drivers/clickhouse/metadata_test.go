@@ -923,9 +923,11 @@ func TestClickHouse_Layout(t *testing.T) {
 }
 
 // TestClickHouse_InvisibleColumns verifies that the columns that SELECT *
-// doesn't return by default, EPHEMERAL, MATERIALIZED and ALIAS columns, are
-// reported as invisible, and EPHEMERAL columns as ephemeral, by the per-table
-// and source-wide metadata paths.
+// doesn't return are reported as invisible, and EPHEMERAL and ALIAS columns as
+// unstored, by the per-table and source-wide metadata paths. By default, SELECT
+// * returns no EPHEMERAL, MATERIALIZED or ALIAS column; the source settings
+// asterisk_include_materialized_columns and asterisk_include_alias_columns make
+// it return MATERIALIZED and ALIAS columns.
 func TestClickHouse_InvisibleColumns(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -936,30 +938,61 @@ func TestClickHouse_InvisibleColumns(t *testing.T) {
 		" m String MATERIALIZED toString(id), al UInt64 ALIAS id * 2) ENGINE = MergeTree ORDER BY id")
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tbl) })
 
-	// Each column's Invisible and Ephemeral.
-	want := map[string][2]bool{
-		"id": {false, false},
-		"d":  {false, false},
-		"e":  {true, true},
-		"m":  {true, false},
-		"al": {true, false},
+	// Each column's Invisible and Unstored.
+	type flags = [2]bool
+	testCases := []struct {
+		name      string
+		dsnParams string
+		want      map[string]flags
+	}{
+		{
+			name: "default",
+			want: map[string]flags{
+				"id": {false, false}, "d": {false, false}, "e": {true, true},
+				"m": {true, false}, "al": {true, true},
+			},
+		},
+		{
+			name:      "asterisk_include",
+			dsnParams: "asterisk_include_materialized_columns=1&asterisk_include_alias_columns=1",
+			want: map[string]flags{
+				"id": {false, false}, "d": {false, false}, "e": {true, true},
+				"m": {false, false}, "al": {false, true},
+			},
+		},
 	}
-	invisible := func(cols []*metadata.Column) map[string][2]bool {
-		got := make(map[string][2]bool, len(cols))
+
+	flagsOf := func(cols []*metadata.Column) map[string]flags {
+		got := make(map[string]flags, len(cols))
 		for _, col := range cols {
-			got[col.Name] = [2]bool{col.Invisible, col.Ephemeral}
+			got[col.Name] = flags{col.Invisible, col.Unstored}
 		}
 		return got
 	}
 
-	grip := th.Open(src)
-	md, err := grip.TableMetadata(th.Context, tbl)
-	require.NoError(t, err)
-	require.Equal(t, want, invisible(md.Columns))
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := src
+			if tc.dsnParams != "" {
+				s = src.Clone()
+				s.Handle = "@invisible_cols_dsn_params"
+				sep := "?"
+				if strings.Contains(s.Location, "?") {
+					sep = "&"
+				}
+				s.Location += sep + tc.dsnParams
+			}
 
-	srcMd, err := grip.SourceMetadata(th.Context, false)
-	require.NoError(t, err)
-	srcTbl := srcMd.Table(tbl)
-	require.NotNil(t, srcTbl)
-	require.Equal(t, want, invisible(srcTbl.Columns))
+			grip := th.Open(s)
+			md, err := grip.TableMetadata(th.Context, tbl)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, flagsOf(md.Columns))
+
+			srcMd, err := grip.SourceMetadata(th.Context, false)
+			require.NoError(t, err)
+			srcTbl := srcMd.Table(tbl)
+			require.NotNil(t, srcTbl)
+			require.Equal(t, tc.want, flagsOf(srcTbl.Columns))
+		})
+	}
 }
