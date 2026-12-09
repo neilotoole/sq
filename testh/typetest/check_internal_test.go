@@ -139,27 +139,38 @@ func Test_diffRebuild_outputFields(t *testing.T) {
 }
 
 // Test_diffRebuild_exactKeys checks that the rebuild reads each field only
-// under its exact key: json.Unmarshal would also accept a key in another
-// case, which a client reading the output by key can't.
+// under its exact key, as a client reading the output by key does:
+// json.Unmarshal alone would also accept a key in another case.
 func Test_diffRebuild_exactKeys(t *testing.T) {
+	// rule writes every field it gets: schema.base(length), wrapped in
+	// Nullable(...) for a nullable column.
+	rule := func(f TypeFields) string {
+		s := f.BaseType
+		if f.TypeParams != nil && f.TypeParams.Length != nil {
+			s += "(" + strconv.FormatInt(*f.TypeParams.Length, 10) + ")"
+		}
+		if f.TypeSchema != "" {
+			s = f.TypeSchema + "." + s
+		}
+		if f.Nullable {
+			s = "Nullable(" + s + ")"
+		}
+		return s
+	}
 	n := int64(11)
 	underlying := &sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar(11)", TypeParams: &sqlz.TypeParams{Length: &n}}
 	want := Column{
 		Case: &Case{Name: "ssn", Decl: "dbo.ssn"}, Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo",
-		ColumnType: "dbo.ssn", UnderlyingType: underlying, Kind: kind.Text,
+		ColumnType: "Nullable(dbo.ssn(11))", UnderlyingType: underlying, Kind: kind.Text, Nullable: true,
 	}
 	got := &metadata.Column{
-		Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn", Kind: kind.Text,
-		TypeParams: &sqlz.TypeParams{Length: &n}, UnderlyingType: underlying.Clone(),
-	}
-	rule := func(f TypeFields) string {
-		if f.TypeSchema != "" {
-			return f.TypeSchema + "." + f.BaseType
-		}
-		return f.BaseType + "(" + strconv.FormatInt(*f.TypeParams.Length, 10) + ")"
+		Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "Nullable(dbo.ssn(11))", Kind: kind.Text,
+		Nullable: true, TypeParams: &sqlz.TypeParams{Length: &n}, UnderlyingType: underlying.Clone(),
 	}
 	require.Empty(t, diffRebuild("TableMetadata", "v9.1.0", rule, got, want, inspectColumnJSON))
 
+	// Each edit renames one key the rule reads to another case, which then
+	// reads as absent.
 	rename := func(m map[string]any, from, to string) {
 		m[to] = m[from]
 		delete(m, from)
@@ -171,33 +182,34 @@ func Test_diffRebuild_exactKeys(t *testing.T) {
 	}{
 		{
 			"base_type", func(m map[string]any) { rename(m, "base_type", "BASE_TYPE") },
-			`inspect JSON: no base_type key, but decoding read "ssn" for it`,
+			`want "Nullable(dbo.ssn(11))", got "Nullable(dbo.(11))"`,
 		},
 		{
 			"type_schema", func(m map[string]any) { rename(m, "type_schema", "Type_Schema") },
-			`inspect JSON: no type_schema key, but decoding read "dbo" for it`,
+			`want "Nullable(dbo.ssn(11))", got "Nullable(ssn(11))"`,
 		},
 		{
 			"nullable", func(m map[string]any) { rename(m, "nullable", "NULLABLE") },
-			`inspect JSON: no nullable key, but decoding read false for it`,
+			`want "Nullable(dbo.ssn(11))", got "dbo.ssn(11)"`,
 		},
 		{
 			"type_params", func(m map[string]any) { rename(m, "type_params", "Type_Params") },
-			`inspect JSON: no type_params key, but decoding read {"length":11} for it`,
+			`want "Nullable(dbo.ssn(11))", got "Nullable(dbo.ssn)"`,
 		},
 		{
 			"type_params_length",
 			func(m map[string]any) { rename(m["type_params"].(map[string]any), "length", "LENGTH") },
-			`inspect JSON: no type_params.length key, but decoding read 11 for it`,
+			`want "Nullable(dbo.ssn(11))", got "Nullable(dbo.ssn)"`,
 		},
 		{
 			"underlying_type", func(m map[string]any) { rename(m, "underlying_type", "Underlying_Type") },
-			`inspect JSON: no underlying_type key, but decoding read`,
+			"underlying_type: want ",
 		},
 		{
 			"underlying_base_type",
 			func(m map[string]any) { rename(m["underlying_type"].(map[string]any), "base_type", "Base_Type") },
-			`inspect JSON: no underlying_type.base_type key, but decoding read "varchar" for it`,
+			`underlying_type column_type rebuilt from {"type_params":{"length":11},"base_type":""}: ` +
+				`want "varchar(11)", got "(11)"`,
 		},
 		{
 			"underlying_type_params_length",
@@ -205,7 +217,7 @@ func Test_diffRebuild_exactKeys(t *testing.T) {
 				u := m["underlying_type"].(map[string]any)
 				rename(u["type_params"].(map[string]any), "length", "Length")
 			},
-			`inspect JSON: no underlying_type.type_params.length key, but decoding read 11 for it`,
+			`want "varchar(11)", got "varchar"`,
 		},
 	}
 	for _, tc := range testCases {
@@ -217,13 +229,49 @@ func Test_diffRebuild_exactKeys(t *testing.T) {
 		})
 	}
 
-	// The exact key holds a value other than the one decoded: json.Unmarshal
-	// read a later duplicate of the key in another case.
-	t.Run("value_differs", func(t *testing.T) {
-		err := checkSubset("", map[string]any{"type_params": map[string]any{"length": json.Number("12")}},
-			map[string]any{"type_params": map[string]any{"length": json.Number("11")}})
-		require.EqualError(t, err, "inspect JSON: type_params.length key: has 11, but decoding read 12")
+	// A key repeated later in another case, with a zero value: json.Unmarshal
+	// alone lets the later key win, reading length 0 and nullable false; the
+	// rebuild must read the exact keys' values, as a client does.
+	t.Run("later_key_in_other_case", func(t *testing.T) {
+		raw := []byte(`{"base_type":"ssn","type_schema":"dbo","nullable":true,"NULLABLE":false,` +
+			`"type_params":{"length":11,"LENGTH":0},` +
+			`"underlying_type":{"base_type":"varchar","type_params":{"length":11,"Length":0}}}`)
+		var plain TypeFields
+		require.NoError(t, json.Unmarshal(raw, &plain))
+		require.False(t, plain.Nullable, "json.Unmarshal reads the later key")
+		require.Equal(t, int64(0), *plain.TypeParams.Length, "json.Unmarshal reads the later key")
+
+		colJSON := func(*metadata.Column) ([]byte, error) { return raw, nil }
+		require.Empty(t, diffRebuild("TableMetadata", "v9.1.0", rule, got, want, colJSON))
 	})
+
+	// A number beyond float64's precision is read exactly.
+	t.Run("large_number", func(t *testing.T) {
+		big := int64(1<<53 + 1)
+		want := Column{
+			Case: &Case{Name: "v", Decl: "VARCHAR(n)"}, Name: "col_v", BaseType: "varchar",
+			ColumnType: "varchar(9007199254740993)", Kind: kind.Text,
+		}
+		got := &metadata.Column{
+			Name: "col_v", BaseType: "varchar", ColumnType: want.ColumnType, Kind: kind.Text,
+			TypeParams: &sqlz.TypeParams{Length: &big},
+		}
+		require.Empty(t, diffRebuild("TableMetadata", "v9.1.0", rule, got, want, inspectColumnJSON))
+	})
+}
+
+func Test_tableColumnJSON(t *testing.T) {
+	b, err := tableColumnJSON([]byte(`{"name":"t","columns":[{"name":"c"}]}`))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"name":"c"}`, string(b))
+
+	// The columns are read only under the exact key, as a client reads
+	// them.
+	_, err = tableColumnJSON([]byte(`{"name":"t","COLUMNS":[{"name":"c"}]}`))
+	require.ErrorContains(t, err, "inspect JSON: no columns key")
+
+	_, err = tableColumnJSON([]byte(`{"columns":[{"name":"c"},{"name":"d"}]}`))
+	require.ErrorContains(t, err, "want 1 column, got 2")
 }
 
 // Test_diffRebuild_errors checks that a failure to get the inspect JSON, or

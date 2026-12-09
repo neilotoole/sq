@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -125,7 +123,7 @@ type RebuildFunc func(f TypeFields) string
 // The fields are read from got as sq inspect --json prints a table: got is
 // written by the JSON metadata writer's table output and decoded, so a field
 // that output drops can't be used, and each field is read only under its
-// exact key (see checkExactKeys). Columns from both inspect paths are
+// exact key (see decodeExact). Columns from both inspect paths are
 // written as a table, so a field dropped only from the source output (sq
 // inspect --json @src) isn't caught here. The result is compared with the
 // expected value, not with got's column_type, so that a bug in the driver's
@@ -157,10 +155,7 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 		UnderlyingType *underlyingFields `json:"underlying_type,omitempty"`
 		TypeFields
 	}
-	if err = json.Unmarshal(b, &fields); err != nil {
-		return []string{fmt.Sprintf("%s: decode inspect JSON: %v", prefix, err)}
-	}
-	if err = checkExactKeys(b, &fields); err != nil {
+	if err = decodeExact(b, &fields); err != nil {
 		return []string{fmt.Sprintf("%s: %v", prefix, err)}
 	}
 
@@ -216,67 +211,64 @@ type underlyingFields struct {
 	BaseType   string           `json:"base_type"`
 }
 
-// checkExactKeys returns an error unless every field of decoded, which was
-// decoded from raw, appears in raw under its exact key, with the same value.
-// json.Unmarshal matches keys regardless of case, so without this check a
-// field the output spells "TYPE_SCHEMA" would be read as type_schema, which
-// a client reading .type_schema can't do. Nested keys, such as those of
-// type_params, are checked too. Keys in raw that decoded has no field for,
-// at any depth, are ignored.
-func checkExactKeys(raw []byte, decoded any) error {
-	canon, err := json.Marshal(decoded)
-	if err != nil {
-		return errz.Wrap(err, "encode decoded inspect JSON")
+// decodeExact decodes the JSON object raw into v, a pointer to a struct,
+// reading each field only under its exact key. json.Unmarshal alone matches
+// keys regardless of case: it would read a field the output spells
+// "TYPE_SCHEMA" as type_schema, and let a later "UNSIGNED": false override
+// "unsigned": true, where a client reading .type_schema or
+// .type_params.unsigned sees neither. So raw is first decoded into maps,
+// whose keys match exactly, and only the keys v's fields name, at every
+// depth, are kept for json.Unmarshal: a key in another case reads as
+// absent, as it does for a client.
+func decodeExact(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	// Numbers stay json.Number, so that re-encoding them doesn't round
+	// those beyond float64's precision.
+	dec.UseNumber()
+	var m any
+	if err := dec.Decode(&m); err != nil {
+		return errz.Wrap(err, "decode inspect JSON")
 	}
-	want, err := decodeObject(canon)
+	b, err := json.Marshal(keepExactKeys(m, reflect.TypeOf(v)))
 	if err != nil {
-		return err
+		return errz.Wrap(err, "decode inspect JSON")
 	}
-	got, err := decodeObject(raw)
-	if err != nil {
-		return err
-	}
-	return checkSubset("", want, got)
-}
-
-// checkSubset returns an error unless got has every key of want, at every
-// depth, with the same value. path is the dotted path of want and got.
-func checkSubset(path string, want, got map[string]any) error {
-	for _, k := range slices.Sorted(maps.Keys(want)) {
-		keyPath := k
-		if path != "" {
-			keyPath = path + "." + k
-		}
-		gotVal, ok := got[k]
-		if !ok {
-			return errz.Errorf("inspect JSON: no %s key, but decoding read %s for it", keyPath, fmtJSON(want[k]))
-		}
-		if wantObj, isObj := want[k].(map[string]any); isObj {
-			if gotObj, ok := gotVal.(map[string]any); ok {
-				if err := checkSubset(keyPath, wantObj, gotObj); err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		if !reflect.DeepEqual(want[k], gotVal) {
-			return errz.Errorf("inspect JSON: %s key: has %s, but decoding read %s", keyPath, fmtJSON(gotVal),
-				fmtJSON(want[k]))
-		}
+	if err = json.Unmarshal(b, v); err != nil {
+		return errz.Wrap(err, "decode inspect JSON")
 	}
 	return nil
 }
 
-// decodeObject decodes the JSON object b into a map, keeping numbers as
-// json.Number so that they compare exactly.
-func decodeObject(b []byte) (map[string]any, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil {
-		return nil, errz.Wrap(err, "decode inspect JSON")
+// keepExactKeys returns v, a value decoded from JSON, keeping only the
+// object keys that name a field of t (a struct type, or a pointer to one)
+// exactly, each value filtered by its field's type in turn. Fields of an
+// embedded struct count as t's own, as they do for encoding/json. A v that
+// isn't an object, or a t that isn't a struct, is returned as is.
+func keepExactKeys(v any, t reflect.Type) any {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
 	}
-	return m, nil
+	obj, ok := v.(map[string]any)
+	if !ok || t.Kind() != reflect.Struct {
+		return v
+	}
+	out := map[string]any{}
+	for _, f := range reflect.VisibleFields(t) {
+		if !f.IsExported() || f.Anonymous {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch name {
+		case "-":
+			continue
+		case "":
+			name = f.Name
+		}
+		if val, ok := obj[name]; ok {
+			out[name] = keepExactKeys(val, f.Type)
+		}
+	}
+	return out
 }
 
 // callRebuild returns rebuild(f), or an error if rebuild panics, so that a
@@ -303,19 +295,32 @@ func inspectColumnJSON(col *metadata.Column) ([]byte, error) {
 		return nil, errz.Wrap(err, "write inspect JSON")
 	}
 
-	var out struct {
-		Columns []json.RawMessage `json:"columns"`
-	}
-	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+	return tableColumnJSON(buf.Bytes())
+}
+
+// tableColumnJSON returns the one column of b, a table as the JSON metadata
+// writer prints it. The columns are read only under the exact key
+// "columns", as a client reads them.
+func tableColumnJSON(b []byte) ([]byte, error) {
+	var tbl map[string]json.RawMessage
+	if err := json.Unmarshal(b, &tbl); err != nil {
 		return nil, errz.Wrap(err, "decode inspect JSON")
 	}
-	if len(out.Columns) != 1 {
-		return nil, errz.Errorf("inspect JSON: want 1 column, got %d", len(out.Columns))
+	raw, ok := tbl["columns"]
+	if !ok {
+		return nil, errz.New("inspect JSON: no columns key")
 	}
-	if bytes.Equal(bytes.TrimSpace(out.Columns[0]), []byte("null")) {
+	var cols []json.RawMessage
+	if err := json.Unmarshal(raw, &cols); err != nil {
+		return nil, errz.Wrap(err, "decode inspect JSON columns")
+	}
+	if len(cols) != 1 {
+		return nil, errz.Errorf("inspect JSON: want 1 column, got %d", len(cols))
+	}
+	if bytes.Equal(bytes.TrimSpace(cols[0]), []byte("null")) {
 		return nil, errz.New("inspect JSON: column is null")
 	}
-	return out.Columns[0], nil
+	return cols[0], nil
 }
 
 // fmtJSON formats v as JSON for a failure message, or as "none" if v is a

@@ -65,8 +65,10 @@ for the server's version, and rejects a case it can't run as declared.
 - `sq`'s write paths. The harness inserts its rows through `database/sql` with
   bound arguments, not through `sq`'s insert or copy code, and doesn't
   exercise `sq`'s DDL emission.
-- Output formatting. Values are checked as the Go values in each record,
-  before any output writer formats them.
+- Query output formatting. Values are checked as the Go values in each record,
+  before any output writer formats them. (The rebuild rule's check does go
+  through the table JSON writer: see
+  [Type fields and the rebuild rule](#type-fields-and-the-rebuild-rule).)
 - SLQ. The queries are native SQL.
 - That `coltypes.ddl` loads with the database's own client. The `ddl` subtest
   loads the statements through the Go driver, rendered for the connected
@@ -229,8 +231,8 @@ which `sq inspect` reports a column's type, and drivers are adopting them one at
 a time: `base_type`, the bare type name; `column_type`, the type as the
 engine's DDL writes it; `type_params`, its parameters and modifiers; and, for a
 user-defined type, `type_schema` and, where it has a built-in type under it,
-`underlying_type` (a Postgres enum has none). A case expects `type_params`, `type_schema` and
-`underlying_type` to be absent unless it says otherwise, with
+`underlying_type` (a Postgres enum has none). A case expects `type_params`,
+`type_schema` and `underlying_type` to be absent unless it says otherwise, with
 `WithWantTypeParams`, `WithWantTypeSchema` and `WithWantUnderlyingType`. For
 example, a `DECIMAL(5,2)` column:
 
@@ -246,13 +248,14 @@ column's `column_type` must be rebuilt from those fields, and the result must
 equal the `column_type` the case expects. The fields are read from the column
 as `sq inspect --json` prints a table: the harness writes the column with the
 table JSON writer and decodes the output, so a field that output drops can't be
-used. Each field is read only under its exact key, so a field printed as
-`TYPE_SCHEMA` isn't read as `type_schema`. Columns from both inspect paths go
-through the table writer, so a field dropped only from the source output
-(`sq inspect --json @src`) isn't caught. The expectation is written out in the
-case rather than taken from what the driver reports, so that a bug in the
-driver's formatter can't pass its own test. An `underlying_type`'s `column_type`
-is rebuilt the same way, from its own `base_type` and `type_params`.
+used. Each field is read only under its exact key, as a client reads it: a
+field printed as `TYPE_SCHEMA` reads as no `type_schema`. Columns from both
+inspect paths go through the table writer, so a field dropped only from the
+source output (`sq inspect --json @src`) isn't caught. The expectation is
+written out in the case rather than taken from what the driver reports, so
+that a bug in the driver's formatter can't pass its own test. An
+`underlying_type`'s `column_type` is rebuilt the same way, from its own
+`base_type` and `type_params`.
 
 Where the database keeps a declared type as written, the rebuild is its
 canonical spelling instead: SQLite reports a column declared `DECIMAL(05,+02)`
