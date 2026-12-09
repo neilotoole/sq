@@ -182,9 +182,9 @@ func TestExecTableDiff_LateQueryErrorReported(t *testing.T) {
 // got to it before the diff stopped. Both were races, so each diff is
 // repeated. Both the positional and the key-aware collation are covered: the
 // right side's x column overflows on one row, in a view (which has no primary
-// key) or a generated column. And a key-aware diff must report a query that
-// fails on its first row, before it returns any results, on either side. See
-// #1602.
+// key) or a generated column. And the diff must report a query that fails on
+// its first row, before it returns any results, with either collation, and on
+// either side for the key-aware one. See #1602.
 func TestExecTableDiff_StopQueryError(t *testing.T) {
 	// overflow is a SQLite expression that fails with an integer overflow.
 	const overflow = "abs(-9223372036854775807 - 1)"
@@ -220,6 +220,14 @@ func TestExecTableDiff_StopQueryError(t *testing.T) {
 				"INSERT INTO t VALUES (1), (2), (3)",
 				"CREATE VIEW v AS SELECT CASE WHEN id = 3 THEN " + overflow + " ELSE id * 2 END AS x FROM t",
 			},
+		},
+		{
+			// The right query's first row fails to scan, so the query fails
+			// before it returns any results.
+			name:    "positional/fails_first_row",
+			left:    []string{"CREATE TABLE v (x INTEGER)", "INSERT INTO v VALUES (1), (2)"},
+			right:   []string{"CREATE TABLE v (x INTEGER)", "INSERT INTO v VALUES ('bad'), (2)"},
+			wantErr: `"bad"`,
 		},
 		{
 			name: "keyed/fails_before_stop",

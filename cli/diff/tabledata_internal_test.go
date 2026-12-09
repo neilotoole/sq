@@ -903,8 +903,8 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 // TestDBResultsNext verifies that dbResults.next returns every record the
 // query sent before it reports the query's error, and treats a closed record
 // channel as the end of the data only if the query succeeded. It also verifies
-// that waitOpen reports the error of a query that failed before it invoked
-// Open, as a key-aware diff's query does if its first row fails to scan. When
+// that waitOpen, and next, report the error of a query that failed before it
+// invoked Open, as a diff's query does if its first row fails to scan. When
 // the query has returned, the channels of next and waitOpen are ready
 // together, so each case is repeated. See #1602.
 func TestDBResultsNext(t *testing.T) {
@@ -945,9 +945,9 @@ func TestDBResultsNext(t *testing.T) {
 				cancel()
 				if tc.noOpen {
 					require.ErrorIs(t, err, tc.queryErr)
-					continue
+				} else {
+					require.NoError(t, err)
 				}
-				require.NoError(t, err)
 
 				for _, want := range tc.recs {
 					got, err := rs.next(context.Background(), nil)
@@ -1234,6 +1234,14 @@ func TestCollate_PeerError(t *testing.T) {
 			// after it isn't certain.
 			name: "positional/left_unread_beyond_stop", failLeft: true, stopAfter: 1,
 			left: []int64{1, 2, 3}, right: []int64{1}, release: []int64{8, 9},
+		},
+		{
+			// While the collation waits for right row 2, left row 3 is unread.
+			// With --stop 2, the earliest stop is at pair 4, if pairs 2 to 4
+			// all differ, and the collation reads the left side's error for
+			// pair 4 before it can stop there, so the error is certain.
+			name: "positional/left_unread_within_stop", failLeft: true, stopAfter: 2,
+			left: []int64{1, 2, 3}, right: []int64{1}, wantErr: true,
 		},
 		{
 			// While the collation waits for right row 2, no left row is

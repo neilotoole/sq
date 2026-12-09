@@ -682,8 +682,9 @@ type collation struct {
 // use order_by). The PK column positions are resolved independently for each
 // side from rs1.recMeta and rs2.recMeta (the PK column may sit at a different
 // ordinal position in each table). Both recMetas aren't known until the query
-// engine invokes dbResults.Open on each side; collateByKey waits on both
-// rs1.opened and rs2.opened before resolving.
+// engine invokes dbResults.Open on each side; collateByKey waits for both via
+// dbResults.waitOpen before resolving, which instead returns a query's error if
+// that query failed before Open, or if the collation is certain to read it.
 //
 // collateByKey owns both cancellation and channel close. On a non-context error
 // it sets the cause via kc.cancelFn BEFORE closing kc.recPairsCh, so the exec
