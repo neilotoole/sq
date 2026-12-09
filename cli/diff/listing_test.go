@@ -3,6 +3,7 @@ package diff_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -34,12 +35,13 @@ import (
 // that can't be read, so the error from fetching the table names is reported,
 // rather than diffing the table as empty. That doesn't apply to a missing
 // table whose not-found error names it, as SQLite's does: it's diffed as empty
-// without the table names (#1568). A table that is found on that side is
+// without the table names (#1568). DuckDB's doesn't name the table, so there
+// the error from fetching the table names is reported. A table that is found on that side is
 // diffed as usual, and so is a table that is confirmed absent on the other
 // side. See #1563.
 //
-// The left source has a SQLite view, broken, whose underlying table was
-// dropped, and a table t with one row. The right source has an empty table,
+// The left source has a view, broken, whose underlying table was dropped (on
+// SQLite only), and a table t with one row. The right source has an empty table,
 // empty, and a table t with two other rows, so t differs in data and in row
 // count.
 func TestExecTableDiff_OneSideListingFails(t *testing.T) {
@@ -57,6 +59,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 		reversed  bool
 		wantErr   string // empty means no error, and differences found
 		wantDiffs bool
+		duck      bool // DuckDB sources instead of SQLite
 	}{
 		{
 			name:    "data_other_side_fails",
@@ -119,6 +122,18 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			wantDiffs: true,
 		},
 		{
+			name:    "data_same_side_fails_absent_duckdb",
+			modes:   diff.Modes{Data: true},
+			failFor: handleA, tbl1: "nope", tbl2: "t", duck: true,
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
+		},
+		{
+			name:    "schema_same_side_fails_absent_duckdb",
+			modes:   diff.Modes{Schema: true, RowCount: true},
+			failFor: handleA, tbl1: "nope", tbl2: "t", duck: true,
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
+		},
+		{
 			name:    "schema_same_side_fails_found",
 			modes:   diff.Modes{Schema: true, RowCount: true},
 			failFor: handleA, tbl1: "t", tbl2: "t",
@@ -137,19 +152,37 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 					Type:     drivertype.SQLite,
 					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
 				}
+				if tc.duck {
+					// Create the file with its own connection, closed before
+					// the diff opens it: DuckDB refuses a second connection
+					// to the same file with a different configuration.
+					path := filepath.Join(dir, strings.TrimPrefix(handle, "@")+".duckdb")
+					db, err := sql.Open("duckdb", path)
+					require.NoError(t, err)
+					for _, stmt := range stmts {
+						_, err = db.ExecContext(th.Context, stmt)
+						require.NoError(t, err)
+					}
+					require.NoError(t, db.Close())
+					src.Type = drivertype.DuckDB
+					src.Location = "duckdb://" + path
+					return src
+				}
 				for _, stmt := range stmts {
 					th.ExecSQL(src, stmt)
 				}
 				return src
 			}
 
-			srcA := newSrc(handleA,
-				"CREATE TABLE gone (v INTEGER)",
-				"CREATE VIEW broken AS SELECT * FROM gone",
-				"DROP TABLE gone",
-				"CREATE TABLE t (v INTEGER)",
-				"INSERT INTO t VALUES (1)",
-			)
+			stmtsA := []string{"CREATE TABLE t (v INTEGER)", "INSERT INTO t VALUES (1)"}
+			if !tc.duck {
+				stmtsA = append([]string{
+					"CREATE TABLE gone (v INTEGER)",
+					"CREATE VIEW broken AS SELECT * FROM gone",
+					"DROP TABLE gone",
+				}, stmtsA...)
+			}
+			srcA := newSrc(handleA, stmtsA...)
 			srcB := newSrc(handleB,
 				"CREATE TABLE empty (v INTEGER)",
 				"CREATE TABLE t (v INTEGER)",

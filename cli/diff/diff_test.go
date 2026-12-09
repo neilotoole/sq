@@ -1461,6 +1461,34 @@ func TestDiff_Table_MissingOneSide_AllDrivers(t *testing.T) {
 	}
 }
 
+// TestDiff_Source_TableMissingOneSide verifies that a source diff, whose
+// default includes each table's schema, treats a table that exists in only
+// one source as empty, and reports differences (exit 1).
+func TestDiff_Source_TableMissingOneSide(t *testing.T) {
+	testCases := []struct {
+		name, src1, src2 string
+	}{
+		{name: "sqlite", src1: "@blobdb", src2: "@emptydb"},
+		{name: "duckdb", src1: "@blobdb_duck", src2: "@emptydb_duck"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src1, src2 := th.Source(tc.src1), th.Source(tc.src2)
+
+			ctx, cancel := context.WithTimeout(th.Context, time.Minute)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src1, *src2)
+			err := tr.Exec("diff", src1.Handle, src2.Handle)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err), "want differences (exit 1), got: %v", err)
+		})
+	}
+}
+
 // TestDiff_Table_QueryableWithoutMeta verifies that a table data diff runs the
 // data queries even when neither side has table metadata, as long as the
 // relation can be queried. SQLite's sqlite_schema has no catalog entry of its
