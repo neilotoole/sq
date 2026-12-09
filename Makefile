@@ -43,10 +43,12 @@ LDFLAGS         += -X $(VERSION_PKG).Version=$(BUILD_VERSION)
 endif
 
 # CGO build tags enabling the SQLite features sq depends on (vtable, FTS5, JSON,
-# math functions, etc.). The same list is in the BUILD_TAGS envar of the CI
-# workflows and in the .goreleaser-*.yml files, so that local builds, CI and
-# release builds behave the same. Keep all of them in sync. sqlite_icu is left
-# out on purpose: it adds a runtime dependency on ICU. See #1518.
+# math functions, etc.). The same SQLite tags are in the BUILD_TAGS envar of
+# the CI workflows, the tags of the .goreleaser-*.yml files, and the go install
+# line in README.md and site/content/en/docs/install.md, so that local builds,
+# CI, release builds and go install behave the same. Keep all of them in sync.
+# sqlite_icu is left out on purpose: it adds a runtime dependency on ICU. See
+# #1518.
 BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions
 
 # On macOS (Xcode 15+), CGO/SQLite pass -lm to the linker more than once, which
