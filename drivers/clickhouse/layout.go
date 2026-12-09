@@ -1,0 +1,346 @@
+package clickhouse
+
+import (
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/source/metadata"
+)
+
+// buildLayout returns the layout of a ClickHouse table, from the values of
+// its system.tables sorting_key, partition_key and engine_full columns, and
+// its columns. It returns nil if the table has neither a sorting key nor a
+// partition key, as is the case for views, and for engines such as Memory
+// and Log.
+//
+// The sort order's positions come from sorting_key. It omits the direction
+// of a descending key position (ORDER BY (a, b DESC)), so the directions come
+// from the ORDER BY clause in engine_full, which keeps them. If that clause
+// can't be matched to sorting_key position by position, and engine_full has
+// no DESC keyword, then every position is ascending, and is reported so. If
+// it does have one, the directions are unknown: a warning is logged, and the
+// sort order is left out of the layout, rather than reported with a guessed
+// direction. A descending position needs the experimental
+// allow_experimental_reverse_key setting, so a table with one is rare.
+//
+// ClickHouse assigns rows to partitions by the value of the partition key, so
+// the partitioning method is [metadata.PartitionValue].
+func buildLayout(log *slog.Logger, tblName, sortingKey, partitionKey, engineFull string,
+	cols []*metadata.Column,
+) *metadata.Layout {
+	colNames := make([]string, len(cols))
+	for i, col := range cols {
+		colNames[i] = col.Name
+	}
+
+	var layout metadata.Layout
+
+	if sortElems := splitKey(sortingKey); len(sortElems) > 0 {
+		dirs := sortDirections(engineFull, sortElems)
+		switch {
+		case dirs != nil:
+		case hasDescKeyword(engineFull):
+			log.Warn("ClickHouse: cannot read the directions of the table's sorting key; omitting its sort order",
+				lga.Table, tblName, "sorting_key", sortingKey, "engine_full", engineFull)
+			sortElems = nil
+		default:
+			// No position is descending.
+			dirs = make([]string, len(sortElems))
+			for i := range dirs {
+				dirs[i] = metadata.SortAsc
+			}
+		}
+		for i, elem := range sortElems {
+			layout.SortOrder = append(layout.SortOrder,
+				&metadata.SortKeyPart{KeyPart: keyPart(elem, colNames), Direction: dirs[i]})
+		}
+	}
+
+	if partElems := splitKey(partitionKey); len(partElems) > 0 {
+		p := &metadata.Partitioning{Method: metadata.PartitionValue}
+		for _, elem := range partElems {
+			kp := keyPart(elem, colNames)
+			p.Keys = append(p.Keys, &kp)
+		}
+		layout.Partitioning = p
+	}
+
+	if layout.SortOrder == nil && layout.Partitioning == nil {
+		return nil
+	}
+	return &layout
+}
+
+// splitKey splits a ClickHouse key, as system.tables reports it in
+// sorting_key or partition_key, into its positions. The key may be a list
+// ("a, toDate(ts)"), or a tuple ("(a, s)" or "tuple(a, s)"), whose elements
+// are the positions. An empty key, or "tuple()", has no positions, and nil is
+// returned. Parentheses that wrap a position whole are dropped, so that
+// "(a + b)" gives "a + b". Malformed text also gives nil.
+func splitKey(key string) []string {
+	key = strings.TrimSpace(key)
+	if inner, ok := strings.CutPrefix(key, "tuple("); ok && wrapsWhole(key, len("tuple")) {
+		key = strings.TrimSpace(inner[:len(inner)-1])
+	} else if wrapsWhole(key, 0) {
+		key = strings.TrimSpace(key[1 : len(key)-1])
+	}
+	if key == "" {
+		return nil
+	}
+
+	var elems []string
+	for start := 0; ; {
+		end := chExprEnd(key, start, true)
+		if end < 0 {
+			elems = append(elems, unwrapKeyParens(strings.TrimSpace(key[start:])))
+			break
+		}
+		if key[end] != ',' {
+			return nil // An unmatched closing bracket.
+		}
+		elems = append(elems, unwrapKeyParens(strings.TrimSpace(key[start:end])))
+		start = end + 1
+	}
+	if slices.Contains(elems, "") {
+		return nil
+	}
+	return elems
+}
+
+// wrapsWhole reports whether s[open] is an opening parenthesis whose matching
+// closing parenthesis is the last byte of s.
+func wrapsWhole(s string, open int) bool {
+	if open >= len(s) || s[open] != '(' || s[len(s)-1] != ')' {
+		return false
+	}
+	return chExprEnd(s, open+1, false) == len(s)-1
+}
+
+// unwrapKeyParens returns elem without the parentheses that wrap it whole, if
+// they hold a single expression: "(a + b)" gives "a + b", but "(a, b)", a
+// tuple, is returned as is.
+func unwrapKeyParens(elem string) string {
+	for wrapsWhole(elem, 0) {
+		inner := strings.TrimSpace(elem[1 : len(elem)-1])
+		if inner == "" || chExprEnd(inner, 0, true) >= 0 {
+			// Empty, or a tuple (a top-level comma), or malformed.
+			return elem
+		}
+		elem = inner
+	}
+	return elem
+}
+
+// sortDirections returns the direction of each of the sorting key's positions,
+// sortElems, as the ORDER BY clause in engineFull gives them. It returns nil if
+// the clause can't be found, or doesn't have the same positions as sortElems.
+func sortDirections(engineFull string, sortElems []string) []string {
+	clause := orderByClause(engineFull)
+	if clause == "" {
+		return nil
+	}
+
+	// A clause with more than one position, or with a descending position, is
+	// a tuple, such as "(a, b)" or "tuple(a, b DESC)". A single ascending
+	// position, such as "a", has no wrapper, and nor does a single descending
+	// position, such as "a DESC". Splitting the clause with splitKey handles
+	// all of these.
+	elems := splitKey(clause)
+	if len(elems) != len(sortElems) {
+		return nil
+	}
+
+	dirs := make([]string, len(elems))
+	for i, elem := range elems {
+		dirs[i] = metadata.SortAsc
+		if rest, ok := cutKeyword(elem, "DESC"); ok {
+			dirs[i] = metadata.SortDesc
+			elem = rest
+		} else if rest, ok = cutKeyword(elem, "ASC"); ok {
+			elem = rest
+		}
+		if unwrapKeyParens(elem) != sortElems[i] {
+			return nil
+		}
+	}
+	return dirs
+}
+
+// hasDescKeyword reports whether engineFull has the keyword DESC outside
+// quotes. It's conservative: a column named DESC, written unquoted, counts.
+func hasDescKeyword(engineFull string) bool {
+	isWordByte := func(ch byte) bool {
+		return ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9'
+	}
+	quoted := chQuotedMask(engineFull)
+	for i := strings.Index(engineFull, "DESC"); i >= 0; {
+		end := i + len("DESC")
+		if !quoted[i] && (i == 0 || !isWordByte(engineFull[i-1])) &&
+			(end == len(engineFull) || !isWordByte(engineFull[end])) {
+			return true
+		}
+		next := strings.Index(engineFull[i+1:], "DESC")
+		if next < 0 {
+			break
+		}
+		i += 1 + next
+	}
+	return false
+}
+
+// cutKeyword returns elem without its trailing keyword kw, such as DESC, and
+// true, if elem ends with a space and then kw, and has text before that.
+func cutKeyword(elem, kw string) (string, bool) {
+	rest, ok := strings.CutSuffix(elem, " "+kw)
+	if !ok {
+		return elem, false
+	}
+	rest = strings.TrimSpace(rest)
+	return rest, rest != ""
+}
+
+// orderByClauses are the clauses that can follow ORDER BY in a ClickHouse
+// engine_full value. ClickHouse writes the clauses in a fixed order, and
+// PRIMARY KEY comes before ORDER BY, but it's included anyway.
+var orderByClauses = []string{"PRIMARY KEY", "SAMPLE BY", "TTL", "SETTINGS", "COMMENT"}
+
+// orderByClause returns the text of the ORDER BY clause in engineFull, the
+// engine definition that system.tables reports, such as
+// "MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (a, b DESC) SETTINGS ...".
+// It returns the empty string if there is no ORDER BY clause.
+//
+// The clause runs to the next clause, or to the end of engineFull. Clauses are
+// found by their keywords, outside quotes and brackets, as ClickHouse writes
+// them: upper case, with a space either side.
+func orderByClause(engineFull string) string {
+	kws := keywordPositions(engineFull, append([]string{"ORDER BY"}, orderByClauses...))
+	start := -1
+	for _, kw := range kws {
+		switch {
+		case start < 0 && kw.word == "ORDER BY":
+			start = kw.pos + len(kw.word)
+		case start >= 0 && kw.word != "ORDER BY":
+			return strings.TrimSpace(engineFull[start:kw.pos])
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	return strings.TrimSpace(engineFull[start:])
+}
+
+// keywordPos is a keyword, found in text at position pos.
+type keywordPos struct {
+	word string
+	pos  int
+}
+
+// keywordPositions returns where in s each of words occurs, in order of
+// position, outside quotes and brackets, with a space before it, and a space
+// or the end of s after it.
+func keywordPositions(s string, words []string) []keywordPos {
+	var found []keywordPos
+	depth := 0
+	chScan(s, 0, func(i int, ch byte) bool {
+		switch ch {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ' ':
+			if depth != 0 {
+				break
+			}
+			for _, w := range words {
+				end := i + 1 + len(w)
+				if strings.HasPrefix(s[i+1:], w) && (end == len(s) || s[end] == ' ') {
+					found = append(found, keywordPos{word: w, pos: i + 1})
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// keyPart returns the key position for elem, a position of a ClickHouse key: a
+// column, if elem is an identifier that names one of colNames, and otherwise
+// an expression.
+func keyPart(elem string, colNames []string) metadata.KeyPart {
+	if name, ok := parseIdent(elem); ok && slices.Contains(colNames, name) {
+		return metadata.KeyPart{Column: name}
+	}
+	return metadata.KeyPart{Expr: elem}
+}
+
+// parseIdent returns the identifier that s is, and true, if s is exactly one
+// ClickHouse identifier: a bare identifier, such as user_id, or a quoted one,
+// such as `my col` or "my col". A quoted identifier is unescaped: ClickHouse
+// escapes a quote or a backslash in it with a backslash (`we\`ird`), and
+// writes control characters such as a tab as \t. A doubled quote character
+// is unescaped too.
+func parseIdent(s string) (string, bool) {
+	if s == "" {
+		return "", false
+	}
+	q := s[0]
+	if q != '`' && q != '"' {
+		for i := range len(s) {
+			ch := s[i]
+			if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || i > 0 && ch >= '0' && ch <= '9' {
+				continue
+			}
+			return "", false
+		}
+		return s, true
+	}
+
+	var sb strings.Builder
+	for i := 1; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch == '\\' && i+1 < len(s):
+			i++
+			sb.WriteByte(unescapeByte(s[i]))
+		case ch == q && i+1 < len(s) && s[i+1] == q:
+			i++
+			sb.WriteByte(q)
+		case ch == q:
+			if i != len(s)-1 {
+				return "", false // Text after the closing quote.
+			}
+			return sb.String(), true
+		default:
+			sb.WriteByte(ch)
+		}
+	}
+	return "", false // No closing quote.
+}
+
+// unescapeByte returns the byte that a backslash followed by ch stands for in
+// a ClickHouse quoted identifier: \t is a tab, for example. Any other ch, such
+// as a quote or a backslash, stands for itself.
+func unescapeByte(ch byte) byte {
+	switch ch {
+	case 'a':
+		return '\a'
+	case 'b':
+		return '\b'
+	case 'f':
+		return '\f'
+	case 'n':
+		return '\n'
+	case 'r':
+		return '\r'
+	case 't':
+		return '\t'
+	case 'v':
+		return '\v'
+	case '0':
+		return 0
+	default:
+		return ch
+	}
+}

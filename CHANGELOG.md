@@ -30,6 +30,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `text_col = uuid_col` does not. See [column kinds](https://sq.io/docs/detect#kinds).
 - [#1540]: The SLQ [`count`](https://sq.io/docs/query#count) function accepts `count(*)`, as in SQL.
   It's the same as `count` and `count()`.
+- [#1637]: [`sq inspect`](https://sq.io/docs/inspect#layout) reports how a ClickHouse table's rows
+  are arranged, in a new `layout` field of the JSON and YAML output. `layout.sort_order` lists the
+  columns and expressions of the table's sorting key, with the direction of each, and
+  `layout.partitioning` lists those of its partition key.
 
 ### Changed
 
@@ -2187,6 +2191,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1637]: https://github.com/neilotoole/sq/issues/1637
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

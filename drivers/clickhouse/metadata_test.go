@@ -724,3 +724,76 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 	}
 	require.NotNil(t, found2, "chk_price_pos should appear in source-wide metadata")
 }
+
+// TestClickHouse_Layout verifies that a table's sort order and partitioning
+// are reported in its layout, by the per-table and source-wide metadata
+// paths.
+func TestClickHouse_Layout(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	tblKeys := stringz.UniqTableName("layout_keys")
+	tblNoKey := stringz.UniqTableName("layout_nokey")
+	tblMem := stringz.UniqTableName("layout_mem")
+
+	// A descending key position needs allow_experimental_reverse_key, which
+	// every ClickHouse version that sq tests against supports.
+	th.ExecSQL(src, "CREATE TABLE "+tblKeys+" (ts DateTime, user_id UInt64, `my col` String, v Int32)"+
+		" ENGINE = MergeTree PARTITION BY toYYYYMM(ts)"+
+		" ORDER BY (user_id, toDate(ts) DESC, `my col`)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblKeys) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblNoKey+" (d Date, s String)"+
+		" ENGINE = MergeTree PARTITION BY (toYear(d), s) ORDER BY tuple()")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblNoKey) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblMem+" (a Int32) ENGINE = Memory")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblMem) })
+
+	want := map[string]*metadata.Layout{
+		tblKeys: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "user_id", Direction: metadata.SortAsc},
+				{Expr: "toDate(ts)", Direction: metadata.SortDesc},
+				{Column: "my col", Direction: metadata.SortAsc},
+			},
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Expr: "toYYYYMM(ts)"}},
+			},
+		},
+		tblNoKey: {
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Expr: "toYear(d)"}, {Column: "s"}},
+			},
+		},
+		tblMem: nil,
+	}
+
+	grip := th.Open(src)
+	srcMd, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+
+	for tbl, wantLayout := range want {
+		// Per-table path.
+		md, err := grip.TableMetadata(th.Context, tbl)
+		require.NoError(t, err)
+		require.Equal(t, wantLayout, md.Layout, tbl)
+
+		// Source-wide path.
+		srcTbl := srcMd.Table(tbl)
+		require.NotNil(t, srcTbl, tbl)
+		require.Equal(t, wantLayout, srcTbl.Layout, tbl)
+	}
+
+	// A sakila table, created with ORDER BY its id column.
+	md, err := grip.TableMetadata(th.Context, sakila.TblActor)
+	require.NoError(t, err)
+	require.Equal(t, &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
+		{Column: "actor_id", Direction: metadata.SortAsc},
+	}}, md.Layout)
+}
