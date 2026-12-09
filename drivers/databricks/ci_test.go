@@ -234,9 +234,9 @@ ORDER BY rc.constraint_name, fk.ordinal_position`)
 
 func checkChecks(t *testing.T, db *sakilaDB) {
 	t.Helper()
-	props := map[string]string{}
+	props, raw := map[string]string{}, map[string]string{}
 	for _, r := range db.query(t, "SHOW TBLPROPERTIES film") {
-		props[r[0]] = strings.ToLower(r[1])
+		props[r[0]], raw[r[0]] = strings.ToLower(r[1]), r[1]
 	}
 	// Delta records CHECK constraints as table properties, with the
 	// constraint name in lower case.
@@ -245,17 +245,23 @@ func checkChecks(t *testing.T, db *sakilaDB) {
 	require.Contains(t, props["delta.constraints.check_special_features"], "forall")
 	require.Contains(t, props["delta.constraints.check_special_features"], "'behind the scenes'")
 
-	// Enforcement, on a scratch copy: Sakila's own rows never change.
+	// Enforcement of the fixture's own rating constraint, copied onto a
+	// scratch table: Sakila's own rows never change.
+	expr := raw["delta.constraints.check_special_rating"]
+	require.NotEmpty(t, expr)
 	tbl := stringz.UniqTableName("film")
 	db.dropOnCleanup(t, tbl)
 	require.NoError(t, db.exec(t, "CREATE TABLE "+tbl+" AS SELECT * FROM film WHERE film_id = 1"))
-	require.NoError(t, db.exec(t, "ALTER TABLE "+tbl+
-		" ADD CONSTRAINT CHECK_special_rating CHECK (rating IN ('G','PG','PG-13','R','NC-17'))"))
+	require.NoError(t, db.exec(t, "ALTER TABLE "+tbl+" ADD CONSTRAINT CHECK_special_rating CHECK ("+expr+")"))
 	require.NoError(t, db.exec(t, "INSERT INTO "+tbl+" SELECT * FROM film WHERE film_id = 2"))
-	err := db.exec(t, "INSERT INTO "+tbl+
-		" SELECT film_id + 10000, title, description, release_year, language_id,"+
-		" original_language_id, rental_duration, rental_rate, length, replacement_cost, 'XXX',"+
-		" special_features, last_update FROM film WHERE film_id = 3")
+	insertRating := func(id int, rating string) error {
+		return db.exec(t, "INSERT INTO "+tbl+
+			" SELECT film_id + "+strconv.Itoa(id)+", title, description, release_year, language_id,"+
+			" original_language_id, rental_duration, rental_rate, length, replacement_cost, "+rating+","+
+			" special_features, last_update FROM film WHERE film_id = 3")
+	}
+	require.NoError(t, insertRating(10000, "NULL"), "the constraint allows a NULL rating")
+	err := insertRating(20000, "'XXX'")
 	require.Error(t, err)
 	require.Contains(t, strings.ToLower(err.Error()), "check_special_rating")
 }

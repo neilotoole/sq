@@ -90,14 +90,10 @@ func newClient(cfg *Config, hc *http.Client) *client {
 	hc2 := *hc
 	hc2.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	hc = &hc2
-	port := cfg.Port
-	if port == "" {
-		port = "443"
-	}
 	return &client{
 		cfg:           cfg,
 		hc:            hc,
-		baseURL:       "https://" + net.JoinHostPort(cfg.Host, port),
+		baseURL:       "https://" + net.JoinHostPort(cfg.Host, cfg.Port),
 		pollEvery:     time.Second,
 		submitTimeout: time.Minute,
 		drainTimeout:  30 * time.Second,
@@ -447,7 +443,7 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 		}
 		select {
 		case <-ctx.Done():
-			return err
+			return errors.Join(errz.Err(ctx.Err()), err)
 		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
 		}
 	}

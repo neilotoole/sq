@@ -461,6 +461,20 @@ func TestResponseBodyDeadline(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
+// TestGetBackoffDeadline checks that a deadline hit while waiting to retry
+// a GET is reported as the deadline, not as the error being retried.
+func TestGetBackoffDeadline(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error_code": "TEMPORARILY_UNAVAILABLE"})
+	}))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := c.getCatalog(ctx, "sq_test_x")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "TEMPORARILY_UNAVAILABLE")
+}
+
 func TestNoRedirects(t *testing.T) {
 	var submits atomic.Int32
 	mux := http.NewServeMux()

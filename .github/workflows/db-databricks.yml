@@ -20,6 +20,10 @@ on:
     paths:
       - "drivers/databricks/**"
       - ".github/workflows/db-databricks.yml"
+      # Fixture dependencies that only this workflow exercises against a
+      # live workspace.
+      - "libsq/core/ioz/lockfile/**"
+      - "testh/sakila/**"
 
 permissions:
   contents: read
@@ -72,6 +76,7 @@ jobs:
         run: go build -o "$RUNNER_TEMP/dbxfixture" ./drivers/databricks/dbxfixture/cmd/dbxfixture
 
       - name: Check the secret
+        id: check
         timeout-minutes: 1
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
@@ -101,7 +106,8 @@ jobs:
         run: go test -count=1 -timeout 25m ./drivers/databricks/...
 
       - name: Drop this run's catalog
-        if: always()
+        # Always, once the secret is valid: an invalid one is never sent.
+        if: always() && steps.check.outcome == 'success'
         timeout-minutes: 3
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}

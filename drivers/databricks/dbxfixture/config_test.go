@@ -148,6 +148,9 @@ func TestRunCatalogName(t *testing.T) {
 	}{
 		{"/var/folders/x/T/go-build2393949020/b001/a.test", "sq_test_run_ab12cd34_2393949020"},
 		{`C:\Users\x\AppData\Local\Temp\go-build777\b001\a.test.exe`, "sq_test_run_ab12cd34_777"},
+		// An enclosing go-build directory (a GOTMPDIR) is the same for every
+		// invocation: the innermost one names the run.
+		{"/tmp/go-build123/go-build456/b001/a.test", "sq_test_run_ab12cd34_456"},
 		{"/tmp/a.test", "sq_test_run_ab12cd34_p42t1796800000"},
 	}
 	for _, tc := range testCases {

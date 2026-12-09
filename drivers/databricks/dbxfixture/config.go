@@ -40,9 +40,9 @@ var catalogNameRe = regexp.MustCompile(`^sq_test_[a-z0-9_]{1,100}$`)
 // sq_test_run_gh<run_id>_<run_attempt>.
 var ciRunCatalogRe = regexp.MustCompile(`^sq_test_run_gh\d+_\d+$`)
 
-// goBuildRe matches the per-invocation build directory that "go test" runs
-// test binaries from, with either path separator.
-var goBuildRe = regexp.MustCompile(`[/\\]go-build(\d+)[/\\]`)
+// goBuildRe matches a path segment that is the per-invocation build
+// directory "go test" runs test binaries from.
+var goBuildRe = regexp.MustCompile(`^go-build(\d+)$`)
 
 // Config is a parsed SQ_TEST_SRC__SAKILA_DBX location.
 type Config struct {
@@ -273,12 +273,16 @@ func RunCatalogName() string {
 }
 
 // runCatalogName returns sq_test_run_<host8>_<runid>, where <runid> is the
-// N of the go-build<N> directory in exePath, or p<pid>t<unix start> if
-// exePath is not in such a directory (for example, a binary built with
-// "go test -c"), since PIDs recur.
+// N of the innermost go-build<N> directory in exePath (an enclosing one,
+// such as a GOTMPDIR named go-build123, is the same for every invocation),
+// or p<pid>t<unix start> if exePath is not in such a directory (for
+// example, a binary built with "go test -c"), since PIDs recur.
 func runCatalogName(host8, exePath string, pid int, start time.Time) string {
-	if m := goBuildRe.FindStringSubmatch(exePath); m != nil {
-		return runCatalogPref + host8 + "_" + m[1]
+	segs := strings.FieldsFunc(exePath, func(r rune) bool { return r == '/' || r == '\\' })
+	for i := len(segs) - 2; i >= 0; i-- { // The last segment is the binary.
+		if m := goBuildRe.FindStringSubmatch(segs[i]); m != nil {
+			return runCatalogPref + host8 + "_" + m[1]
+		}
 	}
 	return runCatalogPref + host8 + "_p" + strconv.Itoa(pid) + "t" + strconv.FormatInt(start.Unix(), 10)
 }

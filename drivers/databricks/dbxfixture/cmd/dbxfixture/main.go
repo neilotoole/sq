@@ -10,7 +10,11 @@
 //	sweep [--older-than D]  Delete run catalogs older than D (default 6h).
 //	drop <name>             Delete one fixture catalog.
 //	check-env [--ci]        Validate the envar. With --ci, also reject any
-//	                        query string or fragment: CI appends the catalog.
+//	                        query string or fragment (CI appends the
+//	                        catalog), surrounding whitespace, and a prefix
+//	                        or token that differs from the text the
+//	                        workflow masks: the prefix must be lowercase
+//	                        databricks://token: and the token unencoded.
 //
 // Output never contains the access token.
 package main
@@ -68,7 +72,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "check-env":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		ci := fs.Bool("ci", false, "also reject any query string or fragment")
+		ci := fs.Bool("ci", false,
+			"also reject a query string or fragment, surrounding whitespace, and an encoded token")
 		if fs.Parse(rest) != nil || fs.NArg() != 0 {
 			return 2
 		}
