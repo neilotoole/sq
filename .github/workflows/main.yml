@@ -359,14 +359,15 @@ jobs:
 
       - name: shellcheck
         run: |
-          shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh
+          shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/repology-check.sh scripts/repology-check_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
-          # dedup stubs docker on PATH), the release notes generator and the docker-publish
-          # script.
+          # dedup stubs docker on PATH), the release notes generator, the docker-publish
+          # script and the Repology check (stubs gh).
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/docker-publish_test.sh
+          bash scripts/repology-check_test.sh
 
       - name: Set up Go
         uses: actions/setup-go@v7
