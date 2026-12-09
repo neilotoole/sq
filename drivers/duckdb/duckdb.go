@@ -801,11 +801,32 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	}
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName)
 	// The lookup searches the current schema, not the source's override.
-	// DuckDB ignores case in a schema name, even a quoted one.
 	return md, driver.NotExistIgnoringOverride(ctx, g.src, err,
-		func(_ context.Context, schema string) (bool, error) {
-			return strings.EqualFold(schema, schemaName), nil
+		func(_ context.Context, override string) (bool, error) {
+			return identEqualFold(override, schemaName), nil
 		})
+}
+
+// identEqualFold reports whether a and b name the same identifier. DuckDB
+// ignores case in an identifier, even a quoted one, but only in ASCII
+// letters: unlike strings.EqualFold, "ä" and "Ä" differ.
+func identEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
 
 // Close implements driver.Grip. Subsequent calls are no-op and return the

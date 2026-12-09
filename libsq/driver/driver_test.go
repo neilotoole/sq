@@ -1588,10 +1588,14 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 	// not the source's schema override. With an override of another schema,
 	// not-found isn't NotExistError, because the table may exist there. With
 	// an override that names the current schema, it still is. DuckDB ignores
-	// case in a schema name, and Oracle upper-cases it, so on those an
-	// override in another case names the current schema too. ClickHouse
+	// case in a schema name, and a query on Oracle upper-cases it, so on those
+	// an override in another case can name the current schema too. ClickHouse
 	// matches case.
-	foldsCase := map[string]bool{sakila.Duck: true, sakila.Ora: true}
+	names := map[string]func(override, current string) bool{
+		sakila.Duck: strings.EqualFold, // The test's names are ASCII.
+		sakila.CH:   func(override, current string) bool { return override == current },
+		sakila.Ora:  func(override, current string) bool { return strings.ToUpper(override) == current },
+	}
 	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora} {
 		t.Run(h+"_schema_override", func(t *testing.T) {
 			th := testh.New(t)
@@ -1624,7 +1628,7 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 				th.Add(src2)
 				_, err = open(src2).TableMetadata(th.Context, tbl)
 				require.Error(t, err)
-				wantNFE := override == current || (foldsCase[h] && strings.EqualFold(override, current))
+				wantNFE := names[h](override, current)
 				require.Equal(t, wantNFE, errz.Has[*driver.NotExistError](err),
 					"override %q, current %q: %v", override, current, err)
 			}
