@@ -1,0 +1,168 @@
+package rqlite
+
+import (
+	"database/sql/driver"
+	"strings"
+)
+
+// containsDML reports whether the SQL text contains a top-level DML
+// statement: INSERT, UPDATE, DELETE or REPLACE, including one that follows a
+// WITH clause.
+//
+// This exists because rqlite reports rows_affected as SQLite's changes()
+// value, which only INSERT, UPDATE and DELETE update. For SQL text with no
+// DML, the server's count is the row count of the most recent DML statement
+// on the server's connection, which may belong to another client (gh1592,
+// gh1661, rqlite/rqlite#3127). For text with DML, the server's count belongs
+// to the text's last DML statement, which is what SQLite reports.
+//
+// The text is split into statements on semicolons outside string literals,
+// quoted identifiers and comments. A CREATE TRIGGER statement runs to the
+// END of its body, so the statements in a trigger body are part of the
+// trigger, and don't count as DML. A statement counts as DML if its first
+// keyword is a DML keyword, or if its first keyword is WITH and a DML keyword
+// follows outside parentheses. EXPLAIN INSERT and the like don't count: they
+// don't change rows.
+func containsDML(sql string) bool {
+	var (
+		first     string // The statement's first keyword.
+		prev      string // The previous word in the statement.
+		words     int    // The number of words so far in the statement.
+		depth     int    // The parenthesis depth.
+		trigger   bool   // The statement is CREATE [TEMP] TRIGGER.
+		caseDepth int    // Open CASE expressions in a trigger.
+		bodyEnded bool   // The previous token ended a trigger body.
+		dml       bool   // The statement is DML.
+	)
+
+	for _, tok := range sqlTokens(sql) {
+		switch tok {
+		case "(":
+			depth++
+			bodyEnded = false
+			continue
+		case ")":
+			if depth > 0 {
+				depth--
+			}
+			bodyEnded = false
+			continue
+		case ";":
+			if trigger && !bodyEnded {
+				// A semicolon inside a trigger body.
+				continue
+			}
+			if dml {
+				return true
+			}
+			first, prev, words, depth = "", "", 0, 0
+			trigger, caseDepth, bodyEnded = false, 0, false
+			continue
+		}
+
+		words++
+		bodyEnded = false
+		switch {
+		case words == 1:
+			first = tok
+			dml = isDMLKeyword(tok)
+		case first == "WITH" && depth == 0 && isDMLKeyword(tok):
+			dml = true
+		case first == "CREATE" && tok == "TRIGGER" &&
+			(words == 2 || (words == 3 && (prev == "TEMP" || prev == "TEMPORARY"))):
+			trigger = true
+		case trigger && tok == "CASE":
+			caseDepth++
+		case trigger && tok == "END":
+			if caseDepth > 0 {
+				caseDepth--
+			} else {
+				bodyEnded = true
+			}
+		}
+		prev = tok
+	}
+
+	// The last statement needn't end with a semicolon.
+	return dml
+}
+
+// isDMLKeyword reports whether word, in upper case, is the keyword that
+// starts a SQLite DML statement.
+func isDMLKeyword(word string) bool {
+	switch word {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE":
+		return true
+	default:
+		return false
+	}
+}
+
+// sqlTokens returns the tokens of sql that containsDML needs: each word (a
+// keyword, unquoted identifier or number) in upper case, and each ";", "("
+// and ")". It skips whitespace, comments, string literals, quoted
+// identifiers and other punctuation. An unterminated comment, string literal
+// or quoted identifier runs to the end of the text.
+func sqlTokens(sql string) []string {
+	var toks []string
+	for i := 0; i < len(sql); {
+		c := sql[i]
+		switch {
+		case c == ';' || c == '(' || c == ')':
+			toks = append(toks, sql[i:i+1])
+			i++
+		case c == '-' && strings.HasPrefix(sql[i:], "--"):
+			i = skipPast(sql, i+2, "\n")
+		case c == '/' && strings.HasPrefix(sql[i:], "/*"):
+			i = skipPast(sql, i+2, "*/")
+		case c == '\'' || c == '"' || c == '`':
+			// A doubled quote inside the literal is an escaped quote, which
+			// skipPast handles as two literals back to back.
+			i = skipPast(sql, i+1, string(c))
+		case c == '[':
+			i = skipPast(sql, i+1, "]")
+		case isWordByte(c):
+			j := i + 1
+			for j < len(sql) && isWordByte(sql[j]) {
+				j++
+			}
+			toks = append(toks, strings.ToUpper(sql[i:j]))
+			i = j
+		default:
+			i++
+		}
+	}
+	return toks
+}
+
+// skipPast returns the index just past the first occurrence of end in sql at
+// or after i, or len(sql) if there is none.
+func skipPast(sql string, i int, end string) int {
+	j := strings.Index(sql[i:], end)
+	if j < 0 {
+		return len(sql)
+	}
+	return i + j + len(end)
+}
+
+// isWordByte reports whether c can be part of a word: an ASCII letter or
+// digit, underscore, dollar sign, or a byte of a multi-byte UTF-8 character,
+// which SQLite allows in identifiers.
+func isWordByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '_' || c == '$' || c >= 0x80
+}
+
+// noRowsResult is a driver.Result that reports zero rows affected, and
+// otherwise defers to the result the rqlite server returned. sqStmt returns
+// it for SQL text that contains no DML; see containsDML.
+type noRowsResult struct {
+	driver.Result
+}
+
+// RowsAffected implements driver.Result. SQL text with no DML changes no
+// rows, and the server's count for it is left over from an earlier write
+// (gh1592), so it is reported as zero.
+func (noRowsResult) RowsAffected() (int64, error) {
+	return 0, nil
+}

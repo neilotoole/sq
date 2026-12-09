@@ -1,0 +1,150 @@
+package rqlite
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// TestContainsDML checks the statement scan that decides whether the
+// server's rows-affected count is reported, or replaced with zero (gh1661).
+func TestContainsDML(t *testing.T) {
+	testCases := []struct {
+		name string
+		sql  string
+		want bool
+	}{
+		// A single DML statement.
+		{"insert", `INSERT INTO t VALUES (1), (2), (3)`, true},
+		{"insert or replace", `INSERT OR REPLACE INTO t VALUES (1)`, true},
+		{"replace", `REPLACE INTO t VALUES (1)`, true},
+		{"update", `UPDATE t SET n = 1`, true},
+		{"delete", `DELETE FROM t`, true},
+		{"lowercase", `delete from t`, true},
+		{"mixed case", `InSeRt INTO t VALUES (1)`, true},
+		{"leading whitespace", "\n\t  UPDATE t SET n = 1", true},
+		{"leading line comment", "-- why not\nDELETE FROM t", true},
+		{"leading block comment", "/* why not */ DELETE FROM t", true},
+		{"trailing semicolon", `DELETE FROM t;`, true},
+		{"with insert", `WITH v(n) AS (VALUES (8), (9)) INSERT INTO t SELECT n FROM v`, true},
+		{
+			"with recursive delete",
+			`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5) DELETE FROM t WHERE n IN c`,
+			true,
+		},
+		{"with update", `WITH v(n) AS (SELECT 1) UPDATE t SET n = 0 WHERE n IN (SELECT n FROM v)`, true},
+		{"with two ctes then insert", `WITH a AS (SELECT 1), b AS (SELECT 2) INSERT INTO t SELECT * FROM a`, true},
+
+		// A single statement that isn't DML.
+		{"create table", `CREATE TABLE t (n INTEGER)`, false},
+		{"create table as select", `CREATE TABLE t2 AS SELECT * FROM t`, false},
+		{"create index", `CREATE INDEX idx ON t (n)`, false},
+		{"create view", `CREATE VIEW v AS SELECT 1`, false},
+		{"create virtual table", `CREATE VIRTUAL TABLE ft USING fts5(body)`, false},
+		{"drop table", `DROP TABLE t`, false},
+		{"alter table", `ALTER TABLE t ADD COLUMN c TEXT`, false},
+		{"pragma", `PRAGMA foreign_keys = ON`, false},
+		{"vacuum", `VACUUM`, false},
+		{"analyze", `ANALYZE`, false},
+		{"reindex", `REINDEX t`, false},
+		{"attach", `ATTACH DATABASE 'x.db' AS x`, false},
+		{"begin", `BEGIN`, false},
+		{"commit", `COMMIT`, false},
+		{"savepoint", `SAVEPOINT s1`, false},
+		{"release", `RELEASE s1`, false},
+		{"select", `SELECT * FROM t`, false},
+		{"with select", `WITH cte AS (SELECT 1) SELECT * FROM cte`, false},
+		{"explain insert", `EXPLAIN INSERT INTO t VALUES (1)`, false},
+		{"explain query plan delete", `EXPLAIN QUERY PLAN DELETE FROM t`, false},
+		{"identifier starting with a dml keyword", `CREATE TABLE insert_log (n INTEGER)`, false},
+		{"dml keyword followed by digit", `CREATE TABLE delete1 (n INTEGER)`, false},
+
+		// DML keywords that aren't statement keywords.
+		{"insert in string literal", `SELECT 'x; INSERT INTO t VALUES (1)'`, false},
+		{"escaped quote in string literal", `SELECT 'it''s; DELETE FROM t'`, false},
+		{"insert in double-quoted identifier", `SELECT "a; insert" FROM t`, false},
+		{"delete in backtick identifier", "SELECT `a; delete` FROM t", false},
+		{"update in bracket identifier", `SELECT [a; update] FROM t`, false},
+		{"insert in line comment", "-- INSERT INTO t VALUES (1);\nVACUUM", false},
+		{"insert in block comment", "/* ; INSERT INTO t VALUES (1) */ ANALYZE", false},
+		{"delete in trailing comment", "CREATE TABLE t (n INTEGER); -- DELETE FROM t", false},
+
+		// Triggers: the statements in a trigger body belong to the CREATE
+		// TRIGGER statement, which isn't DML.
+		{"create trigger", `CREATE TRIGGER trg AFTER INSERT ON a BEGIN INSERT INTO c VALUES (new.n); END`, false},
+		{
+			"create trigger with semicolon",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN INSERT INTO c VALUES (new.n); END;`,
+			false,
+		},
+		{
+			"create temp trigger",
+			`CREATE TEMP TRIGGER trg AFTER INSERT ON a BEGIN DELETE FROM c; UPDATE d SET n = 1; END`,
+			false,
+		},
+		{
+			"create temporary trigger if not exists",
+			`CREATE TEMPORARY TRIGGER IF NOT EXISTS trg AFTER INSERT ON a BEGIN DELETE FROM c; END`,
+			false,
+		},
+		{
+			"create trigger with case",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN ` +
+				`UPDATE a SET n = CASE WHEN new.n > 1 THEN 1 ELSE 0 END; INSERT INTO c VALUES (1); END`,
+			false,
+		},
+		{
+			"create trigger then insert",
+			`CREATE TRIGGER trg AFTER INSERT ON a BEGIN INSERT INTO c VALUES (new.n); END; INSERT INTO a VALUES (1)`,
+			true,
+		},
+
+		// Several statements.
+		{"create then insert", `CREATE TABLE b (n INTEGER); INSERT INTO b VALUES (1), (2), (3)`, true},
+		{"drop then delete", `DROP TABLE b; DELETE FROM a WHERE n > 4`, true},
+		{"pragma then delete", `PRAGMA foreign_keys = OFF; DELETE FROM t`, true},
+		{"insert then create", `INSERT INTO a VALUES (7); CREATE TABLE c (n INTEGER)`, true},
+		{"string with semicolon then insert", `SELECT ';'; INSERT INTO t VALUES (1)`, true},
+		{"two ddl statements", `CREATE TABLE e (n INTEGER); CREATE TABLE f (n INTEGER)`, false},
+		{"ddl with semicolons only", `;; CREATE TABLE e (n INTEGER) ;;`, false},
+
+		// Degenerate input.
+		{"empty", ``, false},
+		{"whitespace only", "  \n\t ", false},
+		{"comment only", "-- hi\n", false},
+		{"unterminated line comment", `-- INSERT INTO t VALUES (1)`, false},
+		{"unterminated block comment", `/* INSERT INTO t VALUES (1)`, false},
+		{"unterminated string", `SELECT 'x; INSERT INTO t VALUES (1)`, false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, containsDML(tc.sql), "sql: %q", tc.sql)
+		})
+	}
+}
+
+// fakeResult is a driver.Result with fixed values, for testing noRowsResult
+// without a server.
+type fakeResult struct {
+	lastInsertID int64
+	rowsAffected int64
+}
+
+func (r fakeResult) LastInsertId() (int64, error) { return r.lastInsertID, nil }
+
+func (r fakeResult) RowsAffected() (int64, error) { return r.rowsAffected, nil }
+
+// TestNoRowsResult verifies that noRowsResult reports zero rows affected,
+// whatever the server returned, and passes LastInsertId through.
+func TestNoRowsResult(t *testing.T) {
+	res := noRowsResult{Result: fakeResult{lastInsertID: 42, rowsAffected: 6}}
+
+	affected, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(0), affected)
+
+	id, err := res.LastInsertId()
+	require.NoError(t, err)
+	require.Equal(t, int64(42), id)
+}

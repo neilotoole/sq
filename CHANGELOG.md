@@ -144,6 +144,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   with `--error.stack`. A carriage return no longer sends the cursor back to overwrite
   `sq: syntax error`, a line feed no longer splits the summary, and an escape no longer starts a
   control sequence.
+- [#1592], [#1661]: On rqlite, [`sq sql`](https://sq.io/docs/cmd/sql) reported the wrong number
+  of rows affected for a statement that changes no rows, such as `CREATE TABLE`, `DROP TABLE` or
+  `PRAGMA`. It showed the count of the last `INSERT`, `UPDATE` or `DELETE` on the rqlite server,
+  which could have been another client's. Such a statement now reports 0 rows affected. SQL text
+  with several statements reports the count of its last `INSERT`, `UPDATE` or `DELETE`.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -2199,10 +2204,12 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
+[#1592]: https://github.com/neilotoole/sq/issues/1592
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1648]: https://github.com/neilotoole/sq/issues/1648
+[#1661]: https://github.com/neilotoole/sq/issues/1661
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

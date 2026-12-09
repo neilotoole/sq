@@ -97,12 +97,16 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 }
 
 // sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows and its
-// ExecContext zeroes the rows-affected count for DDL.
+// ExecContext zeroes the rows-affected count for SQL text with no DML.
+//
+// Exec is inherited from *stdlib.Stmt, not wrapped: database/sql calls
+// ExecContext on a statement that implements driver.StmtExecContext, as
+// sqStmt does, and never calls Exec.
 type sqStmt struct {
 	*stdlib.Stmt
 
 	// query is the statement text given to Prepare. It is retained so that
-	// ExecContext can tell DDL from DML; see isDDLStmt.
+	// ExecContext can tell whether it contains DML; see containsDML.
 	query string
 }
 
@@ -118,20 +122,21 @@ func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (dr
 	return wrapRows(r), err
 }
 
-// ExecContext implements driver.StmtExecContext. For a DDL statement it
-// reports zero rows affected: the rqlite server's count for DDL is SQLite's
-// changes() value, which the statement does not reset, so it carries the row
-// count of an earlier write, possibly another client's (gh1592). The count is
-// the only thing changed; the statement executes as the server sees it.
+// ExecContext implements driver.StmtExecContext. For SQL text with no DML it
+// reports zero rows affected: the rqlite server's count is SQLite's changes()
+// value, which only DML updates, so for other statements it carries the row
+// count of an earlier write, possibly another client's (gh1592, gh1661). The
+// count is the only thing changed; the statement executes as the server sees
+// it.
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	res, err := s.Stmt.ExecContext(ctx, args)
 	if err != nil {
 		return res, err
 	}
-	if !isDDLStmt(s.query) {
+	if containsDML(s.query) {
 		return res, nil
 	}
-	return ddlResult{Result: res}, nil
+	return noRowsResult{Result: res}, nil
 }
 
 // CheckNamedValue implements driver.NamedValueChecker. Arguments go

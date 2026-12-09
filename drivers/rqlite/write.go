@@ -46,7 +46,8 @@ var _ gorqliteWriter = (*gorqlite.Connection)(nil)
 // per-statement RowsAffected / LastInsertID they actually trust.
 // Be aware that rqlite reports rows_affected as the underlying SQLite
 // changes() value, which is the most recent DML row count and is
-// therefore stale for DDL statements in a batch. Pick the index of
+// therefore stale for every other statement in a batch (gh1661).
+// Pick the index of
 // the statement whose count is meaningful (typically the last DML).
 //
 // On success, results has exactly len(stmts) entries. On error, results
