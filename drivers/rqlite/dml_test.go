@@ -226,6 +226,31 @@ func TestContainsDML(t *testing.T) {
 	}
 }
 
+// TestSQLTokens checks the tokens the DML scan reads, where they don't
+// change the scan's result for valid SQL.
+func TestSQLTokens(t *testing.T) {
+	testCases := []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{"words and punctuation", "insert INTO t(a, b);", []string{"INSERT", "INTO", "T", "(", "A", ",", "B", ")", ";"}},
+		{"dollar inside identifier", `a$b`, []string{"A$B"}},
+		{"bind parameters", `:n @m #k $a ?1`, []string{"1"}},
+		{"tcl parameter in parentheses", `($p(x))`, []string{"(", ")"}},
+		{"tcl parameter after double colon", `$a::(x)`, nil},
+		{"tcl parameter ends at whitespace", `$p(a b)`, []string{"B", ")"}},
+		{"tcl suffix needs a name", `$(x)`, []string{"(", "X", ")"}},
+		{"stops at nul", "a\x00b", []string{"A"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, rqlite.SQLTokens(tc.sql), "sql: %q", tc.sql)
+		})
+	}
+}
+
 // fakeResult is a driver.Result with fixed values, for testing noRowsResult
 // without a server.
 type fakeResult struct {
