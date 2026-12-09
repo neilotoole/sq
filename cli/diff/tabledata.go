@@ -1240,11 +1240,11 @@ func (rs *dbResults) errNotOpened() error {
 }
 
 // waitOpen waits until Open or signalNotExist has been invoked, and returns
-// nil, or until the query returned without invoking Open, and returns the
-// query's error (see errNotOpened). It watches peer's query as next does:
-// it returns peer's error early only if needs reports that the collation is
-// certain to read it. If rs's own query fails after Open, waitOpen returns
-// nil, and next returns the error.
+// nil, or until the query returned without invoking Open, and returns an
+// error (see errNotOpened). It watches peer's query as next does: it returns
+// peer's error early only if needs reports that the collation is certain to
+// read it. If rs's own query fails after Open, waitOpen returns nil, and next
+// returns the error.
 func (rs *dbResults) waitOpen(ctx context.Context, needs func(unread int) bool) error {
 	peerDone := rs.peerDone(needs)
 	for {
