@@ -768,6 +768,26 @@ func TestRenderParseError_TabsColorized(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
+// TestRenderParseError_MarkSpanColorized verifies that in colorized output, a
+// span that starts with a combining mark is highlighted from the character
+// the mark is drawn on, as the caret marks it.
+func TestRenderParseError_MarkSpanColorized(t *testing.T) {
+	color.NoColor = false
+	t.Cleanup(func() { color.NoColor = true })
+
+	pe := &ast.ParseError{
+		Input:  "@q | .\r\u0301\b",
+		Issues: []ast.ParseIssue{{Line: 1, Span: &ast.Span{Start: 7, Stop: 8}, Token: "x", Msg: "unexpected 'x'"}},
+	}
+
+	pr := newColorPrinting()
+	buf := &bytes.Buffer{}
+	commonw.RenderParseError(buf, pr, pe)
+	hilite := sgrCode(pr.ErrorHilite.Sprint("x"))
+	require.NotEmpty(t, hilite)
+	require.Contains(t, buf.String(), hilite+"\u240d\u0301\u2408")
+}
+
 // TestRenderParseError_ControlChars verifies that each control character in
 // the input line, other than a tab and a line break, is shown as a symbol one
 // column wide, so that the caret lines up after it: a C0 control or DEL as
@@ -860,6 +880,23 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			span:      ast.Span{Start: 7, Stop: 8},
 			echo:      "@q | .\u240d\u0301\u2408",
 			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
+		},
+		{
+			// An enclosing mark is drawn on the character before it too.
+			name:      "enclosing mark after CR",
+			input:     "@q | 日\r\u20dd",
+			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | 日\u240d\u20dd",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
+		{
+			// A span that starts at the second of two marks is marked from
+			// the character both are drawn on.
+			name:      "second of two marks",
+			input:     "@q | .a\u0301\u0308",
+			span:      ast.Span{Start: 8, Stop: 8},
+			echo:      "@q | .a\u0301\u0308",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
 		},
 		{
 			// The tab expands to one space, at column 7, and the terminal

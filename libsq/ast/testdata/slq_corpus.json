@@ -1156,6 +1156,10 @@
     "result": "line 1, col 7: unexpected 'á'"
   },
   {
+    "query": "@q | .á̈",
+    "result": "line 1, col 7: unexpected 'á̈'"
+  },
+  {
     "query": "@q | .first_name​",
     "result": "line 1, col 17: unexpected '​'"
   },
@@ -1181,6 +1185,10 @@
   },
   {
     "query": "@q | 日\ŕ",
+    "result": "line 1, col 6: unexpected '日'"
+  },
+  {
+    "query": "@q | 日\r⃝",
     "result": "line 1, col 6: unexpected '日'"
   },
   {
