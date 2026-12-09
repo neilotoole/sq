@@ -40,9 +40,12 @@ func TryLock(f *os.File) error {
 }
 
 // IsUnsupported reports whether err, from TryLock, means that the
-// filesystem doesn't support file locking.
+// filesystem doesn't support file locking. Besides the stdlib's
+// errors.ErrUnsupported codes, that's ERROR_INVALID_FUNCTION, which some
+// network redirectors, such as the one for \\wsl$ shares, return from
+// LockFileEx.
 func IsUnsupported(err error) bool {
-	return errors.Is(err, errors.ErrUnsupported)
+	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, windows.ERROR_INVALID_FUNCTION)
 }
 
 // IsStale reports whether err means that an open lock file on a network

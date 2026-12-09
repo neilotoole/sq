@@ -22,10 +22,19 @@ func TryLock(f *os.File) error {
 	err := control(f, func(fd int) error {
 		return unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
 	})
-	if errors.Is(err, unix.EWOULDBLOCK) {
+	if isBusyLock(err) {
 		return errz.Err(ErrBusy)
 	}
 	return errz.Err(err)
+}
+
+// isBusyLock reports whether err, from flock, means that another file
+// handle holds the lock. That's EWOULDBLOCK, or EACCES on a Linux CIFS (SMB)
+// mount, which reports a conflicting lock that way. flock never returns
+// EACCES for any other reason: permissions are checked when the file is
+// opened.
+func isBusyLock(err error) bool {
+	return errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EACCES)
 }
 
 // IsUnsupported reports whether err, from TryLock, means that the

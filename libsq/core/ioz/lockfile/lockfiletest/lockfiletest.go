@@ -24,7 +24,12 @@ func Hold(tb testing.TB, path string) (release func()) {
 	require.NoError(tb, err)
 	require.NoError(tb, oslock.TryLock(f), "hold lock: %s", path)
 
-	release = func() { _ = f.Close() } // Closing the handle releases the lock.
+	release = func() {
+		// Unlock explicitly: closing the handle also releases the lock, but
+		// on Windows possibly after a delay.
+		_ = oslock.Unlock(f)
+		_ = f.Close()
+	}
 	tb.Cleanup(release)
 	return release
 }

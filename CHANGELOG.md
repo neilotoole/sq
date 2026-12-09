@@ -128,11 +128,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1442]: [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the
   `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
   changes to the script ship with a release.
-- [#1686]: `sq` now locks its config and ingest cache with the operating system's file locking.
-  On a filesystem that doesn't support it, such as an NFS mount without lock support, commands
-  that change the config, such as `sq add` and
-  [`sq config set`](https://sq.io/docs/cmd/config-set), and queries of CSV, JSON and Excel
-  sources fail with `file locking not supported`.
+- ☢️ [#1686]: `sq` now locks its config and ingest cache with the operating system's file
+  locking. On a filesystem that doesn't support it, such as an NFS mount without lock support,
+  commands that take the config lock, such as [`sq add`](https://sq.io/docs/cmd/add),
+  [`sq config set`](https://sq.io/docs/cmd/config-set) and
+  [`sq cache clear`](https://sq.io/docs/cmd/cache-clear), and queries of document sources such
+  as CSV, JSON and Excel, now fail with `file locking not supported`. They previously worked.
 
 ### Fixed
 

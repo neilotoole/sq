@@ -257,7 +257,7 @@ func TestLockfile_Lock_contextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := lf.Lock(ctx, time.Minute)
-	require.Error(t, err, "a cancelled context must abort the retry loop")
+	require.ErrorIs(t, err, context.Canceled, "a cancelled context must abort the retry loop")
 }
 
 func TestLockfile_Lock_requireDirFails(t *testing.T) {
@@ -567,7 +567,83 @@ func TestLockfile_Lock_restartsExhausted(t *testing.T) {
 	err := lf.Lock(context.Background(), 0)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "locked by other process")
-	require.Equal(t, 10, opens)
+	require.Equal(t, lockfile.MaxAcquireRestarts, opens)
+}
+
+// TestLockfile_Lock_otherErrorNotRetried verifies that an error that
+// doesn't mean "busy" fails Lock at once, even with a timeout.
+func TestLockfile_Lock_otherErrorNotRetried(t *testing.T) {
+	var calls int
+	t.Cleanup(lockfile.SetTryLockFn(func(*os.File) error {
+		calls++
+		return errors.New("lock failed")
+	}))
+
+	lf, _ := newLockfile(t)
+	err := lf.Lock(context.Background(), time.Minute)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "locked by other process")
+	require.Equal(t, 1, calls, "a non-busy error must not be retried")
+}
+
+// TestLockfile_Lock_symlink verifies that Lock refuses a lock file that is
+// a symlink. Following it would write the PID into, and on release remove,
+// whatever it points to.
+func TestLockfile_Lock_symlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
+	}
+	dir := tu.TempDir(t)
+	target := filepath.Join(dir, "sq.yml.bak")
+	require.NoError(t, os.WriteFile(target, []byte("precious\n"), 0o600))
+	fp := filepath.Join(dir, "config.pid.lock")
+	require.NoError(t, os.Symlink(target, fp))
+
+	lf := lockfile.Lockfile(fp)
+	err := lf.Lock(context.Background(), time.Minute)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "lock file is a symlink")
+	require.NotContains(t, err.Error(), "locked by other process")
+
+	b, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "precious\n", string(b), "the symlink's target must be untouched")
+	fi, err := os.Lstat(fp)
+	require.NoError(t, err)
+	require.NotZero(t, fi.Mode()&os.ModeSymlink, "the symlink must be left in place")
+}
+
+// TestLockfile_Lock_symlinkSwappedIn verifies that a symlink swapped in at
+// the lock path after Lock checked it, but before Lock opened the path, is
+// not written through.
+func TestLockfile_Lock_symlinkSwappedIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
+	}
+	dir := tu.TempDir(t)
+	target := filepath.Join(dir, "sq.yml.bak")
+	require.NoError(t, os.WriteFile(target, []byte("precious\n"), 0o600))
+	fp := filepath.Join(dir, "config.pid.lock")
+
+	var swapped bool
+	t.Cleanup(lockfile.SetTryLockFn(func(f *os.File) error {
+		if !swapped {
+			// Between Lock's open and lock, the lock file is replaced by a
+			// symlink to the target.
+			swapped = true
+			require.NoError(t, os.Remove(fp))
+			require.NoError(t, os.Symlink(target, fp))
+		}
+		return oslock.TryLock(f)
+	}))
+
+	lf := lockfile.Lockfile(fp)
+	err := lf.Lock(context.Background(), 0)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "lock file is a symlink")
+	b, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "precious\n", string(b))
 }
 
 // TestLockfile_contention runs several processes that repeatedly take and

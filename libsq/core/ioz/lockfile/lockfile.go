@@ -15,10 +15,11 @@
 // emulated with per-process locks, it doesn't wait: avoid locking one file
 // through two spellings.)
 //
-// The lock file is created by Lock and removed by the last Unlock, unless
-// the file at the path is no longer the one that was locked. On Windows the
-// removal is best-effort: it fails while another process has the file open,
-// and that process can then lock it. The file's content is the holder's
+// The lock file is created by Lock and removed by the last Unlock. On Unix,
+// it isn't removed if the file at the path is no longer the one that was
+// locked. On Windows the removal is best-effort: it fails while another
+// process has the file open, and that process can then lock it. Lock fails
+// if the lock path is a symlink, rather than following it. The file's content is the holder's
 // PID, written for diagnostics only: it plays no part in locking.
 //
 // On a filesystem without file locking support, such as an NFS mount
@@ -204,9 +205,10 @@ func (l Lockfile) tryLock() error {
 
 // maxAcquireRestarts bounds how many times acquire starts over: after
 // locking a file that another process had already removed, after finding
-// the lock file's dir removed, or after a stale NFS file handle. Each
-// restart means other processes are releasing and removing the lock, so
-// hitting the bound reports the lock as busy, and Lock retries.
+// the lock file's dir removed, or after a stale NFS file handle. If the
+// bound is hit because the lock file keeps being replaced, other processes
+// are taking and releasing the lock, so acquire reports it as busy and Lock
+// retries. Otherwise the condition isn't going away, and acquire returns it.
 const maxAcquireRestarts = 10
 
 // afterOpenHook, if non-nil, is called by acquire between opening the lock
@@ -218,11 +220,30 @@ var afterOpenHook func()
 // simulate filesystem behavior.
 var tryLockFn = oslock.TryLock
 
+// fileStatFn and pathStatFn stat the locked file and the lock path. Tests
+// replace them to simulate filesystem behavior. The lock path is stat'ed
+// without following a symlink.
+var (
+	fileStatFn = (*os.File).Stat
+	pathStatFn = os.Lstat
+)
+
+// errSymlink is returned by acquire when the lock path is a symlink. Lock
+// never follows one: it would write the PID into, and on release remove,
+// whatever the symlink points to.
+var errSymlink = errors.New("lock file is a symlink")
+
 // acquire opens the lock file at path, creating it if needed, and takes the
 // OS lock on it without blocking. It returns an error that matches
 // oslock.ErrBusy if another process holds the lock.
 func acquire(path string) (*os.File, error) {
+	// restartErr is why the last pass started over.
+	var restartErr error
 	for range maxAcquireRestarts {
+		if fi, err := pathStatFn(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return nil, errz.Err(errSymlink)
+		}
+
 		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
 			switch {
@@ -232,11 +253,13 @@ func acquire(path string) (*os.File, error) {
 				// The lock file's dir was removed after Lock created it,
 				// as sq cache clear does to a cache leaf after releasing
 				// its lock. Recreate it and start over.
-				if err = ioz.RequireDir(filepath.Dir(path)); err != nil {
-					return nil, errz.Err(err)
+				if errDir := ioz.RequireDir(filepath.Dir(path)); errDir != nil {
+					return nil, errz.Err(errDir)
 				}
+				restartErr = err
 				continue
 			case oslock.IsStale(err):
+				restartErr = err
 				continue
 			default:
 				return nil, errz.Err(err)
@@ -251,6 +274,7 @@ func acquire(path string) (*os.File, error) {
 			_ = f.Close()
 			if oslock.IsStale(err) {
 				// On NFS, another host removed the file after we opened it.
+				restartErr = err
 				continue
 			}
 			if oslock.IsUnsupported(err) {
@@ -265,24 +289,38 @@ func acquire(path string) (*os.File, error) {
 		// path and lock that. So, check that path still names the file we
 		// locked, and start over if it doesn't.
 		var fiLocked, fiPath os.FileInfo
-		if fiLocked, err = f.Stat(); err != nil {
+		if fiLocked, err = fileStatFn(f); err != nil {
 			_ = f.Close()
+			if oslock.IsStale(err) {
+				restartErr = err
+				continue
+			}
 			return nil, errz.Err(err)
 		}
-		fiPath, err = os.Stat(path)
+		fiPath, err = pathStatFn(path)
 		switch {
 		case err == nil && os.SameFile(fiLocked, fiPath):
 			writePID(f)
 			return f, nil
-		case err == nil || errors.Is(err, os.ErrNotExist) || oslock.IsStale(err):
-			_ = f.Close() // Releases the lock on the removed file.
+		case err == nil && fiPath.Mode()&os.ModeSymlink != 0:
+			// A symlink replaced the lock file after the check above.
+			_ = f.Close()
+			return nil, errz.Err(errSymlink)
+		case err == nil || errors.Is(err, os.ErrNotExist):
+			// The lock file was replaced or removed: another process
+			// released the lock.
+			_ = f.Close()
+			restartErr = oslock.ErrBusy
+		case oslock.IsStale(err):
+			_ = f.Close()
+			restartErr = err
 		default:
 			_ = f.Close()
 			return nil, errz.Err(err)
 		}
 	}
 
-	return nil, errz.Err(oslock.ErrBusy)
+	return nil, errz.Err(restartErr)
 }
 
 // writePID writes the current process's PID to f, for diagnostics only.
@@ -307,7 +345,7 @@ func release(path string, f *os.File) error {
 		// created and locked a new file at path, which we must not remove.
 		var errRm error
 		fiLocked, errLocked := f.Stat()
-		fiPath, errPath := os.Stat(path)
+		fiPath, errPath := os.Lstat(path)
 		if errLocked == nil && errPath == nil && os.SameFile(fiLocked, fiPath) {
 			errRm = os.Remove(path)
 		}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -47,7 +48,9 @@ func TestTryLock_closeReleases(t *testing.T) {
 	require.ErrorIs(t, oslock.TryLock(f2), oslock.ErrBusy)
 
 	require.NoError(t, f1.Close())
-	require.NoError(t, oslock.TryLock(f2))
+	// Windows may release a closed handle's lock after a delay.
+	require.Eventually(t, func() bool { return oslock.TryLock(f2) == nil },
+		5*time.Second, 10*time.Millisecond)
 	require.NoError(t, oslock.Unlock(f2))
 }
 
