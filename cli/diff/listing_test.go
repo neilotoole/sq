@@ -27,23 +27,23 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestExecTableDiff_OneSideListingFails verifies a table diff when fetching
-// one source's table names fails, and the other's succeeds. The failure on one
-// side must not discard what the other side's table names say: a listed table
-// that can't be read is still an error. And on the side whose table names are
+// TestExecTableDiff_OneSideListingFails verifies a table diff when fetching one
+// source's table names fails, and the other's succeeds. The failure on one side
+// must not discard what the other side's table names say: a listed table that
+// can't be read is still an error. And on the side whose table names are
 // unknown, a table that isn't found can't be told apart from a listed table
 // that can't be read, so the error from fetching the table names is reported,
-// rather than diffing the table as empty. That doesn't apply to a missing
-// table whose not-found error names it, as SQLite's does: it's diffed as empty
+// rather than diffing the table as empty. That doesn't apply to a missing table
+// whose not-found error names it, as SQLite's does: it's diffed as empty
 // without the table names (#1568). DuckDB's doesn't name the table, so there
-// the error from fetching the table names is reported. A table that is found on that side is
-// diffed as usual, and so is a table that is confirmed absent on the other
-// side. See #1563.
+// the error from fetching the table names is reported. A table that is found on
+// that side is diffed as usual, and so is a table that is confirmed absent on
+// the other side. See #1563.
 //
 // The left source has a view, broken, whose underlying table was dropped (on
-// SQLite only), and a table t with one row. The right source has an empty table,
-// empty, and a table t with two other rows, so t differs in data and in row
-// count.
+// SQLite only), and a table t with one row. The right source has an empty
+// table, empty, and a table t with two other rows, so t differs in data and in
+// row count.
 func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 	const (
 		handleA = "@onelist_a"

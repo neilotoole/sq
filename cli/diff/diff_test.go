@@ -1463,13 +1463,16 @@ func TestDiff_Table_MissingOneSide_AllDrivers(t *testing.T) {
 
 // TestDiff_Source_TableMissingOneSide verifies that a source diff, whose
 // default includes each table's schema, treats a table that exists in only
-// one source as empty, and reports differences (exit 1).
+// one source as empty, and reports differences (exit 1). The overview of the
+// sources differs anyway, so the test also checks that the table's own diff
+// is in the output.
 func TestDiff_Source_TableMissingOneSide(t *testing.T) {
 	testCases := []struct {
 		name, src1, src2 string
+		tbl              string // the table that exists only in src1
 	}{
-		{name: "sqlite", src1: "@blobdb", src2: "@emptydb"},
-		{name: "duckdb", src1: "@blobdb_duck", src2: "@emptydb_duck"},
+		{name: "sqlite", src1: "@blobdb", src2: "@emptydb", tbl: "blobs"},
+		{name: "duckdb", src1: "@blobdb_duck", src2: "@emptydb_duck", tbl: "blobs"},
 	}
 
 	for _, tc := range testCases {
@@ -1485,6 +1488,7 @@ func TestDiff_Source_TableMissingOneSide(t *testing.T) {
 			require.NoError(t, ctx.Err(), "diff must complete, not block")
 			require.Error(t, err, "diff must report differences")
 			require.Equal(t, 1, errz.ExitCode(err), "want differences (exit 1), got: %v", err)
+			require.Contains(t, tr.OutString(), "--- "+src1.Handle+"."+tc.tbl+"\n")
 		})
 	}
 }

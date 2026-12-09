@@ -136,7 +136,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   diff of two sources, such as `sq diff @a @b`. The table is now treated as empty, as on the other
   databases. As already on Postgres, this includes a table the user has no privileges on, which SQL
   Server and ClickHouse hide from the catalog; there, `sq diff --data` reports the permission error
-  instead. On Oracle, such a table is treated as empty with `--data` too. See [tables you can't read](https://sq.io/docs/diff#row-matching).
+  instead. On Oracle, such a table is treated as empty with `--data` too. See
+  [tables you can't read](https://sq.io/docs/diff#row-matching).
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
