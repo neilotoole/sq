@@ -18,6 +18,8 @@ var comparisonChainDrivers = []drivertype.Type{
 
 // comparisonChainMinVersion is the minDBVersion for comparing one comparison
 // with another. Oracle has SQL boolean values only from 23ai.
+//
+//nolint:exhaustive // Only these driver types need a minimum version.
 var comparisonChainMinVersion = map[drivertype.Type]string{
 	drivertype.Oracle: "v23.0.0",
 }
