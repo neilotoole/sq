@@ -187,10 +187,19 @@ func TestContainsDML(t *testing.T) {
 		{"insert then create", `INSERT INTO a VALUES (7); CREATE TABLE c (n INTEGER)`, true},
 		{"string with semicolon then insert", `SELECT ';'; INSERT INTO t VALUES (1)`, true},
 		{"byte order mark after semicolon", "VACUUM;\uFEFFDELETE FROM t", true},
-		// The SQLite driver trims Unicode whitespace from the text that follows
-		// a statement before it runs the next one. It doesn't trim the start of
-		// the text, where SQLite reads a no-break space as part of a word.
-		{"no-break space at start", "\u00a0INSERT INTO t VALUES (1)", false},
+		// Unicode whitespace at the start of a token. SQLite reads it as part
+		// of a word, so these fail in SQLite. But the SQLite driver trims it
+		// from the text after a statement, and rqlite's rewrite of SQL that
+		// calls random() treats it as whitespace, so these run.
+		{"no-break space at start", "\u00a0INSERT INTO t VALUES (random())", true},
+		{"no-break space after line comment", "VACUUM; -- c\n\u00a0INSERT INTO t VALUES (random())", true},
+		{"ideographic space after block comment", "SELECT 1;/**/\u3000DELETE FROM t WHERE n < random()", true},
+		{"no-break space after with clause", "WITH c AS (SELECT 1)\u00a0INSERT INTO t SELECT random() FROM c", true},
+		{
+			"no-break space before trigger end",
+			"CREATE TRIGGER trg AFTER INSERT ON a BEGIN DELETE FROM b; /*c*/\u00a0END; INSERT INTO a VALUES (random())",
+			true,
+		},
 		{"no-break space after semicolon", "REINDEX t;\u00a0INSERT INTO t VALUES (1)", true},
 		{"newline and ideographic space after semicolon", "VACUUM;\n\u3000DELETE FROM t", true},
 		{"two ddl statements", `CREATE TABLE e (n INTEGER); CREATE TABLE f (n INTEGER)`, false},
@@ -210,7 +219,11 @@ func TestContainsDML(t *testing.T) {
 		{"dollar inside identifier", `CREATE TABLE a$b (n INTEGER); INSERT INTO a$b VALUES (1)`, true},
 		{"comment in tcl parameter", `WITH c(n) AS (VALUES ($p(--x))) INSERT INTO t SELECT n FROM c`, true},
 		{"semicolon in tcl parameter", `CREATE TABLE b (n INTEGER); SELECT $p(x;UPDATE)`, false},
-		{"parenthesis in tcl parameter", `WITH c(v) AS (VALUES ($key(a(b))) UPDATE t SET n = (SELECT v FROM c)`, true},
+		{
+			"tcl parameter ends at first closing parenthesis",
+			`WITH c(v) AS (VALUES ($key(a(b))) UPDATE t SET n = (SELECT v FROM c)`,
+			true,
+		},
 		{"quote in tcl parameter", `SELECT $p(it's); INSERT INTO t VALUES (1)`, true},
 		{"tcl parameter after double colon", `SELECT $a::b(x;DELETE)`, false},
 
@@ -226,8 +239,10 @@ func TestContainsDML(t *testing.T) {
 	}
 }
 
-// TestSQLTokens checks the tokens the DML scan reads, where they don't
-// change the scan's result for valid SQL.
+// TestSQLTokens checks the tokens the DML scan reads, for input where they
+// don't change the scan's result. The cases "tcl parameter ends at
+// whitespace" and "tcl suffix needs a name" are invalid in SQLite; they
+// check that the scan reads them as SQLite's tokenizer does.
 func TestSQLTokens(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -236,7 +251,8 @@ func TestSQLTokens(t *testing.T) {
 	}{
 		{"words and punctuation", "insert INTO t(a, b);", []string{"INSERT", "INTO", "T", "(", "A", ",", "B", ")", ";"}},
 		{"dollar inside identifier", `a$b`, []string{"A$B"}},
-		{"bind parameters", `:n @m #k $a ?1`, []string{"1"}},
+		{"bind parameters", `:n @m #k $a ? ?12`, nil},
+		{"numbered parameter before word", `?1END`, []string{"END"}},
 		{"tcl parameter in parentheses", `($p(x))`, []string{"(", ")"}},
 		{"tcl parameter after double colon", `$a::(x)`, nil},
 		{"tcl parameter ends at whitespace", `$p(a b)`, []string{"B", ")"}},

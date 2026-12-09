@@ -119,26 +119,28 @@ func isDMLKeyword(word string) bool {
 // "(" and ")". It skips whitespace, comments, string literals, quoted
 // identifiers, bind parameters and other punctuation. Like SQLite, it
 // treats a UTF-8 byte order mark at the start of a token as whitespace, and
-// stops at a NUL byte. Like the SQLite driver, which trims the text after
-// each statement with strings.TrimSpace before running it, it treats
-// Unicode whitespace right after a semicolon as whitespace. An unterminated
-// comment, string literal or quoted identifier runs to the end of the text.
+// stops at a NUL byte. An unterminated comment, string literal or quoted
+// identifier runs to the end of the text.
+//
+// It also treats Unicode whitespace at the start of a token as whitespace.
+// SQLite reads it as part of a word, but the SQLite driver trims it from the
+// text after each statement (with strings.TrimSpace), and rqlite's rewrite
+// of SQL that calls random() treats it as whitespace. Where SQLite alone
+// would read it as part of a word, the scan's result doesn't matter: a word
+// that starts with it can't be valid where the scan looks for a keyword, so
+// the statement fails.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]
 	}
 	return func(yield func(string) bool) {
-		start := false // Only whitespace since a ";".
 		for i := 0; i < len(sql); {
 			c := sql[i]
-			if start && c >= utf8.RuneSelf {
+			if c >= utf8.RuneSelf {
 				if r, size := utf8.DecodeRuneInString(sql[i:]); unicode.IsSpace(r) {
 					i += size
 					continue
 				}
-			}
-			if !isASCIISpace(c) {
-				start = c == ';'
 			}
 
 			switch {
@@ -159,6 +161,12 @@ func sqlTokens(sql string) iter.Seq[string] {
 				i = skipPast(sql, i+1, "]")
 			case c == '$' || c == '@' || c == ':' || c == '#':
 				i = skipBindParam(sql, i)
+			case c == '?':
+				// A numbered parameter, ? or ?NNN.
+				i++
+				for i < len(sql) && sql[i] >= '0' && sql[i] <= '9' {
+					i++
+				}
 			case strings.HasPrefix(sql[i:], byteOrderMark):
 				i += len(byteOrderMark)
 			case isWordByte(c):
@@ -221,8 +229,8 @@ func skipBindParam(sql string, i int) int {
 	return j
 }
 
-// isASCIISpace reports whether c is an ASCII whitespace byte, as both
-// strings.TrimSpace and SQLite define it.
+// isASCIISpace reports whether c is an ASCII whitespace byte, as SQLite's
+// sqlite3Isspace defines it, which ends a Tcl-style parameter's suffix.
 func isASCIISpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
 }
