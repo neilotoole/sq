@@ -123,19 +123,27 @@ has "$out" "| [Homebrew](https://github.com/Homebrew/homebrew-core/blob/main/For
 
 # 8. --issue keeps one issue in step. Without --issue, gh isn't run.
 title="Downstream packages are behind the latest sq release"
-open="[{\"number\": 12, \"title\": \"Something else\"}, {\"number\": 77, \"title\": \"$title\"}]"
+bot='{"login": "app/github-actions", "is_bot": true}'
+human='{"login": "someone", "is_bot": false}'
+# A person's issue with the same title comes first, and must be left alone.
+open="[{\"number\": 12, \"title\": \"Something else\", \"author\": $bot},
+  {\"number\": 50, \"title\": \"$title\", \"author\": $human},
+  {\"number\": 77, \"title\": \"$title\", \"author\": $bot}]"
 
 : > "$STUB_LOG"
 check $dec8 "$data/repology.json" > /dev/null
 [ ! -s "$STUB_LOG" ] || fail "gh run without --issue: $(cat "$STUB_LOG")"
 
 : > "$STUB_LOG"
-STUB_ISSUES='[{"number": 12, "title": "Something else"}]' check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
+STUB_ISSUES="[{\"number\": 12, \"title\": \"Something else\", \"author\": $bot},
+  {\"number\": 50, \"title\": \"$title\", \"author\": $human}]" \
+  check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
 log="$(cat "$STUB_LOG")"
-has "$log" "issue list --repo neilotoole/sq --state open --limit 1000 --json number,title" create
+has "$log" "issue list --repo neilotoole/sq --state open --limit 1000 --json number,title,author" create
 hasnt "$log" "issue list --repo neilotoole/sq --state open --label" create
 has "$log" "issue create --repo neilotoole/sq --title $title --label packaging --body-file" create
 hasnt "$log" "issue edit" create
+hasnt "$log" "issue close" create
 
 : > "$STUB_LOG"
 STUB_ISSUES="$open" check $dec8 "$data/repology.json" --issue > /dev/null 2>&1
@@ -143,12 +151,14 @@ log="$(cat "$STUB_LOG")"
 has "$log" "issue edit 77 --repo neilotoole/sq --body-file" edit
 hasnt "$log" "issue create" edit
 hasnt "$log" "issue edit 12" edit
+hasnt "$log" "issue edit 50" edit
 
 : > "$STUB_LOG"
 STUB_ISSUES="$open" check $dec8 "$current" --issue > /dev/null 2>&1
 log="$(cat "$STUB_LOG")"
 has "$log" "issue close 77 --repo neilotoole/sq --comment Nothing flagged" close
 hasnt "$log" "issue close 12" close
+hasnt "$log" "issue close 50" close
 
 : > "$STUB_LOG"
 STUB_ISSUES='[]' check $dec8 "$current" --issue > /dev/null 2>&1

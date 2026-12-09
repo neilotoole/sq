@@ -154,9 +154,12 @@ jq -r .markdown "$tmp/report.json"
 [ "$issue" -eq 1 ] || exit 0
 
 flagged="$(jq -r .flagged "$tmp/report.json")"
-# Found by title alone, so the issue is still found if someone relabels it.
-number="$(gh issue list --repo "$repo" --state open --limit 1000 \
-  --json number,title | jq -r --arg t "$issue_title" 'map(select(.title == $t)) | first | .number // empty')"
+# Found by title and author, not label, so a relabeled issue is still found
+# and an issue someone else opened with the same title is left alone. gh shows
+# the workflow token's bot as app/github-actions.
+number="$(gh issue list --repo "$repo" --state open --limit 1000 --json number,title,author |
+  jq -r --arg t "$issue_title" \
+    'map(select(.title == $t and .author.login == "app/github-actions")) | first | .number // empty')"
 
 run=""
 if [ -n "${GITHUB_RUN_ID:-}" ]; then
