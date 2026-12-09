@@ -855,6 +855,33 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_StopCancelsQueryAllDrivers verifies, on each SQL engine in the
+// test matrix, that a diff stopped by --stop while a query is still running
+// reports the stop and exits 1. The payment table has 16,049 rows, more than
+// the record buffer holds, so its query is still running when the diff stops
+// at the second row, and the stop cancels it. With --stop, a query error
+// doesn't cancel the diff, and once the collation stops it reads no more query
+// results, so this is an end-to-end check of the stop on each engine, rather
+// than of how the canceled query's error is handled. See #1602.
+func TestDiff_Data_StopCancelsQueryAllDrivers(t *testing.T) {
+	for _, handle := range sakila.SQLAll() {
+		t.Run(tu.Name(handle), func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec(
+				"diff", "--data", "--unified", "0", "--stop", "1",
+				src.Handle+"."+sakila.TblPayment,
+				src.Handle+"."+sakila.TblActor,
+			)
+			require.Error(t, err, "diff must report differences (exit code 1)")
+			require.Equal(t, 1, errz.ExitCode(err), "got: %v", err)
+			require.Contains(t, tr.Out.String(), "stopped after 1 difference; more exist")
+		})
+	}
+}
+
 // TestDiff_Data_StopTrailer verifies that the --stop trailer appears only when
 // a difference beyond the stop limit actually exists. Previously the trailer
 // was printed whenever the diff stopped reading with rows left over, even if

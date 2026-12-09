@@ -382,3 +382,96 @@ func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
 	require.NotContains(t, err.Error(), "listing the tables")
 	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
 }
+
+// TestExecTableDiff_StopQueryErrorNotDelayed verifies that with --stop, a data
+// query error that the diff is certain to report is reported at once, rather
+// than once the diff has read the other side up to it. Here the left table is
+// missing, so its query waits for the left source's table names, which stall.
+// The right query fails on a row that the diff must read before it could stop:
+// the first row, which fails to scan, so that the query fails before it
+// returns any results, or the second row, which overflows, with --stop 1. See
+// #1602.
+func TestExecTableDiff_StopQueryErrorNotDelayed(t *testing.T) {
+	const stall = 10 * time.Second
+
+	testCases := []struct {
+		name    string
+		right   []string
+		wantErr string
+	}{
+		{
+			name:    "first_row",
+			right:   []string{"CREATE TABLE v (x INTEGER)", "INSERT INTO v VALUES ('bad')"},
+			wantErr: `"bad"`,
+		},
+		{
+			name: "second_row",
+			right: []string{
+				"CREATE TABLE t (v INTEGER)",
+				"INSERT INTO t VALUES (1), (2)",
+				"CREATE VIEW v AS SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
+			},
+			wantErr: "integer overflow",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) *source.Source {
+				src := &source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(src, stmt)
+				}
+				return src
+			}
+			srcA := newSrc("@stall_a", "CREATE TABLE keep (v INTEGER)")
+			srcB := newSrc("@stall_b", tc.right...)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			ru := th.Run()
+			require.NoError(t, cli.FinishRunInit(ctx, ru))
+			require.NoError(t, ru.Config.Collection.Add(srcA))
+			require.NoError(t, ru.Config.Collection.Add(srcB))
+			ru.Out = &bytes.Buffer{}
+
+			pr := output.NewPrinting()
+			cfg := &diff.Config{
+				Run:         ru,
+				Modes:       &diff.Modes{Data: true},
+				StopAfter:   1,
+				Printing:    pr,
+				Colors:      diffdoc.NewColors(),
+				Concurrency: 1,
+			}
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+
+			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
+				if handle == srcA.Handle {
+					select {
+					case <-ctx.Done():
+						return nil, errz.Err(context.Cause(ctx))
+					case <-time.After(stall):
+					}
+				}
+				return ru.MDCache.TableNames(ctx, handle)
+			})
+
+			start := time.Now()
+			_, err := diff.ExecTableDiff(ctx, cfg, srcA, "v", srcB, "v")
+			elapsed := time.Since(start)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Less(t, elapsed, stall/2, "the diff must not wait for the stalled fetch")
+			require.ErrorContains(t, err, tc.wantErr)
+			require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+		})
+	}
+}
