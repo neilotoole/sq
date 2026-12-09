@@ -123,8 +123,11 @@ $cfg[0] as $c
       end
     end)) as $tracked
 | ($pkgs[0] | map(.repo) | unique) as $listed
-| ($listed | map(. as $n | select(any($c.frozen[]; . as $g | $n | glob($g))))) as $frozen
-| ($c.ignored // [] | map(select(.repo as $n | $listed | index($n)))) as $ignored
+# Ignored wins over frozen, so no repository shows in both tables.
+| ($listed - $ignoredRepos | map(. as $n | select(any($c.frozen[]; . as $g | $n | glob($g))))) as $frozen
+# Every ignored entry is listed, even one Repology has dropped, so a stale
+# entry stays visible.
+| ($c.ignored // []) as $ignored
 | ($listed - ($c.tracked | map(.repo)) - $frozen - $ignoredRepos) as $unknown
 | ($tracked | map(select(.flagged and (.missing | not)))) as $behind
 | ($tracked | map(select(.missing))) as $missing
@@ -161,7 +164,7 @@ $cfg[0] as $c
         "", "## Ignored", "",
         "`.github/repology.json` sets these aside, so they are listed but never flagged.",
         "",
-        table("| Repository | Version | Reason |"; $ignored | map("| `\(.repo)` | \(version_of(.repo)) | \(.reason) |"))
+        table("| Repository | Version | Reason |"; $ignored | map("| `\(.repo)` | \(.repo as $n | if $listed | index($n) then version_of($n) else "(not on Repology)" end) | \(.reason // "(no reason given)") |"))
        else empty end),
       (if ($frozen | length) > 0 then
         "", "## Frozen stable branches", "",

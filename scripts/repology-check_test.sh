@@ -120,6 +120,18 @@ for cfg in ignore ignore-untracked; do
   hasnt "$out" "[Void]" "$cfg"
 done
 
+# An ignored entry is still listed when Repology drops the repository, an entry
+# without a reason says so, and an ignored repository matching a frozen pattern
+# shows only as ignored.
+jq '.ignored = [{repo: "void_x86_64", reason: "waiting on void-packages#64096"}, {repo: "alpine_3_24"}]' \
+  "$here/../.github/repology.json" > "$tmp/ignore-more.json"
+f="$(variant 'map(select(.repo != "void_x86_64"))')"
+out="$(check $dec8 "$f" --config "$tmp/ignore-more.json")"
+has "$out" '| `void_x86_64` | (not on Repology) | waiting on void-packages#64096 |' ignore-more
+has "$out" '| `alpine_3_24` | 0.48.11 | (no reason given) |' ignore-more
+[ "$(grep -c 'alpine_3_24' <<< "$out")" -eq 1 ] || fail "ignore-more: alpine_3_24 listed more than once"
+hasnt "$out" "missing" ignore-more
+
 # 5b. A two-part version is the same as its three-part form.
 f="$(variant 'map(if .repo == "homebrew" then .version = "0.56" else . end)')"
 out="$(check $dec8 "$f")"
