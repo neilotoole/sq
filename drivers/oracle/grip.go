@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -52,11 +53,14 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 
 	md, err := getObjectMetadata(ctx, g.db, tblName)
 	// The lookup searches the user's own schema, not the source's override.
-	return md, driver.NotExistIgnoringOverride(ctx, g.src, err, func(ctx context.Context) (string, error) {
-		// user_objects holds the objects of the login user's own schema.
-		var name string
-		err := g.db.QueryRowContext(ctx, "SELECT USER FROM DUAL").Scan(&name)
-		return name, errw(err)
+	return md, driver.NotExistIgnoringOverride(ctx, g.src, err, func(ctx context.Context, schema string) (bool, error) {
+		// user_objects holds the objects of the login user's own schema. A
+		// query upper-cases the override schema name, as enquoteOracle does.
+		var user string
+		if err := g.db.QueryRowContext(ctx, "SELECT USER FROM DUAL").Scan(&user); err != nil {
+			return false, errw(err)
+		}
+		return strings.ToUpper(schema) == user, nil
 	})
 }
 

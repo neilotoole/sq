@@ -84,13 +84,16 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	md, err := getTableMetadata(ctx, g.db, "", tblName)
 	// The lookup searches the current database, not the source's override.
-	return md, driver.NotExistIgnoringOverride(ctx, g.src, err, func(ctx context.Context) (string, error) {
-		var name string
-		err := g.db.QueryRowContext(ctx, "SELECT currentDatabase()").Scan(&name)
-		return name, errw(err)
-	})
+	// Resolve it once, so that the lookup and the override check agree.
+	var dbName string
+	if err := g.db.QueryRowContext(ctx, "SELECT currentDatabase()").Scan(&dbName); err != nil {
+		return nil, errw(err)
+	}
+	md, err := getTableMetadata(ctx, g.db, dbName, tblName)
+	// ClickHouse matches case in a database name.
+	return md, driver.NotExistIgnoringOverride(ctx, g.src, err,
+		func(_ context.Context, schema string) (bool, error) { return schema == dbName, nil })
 }
 
 // Close implements driver.Grip. It closes the database connection, ensuring

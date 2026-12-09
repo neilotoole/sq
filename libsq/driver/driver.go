@@ -433,17 +433,21 @@ func NewNotExistError(err error, name string) error {
 
 // NotExistIgnoringOverride is for a driver whose table lookup ignores the
 // source's schema and catalog overrides. If err is a NotExistError and src has
-// a catalog override, or a schema override that isn't the schema the lookup
-// searched, it returns a plain error with the same message. Otherwise it
-// returns err unchanged. The searched func returns the schema the lookup
-// searched. It's called only for a NotExistError with a schema override, and
-// if it fails, err is treated as not reliable.
+// a catalog override, or a schema override that doesn't name the schema the
+// lookup searched, it returns a plain error with the same message. Otherwise
+// it returns err unchanged.
+//
+// The isSearched func reports whether schema, the override, names the schema
+// the lookup searched, as the database resolves the name: on a database that
+// ignores case or upper-cases names, that isn't string equality. It's called
+// only for a NotExistError with a schema override, and if it fails, err is
+// treated as not reliable.
 //
 // A query against src applies the overrides, but such a lookup doesn't: the
 // table it didn't find may still exist in the override schema, so not-found
 // isn't reliable.
 func NotExistIgnoringOverride(ctx context.Context, src *source.Source, err error,
-	searched func(context.Context) (string, error),
+	isSearched func(ctx context.Context, schema string) (bool, error),
 ) error {
 	if err == nil || src == nil || (src.Schema == "" && src.Catalog == "") {
 		return err
@@ -452,7 +456,7 @@ func NotExistIgnoringOverride(ctx context.Context, src *source.Source, err error
 		return err
 	}
 	if src.Catalog == "" {
-		if searchedSchema, sErr := searched(ctx); sErr == nil && searchedSchema == src.Schema {
+		if ok, sErr := isSearched(ctx, src.Schema); sErr == nil && ok {
 			return err
 		}
 	}

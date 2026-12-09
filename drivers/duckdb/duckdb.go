@@ -801,8 +801,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	}
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName)
 	// The lookup searches the current schema, not the source's override.
+	// DuckDB ignores case in a schema name, even a quoted one.
 	return md, driver.NotExistIgnoringOverride(ctx, g.src, err,
-		func(context.Context) (string, error) { return schemaName, nil })
+		func(_ context.Context, schema string) (bool, error) {
+			return strings.EqualFold(schema, schemaName), nil
+		})
 }
 
 // Close implements driver.Grip. Subsequent calls are no-op and return the
