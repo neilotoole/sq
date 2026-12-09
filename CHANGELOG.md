@@ -131,9 +131,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1647]: An SLQ comparison with a parenthesized null, such as `where(.return_date == (null))`,
   rendered as `IS (NULL)`, and a comparison with a function of null, such as `.x != _abs(null)`,
   rendered as `IS NOT abs(NULL)`. Every database but SQLite and rqlite rejected that SQL. These now
-  render as `IS NULL` and `!= abs(NULL)`. On SQLite and rqlite, a comparison with a function that
-  returns NULL, as `_abs(null)` does, used to act as a null check; it now matches no rows, as any
-  SQL comparison with NULL does. Use `== null` or `!= null` to test for null.
+  render as `IS NULL` and `!= abs(NULL)`. On SQLite and rqlite, which ran the old SQL, a comparison
+  with a function of the null literal now uses `=` or `!=` instead of `IS` or `IS NOT`, so it can
+  return different rows: `.x != _abs(null)` used to match every row where `x` isn't null, and now
+  matches none. Use `== null` or `!= null` to test for null.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.

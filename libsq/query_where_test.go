@@ -132,7 +132,7 @@ func TestQuery_where(t *testing.T) {
 		},
 		{
 			// A parenthesized null gets the same rewrite, and the parentheses are
-			// dropped, since SQL doesn't accept IS (NULL).
+			// dropped: most databases reject IS (NULL).
 			name:    "where_paren_null_or",
 			in:      `@sakila | .rental | where(.return_date == (null) || .rental_id == 1)`,
 			wantSQL: `SELECT * FROM "rental" WHERE "return_date" IS NULL OR "rental_id" = 1`,
