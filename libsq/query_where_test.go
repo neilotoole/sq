@@ -238,8 +238,8 @@ func TestQuery_where(t *testing.T) {
 			wantRecCount: 50,
 		},
 		{
-			// Rendered flat, as "actor_id" << 1+1 = 4, SQL Server bound <<
-			// tighter than + and returned no rows.
+			// Rendered flat, as "actor_id" << 1+1 = 4, SQL Server put << and +
+			// at one level, read ("actor_id" << 1)+1, and returned no rows.
 			name:    "where_shift_arithmetic_operand",
 			in:      `@sakila | .actor | where(.actor_id << 1 + 1 == 4)`,
 			wantSQL: `SELECT * FROM "actor" WHERE ("actor_id" << (1+1)) = 4`,

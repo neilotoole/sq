@@ -408,8 +408,8 @@ the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
 if they move.
 
 Databases disagree on how some other operators group. MySQL binds `<<` tighter
-than `&`. SQL Server binds `<<` and `>>` tighter than `+`, puts `&` at the level
-of `+`, and binds a sign looser than `*`, `/` and `%`. Every engine but SQLite
+than `&`. SQL Server puts `<<`, `>>` and `&` at the level of `+` and `-`, and
+binds a sign looser than `*`, `/` and `%`. Every engine but SQLite
 and rqlite grouped a flat comparison chain such as `"a" = 1 < 2` differently or
 rejected it ([#1659](https://github.com/neilotoole/sq/issues/1659)). So where
 the grouping is in question, the renderer parenthesizes the operand:

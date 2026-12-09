@@ -133,8 +133,8 @@ func binaryOperator(children []ast.Node) string {
 //     Postgres, SQL Server and Oracle reject it. See #1659.
 //   - A bitwise operator whose operand is an arithmetic or bitwise expression,
 //     as in .a & 6 << 1 or .a & 1 + 2. MySQL and MariaDB bind << and >>
-//     tighter than &. SQL Server binds << and >> tighter than + and -, and
-//     puts & at their level. SLQ puts <<, >> and & together, below + and -.
+//     tighter than &. SQL Server puts <<, >> and & at the level of + and -,
+//     grouped left to right. SLQ puts <<, >> and & together, below + and -.
 //   - A comparison whose operand is a bitwise expression, as in .a & 4 == 4.
 //     The databases that have the bitwise operators agree on this one, but
 //     C binds == tighter than &, so it's a common trap and gets parentheses
