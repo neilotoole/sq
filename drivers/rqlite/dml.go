@@ -20,19 +20,20 @@ import (
 // quoted identifiers and comments. A CREATE TRIGGER statement runs to the
 // END of its body, so the statements in a trigger body are part of the
 // trigger, and don't count as DML. A statement counts as DML if its first
-// keyword is a DML keyword, or if its first keyword is WITH and a DML keyword
-// follows outside parentheses. EXPLAIN INSERT and the like don't count: they
-// don't change rows.
+// keyword is a DML keyword, or if its first keyword is WITH and the statement
+// that follows the WITH clause is DML. EXPLAIN INSERT and the like don't
+// count: they don't change rows.
 func containsDML(sql string) bool {
 	var (
-		first     string // The statement's first keyword.
-		prev      string // The previous word in the statement.
-		words     int    // The number of words so far in the statement.
-		depth     int    // The parenthesis depth.
-		trigger   bool   // The statement is CREATE [TEMP] TRIGGER.
-		caseDepth int    // Open CASE expressions in a trigger.
-		bodyEnded bool   // The previous token ended a trigger body.
-		dml       bool   // The statement is DML.
+		first       string // The statement's first keyword.
+		prev        string // The previous word in the statement.
+		words       int    // The number of words so far in the statement.
+		depth       int    // The parenthesis depth.
+		trigger     bool   // The statement is CREATE [TEMP] TRIGGER.
+		caseDepth   int    // Open CASE expressions in a trigger.
+		bodyEnded   bool   // The previous token ended a trigger body.
+		withDecided bool   // The statement after a WITH clause has started.
+		dml         bool   // The statement is DML.
 	)
 
 	for _, tok := range sqlTokens(sql) {
@@ -56,7 +57,7 @@ func containsDML(sql string) bool {
 				return true
 			}
 			first, prev, words, depth = "", "", 0, 0
-			trigger, caseDepth, bodyEnded = false, 0, false
+			trigger, caseDepth, bodyEnded, withDecided = false, 0, false, false
 			continue
 		}
 
@@ -66,8 +67,13 @@ func containsDML(sql string) bool {
 		case words == 1:
 			first = tok
 			dml = isDMLKeyword(tok)
-		case first == "WITH" && depth == 0 && isDMLKeyword(tok):
-			dml = true
+		case first == "WITH" && !withDecided && depth == 0 &&
+			(isDMLKeyword(tok) || tok == "SELECT" || tok == "VALUES"):
+			// The first of these outside parentheses starts the statement
+			// that follows the WITH clause. A later word can't change it: in
+			// SELECT replace(...), REPLACE is a function.
+			dml = isDMLKeyword(tok)
+			withDecided = true
 		case first == "CREATE" && tok == "TRIGGER" &&
 			(words == 2 || (words == 3 && (prev == "TEMP" || prev == "TEMPORARY"))):
 			trigger = true
