@@ -37,6 +37,11 @@ func TestParseLocation(t *testing.T) {
 		{name: "legacy_endpoints", loc: "databricks://" + testCreds + ":443/sql/1.0/endpoints/e1", wantWH: "e1"},
 		{name: "fragment", loc: testLoc + "#x", wantErr: true},
 		{name: "bare_fragment", loc: testLoc + "#", wantErr: true},
+		{name: "opaque", loc: "databricks:" + testCreds + ":443" + testWH, wantErr: true},
+		{name: "malformed_query", loc: testLoc + "?catalog=sq_test_dev_%ZZ", wantErr: true},
+		{name: "token_as_catalog", loc: testLoc + "?catalog=" + testToken, wantErr: true},
+		{name: "raw_dsn_no_prefix", loc: testCreds + ":443" + testWH, wantErr: true},
+		{name: "token_as_user", loc: "databricks://" + testToken + "@" + testHost + ":443" + testWH, wantErr: true},
 		{name: "wrong_scheme", loc: "postgres://" + testCreds + ":443" + testWH, wantErr: true},
 		{name: "user_not_token", loc: "databricks://bob:" + testToken + "@" + testHost + ":443" + testWH, wantErr: true},
 		{name: "empty_token", loc: "databricks://token:@" + testHost + ":443" + testWH, wantErr: true},
@@ -58,7 +63,9 @@ func TestParseLocation(t *testing.T) {
 			cfg, err := ParseLocation(tc.loc)
 			if tc.wantErr {
 				require.Error(t, err)
-				require.NotContains(t, err.Error(), testToken)
+				for _, verb := range []string{"%v", "%+v", "%s"} {
+					require.NotContains(t, fmt.Sprintf(verb, err), testToken, verb)
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -66,7 +73,9 @@ func TestParseLocation(t *testing.T) {
 			require.Equal(t, testToken, cfg.Token)
 			require.Equal(t, tc.wantWH, cfg.WarehouseID)
 			require.Equal(t, tc.wantCatalog, cfg.Catalog)
-			require.NotContains(t, cfg.String(), testToken)
+			for _, verb := range []string{"%v", "%+v", "%s", "%#v"} {
+				require.NotContains(t, fmt.Sprintf(verb, cfg), testToken, verb)
+			}
 		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"regexp"
@@ -67,53 +68,63 @@ type Config struct {
 
 // ParseLocation parses loc, which must be a Databricks location in sq's
 // canonical form, using a personal access token and a SQL warehouse. The
-// returned error never contains the token.
+// returned error never contains the token: it states what is wrong, without
+// echoing the location, since a malformed location may not parse into parts
+// that redaction could find.
 func ParseLocation(loc string) (*Config, error) {
+	invalid := func(reason string) error {
+		return errz.New("invalid Databricks location: " + reason)
+	}
+
 	loc = strings.TrimSpace(loc)
 	u, err := url.Parse(loc)
 	if err != nil {
 		// url.Error embeds the raw input, which carries the token.
-		return nil, errz.Errorf("invalid Databricks location: not a URL")
+		return nil, invalid("not a URL")
 	}
 
 	c := &Config{u: u}
-	if u.Scheme != scheme {
-		return nil, errz.Errorf("invalid Databricks location: scheme must be %q: %s", scheme, c)
-	}
-	if u.Fragment != "" || strings.Contains(loc, "#") {
-		return nil, errz.Errorf("invalid Databricks location: has a fragment: %s", c)
-	}
-	if u.User == nil || u.User.Username() != "token" {
-		return nil, errz.Errorf("invalid Databricks location: user must be %q: %s", "token", c)
+	switch {
+	case u.Scheme != scheme:
+		return nil, invalid("scheme must be " + scheme + "://")
+	case u.Opaque != "":
+		return nil, invalid("must be of the form " + scheme + "://token:<token>@<host>:<port>/<path>")
+	case u.Fragment != "" || strings.Contains(loc, "#"):
+		return nil, invalid("has a fragment")
+	case u.User == nil || u.User.Username() != "token":
+		return nil, invalid("user must be \"token\"")
 	}
 	c.Token, _ = u.User.Password()
-	if c.Token == "" {
-		return nil, errz.Errorf("invalid Databricks location: no access token: %s", c)
-	}
 	c.Host = u.Hostname()
-	if c.Host == "" {
-		return nil, errz.Errorf("invalid Databricks location: no host: %s", c)
-	}
-	if u.Port() == "" {
-		return nil, errz.Errorf("invalid Databricks location: no port: %s", c)
+	switch {
+	case c.Token == "":
+		return nil, invalid("no access token")
+	case c.Host == "":
+		return nil, invalid("no host")
+	case u.Port() == "":
+		return nil, invalid("no port")
 	}
 	if _, err = strconv.Atoi(u.Port()); err != nil {
-		return nil, errz.Errorf("invalid Databricks location: invalid port: %s", c)
+		return nil, invalid("invalid port")
 	}
 
 	c.HTTPPath = u.Path
 	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(segs) != 4 || segs[0] != "sql" || segs[1] != "1.0" ||
 		(segs[2] != "warehouses" && segs[2] != "endpoints") || segs[3] == "" {
-		return nil, errz.Errorf(
-			"invalid Databricks location: path must be /sql/1.0/warehouses/<id>: %s", c,
-		)
+		return nil, invalid("path must be /sql/1.0/warehouses/<id>")
 	}
 	c.WarehouseID = segs[3]
 
-	if c.Catalog = u.Query().Get("catalog"); c.Catalog != "" {
+	// URL.Query silently drops malformed pairs, which would turn a mistyped
+	// pinned catalog into a per-run catalog.
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, invalid("malformed query string")
+	}
+	if c.Catalog = q.Get("catalog"); c.Catalog != "" {
 		if err = validatePinnedCatalog(c.Catalog); err != nil {
-			return nil, err
+			return nil, errz.New(c.Redact(err.Error()))
 		}
 	}
 
@@ -193,6 +204,18 @@ func (c *Config) String() string {
 		}
 	}
 	return c.Redact(u.String())
+}
+
+// GoString returns the location with the access token redacted, so that %#v
+// never prints the token.
+func (c *Config) GoString() string {
+	return c.String()
+}
+
+// LogValue implements slog.LogValuer, logging the location with the access
+// token redacted.
+func (c *Config) LogValue() slog.Value {
+	return slog.StringValue(c.String())
 }
 
 // ValidateCatalogName returns an error unless name matches the naming rule

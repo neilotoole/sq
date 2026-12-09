@@ -27,7 +27,7 @@ type backend interface {
 	createCatalog(ctx context.Context, name, comment string) error
 	setComment(ctx context.Context, name, comment string) error
 	deleteCatalog(ctx context.Context, name string) error
-	exec(ctx context.Context, catalog, schema, stmt string) ([][]*string, error)
+	exec(ctx context.Context, catalog, schema, stmt string, onFail func()) ([][]*string, error)
 }
 
 // Fixture builds and manages Sakila catalogs in one Databricks workspace.
@@ -153,23 +153,33 @@ func (f *Fixture) Ensure(ctx context.Context) (catalog, schema string, err error
 
 // ensureLocked implements Ensure's state machine, with the lock held.
 func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
-	waitUntil := f.now().Add(f.lockTimeout)
+	// Waiting for another process's build, including each catalog read, is
+	// bounded by the lock timeout.
+	wctx, cancel := context.WithTimeout(ctx, f.lockTimeout)
+	defer cancel()
+	createRaces := 0
 	for {
-		info, err := f.be.getCatalog(ctx, name)
+		info, err := f.be.getCatalog(wctx, name)
 		if err != nil {
+			if wctx.Err() != nil && ctx.Err() == nil {
+				return errz.Errorf("catalog {%s} is still being built by another process after %s",
+					name, f.lockTimeout)
+			}
 			return err
 		}
 
 		if info == nil {
-			err = f.be.createCatalog(ctx, name, buildingComment(f.now()))
-			if errors.Is(err, errCatalogExists) {
-				// Another process created it between the read and the create.
-				continue
-			}
-			if err != nil {
+			created, err := f.createAndBuild(ctx, name)
+			if created {
 				return err
 			}
-			return f.build(ctx, name)
+			// Another process created it between the read and the create:
+			// read it again, once. A catalog that keeps reading as missing
+			// but cannot be created is not visible to this token.
+			if createRaces++; createRaces > 1 {
+				return errz.Errorf("catalog {%s} exists but cannot be read", name)
+			}
+			continue
 		}
 
 		m := parseMarker(info.Comment)
@@ -187,13 +197,20 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 				return errz.Errorf("catalog {%s} is an abandoned build: building since %s (%s ago)",
 					name, m.since.Format(time.RFC3339), age.Round(time.Second))
 			}
-			if f.now().After(waitUntil) {
-				return errz.Errorf("catalog {%s} is still being built by another process after %s",
-					name, f.lockTimeout)
+			if strings.HasPrefix(name, runCatalogPref) {
+				// A run catalog is built only on this host, and this process
+				// holds the host's lock: nobody is building it, so the build
+				// failed or was interrupted.
+				return errz.Errorf("catalog {%s}: build failed or was interrupted (building since %s)",
+					name, m.since.Format(time.RFC3339))
 			}
 			select {
-			case <-ctx.Done():
-				return errz.Err(ctx.Err())
+			case <-wctx.Done():
+				if ctx.Err() != nil {
+					return errz.Err(ctx.Err())
+				}
+				return errz.Errorf("catalog {%s} is still being built by another process after %s",
+					name, f.lockTimeout)
 			case <-time.After(f.pollEvery):
 			}
 
@@ -203,23 +220,40 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 	}
 }
 
-// build runs the build stages in catalog name, which this process has just
-// created with a building marker, then verifies it and marks it complete.
-// On failure, the catalog stays marked as building.
-func (f *Fixture) build(ctx context.Context, name string) error {
+// createAndBuild creates catalog name with a building marker and builds it,
+// all under the build deadline. It reports created false, with a nil error,
+// if the catalog already exists.
+func (f *Fixture) createAndBuild(ctx context.Context, name string) (created bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, f.buildTimeout)
 	defer cancel()
 
+	comment := buildingComment(f.now())
+	err = f.be.createCatalog(ctx, name, comment)
+	if errors.Is(err, errCatalogExists) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	return true, f.build(ctx, name, comment)
+}
+
+// build runs the build stages in catalog name, which this process has just
+// created with the building marker comment, then verifies it and marks it
+// complete. On failure, the catalog stays marked as building.
+func (f *Fixture) build(ctx context.Context, name, comment string) error {
+	// The catalog must be the one this build created: its exact marker, and
+	// a known creation time, which identifies it from here on.
 	info, err := f.be.getCatalog(ctx, name)
 	if err != nil {
 		return err
 	}
-	if info == nil {
-		return errz.Errorf("catalog {%s} disappeared after it was created", name)
+	if info == nil || info.Comment != comment || info.CreatedAt.IsZero() {
+		return errz.Errorf("catalog {%s} was replaced or changed after it was created", name)
 	}
 	identity := info.CreatedAt
 
-	if _, err = f.be.exec(ctx, name, "", "CREATE SCHEMA "+Schema); err != nil {
+	if _, err = f.be.exec(ctx, name, "", "CREATE SCHEMA "+Schema, nil); err != nil {
 		return errz.Wrapf(err, "catalog {%s}: create schema", name)
 	}
 
@@ -232,7 +266,7 @@ func (f *Fixture) build(ctx context.Context, name string) error {
 		{name: "data", run: func() error { return f.runParallel(ctx, name, st.data) }},
 		{name: "constraints", run: func() error { return f.runConstraints(ctx, name, st.constraints) }},
 		{name: "views", run: func() error { return f.runParallel(ctx, name, st.views) }},
-		{name: "verify", run: func() error { return f.verify(ctx, name, identity) }},
+		{name: "verify", run: func() error { return f.verify(ctx, name, comment, identity) }},
 	}
 	for _, step := range steps {
 		if err = step.run(); err != nil {
@@ -243,64 +277,109 @@ func (f *Fixture) build(ctx context.Context, name string) error {
 	return f.markComplete(ctx, name)
 }
 
-// runParallel runs stmts in catalog name, f.parallelism at a time. After a
-// failure, no further statement is submitted.
+// runParallel runs stmts in catalog name, f.parallelism at a time.
 func (f *Fixture) runParallel(ctx context.Context, name string, stmts []stmt) error {
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(f.parallelism)
-	for _, s := range stmts {
-		if gctx.Err() != nil {
-			break
-		}
-		g.Go(func() error {
-			return f.execStmt(gctx, name, s)
-		})
+	groups := make([][]stmt, len(stmts))
+	for i, s := range stmts {
+		groups[i] = []stmt{s}
 	}
-	return g.Wait()
+	return f.runGroups(ctx, name, groups)
 }
 
 // runConstraints runs the constraint statements of each table one after
 // another, and different tables in parallel: several ALTER TABLE statements
 // on one Delta table at once can fail with concurrent metadata changes.
 func (f *Fixture) runConstraints(ctx context.Context, name string, byTable map[string][]stmt) error {
+	var groups [][]stmt
+	for _, tbl := range slices.Sorted(maps.Keys(byTable)) {
+		groups = append(groups, byTable[tbl])
+	}
+	return f.runGroups(ctx, name, groups)
+}
+
+// runGroups runs groups of statements in catalog name: a group's statements
+// one after another, groups f.parallelism at a time. The first failure
+// stops scheduling at once, before the failed statement's cleanup finishes,
+// and cancels the statements still running. The returned error is the first
+// failure, joined with any statement that could not be confirmed finished
+// after it was cancelled.
+func (f *Fixture) runGroups(ctx context.Context, name string, groups [][]stmt) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(f.parallelism)
-	for _, tbl := range slices.Sorted(maps.Keys(byTable)) {
-		if gctx.Err() != nil {
+	sctx, stop := context.WithCancel(gctx)
+	defer stop()
+
+	// The failure that stopped the stage. Statements cancelled because of
+	// it fail with context.Canceled, possibly before it is returned, so
+	// errgroup's first error is not necessarily the cause.
+	var (
+		mu       sync.Mutex
+		cause    error
+		cleanups []error
+	)
+	for _, group := range groups {
+		if sctx.Err() != nil {
 			break
 		}
 		g.Go(func() error {
-			for _, s := range byTable[tbl] {
-				if err := f.execStmt(gctx, name, s); err != nil {
-					return err
+			for _, s := range group {
+				err := f.execStmt(sctx, name, s, stop)
+				if err == nil {
+					continue
 				}
+				mu.Lock()
+				if cause == nil && !errors.Is(err, context.Canceled) {
+					cause = err
+				}
+				if errors.Is(err, errCleanupFailed) {
+					cleanups = append(cleanups, err)
+				}
+				mu.Unlock()
+				return err
 			}
 			return nil
 		})
 	}
-	return g.Wait()
+
+	err := g.Wait()
+	if err == nil {
+		return nil
+	}
+	if cause == nil {
+		cause = err
+	}
+	errs := []error{cause}
+	for _, c := range cleanups {
+		if c != cause { //nolint:errorlint // Identity: skip the error already first.
+			errs = append(errs, c)
+		}
+	}
+	return errors.Join(errs...)
 }
 
-// execStmt runs s in catalog name. It submits nothing if ctx is done.
-func (f *Fixture) execStmt(ctx context.Context, name string, s stmt) error {
+// execStmt runs s in catalog name. It submits nothing if ctx is done, and
+// calls onFail as soon as s fails, before its cleanup.
+func (f *Fixture) execStmt(ctx context.Context, name string, s stmt, onFail func()) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := f.be.exec(ctx, name, Schema, s.SQL); err != nil {
+	if _, err := f.be.exec(ctx, name, Schema, s.SQL, onFail); err != nil {
+		onFail()
 		return errz.Wrapf(err, "%s", s)
 	}
 	return nil
 }
 
 // verify checks that every table has the row count the data file records,
-// and that the catalog is still the one this build created.
-func (f *Fixture) verify(ctx context.Context, name string, identity time.Time) error {
+// and that the catalog is still the one this build created, with its
+// building marker.
+func (f *Fixture) verify(ctx context.Context, name, comment string, identity time.Time) error {
 	tables := slices.Sorted(maps.Keys(f.stages.expectedRows))
 	parts := make([]string, len(tables))
 	for i, tbl := range tables {
 		parts[i] = "SELECT '" + tbl + "', count(*) FROM " + tbl
 	}
-	rows, err := f.be.exec(ctx, name, Schema, strings.Join(parts, " UNION ALL "))
+	rows, err := f.be.exec(ctx, name, Schema, strings.Join(parts, " UNION ALL "), nil)
 	if err != nil {
 		return err
 	}
@@ -322,8 +401,8 @@ func (f *Fixture) verify(ctx context.Context, name string, identity time.Time) e
 	if err != nil {
 		return err
 	}
-	if info == nil || !info.CreatedAt.Equal(identity) {
-		return errz.New("catalog was replaced during the build")
+	if info == nil || !info.CreatedAt.Equal(identity) || info.Comment != comment {
+		return errz.New("catalog was replaced or changed during the build")
 	}
 	return nil
 }
@@ -347,6 +426,16 @@ func (f *Fixture) markComplete(ctx context.Context, name string) error {
 	return errz.Wrapf(err, "catalog {%s}: mark complete", name)
 }
 
+// Query runs q, a statement that returns a small result (a single result
+// chunk), in schema sakila of catalog, and returns its rows. A NULL value is
+// nil.
+func (f *Fixture) Query(ctx context.Context, catalog, q string) ([][]*string, error) {
+	if err := ValidateCatalogName(catalog); err != nil {
+		return nil, err
+	}
+	return f.be.exec(ctx, catalog, Schema, q, nil)
+}
+
 // Sweep deletes run catalogs (named sq_test_run_*, with the fixture's
 // marker) created more than olderThan ago, except those named in exclude,
 // and returns the names it deleted. Catalogs that are not the fixture's are
@@ -362,7 +451,7 @@ func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ..
 	for _, info := range infos {
 		if !strings.HasPrefix(info.Name, runCatalogPref) || slices.Contains(exclude, info.Name) ||
 			ValidateCatalogName(info.Name) != nil || parseMarker(info.Comment).state == markerNone ||
-			f.now().Sub(info.CreatedAt) < olderThan {
+			info.CreatedAt.IsZero() || f.now().Sub(info.CreatedAt) < olderThan {
 			continue
 		}
 

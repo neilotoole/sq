@@ -32,11 +32,18 @@ import (
 // already exists.
 var errCatalogExists = errors.New("catalog already exists")
 
+// errCleanupFailed is in the chain of an error from client.exec when a
+// statement could not be confirmed finished after it was cancelled.
+var errCleanupFailed = errors.New("statement cleanup failed")
+
 // Statement states reported by the Statement Execution API.
 const (
 	statePending   = "PENDING"
 	stateRunning   = "RUNNING"
 	stateSucceeded = "SUCCEEDED"
+	stateFailed    = "FAILED"
+	stateCanceled  = "CANCELED"
+	stateClosed    = "CLOSED"
 )
 
 // catalogInfo is the part of a Unity Catalog catalog the fixture uses.
@@ -73,6 +80,12 @@ func newClient(cfg *Config, hc *http.Client) *client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 2 * time.Minute}
 	}
+	// Never follow redirects: a 307 or 308 would replay a statement
+	// submission, and a redirect could send the token elsewhere. A redirect
+	// is returned as an error response instead.
+	hc2 := *hc
+	hc2.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	hc = &hc2
 	return &client{
 		cfg:           cfg,
 		hc:            hc,
@@ -145,9 +158,21 @@ func (e *stmtError) Error() string {
 	return s
 }
 
-// isFinal reports whether a statement state is final.
+// isActive reports whether a statement state means the statement may still
+// run.
+func isActive(state string) bool {
+	return state == statePending || state == stateRunning
+}
+
+// isFinal reports whether a statement state is one of the explicit final
+// states. A missing or unknown state is neither active nor final.
 func isFinal(state string) bool {
-	return state != statePending && state != stateRunning
+	switch state {
+	case stateSucceeded, stateFailed, stateCanceled, stateClosed:
+		return true
+	default:
+		return false
+	}
 }
 
 // exec runs stmt and returns the rows of its first result chunk. A result
@@ -158,9 +183,12 @@ func isFinal(state string) bool {
 // If ctx is already done, exec returns its error without submitting. The
 // statement is submitted once, never retried, under a context detached from
 // ctx, so that cancelling ctx cannot discard the statement ID. If ctx is
-// done, or polling fails, after the statement was accepted, exec cancels
-// the statement and waits for it to reach a final state before returning.
-func (c *client) exec(ctx context.Context, catalog, schema, stmt string) ([][]*string, error) {
+// done, or polling fails, or the statement reports an unknown state, after
+// the statement was accepted, exec cancels the statement and waits for it to
+// reach a final state before returning. For a failure other than ctx being
+// done, exec calls onFail (if non-nil) before that wait, so that the caller
+// can stop scheduling sibling statements at once.
+func (c *client) exec(ctx context.Context, catalog, schema, stmt string, onFail func()) ([][]*string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -192,7 +220,17 @@ func (c *client) exec(ctx context.Context, catalog, schema, stmt string) ([][]*s
 	}
 
 	id := resp.StatementID
+	fail := func(cause error) error {
+		if onFail != nil {
+			onFail()
+		}
+		return c.abort(id, cause)
+	}
 	for !isFinal(resp.Status.State) {
+		if !isActive(resp.Status.State) {
+			return nil, fail(errz.Errorf("statement %s: unknown state {%s}", id,
+				c.cfg.Redact(resp.Status.State)))
+		}
 		select {
 		case <-ctx.Done():
 			return nil, c.abort(id, ctx.Err())
@@ -203,7 +241,7 @@ func (c *client) exec(ctx context.Context, catalog, schema, stmt string) ([][]*s
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, c.abort(id, ctxErr)
 			}
-			return nil, c.abort(id, errz.Wrapf(err, "poll statement %s", id))
+			return nil, fail(errz.Wrapf(err, "poll statement %s", id))
 		}
 	}
 
@@ -213,9 +251,9 @@ func (c *client) exec(ctx context.Context, catalog, schema, stmt string) ([][]*s
 // result returns the rows of a statement in a final state.
 func (c *client) result(resp *stmtResponse) ([][]*string, error) {
 	if resp.Status.State != stateSucceeded {
-		e := &stmtError{ID: resp.StatementID, State: resp.Status.State}
+		e := &stmtError{ID: c.cfg.Redact(resp.StatementID), State: c.cfg.Redact(resp.Status.State)}
 		if resp.Status.Error != nil {
-			e.Code = resp.Status.Error.Code
+			e.Code = c.cfg.Redact(resp.Status.Error.Code)
 			e.Message = c.cfg.Redact(resp.Status.Error.Message)
 		}
 		return nil, errz.Err(e)
@@ -242,18 +280,19 @@ func (c *client) abort(id string, cause error) error {
 		cancelErr = err
 	}
 
-	var resp stmtResponse
 	for {
-		if err := c.get(ctx, "/api/2.0/sql/statements/"+id, &resp); err == nil && isFinal(resp.Status.State) {
+		var resp stmtResponse
+		err := c.get(ctx, "/api/2.0/sql/statements/"+id, &resp)
+		if (err == nil && isFinal(resp.Status.State)) || isStatementGone(err) {
 			return cause
 		}
 		select {
 		case <-ctx.Done():
+			detail := "still running after cancel"
 			if cancelErr != nil {
-				return errz.Wrapf(cause, "statement %s: cleanup failed: cancel: %s", id,
-					c.cfg.Redact(cancelErr.Error()))
+				detail = "cancel: " + c.cfg.Redact(cancelErr.Error())
 			}
-			return errz.Wrapf(cause, "statement %s: cleanup failed: still running after cancel", id)
+			return errors.Join(cause, errz.Wrapf(errCleanupFailed, "statement %s: %s", id, detail))
 		case <-time.After(c.pollEvery):
 		}
 	}
@@ -267,7 +306,7 @@ func (c *client) getCatalog(ctx context.Context, name string) (*catalogInfo, err
 
 	var resp catalogResponse
 	err := c.get(ctx, "/api/2.1/unity-catalog/catalogs/"+name, &resp)
-	if isNotFound(err) {
+	if isCatalogNotFound(err) {
 		return nil, nil //nolint:nilnil // Missing is not an error.
 	}
 	if err != nil {
@@ -284,12 +323,14 @@ type catalogResponse struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
+// info returns r as a catalogInfo. A missing or invalid created_at gives a
+// zero CreatedAt, which the fixture treats as unknown, never as old.
 func (r catalogResponse) info() catalogInfo {
-	return catalogInfo{
-		Name:      r.Name,
-		Comment:   r.Comment,
-		CreatedAt: time.UnixMilli(r.CreatedAt).UTC(),
+	info := catalogInfo{Name: r.Name, Comment: r.Comment}
+	if r.CreatedAt > 0 {
+		info.CreatedAt = time.UnixMilli(r.CreatedAt).UTC()
 	}
+	return info
 }
 
 // listCatalogs returns every catalog in the metastore, following
@@ -327,7 +368,7 @@ func (c *client) createCatalog(ctx context.Context, name, comment string) error 
 	if err := ValidateCatalogName(name); err != nil {
 		return err
 	}
-	_, err := c.exec(ctx, "", "", "CREATE CATALOG "+name+" COMMENT "+quote(comment))
+	_, err := c.exec(ctx, "", "", "CREATE CATALOG "+name+" COMMENT "+quote(comment), nil)
 	if err != nil {
 		var se *stmtError
 		if errors.As(err, &se) && strings.Contains(se.Message, "[CATALOG_ALREADY_EXISTS]") {
@@ -343,7 +384,7 @@ func (c *client) setComment(ctx context.Context, name, comment string) error {
 	if err := ValidateCatalogName(name); err != nil {
 		return err
 	}
-	if _, err := c.exec(ctx, "", "", "COMMENT ON CATALOG "+name+" IS "+quote(comment)); err != nil {
+	if _, err := c.exec(ctx, "", "", "COMMENT ON CATALOG "+name+" IS "+quote(comment), nil); err != nil {
 		return errz.Wrapf(err, "set comment of catalog {%s}", name)
 	}
 	return nil
@@ -356,7 +397,7 @@ func (c *client) deleteCatalog(ctx context.Context, name string) error {
 		return err
 	}
 	err := c.do(ctx, http.MethodDelete, "/api/2.1/unity-catalog/catalogs/"+name+"?force=true", nil, nil)
-	if err != nil && !isNotFound(err) {
+	if err != nil && !isCatalogNotFound(err) {
 		return errz.Wrapf(err, "delete catalog {%s}", name)
 	}
 	return nil
@@ -370,10 +411,17 @@ func quote(s string) string {
 	return "'" + s + "'"
 }
 
-// isNotFound reports whether err is an HTTP 404 from the API.
-func isNotFound(err error) bool {
-	var ae *apiError
-	return errors.As(err, &ae) && ae.Status == http.StatusNotFound
+// isCatalogNotFound reports whether err says the catalog does not exist. Any
+// other 404 (a wrong endpoint, a disabled feature) is a real error.
+func isCatalogNotFound(err error) bool {
+	ae, ok := errors.AsType[*apiError](err)
+	return ok && ae.Status == http.StatusNotFound && ae.Code == "CATALOG_DOES_NOT_EXIST"
+}
+
+// isStatementGone reports whether err says the statement no longer exists.
+func isStatementGone(err error) bool {
+	ae, ok := errors.AsType[*apiError](err)
+	return ok && ae.Status == http.StatusNotFound
 }
 
 // get performs a GET, retrying on network errors and on HTTP 429 and 5xx.
@@ -395,8 +443,7 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 
 // retryable reports whether a failed GET may be retried.
 func retryable(err error) bool {
-	var ae *apiError
-	if errors.As(err, &ae) {
+	if ae, ok := errors.AsType[*apiError](err); ok {
 		return ae.Status == http.StatusTooManyRequests || ae.Status >= http.StatusInternalServerError
 	}
 	return true

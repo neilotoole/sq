@@ -29,7 +29,7 @@ ALTER TABLE film ADD CONSTRAINT fk_film_language
 ALTER TABLE film ADD CONSTRAINT fk_film_language_original
   FOREIGN KEY (original_language_id) REFERENCES language (language_id);
 ALTER TABLE film ADD CONSTRAINT CHECK_special_rating
-  CHECK (rating IN ('G', 'PG', 'PG-13', 'R', 'NC-17'));
+  CHECK (rating IS NULL OR rating IN ('G', 'PG', 'PG-13', 'R', 'NC-17'));
 ALTER TABLE film ADD CONSTRAINT CHECK_special_features
   CHECK (special_features IS NULL OR forall(special_features,
     x -> x IN ('Trailers', 'Commentaries', 'Deleted Scenes', 'Behind the Scenes')));

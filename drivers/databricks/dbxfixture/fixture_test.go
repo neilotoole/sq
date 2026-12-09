@@ -37,6 +37,17 @@ type fakeBackend struct {
 	setCommentErr error
 	createdAt     time.Time
 
+	// setCommentNoApply makes setComment fail without applying the comment.
+	setCommentNoApply bool
+
+	// ignoreCtx makes exec submit even when its ctx is done, unlike the real
+	// client, so that tests see the fixture's own scheduling checks.
+	ignoreCtx bool
+
+	// existsButHidden makes createCatalog report that the catalog exists
+	// while getCatalog keeps reporting it missing.
+	existsButHidden bool
+
 	tableInflight map[string]int
 	calls         []string
 	gets          int
@@ -112,7 +123,7 @@ func (b *fakeBackend) createCatalog(_ context.Context, name, comment string) err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, ok := b.catalogs[name]; ok {
+	if _, ok := b.catalogs[name]; ok || b.existsButHidden {
 		return errCatalogExists
 	}
 	b.catalogs[name] = &catalogInfo{Name: name, Comment: comment, CreatedAt: b.createdAt}
@@ -123,7 +134,7 @@ func (b *fakeBackend) setComment(_ context.Context, name, comment string) error 
 	b.record("comment " + name + " " + comment)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if info, ok := b.catalogs[name]; ok {
+	if info, ok := b.catalogs[name]; ok && !b.setCommentNoApply {
 		info.Comment = comment
 	}
 	return b.setCommentErr
@@ -137,8 +148,8 @@ func (b *fakeBackend) deleteCatalog(_ context.Context, name string) error {
 	return nil
 }
 
-func (b *fakeBackend) exec(ctx context.Context, _, _, stmt string) ([][]*string, error) {
-	if err := ctx.Err(); err != nil {
+func (b *fakeBackend) exec(ctx context.Context, _, _, stmt string, _ func()) ([][]*string, error) {
+	if err := ctx.Err(); err != nil && !b.ignoreCtx {
 		return nil, err // As the real client: nothing is submitted.
 	}
 	b.submits.Add(1)
@@ -337,6 +348,7 @@ func TestEnsureCreateRace(t *testing.T) {
 
 func TestEnsureStatementFailure(t *testing.T) {
 	be := newFakeBackend()
+	be.ignoreCtx = true
 	f := newTestFixture(t, be)
 	var inserts atomic.Int32
 	be.execHook = func(ctx context.Context, stmt string) error {
@@ -347,7 +359,7 @@ func TestEnsureStatementFailure(t *testing.T) {
 			return errors.New("quota exceeded")
 		}
 		<-ctx.Done() // The others are held until the failure cancels them.
-		return ctx.Err()
+		return errors.New("cancelled by sibling failure")
 	}
 
 	_, _, err := f.Ensure(context.Background())
@@ -402,8 +414,28 @@ func TestEnsureVerifyFailures(t *testing.T) {
 		}
 
 		_, _, err := f.Ensure(context.Background())
-		require.ErrorContains(t, err, "replaced during the build")
+		require.ErrorContains(t, err, "replaced or changed during the build")
 	})
+}
+
+func TestEnsureReplacedBeforeBuild(t *testing.T) {
+	be := newFakeBackend()
+	f := newTestFixture(t, be)
+	// Someone replaces the new catalog with an unmarked one before the
+	// build reads it back.
+	be.onGet = func(name string, n int) {
+		if n == 2 {
+			be.mu.Lock()
+			be.catalogs[name].Comment = "made by hand"
+			be.mu.Unlock()
+		}
+	}
+
+	_, _, err := f.Ensure(context.Background())
+	require.ErrorContains(t, err, "replaced or changed after it was created")
+	for _, call := range be.callLog() {
+		require.NotContains(t, call, "exec", "nothing may be built into a replaced catalog")
+	}
 }
 
 func TestEnsureMarkCompleteReconciles(t *testing.T) {
@@ -413,6 +445,50 @@ func TestEnsureMarkCompleteReconciles(t *testing.T) {
 
 	_, _, err := f.Ensure(context.Background())
 	require.NoError(t, err)
+
+	be = newFakeBackend()
+	f = newTestFixture(t, be)
+	be.setCommentErr = errors.New("write failed")
+	be.setCommentNoApply = true
+
+	_, _, err = f.Ensure(context.Background())
+	require.ErrorContains(t, err, "write failed")
+	require.Equal(t, markerBuilding, parseMarker(be.catalogs[testCatalog].Comment).state)
+}
+
+func TestEnsureRunCatalogBuildingFailsFast(t *testing.T) {
+	be := newFakeBackend()
+	cfg, err := ParseLocation(testLoc + "?catalog=sq_test_run_gh1_1")
+	require.NoError(t, err)
+	f, err := newFixture(cfg, be)
+	require.NoError(t, err)
+	f.lockDir = tu.TempDir(t)
+	f.log = slog.New(slog.DiscardHandler)
+	be.catalogs["sq_test_run_gh1_1"] = &catalogInfo{
+		Name: "sq_test_run_gh1_1", Comment: buildingComment(time.Now()), CreatedAt: be.createdAt,
+	}
+
+	start := time.Now()
+	_, _, err = f.Ensure(context.Background())
+	require.ErrorContains(t, err, "build failed or was interrupted")
+	require.Less(t, time.Since(start), time.Second, "a dead run catalog must not be waited for")
+	require.Empty(t, be.mutations())
+}
+
+func TestEnsureCreateLoopBounded(t *testing.T) {
+	be := newFakeBackend()
+	be.existsButHidden = true
+	f := newTestFixture(t, be)
+
+	_, _, err := f.Ensure(context.Background())
+	require.ErrorContains(t, err, "exists but cannot be read")
+	var creates int
+	for _, call := range be.callLog() {
+		if strings.HasPrefix(call, "create ") {
+			creates++
+		}
+	}
+	require.Equal(t, 2, creates)
 }
 
 func TestEnsureTwoFixturesShareBuild(t *testing.T) {
@@ -465,6 +541,12 @@ func TestSweep(t *testing.T) {
 	require.Contains(t, be.catalogs, "sq_test_run_aaaa_4")
 	require.Contains(t, be.catalogs, "sq_test_run_aaaa_5")
 	require.Contains(t, be.catalogs, "sq_test_dev_neil")
+
+	// A catalog with no known creation time is never swept.
+	be.catalogs["sq_test_run_aaaa_7"] = &catalogInfo{Name: "sq_test_run_aaaa_7", Comment: ours}
+	deleted, err = f.Sweep(context.Background(), 6*time.Hour)
+	require.NoError(t, err)
+	require.NotContains(t, deleted, "sq_test_run_aaaa_7")
 
 	// A catalog replaced between the listing and the delete is kept.
 	be.catalogs["sq_test_run_aaaa_6"] = &catalogInfo{Name: "sq_test_run_aaaa_6", Comment: ours, CreatedAt: old}

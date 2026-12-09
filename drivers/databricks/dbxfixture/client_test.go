@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,7 +140,7 @@ func TestExecSucceeded(t *testing.T) {
 	}}
 	c := newTestClient(t, api)
 
-	rows, err := c.exec(context.Background(), "", "", "SELECT 1, NULL")
+	rows, err := c.exec(context.Background(), "", "", "SELECT 1, NULL", nil)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "1", *rows[0][0])
@@ -152,7 +153,7 @@ func TestExecPreCancelledDoesNotSubmit(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := c.exec(ctx, "", "", "SELECT 1")
+	_, err := c.exec(ctx, "", "", "SELECT 1", nil)
 	require.ErrorIs(t, err, context.Canceled)
 	submits, _ := api.counts()
 	require.Equal(t, 0, submits)
@@ -174,7 +175,7 @@ func TestExecFailedStates(t *testing.T) {
 			}}
 			c := newTestClient(t, api)
 
-			_, err := c.exec(context.Background(), "", "", "SELECT 1")
+			_, err := c.exec(context.Background(), "", "", "SELECT 1", nil)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), state)
 			require.Contains(t, err.Error(), "[SOME_ERROR] it broke")
@@ -197,7 +198,7 @@ func TestExecPollsUntilFinal(t *testing.T) {
 	}
 	c := newTestClient(t, api)
 
-	rows, err := c.exec(context.Background(), "", "", "SELECT 'ok'")
+	rows, err := c.exec(context.Background(), "", "", "SELECT 'ok'", nil)
 	require.NoError(t, err)
 	require.Equal(t, "ok", *rows[0][0])
 	_, cancels := api.counts()
@@ -212,7 +213,7 @@ func TestExecMultiChunkIsError(t *testing.T) {
 	}}
 	c := newTestClient(t, api)
 
-	_, err := c.exec(context.Background(), "", "", "SELECT * FROM big")
+	_, err := c.exec(context.Background(), "", "", "SELECT * FROM big", nil)
 	require.ErrorContains(t, err, "more than one chunk")
 }
 
@@ -226,7 +227,7 @@ func TestExecSubmitNotRetried(t *testing.T) {
 	}}
 	c := newTestClient(t, api)
 
-	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)")
+	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)", nil)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), testToken)
 	submits, _ := api.counts()
@@ -252,7 +253,7 @@ func TestExecCancelDuringHeldSubmit(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		close(release)
 	}()
-	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)")
+	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", nil)
 	require.ErrorIs(t, err, context.Canceled)
 	_, cancels := api.counts()
 	require.Equal(t, []string{"held"}, cancels)
@@ -285,7 +286,7 @@ func TestExecCancelDuringPolling(t *testing.T) {
 	}
 	c := newTestClient(t, api)
 
-	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)")
+	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", nil)
 	require.ErrorIs(t, err, context.Canceled)
 	_, cancels := api.counts()
 	require.Equal(t, []string{"s2"}, cancels)
@@ -314,7 +315,7 @@ func TestExecPollFailureCancels(t *testing.T) {
 	}
 	c := newTestClient(t, api)
 
-	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)")
+	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)", nil)
 	require.ErrorContains(t, err, "poll statement s3")
 	_, cancels := api.counts()
 	require.Equal(t, []string{"s3"}, cancels)
@@ -335,9 +336,72 @@ func TestExecDrainTimeout(t *testing.T) {
 	}
 	c := newTestClient(t, api)
 
-	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)")
+	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", nil)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "cleanup failed")
+}
+
+func TestExecUnknownStateCancels(t *testing.T) {
+	var failed atomic.Bool
+	var cancelled atomic.Bool
+	api := &fakeAPI{
+		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
+			writeJSON(w, http.StatusOK, stmtJSON("s4", "", nil)) // No state.
+		},
+		onPoll: func(id string, _ int) map[string]any {
+			if cancelled.Load() {
+				return stmtJSON(id, "CANCELED", nil)
+			}
+			return map[string]any{} // An empty status is not final.
+		},
+		onCancel: func(string) { cancelled.Store(true) },
+	}
+	c := newTestClient(t, api)
+
+	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)", func() { failed.Store(true) })
+	require.ErrorContains(t, err, "unknown state")
+	require.True(t, failed.Load(), "onFail must be called before the cleanup")
+	_, cancels := api.counts()
+	require.Equal(t, []string{"s4"}, cancels)
+}
+
+func TestExecStatementGoneDuringCleanup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	api := &fakeAPI{
+		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
+			writeJSON(w, http.StatusOK, stmtJSON("s5", statePending, nil))
+		},
+		onPoll: func(_ string, n int) map[string]any {
+			if n == 1 {
+				cancel()
+				return stmtJSON("s5", stateRunning, nil)
+			}
+			return map[string]any{"_status": http.StatusNotFound, "error_code": "NOT_FOUND"}
+		},
+	}
+	c := newTestClient(t, api)
+
+	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, errCleanupFailed, "a statement that is gone is finished")
+}
+
+func TestNoRedirects(t *testing.T) {
+	var submits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/2.0/sql/statements", func(w http.ResponseWriter, r *http.Request) {
+		submits.Add(1)
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
+		submits.Add(1)
+		writeJSON(w, http.StatusOK, stmtJSON("s1", stateSucceeded, nil))
+	})
+	c := newTestClient(t, mux)
+
+	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)", nil)
+	require.ErrorContains(t, err, "HTTP 307")
+	require.Equal(t, int32(1), submits.Load(), "a redirect must not replay the submission")
 }
 
 func TestCatalogAPI(t *testing.T) {
@@ -362,6 +426,10 @@ func TestCatalogAPI(t *testing.T) {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"name": "sq_test_present", "comment": "sq test fixture: complete sha256=3fa9c2e1",
 				"created_at": int64(1796804882151),
+			})
+		case path == "/sq_test_wrong_404":
+			writeJSON(w, http.StatusNotFound, map[string]any{
+				"error_code": "ENDPOINT_NOT_FOUND", "message": "no such endpoint",
 			})
 		case r.Method == http.MethodDelete && path == "/sq_test_present":
 			require.Equal(t, "true", r.URL.Query().Get("force"))
@@ -395,6 +463,10 @@ func TestCatalogAPI(t *testing.T) {
 	require.NoError(t, c.deleteCatalog(ctx, "sq_test_present"))
 	require.NoError(t, c.deleteCatalog(ctx, "sq_test_missing"))
 
+	_, err = c.getCatalog(ctx, "sq_test_wrong_404")
+	require.ErrorContains(t, err, "ENDPOINT_NOT_FOUND", "only CATALOG_DOES_NOT_EXIST means missing")
+	require.Error(t, c.deleteCatalog(ctx, "sq_test_wrong_404"))
+
 	_, err = c.getCatalog(ctx, "workspace")
 	require.Error(t, err)
 	require.Error(t, c.deleteCatalog(ctx, "workspace"))
@@ -425,7 +497,7 @@ func TestAuthHeaderEchoRedacted(t *testing.T) {
 	})
 	c := newTestClient(t, api)
 
-	_, err := c.exec(context.Background(), "", "", "SELECT 1")
+	_, err := c.exec(context.Background(), "", "", "SELECT 1", nil)
 	require.Error(t, err)
 	require.NotContains(t, fmt.Sprintf("%+v", err), testToken)
 

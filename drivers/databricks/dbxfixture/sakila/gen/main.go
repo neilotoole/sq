@@ -45,6 +45,9 @@ func main() {
 }
 
 func run(ctx context.Context, out string, batch int) error {
+	if batch < 1 {
+		return errz.Errorf("batch size must be at least 1: %d", batch)
+	}
 	dsn, err := mysqlDSN(os.Getenv(envMySQL))
 	if err != nil {
 		return err
