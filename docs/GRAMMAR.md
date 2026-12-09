@@ -402,10 +402,10 @@ rendered as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
 Keep `&&` and `||` the loosest of the binary operators, in that order, so that
 the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
 if they move. Other operators can still group differently in the AST and in
-the database. MySQL, for one, binds `<<` tighter than `&`, while the SLQ
-ladder puts them at the same level. And Postgres, MySQL and SQL Server put
-all comparison operators at one level, so a chain such as `.a == 1 < 2`
-groups differently there, or fails
+the database. MySQL binds `<<` tighter than `&`, and SQL Server puts `&` at the
+level of `+`, while the SLQ ladder puts `<<`, `>>` and `&` together, below `+`.
+And on every engine but SQLite and rqlite, a chain of comparisons such as
+`.a == 1 < 2` groups differently, or fails
 ([#1659](https://github.com/neilotoole/sq/issues/1659)).
 
 ## Working with the grammar

@@ -129,10 +129,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   as `IS NULL` or `IS NOT NULL`. `||` now binds looser than `&&` and the comparison operators, as
   `OR` does in SQL.
 - [#1647]: An SLQ comparison with a parenthesized null, such as `where(.return_date == (null))`,
-  rendered as `IS (NULL)`, and a comparison with a function of null, such as `.x != _abs(null)`,
-  rendered as `IS NOT abs(NULL)`. Every database but SQLite and rqlite rejected that SQL. These now
-  render as `IS NULL` and `!= abs(NULL)`. On SQLite and rqlite, which ran the old SQL, a comparison
-  with a function of the null literal now uses `=` or `!=` instead of `IS` or `IS NOT`, so it can
+  rendered as `IS (NULL)`, and a comparison with a one-argument function of null, such as
+  `.x != _abs(null)`, rendered as `IS NOT abs(NULL)`. Every database but SQLite and rqlite rejected
+  that SQL. These now render as `IS NULL` and `!= abs(NULL)`. On SQLite and rqlite, which ran the
+  old SQL, such a function comparison now uses `=` or `!=` instead of `IS` or `IS NOT`, so it can
   return different rows: `.x != _abs(null)` used to match every row where `x` isn't null, and now
   matches none. Use `== null` or `!= null` to test for null.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
