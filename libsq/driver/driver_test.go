@@ -1736,7 +1736,7 @@ func TestNotExistIgnoringOverride(t *testing.T) {
 	ctx := context.Background()
 	nfe := driver.NewNotExistError(errz.New("table not found: main.orders"), "orders")
 	other := errz.New("connection refused")
-	searchedMain := func(_ context.Context, schema string) (bool, error) { return schema == "main", nil }
+	searchedMain := func(_ context.Context, override string) (bool, error) { return override == "main", nil }
 	searchedFails := func(context.Context, string) (bool, error) { return false, errz.New("boom") }
 
 	require.NoError(t, driver.NotExistIgnoringOverride(ctx, &source.Source{Schema: "x"}, nil, searchedMain))
