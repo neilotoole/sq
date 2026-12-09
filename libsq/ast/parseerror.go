@@ -53,9 +53,10 @@ type ParseIssue struct {
 	// (some lexer errors). When nil, renderers fall back to Line/Col.
 	Span *Span
 
-	// stage is "lexer" or "parser". Diagnostic-only; not surfaced in
-	// user-facing output or the JSON wire form. Read only by
-	// antlrErrorListener.String(), which parseSLQ logs at debug level.
+	// stage is "lexer" or "parser". It's not in the JSON wire form.
+	// antlrErrorListener.String(), which parseSLQ logs at debug level,
+	// reads it, and so does catalogSchemaIssueMsg, to word the message for
+	// a lexer issue at the start of a catalog.schema value.
 	stage string
 
 	// Token is the offending text. For a parser error, it's the offending

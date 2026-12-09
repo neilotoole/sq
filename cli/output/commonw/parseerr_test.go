@@ -675,6 +675,35 @@ func TestRenderParseError_Tabs(t *testing.T) {
 			caretLine: "  " + strings.Repeat(" ", 4) + "~",
 		},
 		{
+			// A backspace would move the terminal back a column, so it's
+			// shown as a visible character too.
+			name:      "backspace before a tab",
+			input:     "@x | .a\b\t)",
+			span:      ast.Span{Start: 9, Stop: 9},
+			line:      1,
+			echo:      "@x | .a\u2408    )",
+			caretLine: "  " + strings.Repeat(" ", 12) + "~",
+		},
+		{
+			// An escape would start a terminal control sequence, such as one
+			// that sets a color, so it's shown as a visible character, and
+			// the rest of the sequence as text.
+			name:      "escape",
+			input:     "@x | .a\x1b[31m )",
+			span:      ast.Span{Start: 14, Stop: 14},
+			line:      1,
+			echo:      "@x | .a\u241b[31m )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			name:      "delete",
+			input:     "@x | .a\x7f )",
+			span:      ast.Span{Start: 9, Stop: 9},
+			line:      1,
+			echo:      "@x | .a\u2421 )",
+			caretLine: "  " + strings.Repeat(" ", 9) + "~",
+		},
+		{
 			// A carriage return that ends a line, as in CRLF input, is
 			// written as is.
 			name:      "carriage return ending a line",
@@ -748,18 +777,21 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 		name      string
 		input     string
 		span      ast.Span
+		echo      string // the input line, less the indent
 		caretLine string
 	}{
 		{
 			name:      "combining mark",
 			input:     "@q | .a\u0301",
 			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | .a\u0301",
 			caretLine: "  " + strings.Repeat(" ", 6) + "~",
 		},
 		{
 			name:      "zero-width space",
 			input:     "@q | .first_name\u200b",
 			span:      ast.Span{Start: 16, Stop: 16},
+			echo:      "@q | .first_name\u200b",
 			caretLine: "  " + strings.Repeat(" ", 16) + "~",
 		},
 		{
@@ -768,6 +800,7 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			name:      "combining mark after CR",
 			input:     "@q | 日\r\u0301",
 			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | 日\u240d\u0301",
 			caretLine: "  " + strings.Repeat(" ", 7) + "~",
 		},
 		{
@@ -776,6 +809,7 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			name:      "combining mark after tab",
 			input:     "@q | .a\t\u0301",
 			span:      ast.Span{Start: 8, Stop: 8},
+			echo:      "@q | .a \u0301",
 			caretLine: "  " + strings.Repeat(" ", 7) + "~",
 		},
 	}
@@ -793,6 +827,7 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 
 			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, "  "+tt.echo, lines[2])
 			require.Equal(t, tt.caretLine, lines[3])
 		})
 	}

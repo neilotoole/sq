@@ -108,7 +108,7 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		start, stop := spanWithinLine(srcLine, lineStarts[lineIdx], iss)
 
 		srcRunes := []rune(srcLine)
-		showCarriageReturns(srcRunes)
+		showControlChars(srcRunes)
 
 		// Expand tabs to spaces, so that the input line and the caret line
 		// below it agree whatever the terminal's tab width. From here on,
@@ -301,17 +301,21 @@ func zeroWidthCaret(runes []rune, start int) (caretStart, caretWidth int) {
 	return start, 1
 }
 
-// carriageReturnGlyph is shown in place of a carriage return inside a line.
-const carriageReturnGlyph = '\u240d' // ␍
-
-// showCarriageReturns replaces each carriage return in runes, other than one
-// that ends it, as in CRLF input, with carriageReturnGlyph. Written as is, it
-// would send the terminal back to the start of the line, and the text after
-// it would overwrite the text before it, out of line with the caret.
-func showCarriageReturns(runes []rune) {
-	for i := range len(runes) - 1 {
-		if runes[i] == '\r' {
-			runes[i] = carriageReturnGlyph
+// showControlChars replaces each control character in runes with its symbol
+// from the Unicode Control Pictures block, such as '␍' for a carriage
+// return, other than a tab, which expandTabs expands, and a carriage return
+// that ends runes, as in CRLF input. Written as is, a control character
+// would move the terminal's cursor, as a carriage return or backspace does,
+// or start a control sequence, as an escape does, and the text after it
+// wouldn't line up with the caret.
+func showControlChars(runes []rune) {
+	for i, r := range runes {
+		switch {
+		case r == '\t', r == '\r' && i == len(runes)-1:
+		case r < 0x20:
+			runes[i] = 0x2400 + r
+		case r == 0x7f:
+			runes[i] = '\u2421' // ␡
 		}
 	}
 }
