@@ -133,9 +133,9 @@ formats such as CSV are no-ops.
 		true,
 		"Show full multi-line text error reporting",
 		`When true (default), syntax errors shown in "text" error format include the
-full report: the offending span highlighted in the original query, plus any
-"did you mean" suggestion. When false, only the first summary line is shown
-(e.g. "sq: syntax error at line 1, col 10: unexpected 'mx'").
+full report: the offending span highlighted in the line of the query it's on,
+plus any "did you mean" suggestion. When false, only the first summary line is
+shown (e.g. "sq: syntax error at line 1, col 10: unexpected 'mx'").
 
 Either way, only the query's first syntax error is shown.
 

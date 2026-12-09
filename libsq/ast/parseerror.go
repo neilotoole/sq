@@ -15,11 +15,12 @@ type ParseError struct {
 
 	// Issues are the issues in Input that the lexer, the parser, and the
 	// checks that follow parsing report, less those dropped as consequences
-	// of an earlier one. There can be several: ANTLR's error recovery lets the
-	// parse go on after an error, and the checks report every problem they
-	// find. Issues is sorted by position, with at most one issue per
-	// position, so the first, as First returns it, is the one earliest in
-	// Input, and the one the text error format shows.
+	// of an earlier one, and all but one of several at the same position.
+	// There can be several: ANTLR's error recovery lets the parse go on after
+	// an error, and the checks report every problem they find. Issues is
+	// sorted by position, with at most one issue per position, so the first,
+	// as First returns it, is the one earliest in Input, and the one the text
+	// error format shows.
 	Issues []ParseIssue
 }
 
