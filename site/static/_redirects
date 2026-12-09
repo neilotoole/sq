@@ -2,7 +2,10 @@
 
 /version /version.json 200!
 
-/install.sh https://raw.githubusercontent.com/neilotoole/sq/master/install.sh 301
+# install.sh is served from the latest release, where GoReleaser attaches it
+# (.goreleaser.yml), so install.sh changes ship with a release. 302, since the
+# target moves with each release.
+/install.sh https://github.com/neilotoole/sq/releases/latest/download/install.sh 302
 /changelog https://github.com/neilotoole/sq/blob/master/CHANGELOG.md 301
 /releases https://github.com/neilotoole/sq/releases 301
 /docs/drivers/excel* /docs/drivers/xlsx:splat 301

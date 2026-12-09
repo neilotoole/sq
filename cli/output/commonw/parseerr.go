@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/fatih/color"
+	runewidth "github.com/mattn/go-runewidth"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/ast"
@@ -21,10 +23,12 @@ const (
 
 // writeIssueSummary writes the one-line "sq: syntax error ..." summary for a
 // single issue. It is shared by [RenderParseError] and
-// [RenderParseErrorSummary] so the two renderings can't drift.
+// [RenderParseErrorSummary] so the two renderings can't drift. A control
+// character in the issue's message, other than a tab, is shown as a symbol,
+// as in the echoed query.
 func writeIssueSummary(w io.Writer, pr *output.Printing, iss ast.ParseIssue) {
 	pr.Error.Fprintf(w, "sq: syntax error at line %d, col %d: %s\n",
-		iss.Line, iss.DisplayCol(), iss.Msg)
+		iss.Line, iss.DisplayCol(), ShowControlCharsInText(iss.Msg))
 }
 
 // RenderParseErrorSummary writes only the one-line summary for each issue in
@@ -106,6 +110,23 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 		start, stop := spanWithinLine(srcLine, lineStarts[lineIdx], iss)
 
 		srcRunes := []rune(srcLine)
+		showControlChars(srcRunes)
+
+		// Expand tabs to spaces, so that the input line and the caret line
+		// below it agree whatever the terminal's tab width. From here on,
+		// offsets index the expanded line: pos maps an offset in srcRunes to
+		// one in it.
+		var pos []int
+		srcRunes, pos = expandTabs(srcRunes)
+		if start >= 0 {
+			start, stop = expandedOffset(pos, start), expandedOffset(pos, stop)
+			if iss.Span != nil && iss.Span.Empty() {
+				// A position, such as the end of input, is marked with one
+				// '~', even on a tab expanded to several columns.
+				stop = start + 1
+			}
+			start = markBase(srcRunes, start)
+		}
 
 		// Emit the input line. For single-line input we use token-driven
 		// colorization (handle/keyword/number/etc.) with pr.ErrorHilite
@@ -120,18 +141,25 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 				pr.ErrorHilite.Fprint(w, string(srcRunes[start:stop]))
 				fmt.Fprint(w, string(srcRunes[stop:]))
 			} else {
-				fmt.Fprint(w, srcLine)
+				fmt.Fprint(w, string(srcRunes))
 			}
 		default:
-			renderColorizedLine(w, pr, srcRunes, tokens, start, stop)
+			renderColorizedLine(w, pr, srcRunes, expandTokens(tokens, pos), start, stop)
 		}
 		fmt.Fprintln(w)
 
-		// Caret line.
+		// Caret line. start and stop are rune offsets, but the terminal
+		// advances by display columns, so wide runes (CJK, emoji) would
+		// otherwise pull the caret left of the offending span. The EOF span's
+		// stop sits one past the end of the line, so clamp it before slicing.
 		if start >= 0 && stop > start {
+			end := min(stop, len(srcRunes))
+			// A span of zero width, such as a zero-width space, is marked
+			// with one '~' at its place.
+			caretWidth := max(runewidth.StringWidth(string(srcRunes[start:end])), 1)
 			fmt.Fprint(w, parseErrIndent)
-			fmt.Fprint(w, strings.Repeat(" ", start))
-			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, stop-start))
+			fmt.Fprint(w, strings.Repeat(" ", runewidth.StringWidth(string(srcRunes[:start]))))
+			pr.Error.Fprint(w, strings.Repeat(parseErrCaret, caretWidth))
 			fmt.Fprintln(w)
 		}
 
@@ -252,6 +280,137 @@ func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) 
 	if hi >= 0 && hi < len(colors) {
 		colors[hi] = faint
 	}
+}
+
+// markBase returns where a span that starts at runes[start] is drawn from.
+// A combining mark, or several, is drawn on the character before it, so a
+// span that starts with one is drawn from that character, if it has width,
+// such as the symbol for a control character, which the lexer saw as a
+// character no mark joins. Otherwise, as for a mark after a zero-width
+// character, it's start.
+func markBase(runes []rune, start int) int {
+	b := start
+	for b > 0 && b < len(runes) && unicode.In(runes[b], unicode.Mn, unicode.Me) {
+		b--
+	}
+	if b != start && runewidth.RuneWidth(runes[b]) > 0 {
+		return b
+	}
+	return start
+}
+
+// showControlChars replaces each control character in runes, other than a
+// tab, which expandTabs expands, and a carriage return that ends runes, as in
+// CRLF input, with its symbol: see controlSymbol. Written as is, a control
+// character would move the terminal's cursor, as a carriage return or
+// backspace does, or start a control sequence, as an escape or U+009B does,
+// and the text after it wouldn't line up with the caret.
+func showControlChars(runes []rune) {
+	for i, r := range runes {
+		if r == '\t' || r == '\r' && i == len(runes)-1 {
+			continue
+		}
+		if sym, ok := controlSymbol(r); ok {
+			runes[i] = sym
+		}
+	}
+}
+
+// ShowControlCharsInText returns s with each control character other than a
+// tab replaced with a symbol, as an SLQ syntax error's echoed query shows it:
+// a C0 control character or DEL as its symbol from the Unicode Control
+// Pictures block, such as '␍' for a carriage return or '␊' for a line feed,
+// and a C1 control character or a line or paragraph separator as '␦'. It's
+// for a message on one line, such as the summary line, where a carriage
+// return would send the cursor back, and a line feed would split it.
+func ShowControlCharsInText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if sym, ok := controlSymbol(r); ok && r != '\t' {
+			return sym
+		}
+		return r
+	}, s)
+}
+
+// controlSymbol returns the symbol, one column wide, that's shown in place
+// of control character r, and whether r is one. A C0 control character or
+// DEL is shown as its symbol from the Control Pictures block, such as '␍' for
+// a carriage return. A C1 control character, or a line or paragraph
+// separator, none of which has a symbol of its own, is shown as
+// substituteGlyph.
+func controlSymbol(r rune) (rune, bool) {
+	switch {
+	case r >= 0 && r < 0x20:
+		return 0x2400 + r, true
+	case r == 0x7f:
+		return '\u2421', true // ␡
+	case r >= 0x80 && r < 0xa0, r == '\u2028', r == '\u2029':
+		return substituteGlyph, true
+	}
+	return r, false
+}
+
+// substituteGlyph is shown in place of a control character that has no
+// symbol of its own. U+FFFD would be the usual choice, but it's of ambiguous
+// width, two columns in an East Asian locale, where this is one column in any.
+const substituteGlyph = '\u2426' // ␦
+
+// tabWidth is the tab stop interval to which tabs in the input line are
+// expanded. See expandTabs.
+const tabWidth = 4
+
+// expandTabs returns runes with each tab replaced by spaces, up to the next
+// column that's a multiple of tabWidth, counting display columns from the
+// start of runes. The text between tabs is measured as a whole, so that a
+// character of several runes, such as a joined emoji, counts as the caret
+// line counts it. It also returns, for each offset i in runes and for
+// len(runes), the offset in the result at which runes[i] begins.
+func expandTabs(runes []rune) (expanded []rune, pos []int) {
+	pos = make([]int, len(runes)+1)
+	expanded = make([]rune, 0, len(runes))
+	col, segStart := 0, 0 // col is the column at runes[segStart]
+	for i, r := range runes {
+		pos[i] = len(expanded)
+		if r != '\t' {
+			expanded = append(expanded, r)
+			continue
+		}
+		col += runewidth.StringWidth(string(runes[segStart:i]))
+		n := tabWidth - col%tabWidth
+		for range n {
+			expanded = append(expanded, ' ')
+		}
+		col += n
+		segStart = i + 1
+	}
+	pos[len(runes)] = len(expanded)
+	return expanded, pos
+}
+
+// expandedOffset maps offset i in the runes that expandTabs expanded to the
+// offset in its result, given pos as it returned. An offset past the end of
+// the runes, as the end-of-input span's stop is, keeps its distance past the
+// end.
+func expandedOffset(pos []int, i int) int {
+	if last := len(pos) - 1; i > last {
+		return pos[last] + i - last
+	}
+	return pos[i]
+}
+
+// expandTokens returns tokens with their rune offsets mapped through pos,
+// as returned by expandTabs. A token's Stop is inclusive, so it maps to the
+// last rune of what its last rune expanded to.
+func expandTokens(tokens []ast.Token, pos []int) []ast.Token {
+	out := make([]ast.Token, 0, len(tokens))
+	for _, tok := range tokens {
+		if tok.Start < 0 || tok.Stop+1 >= len(pos) {
+			continue
+		}
+		tok.Start, tok.Stop = pos[tok.Start], pos[tok.Stop+1]-1
+		out = append(out, tok)
+	}
+	return out
 }
 
 // spanWithinLine returns the [start, stop) rune offsets within srcLine that

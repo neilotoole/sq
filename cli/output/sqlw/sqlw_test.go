@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fatih/color"
 	goccy "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
 
@@ -21,31 +20,18 @@ func newMonochromePrinting() *output.Printing {
 	return pr
 }
 
-// newColorPrinting returns a *output.Printing with color enabled, and
-// pins fatih/color's package-level NoColor to false for the duration
-// of the test. Without this, NO_COLOR env vars or parallel tests
-// touching the global can suppress ANSI output and make the
-// "should contain ANSI escapes" assertions flaky.
-//
-// CAUTION: tests that call this MUST NOT call t.Parallel(), because
-// the cleanup restores color.NoColor and a parallel sibling could
-// observe either value. If parallelism is needed, refactor to avoid
-// mutating color.NoColor (e.g. wire color decisions exclusively
-// through output.Printing).
-func newColorPrinting(t *testing.T) *output.Printing {
-	t.Helper()
-	prev := color.NoColor
-	color.NoColor = false
-	t.Cleanup(func() { color.NoColor = prev })
-
+// newColorPrinting returns a *output.Printing with color enabled.
+func newColorPrinting() *output.Printing {
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
 	return pr
 }
 
 func TestTextWriter_Color(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
-	w := sqlw.NewTextWriter(buf, newColorPrinting(t))
+	w := sqlw.NewTextWriter(buf, newColorPrinting())
 
 	const sql = `SELECT * FROM "actor" WHERE "first_name" = 'TOM'`
 
@@ -67,6 +53,8 @@ func stripANSI(s string) string {
 }
 
 func TestTextWriter_NoColor(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
 	w := sqlw.NewTextWriter(buf, newMonochromePrinting())
 
@@ -87,8 +75,10 @@ func TestTextWriter_NoColor(t *testing.T) {
 // so the user can distinguish a string literal like 'TOM' from a
 // double-quoted identifier like "actor" by the dimness of the quote.
 func TestTextWriter_Color_StringQuoteSlot(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
-	pr := newColorPrinting(t)
+	pr := newColorPrinting()
 	w := sqlw.NewTextWriter(buf, pr)
 
 	const sql = `SELECT "first_name" FROM "actor" WHERE "first_name" = 'TOM'`
@@ -117,8 +107,10 @@ func TestTextWriter_Color_StringQuoteSlot(t *testing.T) {
 // generic Keyword color, matching how the rest of sq colors those
 // values.
 func TestTextWriter_Color_TrueFalseNull(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
-	pr := newColorPrinting(t)
+	pr := newColorPrinting()
 	w := sqlw.NewTextWriter(buf, pr)
 
 	const sql = `SELECT TRUE, FALSE, NULL FROM "t"`
@@ -150,6 +142,8 @@ func samplePayload() output.SQLPayload {
 }
 
 func TestJSONWriter_Pretty(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
 	w := sqlw.NewJSONWriter(buf, newMonochromePrinting())
 	require.NoError(t, w.Render(samplePayload()))
@@ -163,6 +157,8 @@ func TestJSONWriter_Pretty(t *testing.T) {
 }
 
 func TestJSONLWriter_SingleLine(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
 	w := sqlw.NewJSONLWriter(buf, newMonochromePrinting())
 	require.NoError(t, w.Render(samplePayload()))
@@ -178,6 +174,8 @@ func TestJSONLWriter_SingleLine(t *testing.T) {
 }
 
 func TestJSONWriter_OmitsEmptyArgs(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
 	w := sqlw.NewJSONWriter(buf, newMonochromePrinting())
 
@@ -189,6 +187,8 @@ func TestJSONWriter_OmitsEmptyArgs(t *testing.T) {
 }
 
 func TestYAMLWriter_RoundTrip(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
 	w := sqlw.NewYAMLWriter(buf, newMonochromePrinting())
 	require.NoError(t, w.Render(samplePayload()))
@@ -201,8 +201,10 @@ func TestYAMLWriter_RoundTrip(t *testing.T) {
 }
 
 func TestJSONWriter_Color(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
-	w := sqlw.NewJSONWriter(buf, newColorPrinting(t))
+	w := sqlw.NewJSONWriter(buf, newColorPrinting())
 	require.NoError(t, w.Render(samplePayload()))
 
 	got := buf.String()
@@ -214,8 +216,10 @@ func TestJSONWriter_Color(t *testing.T) {
 }
 
 func TestJSONLWriter_Color(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
-	w := sqlw.NewJSONLWriter(buf, newColorPrinting(t))
+	w := sqlw.NewJSONLWriter(buf, newColorPrinting())
 	require.NoError(t, w.Render(samplePayload()))
 
 	got := buf.String()
@@ -232,8 +236,10 @@ func TestJSONLWriter_Color(t *testing.T) {
 }
 
 func TestYAMLWriter_Color(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
-	w := sqlw.NewYAMLWriter(buf, newColorPrinting(t))
+	w := sqlw.NewYAMLWriter(buf, newColorPrinting())
 	require.NoError(t, w.Render(samplePayload()))
 
 	got := buf.String()
@@ -244,6 +250,8 @@ func TestYAMLWriter_Color(t *testing.T) {
 }
 
 func TestYAMLWriter_OmitsEmptyArgs(t *testing.T) {
+	t.Parallel()
+
 	buf := &bytes.Buffer{}
 	w := sqlw.NewYAMLWriter(buf, newMonochromePrinting())
 

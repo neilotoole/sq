@@ -33,8 +33,10 @@ type Provider interface {
 // of data source.
 type Driver interface {
 	// Open returns a Grip instance for src, opened in the given access
-	// mode. Drivers that cannot honor a read-only mode (anything but
-	// DuckDB today) must ignore it and still return a working connection.
+	// mode. Drivers that cannot honor a read-only mode must ignore it and
+	// still return a working connection. A file-backed driver must not
+	// create a missing file for a read-only mode: DuckDB opens the file
+	// READ_ONLY, and SQLite returns an error for a missing file.
 	Open(ctx context.Context, src *source.Source, mode AccessMode) (Grip, error)
 
 	// Ping verifies that the source is reachable, or returns an error if not.
@@ -55,8 +57,8 @@ type Driver interface {
 	//
 	// The distinction is material for DuckDB: opening a non-existent file
 	// ModeReadOnly fails (DuckDB READ_ONLY requires an existing file), while
-	// ModeReadWrite creates it. Drivers that don't honor read-only ignore
-	// mode (see Open).
+	// ModeReadWrite creates it. SQLite behaves the same way for a missing
+	// file. Drivers that don't honor read-only ignore mode (see Open).
 	Ping(ctx context.Context, src *source.Source, mode AccessMode) error
 
 	// DriverMetadata returns driver metadata.

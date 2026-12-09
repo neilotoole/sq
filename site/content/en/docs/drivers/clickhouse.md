@@ -160,6 +160,7 @@ and the `system.tables` catalog.
 | ----------- | ------------------------------------------------------------------------------------------------- |
 | `row_count` | `total_rows` from `system.tables` (note: approximate for some engines such as `MergeTree` family) |
 | `size`      | `total_bytes` from `system.tables`                                                                |
+| `layout`    | `sorting_key`, `partition_key` and `engine_full` (for sort directions) from `system.tables`       |
 
 ## Related
 

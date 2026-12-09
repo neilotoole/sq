@@ -2,9 +2,11 @@ package ast
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
+	antlr "github.com/antlr4-go/antlr/v4"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -81,25 +83,23 @@ func TestParse_SyntaxErrorMsg_LexerError_MultiLine(t *testing.T) {
 	require.Equal(t, "unexpected '^'", iss.Msg)
 }
 
-func TestRuneOffsetForLineCol(t *testing.T) {
+func TestLineColForOffset(t *testing.T) {
 	const input = ".actor\n.foo # bad\nx"
 	runes := []rune(input)
 	testCases := []struct {
+		off       int
 		line, col int
-		want      int
 	}{
-		{1, 0, 0},   // first rune
-		{1, 6, 6},   // the '\n' position (col == line length)
-		{2, 0, 7},   // first rune of line 2
-		{2, 5, 12},  // the '#'
-		{3, 0, 18},  // first rune of line 3 ('x')
-		{0, 0, -1},  // invalid line
-		{1, -1, -1}, // invalid col
-		{99, 0, -1}, // line beyond input
+		{0, 1, 0},  // first rune
+		{6, 1, 6},  // the '\n' position (col == line length)
+		{7, 2, 0},  // first rune of line 2
+		{12, 2, 5}, // the '#'
+		{18, 3, 0}, // first rune of line 3 ('x')
 	}
 	for _, tc := range testCases {
-		got := runeOffsetForLineCol(runes, tc.line, tc.col)
-		require.Equal(t, tc.want, got, "line=%d col=%d", tc.line, tc.col)
+		line, col := lineColForOffset(runes, tc.off)
+		require.Equal(t, tc.line, line, "off=%d", tc.off)
+		require.Equal(t, tc.col, col, "off=%d", tc.off)
 	}
 }
 
@@ -717,4 +717,471 @@ func TestParse_EOFAfterComment(t *testing.T) {
 			require.True(t, iss.Span.Empty())
 		})
 	}
+}
+
+// TestParse_RejectedTextIssues verifies the issues reported for text the
+// lexer rejects, such as a non-ASCII bare name. A run of adjacent characters
+// that no token can begin with is one issue that names and spans the run (not
+// starting at the '.' that began the failed NAME). A parser issue that's only
+// a consequence of the lexer dropping rejected text is not reported, but one
+// that's an error of its own is kept, even directly after rejected text.
+// See #1601.
+func TestParse_RejectedTextIssues(t *testing.T) {
+	type wantIssue struct {
+		Msg  string
+		Line int
+		Col  int
+		Span Span
+	}
+
+	testCases := []struct {
+		input string
+		want  []wantIssue
+	}{
+		{
+			// The lexer rejects ".日" as one unit, then "本".
+			input: `@x | .日本`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 6, Span{Start: 6, Stop: 7}}},
+		},
+		{
+			input: `@x | .a日本`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}}},
+		},
+		{
+			input: `@x | 日本`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 5, Span{Start: 5, Stop: 6}}},
+		},
+		{
+			// The parser's "unexpected '|'" follows the rejected text.
+			input: `@x | .日本 | .b`,
+			want:  []wantIssue{{"unexpected '日本'", 1, 6, Span{Start: 6, Stop: 7}}},
+		},
+		{
+			// The parser's "unexpected end of input" follows the rejected text.
+			input: `@x | .a | 日`,
+			want:  []wantIssue{{"unexpected '日'", 1, 10, Span{Start: 10, Stop: 10}}},
+		},
+		{
+			input: "@x | .a |\n  .日本",
+			want:  []wantIssue{{"unexpected '日本'", 2, 3, Span{Start: 13, Stop: 14}}},
+		},
+		{
+			input: `@x | .a ^^`,
+			want:  []wantIssue{{"unexpected '^^'", 1, 8, Span{Start: 8, Stop: 9}}},
+		},
+		{
+			// The lexer rejects ". " (the '.' needs a name after it, and the
+			// space is fine on its own), then "日", then "本". The space is
+			// rejected text but not in error, so it doesn't join the '.' and
+			// "日本" into one issue.
+			input: `@x | . 日本`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}},
+			},
+		},
+		{
+			// Whitespace separates the two rejected runs, so they're two
+			// issues.
+			input: `@x | .a, 日 本`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 9, Span{Start: 9, Stop: 9}},
+				{"unexpected '本'", 1, 11, Span{Start: 11, Stop: 11}},
+			},
+		},
+		{
+			// "^" and ".日本" are separate rejections, and the '.' between
+			// them isn't in error, so they're two issues.
+			input: `@x | ^.日本`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}},
+			},
+		},
+		{
+			// The parser's "unexpected ')'" directly follows rejected text,
+			// but it's a real error of its own: "@x | .a )" fails at the ')'
+			// too.
+			input: `@x | .a ^ )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected ')'", 1, 10, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			input: "@x | .a ^ # c\n)",
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected ')'", 2, 0, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			// In each of the following, the parser's "unexpected ')'" is a
+			// real error, and a name in place of the rejected text doesn't
+			// fit where the text was: after an alias, after a literal,
+			// after rejected text, after a bare count, or before a handle.
+			input: `@x | .a:b ^)`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 10, Span{Start: 10, Stop: 10}},
+				{"unexpected ')'", 1, 11, Span{Start: 11, Stop: 11}},
+			},
+		},
+		{
+			input: `@x | 1 ^)`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"unexpected ')'", 1, 8, Span{Start: 8, Stop: 8}},
+			},
+		},
+		{
+			input: `@x | .a ^ ^ )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected '^'", 1, 10, Span{Start: 10, Stop: 10}},
+				{"unexpected ')'", 1, 12, Span{Start: 12, Stop: 12}},
+			},
+		},
+		{
+			input: `@x | .a | count ^ )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 16, Span{Start: 16, Stop: 16}},
+				{"unexpected ')'", 1, 18, Span{Start: 18, Stop: 18}},
+			},
+		},
+		{
+			input: `^ @x | .a )`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 0, Span{Start: 0, Stop: 0}},
+				{"unexpected ')'", 1, 10, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			// The stray ')' is an error in the placeholder parse too, so the
+			// end-of-input issue is kept, though it's only a consequence of
+			// the rejected text. That the original parse reports the ')' at
+			// the same place doesn't make the two parses' recovery alike:
+			// once a placeholder adds a token, recovery can diverge and hide a
+			// later real error. Keeping a spurious issue is the lesser harm.
+			input: `@x | ) | .日本`,
+			want: []wantIssue{
+				{"unexpected ')'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '日本'", 1, 10, Span{Start: 10, Stop: 11}},
+				{"unexpected end of input", 1, 12, Span{Start: 12, Stop: 11}},
+			},
+		},
+		{
+			// After the same stray ')', the placeholder doesn't fit after the
+			// literal, so the last ')' is still kept.
+			input: `@x | ) | 1 ^)`,
+			want: []wantIssue{
+				{"unexpected ')'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '^'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected ')'", 1, 12, Span{Start: 12, Stop: 12}},
+			},
+		},
+		{
+			// The lexer rejects the '.', since it needs a name after it, and
+			// lexes the ')' after it as written. The last ')' is a real
+			// error all the same.
+			input: `@x | where(.a == .) )`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 17, Span{Start: 17, Stop: 17}},
+				{"unexpected ')'", 1, 20, Span{Start: 20, Stop: 20}},
+			},
+		},
+		{
+			input: "@x | ( .)\n)",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"unexpected ')'", 2, 0, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			// Here the parser's issue at the ')' is only a consequence of
+			// the rejected '.'.
+			input: `@x | where(.a == .)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 17, Span{Start: 17, Stop: 17}}},
+		},
+		{
+			// The '\日' is an invalid escape, and the closing '"' then opens
+			// an unterminated string. The '"' is fine on its own, so it
+			// doesn't join the '日' in one issue.
+			input: `@x | ."a\日"`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 9, Span{Start: 9, Stop: 9}},
+				{"unexpected '\"'", 1, 10, Span{Start: 10, Stop: 10}},
+			},
+		},
+		{
+			// The lexer rejects ".日本", then the '=', which needs another
+			// '='. The '=' doesn't join "日本", and the ')' closes the '('.
+			input: `@x | (.日本=)`,
+			want: []wantIssue{
+				{"unexpected '日本'", 1, 7, Span{Start: 7, Stop: 8}},
+				{"unexpected '='", 1, 9, Span{Start: 9, Stop: 9}},
+			},
+		},
+		{
+			// With a trailing comment, the end of input is placed after the
+			// rejected text, not on it.
+			input: `@x | where(.日 # c`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 12, Span{Start: 12, Stop: 12}},
+				{"unexpected end of input", 1, 13, Span{Start: 13, Stop: 12}},
+			},
+		},
+		{
+			input: `@x | where(.a^ # c`,
+			want: []wantIssue{
+				{"unexpected '^'", 1, 13, Span{Start: 13, Stop: 13}},
+				{"unexpected end of input", 1, 14, Span{Start: 14, Stop: 13}},
+			},
+		},
+		{
+			input: "@x | .a |\r\n  .日本",
+			want:  []wantIssue{{"unexpected '日本'", 2, 3, Span{Start: 14, Stop: 15}}},
+		},
+		{
+			input: "@x | .a ^\r\n)",
+			want: []wantIssue{
+				{"unexpected '^'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected ')'", 2, 0, Span{Start: 11, Stop: 11}},
+			},
+		},
+		{
+			// The lexer rejects the '.', and lexes "&&" as written, so it
+			// isn't split into a spurious issue for the second '&'. See
+			// TestParse_LexerResumesAtFailedOnChar.
+			input: `@x | .t | (.&& .a)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.<= 2)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.>= 2)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.<< 2)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			input: `@x | .t | (.|| .a)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			// The lexer rejects the '.' and lexes the ';' as written, so the
+			// second statement is reported as such.
+			input: "@x | .a.;\n@y | .b",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"multiple statements are not supported", 2, 0, Span{Start: 10, Stop: 11}},
+			},
+		},
+		{
+			// In each of the following, the issue after the '.' is a real
+			// error of its own: a stray ')', a third '&', a '|' that ends a
+			// statement, or an '=' left over from "!=" or "<<".
+			input: `@x | .)`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected ')'", 1, 6, Span{Start: 6, Stop: 6}},
+			},
+		},
+		{
+			input: ".) # c",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 0, Span{Start: 0, Stop: 0}},
+				{"unexpected ')'", 1, 1, Span{Start: 1, Stop: 1}},
+			},
+		},
+		{
+			input: `@x | .a == .&&& .b`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected '&'", 1, 14, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			input: `@x | .a.;|`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 7, Span{Start: 7, Stop: 7}},
+				{"unexpected '|'", 1, 9, Span{Start: 9, Stop: 9}},
+			},
+		},
+		{
+			input: `@x | .a == .!== .b`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected '='", 1, 14, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			input: `@x | .a == .<<= .b`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected '='", 1, 14, Span{Start: 14, Stop: 14}},
+			},
+		},
+		{
+			// In each of the following, the parser fails on the character
+			// after the '.', and its recovery from that skips the stray ')',
+			// as it does for the same query without the '.' (on master too,
+			// "@x | .a, :)" reports only the ':'). The issue at the ':' is
+			// only a consequence of the '.', so only the '.' is reported;
+			// the ':' and then the ')' are reported once it's fixed.
+			input: `@x | .a, .:)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 9, Span{Start: 9, Stop: 9}}},
+		},
+		{
+			input: `@x | .||) | .b`,
+			want:  []wantIssue{{"unexpected '.'", 1, 5, Span{Start: 5, Stop: 5}}},
+		},
+		{
+			input: `@x | .a == .;)`,
+			want:  []wantIssue{{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}}},
+		},
+		{
+			// A combining mark that no token can begin with is reported with
+			// the character it combines with, as one user-perceived
+			// character: "á" here is 'a' and U+0301. It's still one issue
+			// with the rest of a run.
+			input: "@x | .a\u0301",
+			want:  []wantIssue{{"unexpected 'a\u0301'", 1, 6, Span{Start: 6, Stop: 7}}},
+		},
+		{
+			// "café" in decomposed form, as some macOS sources write it.
+			input: "@x | .cafe\u0301",
+			want:  []wantIssue{{"unexpected 'e\u0301'", 1, 9, Span{Start: 9, Stop: 10}}},
+		},
+		{
+			input: "@x | .a\u0301日",
+			want:  []wantIssue{{"unexpected 'a\u0301日'", 1, 6, Span{Start: 6, Stop: 8}}},
+		},
+		{
+			// With nothing before it, the mark is reported on its own.
+			input: "\u0301",
+			want:  []wantIssue{{"unexpected '\u0301'", 1, 0, Span{Start: 0, Stop: 0}}},
+		},
+		{
+			// The mark is drawn on the ')', which the parser would report on
+			// its own: it's reported once, with the mark.
+			input: "@x | .a )\u0301",
+			want:  []wantIssue{{"unexpected ')\u0301'", 1, 8, Span{Start: 8, Stop: 9}}},
+		},
+		{
+			// U+0600 is a prepended mark, which joins the character after it,
+			// so the grapheme that the second issue's mark ends starts at the
+			// U+0600 in the first issue. The second issue starts after it.
+			input: "^\u06001\u0308",
+			want: []wantIssue{
+				{"unexpected '^\u0600'", 1, 0, Span{Start: 0, Stop: 1}},
+				{"unexpected '1\u0308'", 1, 2, Span{Start: 2, Stop: 3}},
+			},
+		},
+		{
+			// Each '.' needs a name after it.
+			input: `..`,
+			want: []wantIssue{
+				{"unexpected '.'", 1, 0, Span{Start: 0, Stop: 0}},
+				{"unexpected '.'", 1, 1, Span{Start: 1, Stop: 1}},
+			},
+		},
+		{
+			// The end of input is placed after the '.', not after the space
+			// or on the '#'.
+			input: "@x | where(. # c",
+			want: []wantIssue{
+				{"unexpected '.'", 1, 11, Span{Start: 11, Stop: 11}},
+				{"unexpected end of input", 1, 12, Span{Start: 12, Stop: 11}},
+			},
+		},
+		{
+			// Two runs of rejected text before a real error.
+			input: `@x | 日 | 本 )`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 5, Span{Start: 5, Stop: 5}},
+				{"unexpected '本'", 1, 9, Span{Start: 9, Stop: 9}},
+				{"unexpected ')'", 1, 11, Span{Start: 11, Stop: 11}},
+			},
+		},
+		{
+			// The missing ')' is a real error: "@x | .a == (.x" lacks it too.
+			input: `@x | .a == (日`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 12, Span{Start: 12, Stop: 12}},
+				{"unexpected end of input", 1, 13, Span{Start: 13, Stop: 12}},
+			},
+		},
+		{
+			// The parser's "unexpected '|'" is a real error of its own: the
+			// token before it is a '|', not rejected text.
+			input: `@x | .a 日 | | .b`,
+			want: []wantIssue{
+				{"unexpected '日'", 1, 8, Span{Start: 8, Stop: 8}},
+				{"unexpected '|'", 1, 12, Span{Start: 12, Stop: 12}},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			_, err := Parse(lg.Discard(), tc.input)
+			require.Error(t, err)
+
+			var pe *ParseError
+			require.True(t, errors.As(err, &pe))
+
+			got := make([]wantIssue, 0, len(pe.Issues))
+			for _, iss := range pe.Issues {
+				require.NotNil(t, iss.Span, "issue %q has no span", iss.Msg)
+				got = append(got, wantIssue{iss.Msg, iss.Line, iss.Col, *iss.Span})
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestParse_RejectedRunAllocs verifies that the memory a parse allocates for
+// a long run of rejected characters grows linearly with the run's length.
+// Rebuilding the issue's token and message as each character joins the run
+// made it grow quadratically: a run of 16384 runes allocated about 900 MB.
+func TestParse_RejectedRunAllocs(t *testing.T) {
+	allocs := func(n int) uint64 {
+		input := "@x | .a " + strings.Repeat("日", n)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Parse(lg.Discard(), input)
+		runtime.ReadMemStats(&after)
+		require.Error(t, err)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+
+	small, large := allocs(2048), allocs(8192)
+	// Four times the runes: about four times the bytes if linear, sixteen
+	// if quadratic.
+	require.Less(t, float64(large)/float64(small), 8.0,
+		"2048 runes: %d bytes; 8192 runes: %d bytes", small, large)
+}
+
+// TestParse_LexerResumesAtFailedOnChar verifies that when the lexer fails on
+// a character that can begin a token, it drops only the text before that
+// character and lexes the rest as written: in ".<=", the '.' is rejected and
+// "<=" is still one token. This relies on ANTLR calling the error listener
+// just before the lexer's recovery drops a character. See lexerError.
+func TestParse_LexerResumesAtFailedOnChar(t *testing.T) {
+	parseMu.Lock()
+	_, tokens, lexErrs, _ := antlrParse(lg.Discard(), `@x | .t | (.<= 2)`)
+	parseMu.Unlock()
+	var texts []string
+	for _, tok := range tokens.GetAllTokens() {
+		if tok.GetChannel() == antlr.TokenDefaultChannel && tok.GetTokenType() != antlr.TokenEOF {
+			texts = append(texts, tok.GetText())
+		}
+	}
+	require.Equal(t, []string{"@x", "|", ".t", "|", "(", "<=", "2", ")"}, texts)
+	require.Len(t, lexErrs.rejections, 1)
+	require.Equal(t, Span{Start: 11, Stop: 11}, lexErrs.rejections[0].span)
 }

@@ -344,6 +344,23 @@ a redesigned `alias` rule.
   (`parsecheck.go`). `.actor .first_name` is an error, not
   `.actor.first_name`.
 
+### Characters the lexer rejects
+
+Bare names are ASCII-only, so `.日本` is a syntax error, reported as one issue,
+`unexpected '日本'`. The lexer's error listener (`lexerError` in `parser.go`)
+names the character the lexer failed on when no token can begin with it
+(`canBeginToken`), and merges a run of such characters into one issue. A
+combining mark is reported with the character it's drawn on, as one
+user-perceived character (`graphemeStart`). When
+the failed-on character can begin a token, as the `<` of `.<=`, the issue names
+the start of the failed token, and the lexer resumes at the failed-on
+character, so that `<=` still lexes as written (`resumeAtFailedOnChar`).
+`Tokenize` does the same, so that colorized error output matches what the
+parser saw. The lexer drops rejected text, so the parser can then report an
+error that's only a consequence of the gap. `independentParserIssues` drops
+such an error, after parsing again with a placeholder name in place of the
+rejected text.
+
 ## Operator precedence
 
 `expr` is a left-recursive rule. ANTLR resolves precedence by alternative
@@ -353,20 +370,25 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 (expr)                     -- parens (tightest)
 selector / literal / arg
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
-||                          -- SQL string concat (NOT logical-or)
+||                          -- logical OR (see note below)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
 <  <=  >  >=
 ==  !=
-&&                          -- logical-and (loosest)
+&&                          -- logical AND
 func(...)                   -- function call
 ```
 
-**Watch out:** in SLQ, `||` means SQL string concatenation (as in SQLite
-and Postgres), **not** logical-or. Boolean disjunction is currently not a
-first-class operator; users typically rewrite with multiple `where`
-clauses or use database-specific tricks via `_proprietary` functions.
+**Watch out:** in SLQ, `||` means logical OR, **not** SQL string
+concatenation. Its grammar alternative comes before every other binary
+operator, including `==` and `&&`, so the parse tree groups
+`.a == 1 || .b == 2` as `(.a == (1 || .b)) == 2`. Results are still
+correct, because the renderer emits the expression flat, adding only the
+parentheses the user wrote: `"a" = 1 OR "b" = 2`. The target database's
+operator precedence then applies. Code that inspects the structure of an
+`expr` parse tree, or of the AST built from it, sees the grammar's grouping,
+not the database's.
 
 ## Working with the grammar
 
@@ -462,6 +484,9 @@ A non-exhaustive list of things that have bitten contributors:
 - **Rendering adjacent minus signs.** The renderer joins an expression's
   parts without whitespace, so `.v - -1` would render `"v"--1`, and `--`
   starts a SQL comment. `libsq/ast/render` separates them (#1530).
+- **Tokens begin with ASCII.** `canBeginToken` answers from a table of the
+  ASCII characters, and assumes that no token can begin with any other.
+  `TestCanBeginToken_FirstCharSet` fails if a lexer rule lets one.
 - **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
   parse, but `libsq/ast` rejects them ("unsupported operator"), since
   ClickHouse and Oracle have no `~` operator, and only some databases have
@@ -477,7 +502,7 @@ A non-exhaustive list of things that have bitten contributors:
 - **`select` vs `where`.** Both spellings work for filtering. Don't
   confuse `select(...)` (a `WHERE`) with a SQL `SELECT` list; the
   projection in SLQ is just a comma-separated selector list.
-- **`||` is concat, not OR.** See [Operator precedence](#operator-precedence).
+- **`||` is logical OR, not concat.** See [Operator precedence](#operator-precedence).
 - **Aliasing a keyword.** Always works via the `:keyword` form thanks to
   `ALIAS_RESERVED`, but only for the keywords listed there. New
   keywords need to be added.
