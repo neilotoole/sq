@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -104,8 +105,12 @@ type stages struct {
 	views  []stmt
 }
 
-// loadStages loads the Sakila SQL files.
-func loadStages() (*stages, error) {
+// loadStages loads the Sakila SQL files, parsing them once per process.
+// The result must not be modified.
+var loadStages = sync.OnceValues(parseStages)
+
+// parseStages parses the Sakila SQL files.
+func parseStages() (*stages, error) {
 	read := func(file string) ([]stmt, string, error) {
 		b, err := sakilaFS.ReadFile(file)
 		if err != nil {
