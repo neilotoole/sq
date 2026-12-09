@@ -10,9 +10,16 @@ import (
 
 // comparisonChainDrivers are the driver types that can compare the result of
 // one comparison with another. SQL Server can't: it has no boolean values.
+// Oracle can only from 23ai: see comparisonChainMinVersion.
 var comparisonChainDrivers = []drivertype.Type{
 	drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
 	drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+}
+
+// comparisonChainMinVersion is the minDBVersion for comparing one comparison
+// with another. Oracle has SQL boolean values only from 23ai.
+var comparisonChainMinVersion = map[drivertype.Type]string{
+	drivertype.Oracle: "v23.0.0",
 }
 
 // bitwiseDrivers are the driver types whose SQL has the bitwise operators
@@ -192,6 +199,7 @@ func TestQuery_where(t *testing.T) {
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE (`actor_id` < 5) = (`actor_id` < 3)",
 			},
 			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
 			wantRecCount: 198,
 		},
 		{
@@ -203,6 +211,7 @@ func TestQuery_where(t *testing.T) {
 				drivertype.ClickHouse: "SELECT * FROM `rental` WHERE (`return_date` IS NULL) = true",
 			},
 			onlyFor:      comparisonChainDrivers,
+			minDBVersion: comparisonChainMinVersion,
 			wantRecCount: 183,
 		},
 		{
