@@ -32,6 +32,62 @@
     "result": "ok"
   },
   {
+    "query": ".a != _abs(null) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 || .b < 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a == ((null)) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (.b)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 && .b == 2 || .c == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 || .b == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 || .b == 2 && .c == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == _abs(null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a || .b || .c",
+    "result": "ok"
+  },
+  {
     "query": ".a#x",
     "result": "line 1, col 3: unexpected '#'"
   },
@@ -516,6 +572,10 @@
     "result": "ok"
   },
   {
+    "query": ".b == 1 || .a == null",
+    "result": "ok"
+  },
+  {
     "query": ".data",
     "result": "ok"
   },
@@ -953,6 +1013,10 @@
   },
   {
     "query": "@mydb1 | .user | join(.address, .user.uid == .address.uid) | .uid, .username, .country",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | where(.uid == 1 || .uid > 100 && .username != null) | .uid, .username",
     "result": "ok"
   },
   {
@@ -2649,6 +2713,18 @@
   },
   {
     "query": "@sakila | .payment | where(.payment_id < 0) | sum(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date != null || .rental_id == 11496)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == (null) || .rental_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == null || .rental_id == 1)",
     "result": "ok"
   },
   {

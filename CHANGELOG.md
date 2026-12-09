@@ -131,6 +131,19 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1647]: An SLQ `== null` or `!= null` comparison followed by
+  [`||`](https://sq.io/docs/query#operators), such as
+  `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
+  never true, so a `where` or join silently left out rows it should have returned. It now renders
+  as `IS NULL` or `IS NOT NULL`. `||` now binds looser than `&&` and the comparison operators, as
+  `OR` does in SQL.
+- [#1647]: An SLQ comparison with a parenthesized null, such as `where(.return_date == (null))`,
+  rendered as `IS (NULL)`, and a comparison with a one-argument function of null, such as
+  `.x != _abs(null)`, rendered as `IS NOT abs(NULL)`. Every database but SQLite and rqlite rejected
+  that SQL. These now render as `IS NULL` and `!= abs(NULL)`. On SQLite and rqlite, which ran the
+  old SQL, such a function comparison now uses `=` or `!=` instead of `IS` or `IS NOT`, so it can
+  return different rows: `.x != _abs(null)` used to match every row where `x` isn't null, and now
+  matches none. Use `== null` or `!= null` to test for null.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2208,6 +2221,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
+[#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

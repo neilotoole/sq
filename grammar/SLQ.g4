@@ -514,42 +514,48 @@ exprElement: expr (alias)?;
 
 // expr is the expression grammar. ANTLR resolves operator precedence by
 // the *order* in which alternatives are listed: earlier rules bind
-// tighter. The order below matches SQL/C-family precedence, from
-// tightest to loosest:
+// tighter. The order below runs from tightest to loosest. Comparisons bind
+// tighter than && and && tighter than ||, as in SQL. Databases disagree on
+// much of the rest, such as the bitwise operators and how comparisons
+// chain (see docs/GRAMMAR.md):
 //
 //     1.  '(' expr ')'         -- parenthesized
 //     2.  selector             -- column reference
 //     3.  literal              -- number / string / bool / null
 //     4.  arg                  -- $param reference
 //     5.  unary  -x  +x  ~x  !x
-//     6.  ||                   -- logical OR (see note below)
-//     7.  *  /  %
-//     8.  +  -
-//     9.  <<  >>  &            -- bitwise
-//     10. <  <=  >  >=
-//     11. ==  !=
-//     12. &&                   -- logical AND
-//     13. func                 -- function call
+//     6.  *  /  %
+//     7.  +  -
+//     8.  <<  >>  &            -- bitwise
+//     9.  <  <=  >  >=
+//     10. ==  !=
+//     11. &&                   -- logical AND
+//     12. ||                   -- logical OR
+//     13. func                 -- function call: an operand, like selector,
+//                                 so its position doesn't matter
 //
-// IMPORTANT: `||` is logical OR, matching the user documentation; it is
-// not SQL string concatenation. Its alternative comes before every other
-// binary operator, including `==` and `&&`, so `.a == 1 || .b == 2` parses
-// as `(.a == (1 || .b)) == 2`. The renderer emits the expression flat,
-// adding only the parentheses the user wrote (`"a" = 1 OR "b" = 2`), so the
-// target database's precedence applies and results are correct.
+// `||` is logical OR, not SQL string concatenation, and binds loosest of
+// the binary operators, as OR does in SQL: `.a == 1 || .b == 2 && .c == 3`
+// parses as `(.a == 1) || ((.b == 2) && (.c == 3))`. The renderer emits the
+// expression flat, without parentheses of its own except in a few special
+// cases, so the rendered SQL (`"a" = 1 OR "b" = 2 AND "c" = 3`) groups the
+// same way. The grouping still matters to the renderer: it renders `== null`
+// as `IS NULL` only when the right operand in the AST unwraps to the `null`
+// literal, as `null` and `(null)` do.
+// See docs/GRAMMAR.md, "Operator precedence".
 expr:
 	'(' expr ')'
 	| selector
 	| literal
 	| arg
 	| unaryOperator expr
-	| expr '||' expr
 	| expr ( '*' | '/' | '%') expr
 	| expr ( '+' | '-') expr
 	| expr ( '<<' | '>>' | '&') expr
 	| expr ( '<' | '<=' | '>' | '>=') expr
 	| expr ( '==' | '!=') expr
 	| expr '&&' expr
+	| expr '||' expr
 	| func
 	;
 
