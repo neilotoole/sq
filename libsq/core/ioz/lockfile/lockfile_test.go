@@ -227,20 +227,32 @@ func TestLockfile_Lock_ignoresPIDInFile(t *testing.T) {
 // lock file whose content isn't a PID, such as a file hard-linked at the
 // lock path: writing the PID would destroy the other name's content.
 func TestLockfile_Lock_otherContentKept(t *testing.T) {
-	dir := tu.TempDir(t)
-	backup := filepath.Join(dir, "sq.yml.bak")
-	require.NoError(t, os.WriteFile(backup, []byte("precious\n"), 0o600))
-	fp := filepath.Join(dir, "config.pid.lock")
-	require.NoError(t, os.Link(backup, fp))
+	testCases := map[string]string{
+		"text":            "precious\n",
+		"padded_text":     strings.Repeat("\n", 40) + "precious\n",
+		"negative_number": "-17\n",
+		"signed_number":   "+5\n",
+		"long_number":     strings.Repeat("0", 32) + "1\n",
+		"number_and_text": "42 precious\n",
+	}
+	for name, content := range testCases {
+		t.Run(name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			backup := filepath.Join(dir, "sq.yml.bak")
+			require.NoError(t, os.WriteFile(backup, []byte(content), 0o600))
+			fp := filepath.Join(dir, "config.pid.lock")
+			require.NoError(t, os.Link(backup, fp))
 
-	lf := lockfile.Lockfile(fp)
-	require.NoError(t, lf.Lock(context.Background(), 0))
-	require.True(t, lockfiletest.Held(t, fp))
-	require.NoError(t, lf.Unlock())
+			lf := lockfile.Lockfile(fp)
+			require.NoError(t, lf.Lock(context.Background(), 0))
+			require.True(t, lockfiletest.Held(t, fp))
+			require.NoError(t, lf.Unlock())
 
-	b, err := os.ReadFile(backup)
-	require.NoError(t, err)
-	require.Equal(t, "precious\n", string(b))
+			b, err := os.ReadFile(backup)
+			require.NoError(t, err)
+			require.Equal(t, content, string(b))
+		})
+	}
 }
 
 func TestLockfile_Lock_noTimeout_busy(t *testing.T) {
@@ -557,12 +569,9 @@ func TestLockfile_Lock_dirRemovedWhileWaiting(t *testing.T) {
 // would let another process lock the cleaned path's file while this process
 // believes it holds it.
 func TestLockfile_Lock_symlinkDotDot(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
-	}
 	root := tu.TempDir(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "real", "sub"), 0o700))
-	require.NoError(t, os.Symlink(filepath.Join(root, "real", "sub"), filepath.Join(root, "link")))
+	symlinkOrSkip(t, filepath.Join(root, "real", "sub"), filepath.Join(root, "link"))
 
 	// Not filepath.Join, which would clean away the "..".
 	sep := string(filepath.Separator)
@@ -613,14 +622,11 @@ func TestLockfile_Lock_otherErrorNotRetried(t *testing.T) {
 // TestLockfile_Lock_symlink verifies that Lock refuses a lock file that is
 // a symlink. Following it would write the PID into whatever it points to.
 func TestLockfile_Lock_symlink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
-	}
 	dir := tu.TempDir(t)
 	target := filepath.Join(dir, "sq.yml.bak")
 	require.NoError(t, os.WriteFile(target, []byte("precious\n"), 0o600))
 	fp := filepath.Join(dir, "config.pid.lock")
-	require.NoError(t, os.Symlink(target, fp))
+	symlinkOrSkip(t, target, fp)
 
 	lf := lockfile.Lockfile(fp)
 	err := lf.Lock(context.Background(), time.Minute)
@@ -641,7 +647,7 @@ func TestLockfile_Lock_symlink(t *testing.T) {
 // and not written through.
 func TestLockfile_Lock_symlinkSwappedIn(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("creating a symlink on Windows needs a privilege CI doesn't have")
+		t.Skip("on Windows, a file can't be removed while a handle to it is open")
 	}
 	dir := tu.TempDir(t)
 	target := filepath.Join(dir, "sq.yml.bak")
@@ -659,14 +665,19 @@ func TestLockfile_Lock_symlinkSwappedIn(t *testing.T) {
 		}
 		return oslock.TryLock(f)
 	}))
-	var opens int
-	t.Cleanup(lockfile.SetAfterOpenHook(func() { opens++ }))
+	var stats int
+	t.Cleanup(lockfile.SetPathStatFn(func(path string) (os.FileInfo, error) {
+		stats++
+		return os.Lstat(path)
+	}))
 
 	lf := lockfile.Lockfile(fp)
 	err := lf.Lock(context.Background(), 0)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "lock file is a symlink")
-	require.Equal(t, 1, opens, "the check after locking must catch the symlink, without a restart")
+	// The check before opening, then the check after locking, which must
+	// catch the symlink without a restart.
+	require.Equal(t, 2, stats)
 	b, err := os.ReadFile(target)
 	require.NoError(t, err)
 	require.Equal(t, "precious\n", string(b))
@@ -730,4 +741,17 @@ func TestLockfile_contention(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// symlinkOrSkip creates a symlink at newname pointing to oldname, or skips
+// the test if the OS won't allow it, as on Windows without the privilege to
+// create symlinks.
+func symlinkOrSkip(t *testing.T, oldname, newname string) {
+	t.Helper()
+	if err := os.Symlink(oldname, newname); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("can't create a symlink: %v", err)
+		}
+		require.NoError(t, err)
+	}
 }

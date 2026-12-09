@@ -164,3 +164,18 @@ func TestLockfile_Lock_replacedThenNotExist(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "locked by other process")
 }
+
+// TestLockfile_Lock_loopNotSymlink verifies that ELOOP from opening a lock
+// path that isn't itself a symlink, as from a symlink loop in a parent dir,
+// is returned as the OS error rather than reported as a symlinked lock file.
+func TestLockfile_Lock_loopNotSymlink(t *testing.T) {
+	t.Cleanup(lockfile.SetOpenFn(func(path string) (*os.File, error) {
+		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.ELOOP}
+	}))
+
+	lf, _ := newLockfile(t)
+	err := lf.Lock(context.Background(), 0)
+	require.Error(t, err)
+	require.ErrorIs(t, err, syscall.ELOOP)
+	require.NotContains(t, err.Error(), "lock file is a symlink")
+}

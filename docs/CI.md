@@ -13,8 +13,9 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
-- Touch `drivers/` or `libsq/files/` and the PR also runs the full Windows suite, about eight
-  minutes. File handling is where Windows-only bugs have slipped past the smoke suite.
+- Touch `drivers/`, `libsq/files/` or `libsq/core/ioz/lockfile/` and the PR also runs the full
+  Windows suite, about eight minutes. File handling and file locking are where Windows-only bugs
+  have slipped past the smoke suite.
 - Every night the full suite runs against every SQL engine at both version bookends; every
   week against every supported version.
 - A `v*` tag runs everything, including every engine at every version, and only then publishes
@@ -58,7 +59,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 ```mermaid
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
-  PR -->|"drivers/**, libsq/files/** or cli/complete*"| twf["Main Pipeline<br/>test-windows-full"]
+  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/** or cli/complete*"| twf["Main Pipeline<br/>test-windows-full"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
@@ -224,8 +225,8 @@ it against a release tag; against a branch it starts and skips every job.
   breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch. It gates
-  `publish`. It also runs on a PR that touches `drivers/`, `libsq/files/`, the shell completion
-  code (`cli/complete*`) or `main.yml` itself, without `-short`, which on Windows saves only about
+  `publish`. It also runs on a PR that touches `drivers/`, `libsq/files/`,
+  `libsq/core/ioz/lockfile/`, the shell completion code (`cli/complete*`) or `main.yml` itself, without `-short`, which on Windows saves only about
   5% of the test time. The smoke suite missed a Windows-only bug in file type detection (#1434),
   caught only by the nightly, and shell completion of file paths depends on the path separator
   (#372). The `changes` job makes that call. It runs on every event, because a skipped job

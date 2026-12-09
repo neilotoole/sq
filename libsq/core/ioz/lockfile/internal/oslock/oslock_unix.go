@@ -20,11 +20,12 @@ const RemoveWhileHeld = true
 // open the file it points to.
 const NoFollow = unix.O_NOFOLLOW
 
-// IsSymlinkOpen reports whether err, from opening with NoFollow, means the
-// path is a symlink. Most Unix systems report ELOOP; FreeBSD and DragonFly
-// report EMLINK.
+// IsSymlinkOpen reports whether err, from opening with NoFollow, may mean
+// the path is a symlink. Most Unix systems report ELOOP; FreeBSD and
+// DragonFly report EMLINK, and NetBSD EFTYPE. ELOOP can also mean a symlink
+// loop in a parent dir, so the caller confirms with Lstat.
 func IsSymlinkOpen(err error) bool {
-	return errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EMLINK)
+	return errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EMLINK) || isNoFollowOS(err)
 }
 
 // TryLock takes an exclusive lock on f without blocking. It returns ErrBusy

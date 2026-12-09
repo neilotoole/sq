@@ -19,8 +19,11 @@
 // it isn't removed if the file at the path is no longer the one that was
 // locked. On Windows the removal is best-effort: it fails while another
 // process has the file open, and that process can then lock it. Lock fails
-// if the lock path is a symlink, rather than following it. The file's content is the holder's
-// PID, written for diagnostics only: it plays no part in locking.
+// if the lock path is a symlink, rather than following it.
+//
+// Lock writes the holder's PID into the lock file, for diagnostics only: it
+// plays no part in locking. It writes only into a file that is empty or
+// already holds just a PID, and leaves any other content alone.
 //
 // On a filesystem without file locking support, such as an NFS mount
 // without lock support, Lock fails with ErrUnsupported.
@@ -207,10 +210,11 @@ func (l Lockfile) tryLock() error {
 
 // maxAcquireRestarts bounds how many times acquire starts over: after
 // locking a file that another process had already removed, after finding
-// the lock file's dir removed, or after a stale NFS file handle. If the
-// bound is hit because the lock file keeps being replaced, other processes
-// are taking and releasing the lock, so acquire reports it as busy and Lock
-// retries. Otherwise the condition isn't going away, and acquire returns it.
+// the lock file's dir removed, or after a stale NFS file handle. If any
+// pass found the lock file replaced, other processes are taking and
+// releasing the lock, so acquire reports it as busy and Lock retries; a
+// condition that persists then surfaces on a later attempt. Otherwise the
+// condition isn't going away, and acquire returns it.
 const maxAcquireRestarts = 10
 
 // afterOpenHook, if non-nil, is called by acquire between opening the lock
@@ -266,7 +270,12 @@ func acquire(path string) (*os.File, error) {
 		if err != nil {
 			switch {
 			case oslock.IsSymlinkOpen(err):
-				return nil, errz.Err(errSymlink)
+				// The error can also mean a symlink loop in a parent dir.
+				// Report a symlinked lock file only if that's what it is.
+				if fi, errStat := pathStatFn(path); errStat == nil && fi.Mode()&os.ModeSymlink != 0 {
+					return nil, errz.Err(errSymlink)
+				}
+				return nil, errz.Err(err)
 			case oslock.IsBusyOpen(err):
 				return nil, errz.Err(oslock.ErrBusy)
 			case errors.Is(err, os.ErrNotExist):
@@ -368,14 +377,27 @@ func writePID(f *os.File) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return
 	}
-	content := strings.TrimSpace(string(buf[:n]))
-	if content != "" {
-		if _, errAtoi := strconv.Atoi(content); errAtoi != nil || n == len(buf) {
-			return
-		}
+	if n == len(buf) || !isPIDContent(buf[:n]) {
+		return
 	}
 	_ = f.Truncate(0)
 	_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+}
+
+// isPIDContent reports whether b is the content of a lock file written by
+// sq: empty, or a PID (up to 20 ASCII digits), optionally followed by a
+// newline.
+func isPIDContent(b []byte) bool {
+	s := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if len(s) > 20 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // release releases the OS lock held via f, closes f, and removes the lock
