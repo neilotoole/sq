@@ -24,26 +24,28 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 All workflows live in [`.github/workflows/`](../.github/workflows).
 
-| Workflow                   | File                        | Trigger                                                     | Purpose                                                               | Gates                                             |
-| -------------------------- | --------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------- |
-| Main Pipeline              | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch    | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish`, `docker-publish-hub` |
-| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)                                |
-| Dev Container              | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                           |
-| Dependency Review          | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`            | Flags risky dependency changes                                        | nothing (advisory)                                |
-| DB integration             | `db-integration.yml`        | `workflow_call`, dispatch                                   | One job per engine:version, `go test ./...` against a live container  | callers decide                                    |
-| DB integration (scheduled) | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch      | Every engine at bookends nightly, every version weekly, with coverage | nothing                                           |
-| DB integration (PR)        | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)                                |
-| Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                 | Full suite with coverage, uploaded to Codecov                         | nothing                                           |
-| Fuzz                       | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                     | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                           |
-| CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                       | Go security analysis                                                  | nothing                                           |
-| CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                           |
-| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                   | Installs the published release on eight platforms (eleven legs)       | nothing (post-publish canary)                     |
-| Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                        | Lint and build the site (`make ci`)                                   | nothing                                           |
-| Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                     | Manual production publish                                             | n/a                                               |
-| Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                                               |
-| Site Publish to Netlify    | `site-publish-netlify.yml`  | `workflow_call`                                             | Shared build, upload, post-deploy smoke                               | n/a                                               |
-| Site data (nightly)        | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                   | Refresh `site/data/github.toml`                                       | n/a                                               |
-| Site Links (nightly)       | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                   | External link crawl                                                   | n/a                                               |
+| Workflow                   | File                        | Trigger                                                      | Purpose                                                               | Gates                                             |
+| -------------------------- | --------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------- |
+| Main Pipeline              | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch     | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish`, `docker-publish-hub` |
+| Format                     | `format.yml`                | push `master`/`develop` or PR touching formatted file types  | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)                                |
+| Dev Container              | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch  | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                           |
+| Dependency Review          | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`             | Flags risky dependency changes                                        | nothing (advisory)                                |
+| DB integration             | `db-integration.yml`        | `workflow_call`, dispatch                                    | One job per engine:version, `go test ./...` against a live container  | callers decide                                    |
+| DB integration (scheduled) | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch       | Every engine at bookends nightly, every version weekly, with coverage | nothing                                           |
+| DB integration (PR)        | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                 | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)                                |
+| Coverage                   | `coverage.yml`              | nightly 09:37 UTC, dispatch                                  | Full suite with coverage, uploaded to Codecov                         | nothing                                           |
+| Fuzz                       | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                      | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                           |
+| CodeQL                     | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                        | Go security analysis                                                  | nothing                                           |
+| CodeQL site                | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                          | JavaScript security analysis for the site                             | nothing                                           |
+| Test Install               | `test-install.yml`          | `workflow_call`, dispatch                                    | Installs the published release on eight platforms (eleven legs)       | nothing (post-publish canary)                     |
+| Test install.sh            | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                           |
+| Repology check             | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch          | Reports downstream packages behind the latest release                 | nothing                                           |
+| Site CI                    | `site-ci.yml`               | push/PR on `site/**`                                         | Lint and build the site (`make ci`)                                   | nothing                                           |
+| Site Publish (dispatch)    | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                      | Manual production publish                                             | n/a                                               |
+| Site Publish (release)     | `site-publish-release.yml`  | stable release published                                     | Auto-publish sq.io                                                    | n/a                                               |
+| Site Publish to Netlify    | `site-publish-netlify.yml`  | `workflow_call`                                              | Shared build, upload, post-deploy smoke                               | n/a                                               |
+| Site data (nightly)        | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                    | Refresh `site/data/github.toml`                                       | n/a                                               |
+| Site Links (nightly)       | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                    | External link crawl                                                   | n/a                                               |
 
 "Gates" means a `needs:` edge that stops a later job. Master has no required status checks (see
 [What gates what](#what-gates-what)), so on a PR every workflow is advisory in the strict sense;
@@ -63,6 +65,8 @@ flowchart TD
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
   PR -->|"site/**"| site[Site CI]
   PR -->|"site/**"| cqs[CodeQL site]
+  PR -->|"install.sh or its test"| tis[Test install.sh]
+  PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
 ```
 
 Main Pipeline skips PRs that touch only `**.md`, `sq.json` or `site/**`: a docs edit does not
@@ -98,10 +102,10 @@ and macOS, `test-windows-smoke`), but without cancel-on-push: every commit that 
 is tested to completion. It also runs `test-race`, which PRs skip (see
 [Main Pipeline](#main-pipeline)).
 
-Format, Site CI and CodeQL site run if their paths changed. Nothing else runs on a master merge:
-no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
-everything expensive, which is a deliberate trade of "known good within a day" for a merge queue
-that stays minutes rather than tens of minutes long.
+Format, Site CI, CodeQL site and Test install.sh run if their paths changed. Nothing else runs
+on a master merge: no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly
+schedule for everything expensive, which is a deliberate trade of "known good within a day" for a
+merge queue that stays minutes rather than tens of minutes long.
 
 ### Nightly and weekly
 
@@ -115,6 +119,8 @@ All times UTC.
 | 06:23 Tuesday             | Dev Container              | build image; run gen, lint, `-short` tests                                    |
 | 07:00 daily               | Site data (nightly)        | refresh `site/data/github.toml`, commit if changed                            |
 | 07:15 daily               | Site Links (nightly)       | lychee external link crawl                                                    |
+| 08:41 Wednesday           | Test install.sh            | every `install.sh` case, against the package repos as they are now            |
+| 08:53 Thursday            | Repology check             | downstream packages behind the latest release; updates the tracking issue     |
 | 09:17 daily               | Main Pipeline              | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux |
 | 09:37 daily               | Coverage                   | full suite with coverage to Codecov                                           |
 | 10:36 daily               | CodeQL                     | Go analysis                                                                   |
@@ -173,6 +179,8 @@ drafts. CodeQL for Go also runs on the tag, as part of release validation.
 | DB integration (scheduled)     | `mode: bookends \| all`                                      | every engine, at bookends or every version                                             |
 | DB integration                 | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
 | Coverage, CodeQL, Test Install | none                                                         | on demand                                                                              |
+| Test install.sh                | none                                                         | test a branch's `install.sh`                                                           |
+| Repology check                 | none                                                         | check downstream packages, e.g. a few days after a release                             |
 | Site Publish (dispatch)        | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
 | Site data, Site Links          | none                                                         | on demand                                                                              |
 
@@ -187,8 +195,9 @@ it against a release tag; against a branch it starts and skips every job.
 - `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. `FULL_RUN` is true on
   schedule, on `v*` tags and on dispatch; otherwise the run passes `-short`, which skips tests
   marked with `tu.SkipShort` (large-fixture ingest and other slow tests). Tests against the
-  external engines are gated separately: `testh.Helper.Source` skips them whenever the engine's
-  `SQ_TEST_SRC__*` envar is unset, regardless of `-short`.
+  external engines are gated by `testh.Helper.Source`, which skips them under `-short`, and also
+  whenever the engine's `SQ_TEST_SRC__*` envar is unset. `test-nix` sets no such envar, so the
+  external engines only run in the [DB integration](#db-integration) workflow.
   Output goes through `tparse` for a sorted summary. The `macos-15` leg also checks the minimum
   macOS version pin (see [Minimum macOS version](#minimum-macos-version)).
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP test fixtures are otherwise served from
@@ -221,14 +230,14 @@ it against a release tag; against a branch it starts and skips every job.
   caught only by the nightly, and shell completion of file paths depends on the path separator
   (#372). The `changes` job makes that call. It runs on every event, because a skipped job
   anywhere in `publish`'s needs chain would skip `publish` too.
-- `lint`: actionlint over the workflow files, shellcheck over `install.sh`,
-  `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh`, the four DB-matrix scripts and
-  the two release notes scripts, the hermetic tests of those scripts, the Go import-grouping check
-  (`scripts/fmt-go-imports.sh`, changed files only on a PR, the whole module otherwise), and
-  golangci-lint. Import grouping is enforced here because build, vet and golangci-lint do not
-  catch it; run `make fmt` before pushing. On a `v*` tag, `lint` first generates the release
-  notes (see [Release notes](#release-notes)), so a bad CHANGELOG section fails within seconds,
-  before `db-release` starts.
+- `lint`: actionlint over the workflow files, shellcheck over `install.sh` and its test
+  (`scripts/test-install-sh.sh`), `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh`, the
+  four DB-matrix scripts, the two release notes scripts and the Repology check script, the
+  hermetic tests of those scripts, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
+  changed files only on a PR, the whole module otherwise), and golangci-lint. Import grouping is
+  enforced here because build, vet and golangci-lint do not catch it; run `make fmt` before pushing.
+  On a `v*` tag, `lint` first generates the release notes (see [Release notes](#release-notes)), so
+  a bad CHANGELOG section fails within seconds, before `db-release` starts.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags, each with its own config
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
   artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
@@ -486,7 +495,9 @@ runs that tag's own, older workflow.
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
 on eight platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
 Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq version` reports the
-tag. The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
+tag. The `install.sh` jobs run the `install.sh` attached to the tag's release, the file
+`sq.io/install.sh` serves once that release is the latest (see
+[`docs/RELEASING.md`](./RELEASING.md#installsh)). The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
 Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
 check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
 which Homebrew's maintainers bump some time after the release. Void Linux, Nix and Scoop are the
@@ -503,6 +514,78 @@ The deprecated `neilotoole/sq` Scoop bucket that `publish` still bumps is not te
 `docker-publish-hub`. So a Docker failure skips only the image check, and a Docker Hub failure
 leaves the ghcr.io check alone. None gates anything. A failure here is a live incident, not a
 blocked release. A manual dispatch runs every job.
+
+### `test-install-sh`, `install.sh` before release
+
+[`test-install-sh.yml`](../.github/workflows/test-install-sh.yml) runs the checked-out
+`install.sh` in containers, so a change is tested before it ships with a release (#1625). It runs
+on a PR or a master push that touches `install.sh`, its test script or the workflow, weekly, and
+on dispatch. A `cases` job lists the cases from
+[`scripts/test-install-sh.sh`](../scripts/test-install-sh.sh) `--list`, and the `test` job runs
+one leg per case, so adding a case to the script adds a leg.
+
+Each case starts from a fresh container and runs `install.sh` as a user would
+(`/bin/sh -c "$(...)"`). A case that installs `sq` runs it twice, and checks that both runs
+succeed and that `sq version` reports the latest release; Void, Nix and Homebrew only check that
+`sq` runs, since others update those packages after a release. A case where `install.sh` must fail also checks its output for the expected
+error, so it can't pass by failing for some other reason. The cases cover:
+
+- Each package manager path except paru: apt (Ubuntu, Ubuntu 22.04, Debian), yum (Fedora, Rocky 9
+  and 8, Amazon Linux 2023), apk, pacman, yay, xbps, Homebrew on Linux, and Nix through `nix-env`
+  (not `nix profile`, which flake-only installs use). The Homebrew case runs in an Ubuntu image
+  with `/etc/debian_version` hidden, standing in for a distro `install.sh` has no package manager
+  for.
+- The yum cases check that yum imported our key, which it does only to verify the repo metadata's
+  signature (`repo_gpgcheck`). `yum-wrong-key` runs `install.sh` with its `gpgkey` changed to a
+  throwaway key: yum must reject our repo's metadata, and not fall back to Fedora's `sequoia-sq`.
+- An older and a newer release `.deb` already installed: `install.sh` upgrades the older and keeps
+  the newer, and a later `apt-get upgrade` doesn't replace either with Sequoia.
+- Sequoia, the distros' own `sq`, already installed (Debian, Fedora), or only unpacked (Debian):
+  `install.sh` fails and leaves it alone, and on Debian writes no apt config.
+- Our repo unreachable: on Debian, `apt.fury.io` blocked for apt but not for the key download,
+  where `apt update` only warns; on Fedora, `yum.fury.io` blocked. `install.sh` fails and installs
+  nothing, Sequoia included.
+
+The cases install from the real package repos, not from this checkout's build. So they also
+catch a change on the repos' side, which is what the weekly run is for. Right after a release,
+until the repos have it, the version checks fail.
+
+Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required). The Arch images are
+amd64 only, so run those cases on an amd64 machine. Docker uses a cached image if there is one, so
+`docker pull` the image first to test the current one.
+
+### `repology`, downstream package versions
+
+Most packages of `sq` are maintained by others, and catch up with a release days to months
+later. [`repology.yml`](../.github/workflows/repology.yml) checks weekly, and on dispatch,
+which of them are behind the latest release (#1559). It runs
+[`scripts/repology-check.sh`](../scripts/repology-check.sh), which reads sq's entry in the
+[Repology API](https://repology.org/api/v1/project/sq) (one request per run) and our releases
+from `gh release list`, and compares them using
+[`.github/repology.json`](../.github/repology.json), the list of repositories to track.
+
+A tracked package counts as behind once the first release newer than its version is more than
+`graceDays` (14) old, so each package has time to catch up after a release. The report flags those
+packages, a tracked repository where Repology stops listing an `sq` package, and any repository it
+lists that isn't in the config, so a new package gets noticed. Frozen stable branches (`alpine_3_*`,
+`nix_stable_*`) are listed but never flagged. Subpackages such as `sq-doc` are skipped.
+
+The report goes to the job summary. On master, the script also keeps one issue, "Downstream packages
+are behind the latest sq release" (label `packaging`), in step with it: created or updated while
+anything is flagged, closed when nothing is. Editing an issue body notifies no one, so when a
+package is newly flagged, the run also comments on the issue; the body carries a hidden list of what
+was flagged, for the next run to compare with. The issue is found by its title and its author, the
+Actions bot, so `--issue` only runs in Actions. Closing the issue by hand doesn't silence a package,
+and neither does removing it from `tracked`, which only makes it unknown: the next run flags it
+again. To set a stuck package aside, add it to `ignored` with a reason; the report then lists it in
+its own table and never flags it. A run on a PR that changes the script, the config or the workflow,
+or a dispatch from another branch, writes only the summary. Packages being behind doesn't fail the
+run, since nothing here can fix it; only the check itself breaking does, such as Repology being
+unreachable or returning unexpected data.
+
+Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). The hermetic
+`scripts/repology-check_test.sh`, run by `make lint` and the `lint` job, uses saved Repology and
+release data and a stub `gh`.
 
 ## Quality, security, supply chain
 
@@ -658,17 +741,17 @@ Actions and the Netlify CLI only; Netlify's own git integration is disabled. Man
 
 ### Secrets inventory
 
-| Secret                                  | Used by                                                                                         | For                                                      |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `GH_PAT`                                | `binaries-*`, `publish`                                                                         | GoReleaser: release and bucket pushes                    |
-| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`                                                       | GoReleaser Pro                                           |
-| `FURY_TOKEN`                            | `publish`                                                                                       | Gemfury upload                                           |
-| `AUR_PRIVATE_KEY`                       | `publish`                                                                                       | AUR package push                                         |
-| `GITHUB_TOKEN` (built in)               | `docker-publish`, `docker-publish-hub`; as `github.token` in `db-pr.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch |
-| `CODECOV_TOKEN`                         | `coverage`; `db-integration.yml`, passed in by `db-scheduled.yml`                               | Codecov upload                                           |
-| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                      | production deploy                                        |
-| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                         | push the data commit to master                           |
-| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`                                                                            | Docker Hub login: image push and attestation referrers   |
+| Secret                                  | Used by                                                                                                         | For                                                                               |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GH_PAT`                                | `binaries-*`, `publish`                                                                                         | GoReleaser: release and bucket pushes                                             |
+| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`                                                                       | GoReleaser Pro                                                                    |
+| `FURY_TOKEN`                            | `publish`                                                                                                       | Gemfury upload                                                                    |
+| `AUR_PRIVATE_KEY`                       | `publish`                                                                                                       | AUR package push                                                                  |
+| `GITHUB_TOKEN` (built in)               | `docker-publish`, `docker-publish-hub`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch; Repology tracking issue |
+| `CODECOV_TOKEN`                         | `coverage`; `db-integration.yml`, passed in by `db-scheduled.yml`                                               | Codecov upload                                                                    |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                      | production deploy                                                                 |
+| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                         | push the data commit to master                                                    |
+| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`                                                                                            | Docker Hub login: image push and attestation referrers                            |
 
 ### Adding a release channel
 

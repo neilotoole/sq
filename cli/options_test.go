@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestRegisterDefaultOpts(t *testing.T) {
@@ -77,7 +78,7 @@ func TestInvalidConfigOptionUsesDefault(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			fp := filepath.Join(t.TempDir(), "data.csv")
+			fp := filepath.Join(tu.TempDir(t), "data.csv")
 			require.NoError(t, os.WriteFile(fp, []byte("a,b\n1,2\n"), 0o600))
 
 			tr := testrun.New(ctx, t, nil).Hush()

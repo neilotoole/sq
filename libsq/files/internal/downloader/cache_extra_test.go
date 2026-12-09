@@ -29,6 +29,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // newCacheTestReq returns a GET request bound to ctx, suitable for driving
@@ -69,7 +70,7 @@ func writeValidCache(t *testing.T, c *cache, body string) {
 // the three required cache files (here, only a header).
 func TestCache_exists_inconsistent_missingFiles(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 	// Only the header file present: inconsistent.
@@ -88,7 +89,7 @@ func TestCache_exists_inconsistent_missingFiles(t *testing.T) {
 // match the actual body bytes.
 func TestCache_exists_inconsistent_checksumMismatch(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 	require.NoError(t, os.WriteFile(filepath.Join(mainDir, "header"), []byte("HTTP/1.1 200 OK\r\n\r\n"), 0o600))
@@ -109,7 +110,7 @@ func TestCache_exists_inconsistent_checksumMismatch(t *testing.T) {
 // reports exists()==true.
 func TestCache_exists_valid(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	writeValidCache(t, c, "hello body")
 	req := newCacheTestReq(t, ctx)
 	require.True(t, c.exists(req))
@@ -119,7 +120,7 @@ func TestCache_exists_valid(t *testing.T) {
 // directory has never been written (no main dir at all).
 func TestCache_exists_noMainDir(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	req := newCacheTestReq(t, ctx)
 	require.False(t, c.exists(req))
 }
@@ -128,7 +129,7 @@ func TestCache_exists_noMainDir(t *testing.T) {
 // is considered consistent (no-op, returns nil).
 func TestCache_clearIfInconsistent_emptyMainDir(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	require.NoError(t, ioz.RequireDir(filepath.Join(c.dir, "main")))
 	req := newCacheTestReq(t, ctx)
 	require.NoError(t, c.clearIfInconsistent(req))
@@ -138,7 +139,7 @@ func TestCache_clearIfInconsistent_emptyMainDir(t *testing.T) {
 // header file isn't present.
 func TestCache_get_headerMissing(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	req := newCacheTestReq(t, ctx)
 	resp, err := c.get(ctx, req)
 	require.NoError(t, err)
@@ -149,7 +150,7 @@ func TestCache_get_headerMissing(t *testing.T) {
 // the header exists but the stored checksum doesn't match the body.
 func TestCache_get_checksumMismatch(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 	require.NoError(t, os.WriteFile(filepath.Join(mainDir, "header"), []byte("HTTP/1.1 200 OK\r\n\r\n"), 0o600))
@@ -167,7 +168,7 @@ func TestCache_get_checksumMismatch(t *testing.T) {
 // a valid hand-built cache, and that the body matches the cached bytes.
 func TestCache_get_valid(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	const body = "hello body"
 	writeValidCache(t, c, body)
 
@@ -186,7 +187,7 @@ func TestCache_get_valid(t *testing.T) {
 // header file contains data that http.ReadResponse can't parse.
 func TestCache_get_malformedHeader(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 
@@ -208,7 +209,7 @@ func TestCache_get_malformedHeader(t *testing.T) {
 // is absent.
 func TestCache_cachedChecksum_missingFile(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	req := newCacheTestReq(t, ctx)
 	sum, ok := c.cachedChecksum(req)
 	require.False(t, ok)
@@ -219,7 +220,7 @@ func TestCache_cachedChecksum_missingFile(t *testing.T) {
 // contains garbage that can't be parsed.
 func TestCache_cachedChecksum_unparseable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 	// checksum.ReadFile expects lines of "<sum>  <name>"; a line with only one
@@ -236,7 +237,7 @@ func TestCache_cachedChecksum_unparseable(t *testing.T) {
 // checksums file contains more than one entry (len(sums) != 1).
 func TestCache_cachedChecksum_multipleEntries(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 	fp := filepath.Join(mainDir, "checksums.txt")
@@ -259,7 +260,7 @@ func TestCache_cachedChecksum_multipleEntries(t *testing.T) {
 // response's headers to main/header.
 func TestCache_writeHeader(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 
 	raw := "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n"
 	resp, err := http.ReadResponse(bufio.NewReader(bytes.NewBufferString(raw)), nil)
@@ -277,7 +278,7 @@ func TestCache_writeHeader(t *testing.T) {
 // returns the "response cache already closed" sentinel error. responseCacher
 // is unexported, so we construct it directly with a real staging file.
 func TestResponseCacher_ReadAfterClose(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	stagingDir := filepath.Join(dir, "staging")
 	require.NoError(t, ioz.RequireDir(stagingDir))
 	f, err := os.Create(filepath.Join(stagingDir, "body"))
@@ -302,7 +303,7 @@ func TestResponseCacher_ReadAfterClose(t *testing.T) {
 // TestResponseCacher_CloseIdempotent verifies that Close is idempotent and
 // returns the same error value on the second call.
 func TestResponseCacher_CloseIdempotent(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	stagingDir := filepath.Join(dir, "staging")
 	require.NoError(t, ioz.RequireDir(stagingDir))
 	f, err := os.Create(filepath.Join(stagingDir, "body"))
@@ -341,7 +342,7 @@ func (r *errReader) Close() error {
 // a non-EOF error, Read cleans up (closes body and staging file, removes
 // staging dir) and propagates the error.
 func TestResponseCacher_ReadBodyError(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	stagingDir := filepath.Join(dir, "staging")
 	require.NoError(t, ioz.RequireDir(stagingDir))
 	fpBody := filepath.Join(stagingDir, "body")
@@ -372,7 +373,7 @@ func TestResponseCacher_ReadBodyError(t *testing.T) {
 // branch: when the staging file write fails (here, because the file handle is
 // already closed), Read returns the wrapped append error and cleans up.
 func TestResponseCacher_cacheAppend_writeError(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	stagingDir := filepath.Join(dir, "staging")
 	require.NoError(t, ioz.RequireDir(stagingDir))
 	fpBody := filepath.Join(stagingDir, "body")
@@ -406,7 +407,7 @@ func TestResponseCacher_cacheAppend_writeError(t *testing.T) {
 // producing a valid, re-readable cache.
 func TestResponseCacher_Read_fullPromote(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	c := &cache{dir: dir}
 
 	const body = "promote me"
@@ -432,7 +433,7 @@ func TestResponseCacher_Read_fullPromote(t *testing.T) {
 // supplies the wrapped body.
 func newStagingCacher(t *testing.T, body io.ReadCloser) (rc *responseCacher, stagingDir string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	stagingDir = filepath.Join(dir, "staging")
 	require.NoError(t, ioz.RequireDir(stagingDir))
 
@@ -511,7 +512,7 @@ func TestResponseCacher_cachePromote_renameError(t *testing.T) {
 		t.Skip("root bypasses filesystem permission checks")
 	}
 
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	stagingDir := filepath.Join(dir, "staging")
 	require.NoError(t, ioz.RequireDir(stagingDir))
 
@@ -552,7 +553,7 @@ func TestResponseCacher_cachePromote_renameError(t *testing.T) {
 // no checksums.txt, so cachedChecksum returns ("", false).
 func TestCache_checksumsMatch_noCachedChecksum(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 	// Body present, but no checksums.txt.
@@ -577,7 +578,7 @@ func TestCache_clear_removeError(t *testing.T) {
 	}
 
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	parent := t.TempDir()
+	parent := tu.TempDir(t)
 	cacheDir := filepath.Join(parent, "cache")
 	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
 	// Put a file inside so RemoveAll must unlink it (a populated dir under a
@@ -608,7 +609,7 @@ func TestCache_paths_nonGet(t *testing.T) {
 // three cache files exist and checksums match, but the header file is empty.
 func TestCache_exists_emptyHeader(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 
@@ -630,7 +631,7 @@ func TestCache_exists_emptyHeader(t *testing.T) {
 // absent, so computing a fresh checksum fails.
 func TestCache_checksumsMatch_missingBody(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	c := &cache{dir: t.TempDir()}
+	c := &cache{dir: tu.TempDir(t)}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
 	// Only a checksums file; no body file.
@@ -669,7 +670,7 @@ func TestCacheFileOnError_guards(t *testing.T) {
 // httpz.ReadResponseHeader can't parse.
 func TestState_readHeaderError(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	dlDir := t.TempDir()
+	dlDir := tu.TempDir(t)
 	c := &cache{dir: dlDir}
 	mainDir := filepath.Join(c.dir, "main")
 	require.NoError(t, ioz.RequireDir(mainDir))
@@ -710,7 +711,7 @@ func TestCache_writeHeader_dirError(t *testing.T) {
 	}
 
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	parent := t.TempDir()
+	parent := tu.TempDir(t)
 	cacheDir := filepath.Join(parent, "cache")
 	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
 	// Make the cache dir read-only so creating "main" inside it fails.
@@ -738,7 +739,7 @@ func TestCache_newResponseCacher_dirError(t *testing.T) {
 	}
 
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	parent := t.TempDir()
+	parent := tu.TempDir(t)
 	cacheDir := filepath.Join(parent, "cache")
 	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
 	require.NoError(t, os.Chmod(cacheDir, 0o500))

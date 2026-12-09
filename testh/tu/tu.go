@@ -2,6 +2,7 @@
 package tu
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -407,10 +408,17 @@ var (
 //	# tu.TempDir(t, "foo", "bar"):
 //	/var/folders/68/qthw...0gn/T/sq/test/testh/tu/TestTempDir/69226/3_1706579687990706_efb99710/foo/bar
 //
-// The returned dir is a subdir of os.TempDir(), and includes the package path
+// The returned dir is a subdir of the dir named by envar GOTMPDIR if it's set
+// (as with testing.T.TempDir), or else of os.TempDir(). It includes the package path
 // and test name (sanitized), as well as the pid, created dir count, timestamp,
 // and random value. We use this structure to make it easier to identify the
 // calling test when debugging. The dir is created with perms 0777.
+//
+// To bound the path's length, the test name is cut to its first 64 chars (as
+// testing.T.TempDir does), and when the working dir is outside the project
+// tree (for example, a test has chdir'd into a temp dir), the package path is
+// replaced by "_outside". SQLite and DuckDB open files through their own C
+// code, which on Windows may not handle paths longer than 260 chars.
 //
 // If the test passes, the dir (including any subs) is removed via tb.Cleanup.
 // If the test fails, the dir is kept for inspection, and the <pid> dir
@@ -428,11 +436,11 @@ func TempDir(tb testing.TB, subs ...string) string {
 	dir = sanitizeCwdSegment(dir, proj.Dir())
 
 	callDir := filepath.Join(
-		os.TempDir(),
+		cmp.Or(os.Getenv("GOTMPDIR"), os.TempDir()),
 		"sq",
 		"test",
 		dir,
-		stringz.SanitizeFilename(tb.Name()),
+		tempDirNameSegment(tb.Name()),
 		strconv.Itoa(os.Getpid()),
 		fmt.Sprintf(
 			"%d_%d_%s",
@@ -451,11 +459,13 @@ func TempDir(tb testing.TB, subs ...string) string {
 		fp = filepath.Join(fp, sub)
 	}
 
-	if err = os.MkdirAll(fp, 0o777); err != nil {
+	// gosec G703 flags GOTMPDIR flowing into fp. It's the developer's own
+	// setting, which testing.T.TempDir also honors.
+	if err = os.MkdirAll(fp, 0o777); err != nil { //nolint:gosec // G703, see above.
 		// A test whose sanitized name collides with tb's shares the <pid>
 		// parent dir, and its cleanup removes that dir when empty (see
 		// removeTempDirs). One retry covers that race.
-		err = os.MkdirAll(fp, 0o777)
+		err = os.MkdirAll(fp, 0o777) //nolint:gosec // G703, see above.
 	}
 	require.NoError(tb, err)
 	return fp
@@ -566,23 +576,45 @@ func removeAll(path string) error {
 	return err
 }
 
+// outsideCwdSegment is the segment sanitizeCwdSegment returns for a working
+// dir outside the project tree.
+const outsideCwdSegment = "_outside"
+
 // sanitizeCwdSegment reduces dir (a working directory) to a path segment safe to
-// nest under a temp dir. When dir is inside the project tree, the projDir prefix
-// is trimmed to keep the segment short. Otherwise, e.g. when a test has chdir'd
-// into a temp dir outside the project tree, any volume name (such as a Windows
-// drive letter "C:") and leading separators are stripped so an absolute dir
-// can't inject an illegal drive component like "...\sq\test\C:" into the joined
-// path (gh #797). filepath.VolumeName handles the live Windows case; the
-// explicit drive-letter check also makes the behavior testable off-Windows.
+// nest under a temp dir. When dir is inside the project tree, the segment is
+// dir's path relative to projDir, for example "drivers/sqlite3". Otherwise,
+// e.g. when a test has chdir'd into a temp dir outside the project tree, the
+// segment is outsideCwdSegment. Nesting the whole absolute dir would lengthen
+// the path by that much, and an absolute dir could inject an illegal drive
+// component like "...\sq\test\C:" into the joined path (gh #797).
 func sanitizeCwdSegment(dir, projDir string) string {
-	dir = strings.TrimPrefix(dir, projDir)
-	if vol := filepath.VolumeName(dir); vol != "" {
-		dir = dir[len(vol):]
-	} else if len(dir) >= 2 && dir[1] == ':' &&
-		((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) {
-		dir = dir[2:]
+	rel, ok := strings.CutPrefix(dir, projDir)
+	if !ok || (rel != "" && rel[0] != '/' && rel[0] != '\\') {
+		// Not projDir, nor a path inside it: a sibling such as
+		// "<projDir>-other" shares the prefix but isn't inside.
+		return outsideCwdSegment
 	}
-	return strings.TrimLeft(dir, `/\`)
+	return strings.TrimLeft(rel, `/\`)
+}
+
+// maxTempDirNameLen is the most bytes of a test's name that TempDir includes
+// in the path. testing.T.TempDir uses the same limit.
+const maxTempDirNameLen = 64
+
+// tempDirNameSegment returns the path segment for TempDir that identifies the
+// test named name: name, sanitized for use as a filename, and cut to
+// maxTempDirNameLen bytes. Trailing dots and spaces are trimmed, as Windows
+// strips them from file names.
+func tempDirNameSegment(name string) string {
+	seg := stringz.SanitizeFilename(name)
+	// The sanitized name is ASCII, so cutting at a byte offset can't split
+	// a rune.
+	seg = seg[:min(len(seg), maxTempDirNameLen)]
+	seg = strings.TrimRight(seg, ". ")
+	if seg == "" {
+		return "_"
+	}
+	return seg
 }
 
 // TempFile returns the path to a temp file with the given name, in a unique

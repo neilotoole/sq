@@ -43,8 +43,7 @@ Sakila reaches `sq`'s tests two ways:
     (and `sakila-tsv/`, plus `*-noheader/` variants)
 - **External engines**: Postgres, MySQL, MariaDB, SQL Server, ClickHouse,
   Oracle, and rqlite, each requiring a running `sakiladb/*` container. Tests that touch
-  these skip automatically under `-short` (mark them with
-  [`tu.SkipShort`](../testh/tu/skip.go)).
+  these skip automatically under `-short`: the test harness (`th.Source`) skips them.
 
 ## Test handles (`testh/sakila`)
 
@@ -63,9 +62,11 @@ test code. It defines:
   `testh.Helper.Open` fails the test if either handle points at the other
   engine.
 - **Handle sets** are helpers that select the right group for a test:
-  `SQLEmbedded()` (SQLite, DuckDB), `SQLAllExternal()`, `SQLAll()`,
-  `SQLLatest()` (one handle per engine, sans rqlite), `AllHandles()`, and
-  `CrossSourceDests()` for cross-source (origin × dest) matrices.
+  `SQLEmbedded()` (SQLite, DuckDB), `SQLAllExternal()`, `SQLAll()` (one
+  handle per SQL engine, the standard test matrix), `AllHandles()`, and
+  `CrossSourceDests()` for cross-source (origin × dest) matrices. A test that
+  can't run on an engine skips it, with a reason, rather than using a smaller
+  set.
 - **Dataset facts**: table names and row counts (`TblActor` / `TblActorCount`
   = 200, `TblFilmCount` = 1000, `TblPaymentCount` = 16049, …) plus column
   name/kind helpers, so assertions don't hard-code magic numbers.
@@ -132,7 +133,8 @@ source <(./sakila-start-local.sh postgres mysql)   # just these two
 ```
 
 Tests for an engine that isn't running skip themselves, since its envar is unset.
-`make test-short` skips everything that needs a container.
+`make test-short` skips everything that needs a container, even with the envars set, so leave out
+`-short` to test against the containers.
 
 Tests drop the scratch tables they create, but a killed test run (Ctrl-C, an IDE stop button)
 skips that cleanup, and the tables stay on a container you keep running. Set

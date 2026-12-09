@@ -60,6 +60,11 @@ release:
     name: sq
   draft: false
   prerelease: auto
+  # sq.io/install.sh redirects to the install.sh attached to the latest
+  # release (site/static/_redirects), so changes to install.sh reach users
+  # with a release, not when they merge.
+  extra_files:
+    - glob: ./install.sh
 
 scoops:
   - repository:

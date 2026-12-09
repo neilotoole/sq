@@ -1,0 +1,54 @@
+{
+  "$comment": "Read by scripts/repology-check.sh (#1559). Repository names are Repology's, as in https://repology.org/api/v1/project/sq. To set aside a stuck package, add {\"repo\": ..., \"reason\": ...} to ignored: it is listed but never flagged.",
+  "graceDays": 14,
+  "packages": ["sq", "sq-bin"],
+  "tracked": [
+    {
+      "repo": "homebrew",
+      "name": "Homebrew",
+      "recipe": "https://github.com/Homebrew/homebrew-core/blob/main/Formula/s/sq.rb"
+    },
+    {
+      "repo": "macports",
+      "name": "MacPorts",
+      "recipe": "https://github.com/macports/macports-ports/blob/master/databases/sq/Portfile"
+    },
+    {
+      "repo": "freebsd",
+      "name": "FreeBSD ports",
+      "recipe": "https://github.com/freebsd/freebsd-ports/blob/main/databases/sq/Makefile"
+    },
+    {
+      "repo": "alpine_edge",
+      "name": "Alpine edge",
+      "recipe": "https://gitlab.alpinelinux.org/alpine/aports/-/blob/master/community/sq/APKBUILD"
+    },
+    {
+      "repo": "nix_unstable",
+      "name": "nixpkgs unstable",
+      "recipe": "https://github.com/NixOS/nixpkgs/blob/master/pkgs/by-name/sq/sq/package.nix"
+    },
+    {
+      "repo": "void_x86_64",
+      "name": "Void",
+      "recipe": "https://github.com/void-linux/void-packages/blob/master/srcpkgs/sq/template"
+    },
+    {
+      "repo": "chimera",
+      "name": "Chimera",
+      "recipe": "https://github.com/chimera-linux/cports/blob/master/user/sq/template.py"
+    },
+    {
+      "repo": "aur",
+      "name": "AUR (sq-bin)",
+      "recipe": "https://aur.archlinux.org/packages/sq-bin"
+    },
+    {
+      "repo": "scoop",
+      "name": "Scoop",
+      "recipe": "https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json"
+    }
+  ],
+  "frozen": ["alpine_3_*", "nix_stable_*"],
+  "ignored": []
+}

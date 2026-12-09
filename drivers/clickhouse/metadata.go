@@ -133,6 +133,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
 //   - total_rows: Row count (may be approximate for some engines)
 //   - total_bytes: Storage size in bytes
+//   - sorting_key, partition_key, engine_full: the table's layout (see
+//     buildLayout)
 //
 // Views (engine "View" or "MaterializedView") are included with TableType set
 // to sqlz.TableTypeView. All other engines are considered tables.
@@ -145,7 +147,10 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 			name,
 			engine,
 			total_rows,
-			total_bytes
+			total_bytes,
+			sorting_key,
+			partition_key,
+			engine_full
 		FROM system.tables
 		WHERE database = ?
 		ORDER BY name
@@ -159,10 +164,11 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 
 	var tables []*metadata.Table
 	for rows.Next() {
-		var tblName, engine string
+		var tblName, engine, sortingKey, partitionKey, engineFull string
 		var totalRows, totalBytes sql.NullInt64
 
-		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes); err != nil {
+		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes,
+			&sortingKey, &partitionKey, &engineFull); err != nil {
 			return nil, errw(err)
 		}
 
@@ -185,6 +191,7 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tblName)
 		}
 		tblMeta.Columns = cols
+		tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
 
 		tables = append(tables, tblMeta)
 	}
@@ -218,16 +225,20 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 			name,
 			engine,
 			total_rows,
-			total_bytes
+			total_bytes,
+			sorting_key,
+			partition_key,
+			engine_full
 		FROM system.tables
 		WHERE database = ? AND name = ?
 	`
 
-	var tableName, engine string
+	var tableName, engine, sortingKey, partitionKey, engineFull string
 	var totalRows, totalBytes sql.NullInt64
 
 	err := db.QueryRowContext(ctx, queryTable, dbName, tblName).Scan(
 		&tableName, &engine, &totalRows, &totalBytes,
+		&sortingKey, &partitionKey, &engineFull,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -258,6 +269,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 		return nil, err
 	}
 	tblMeta.Columns = cols
+	tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
 
 	// Enrich with view definition or check constraints.
 	if tblMeta.TableType == sqlz.TableTypeView {

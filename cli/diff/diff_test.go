@@ -1284,7 +1284,7 @@ func TestDiff_Data_QuotedTableNames(t *testing.T) {
 	// Create dir before th: cleanups run in reverse order, so dir is removed
 	// only after th has closed the DB files in it. Windows can't delete a
 	// file that is still open.
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	th := testh.New(t)
 
 	newSrc := func(handle string, val int) source.Source {
@@ -1346,7 +1346,7 @@ func TestDiff_Source_ListedNotFound(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string) source.Source {
@@ -1405,7 +1405,7 @@ func TestDiff_Table_MissingBothSides(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string) source.Source {
@@ -1477,7 +1477,7 @@ func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle, tbl string) source.Source {
@@ -1541,7 +1541,7 @@ func TestDiff_Table_ListedNotFound(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string, stmts ...string) source.Source {
@@ -1607,7 +1607,7 @@ func TestDiff_Table_BothListedNoMeta(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string) source.Source {
@@ -1691,7 +1691,7 @@ func TestDiff_Table_CaseMismatchExactEngine(t *testing.T) {
 // diff's error combined the CSV error with the cancellation, and the CLI
 // printed only "canceled". See #1563.
 func TestDiff_Table_MetaErrorNotCanceled(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	th := testh.New(t)
 
 	csvPath := filepath.Join(dir, "x.csv")
@@ -1733,7 +1733,7 @@ func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string, stmts ...string) source.Source {
@@ -1787,7 +1787,7 @@ func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
 // with NOT LIKE 'sqlite_%', in which "_" matches any character, so such a table
 // was never listed: the diff skipped it and reported no differences. See #1534.
 func TestDiff_Data_SqlitePrefixedTable(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	th := testh.New(t)
 
 	newSrc := func(handle string, val int) source.Source {

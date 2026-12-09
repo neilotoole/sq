@@ -1,6 +1,7 @@
 package sqlite3_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -350,7 +351,7 @@ func TestMungeLocation(t *testing.T) {
 // the secret value without munging, and the driver rejected the bare
 // path with: invalid sqlite3 location: missing "sqlite3://" prefix.
 func TestPlaceholderLocation_Connect(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "gh798.db")
+	dbPath := filepath.Join(tu.TempDir(t), "gh798.db")
 	t.Setenv("SQ_TEST_GH798_DB_PATH", dbPath)
 
 	reg := secret.NewRegistry()
@@ -373,6 +374,61 @@ func TestPlaceholderLocation_Connect(t *testing.T) {
 	// resolved location is in canonical driver form.
 	drvr := th.DriverFor(resolved)
 	require.NoError(t, drvr.Ping(ctx, resolved, driver.ModeReadWrite))
+}
+
+// TestReadOnlyOpen_MissingFile verifies that opening or pinging a SQLite
+// source whose file doesn't exist returns an error for a read-only mode,
+// and doesn't create the file. A read-write open or ping creates the file,
+// which is how "sq add" of a new file works (gh1599).
+func TestReadOnlyOpen_MissingFile(t *testing.T) {
+	// Each of Open and Ping is tested on its own file, so that one creating
+	// the file can't hide whether the other does.
+	ops := map[string]func(ctx context.Context, drvr driver.Driver, src *source.Source,
+		mode driver.AccessMode) error{
+		"open": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+			grip, err := drvr.Open(ctx, src, mode)
+			if err != nil {
+				return err
+			}
+			return grip.Close()
+		},
+		"ping": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+			return drvr.Ping(ctx, src, mode)
+		},
+	}
+
+	modes := []driver.AccessMode{driver.ModeReadOnly, driver.ModeReadOnlyExplicit, driver.ModeReadWrite}
+	for opName, op := range ops {
+		for _, mode := range modes {
+			t.Run(opName+"/"+mode.String(), func(t *testing.T) {
+				th := testh.New(t)
+				ctx := th.Context
+				path := filepath.Join(tu.TempDir(t), "missing.db")
+				src := &source.Source{
+					Handle:   "@missing_" + stringz.Uniq8(),
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.ToSlash(path),
+				}
+				drvr := th.DriverFor(src)
+
+				err := op(ctx, drvr, src, mode)
+				if mode.IsReadOnly() {
+					require.Error(t, err)
+					require.Contains(t, err.Error(), src.Handle+": database file does not exist")
+					require.NoFileExists(t, path)
+					return
+				}
+
+				require.NoError(t, err)
+				require.FileExists(t, path)
+
+				// Now that the file exists, a read-only open succeeds.
+				grip, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+				require.NoError(t, err)
+				require.NoError(t, grip.Close())
+			})
+		}
+	}
 }
 
 func TestSQLQuery_Whitespace(t *testing.T) {
@@ -1320,7 +1376,7 @@ func TestSourceMetadata_LocationWithConnParams(t *testing.T) {
 // under a directory named with '$$') would be silently rewritten.
 func TestNewScratchSource_SecretsResolved(t *testing.T) {
 	ctx := testh.New(t).Context
-	fpath := filepath.Join(t.TempDir(), "scratch$$db.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch$$db.sqlite")
 
 	src, clnup, err := sqlite3.NewScratchSource(ctx, fpath)
 	require.NoError(t, err)
@@ -1344,11 +1400,14 @@ func TestNewScratchSource_SecretsResolved(t *testing.T) {
 // by the underlying driver.
 func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	th := testh.New(t)
-	fpath := filepath.Join(t.TempDir(), "scratch.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
-	src, clnup, err := sqlite3.NewScratchSource(th.Context, fpath)
+	// The scratch cleanup func isn't called: it would run before the helper
+	// closes the grip, and on Windows can't remove the open file. tu.TempDir
+	// removes the file. TestNewScratchSource_CleanupRemovesJournal covers the
+	// cleanup func.
+	src, _, err := sqlite3.NewScratchSource(th.Context, fpath)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = clnup() })
 
 	require.True(t, strings.HasSuffix(src.Location, "?_synchronous=OFF&_journal_mode=MEMORY"),
 		"scratch location must carry the relaxed-durability params")
@@ -1365,13 +1424,6 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	var journalMode string
 	require.NoError(t, db.QueryRowContext(th.Context, `PRAGMA journal_mode`).Scan(&journalMode))
 	require.Equal(t, "memory", strings.ToLower(journalMode), "journal_mode must be MEMORY")
-
-	// Close the grip before the test returns so t.TempDir()'s cleanup can
-	// delete the DB file: Windows cannot remove a file that still has an open
-	// handle, and the testh Helper otherwise closes the grip only after
-	// t.TempDir()'s RemoveAll runs. grip.Close is idempotent (closeOnce), so
-	// the Helper's later close is a harmless no-op.
-	require.NoError(t, grip.Close())
 }
 
 // TestNewScratchSource_CleanupRemovesJournal verifies that the scratch
@@ -1381,7 +1433,7 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 // created, so this guards the corrected path against regression (gh868).
 func TestNewScratchSource_CleanupRemovesJournal(t *testing.T) {
 	th := testh.New(t)
-	fpath := filepath.Join(t.TempDir(), "scratch.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
 	// Simulate an on-disk scratch DB plus a stale rollback journal.
 	require.NoError(t, os.WriteFile(fpath, []byte("db"), 0o600))

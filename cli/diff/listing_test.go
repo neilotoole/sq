@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestExecTableDiff_OneSideListingFails verifies a table diff when fetching
@@ -127,7 +128,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			newSrc := func(handle string, stmts ...string) *source.Source {
@@ -218,7 +219,7 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := tu.TempDir(t)
 			th := testh.New(t)
 
 			// The tables differ in data and in row count, so that each mode
@@ -286,7 +287,7 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
 	const stall = 10 * time.Second
 
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	th := testh.New(t)
 
 	newSrc := func(handle string, stmts ...string) *source.Source {
