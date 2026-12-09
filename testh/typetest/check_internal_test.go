@@ -96,6 +96,25 @@ func Test_diffRebuild_outputFields(t *testing.T) {
 	}
 	require.Empty(t, diffRebuild("TableMetadata", "v9.1.0", rule, got, want, inspectColumnJSON))
 
+	// The column's own type_params come from the JSON too, even where the
+	// metadata has some: here the metadata says 16 and the JSON says 12.
+	t.Run("type_params", func(t *testing.T) {
+		n := int64(16)
+		want := Column{
+			Case: &Case{Name: "v", Decl: "VARCHAR(16)"}, Name: "col_v", BaseType: "varchar",
+			ColumnType: "varchar(16)", Kind: kind.Text,
+		}
+		got := &metadata.Column{
+			Name: "col_v", BaseType: "varchar", ColumnType: "varchar(16)", Kind: kind.Text,
+			TypeParams: &sqlz.TypeParams{Length: &n},
+		}
+		require.Empty(t, diffRebuild("TableMetadata", "v9.1.0", rule, got, want, inspectColumnJSON))
+		msgs := diffRebuild("TableMetadata", "v9.1.0", rule, got, want,
+			editColumnJSON(func(m map[string]any) { m["type_params"] = map[string]any{"length": 12} }))
+		require.Len(t, msgs, 1)
+		require.Contains(t, msgs[0], `want "varchar(16)", got "varchar(12)"`)
+	})
+
 	testCases := []struct {
 		name    string
 		edit    func(m map[string]any)
@@ -159,6 +178,31 @@ func Test_diffRebuild_errors(t *testing.T) {
 			require.Contains(t, msgs[0], tc.wantMsg)
 		})
 	}
+
+	// A panic in the column's rebuild is reported, and the underlying
+	// type's rebuild is still checked.
+	t.Run("rule_panics_underlying_checked", func(t *testing.T) {
+		want := Column{
+			Case: &Case{Name: "ssn", Decl: "dbo.ssn"}, Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo",
+			ColumnType: "dbo.ssn", Kind: kind.Text,
+			UnderlyingType: &sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar(11)"},
+		}
+		got := &metadata.Column{
+			Name: "col_ssn", BaseType: "ssn", TypeSchema: "dbo", ColumnType: "dbo.ssn", Kind: kind.Text,
+			UnderlyingType: &sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar(11)"},
+		}
+		rule := func(f TypeFields) string {
+			if f.BaseType == "ssn" {
+				panic("no schema rule")
+			}
+			return f.BaseType
+		}
+		msgs := diffRebuild("TableMetadata", "v9.1.0", rule, got, want, inspectColumnJSON)
+		require.Len(t, msgs, 2)
+		require.Contains(t, msgs[0], "rule panicked: no schema rule")
+		require.Contains(t, msgs[1], `underlying_type column_type rebuilt from {"base_type":"varchar"}: `+
+			`want "varchar(11)", got "varchar"`)
+	})
 
 	// A panic in the underlying type's rebuild is reported against the
 	// column too.

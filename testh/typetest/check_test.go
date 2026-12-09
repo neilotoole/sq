@@ -151,6 +151,11 @@ func TestDiffMeta_TypeFields(t *testing.T) {
 			wantMsg: `type_schema: want "dbo", got ""`,
 		},
 		{
+			name: "type_schema_differs", c: intCase("int").WithWantTypeSchema("dbo"),
+			mutate:  func(c *metadata.Column) { c.TypeSchema = "hr" },
+			wantMsg: `type_schema: want "dbo", got "hr"`,
+		},
+		{
 			name: "underlying_missing", c: intCase("int").WithWantUnderlyingType(underlying),
 			wantMsg: `underlying_type: want {"base_type":"varchar","column_type":"varchar(11)",` +
 				`"type_params":{"length":11}}, got none`,
@@ -168,6 +173,15 @@ func TestDiffMeta_TypeFields(t *testing.T) {
 				c.UnderlyingType.ColumnType = "varchar(12)"
 			},
 			wantMsg: `"column_type":"varchar(12)"`,
+		},
+		{
+			// Only the nested type_params differ.
+			name: "underlying_type_params_differ", c: intCase("int").WithWantUnderlyingType(underlying),
+			mutate: func(c *metadata.Column) {
+				c.UnderlyingType = underlying.Clone()
+				c.UnderlyingType.TypeParams = &sqlz.TypeParams{Length: new(int64(12))}
+			},
+			wantMsg: `"type_params":{"length":12}`,
 		},
 	}
 	for _, tc := range testCases {
@@ -336,6 +350,25 @@ func TestDiffRebuild(t *testing.T) {
 			name: "empty_params_read_from_output",
 			c:    newCase("int", "int"),
 			got:  col("int", "int", &sqlz.TypeParams{}),
+		},
+		{
+			// Both rebuilds are wrong: each is reported.
+			name: "column_and_underlying_wrong",
+			c:    newCase("ssn", "dbo.ssn").WithWantTypeSchema("dbo").WithWantUnderlyingType(underlying),
+			got: func() *metadata.Column {
+				c := col("ssn", "dbo.ssn", nil)
+				c.TypeSchema = "hr"
+				c.UnderlyingType = &sqlz.TypeInfo{
+					BaseType: "varchar", ColumnType: "varchar(12)", TypeParams: &sqlz.TypeParams{Length: new(int64(12))},
+				}
+				return c
+			}(),
+			wantMsgs: []string{
+				`column_type rebuilt from {"base_type":"ssn","type_schema":"hr","nullable":false}: ` +
+					`want "dbo.ssn", got "hr.ssn"`,
+				`underlying_type column_type rebuilt from {"type_params":{"length":12},"base_type":"varchar"}: ` +
+					`want "varchar(11)", got "varchar(12)"`,
+			},
 		},
 		{
 			// The underlying type's rebuild is compared with the expected

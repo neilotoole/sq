@@ -111,9 +111,11 @@ type RebuildFunc func(f TypeFields) string
 // path named by path. The column_type that rebuild builds from got's type
 // fields must be want.RebuiltColumnType, which is the expected column_type
 // unless the case says otherwise (or if it's empty, in a Column built by
-// hand). Where want has an underlying_type, the column_type rebuilt from the
-// base_type and type_params of the inspect output's must be
-// want.UnderlyingType.ColumnType, and the output must have one if got does.
+// hand). Where want has an underlying_type, the column_type rebuilt from
+// the base_type and type_params of the underlying_type in the inspect output
+// must be want.UnderlyingType.ColumnType, and the output must have one if
+// got does. A rule that panics is reported as a failure, and the other
+// rebuild is still checked.
 // An underlying_type that's expected but not in got, or in got but not
 // expected, is DiffMeta's to report.
 //
@@ -159,10 +161,10 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	}
 	var msgs []string
 	rebuilt, err := callRebuild(rebuild, fields.TypeFields)
-	if err != nil {
-		return append(msgs, fmt.Sprintf("%s: rebuild from %s: %v", prefix, fmtJSON(fields.TypeFields), err))
-	}
-	if rebuilt != wantRebuilt {
+	switch {
+	case err != nil:
+		msgs = append(msgs, fmt.Sprintf("%s: rebuild from %s: %v", prefix, fmtJSON(fields.TypeFields), err))
+	case rebuilt != wantRebuilt:
 		msgs = append(msgs, fmt.Sprintf("%s: column_type rebuilt from %s: want %s, got %s",
 			prefix, fmtJSON(fields.TypeFields), fmtVal(wantRebuilt), fmtVal(rebuilt)))
 	}

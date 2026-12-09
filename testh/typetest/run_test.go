@@ -107,18 +107,28 @@ func seqIntCase() typetest.Case {
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
 
+	// The rule is called once per column on each inspect path, except for
+	// an exempt column. duckCases has no version-gated cases, so the version
+	// doesn't change the columns.
 	cols, err := typetest.Resolve(duckCases, "v99.0.0")
 	require.NoError(t, err)
+	var wantRebuilds int64
+	for _, col := range cols {
+		if col.RebuildExempt == "" {
+			wantRebuilds += 2
+		}
+	}
 	var rebuilds atomic.Int64
 	t.Cleanup(func() {
-		// Cleanup runs after Run's parallel subtests. A run filtered to some
-		// of them, or one that failed or skipped, rebuilds fewer columns.
-		if t.Failed() || t.Skipped() || subtestsFiltered() {
+		// Cleanup runs after all of Run's subtests. A run that failed or
+		// skipped, or one where some subtests may not run, rebuilds fewer
+		// columns.
+		if t.Failed() || t.Skipped() || subtestsMayNotRun() {
 			return
 		}
-		if got := rebuilds.Load(); got != int64(2*len(cols)) {
-			t.Errorf("rebuild rule calls: want %d, one per column on each of TableMetadata and "+
-				"SourceMetadata, got %d", 2*len(cols), got)
+		if got := rebuilds.Load(); got != wantRebuilds {
+			t.Errorf("rebuild rule calls: want %d, one per column not exempt on each of TableMetadata "+
+				"and SourceMetadata, got %d", wantRebuilds, got)
 		}
 	})
 
@@ -133,13 +143,17 @@ func TestRun_DuckDB(t *testing.T) {
 	})
 }
 
-// subtestsFiltered reports whether the -run or -skip flag can select some of
-// a test's subtests but not others: -run with a pattern for subtests, or any
-// -skip.
-func subtestsFiltered() bool {
-	run, skip := flag.Lookup("test.run"), flag.Lookup("test.skip")
+// subtestsMayNotRun reports whether some of a test's subtests may not run:
+// if -run has a pattern for subtests, or -skip is set, either of which can
+// select some subtests but not others, or if -failfast is set, under which
+// a subtest doesn't start once another test has failed. It errs toward true:
+// it doesn't parse the patterns, so it also reports true for some that
+// select every subtest.
+func subtestsMayNotRun() bool {
+	run, skip, failfast := flag.Lookup("test.run"), flag.Lookup("test.skip"), flag.Lookup("test.failfast")
 	return (run != nil && strings.Contains(run.Value.String(), "/")) ||
-		(skip != nil && skip.Value.String() != "")
+		(skip != nil && skip.Value.String() != "") ||
+		(failfast != nil && failfast.Value.String() == "true")
 }
 
 // TestRun_DuckDB_Dump runs the harness in dump mode, so that dumpActual runs
