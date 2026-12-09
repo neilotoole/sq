@@ -22,43 +22,77 @@ const (
 )
 
 func TestSplitKey(t *testing.T) {
+	// Each key is split both ways: as a list (the form of sorting_key), and
+	// as written in DDL (the form of partition_key, and of the ORDER BY
+	// clause in engine_full).
 	testCases := []struct {
-		key  string
-		want []string
+		key     string
+		list    []string // The result of splitKey(key, false).
+		wrapped []string // The result of splitKey(key, true).
 	}{
-		{key: "", want: nil},
-		{key: "tuple()", want: nil},
-		{key: "()", want: nil},
-		{key: "a", want: []string{"a"}},
-		{key: "(a)", want: []string{"a"}},
-		{key: "((a))", want: []string{"a"}},
-		{key: "a, b, c", want: []string{"a", "b", "c"}},
-		{key: "(a, b)", want: []string{"a", "b"}},
-		{key: "tuple(a, s)", want: []string{"a", "s"}},
-		{key: "(toYear(d), s)", want: []string{"toYear(d)", "s"}},
-		{key: "(a + b)", want: []string{"a + b"}},
-		{key: "(a + b), c", want: []string{"a + b", "c"}},
-		{key: "(a) + (b)", want: []string{"(a) + (b)"}},
-		{key: "a % 4", want: []string{"a % 4"}},
-		{key: "-a, b", want: []string{"-a", "b"}},
-		{key: "tuple(a, b DESC, c)", want: []string{"a", "b DESC", "c"}},
-		{key: "a DESC", want: []string{"a DESC"}},
-		{key: "user_id, toDate(ts), `my col`, `we\\`ird`", want: []string{"user_id", "toDate(ts)", "`my col`", "`we\\`ird`"}},
-		{key: "a, concat(s, ', x'), tuple(a, s)", want: []string{"a", "concat(s, ', x')", "tuple(a, s)"}},
-		{key: "a, concat(s, ', x'), (a, s)", want: []string{"a", "concat(s, ', x')", "(a, s)"}},
-		{key: "`a,b`, `c)`", want: []string{"`a,b`", "`c)`"}},
-		{key: "a, arrayMap(x -> x + 1, [1, 2])[1]", want: []string{"a", "arrayMap(x -> x + 1, [1, 2])[1]"}},
-		{key: "tuplex(a, b)", want: []string{"tuplex(a, b)"}},
+		{key: "", list: nil, wrapped: nil},
+		{key: "a", list: []string{"a"}, wrapped: []string{"a"}},
+		{key: "(a)", list: []string{"a"}, wrapped: []string{"a"}},
+		{key: "((a))", list: []string{"a"}, wrapped: []string{"a"}},
+		{key: "a, b, c", list: []string{"a", "b", "c"}, wrapped: []string{"a", "b", "c"}},
+		{key: "(a + b)", list: []string{"a + b"}, wrapped: []string{"a + b"}},
+		{key: "(a + b), c", list: []string{"a + b", "c"}, wrapped: []string{"a + b", "c"}},
+		{key: "(a) + (b)", list: []string{"(a) + (b)"}, wrapped: []string{"(a) + (b)"}},
+		{key: "a % 4", list: []string{"a % 4"}, wrapped: []string{"a % 4"}},
+		{key: "-a, b", list: []string{"-a", "b"}, wrapped: []string{"-a", "b"}},
+		{key: "a DESC", list: []string{"a DESC"}, wrapped: []string{"a DESC"}},
+		{
+			key:     "user_id, toDate(ts), `my col`, `we\\`ird`",
+			list:    []string{"user_id", "toDate(ts)", "`my col`", "`we\\`ird`"},
+			wrapped: []string{"user_id", "toDate(ts)", "`my col`", "`we\\`ird`"},
+		},
+		{
+			key:     "a, concat(s, ', x'), tuple(a, s)",
+			list:    []string{"a", "concat(s, ', x')", "tuple(a, s)"},
+			wrapped: []string{"a", "concat(s, ', x')", "tuple(a, s)"},
+		},
+		{
+			key:     "a, concat(s, ', x'), (a, s)",
+			list:    []string{"a", "concat(s, ', x')", "(a, s)"},
+			wrapped: []string{"a", "concat(s, ', x')", "(a, s)"},
+		},
+		{key: "(a, b), c", list: []string{"(a, b)", "c"}, wrapped: []string{"(a, b)", "c"}},
+		{key: "`a,b`, `c)`", list: []string{"`a,b`", "`c)`"}, wrapped: []string{"`a,b`", "`c)`"}},
+		{
+			key:     "a, arrayMap(x -> x + 1, [1, 2])[1]",
+			list:    []string{"a", "arrayMap(x -> x + 1, [1, 2])[1]"},
+			wrapped: []string{"a", "arrayMap(x -> x + 1, [1, 2])[1]"},
+		},
+		{key: "tuplex(a, b)", list: []string{"tuplex(a, b)"}, wrapped: []string{"tuplex(a, b)"}},
+		{key: "data.a", list: []string{"data.a"}, wrapped: []string{"data.a"}},
+
+		// A tuple is a single position in a list, but its elements are the
+		// positions in a key as written in DDL.
+		{key: "tuple()", list: []string{"tuple()"}, wrapped: nil},
+		{key: "()", list: []string{"()"}, wrapped: nil},
+		{key: "tuple(a, b)", list: []string{"tuple(a, b)"}, wrapped: []string{"a", "b"}},
+		{key: "(a, b)", list: []string{"(a, b)"}, wrapped: []string{"a", "b"}},
+		{key: "(toYear(d), s)", list: []string{"(toYear(d), s)"}, wrapped: []string{"toYear(d)", "s"}},
+		{key: "tuple(tuple(a, b))", list: []string{"tuple(tuple(a, b))"}, wrapped: []string{"tuple(a, b)"}},
+		{key: "((a, b))", list: []string{"(a, b)"}, wrapped: []string{"(a, b)"}},
+		{key: "tuple(a, b DESC, c)", list: []string{"tuple(a, b DESC, c)"}, wrapped: []string{"a", "b DESC", "c"}},
+		{
+			key:     "tuple((a, b) DESC, c)",
+			list:    []string{"tuple((a, b) DESC, c)"},
+			wrapped: []string{"(a, b) DESC", "c"},
+		},
 
 		// Malformed.
-		{key: "a, b)", want: nil},
-		{key: "a, , b", want: nil},
-		{key: "a,", want: nil},
+		{key: "a, b)", list: nil, wrapped: nil},
+		{key: "a, , b", list: nil, wrapped: nil},
+		{key: "a,", list: nil, wrapped: nil},
+		{key: "(a, , b)", list: []string{"(a, , b)"}, wrapped: nil},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.key, func(t *testing.T) {
-			require.Equal(t, tc.want, splitKey(tc.key))
+			require.Equal(t, tc.list, splitKey(tc.key, false), "list")
+			require.Equal(t, tc.wrapped, splitKey(tc.key, true), "wrapped")
 		})
 	}
 }
@@ -150,6 +184,14 @@ func TestOrderByClause(t *testing.T) {
 		},
 		{engineFull: "MergeTree PARTITION BY `ORDER BY` ORDER BY b", want: "b"},
 		{
+			// A keyword straight after ORDER BY is the key: here, columns
+			// named TTL and SETTINGS, which ClickHouse writes unquoted.
+			engineFull: "MergeTree PARTITION BY TTL ORDER BY TTL DESC" + settingsRevKey,
+			want:       "TTL DESC",
+		},
+		{engineFull: "MergeTree ORDER BY TTL" + settings, want: "TTL"},
+		{engineFull: "MergeTree ORDER BY SETTINGS DESC" + settingsRevKey, want: "SETTINGS DESC"},
+		{
 			// A keyword inside the key's brackets, here a column named TTL,
 			// doesn't end the clause.
 			engineFull: "MergeTree ORDER BY (a, TTL % 2)" + settings,
@@ -214,7 +256,7 @@ func TestSortDirections(t *testing.T) {
 		},
 		{
 			name:       "parens_desc",
-			engineFull: "MergeTree ORDER BY (a + b) DESC" + settings,
+			engineFull: "MergeTree ORDER BY (a + b) DESC" + settingsRevKey,
 			sortingKey: "(a + b)",
 			want:       []string{desc},
 		},
@@ -229,6 +271,105 @@ func TestSortDirections(t *testing.T) {
 			engineFull: "MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts), `my col`, `we\\`ird`)" + settings,
 			sortingKey: "user_id, toDate(ts), `my col`, `we\\`ird`",
 			want:       []string{asc, asc, asc, asc},
+		},
+		{
+			// A tuple-valued sorting key is a single position.
+			name:       "tuple_key",
+			engineFull: "MergeTree ORDER BY tuple(tuple(a, b))" + settings,
+			sortingKey: "tuple(a, b)",
+			want:       []string{asc},
+		},
+		{
+			name:       "tuple_key_desc",
+			engineFull: "MergeTree ORDER BY tuple(tuple(a, b) DESC)" + settingsRevKey,
+			sortingKey: "tuple(a, b)",
+			want:       []string{desc},
+		},
+		{
+			name:       "tuple_position_desc",
+			engineFull: "MergeTree ORDER BY tuple((a, b) DESC, c)" + settingsRevKey,
+			sortingKey: "(a, b), c",
+			want:       []string{desc, asc},
+		},
+		{
+			// ClickHouse 25.8 writes tuple(tuple(a, b)) as tuple((a, b)).
+			name:       "tuple_key_25_8",
+			engineFull: "MergeTree ORDER BY tuple((a, b))" + settings,
+			sortingKey: "(a, b)",
+			want:       []string{asc},
+		},
+		{
+			// ClickHouse 25.8 writes tuple((a, b) DESC, c) as ((a, b) DESC, c).
+			name:       "tuple_position_desc_25_8",
+			engineFull: "MergeTree ORDER BY ((a, b) DESC, c)" + settingsRevKey,
+			sortingKey: "(a, b), c",
+			want:       []string{desc, asc},
+		},
+		{
+			name:       "leading_keyword_desc",
+			engineFull: "MergeTree PARTITION BY TTL ORDER BY TTL DESC" + settingsRevKey,
+			sortingKey: "TTL",
+			want:       []string{desc},
+		},
+		{
+			// ClickHouse reports ORDER BY ((a, b)) as the sorting key "a, b",
+			// which the clause doesn't match.
+			name:       "double_parens",
+			engineFull: "MergeTree ORDER BY ((a, b))" + settings,
+			sortingKey: "a, b",
+			want:       nil,
+		},
+		{
+			// VersionedCollapsingMergeTree appends its version column, ver,
+			// to the sorting key.
+			name:       "versioned_appended",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY (a, b)" + settings,
+			sortingKey: "a, b, ver",
+			want:       []string{asc, asc, asc},
+		},
+		{
+			name:       "versioned_appended_desc",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY tuple(a, b DESC)" + settingsRevKey,
+			sortingKey: "a, b, ver",
+			want:       []string{asc, desc, asc},
+		},
+		{
+			name:       "versioned_appended_single_desc",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY a DESC" + settingsRevKey,
+			sortingKey: "a, ver",
+			want:       []string{desc, asc},
+		},
+		{
+			// The version column is already in the clause, so isn't appended.
+			name:       "versioned_in_clause",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY tuple(a, ver DESC)" + settingsRevKey,
+			sortingKey: "a, ver",
+			want:       []string{asc, desc},
+		},
+		{
+			name:       "replicated_versioned_appended",
+			engineFull: "ReplicatedVersionedCollapsingMergeTree('/t', 'r', sign, ver) ORDER BY tuple(a DESC)" + settingsRevKey,
+			sortingKey: "a, ver",
+			want:       []string{desc, asc},
+		},
+		{
+			// Only VersionedCollapsingMergeTree appends a position.
+			name:       "other_engine_extra_position",
+			engineFull: "CollapsingMergeTree(sign) ORDER BY tuple(a DESC)" + settingsRevKey,
+			sortingKey: "a, ver",
+			want:       nil,
+		},
+		{
+			name:       "versioned_two_extra_positions",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY a DESC" + settingsRevKey,
+			sortingKey: "a, b, ver",
+			want:       nil,
+		},
+		{
+			name:       "versioned_prefix_mismatch",
+			engineFull: "VersionedCollapsingMergeTree(sign, ver) ORDER BY tuple(c, b DESC)" + settingsRevKey,
+			sortingKey: "a, b, ver",
+			want:       nil,
 		},
 		{
 			name:       "count_mismatch",
@@ -252,7 +393,7 @@ func TestSortDirections(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, sortDirections(tc.engineFull, splitKey(tc.sortingKey)))
+			require.Equal(t, tc.want, sortDirections(tc.engineFull, splitKey(tc.sortingKey, false)))
 		})
 	}
 }
@@ -374,16 +515,85 @@ func TestBuildLayout(t *testing.T) {
 			}},
 		},
 		{
-			// A compound identifier, such as a tuple's element, isn't a
-			// column of the table, even when a column has the same name.
-			name:       "compound_ident",
-			sortingKey: "a, t.x",
-			engineFull: "MergeTree ORDER BY (a, t.x)" + settings,
-			cols:       cols("a", "t.x"),
+			// A Nested column's field is a column of its own, data.a.
+			name:         "nested_field",
+			sortingKey:   "data.a",
+			partitionKey: "data.a",
+			engineFull:   "MergeTree PARTITION BY data.a ORDER BY data.a" + settings,
+			cols:         cols("data.a", "data.b"),
+			want: &metadata.Layout{
+				SortOrder: []*metadata.SortKeyPart{sortCol("data.a", metadata.SortAsc)},
+				Partitioning: &metadata.Partitioning{
+					Method: metadata.PartitionValue,
+					Keys:   []*metadata.KeyPart{{Column: "data.a"}},
+				},
+			},
+		},
+		{
+			// A Tuple column's field isn't a column of its own.
+			name:       "tuple_field",
+			sortingKey: "a.b",
+			engineFull: "MergeTree ORDER BY a.b" + settings,
+			cols:       cols("a"),
+			want: &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
+				sortExpr("a.b", metadata.SortAsc),
+			}},
+		},
+		{
+			name:       "tuple_key",
+			sortingKey: "tuple(a, b)",
+			engineFull: "MergeTree ORDER BY tuple(tuple(a, b))" + settings,
+			cols:       cols("a", "b"),
+			want: &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
+				sortExpr("tuple(a, b)", metadata.SortAsc),
+			}},
+		},
+		{
+			name:       "tuple_key_desc",
+			sortingKey: "tuple(a, b)",
+			engineFull: "MergeTree ORDER BY tuple(tuple(a, b) DESC)" + settingsRevKey,
+			cols:       cols("a", "b"),
+			want: &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
+				sortExpr("tuple(a, b)", metadata.SortDesc),
+			}},
+		},
+		{
+			name:       "double_parens",
+			sortingKey: "a, b",
+			engineFull: "MergeTree ORDER BY ((a, b))" + settings,
+			cols:       cols("a", "b"),
 			want: &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
 				sortCol("a", metadata.SortAsc),
-				sortExpr("t.x", metadata.SortAsc),
+				sortCol("b", metadata.SortAsc),
 			}},
+		},
+		{
+			name:         "partition_tuple_of_tuple",
+			sortingKey:   "a",
+			partitionKey: "tuple(tuple(a, b))",
+			engineFull:   "MergeTree PARTITION BY tuple(tuple(a, b)) ORDER BY a" + settings,
+			cols:         cols("a", "b"),
+			want: &metadata.Layout{
+				SortOrder: []*metadata.SortKeyPart{sortCol("a", metadata.SortAsc)},
+				Partitioning: &metadata.Partitioning{
+					Method: metadata.PartitionValue,
+					Keys:   []*metadata.KeyPart{{Expr: "tuple(a, b)"}},
+				},
+			},
+		},
+		{
+			name:         "column_named_ttl",
+			sortingKey:   "TTL",
+			partitionKey: "TTL",
+			engineFull:   "MergeTree PARTITION BY TTL ORDER BY TTL DESC" + settingsRevKey,
+			cols:         cols("TTL"),
+			want: &metadata.Layout{
+				SortOrder: []*metadata.SortKeyPart{sortCol("TTL", metadata.SortDesc)},
+				Partitioning: &metadata.Partitioning{
+					Method: metadata.PartitionValue,
+					Keys:   []*metadata.KeyPart{{Column: "TTL"}},
+				},
+			},
 		},
 	}
 
@@ -450,6 +660,14 @@ func TestBuildLayout_DirectionMismatch(t *testing.T) {
 			Keys:   []*metadata.KeyPart{{Column: "a"}},
 		}}, got)
 		require.Contains(t, buf.String(), "level=WARN")
+		require.Contains(t, buf.String(), "omitting its sort order")
+	})
+
+	t.Run("empty_engine_full", func(t *testing.T) {
+		// Without engine_full, the directions are unknown.
+		buf := &bytes.Buffer{}
+		got := buildLayout(slog.New(slog.NewTextHandler(buf, nil)), "tbl", "a, b", "", "", cols)
+		require.Nil(t, got)
 		require.Contains(t, buf.String(), "omitting its sort order")
 	})
 

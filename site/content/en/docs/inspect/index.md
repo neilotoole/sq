@@ -496,6 +496,9 @@ Only ClickHouse reports `layout` so far. A MergeTree table's sorting key (its `O
 `sort_order`, and its partition key gives `partitioning`, with the method `value`: ClickHouse
 creates one partition per distinct value of the key.
 
+If `sq` can't read the directions of a table's sorting key, which is rare, it leaves `sort_order`
+out rather than guess. So a table without `sort_order` can still have a sorting key.
+
 ```shell
 $ sq inspect -y @sakila_ch.events
 name: events

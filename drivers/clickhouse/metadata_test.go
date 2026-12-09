@@ -737,6 +737,9 @@ func TestClickHouse_Layout(t *testing.T) {
 	tblKeys := stringz.UniqTableName("layout_keys")
 	tblNoKey := stringz.UniqTableName("layout_nokey")
 	tblMem := stringz.UniqTableName("layout_mem")
+	tblNested := stringz.UniqTableName("layout_nested")
+	tblTuple := stringz.UniqTableName("layout_tuple")
+	tblVersioned := stringz.UniqTableName("layout_versioned")
 
 	// A descending key position needs allow_experimental_reverse_key, which
 	// every ClickHouse version that sq tests against supports.
@@ -752,6 +755,24 @@ func TestClickHouse_Layout(t *testing.T) {
 
 	th.ExecSQL(src, "CREATE TABLE "+tblMem+" (a Int32) ENGINE = Memory")
 	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblMem) })
+
+	// A Nested column's field is a column of its own, data.a.
+	th.ExecSQL(src, "CREATE TABLE "+tblNested+" (data Nested(a UInt32, b UInt32))"+
+		" ENGINE = MergeTree PARTITION BY data.a ORDER BY data.a")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblNested) })
+
+	// A tuple-valued sorting key is a single key position.
+	th.ExecSQL(src, "CREATE TABLE "+tblTuple+" (a UInt32, b UInt32, c UInt32)"+
+		" ENGINE = MergeTree ORDER BY ((a, b) DESC, c)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblTuple) })
+
+	// VersionedCollapsingMergeTree appends its version column to the sorting
+	// key, but not to the ORDER BY clause.
+	th.ExecSQL(src, "CREATE TABLE "+tblVersioned+" (a UInt32, b UInt32, sign Int8, ver UInt32)"+
+		" ENGINE = VersionedCollapsingMergeTree(sign, ver) ORDER BY (a, b DESC)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblVersioned) })
 
 	want := map[string]*metadata.Layout{
 		tblKeys: {
@@ -772,6 +793,26 @@ func TestClickHouse_Layout(t *testing.T) {
 			},
 		},
 		tblMem: nil,
+		tblNested: {
+			SortOrder: []*metadata.SortKeyPart{{Column: "data.a", Direction: metadata.SortAsc}},
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Column: "data.a"}},
+			},
+		},
+		tblTuple: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Expr: "(a, b)", Direction: metadata.SortDesc},
+				{Column: "c", Direction: metadata.SortAsc},
+			},
+		},
+		tblVersioned: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "a", Direction: metadata.SortAsc},
+				{Column: "b", Direction: metadata.SortDesc},
+				{Column: "ver", Direction: metadata.SortAsc},
+			},
+		},
 	}
 
 	grip := th.Open(src)
