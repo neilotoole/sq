@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# This script attempts to install sq via apt, yum, apk, or brew.
+# This script attempts to install sq via xbps, apt, yum, apk, pacman, brew,
+# or nix.
 # Parts of the script are inspired by the get-docker.sh
 # script at https://get.docker.com
 
@@ -40,9 +41,34 @@ if [ -r /etc/debian_version ] && command_exists apt; then
   set -e
   printf "Using apt to install sq...\n\n"
 
+  # Debian and Ubuntu have their own "sq" (Sequoia, an OpenPGP tool). If it's
+  # installed, even partly (e.g. an interrupted install), stop before changing
+  # anything: the pin below would otherwise freeze it, blocking its updates.
+  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
+  fail_if_other_sq() {
+    case "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null || true)" in
+      "" | not-installed | config-files) return 0 ;;
+    esac
+    if [ "$(dpkg-query -W -f='${Homepage}' sq)" != "https://sq.io" ]; then
+      printf "A different sq package is installed: %s\n" "$(dpkg-query -W -f='${Package} ${Version} (${Homepage})' sq)" >&2
+      exit 1
+    fi
+  }
+  fail_if_other_sq
+
   apt update -y && apt install -y --no-upgrade curl gpg
 
-  curl -fsSL https://apt.fury.io/neilotoole/gpg.key | gpg --dearmor -o /usr/share/keyrings/sq.gpg
+  # Fetch and dearmor the key into temporary files, and replace the keyring
+  # only once both steps succeed: on a rerun, a failed download must not leave
+  # an empty keyring, which would break apt update for our repo. The keyring
+  # must be readable by apt (0644); mv within the directory is atomic.
+  key_tmp=$(mktemp)
+  keyring_tmp=$(mktemp /usr/share/keyrings/.sq.gpg.XXXXXX)
+  trap 'rm -f "$key_tmp" "$keyring_tmp"' EXIT
+  curl -fsSL -o "$key_tmp" https://apt.fury.io/neilotoole/gpg.key
+  gpg --dearmor < "$key_tmp" > "$keyring_tmp"
+  chmod 0644 "$keyring_tmp"
+  mv -f "$keyring_tmp" /usr/share/keyrings/sq.gpg
 
   echo "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *" > /etc/apt/sources.list.d/sq.list
 
@@ -50,9 +76,40 @@ if [ -r /etc/debian_version ] && command_exists apt; then
 Package: sq
 Pin: origin apt.fury.io
 Pin-Priority: 501
+
+Explanation: Never install another "sq", such as Debian's and Ubuntu's
+Explanation: Sequoia (an OpenPGP tool), including on a later apt upgrade.
+Package: sq
+Pin: version *
+Pin-Priority: -1
 EOF
 
-  apt update -y && apt install -y sq
+  # Separate commands, so set -e stops with apt's error if our repo fails
+  # its signature check, instead of going on to "sq: not found".
+  apt update -y
+
+  # apt update only warns if apt.fury.io was unreachable, so check that our
+  # repo's index is there. sq_version is the newest version it has.
+  sq_version=$(apt-cache madison sq | awk -F'|' '$3 ~ /apt\.fury\.io/ { gsub(/ /, "", $2); print $2; exit }')
+  if [ -z "$sq_version" ]; then
+    printf "The sq package isn't available from https://apt.fury.io/neilotoole\n" >&2
+    exit 1
+  fi
+
+  fail_if_other_sq
+  installed_version=""
+  # shellcheck disable=SC2016 # dpkg-query format fields, not shell variables
+  if [ "$(dpkg-query -W -f='${db:Status-Status}' sq 2>/dev/null)" = "installed" ]; then
+    installed_version=$(dpkg-query -W -f='${Version}' sq)
+  fi
+
+  # Keep an installed sq that's newer than our repo's, such as a release
+  # .deb: apt would refuse to downgrade it.
+  if [ -n "$installed_version" ] && dpkg --compare-versions "$installed_version" ge "$sq_version"; then
+    printf "sq %s is already installed\n" "$installed_version"
+  else
+    apt install -y sq
+  fi
 
   printf "\n"
   sq version
@@ -67,16 +124,22 @@ if command_exists yum; then
   set +x
   printf "Using yum to install sq...\n\n"
 
+  # fury.io signs the repo metadata, which repo_gpgcheck verifies. The
+  # packages themselves aren't signed, so gpgcheck stays off.
   cat <<EOF > /etc/yum.repos.d/sq.repo
 [sq]
 name=sq
 baseurl=https://yum.fury.io/neilotoole/
 enabled=1
 gpgcheck=0
-gpgkey=https://apt.fury.io/neilotoole/gpg.key
+repo_gpgcheck=1
+gpgkey=https://yum.fury.io/neilotoole/gpg.key
 EOF
 
-  yum install -y sq
+  # Install only from our repo. Fedora's own "sq" (sequoia-sq, an OpenPGP
+  # tool) would otherwise be installed if our repo is unreachable or fails
+  # its signature check. Our package has no dependencies.
+  yum install -y --disablerepo="*" --enablerepo=sq sq
 
   printf "\n"
   sq version
@@ -91,8 +154,8 @@ if command_exists apk; then
   printf "Using apk to install sq...\n\n"
   apk update
 
-  # sq isn't published to an Alpine repo yet, so we download the
-  # file from GitHub, and execute "apk add" with the local apk file.
+  # Our fury.io Alpine repo isn't signed yet (#1611), so we download the
+  # release apk from GitHub, and execute "apk add" with the local apk file.
 
   # e.g. "v1.0.0"
   semver=$(wget -qO- "https://api.github.com/repos/neilotoole/sq/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
@@ -184,11 +247,53 @@ if command_exists brew; then
 fi
 
 # nix
-if command_exists nix-shell; then
+if command_exists nix; then
   set -e
   printf "Using nix to install sq...\n\n"
 
-  nix-shell -p sq
+  nix_cmd() {
+    nix --extra-experimental-features "nix-command flakes" "$@"
+  }
+
+  # A Nix profile is managed either by nix-env or by "nix profile". "nix
+  # profile install" converts a nix-env profile, after which nix-env refuses
+  # to use it, so match the command to the profile. Ask nix-env rather than
+  # look for the profile ourselves: Nix resolves its location from
+  # use-xdg-base-directories, XDG_STATE_HOME and NIX_STATE_HOME.
+  #
+  # - nix-env lists packages or generations: it's a nix-env profile, so use
+  #   nix-env. Without a nixpkgs channel nix-env fails, leaving the profile
+  #   as it is.
+  # - nix-env lists neither: there's no profile yet. Use nix-env if a
+  #   nixpkgs channel is available (classic installs, NixOS), else "nix
+  #   profile" (flake-only installs, such as Determinate Nix).
+  # - nix-env refuses a "nix profile" profile: use "nix profile".
+  # - nix-env fails for any other reason: show its error and stop, rather
+  #   than guess.
+  if nix_pkgs="$(nix-env -q 2> /dev/null)"; then
+    if [ -n "$nix_pkgs" ] || [ -n "$(nix-env --list-generations 2> /dev/null)" ] \
+      || nix-instantiate --find-file nixpkgs > /dev/null 2>&1; then
+      nix-env -f '<nixpkgs>' -iA sq
+    else
+      nix_cmd profile install nixpkgs#sq
+    fi
+  elif nix-env -q 2>&1 | grep -q "incompatible with 'nix-env'"; then
+    nix_cmd profile install nixpkgs#sq
+  else
+    nix-env -q > /dev/null || exit
+    exit 1
+  fi
+
+  printf "\n"
+  # Nix has reported the install, so this check is informational: a profile
+  # created by this install may not be on PATH until a new shell, and a
+  # different sq may be earlier on PATH.
+  if command_exists sq; then
+    sq version || true
+  else
+    printf "sq is installed, but isn't on PATH in this shell. Open a new shell to use it.\n"
+  fi
+  printf "\n"
   exit
 fi
 

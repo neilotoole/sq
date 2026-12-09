@@ -241,6 +241,13 @@ you're comparing notes against rqlite's HTTP API:
   `kind.Unknown` for every column. The driver recovers the declared
   column types from rqlite's response metadata, so `sq inspect` and
   the SLQ engine see proper kinds even on empty tables.
+- **UUID columns.** As with [SQLite](/docs/drivers/sqlite#uuid), a column declared `UUID` or
+  `UUID TEXT` is reported as kind `uuid`, and `sq` creates one as `UUID TEXT COLLATE NOCASE`.
+  Unlike SQLite, a 16-byte `BLOB` isn't converted to UUID text: rqlite returns a `BLOB` as
+  base64 text.
+  A column declared `UUID` is read as kind `uuid` whatever it holds, so copying it to a database
+  with a native UUID type fails on a value that isn't a UUID. To copy it as text, `CAST` it, as
+  shown for [SQLite](/docs/drivers/sqlite#uuid).
 - **JSON-numeric coercion.** rqlite returns all numeric column values
   as JSON numbers, which Go unmarshals to `float64` by default. The
   driver coerces these at materialization time: integer-kind columns
@@ -252,16 +259,17 @@ you're comparing notes against rqlite's HTTP API:
 
 ### Limitations
 
-- **`sq tbl copy` and `ALTER TABLE` kind swaps don't carry indexes or
-  triggers.** The table DDL itself is preserved via SQL-text rewrite
-  (`UNIQUE`, `FOREIGN KEY`, `AUTOINCREMENT`, `CHECK`, composite
-  `PRIMARY KEY`, exact `DEFAULT` expressions, `WITHOUT ROWID`, and
-  column comments), matching the
-  [sqlite3 driver](/docs/drivers/sqlite). Self-referential foreign
-  keys are rewritten to point at the destination table: copying
-  `actor` to `actor_bak` produces a `REFERENCES "actor_bak"(id)`
-  clause. Indexes and triggers live as separate `sqlite_master` rows
-  and aren't carried.
+- **`ALTER TABLE` kind swaps don't carry indexes or triggers.** The
+  table DDL itself is preserved via SQL-text rewrite (`UNIQUE`,
+  `FOREIGN KEY`, `AUTOINCREMENT`, `CHECK`, composite `PRIMARY KEY`,
+  exact `DEFAULT` expressions, `WITHOUT ROWID`, and column comments),
+  matching the [sqlite3 driver](/docs/drivers/sqlite), but indexes and
+  triggers live as separate `sqlite_master` rows and aren't carried.
+  [`sq tbl copy`](/docs/cmd/tbl-copy) preserves the same DDL and also
+  copies indexes and triggers, renamed `<name>_<dest_table>`.
+  Self-referential foreign keys are rewritten to point at the
+  destination table: copying `actor` to `actor_bak` produces a
+  `REFERENCES "actor_bak"(id)` clause.
 - **Schemas and catalogs are not supported.** SQLite has no schema or
   catalog concept, so `sq inspect` reports them as the conventional
   values `main` and `default` respectively. `CreateSchema`,

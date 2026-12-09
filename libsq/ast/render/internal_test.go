@@ -1,9 +1,15 @@
 package render
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 func TestUnquoteLiteral(t *testing.T) {
@@ -63,6 +69,127 @@ func TestUnquoteLiteral(t *testing.T) {
 			require.NoError(t, gotErr)
 			require.Equal(t, tc.wantVal, gotVal)
 			require.Equal(t, tc.wantOk, gotOk)
+		})
+	}
+}
+
+func TestRenderQuotedEscapedSelectorsAndAliases(t *testing.T) {
+	t.Parallel()
+
+	log := lgt.New(t)
+	rc := &Context{
+		Renderer: NewDefaultRenderer(),
+		Dialect:  dialect.Dialect{Enquote: stringz.DoubleQuote},
+	}
+
+	parsed, err := ast.Parse(log, `@q."t\"1" | ."a\"b", ."c\\d", .plain:"c\\d" | order_by(."a\"b")`)
+	require.NoError(t, err)
+
+	insp := ast.NewInspector(parsed)
+	tbls := ast.FindNodes[*ast.TblSelectorNode](parsed)
+	require.Len(t, tbls, 1)
+	fromSQL, err := rc.Renderer.FromTable(rc, tbls[0])
+	require.NoError(t, err)
+	require.Equal(t, `FROM "t""1"`, fromSQL)
+
+	seg, err := insp.FindColExprSegment()
+	require.NoError(t, err)
+	require.NotNil(t, seg)
+	var cols []ast.ResultColumn
+	for _, ch := range seg.Children() {
+		cols = append(cols, ch.(ast.ResultColumn))
+	}
+	colsSQL, err := rc.Renderer.SelectCols(rc, cols)
+	require.NoError(t, err)
+	require.Equal(t, `"a""b", "c\d", "plain" AS "c\d"`, colsSQL)
+
+	ob, err := insp.FindOrderByNode()
+	require.NoError(t, err)
+	require.NotNil(t, ob)
+	orderSQL, err := rc.Renderer.OrderBy(rc, ob)
+	require.NoError(t, err)
+	require.Equal(t, `ORDER BY "a""b"`, orderSQL)
+}
+
+// TestWriteExprFragment verifies that writeExprFragment separates a "-" at
+// the end of the builder from a fragment that starts with "-", since "--"
+// starts a SQL comment. See #1530.
+func TestWriteExprFragment(t *testing.T) {
+	testCases := []struct {
+		fragments []string
+		want      string
+	}{
+		{fragments: []string{`"v"`, "-", "-1"}, want: `"v"- -1`},
+		{fragments: []string{`"v"`, "-", "1"}, want: `"v"-1`},
+		{fragments: []string{`"v"`, "+", "-1"}, want: `"v"+-1`},
+		{fragments: []string{`"v"`, "*", "-1"}, want: `"v"*-1`},
+		{fragments: []string{"-1"}, want: "-1"},
+		{fragments: []string{"2", "-", "-1", "-", "-1"}, want: "2- -1- -1"},
+		{fragments: []string{`'x-'`, "-", "-1"}, want: `'x-'- -1`},
+		{fragments: []string{"-", "-(x)"}, want: "- -(x)"},
+		{fragments: []string{"-", "+1"}, want: "-+1"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(strings.Join(tc.fragments, " "), func(t *testing.T) {
+			var sb strings.Builder
+			for _, frag := range tc.fragments {
+				writeExprFragment(&sb, frag)
+			}
+			require.Equal(t, tc.want, sb.String())
+		})
+	}
+}
+
+// TestRenderNullComparison verifies that == null and != null render as IS NULL
+// and IS NOT NULL wherever they occur in an expression, including before ||,
+// and that only the null literal, not a function of it, gets that rewrite.
+// With null on the left, the operands are swapped, since SQL accepts IS NULL
+// only after its operand.
+func TestRenderNullComparison(t *testing.T) {
+	testCases := []struct {
+		in   string
+		want string
+	}{
+		{in: `.a == null`, want: `WHERE "a" IS NULL`},
+		{in: `.a != null`, want: `WHERE "a" IS NOT NULL`},
+		{in: `.a == null || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.a != null || .b == 1`, want: `WHERE "a" IS NOT NULL OR "b" = 1`},
+		{in: `.b == 1 || .a == null`, want: `WHERE "b" = 1 OR "a" IS NULL`},
+		{in: `.a == (null)`, want: `WHERE "a" IS NULL`},
+		{in: `.a == ((null)) || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.a == _abs(null)`, want: `WHERE "a" = abs(NULL)`},
+		{in: `.a != _abs(null) || .b == 1`, want: `WHERE "a" != abs(NULL) OR "b" = 1`},
+		{in: `.a == (.b)`, want: `WHERE "a" = ("b")`},
+		{in: `null == .a`, want: `WHERE "a" IS NULL`},
+		{in: `null != .a`, want: `WHERE "a" IS NOT NULL`},
+		{in: `(null) == .a || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.b == 1 || null != .a`, want: `WHERE "b" = 1 OR "a" IS NOT NULL`},
+		{in: `(null == .a)`, want: `WHERE ("a" IS NULL)`},
+		{in: `null == .a + 1`, want: `WHERE "a"+1 IS NULL`},
+		{in: `null == _abs(.a)`, want: `WHERE abs("a") IS NULL`},
+		{in: `_abs(null) == .a`, want: `WHERE abs(NULL) = "a"`},
+		{in: `null == null`, want: `WHERE NULL IS NULL`},
+		{in: `null < .a`, want: `WHERE NULL < "a"`},
+		{in: `null == - -1`, want: `WHERE -(-1) IS NULL`},
+		{in: `null == .a - -1`, want: `WHERE "a"- -1 IS NULL`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			rc := &Context{
+				Renderer: NewDefaultRenderer(),
+				Dialect:  dialect.Dialect{Enquote: stringz.DoubleQuote, Ops: dialect.DefaultOps()},
+			}
+
+			parsed, err := ast.Parse(lgt.New(t), `@q.t | where(`+tc.in+`)`)
+			require.NoError(t, err)
+			wheres := ast.FindNodes[*ast.WhereNode](parsed)
+			require.Len(t, wheres, 1)
+
+			got, err := rc.Renderer.Where(rc, wheres[0])
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
 		})
 	}
 }

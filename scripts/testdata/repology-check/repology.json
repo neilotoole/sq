@@ -1,0 +1,536 @@
+[
+  {
+    "repo": "chimera",
+    "subrepo": "user",
+    "srcname": "sq",
+    "binname": "sq-zshcomp",
+    "visiblename": "sq-zshcomp",
+    "version": "0.50.0",
+    "origversion": "0.50.0-r6",
+    "status": "outdated",
+    "summary": "Tool to inspect, query, join, import, and export structured data (zsh completions)",
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_24",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq",
+    "visiblename": "sq",
+    "version": "0.48.11",
+    "origversion": "0.48.11-r6",
+    "status": "outdated",
+    "summary": "CLI tool that provides jq-style access to structured data sources",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_24",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-bash-completion",
+    "visiblename": "sq-bash-completion",
+    "version": "0.48.11",
+    "origversion": "0.48.11-r6",
+    "status": "outdated",
+    "summary": "Bash completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_24",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-doc",
+    "visiblename": "sq-doc",
+    "version": "0.48.11",
+    "origversion": "0.48.11-r6",
+    "status": "outdated",
+    "summary": "CLI tool that provides jq-style access to structured data sources (documentation)",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_24",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-fish-completion",
+    "visiblename": "sq-fish-completion",
+    "version": "0.48.11",
+    "origversion": "0.48.11-r6",
+    "status": "outdated",
+    "summary": "Fish completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_24",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-zsh-completion",
+    "visiblename": "sq-zsh-completion",
+    "version": "0.48.11",
+    "origversion": "0.48.11-r6",
+    "status": "outdated",
+    "summary": "Zsh completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_25",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq",
+    "visiblename": "sq",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "CLI tool that provides jq-style access to structured data sources",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_25",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-bash-completion",
+    "visiblename": "sq-bash-completion",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "Bash completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_25",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-doc",
+    "visiblename": "sq-doc",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "CLI tool that provides jq-style access to structured data sources (documentation)",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_25",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-fish-completion",
+    "visiblename": "sq-fish-completion",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "Fish completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_3_25",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-zsh-completion",
+    "visiblename": "sq-zsh-completion",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "Zsh completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_edge",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq",
+    "visiblename": "sq",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "CLI tool that provides jq-style access to structured data sources",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_edge",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-bash-completion",
+    "visiblename": "sq-bash-completion",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "Bash completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_edge",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-doc",
+    "visiblename": "sq-doc",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "CLI tool that provides jq-style access to structured data sources (documentation)",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_edge",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-fish-completion",
+    "visiblename": "sq-fish-completion",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "Fish completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "alpine_edge",
+    "subrepo": "community",
+    "srcname": "sq",
+    "binname": "sq-zsh-completion",
+    "visiblename": "sq-zsh-completion",
+    "version": "0.55.0",
+    "origversion": "0.55.0-r0",
+    "status": "outdated",
+    "summary": "Zsh completions for sq",
+    "maintainers": [
+      "wanghao03@loongson.cn"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "aur",
+    "srcname": "sq-bin",
+    "binname": "sq-bin",
+    "visiblename": "sq-bin",
+    "version": "0.56.0",
+    "origversion": "0.56.0-1",
+    "status": "newest",
+    "summary": "sq data wrangler",
+    "maintainers": [
+      "diegosouza@aur",
+      "neilotoole@aur"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "chimera",
+    "subrepo": "user",
+    "srcname": "sq",
+    "binname": "sq",
+    "visiblename": "sq",
+    "version": "0.50.0",
+    "origversion": "0.50.0-r6",
+    "status": "outdated",
+    "summary": "Tool to inspect, query, join, import, and export structured data",
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "chimera",
+    "subrepo": "user",
+    "srcname": "sq",
+    "binname": "sq-bashcomp",
+    "visiblename": "sq-bashcomp",
+    "version": "0.50.0",
+    "origversion": "0.50.0-r6",
+    "status": "outdated",
+    "summary": "Tool to inspect, query, join, import, and export structured data (bash completions)",
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "chimera",
+    "subrepo": "user",
+    "srcname": "sq",
+    "binname": "sq-doc",
+    "visiblename": "sq-doc",
+    "version": "0.50.0",
+    "origversion": "0.50.0-r6",
+    "status": "outdated",
+    "summary": "Tool to inspect, query, join, import, and export structured data (documentation)",
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "chimera",
+    "subrepo": "user",
+    "srcname": "sq",
+    "binname": "sq-fishcomp",
+    "visiblename": "sq-fishcomp",
+    "version": "0.50.0",
+    "origversion": "0.50.0-r6",
+    "status": "outdated",
+    "summary": "Tool to inspect, query, join, import, and export structured data (fish completions)",
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "chimera",
+    "subrepo": "user",
+    "srcname": "sq",
+    "binname": "sq-man",
+    "visiblename": "sq-man",
+    "version": "0.50.0",
+    "origversion": "0.50.0-r6",
+    "status": "outdated",
+    "summary": "Tool to inspect, query, join, import, and export structured data (manual pages)",
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "freebsd",
+    "srcname": "databases/sq",
+    "binname": "sq",
+    "visiblename": "databases/sq",
+    "version": "0.56.0",
+    "origversion": "0.56.0_1",
+    "status": "newest",
+    "summary": "CLI tool for querying multiple databases and data formats",
+    "maintainers": [
+      "olgeni@freebsd.org"
+    ],
+    "categories": [
+      "databases"
+    ]
+  },
+  {
+    "repo": "homebrew",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.56.0",
+    "origversion": null,
+    "status": "newest",
+    "summary": "Data wrangler with jq-like query language"
+  },
+  {
+    "repo": "macports",
+    "srcname": "databases/sq",
+    "binname": "sq",
+    "visiblename": "sq",
+    "version": "0.55.0",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "sq data wrangler",
+    "maintainers": [
+      "herbygillot@github"
+    ],
+    "licenses": [
+      "MIT"
+    ],
+    "categories": [
+      "databases"
+    ]
+  },
+  {
+    "repo": "nix_stable_24_05",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.48.3",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "Swiss army knife for data",
+    "maintainers": [
+      "ryan@lahfa.xyz"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "nix_stable_24_11",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.48.3",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "Swiss army knife for data",
+    "maintainers": [
+      "ryan@lahfa.xyz"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "nix_stable_25_05",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.48.5",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "Swiss army knife for data",
+    "maintainers": [
+      "ryan@lahfa.xyz"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "nix_stable_25_11",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.48.5",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "Swiss army knife for data",
+    "maintainers": [
+      "ryan@lahfa.xyz"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "nix_stable_26_05",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.50.0",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "Swiss army knife for data",
+    "maintainers": [
+      "fallback-mnt-nix@repology"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "nix_stable_26_11",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.55.0",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "Swiss army knife for data",
+    "maintainers": [
+      "iamanaws@httpd.dev"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "nix_unstable",
+    "srcname": "sq",
+    "visiblename": "sq",
+    "version": "0.55.0",
+    "origversion": null,
+    "status": "outdated",
+    "summary": "Swiss army knife for data",
+    "maintainers": [
+      "iamanaws@httpd.dev"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "scoop",
+    "subrepo": "main",
+    "binname": "sq",
+    "visiblename": "sq",
+    "version": "0.56.0",
+    "origversion": null,
+    "status": "newest",
+    "licenses": [
+      "MIT"
+    ]
+  },
+  {
+    "repo": "void_x86_64",
+    "subrepo": "x86_64",
+    "srcname": "sq",
+    "binname": "sq",
+    "visiblename": "sq",
+    "version": "0.48.5",
+    "origversion": "0.48.5_2",
+    "status": "outdated",
+    "summary": "CLI tool that provides jq-style access to structured data sources",
+    "maintainers": [
+      "pangolin@vivaldi.net"
+    ],
+    "licenses": [
+      "MIT"
+    ]
+  }
+]

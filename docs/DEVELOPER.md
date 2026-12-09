@@ -16,6 +16,8 @@ make deps        # install dev deps (bun packages: dprint, biome + Go modules)
 make all         # the full local pipeline: gen + fmt + lint + test + build + install
 make test        # run all tests (SQL-driver tests need the sakiladb/* Docker images)
 make test-short  # run tests with -short (skips long-running / container-backed tests)
+make test-race   # run tests with -short under the race detector (slower; needs cgo)
+make fuzz        # run each libsq fuzz target for FUZZTIME (default 1m); see CI.md#fuzzing
 make gen         # code generation (go generate + betteralign on generated code)
 make fmt         # format the repo: Go imports (goimports-reviser) + dprint for the rest
 make fmt-check   # dprint check, read-only (does not modify files)
@@ -36,12 +38,20 @@ make install     # build + install sq into the Go bin dir
    commit with `git commit --no-verify`.
 4. `make test-short` for the fast pass; `make test` for the full suite
    (needs Docker for the `sakiladb/*` images used by SQL-driver integration
-   tests).
+   tests). If you touched code that runs concurrently, also run `make test-race`.
+   CI runs it on master merges and nightly, not on PRs (see [`CI.md`](./CI.md#main-pipeline)).
 5. `make all` before opening a PR: it runs what the PR's fast loop runs (gen, fmt, lint,
    test, build). See [what gates what](./CI.md#what-gates-what) for how CI results are used.
 
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).
+
+### Checking `sq` on other platforms
+
+[`scripts/compat/`](../scripts/compat/README.md) has manual scripts for checking a built `sq`
+somewhere CI can't: an older macOS (in a VM), or a package manager's build of `sq`. They run CLI
+feature checks against a binary, and can bundle the cgo-heavy Go test binaries to run on a machine
+with no Go toolchain.
 
 ### Website (sq.io) local dev
 

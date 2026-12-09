@@ -1,0 +1,3238 @@
+[
+  {
+    "query": ".",
+    "result": "line 1, col 1: unexpected '.'"
+  },
+  {
+    "query": ".\"film actor\" | .actor_id",
+    "result": "ok"
+  },
+  {
+    "query": ".) # c",
+    "result": "line 1, col 1: unexpected '.'"
+  },
+  {
+    "query": "..",
+    "result": "line 1, col 1: unexpected '.'"
+  },
+  {
+    "query": "...",
+    "result": "line 1, col 1: unexpected '.'"
+  },
+  {
+    "query": "./foo.duckdb",
+    "result": "line 1, col 1: unexpected '.'"
+  },
+  {
+    "query": "./sakila.db",
+    "result": "line 1, col 1: unexpected '.'"
+  },
+  {
+    "query": ".TABLES",
+    "result": "ok"
+  },
+  {
+    "query": ".a != _abs(null) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 || .b < 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a == ((null)) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (.b)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 && .b == 2 || .c == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 || .b == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 || .b == 2 && .c == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == _abs(null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a || .b || .c",
+    "result": "ok"
+  },
+  {
+    "query": ".a#x",
+    "result": "line 1, col 3: unexpected '#'"
+  },
+  {
+    "query": ".actor",
+    "result": "ok"
+  },
+  {
+    "query": ".actor\n.foo # bad\nx",
+    "result": "line 2, col 1: unexpected whitespace before '.foo'"
+  },
+  {
+    "query": ".actor\n| .a ^ bad",
+    "result": "line 2, col 6: unexpected '^'"
+  },
+  {
+    "query": ".actor\n| join(.film_actor, .actor.actor_id == .film_actor.actor_id)\n| join(.film, .film_actor.film_id == .film.film_id)\n| .actor.first_name, .actor.last_name, .film.title",
+    "result": "ok"
+  },
+  {
+    "query": ".actor\n| join(@sakila/my8.film_actor, .actor_id)\n| join(.film, .film_id)\n| .first_name, .last_name, .title",
+    "result": "ok"
+  },
+  {
+    "query": ".actor\n| join(@sakila/my8.film_actor, .actor_id)\n| join(@sakila/ms17.film, .film_id)\n| .first_name, .last_name, .title",
+    "result": "ok"
+  },
+  {
+    "query": ".actor # bad",
+    "result": "ok"
+  },
+  {
+    "query": ".actor # note\n| .first_name #x",
+    "result": "ok"
+  },
+  {
+    "query": ".actor |",
+    "result": "line 1, col 9: unexpected end of input"
+  },
+  {
+    "query": ".actor | \"café\" | gibberish",
+    "result": "line 1, col 19: unexpected 'gibberish'"
+  },
+  {
+    "query": ".actor | .\"first name\", .\"last name\"",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .\"first name\":first_name, .\"last name\":last_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[00]",
+    "result": "line 1, col 12: unexpected '00'"
+  },
+  {
+    "query": ".actor | .[01:002]",
+    "result": "line 1, col 12: unexpected '01'"
+  },
+  {
+    "query": ".actor | .[01]",
+    "result": "line 1, col 12: unexpected '01'"
+  },
+  {
+    "query": ".actor | .[0:10]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[0:1]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[0]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[100:]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[1:02]",
+    "result": "line 1, col 14: unexpected '02'"
+  },
+  {
+    "query": ".actor | .[1:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[2:]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[2]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[3]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[:02]",
+    "result": "line 1, col 13: unexpected '02'"
+  },
+  {
+    "query": ".actor | .[:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name :given_name",
+    "result": "line 1, col 22: unexpected whitespace before ':'"
+  },
+  {
+    "query": ".actor | .first_name == \"BOB\"",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name == \"TOM\"",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name == $name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name | schema(\"public\")",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name | uniq",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name | unique",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name, \"X\", .last_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name, \"X\":middle_name, .last_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name, .last_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name, .last_name | .[2:5]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name, .last_name | where(.first_name == \"TOM\")",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name:\"First Name\"",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .first_name:given_name, .last_name:family_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .last_update, .actor_id, .last_name, .first_name | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | @nope",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | avg(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | bad",
+    "result": "line 1, col 10: unexpected 'bad'"
+  },
+  {
+    "query": ".actor | bad\n.director | also_bad",
+    "result": "line 1, col 10: unexpected 'bad'"
+  },
+  {
+    "query": ".actor | bad\n.director | x",
+    "result": "line 1, col 10: unexpected 'bad'"
+  },
+  {
+    "query": ".actor | bad1 | bad2",
+    "result": "line 1, col 10: unexpected 'bad1'"
+  },
+  {
+    "query": ".actor | bad1 | bad2 |",
+    "result": "line 1, col 10: unexpected 'bad1'"
+  },
+  {
+    "query": ".actor | count",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | count()",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | count():quantity",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | count(*)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | count(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | count:quantity",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | count_unique(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | fojoin(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | gibberish",
+    "result": "line 1, col 10: unexpected 'gibberish'"
+  },
+  {
+    "query": ".actor | group_by(.last_name) | count",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor.actor_id == .film_actor.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id) | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id) | .first_name, .actor.actor_id",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id) | .first_name, .actor_id",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id) | .first_name:fn",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title:film_title",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(.film_actor, .actor_id) | join(@film_csv.data, .film_id) | .first_name, .last_name, .title | .[0:5]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | join(@nope.film, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | ljoin(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | lojoin(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | mx",
+    "result": "line 1, col 10: unexpected 'mx'"
+  },
+  {
+    "query": ".actor | mx(.first_name)",
+    "result": "line 1, col 10: unexpected 'mx'"
+  },
+  {
+    "query": ".actor | mx(.id)",
+    "result": "line 1, col 10: unexpected 'mx'"
+  },
+  {
+    "query": ".actor | ob(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | order_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | order_by(.first_name+, .last_name-)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | order_by(.last_name, .first_name-)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | rjoin(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | rojoin(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | rownum(), .first_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | rownum(), .first_name | order_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | rownum()-1, .first_name | order_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | rownum()-1:index, .first_name | order_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | select(.first_name == \"TOM\")",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | sort_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | sum(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | sum(.id)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | this_is_invalid",
+    "result": "line 1, col 10: unexpected 'this_is_invalid'"
+  },
+  {
+    "query": ".actor | this_is_invalid(.first_name)",
+    "result": "line 1, col 10: unexpected 'this_is_invalid'"
+  },
+  {
+    "query": ".actor | this_is_invalid(.id)",
+    "result": "line 1, col 10: unexpected 'this_is_invalid'"
+  },
+  {
+    "query": ".actor | unique | count(.first_name):n",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.actor_id < 3)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.actor_id <= 2 || (.actor_id > 100 && .first_name == \"GROUCHO\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.actor_id <= 2 || .actor_id == 105)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.actor_id > 10 && .first_name == \"PENELOPE\")",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.first_name == \"MARY\")",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.first_name == $first && .last_name == $last)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.first_name == $first)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.first_name == $first) | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(.last_name == $last)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(contains(.first_name, \"AN\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(endswith(.last_name, \"son\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(icontains(.first_name, \"angela\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(iendswith(.last_name, \"son\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(ilike(.first_name, \"pen%\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(ilike(.first_name, .last_name))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(istartswith(.last_name, \"mc\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(like(.first_name, \"Pen%\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(like(.last_name, \"Mc_\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | where(startswith(.last_name, \"Mc\"))",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | xjoin(.film_actor)",
+    "result": "ok"
+  },
+  {
+    "query": ".actor:a\n| join(.film_actor:fa, .a.actor_id == .fa.actor_id)\n| join(.film:f, .fa.film_id == .f.film_id)\n| .a.first_name, .a.last_name, .f.title",
+    "result": "ok"
+  },
+  {
+    "query": ".actor:a | .a.first_name, .a.last_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor:a | join(.film_actor, .actor_id) | .first_name, .a.actor_id",
+    "result": "ok"
+  },
+  {
+    "query": ".actor:a | join(.film_actor:fa, .actor_id)\n| .first_name, .a.actor_id:a_actor, .fa.actor_id:fa_actor",
+    "result": "ok"
+  },
+  {
+    "query": ".actor:a | join(.film_actor:fa, .actor_id) | .first_name, .a.actor_id, .fa.actor_id",
+    "result": "ok"
+  },
+  {
+    "query": ".b == 1 || .a == null",
+    "result": "ok"
+  },
+  {
+    "query": ".b == 1 || null != .a",
+    "result": "ok"
+  },
+  {
+    "query": ".data",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .[0:5]",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .actor_id | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .code",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .first_name, .last_name",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .name, .email",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .title | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .title, .release_year | .[2:5]",
+    "result": "ok"
+  },
+  {
+    "query": ".data | where(.u == \"hello\") | .n, .u",
+    "result": "ok"
+  },
+  {
+    "query": ".dbo",
+    "result": "ok"
+  },
+  {
+    "query": ".events | where(like(.message, .pattern))",
+    "result": "ok"
+  },
+  {
+    "query": ".film | where(.rating == \"PG\" || .length < 60) | .title, .length * 2",
+    "result": "ok"
+  },
+  {
+    "query": ".film:f | xjoin(.language:l) | .f.title, .l.name",
+    "result": "ok"
+  },
+  {
+    "query": ".film_category | count",
+    "result": "ok"
+  },
+  {
+    "query": ".images | .data | .[0]",
+    "result": "ok"
+  },
+  {
+    "query": ".message | count",
+    "result": "ok"
+  },
+  {
+    "query": ".missions | count",
+    "result": "ok"
+  },
+  {
+    "query": ".orders | count",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | .customer_id, .staff_id, sum(.amount) | group_by(.customer_id, .staff_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | .customer_id, sum(.amount) |\ngroup_by(.customer_id) | having(sum(.amount) > 180 && sum(.amount) < 195)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | .customer_id, sum(.amount) | gb(.customer_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | .customer_id, sum(.amount) | group_by(.customer_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | _strftime(\"%Y/%m\", .payment_date), sum(.amount) | group_by(_strftime(\"%Y/%m\", .payment_date))",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | _strftime(\"%Y/%m\", .payment_date):month, sum(.amount):amount | group_by(.month)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | avg(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | max(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | min(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | sum(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": ".payment | sum(.amount), avg(.amount), max(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": ".people | where(.is_alive == false)",
+    "result": "ok"
+  },
+  {
+    "query": ".people | where(.is_alive == true)",
+    "result": "ok"
+  },
+  {
+    "query": ".products",
+    "result": "ok"
+  },
+  {
+    "query": ".schemata | .catalog_name | unique",
+    "result": "ok"
+  },
+  {
+    "query": ".secrets | where(.password == $pw)",
+    "result": "ok"
+  },
+  {
+    "query": ".sheet1 | .[0:10]",
+    "result": "ok"
+  },
+  {
+    "query": ".tables | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".tbl1 | join(.tbl2, (.tbl1.col1 == .tbl2.col1) && (.tbl1.col2 != .tbl2.col2))",
+    "result": "ok"
+  },
+  {
+    "query": ".tbl1 | join(.tbl2, .tbl1.col1 == .tbl2.col1 && .tbl1.col2 != .tbl2.col2)",
+    "result": "ok"
+  },
+  {
+    "query": ".x, \"#\" # note\n| .b",
+    "result": "segment [0] has more than one element node type: [*ast.ExprElementNode, *ast.TblSelectorNode]"
+  },
+  {
+    "query": "@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@ handle",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@ | .actor",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@1",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@1handle",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@?handle",
+    "result": "line 1, col 2: unexpected '?'"
+  },
+  {
+    "query": "@?handle#",
+    "result": "line 1, col 2: unexpected '?'"
+  },
+  {
+    "query": "@@ -1 +0,7 @@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -1,2 +1 @@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -44 +44 @@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@@ -44,7 +44,7 @@",
+    "result": "line 1, col 1: unexpected '@'"
+  },
+  {
+    "query": "@_handle",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"film_actor\" | order_by(.\"actor_id\", .\"film_id\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"payment\" | order_by(.\"payment_id\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"t\" | order_by(.\"a.b\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"t\" | order_by(.\"a\\\"b\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"t\" | order_by(.\"a\\\\b\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"t\" | order_by(.\"a|b\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"t\" | order_by(.\"my id\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"t\" | order_by(.\"weird+\")",
+    "result": "ok"
+  },
+  {
+    "query": "@a.\"t\" | order_by(.\"weird-\")",
+    "result": "ok"
+  },
+  {
+    "query": "@actor_jsona.data | .[0:10]",
+    "result": "ok"
+  },
+  {
+    "query": "@actor_jsonl.data | .[0:10]",
+    "result": "ok"
+  },
+  {
+    "query": "@b.actor | join(@a.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@chat | .message | where(.is_from_me > 0) | count",
+    "result": "ok"
+  },
+  {
+    "query": "@csv_people.data | join(@pg.address, .uid)",
+    "result": "ok"
+  },
+  {
+    "query": "@demo.actor | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@film_csv.data | .title | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": "@group/",
+    "result": "line 1, col 7: unexpected '/'"
+  },
+  {
+    "query": "@group/handle",
+    "result": "ok"
+  },
+  {
+    "query": "@group/sub/sub2/handle",
+    "result": "ok"
+  },
+  {
+    "query": "@group/wub/",
+    "result": "line 1, col 11: unexpected '/'"
+  },
+  {
+    "query": "@h1",
+    "result": "ok"
+  },
+  {
+    "query": "@h_",
+    "result": "ok"
+  },
+  {
+    "query": "@h__1",
+    "result": "ok"
+  },
+  {
+    "query": "@h__1__a___",
+    "result": "ok"
+  },
+  {
+    "query": "@ha\nndle",
+    "result": "line 2, col 1: unexpected 'ndle'"
+  },
+  {
+    "query": "@handle",
+    "result": "ok"
+  },
+  {
+    "query": "@handle ",
+    "result": "ok"
+  },
+  {
+    "query": "@handle#",
+    "result": "line 1, col 8: unexpected '#'"
+  },
+  {
+    "query": "@handle1",
+    "result": "ok"
+  },
+  {
+    "query": "@missing_first.actor | @missing_later",
+    "result": "ok"
+  },
+  {
+    "query": "@my.mytable",
+    "result": "ok"
+  },
+  {
+    "query": "@my1 | .actor | where(.uid > 4) | .uid, .username",
+    "result": "ok"
+  },
+  {
+    "query": "@my1 |.user | join(.address, .uid) |  .[0:4] | .user.uid, .username, .country",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(contains(.first_name, \"AN\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(endswith(.last_name, \"son\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(icontains(.first_name, \"an\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(iendswith(.last_name, \"son\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(ilike(.first_name, \"pen%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(istartswith(.last_name, \"mc\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(like(.first_name, \"Pen%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .actor | where(startswith(.last_name, \"Mc\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user  | join(.address, .user.uid == .address.uid) | .uid, .username, .country",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .[1]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .[2:4]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .[2:]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .[:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .[]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .uid, .username",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .uid, .username | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .uid, .username | .[1:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .uid, .username | .[2:]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .uid, .username | .[2]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .uid, .username | .[:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | .uid, .username | .[]",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | join(.address, .uid) | .user.uid, .username, .country",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | join(.address, .user.uid == .address.uid) | .email, .username, .country",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | join(.address, .user.uid == .address.uid) | .uid, .username, .country",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1 | .user | where(.uid == 1 || .uid > 100 && .username != null) | .uid, .username",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1.user | .uid, .username",
+    "result": "ok"
+  },
+  {
+    "query": "@mydb1.user | count",
+    "result": "ok"
+  },
+  {
+    "query": "@postgres_db | .actor | .first_name, .last_name | .[0:5]",
+    "result": "ok"
+  },
+  {
+    "query": "@prod",
+    "result": "ok"
+  },
+  {
+    "query": "@prod/sakila/pg.actor | .actor_id",
+    "result": "ok"
+  },
+  {
+    "query": "@q\t.a )\r\n| .b",
+    "result": "line 1, col 4: unexpected whitespace before '.a'"
+  },
+  {
+    "query": "@q\t|\t.a, )",
+    "result": "line 1, col 10: unexpected ')'"
+  },
+  {
+    "query": "@q\t|\t.a:\t\"b\tc\"\t,\t)",
+    "result": "line 1, col 10: unexpected whitespace before '\"b\tc\"'"
+  },
+  {
+    "query": "@q\n| .a | .v\n  .w",
+    "result": "line 3, col 3: unexpected whitespace before '.w'"
+  },
+  {
+    "query": "@q\r\t)",
+    "result": "line 1, col 5: unexpected ')'"
+  },
+  {
+    "query": "@q  .a | .v",
+    "result": "line 1, col 5: unexpected whitespace before '.a'"
+  },
+  {
+    "query": "@q  |   .a: \"b  c\"  ,   )",
+    "result": "line 1, col 13: unexpected whitespace before '\"b  c\"'"
+  },
+  {
+    "query": "@q .\"a\tb\"",
+    "result": "line 1, col 4: unexpected whitespace before '.\"a\tb\"'"
+  },
+  {
+    "query": "@q .a",
+    "result": "line 1, col 4: unexpected whitespace before '.a'"
+  },
+  {
+    "query": "@q | - 1",
+    "result": "ok"
+  },
+  {
+    "query": "@q | -1",
+    "result": "ok"
+  },
+  {
+    "query": "@q | -1.5",
+    "result": "ok"
+  },
+  {
+    "query": "@q | -3E4",
+    "result": "ok"
+  },
+  {
+    "query": "@q | -3e-4",
+    "result": "ok"
+  },
+  {
+    "query": "@q | -3e4",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .\ŕ\b",
+    "result": "line 1, col 6: unexpected '.'"
+  },
+  {
+    "query": "@q | .\"日\"\t, )",
+    "result": "line 1, col 13: unexpected ')'"
+  },
+  {
+    "query": "@q | .007",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .007bond",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .123abc",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .3e4",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a\t́",
+    "result": "line 1, col 9: unexpected '́'"
+  },
+  {
+    "query": "@q | .a\n.b",
+    "result": "line 2, col 1: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q | .a  .b",
+    "result": "line 1, col 10: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q | .a # note\n.b",
+    "result": "line 2, col 1: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q | .a )",
+    "result": "line 1, col 9: unexpected ')'"
+  },
+  {
+    "query": "@q | .a .b",
+    "result": "line 1, col 9: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q | .a .b garbage",
+    "result": "line 1, col 9: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q | .a :t | .v",
+    "result": "line 1, col 9: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q | .a garbage",
+    "result": "line 1, col 9: unexpected 'garbage'"
+  },
+  {
+    "query": "@q | .a |\n\t.b, )",
+    "result": "line 2, col 6: unexpected ')'"
+  },
+  {
+    "query": "@q | .a | .v .w",
+    "result": "line 1, col 14: unexpected whitespace before '.w'"
+  },
+  {
+    "query": "@q | .a | .v.w",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a | .x, .v .w",
+    "result": "line 1, col 18: unexpected whitespace before '.w'"
+  },
+  {
+    "query": "@q | .a | .x, .v.w",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a | count(.v .w)",
+    "result": "line 1, col 20: unexpected whitespace before '.w'"
+  },
+  {
+    "query": "@q | .a | group_by(.v .w)",
+    "result": "line 1, col 23: unexpected whitespace before '.w'"
+  },
+  {
+    "query": "@q | .a | order_by(.v .w)",
+    "result": "line 1, col 23: unexpected whitespace before '.w'"
+  },
+  {
+    "query": "@q | .a | order_by(.v.w)",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a | where(.v .w == 1)",
+    "result": "line 1, col 20: unexpected whitespace before '.w'"
+  },
+  {
+    "query": "@q | .a | where(.v.w == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a#x",
+    "result": "line 1, col 8: unexpected '#'"
+  },
+  {
+    "query": "@q | .a.b",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a:t | .v",
+    "result": "ok"
+  },
+  {
+    "query": "@q | .a^.b",
+    "result": "line 1, col 8: unexpected '^'"
+  },
+  {
+    "query": "@q | .á",
+    "result": "line 1, col 7: unexpected 'á'"
+  },
+  {
+    "query": "@q | .á̈",
+    "result": "line 1, col 7: unexpected 'á̈'"
+  },
+  {
+    "query": "@q | .first_name​",
+    "result": "line 1, col 17: unexpected '​'"
+  },
+  {
+    "query": "@q | 1",
+    "result": "ok"
+  },
+  {
+    "query": "@q | 1.35E-9",
+    "result": "ok"
+  },
+  {
+    "query": "@q | 1.5",
+    "result": "ok"
+  },
+  {
+    "query": "@q | 3E4",
+    "result": "ok"
+  },
+  {
+    "query": "@q | 3e4",
+    "result": "ok"
+  },
+  {
+    "query": "@q | 日\ŕ",
+    "result": "line 1, col 6: unexpected '日'"
+  },
+  {
+    "query": "@q | 日\r⃝",
+    "result": "line 1, col 6: unexpected '日'"
+  },
+  {
+    "query": "@q.\"t\\\"1\" | .\"a\\\"b\", .\"c\\\\d\", .plain:\"c\\\\d\" | order_by(.\"a\\\"b\")",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a\n# note",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a\n# note\n| .v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a \"b\"",
+    "result": "line 1, col 6: unexpected '\"b\"'"
+  },
+  {
+    "query": "@q.a # c\r\n| .b",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\n | .b",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\n# more\n| .b",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\n| .b",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\n| .v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\r",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\r\n| .v # another",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\r | .v\n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note\r| .v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a # note | .v\ngarbage",
+    "result": "line 2, col 1: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a .b",
+    "result": "line 1, col 6: unexpected '.b'"
+  },
+  {
+    "query": "@q.a .b .c",
+    "result": "line 1, col 6: unexpected '.b'"
+  },
+  {
+    "query": "@q.a 123",
+    "result": "line 1, col 6: unexpected '123'"
+  },
+  {
+    "query": "@q.a :t | .v",
+    "result": "line 1, col 6: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a ;; .b | .c",
+    "result": "line 1, col 9: multiple statements are not supported"
+  },
+  {
+    "query": "@q.a garbage",
+    "result": "line 1, col 6: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a garbage ^",
+    "result": "line 1, col 6: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a |",
+    "result": "line 1, col 7: unexpected end of input"
+  },
+  {
+    "query": "@q.a |\n# note\n# more",
+    "result": "line 1, col 7: unexpected end of input"
+  },
+  {
+    "query": "@q.a | !.v",
+    "result": "line 1, col 8: unsupported operator '!'"
+  },
+  {
+    "query": "@q.a | # note",
+    "result": "line 1, col 7: unexpected end of input"
+  },
+  {
+    "query": "@q.a | (1+2) :n",
+    "result": "line 1, col 14: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | (1+2):n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | +.v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | - -.v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | - .v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | -(.v * 2)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | -(1)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | -.v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | -sum(.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .\"ab\", )",
+    "result": "line 1, col 15: unexpected ')'"
+  },
+  {
+    "query": "@q.a | .\"日本\", )",
+    "result": "line 1, col 15: unexpected ')'"
+  },
+  {
+    "query": "@q.a | .[ 0 : 1 ]",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .b",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .count",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .count, .count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v \"junk\"",
+    "result": "line 1, col 11: unexpected '\"junk\"'"
+  },
+  {
+    "query": "@q.a | .v #ok\n| .w#bad",
+    "result": "line 2, col 5: unexpected '#'"
+  },
+  {
+    "query": "@q.a | .v + 1 .w",
+    "result": "line 1, col 15: unexpected '.w'"
+  },
+  {
+    "query": "@q.a | .v 1",
+    "result": "line 1, col 11: unexpected '1'"
+  },
+  {
+    "query": "@q.a | .v : x",
+    "result": "line 1, col 11: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | .v :count",
+    "result": "line 1, col 11: unexpected whitespace before ':count'"
+  },
+  {
+    "query": "@q.a | .v :x",
+    "result": "line 1, col 11: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | .v garbage",
+    "result": "line 1, col 11: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a | .v#2024",
+    "result": "line 1, col 10: unexpected '#'"
+  },
+  {
+    "query": "@q.a | .v, garbage",
+    "result": "line 1, col 12: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a | .v:\nx",
+    "result": "line 2, col 1: unexpected whitespace before 'x'"
+  },
+  {
+    "query": "@q.a | .v: \"x y\"",
+    "result": "line 1, col 12: unexpected whitespace before '\"x y\"'"
+  },
+  {
+    "query": "@q.a | .v: x",
+    "result": "line 1, col 12: unexpected whitespace before 'x'"
+  },
+  {
+    "query": "@q.a | .v:\"x y\"",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v:x",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v:x, .w:y",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .v;",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .w - -.v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | .日本",
+    "result": "line 1, col 9: unexpected '日本'"
+  },
+  {
+    "query": "@q.a | _count(*)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | _count(*):n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count :n",
+    "result": "line 1, col 14: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | count( * )",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count()",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count(*)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count(*): n",
+    "result": "line 1, col 18: unexpected whitespace before 'n'"
+  },
+  {
+    "query": "@q.a | count(*):n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count(.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count(.v):n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count:n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count_unique(*)",
+    "result": "line 1, col 21: unexpected '*'"
+  },
+  {
+    "query": "@q.a | count_unique(.count_unique)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count_unique(.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count_unique(.v) :n",
+    "result": "line 1, col 25: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | count_unique(.v):count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | count_unique(.v):n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | join(.b :t, .v)",
+    "result": "line 1, col 16: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | join(.b, .a.v == .b.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | join(.b:t, .v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | join(@q , .a.v == .b.v)",
+    "result": "line 1, col 16: unexpected ','"
+  },
+  {
+    "query": "@q.a | join(@q .b, .a.v == .b.v)",
+    "result": "line 1, col 16: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q.a | join(@q .b:x, .a.v == .x.v)",
+    "result": "line 1, col 16: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q.a | join(@q.b, .a.v == .b.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | max(*):m",
+    "result": "line 1, col 12: unexpected '*'"
+  },
+  {
+    "query": "@q.a | max(-.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | order_by(.a.v -)",
+    "result": "line 1, col 22: unexpected whitespace before '-'"
+  },
+  {
+    "query": "@q.a | order_by(.v +)",
+    "result": "line 1, col 20: unexpected whitespace before '+'"
+  },
+  {
+    "query": "@q.a | order_by(.v -)",
+    "result": "line 1, col 20: unexpected whitespace before '-'"
+  },
+  {
+    "query": "@q.a | order_by(.v)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | order_by(.v+)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | order_by(.v- , .w)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | order_by(.v-)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | order_by(.v-, .w+)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | sort_by(.w, .v  -)",
+    "result": "line 1, col 24: unexpected whitespace before '-'"
+  },
+  {
+    "query": "@q.a | sum(*)",
+    "result": "line 1, col 12: unexpected '*'"
+  },
+  {
+    "query": "@q.a | sum(.v) :n",
+    "result": "line 1, col 16: unexpected whitespace before ':'"
+  },
+  {
+    "query": "@q.a | sum(.v):n",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | where(\n  # note",
+    "result": "line 1, col 14: unexpected end of input"
+  },
+  {
+    "query": "@q.a | where(!(.v == 1))",
+    "result": "line 1, col 14: unsupported operator '!'"
+  },
+  {
+    "query": "@q.a | where(-.v < 0)",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | where(.b == \"#\")",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a | where(.v 1)",
+    "result": "line 1, col 17: unexpected '1'"
+  },
+  {
+    "query": "@q.a | where(.v == 1) garbage",
+    "result": "line 1, col 23: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a | where(contains(*))",
+    "result": "line 1, col 23: unexpected '*'"
+  },
+  {
+    "query": "@q.a | ~.v",
+    "result": "line 1, col 8: unsupported operator '~'"
+  },
+  {
+    "query": "@q.a#note",
+    "result": "line 1, col 5: unexpected '#'"
+  },
+  {
+    "query": "@q.a:t | .v",
+    "result": "ok"
+  },
+  {
+    "query": "@q.a; @q.b",
+    "result": "line 1, col 7: multiple statements are not supported"
+  },
+  {
+    "query": "@q.a; @q.b; @q.c",
+    "result": "line 1, col 7: multiple statements are not supported"
+  },
+  {
+    "query": "@q.a; garbage",
+    "result": "line 1, col 7: unexpected 'garbage'"
+  },
+  {
+    "query": "@q.a;#x",
+    "result": "line 1, col 6: unexpected '#'"
+  },
+  {
+    "query": "@sakila | .\"film actor\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | \"_a\\\"b\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | \"a\\\"b\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | ((2+2) *  3)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (1 - -(2*3)):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (1+2):\"a\\tb\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (1+2):$x",
+    "result": "alias may not be an argument reference: $x"
+  },
+  {
+    "query": "@sakila | .actor | (1+2):count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (1+2):count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (1+2):total",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (2 - - 1):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (2 - -1):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (2*-1):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (2--1):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | (rownum()-1):zero_index",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | +(2*3):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | - (2*3):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | - -(2*3):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | - -1:n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | -(2*3):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .\"\"",
+    "result": "invalid selector expression: too short: .\"\""
+  },
+  {
+    "query": "@sakila | .actor | .\"\\u0061\\uD83D\\uDE00\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .\"a\\\"b\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .\"a\\tb\\nc\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .\"c\\\\d\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .\"first name\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .\"my\\\"tbl\".\"col\\\\name\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .[]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .actor_id == 2",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .actor_id == 2 | .actor_id, .first_name, .last_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .actor_id, .\"first name\", .\"last name\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name | unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name, .last_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name, 1",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name, count_unique(.last_name):n | group_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:\"Given Name\", .last_name:family_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:\"a\\\"b\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:\"c\\\\d\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:$x",
+    "result": "alias may not be an argument reference: $x"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:given_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:given_name | where(.given_name == \"TOM\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .first_name:given_name, .last_name:family_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | 1",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | 1+ 2 +  3",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | 1+2",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | 1:total",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | _count(*)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | avg(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count()",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(*)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(*):count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(*):quantity",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(.\"first name\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(.first_name):count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count(.first_name, .last_name)",
+    "result": "line 1, col 37: unexpected ','"
+  },
+  {
+    "query": "@sakila | .actor | count:count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count:count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count:quantity",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count:something_123",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count:unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count_unique",
+    "result": "line 1, col 32: unexpected end of input"
+  },
+  {
+    "query": "@sakila | .actor | count_unique()",
+    "result": "line 1, col 33: unexpected ')'"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(*)",
+    "result": "line 1, col 33: unexpected '*'"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(.first_name):count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(.first_name):count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(.first_name):names",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | count_unique(.first_name, .last_name)",
+    "result": "line 1, col 44: unexpected ','"
+  },
+  {
+    "query": "@sakila | .actor | cross_join(.film_actor) | .[0:10]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | full_outer_join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | join(.film_actor)",
+    "result": "invalid join: join: predicate required: join(.film_actor)"
+  },
+  {
+    "query": "@sakila | .actor | join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | join(.film_actor, .actor_id, .first_name)",
+    "result": "line 1, col 47: unexpected ','"
+  },
+  {
+    "query": "@sakila | .actor | join(.film_actor:\"fa\\\"1\", .actor.actor_id == .film_actor.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | join(.film_actor:$x, .actor.actor_id == .film_actor.actor_id)",
+    "result": "alias may not be an argument reference: $x"
+  },
+  {
+    "query": "@sakila | .actor | join(.film_actor:count, .actor.actor_id == .film_actor.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | left_join(.film_actor, .actor.actor_id == .film_actor.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | left_join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | left_outer_join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | max(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | min(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | ob(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by()",
+    "result": "line 1, col 29: unexpected ')'"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.\"\")",
+    "result": "invalid selector expression: too short: .\"\""
+  },
+  {
+    "query": "@sakila | .actor | order_by(.\"\", .first_name)",
+    "result": "invalid selector expression: too short: .\"\""
+  },
+  {
+    "query": "@sakila | .actor | order_by(.actor.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.first_name+)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.first_name+, .last_name-)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.first_name-)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | right_join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | right_outer_join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | rownum()",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | rownum() + 1",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | rownum(), .actor_id | order_by(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | rownum():index1, .actor_id | order_by(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | rownum():index1, .actor_id, rownum():index2 | order_by(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | select(.actor_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | sort_by(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | sum(*)",
+    "result": "line 1, col 24: unexpected '*'"
+  },
+  {
+    "query": "@sakila | .actor | sum(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | sum(.actor_id):\"\\u0061\\\"b\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | sum(.actor_id):$x",
+    "result": "alias may not be an argument reference: $x"
+  },
+  {
+    "query": "@sakila | .actor | sum(.actor_id):count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | sum(.actor_id):count_unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | uniq",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | uniq()",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | unique",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | unique()",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where()",
+    "result": "{where} requires at least one argument"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id != 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id < 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id <= 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id == 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id == 58) | (.actor_id / 8)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id == int($id))",
+    "result": "line 1, col 39: unexpected 'int'"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id > -1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id > -1.5)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id > -3e4)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id > 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id >= 100 && .actor_id < 150)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id >= 100 || (.actor_id < 150 && .first_name == \"TOM\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id >= 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id-1 == 0)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.first_name == \"TOM\" && .last_name == \"MIRANDA\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.first_name == \"TOM\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.first_name == $first && .last_name == $last)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.first_name == $first)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.is_alive == false)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.is_alive == true)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"50%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"AN\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"ANGELA\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"[A-Z]\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"a\\nb\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"a_b\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"angela\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, \"a|b\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, .last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, 42))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, _strftime(\"X\")))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.first_name, max(.last_name)))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(.last_name, \"O'B\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(contains(max(.first_name), \"X\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(endswith(.first_name, \"_x\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(endswith(.last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(endswith(.last_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(endswith(.last_name, \"SON\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(endswith(.last_name, \"son\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(endswith(.last_name, .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(icontains(.first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(icontains(.first_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(icontains(.first_name, \"50%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(icontains(.first_name, \"ANGELA\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(icontains(.first_name, \"angela\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(icontains(.first_name, \"xyzzy\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(icontains(.first_name, .last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(iendswith(.first_name, \"_x\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(iendswith(.last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(iendswith(.last_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(iendswith(.last_name, \"SON\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(iendswith(.last_name, \"son\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(iendswith(.last_name, \"xyzzy\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(iendswith(.last_name, .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.actor.first_name, .actor.last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, \"PEN%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, \"pen%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, \"pen_LOPE\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, \"xyzzy%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, \"|pen%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, .last_name == .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, .last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, 42))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, _strftime(\"X\")))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(ilike(.first_name, max(.last_name)))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(istartswith(.first_name, \"50%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(istartswith(.last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(istartswith(.last_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(istartswith(.last_name, \"GU\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(istartswith(.last_name, \"gu\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(istartswith(.last_name, \"xyzzy\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(istartswith(.last_name, .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.actor.first_name, .actor.last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, \"PEN%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, \"PEN_LOPE\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, \"a|b\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, \"pen%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, \"|PEN%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, -42))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, .actor))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, .last_name == .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, .last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, 42))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, _strftime(\"X\")))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(like(.first_name, max(.last_name)))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(startswith(.first_name, \"50%\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(startswith(.last_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(startswith(.last_name, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(startswith(.last_name, \"GU\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(startswith(.last_name, \"gu\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(startswith(.last_name, .first_name))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:\"oy vey\" | .\"oy vey\".first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:\"oy vey\" | .\"oy vey\".first_name:\"oy vey\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:\"oy vey\" | .\"oy vey\".first_name:given_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:\"t\\\"1\" | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:$x | .first_name",
+    "result": "alias may not be an argument reference: $x"
+  },
+  {
+    "query": "@sakila | .actor:a | .a.first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | .a.actor_id, .fa.actor_id, .a.first_name:\"a.b\"",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | join(.film:f, .fa.film_id == .f.film_id) | .a.first_name, .a.last_name, .f.title",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | join(.film:f, .fa.film_id == .f.film_id) | .a.first_name, .f.title",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | join(.film:f, .fa.film_id == .f.film_id) | .first_name, .last_name, .title",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:count | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor:count_unique | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .address | where(.postal_code != null)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .address | where(.postal_code == null)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .address | where(icontains(.address2, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .address | where(iendswith(.address2, \"\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .address | where(ilike(.address, .address2))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .address | where(like(.address, .address2))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .film | -max(.rental_rate):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .film | max(-.rental_rate):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .film | where(-.rental_rate < 0)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .customer_id, .staff_id, sum(.amount) | group_by(.customer_id, .staff_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .customer_id, sum(.amount) | gb(.customer_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .customer_id, sum(.amount) | group_by(.customer_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | .customer_id, sum(.amount) | group_by(.customer_id) | having(sum(.amount) > 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | _date(\"month\", .payment_date):month, count(.payment_id):count | group_by(_date(\"month\", .payment_date))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | _date_format(.payment_date, \"%m\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | _date_trunc(\"month\", .payment_date)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | _month(.payment_date)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | _strftime(\"%m\", .payment_date)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | sum(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .payment | where(.payment_id < 0) | sum(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date != null || .rental_id == 11496)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == (null) || .rental_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == null || .rental_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(null != .return_date || .rental_id == 11496)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(null == .return_date)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store | cross_join(.address)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store | cross_join(.staff)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store | join()",
+    "result": "line 1, col 25: unexpected ')'"
+  },
+  {
+    "query": "@sakila | .store | join(.address, .address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store | join(.address, .store.address_id == .address.address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store:s | join(.address:a, .address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .store:s | join(.address:a, .s.address_id == .a.address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | 1",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | 1+1",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | @sakila.actor",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | catalog()",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | schema()",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.\"my\\\"tbl\" | .col",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | .[0:5]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | .first_name, \"xxx\", .last_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | .first_name, .last_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | .first_name, .last_name | .[0:10]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | .first_name, 5",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | count(.\"first name\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | where(.actor_id < 3 && .first_name != \"NICK\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor | where(startswith(.last_name, \"B\"))",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor:\"oy vey\" | .\"oy vey\".first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor:\"t\\\\1\" | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor:$x | .first_name",
+    "result": "alias may not be an argument reference: $x"
+  },
+  {
+    "query": "@sakila.actor:a | .a.first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor:a | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | .a.first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor:count | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.actor:count_unique | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.film | group_by(.rating) | .rating, count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.film | order_by(.length-) | .title, .length",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.payment | sum(.amount), avg(.amount), max(.amount)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila.store | join(.address, .address_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila/",
+    "result": "line 1, col 8: unexpected '/'"
+  },
+  {
+    "query": "@sakila//x",
+    "result": "line 1, col 8: unexpected '/'"
+  },
+  {
+    "query": "@sakila/1bad",
+    "result": "line 1, col 8: unexpected '/'"
+  },
+  {
+    "query": "@sakila/local/pg-keyring1",
+    "result": "line 1, col 17: unexpected '-'"
+  },
+  {
+    "query": "@sakila/local/sl3 | .actor",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila/local/sl3 | .actor | gibberish",
+    "result": "line 1, col 30: unexpected 'gibberish'"
+  },
+  {
+    "query": "@sakila/local/sl3 | .actor | gibberish | \".first_name\"",
+    "result": "line 1, col 30: unexpected 'gibberish'"
+  },
+  {
+    "query": "@sakila/mysql | .payment | _date_format(.payment_date, \"%m\")",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila/pg.actor | join(@sakila/my.film_actor, .actor_id) | .first_name, .last_name, .film_id | .[0:5]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila/pg12.actor\n| join(@sakila/my8.film_actor, .actor_id)\n| join(.film, .film_id)\n| .first_name, .last_name, .title",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila/pg12.actor\n| join(@sakila/my8.film_actor, .actor_id)\n| join(@sakila/ms17.film, .film_id)\n| .first_name, .last_name, .title",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila/postgres | .payment | _date_trunc(\"month\", .payment_date)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila/x.y",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_duck | .actor | .first_name | .[0:5]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_my.actor | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_my.film_category | count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_pg | .actor",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_pg | .actor | join(@sakila_ms.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_pg | .actor | where(.actor_id < 10) | .first_name, .last_name | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_pg.actor",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_pg.film_category | .[0:500]",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_pg.film_category | count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila_sl3.actor | join(@sakila_csv_actor.data, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "@src1.actor | join(@src2.actor, .actor_id) | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@src1.actor:a | join(@src2.actor:b, .a.actor_id == .b.actor_id) | .a.first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@src1.actor:x | join(@src2.actor:x, .x.actor_id == .x.actor_id) | .first_name",
+    "result": "ok"
+  },
+  {
+    "query": "@x | ( .)\n)",
+    "result": "line 1, col 8: unexpected '.'"
+  },
+  {
+    "query": "@x | (.日本=)",
+    "result": "line 1, col 8: unexpected '日本'"
+  },
+  {
+    "query": "@x | ) | .日本",
+    "result": "line 1, col 6: unexpected ')'"
+  },
+  {
+    "query": "@x | ) | 1 ^)",
+    "result": "line 1, col 6: unexpected ')'"
+  },
+  {
+    "query": "@x | . 日本",
+    "result": "line 1, col 6: unexpected '.'"
+  },
+  {
+    "query": "@x | .\"a\\日\"",
+    "result": "line 1, col 10: unexpected '日'"
+  },
+  {
+    "query": "@x | .\"👩‍💻\"\t, )",
+    "result": "line 1, col 15: unexpected ')'"
+  },
+  {
+    "query": "@x | .)",
+    "result": "line 1, col 6: unexpected '.'"
+  },
+  {
+    "query": "@x | .a\b\t)",
+    "result": "line 1, col 8: unexpected '\b'"
+  },
+  {
+    "query": "@x | .a\u001b[31m )",
+    "result": "line 1, col 8: unexpected '\u001b'"
+  },
+  {
+    "query": "@x | .a )́",
+    "result": "line 1, col 9: unexpected ')́'"
+  },
+  {
+    "query": "@x | .a == (日",
+    "result": "line 1, col 13: unexpected '日'"
+  },
+  {
+    "query": "@x | .a == .!== .b",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .a == .&&& .b",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .a == .;)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .a == .<<= .b",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .a ^\r\n)",
+    "result": "line 1, col 9: unexpected '^'"
+  },
+  {
+    "query": "@x | .a ^ # c\n)",
+    "result": "line 1, col 9: unexpected '^'"
+  },
+  {
+    "query": "@x | .a ^ )",
+    "result": "line 1, col 9: unexpected '^'"
+  },
+  {
+    "query": "@x | .a ^ ^ )",
+    "result": "line 1, col 9: unexpected '^'"
+  },
+  {
+    "query": "@x | .a ^^",
+    "result": "line 1, col 9: unexpected '^^'"
+  },
+  {
+    "query": "@x | .a |\t# c",
+    "result": "line 1, col 10: unexpected end of input"
+  },
+  {
+    "query": "@x | .a |\n  .日本",
+    "result": "line 2, col 4: unexpected '日本'"
+  },
+  {
+    "query": "@x | .a |\r\n  .日本",
+    "result": "line 2, col 4: unexpected '日本'"
+  },
+  {
+    "query": "@x | .a | count ^ )",
+    "result": "line 1, col 17: unexpected '^'"
+  },
+  {
+    "query": "@x | .a | 日",
+    "result": "line 1, col 11: unexpected '日'"
+  },
+  {
+    "query": "@x | .a 日 | | .b",
+    "result": "line 1, col 9: unexpected '日'"
+  },
+  {
+    "query": "@x | .a, .:)",
+    "result": "line 1, col 10: unexpected '.'"
+  },
+  {
+    "query": "@x | .a, 日 本",
+    "result": "line 1, col 10: unexpected '日'"
+  },
+  {
+    "query": "@x | .a.;\n@y | .b",
+    "result": "line 1, col 8: unexpected '.'"
+  },
+  {
+    "query": "@x | .a.;|",
+    "result": "line 1, col 8: unexpected '.'"
+  },
+  {
+    "query": "@x | .a:b ^)",
+    "result": "line 1, col 11: unexpected '^'"
+  },
+  {
+    "query": "@x | .abcd: \"a\tb\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\tb\"'"
+  },
+  {
+    "query": "@x | .abcd: \"a\rb\nc\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\rb\nc\"'"
+  },
+  {
+    "query": "@x | .abcd: \"a\rb\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\rb\"'"
+  },
+  {
+    "query": "@x | .a )",
+    "result": "line 1, col 8: unexpected ''"
+  },
+  {
+    "query": "@x | .á",
+    "result": "line 1, col 7: unexpected 'á'"
+  },
+  {
+    "query": "@x | .á日",
+    "result": "line 1, col 7: unexpected 'á日'"
+  },
+  {
+    "query": "@x | .a日本",
+    "result": "line 1, col 8: unexpected '日本'"
+  },
+  {
+    "query": "@x | .café",
+    "result": "line 1, col 10: unexpected 'é'"
+  },
+  {
+    "query": "@x | .t | (.&& .a)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .t | (.<< 2)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .t | (.<= 1)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .t | (.<= 2)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .t | (.>= 2)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .t | (.|| .a)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | .||) | .b",
+    "result": "line 1, col 6: unexpected '.'"
+  },
+  {
+    "query": "@x | .日本",
+    "result": "line 1, col 7: unexpected '日本'"
+  },
+  {
+    "query": "@x | .日本 | .b",
+    "result": "line 1, col 7: unexpected '日本'"
+  },
+  {
+    "query": "@x | 1 ^)",
+    "result": "line 1, col 8: unexpected '^'"
+  },
+  {
+    "query": "@x | ^.日本",
+    "result": "line 1, col 6: unexpected '^'"
+  },
+  {
+    "query": "@x | where(. # c",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | where(.<= 2)",
+    "result": "line 1, col 12: unexpected '.'"
+  },
+  {
+    "query": "@x | where(.a == .)",
+    "result": "line 1, col 18: unexpected '.'"
+  },
+  {
+    "query": "@x | where(.a == .) )",
+    "result": "line 1, col 18: unexpected '.'"
+  },
+  {
+    "query": "@x | where(.a^ # c",
+    "result": "line 1, col 14: unexpected '^'"
+  },
+  {
+    "query": "@x | where(.日 # c",
+    "result": "line 1, col 13: unexpected '日'"
+  },
+  {
+    "query": "@x | 日 | 本 )",
+    "result": "line 1, col 6: unexpected '日'"
+  },
+  {
+    "query": "@x | 日本",
+    "result": "line 1, col 6: unexpected '日本'"
+  },
+  {
+    "query": "@x.actor | join(.film_actor, .actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": "catalog()",
+    "result": "ok"
+  },
+  {
+    "query": "catalog(), schema()",
+    "result": "ok"
+  },
+  {
+    "query": "schema()",
+    "result": "ok"
+  }
+]

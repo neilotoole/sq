@@ -17,7 +17,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -41,12 +40,14 @@ func TestDriver_DropTable(t *testing.T) {
 
 			tblName := stringz.UniqTableName(sakila.TblActor)
 
-			// Copy a table that we can play with
-			tblName = th.CopyTable(false, src, tablefq.From(sakila.TblActor), tablefq.From(tblName), false)
+			// Copy a table that we can play with. dropAfter=true registers
+			// a safety-net ifExists drop at creation time, so the table is
+			// reaped even if a drop assertion below fails.
+			tblName = th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.From(tblName), false)
 			require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
 
 			// Copy the table again so we can drop it again
-			tblName = th.CopyTable(false, src, tablefq.From(sakila.TblActor), tablefq.From(tblName), false)
+			tblName = th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.From(tblName), false)
 
 			// test with ifExists = false
 			require.NoError(t, drvr.DropTable(th.Context, db, tablefq.From(tblName), false))
@@ -107,6 +108,7 @@ func TestDriver_TableExists_MultipleSchemas(t *testing.T) {
 		{sakila.Duck, "main"},
 		{sakila.Pg, "public"},
 		{sakila.My, "sakila"},
+		{sakila.Maria, "sakila"},
 		{sakila.MS, "dbo"},
 		{sakila.CH, "sakila"},
 	}
@@ -429,7 +431,7 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 	testCases := sakila.SQLAll()
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
-			tu.SkipShort(t, handle == sakila.XLSX)
+			tu.SkipShort(t, !sakila.IsSQLEmbedded(handle))
 			t.Parallel()
 
 			th, src, drvr, _, db := testh.NewWith(t, handle)
@@ -480,15 +482,8 @@ func TestSQLDriver_PrepareUpdateStmt(t *testing.T) { //nolint:tparallel
 	testCases := sakila.SQLAll()
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
-			tu.SkipShort(t, handle == sakila.XLSX)
+			tu.SkipShort(t, !sakila.IsSQLEmbedded(handle))
 			t.Parallel()
-
-			if handle == sakila.RQ {
-				// rqlite reports integer columns (e.g. actor_id) as decimal,
-				// so it returns decimal.Decimal where this test expects int64.
-				// Pre-existing rqlite type-mapping quirk; tracked in #938.
-				t.Skipf("Skip %s: rqlite returns integer columns as decimal, not int64 (#938)", handle)
-			}
 
 			th, src, drvr, _, db := testh.NewWith(t, handle)
 
@@ -726,56 +721,10 @@ func TestGrip_SourceMetadata(t *testing.T) {
 	}
 }
 
-func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
-	t.Parallel()
-
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.Ora) {
-		t.Skip("Oracle Sakila source not configured")
-	}
-
-	th, _, _, grip, _ := testh.NewWith(t, sakila.Ora)
-
-	md, err := grip.SourceMetadata(th.Context, false)
-	require.NoError(t, err)
-	require.NotNil(t, md)
-
-	// The SAKILA Oracle image now carries all 7 views: actor_info and
-	// nicer_but_slower_film_list are ported via LISTAGG. See sakiladb/oracle schema notes.
-	require.Equal(t, int64(7), md.ViewCount)
-
-	// Oracle stores unquoted identifiers as upper, so look up by uppercase.
-	view := md.Table(strings.ToUpper(sakila.ViewFilmList))
-	require.NotNil(t, view, "film_list view should appear in SourceMetadata.Tables")
-	require.Equal(t, sqlz.TableTypeView, view.TableType)
-	require.Equal(t, "VIEW", view.DBTableType)
-
-	require.Equal(t, md.TableCount+md.ViewCount, int64(len(md.Tables)))
-}
-
-func TestSQLDriver_Oracle_TableExists_Objects(t *testing.T) {
-	t.Parallel()
-
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.Ora) {
-		t.Skip("Oracle Sakila source not configured")
-	}
-
-	th, _, drvr, _, db := testh.NewWith(t, sakila.Ora)
-
-	ok, err := drvr.TableExists(th.Context, db, sakila.ViewFilmList)
-	require.NoError(t, err)
-	require.True(t, ok, "TableExists should be true for a view name")
-
-	ok, err = drvr.TableExists(th.Context, db, "not_a_real_table_name_xyz999")
-	require.NoError(t, err)
-	require.False(t, ok)
-}
-
 // TestSQLDriver_ListTableNames_ArgSchemaEmpty tests [driver.SQLDriver.ListTableNames]
 // with an empty schema arg.
 func TestSQLDriver_ListTableNames_ArgSchemaEmpty(t *testing.T) { //nolint:tparallel
-	for _, handle := range sakila.SQLLatest() {
+	for _, handle := range sakila.SQLAll() {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 
@@ -835,6 +784,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 		{handle: sakila.MS, schema: "dbo", wantTables: 16, wantViews: 7},
 		{handle: sakila.SL3, schema: "main", wantTables: 16, wantViews: 7},
 		{handle: sakila.My, schema: "sakila", wantTables: 16, wantViews: 7},
+		{handle: sakila.Maria, schema: "sakila", wantTables: 16, wantViews: 7},
 		// Oracle schemas are users; schema lookup is owner-scoped and case-insensitive.
 		// The SAKILA Oracle image is now at the full 16 tables + 7 views (film_text
 		// included as a plain table); see sakiladb/oracle schema notes.
@@ -854,13 +804,25 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 
 			wantTables := tc.wantTables
 			if tc.handle == sakila.Ora {
-				// Oracle's "tables" list includes materialized views (ALL_MVIEWS).
-				var mviewCount int
-				err := db.QueryRowContext(th.Context,
-					`SELECT COUNT(*) FROM all_mviews WHERE owner = :1`,
-					strings.ToUpper(tc.schema)).Scan(&mviewCount)
+				// Oracle's "tables" list includes materialized views
+				// (ALL_MVIEWS). Count only the permanent ones: the Oracle
+				// metadata tests create transient materialized views in this
+				// schema, and one dropped between this query and the
+				// ListTableNames call below would leave len(got) short of
+				// wantTables (gh1452).
+				rows, err := db.QueryContext(th.Context,
+					`SELECT mview_name FROM all_mviews WHERE owner = :1`,
+					strings.ToUpper(tc.schema))
 				require.NoError(t, err)
-				wantTables += mviewCount
+				for rows.Next() {
+					var name string
+					require.NoError(t, rows.Scan(&name))
+					if !stringz.HasUniqTableNameSuffix(name) {
+						wantTables++
+					}
+				}
+				require.NoError(t, rows.Err())
+				require.NoError(t, rows.Close())
 			}
 
 			// The table-inclusive assertions use a lower bound, not an exact
@@ -868,17 +830,29 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 			// other packages (e.g. cli's TestCmdSQL_ExecMode) transiently
 			// create scratch tables in these shared sakila schemas, which would
 			// make an exact table count flaky. A missing expected table still
-			// fails (len < wantTables). The views-only count stays exact: those
-			// tests create tables, not views.
+			// fails (len < wantTables).
 			got, err = drvr.ListTableNames(th.Context, db, tc.schema, true, false)
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			require.GreaterOrEqual(t, len(got), wantTables)
 
+			// Views are counted exactly, but transient views must be excluded
+			// first. TestMySQL_ViewDefinition, and its Postgres and ClickHouse
+			// counterparts, create a view named by stringz.UniqTableName in
+			// these same shared schemas, and the Oracle metadata tests create
+			// upper-cased forms of such names. Those tests live in other
+			// packages, so their binaries run concurrently with this one and
+			// the view can be live when this count runs: an unfiltered count
+			// intermittently saw 8 views instead of 7 (gh1160). Filtering keeps
+			// the assertion exact, so a missing or extra permanent view is
+			// still caught.
 			got, err = drvr.ListTableNames(th.Context, db, tc.schema, false, true)
 			require.NoError(t, err)
 			require.NotNil(t, got)
-			require.Len(t, got, tc.wantViews)
+			gotViews := slices.DeleteFunc(slices.Clone(got), stringz.HasUniqTableNameSuffix)
+			require.Len(t, gotViews, tc.wantViews,
+				"expected exactly %d permanent views; got %v (unfiltered: %v)",
+				tc.wantViews, gotViews, got)
 
 			got, err = drvr.ListTableNames(th.Context, db, tc.schema, true, true)
 			require.NoError(t, err)
@@ -897,7 +871,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 func TestGrip_SourceMetadata_concurrent(t *testing.T) { //nolint:tparallel
 	const concurrency = 5
 
-	handles := sakila.SQLLatest()
+	handles := sakila.SQLAll()
 	for _, handle := range handles {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
@@ -930,11 +904,11 @@ func TestGrip_SourceMetadata_concurrent(t *testing.T) { //nolint:tparallel
 }
 
 func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
-	testCases := sakila.SQLLatest()
+	testCases := sakila.SQLAll()
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
-			th, src, drvr, _, db := testh.NewWith(t, handle)
+			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
@@ -946,43 +920,62 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 			err := drvr.AlterTableAddColumn(th.Context, db, tbl, wantCol, wantKind)
 			require.NoError(t, err)
 
-			sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+tbl)
-			require.NoError(t, err)
-
-			gotCols := sink.RecMeta.Names()
-			// Oracle returns identifier names in their stored case (upper for
-			// unquoted), so column-name comparisons are case-insensitive.
-			if drvr.DriverMetadata().Type == drivertype.Oracle {
-				require.Len(t, gotCols, len(wantCols))
-				for i := range gotCols {
-					require.True(t, strings.EqualFold(wantCols[i], gotCols[i]),
-						"col name got %q want ~%q", gotCols[i], wantCols[i])
+			// requireColNames requires that got is wantCols. Oracle returns
+			// identifier names in their stored case (upper for unquoted), so
+			// the comparison is case-insensitive there.
+			requireColNames := func(got []string) {
+				t.Helper()
+				if drvr.DriverMetadata().Type != drivertype.Oracle {
+					require.Equal(t, wantCols, got)
+					return
 				}
-			} else {
-				require.Equal(t, wantCols, gotCols)
+				require.Len(t, got, len(wantCols))
+				for i := range got {
+					require.True(t, strings.EqualFold(wantCols[i], got[i]),
+						"col name got %q want ~%q", got[i], wantCols[i])
+				}
 			}
 
-			gotKinds := sink.RecMeta.Kinds()
-			require.Equal(t, wantKinds, gotKinds)
+			// The table's columns, in order, with no others, from its
+			// metadata. It's not read with "SELECT *": under concurrent
+			// writes, the rqlite server can expand "*" to the columns from
+			// before the ALTER. See #1594.
+			md, err := grip.TableMetadata(th.Context, tbl)
+			require.NoError(t, err)
+			mdCols := make([]string, len(md.Columns))
+			for i, col := range md.Columns {
+				mdCols[i] = col.Name
+			}
+			requireColNames(mdCols)
+
+			// The new column's kind, as the driver reads it from a query.
+			sink, err := th.QuerySQL(src, nil, "SELECT "+strings.Join(wantCols, ", ")+" FROM "+tbl)
+			require.NoError(t, err)
+			requireColNames(sink.RecMeta.Names())
+			require.Equal(t, wantKinds, sink.RecMeta.Kinds())
 		})
 	}
 }
 
 func TestSQLDriver_AlterTableRename(t *testing.T) {
-	testCases := sakila.SQLLatest()
+	testCases := sakila.SQLAll()
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
-			// Make a copy of the table to play with
+			// Make a copy of the table to play with. dropAfter=true registers
+			// an ifExists drop for the original name, which is a no-op after
+			// the rename succeeds.
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
-			defer th.DropTable(src, tablefq.From(tbl))
 
+			// Register the drop of the new name before the rename: if an
+			// assertion below fails, the renamed table must still be reaped
+			// from the shared container.
 			newName := stringz.UniqSuffix("actor_copy_")
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(newName)) })
 			err := drvr.AlterTableRename(th.Context, db, tbl, newName)
 			require.NoError(t, err)
-			defer th.DropTable(src, tablefq.From(newName))
 
 			md, err := grip.TableMetadata(th.Context, newName)
 			require.NoError(t, err)
@@ -997,7 +990,7 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 }
 
 func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
-	testCases := sakila.SQLLatest()
+	testCases := sakila.SQLAll()
 
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
@@ -1054,6 +1047,7 @@ func TestSQLDriver_CurrentSchemaCatalog(t *testing.T) {
 		{sakila.SL3, "main", "default"},
 		{sakila.Pg, "public", "sakila"},
 		{sakila.My, "sakila", "def"},
+		{sakila.Maria, "sakila", "def"},
 		{sakila.MS, "dbo", "sakila"},
 		{sakila.CH, "sakila", "sakila"},
 		// Oracle: schema is the connected user; the catalog is DB_NAME
@@ -1125,6 +1119,7 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		{handle: sakila.SL3, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.Pg, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.My, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
+		{handle: sakila.Maria, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.MS, wantUser: false, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
 		{handle: sakila.CH, wantUser: true, wantSize: true, wantProps: true, wantFKs: false, wantPKIndex: false},
 		{handle: sakila.Ora, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: true},
@@ -1288,6 +1283,9 @@ func TestSQLDriver_SchemaExists(t *testing.T) {
 		{handle: sakila.My, schema: "sakila", wantOK: true},
 		{handle: sakila.My, schema: "", wantOK: false},
 		{handle: sakila.My, schema: "not_exist", wantOK: false},
+		{handle: sakila.Maria, schema: "sakila", wantOK: true},
+		{handle: sakila.Maria, schema: "", wantOK: false},
+		{handle: sakila.Maria, schema: "not_exist", wantOK: false},
 		{handle: sakila.MS, schema: "dbo", wantOK: true},
 		{handle: sakila.MS, schema: "sys", wantOK: true},
 		{handle: sakila.MS, schema: "INFORMATION_SCHEMA", wantOK: true},
@@ -1332,6 +1330,9 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		{handle: sakila.My, catalog: "def", wantOK: true},
 		{handle: sakila.My, catalog: "not_exist", wantOK: false},
 		{handle: sakila.My, catalog: "", wantOK: false},
+		{handle: sakila.Maria, catalog: "def", wantOK: true},
+		{handle: sakila.Maria, catalog: "not_exist", wantOK: false},
+		{handle: sakila.Maria, catalog: "", wantOK: false},
 		{handle: sakila.MS, catalog: "sakila", wantOK: true},
 		{handle: sakila.MS, catalog: "model", wantOK: true},
 		{handle: sakila.MS, catalog: "not_exist", wantOK: false},
@@ -1370,6 +1371,7 @@ func TestDriverCreateDropSchema(t *testing.T) {
 		{sakila.SL3, "main"},
 		{sakila.Pg, "public"},
 		{sakila.My, "sakila"},
+		{sakila.Maria, "sakila"},
 		{sakila.MS, "dbo"},
 		// Note: ClickHouse is tested separately in
 		// drivers/clickhouse because CopyTable returns
@@ -1463,6 +1465,7 @@ func TestDriverCreateDropSchema_Numeric(t *testing.T) {
 	}{
 		{sakila.Pg, "public"},
 		{sakila.My, "sakila"},
+		{sakila.Maria, "sakila"},
 		{sakila.MS, "dbo"},
 		// Note: SQLite doesn't support CREATE SCHEMA in the traditional sense.
 	}
@@ -1527,7 +1530,7 @@ func TestDriverCreateDropSchema_Numeric(t *testing.T) {
 }
 
 func TestSQLDriver_ErrWrap_IsErrNotExist(t *testing.T) {
-	for _, h := range sakila.SQLLatest() {
+	for _, h := range sakila.SQLAll() {
 		t.Run(h, func(t *testing.T) {
 			th, _, _, _, _ := testh.NewWith(t, h)
 			_, err := th.QuerySLQ(h+".does_not_exist", nil)

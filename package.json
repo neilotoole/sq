@@ -6,7 +6,7 @@
     "bun": ">=1.2"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.6",
-    "dprint": "^0.64.3"
+    "@biomejs/biome": "^2.6.9",
+    "dprint": "^0.66.1"
   }
 }

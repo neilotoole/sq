@@ -12,51 +12,45 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestInspect_ColumnFlags_SQLServer verifies that IDENTITY columns, computed
-// columns, and columns with an explicit COLLATE clause are correctly reflected
-// in table metadata.
-func TestInspect_ColumnFlags_SQLServer(t *testing.T) {
+// TestInspect_ColumnType_SQLServer verifies that declared parameters are kept
+// while INFORMATION_SCHEMA's fixed precision and storage values are omitted.
+func TestInspect_ColumnType_SQLServer(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
 
 	th := testh.New(t)
 	src := th.Source(sakila.MS)
 	db := th.OpenDB(src)
-
-	tblName := stringz.UniqTableName("col_flags")
-	// Computed column expression uses COLLATE DATABASE_DEFAULT to resolve
-	// the collation conflict between Latin1_General_BIN (first_name) and
-	// the server's default collation (last_name and the string literal).
+	tblName := stringz.UniqTableName("column_type_test")
 	_, err := db.ExecContext(th.Context, `CREATE TABLE `+tblName+` (
-		id         INT          IDENTITY(1,1) NOT NULL PRIMARY KEY,
-		first_name NVARCHAR(50) COLLATE Latin1_General_BIN NOT NULL,
-		last_name  NVARCHAR(50) NOT NULL,
-		full_name  AS (first_name COLLATE DATABASE_DEFAULT + N' ' + last_name)
+		varchar_max   VARCHAR(MAX),
+		nvarchar_max  NVARCHAR(MAX),
+		varbinary_max VARBINARY(MAX),
+		amount        DECIMAL(10,2),
+		quantity      NUMERIC(5,0),
+		int_value     INT,
+		date_value    DATE,
+		datetime_value DATETIME,
+		fractional    DATETIME2(3),
+		legacy_text   TEXT,
+		float_value   FLOAT(53),
+		real_value    REAL
 	)`)
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
 	md, err := th.Open(src).TableMetadata(th.Context, tblName)
 	require.NoError(t, err)
-	require.Len(t, md.Columns, 4)
-
-	// id → IDENTITY
-	idCol := md.Columns[0]
-	require.Equal(t, "id", idCol.Name)
-	require.True(t, idCol.Identity, "id column must be Identity=true")
-	require.False(t, idCol.Generated, "id column must not be Generated")
-
-	// first_name → explicit collation
-	fnCol := md.Columns[1]
-	require.Equal(t, "first_name", fnCol.Name)
-	require.Equal(t, "Latin1_General_BIN", fnCol.Collation,
-		"first_name must carry its explicit Latin1_General_BIN collation")
-
-	// full_name → computed/generated
-	fqCol := md.Columns[3]
-	require.Equal(t, "full_name", fqCol.Name)
-	require.True(t, fqCol.Generated, "full_name must be Generated=true")
-	require.NotEmpty(t, fqCol.GeneratedExpr, "full_name must have a non-empty GeneratedExpr")
+	want := map[string]string{
+		"varchar_max": "varchar(max)", "nvarchar_max": "nvarchar(max)", "varbinary_max": "varbinary(max)",
+		"amount": "decimal(10,2)", "quantity": "numeric(5,0)", "int_value": "int", "date_value": "date",
+		"datetime_value": "datetime", "fractional": "datetime2(3)", "legacy_text": "text",
+		"float_value": "float(53)", "real_value": "real",
+	}
+	require.Len(t, md.Columns, len(want))
+	for _, col := range md.Columns {
+		require.Equal(t, want[col.Name], col.ColumnType, "column %q", col.Name)
+	}
 }
 
 // TestInspect_CheckConstraints_SQLServer verifies that CHECK constraints

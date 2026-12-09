@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -130,6 +131,16 @@ func TestKindFromDBTypeName(t *testing.T) {
 		"TIMESTAMP":              kind.Datetime,
 		"DATE":                   kind.Date,
 		"TIME":                   kind.Time,
+		"UUID":                   kind.UUID,
+		"uuid":                   kind.UUID,
+		"UUID TEXT":              kind.UUID,
+		"uuid text":              kind.UUID,
+		"UUID  TEXT":             kind.UUID,
+		"UUID\nTEXT":             kind.UUID,
+		"DOUBLE  PRECISION":      kind.Float,
+		"VARCHAR (255)":          kind.Text,
+		"DECIMAL (10,2)":         kind.Decimal,
+		"DATETIME (6)":           kind.Datetime,
 	}
 
 	for dbTypeName, wantKind := range testCases {
@@ -639,6 +650,132 @@ func assertWidgetTable(t *testing.T, md *metadata.Table) {
 	require.Nil(t, trg.Enabled, "SQLite triggers have no enabled state")
 }
 
+func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@tblcase_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "tblcase.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, `
+CREATE TABLE t (id INTEGER);
+INSERT INTO t VALUES (1);
+CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN SELECT 1; END;
+CREATE VIEW v AS SELECT id FROM t;
+CREATE VIRTUAL TABLE vt USING fts4(content);`)
+	require.NoError(t, err)
+
+	md, err := grip.TableMetadata(ctx, "T")
+	require.NoError(t, err)
+	require.Equal(t, "t", md.Name)
+	require.True(t, strings.HasSuffix(md.FQName, ".t"), md.FQName)
+	require.Equal(t, sqlz.TableTypeTable, md.TableType)
+	require.Equal(t, int64(1), md.RowCount)
+	require.Len(t, md.Columns, 1)
+	require.Equal(t, "id", md.Columns[0].Name)
+	require.Len(t, md.Triggers, 1)
+	require.Equal(t, "t_ai", md.Triggers[0].Name)
+
+	md, err = grip.TableMetadata(ctx, "vT")
+	require.NoError(t, err)
+	require.Equal(t, "vt", md.Name)
+	require.Equal(t, sqlz.TableTypeVirtual, md.TableType)
+
+	md, err = grip.TableMetadata(ctx, "V")
+	require.NoError(t, err)
+	require.Equal(t, "v", md.Name)
+	require.Equal(t, sqlz.TableTypeView, md.TableType)
+	require.NotEmpty(t, md.ViewDefinition)
+
+	md, err = grip.TableMetadata(ctx, "t")
+	require.NoError(t, err)
+	require.Equal(t, "t", md.Name)
+	require.Equal(t, int64(1), md.RowCount)
+
+	_, err = grip.TableMetadata(ctx, "missing")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err))
+	require.NotContains(t, err.Error(), "Scan error")
+	require.NotContains(t, err.Error(), "converting NULL")
+}
+
+// TestTableTriggers_CaseInsensitiveTableName verifies that a trigger whose
+// ON clause names its table in a different case is still attached to that
+// table. SQLite stores the ON clause's spelling in sqlite_master.tbl_name,
+// so a trigger declared "ON Widget" has tbl_name "Widget" even though the
+// table is "widget" (gh1311).
+func TestTableTriggers_CaseInsensitiveTableName(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@trgcase_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "trgcase.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	// Statements are issued individually (not split on ";") because the
+	// trigger bodies contain semicolons.
+	stmts := []string{
+		`CREATE TABLE widget (id INTEGER)`,
+		`CREATE TRIGGER widget_ai AFTER INSERT ON Widget BEGIN SELECT 1; END`,
+		`CREATE TRIGGER widget_bd BEFORE DELETE ON WIDGET BEGIN SELECT 1; END`,
+		`CREATE VIEW widget_view AS SELECT id FROM widget`,
+		`CREATE TRIGGER widget_view_ii INSTEAD OF INSERT ON Widget_View BEGIN SELECT 1; END`,
+	}
+	for _, stmt := range stmts {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	assertTriggers := func(t *testing.T, md *metadata.Table, wantTbl string, wantNames ...string) {
+		t.Helper()
+		require.NotNil(t, md)
+		require.Len(t, md.Triggers, len(wantNames))
+		for i, trg := range md.Triggers {
+			require.Equal(t, wantNames[i], trg.Name)
+			require.Equal(t, wantTbl, trg.Table)
+		}
+	}
+
+	t.Run("table_via_TableMetadata", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"widget", "WIDGET"} {
+			md, err := grip.TableMetadata(ctx, name)
+			require.NoError(t, err)
+			assertTriggers(t, md, "widget", "widget_ai", "widget_bd")
+		}
+	})
+
+	t.Run("view_via_TableMetadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.TableMetadata(ctx, "widget_view")
+		require.NoError(t, err)
+		assertTriggers(t, md, "widget_view", "widget_view_ii")
+	})
+
+	t.Run("source_metadata", func(t *testing.T) {
+		t.Parallel()
+		md, err := grip.SourceMetadata(ctx, false)
+		require.NoError(t, err)
+		assertTriggers(t, md.Table("widget"), "widget", "widget_ai", "widget_bd")
+		assertTriggers(t, md.Table("widget_view"), "widget_view", "widget_view_ii")
+	})
+}
+
 // TestTableMetadata_ProblematicTableNames reproduces gh777: getTableMetadata
 // interpolated the table name with Go's %q, including into string-literal
 // position. SQLite resolves a double-quoted token as an identifier first, so
@@ -705,4 +842,156 @@ func TestTableMetadata_ProblematicTableNames(t *testing.T) {
 			require.Equal(t, "val", md.Columns[1].Name)
 		})
 	}
+}
+
+// TestColumnNullable_RowidAlias verifies that a primary key column that is
+// the table's rowid alias reports Nullable=false even without an explicit NOT
+// NULL, while any other primary key column without NOT NULL stays nullable:
+// SQLite allows NULL in every primary key column except the rowid alias.
+// Both the single-table and whole-source metadata paths are checked.
+func TestColumnNullable_RowidAlias(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@rowid_alias_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "rowid_alias.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		tbl          string
+		ddl          string
+		wantNullable map[string]bool // key column name to want Nullable
+	}{
+		{"t_integer", `CREATE TABLE t_integer (id INTEGER PRIMARY KEY, v TEXT)`, map[string]bool{"id": false}},
+		{"t_lower", `CREATE TABLE t_lower (id integer primary key, v TEXT)`, map[string]bool{"id": false}},
+		{"t_tbl_pk", `CREATE TABLE t_tbl_pk (id INTEGER, v TEXT, PRIMARY KEY (id))`, map[string]bool{"id": false}},
+		// The table-constraint DESC form is still a rowid alias.
+		{
+			"t_tbl_pk_desc", `CREATE TABLE t_tbl_pk_desc (id INTEGER, v TEXT, PRIMARY KEY (id DESC))`,
+			map[string]bool{"id": false},
+		},
+		// The column-constraint DESC form is not a rowid alias (SQLite quirk).
+		{
+			"t_col_pk_desc", `CREATE TABLE t_col_pk_desc (id INTEGER PRIMARY KEY DESC, v TEXT)`,
+			map[string]bool{"id": true},
+		},
+		{"t_int", `CREATE TABLE t_int (id INT PRIMARY KEY, v TEXT)`, map[string]bool{"id": true}},
+		{"t_bigint", `CREATE TABLE t_bigint (id BIGINT PRIMARY KEY, v TEXT)`, map[string]bool{"id": true}},
+		{
+			"t_composite", `CREATE TABLE t_composite (a INTEGER, b INTEGER, PRIMARY KEY (a, b))`,
+			map[string]bool{"a": true, "b": true},
+		},
+		{"t_not_null", `CREATE TABLE t_not_null (id INT PRIMARY KEY NOT NULL, v TEXT)`, map[string]bool{"id": false}},
+		{
+			"t_without_rowid", `CREATE TABLE t_without_rowid (id INTEGER PRIMARY KEY, v TEXT) WITHOUT ROWID`,
+			map[string]bool{"id": false},
+		},
+	}
+
+	for _, tc := range testCases {
+		_, err = db.ExecContext(th.Context, tc.ddl)
+		require.NoError(t, err)
+	}
+
+	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+
+	for _, tc := range testCases {
+		t.Run(tc.tbl, func(t *testing.T) {
+			t.Parallel()
+
+			tblMeta, err := grip.TableMetadata(th.Context, tc.tbl)
+			require.NoError(t, err)
+
+			srcTblMeta := srcMeta.Table(tc.tbl)
+			require.NotNil(t, srcTblMeta)
+
+			for colName, wantNullable := range tc.wantNullable {
+				col := tblMeta.Column(colName)
+				require.NotNil(t, col)
+				require.True(t, col.PrimaryKey)
+				require.Equal(t, wantNullable, col.Nullable, "TableMetadata: %s.%s", tc.tbl, colName)
+
+				col = srcTblMeta.Column(colName)
+				require.NotNil(t, col)
+				require.Equal(t, wantNullable, col.Nullable, "SourceMetadata: %s.%s", tc.tbl, colName)
+			}
+
+			// The non-key column is unaffected.
+			if col := tblMeta.Column("v"); col != nil {
+				require.True(t, col.Nullable)
+			}
+		})
+	}
+}
+
+// TestListTableNames_SqlitePrefix verifies that only SQLite's internal tables,
+// whose names start with "sqlite_", are filtered from the table listing. The
+// filter was NOT LIKE 'sqlite_%', in which "_" matches any character, and
+// LIKE ignores ASCII case, so it also dropped user tables and views such as
+// "sqlite1data", "sqliteXview" and "SQLiteInfo". The incoming foreign-key lookup had the same filter, so a foreign key
+// declared on "sqlite1child" was missing from its parent's metadata. See
+// #1534.
+func TestListTableNames_SqlitePrefix(t *testing.T) {
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@sqlite_prefix_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "sqlite_prefix.db"),
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	for _, stmt := range []string{
+		// AUTOINCREMENT, plus a row, creates sqlite_sequence; ANALYZE creates
+		// sqlite_stat1. Both are internal tables that must stay filtered.
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY AUTOINCREMENT)`,
+		`INSERT INTO parent DEFAULT VALUES`,
+		`CREATE TABLE sqlite1data (v INTEGER)`,
+		`CREATE TABLE SQLiteInfo (v INTEGER)`,
+		`CREATE TABLE sqlite1child (pid INTEGER REFERENCES parent (id))`,
+		`CREATE VIEW sqliteXview AS SELECT 1 AS x`,
+		`ANALYZE`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	rows, err := db.QueryContext(th.Context,
+		`SELECT name FROM sqlite_master WHERE substr(name, 1, 7) = 'sqlite_' ORDER BY name`)
+	require.NoError(t, err)
+	internal, err := sqlz.RowsScanColumn[string](th.Context, rows)
+	require.NoError(t, err)
+	// With the sqlite_stat4 build tag, ANALYZE also creates sqlite_stat4.
+	require.Subset(t, internal, []string{"sqlite_sequence", "sqlite_stat1"},
+		"test setup must create internal tables, to check that they're filtered")
+
+	drvr := grip.SQLDriver()
+
+	got, err := drvr.ListTableNames(th.Context, db, "", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1child", "sqlite1data", "sqliteXview"}, got)
+
+	got, err = drvr.ListTableNames(th.Context, db, "", true, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1child", "sqlite1data"}, got)
+
+	got, err = drvr.ListTableNames(th.Context, db, "", false, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"sqliteXview"}, got)
+
+	md, err := grip.TableMetadata(th.Context, "parent")
+	require.NoError(t, err)
+	require.NotNil(t, md.FK, "parent must have an incoming foreign key")
+	require.Len(t, md.FK.Incoming, 1)
+	require.Equal(t, "sqlite1child", md.FK.Incoming[0].Table)
+	require.Equal(t, "parent", md.FK.Incoming[0].RefTable)
 }

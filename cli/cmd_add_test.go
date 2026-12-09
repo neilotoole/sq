@@ -240,6 +240,11 @@ func TestCmdAdd(t *testing.T) {
 			wantType:      drivertype.MySQL,
 		},
 		{
+			locFromHandle: sakila.Maria,
+			wantHandle:    "@sakila",
+			wantType:      drivertype.MySQL,
+		},
+		{
 			loc:        proj.Abs(sakila.PathCSVActor),
 			handle:     source.StdinHandle, // reserved handle
 			wantAddErr: true,
@@ -488,7 +493,7 @@ func TestCmdAdd_StoreKeyringConfig_PasswordlessFallsThrough(t *testing.T) {
 
 			loc := tc.loc
 			if loc == "@INVENTORY@" {
-				csv := filepath.Join(t.TempDir(), "actor.csv")
+				csv := filepath.Join(tu.TempDir(t), "actor.csv")
 				require.NoError(t, os.WriteFile(csv, []byte("a,b\n1,2\n"), 0o600))
 				loc = csv
 			}
@@ -553,7 +558,7 @@ func TestCmdAdd_StoreInvalidValue(t *testing.T) {
 // from. Mirrors the user-reported friction case
 // (`sq add '${file:./pg.dsn}'`).
 func TestCmdAdd_Placeholder_FileRelativeIsAbsolutized(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pg.dsn"),
 		[]byte("postgres://alice:hunter2@localhost:5432/sakila\n"),
 		0o600))
@@ -561,7 +566,7 @@ func TestCmdAdd_Placeholder_FileRelativeIsAbsolutized(t *testing.T) {
 	// Run sq add from inside the temp dir so the relative path resolves
 	// against it. Snapshot the real cwd post-chdir so the assertion
 	// matches what filepath.Abs will produce — on macOS, /tmp is a
-	// symlink to /private/tmp and t.TempDir returns the unresolved form.
+	// symlink to /private/tmp and tu.TempDir returns the unresolved form.
 	pwd, err := os.Getwd()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.Chdir(pwd) })
@@ -672,7 +677,7 @@ func TestCmdAdd_StoreKeyring_RequiresURL(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 
-	csv := filepath.Join(t.TempDir(), "actor.csv")
+	csv := filepath.Join(tu.TempDir(t), "actor.csv")
 	require.NoError(t, os.WriteFile(csv, []byte("a,b\n1,2\n"), 0o600))
 
 	err := tr.Exec("add", csv,
@@ -979,7 +984,7 @@ func TestCmdAdd_KeyringInlinePassword_Unescaped(t *testing.T) {
 // error naming a path the user never typed, because the connect path
 // interprets '$$' as an escaped '$'.
 func TestCmdAdd_FileLocation_RawDollarDollar(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	fpath := filepath.Join(dir, "data$$file.csv")
 	require.NoError(t, os.WriteFile(fpath, []byte("a,b\n1,2\n"), 0o600))
 
@@ -997,7 +1002,7 @@ func TestCmdAdd_FileLocation_RawDollarDollar(t *testing.T) {
 // typed template, detection and the add-time ping interpret it, and
 // the source connects.
 func TestCmdAdd_FileLocation_EscapedDollarDollar(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	fpath := filepath.Join(dir, "data$$file.csv")
 	require.NoError(t, os.WriteFile(fpath, []byte("a,b\n1,2\n"), 0o600))
 
@@ -1020,7 +1025,7 @@ func TestCmdAdd_FileLocation_EscapedDollarDollar(t *testing.T) {
 // an empty DB at the interpreted path while the user's real database
 // is never touched.
 func TestCmdAdd_SQLiteLocation_RawDollarDollar(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	fpath := filepath.Join(dir, "my$$file.db")
 	require.NoError(t, os.WriteFile(fpath, []byte{}, 0o600))
 
@@ -1051,7 +1056,7 @@ func TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm(t *testing.T) {
 
 	// Unrecognized extension and no file at either form: detection
 	// byte-sniffs the interpreted path and fails.
-	err := tr.Exec("add", filepath.Join(t.TempDir(), "data$$file.xyz"),
+	err := tr.Exec("add", filepath.Join(tu.TempDir(t), "data$$file.xyz"),
 		"--handle", "@nofile_dollar", "--skip-verify")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "$$",
@@ -1278,7 +1283,7 @@ func chdirDollarDir(t *testing.T, dirName string) string {
 	t.Helper()
 	tu.SkipWindowsIf(t, strings.Contains(dirName, ":"),
 		"dir name %q contains ':', which is invalid in a Windows path component", dirName)
-	dir := filepath.Join(t.TempDir(), dirName)
+	dir := filepath.Join(tu.TempDir(t), dirName)
 	require.NoError(t, os.Mkdir(dir, 0o750))
 	t.Chdir(dir)
 	cwd, err := os.Getwd()

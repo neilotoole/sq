@@ -1,6 +1,7 @@
 package secret_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,5 +46,29 @@ func TestExtractRefs(t *testing.T) {
 
 func TestExtractRefs_Malformed(t *testing.T) {
 	_, err := secret.ExtractRefs("${malformed")
+	require.Error(t, err)
+}
+
+func TestReplaceRefs(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{in: "no refs", want: "no refs"},
+		{in: "a${env:X}b${keyring:y}c", want: "a<0:env:X>b<1:keyring:y>c"},
+		// A $$-escaped copy that textually matches a later reference is
+		// literal text and is copied unchanged.
+		{in: "$${env:X}/${env:X}", want: "$${env:X}/<0:env:X>"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.in, func(t *testing.T) {
+			got, err := secret.ReplaceRefs(tc.in, func(i int, ref secret.Ref) string {
+				return fmt.Sprintf("<%d:%s:%s>", i, ref.Scheme, ref.Path)
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	_, err := secret.ReplaceRefs("${malformed", func(int, secret.Ref) string { return "" })
 	require.Error(t, err)
 }

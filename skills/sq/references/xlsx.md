@@ -23,7 +23,7 @@ Each **sheet** is a separate table: `@handle.sheetname`.
 
 ## Header rows
 
-Per-sheet header detection; use [`--ingest.header`](https://sq.io/docs/config/#ingestheader) when detection is wrong (applies to **all** sheets in the workbook—see caveats on [sq.io](https://sq.io/docs/drivers/xlsx/)).
+Per-sheet header detection; use [`--ingest.header`](https://sq.io/docs/config/#ingestheader) when detection is wrong (applies to **all** sheets in the workbook; see caveats on [sq.io](https://sq.io/docs/drivers/xlsx/)).
 
 ## Document source
 

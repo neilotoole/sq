@@ -132,6 +132,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
 //   - total_rows: Row count (may be approximate for some engines)
 //   - total_bytes: Storage size in bytes
+//   - sorting_key, partition_key, engine_full: the table's layout (see
+//     buildLayout)
 //
 // Views (engine "View" or "MaterializedView") are included with TableType set
 // to sqlz.TableTypeView. All other engines are considered tables.
@@ -144,7 +146,10 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 			name,
 			engine,
 			total_rows,
-			total_bytes
+			total_bytes,
+			sorting_key,
+			partition_key,
+			engine_full
 		FROM system.tables
 		WHERE database = ?
 		ORDER BY name
@@ -158,10 +163,11 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 
 	var tables []*metadata.Table
 	for rows.Next() {
-		var tblName, engine string
+		var tblName, engine, sortingKey, partitionKey, engineFull string
 		var totalRows, totalBytes sql.NullInt64
 
-		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes); err != nil {
+		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes,
+			&sortingKey, &partitionKey, &engineFull); err != nil {
 			return nil, errw(err)
 		}
 
@@ -184,6 +190,7 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tblName)
 		}
 		tblMeta.Columns = cols
+		tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
 
 		tables = append(tables, tblMeta)
 	}
@@ -217,16 +224,20 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 			name,
 			engine,
 			total_rows,
-			total_bytes
+			total_bytes,
+			sorting_key,
+			partition_key,
+			engine_full
 		FROM system.tables
 		WHERE database = ? AND name = ?
 	`
 
-	var tableName, engine string
+	var tableName, engine, sortingKey, partitionKey, engineFull string
 	var totalRows, totalBytes sql.NullInt64
 
 	err := db.QueryRowContext(ctx, queryTable, dbName, tblName).Scan(
 		&tableName, &engine, &totalRows, &totalBytes,
+		&sortingKey, &partitionKey, &engineFull,
 	)
 	if err != nil {
 		return nil, errw(err)
@@ -251,6 +262,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 		return nil, err
 	}
 	tblMeta.Columns = cols
+	tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
 
 	// Enrich with view definition or check constraints.
 	if tblMeta.TableType == sqlz.TableTypeView {
@@ -390,12 +402,13 @@ func tableTypeFromEngine(engine string) string {
 //   - double-quoted:    "my ident"
 //   - unquoted ASCII:   plain_name
 //
-// The match ends immediately after the opening parenthesis of the CHECK
-// expression; the caller walks forward from that position to extract the
-// balanced-paren clause. \s* before the opening paren (rather than \s+)
-// handles the rare CHECK(...) form with no space.
+// The match ends at the start of the CHECK expression; the caller scans
+// forward from there to its end. The expression needn't start with a
+// parenthesis: ClickHouse stores it as it formats it, so CHECK (price > 0)
+// can read back as CHECK price > 0, and CHECK length(name) < 10 never had
+// one.
 var checkConstraintRe = regexp.MustCompile(
-	"CONSTRAINT\\s+(`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|\\w+)\\s+CHECK\\s*\\(",
+	"CONSTRAINT\\s+(`(?:[^`]|``)*`|\"(?:[^\"]|\"\")*\"|\\w+)\\s+CHECK\\b\\s*",
 )
 
 // unquoteCHIdent strips surrounding backtick or double-quote delimiters from a
@@ -453,118 +466,156 @@ func getClickHouseCheckConstraints(
 }
 
 // extractClickHouseCheckConstraints parses a ClickHouse CREATE TABLE DDL
-// string and extracts any CONSTRAINT <name> CHECK (<expr>) declarations. The
+// string and extracts any CONSTRAINT <name> CHECK <expr> declarations. The
 // returned constraints have their Table field set to tblName.
 //
 // The extractor uses a two-step approach: a regexp locates each CONSTRAINT ...
-// CHECK ( header and captures the constraint name; a parenthesis-depth walk
-// then extracts the balanced-paren expression. This avoids trying to match
-// nested parens with a single regex.
+// CHECK header and captures the constraint name, skipping a match that starts
+// inside quotes, such as in a column comment; a quote-aware scan then finds
+// the end of the expression, the first comma or closing parenthesis at the
+// column list's own level, outside any bracket the expression opens. Parentheses that wrap the whole expression are
+// dropped, so that CHECK (price > 0) and CHECK price > 0 both give
+// "price > 0".
 //
-// Graceful: unbalanced parentheses (malformed DDL) yield an empty clause; the
-// constraint is still appended so the name is surfaced.
+// Graceful: an expression with no end (malformed DDL) yields an empty clause;
+// the constraint is still appended so the name is surfaced.
 func extractClickHouseCheckConstraints(ddl, tblName string) []*metadata.CheckConstraint {
 	matches := checkConstraintRe.FindAllStringSubmatchIndex(ddl, -1)
 	if len(matches) == 0 {
 		return nil
 	}
+	quoted := chQuotedMask(ddl)
 	checks := make([]*metadata.CheckConstraint, 0, len(matches))
 	for _, m := range matches {
+		if quoted[m[0]] {
+			// Text in a string literal, such as a column comment, that only
+			// looks like a constraint.
+			continue
+		}
 		// m[2]:m[3] is the name capture group (may be backtick/double-quoted).
 		name := unquoteCHIdent(ddl[m[2]:m[3]])
-		// m[1] is the byte position just after the opening '(' of the CHECK
-		// expression, i.e. ddl[m[1]-1] == '('. Walk forward to find the
-		// matching closing paren.
-		openPos := m[1] - 1
+		// m[1] is the byte position where the CHECK expression starts.
+		var clause string
+		if end := chExprEnd(ddl, m[1], true); end >= 0 {
+			clause = unwrapParens(strings.TrimSpace(ddl[m[1]:end]))
+		}
 		checks = append(checks, &metadata.CheckConstraint{
 			Table:  tblName,
 			Name:   name,
-			Clause: balancedParenContents(ddl, openPos),
+			Clause: clause,
 		})
 	}
 	return checks
 }
 
+// unwrapParens returns expr without the parentheses that wrap it whole, if
+// any: "(a > 0)" gives "a > 0", but "(a >= 0) AND (a <= 9)" is returned as
+// is, since its first parenthesis closes before its end.
+func unwrapParens(expr string) string {
+	if !strings.HasPrefix(expr, "(") {
+		return expr
+	}
+	if inner := balancedParenContents(expr, 0); len(inner) == len(expr)-2 {
+		return strings.TrimSpace(inner)
+	}
+	return expr
+}
+
 // balancedParenContents returns the text between the opening paren at position
 // start and its matching closing paren, exclusive of both parens. Returns an
 // empty string if start is out of range, ddl[start] != '(', or the parens are
-// unbalanced.
-//
-// The scanner is string-literal- and identifier-quote-aware: parentheses inside
-// single-quoted strings ('...'), backtick-quoted identifiers (`...`), and
-// double-quoted identifiers ("...") are not counted toward the depth. Both
-// SQL-standard doubled-quote escapes and backslash-escaped quotes are handled
-// inside single-quoted strings; doubled backticks and "" (plus backslash
-// escapes) are handled inside their respective identifier forms.
+// unbalanced. Quotes and brackets are handled as chExprEnd handles them.
 func balancedParenContents(ddl string, start int) string {
 	if start < 0 || start >= len(ddl) || ddl[start] != '(' {
 		return ""
 	}
+	end := chExprEnd(ddl, start+1, false)
+	if end < 0 || ddl[end] != ')' {
+		return "" // unbalanced / malformed DDL
+	}
+	return ddl[start+1 : end]
+}
+
+// chExprEnd returns the position of the first closing bracket in ddl, from
+// start, that isn't matched by an opening bracket after start, or, if
+// stopAtComma is true, of the first comma outside any bracket opened after
+// start, whichever comes first. Parentheses, square brackets (an array
+// literal) and braces (a map literal) all count. It returns -1 if there's
+// neither. Quotes are skipped as chScan skips them.
+func chExprEnd(ddl string, start int, stopAtComma bool) int {
+	end := -1
 	depth := 0
-	inSingleQuote := false
-	inBacktick := false
-	inDoubleQuote := false
+	chScan(ddl, start, func(i int, ch byte) bool {
+		switch ch {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				end = i
+				return false
+			}
+			depth--
+		case ',':
+			if stopAtComma && depth == 0 {
+				end = i
+				return false
+			}
+		}
+		return true
+	})
+	return end
+}
+
+// chQuotedMask returns, for each byte of ddl, whether it's inside quotes, as
+// chScan determines them from the start of ddl. A quote character itself
+// counts as inside.
+func chQuotedMask(ddl string) []bool {
+	quoted := make([]bool, len(ddl))
+	for i := range quoted {
+		quoted[i] = true
+	}
+	chScan(ddl, 0, func(i int, _ byte) bool {
+		quoted[i] = false
+		return true
+	})
+	return quoted
+}
+
+// chScan calls fn with each byte of ddl from start that's outside quotes,
+// and its position, until fn returns false. It's string-literal- and
+// identifier-quote-aware: single-quoted strings ('...'), backtick-quoted
+// identifiers (`...`) and double-quoted identifiers ("..."), quote characters
+// included, are skipped. Both SQL-standard doubled-quote escapes (”, “, "")
+// and backslash-escaped characters are handled inside quotes.
+func chScan(ddl string, start int, fn func(i int, ch byte) bool) {
+	if start < 0 {
+		return
+	}
+	var quote byte // the open quote character, or 0 outside quotes
 	for i := start; i < len(ddl); i++ {
 		ch := ddl[i]
-		if inSingleQuote {
+		if quote != 0 {
 			switch ch {
 			case '\\':
 				i++ // skip backslash-escaped char (e.g. \')
-			case '\'':
-				// SQL-standard '' escape: two consecutive quotes stay inside string.
-				if i+1 < len(ddl) && ddl[i+1] == '\'' {
-					i++ // skip second quote; remain inside string
+			case quote:
+				// A doubled quote ('', ``, "") stays inside the quotes.
+				if i+1 < len(ddl) && ddl[i+1] == quote {
+					i++
 				} else {
-					inSingleQuote = false
+					quote = 0
 				}
 			}
 			continue
 		}
-		if inBacktick {
-			switch ch {
-			case '\\':
-				i++ // skip backslash-escaped char (e.g. \`)
-			case '`':
-				// `` doubled-quote escape: two consecutive backticks stay inside.
-				if i+1 < len(ddl) && ddl[i+1] == '`' {
-					i++ // skip second backtick; remain inside identifier
-				} else {
-					inBacktick = false
-				}
-			}
+		if ch == '\'' || ch == '`' || ch == '"' {
+			quote = ch
 			continue
 		}
-		if inDoubleQuote {
-			switch ch {
-			case '\\':
-				i++ // skip backslash-escaped char (e.g. \")
-			case '"':
-				// "" doubled-quote escape: two consecutive double-quotes stay inside.
-				if i+1 < len(ddl) && ddl[i+1] == '"' {
-					i++ // skip second double-quote; remain inside identifier
-				} else {
-					inDoubleQuote = false
-				}
-			}
-			continue
-		}
-		switch ch {
-		case '\'':
-			inSingleQuote = true
-		case '`':
-			inBacktick = true
-		case '"':
-			inDoubleQuote = true
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return ddl[start+1 : i]
-			}
+		if !fn(i, ch) {
+			return
 		}
 	}
-	return "" // unbalanced / malformed DDL
 }
 
 // getClickHouseViewDefinitions returns a map of view name -> defining SELECT
@@ -773,7 +824,7 @@ func baseTypeFromClickHouseType(chType string) string {
 //	DateTime, DateTime64             -> kind.Datetime
 //	DateTime('tz'), DateTime64(N)    -> kind.Datetime
 //	DateTime64(N,'tz')               -> kind.Datetime
-//	UUID                             -> kind.Text
+//	UUID                             -> kind.UUID
 //	Decimal(P,S)                     -> kind.Decimal
 //	Array(T)                         -> kind.Text (serialized as CSV text)
 //	Unknown types                    -> kind.Text (safe fallback)
@@ -800,7 +851,7 @@ func kindFromClickHouseType(chType string) kind.Kind {
 	case "DateTime", "DateTime64":
 		return kind.Datetime
 	case "UUID":
-		return kind.Text
+		return kind.UUID
 	default:
 		// Check for DateTime/DateTime64 with parameters, e.g.
 		// DateTime('UTC'), DateTime64(3), DateTime64(6,'UTC').
@@ -1099,11 +1150,12 @@ func convertArrayToString(val any) any {
 //	Time        | sql.NullTime     | time.Time
 //	Decimal     | NullDecimal      | string
 //	Bytes       | []byte           | []byte
+//	UUID        | sql.NullString   | string
 func setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind, nullable bool) {
 	if nullable {
 		// Use nullable scan types to properly handle NULL values
 		switch knd {
-		case kind.Unknown, kind.Null, kind.Text:
+		case kind.Unknown, kind.Null, kind.Text, kind.UUID:
 			colTypeData.ScanType = sqlz.RTypeNullString
 		case kind.Decimal:
 			colTypeData.ScanType = sqlz.RTypeNullDecimal
@@ -1123,7 +1175,7 @@ func setScanType(colTypeData *record.ColumnTypeData, knd kind.Kind, nullable boo
 
 	// Non-nullable columns use regular scan types
 	switch knd {
-	case kind.Unknown, kind.Null, kind.Text, kind.Decimal:
+	case kind.Unknown, kind.Null, kind.Text, kind.Decimal, kind.UUID:
 		colTypeData.ScanType = sqlz.RTypeString
 	case kind.Int:
 		colTypeData.ScanType = sqlz.RTypeInt64

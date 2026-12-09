@@ -26,6 +26,10 @@ type DBWriter struct {
 	msg      string
 	wg       *sync.WaitGroup
 	cancelFn context.CancelFunc
+
+	// openDest returns the destination grip. Open calls it, and sets
+	// destGrip from it.
+	openDest func(ctx context.Context) (driver.Grip, error)
 	destGrip driver.Grip
 	destTbl  string
 	recordCh chan record.Record
@@ -78,12 +82,30 @@ func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook
 // The writer writes records from recordCh to destTbl
 // in destGrip. The recChSize param controls the size of recordCh
 // returned by the writer's Open method.
+//
+// See also: NewLazyDBWriter.
 func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int,
 	preWriteHooks ...DBWriterPreWriteHook,
 ) *DBWriter {
+	openDest := func(context.Context) (driver.Grip, error) { return destGrip, nil }
+	return NewLazyDBWriter(msg, openDest, destTbl, recChSize, preWriteHooks...)
+}
+
+// NewLazyDBWriter is like NewDBWriter, but instead of an open destination
+// grip, it takes openDest, which the writer's Open method calls to get the
+// grip. If openDest returns neither a grip nor an error, Open returns an
+// error. QuerySQL calls Open only once it has scanned the query's first row
+// (or found that there are no rows) without error, so a query that fails
+// before then doesn't open the destination. Opening a SQLite destination
+// whose file doesn't exist creates the file, so this keeps most failed inserts from
+// leaving an empty database file behind (gh1599). A query that fails on a
+// later row fails after Open, so the file is still created then (gh1607).
+func NewLazyDBWriter(msg string, openDest func(ctx context.Context) (driver.Grip, error),
+	destTbl string, recChSize int, preWriteHooks ...DBWriterPreWriteHook,
+) *DBWriter {
 	return &DBWriter{
 		msg:           msg,
-		destGrip:      destGrip,
+		openDest:      openDest,
 		destTbl:       destTbl,
 		recordCh:      make(chan record.Record, recChSize),
 		errCh:         make(chan error, 3),
@@ -91,10 +113,11 @@ func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int
 		preWriteHooks: preWriteHooks,
 	}
 
-	// Note: errCh has size 3 because that's the maximum number of
-	// errs that could be sent. Frequently only one err is sent,
-	// but sometimes there are additional errs, e.g. when
-	// ctx is done, we send ctx.Err, followed by any rollback err.
+	// Note: at most 2 errs are sent on errCh. Frequently only one err
+	// is sent, but a rollback sends its cause err followed by any
+	// rollback err, e.g. when ctx is done, we send ctx.Err, then the
+	// rollback err. errCh has size 3 to leave a spare slot: a send to
+	// a full errCh blocks if nothing is reading it.
 }
 
 // Open implements RecordWriter.
@@ -103,14 +126,46 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 ) {
 	w.cancelFn = cancelFn
 
+	var err error
+	if w.destGrip, err = w.openDest(ctx); err != nil {
+		return nil, nil, err
+	}
+	if w.destGrip == nil {
+		return nil, nil, errz.Errorf("%s: no destination grip for table %s", w.msg, w.destTbl)
+	}
+
 	db, err := w.destGrip.DB(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// REVISIT: tx could potentially be passed to NewDBWriter?
-	tx, err := db.BeginTx(ctx, nil)
+	// The tx must end, and its connection be back in the pool, before Wait
+	// returns: a caller may close the DB and delete its file next, which on
+	// Windows fails while the file is still open (gh1463).
+	//
+	// So the tx is begun with a non-cancelable ctx, and the goroutine below is
+	// the only thing that ends it. With a cancelable ctx, database/sql's own
+	// Tx.awaitDone goroutine also rolls back the tx when ctx is canceled,
+	// racing our rollback. When it wins, our tx.Rollback returns ErrTxDone at
+	// once, while that goroutine still holds (and then closes) the connection.
+	//
+	// Cancellation is still honored. The connection is acquired with ctx, so
+	// waiting for a pooled connection can be canceled. After that, the
+	// goroutine below watches ctx and rolls back, it checks ctx again before
+	// committing, and the inserts execute with ctx. The one step that ctx
+	// cannot interrupt is the driver's BEGIN itself.
+	//
+	// The tx runs on a dedicated conn so that the goroutine can close the
+	// conn, returning it to the pool, before it signals Wait.
+	conn, err := db.Conn(ctx)
 	if err != nil {
+		return nil, nil, errz.Wrapf(err, "failed to get connection for %s.%s", w.destGrip.Source().Handle, w.destTbl)
+	}
+
+	// REVISIT: tx could potentially be passed to NewDBWriter?
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 		return nil, nil, errz.Wrapf(err, "failed to open tx for %s.%s", w.destGrip.Source().Handle, w.destTbl)
 	}
 
@@ -118,6 +173,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		err = hook(ctx, recMeta, w.destGrip, tx)
 		if err != nil {
 			w.rollback(ctx, tx, err)
+			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 			return nil, nil, err
 		}
 	}
@@ -132,15 +188,19 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	)
 	if err != nil {
 		w.rollback(ctx, tx, err)
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 		return nil, nil, err
 	}
 
 	w.wg.Add(1)
 	go func() {
 		defer func() {
-			// When the inserter goroutine finishes:
+			// When the inserter goroutine finishes, the tx has been committed
+			// or rolled back. Then:
+			// - we return conn to the pool
 			// - we close errCh (indicates that the DBWriter is done)
 			// - and mark wg as done, which the Wait method depends upon.
+			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
 			close(w.errCh)
 			w.wg.Done()
 		}()
@@ -177,9 +237,17 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 
 					err = <-w.bi.ErrCh // Wait for batch inserter to complete
 					if err != nil {
-						lg.FromContext(ctx).Error(err.Error())
-						w.addErrs(err)
+						// rollback logs err and adds it to w.errs.
 						w.rollback(ctx, tx, err)
+						return
+					}
+
+					// The tx ctx can't be canceled (see above), so tx.Commit
+					// won't refuse on ctx's behalf. Check ctx here so that a
+					// cancel that arrived while the final batch was written
+					// still rolls back.
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						w.rollback(ctx, tx, ctxErr)
 						return
 					}
 

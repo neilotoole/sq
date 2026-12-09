@@ -2,8 +2,8 @@ package kind
 
 import (
 	stdj "encoding/json"
+	"math"
 	"math/big"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/timez"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
 // Detector is used to detect the kind of a stream of values.
@@ -20,7 +21,13 @@ import (
 type Detector struct {
 	kinds    map[Kind]struct{}
 	mungeFns map[Kind]MungeFunc
-	dirty    bool
+
+	// layouts holds, for each time kind that has sampled a string, the
+	// layouts that parse every string sampled so far. The kind's MungeFunc
+	// parses with the first of them.
+	layouts map[Kind][]string
+
+	dirty bool
 
 	// foundString is set to true if any of the values passed
 	// to Detector.Sample had type string.
@@ -38,8 +45,10 @@ func NewDetector() *Detector {
 			Time:     {},
 			Date:     {},
 			Datetime: {},
+			UUID:     {},
 		},
 		mungeFns: make(map[Kind]MungeFunc),
+		layouts:  make(map[Kind][]string),
 	}
 }
 
@@ -84,7 +93,6 @@ func (d *Detector) Sample(v any) {
 	d.doSampleString(v.(string))
 }
 
-//nolint:gocognit
 func (d *Detector) doSampleString(s string) {
 	if s == "" {
 		// Can't really do anything useful with this
@@ -92,6 +100,23 @@ func (d *Detector) doSampleString(s string) {
 	}
 
 	var err error
+
+	if !isPlainNumber(s) {
+		// Go's number parsers accept forms that a database doesn't store as
+		// a number, such as "Inf" or "0x1p2", so a column of a number kind
+		// couldn't be read back. They decide only among the plain forms.
+		d.delete(Int, Decimal, Float)
+	}
+
+	if d.has(UUID) {
+		if uuidz.Valid(s) {
+			// A valid UUID fails every other kind's parse below, so those
+			// kinds delete themselves: no tie-break is needed.
+			d.mungeFns[UUID] = mungeUUID
+		} else {
+			d.delete(UUID)
+		}
+	}
 
 	if d.has(Int) || d.has(Decimal) {
 		if strings.ContainsRune(s, '.') {
@@ -108,7 +133,7 @@ func (d *Detector) doSampleString(s string) {
 
 	if d.has(Decimal) {
 		// If Decimal is still a candidate, check that we can parse it
-		if _, _, err = big.ParseFloat(s, 10, 64, 0); err != nil {
+		if !isDecimal(s) {
 			// If s cannot be parsed as a decimal, it also can't
 			// be int or float
 			d.delete(Decimal, Int, Float)
@@ -143,109 +168,103 @@ func (d *Detector) doSampleString(s string) {
 			// s can be parsed as bool, can't be time,
 			// but still could be a number ("1" == true)
 			d.delete(Time, Date, Datetime)
+			d.mungeFns[Bool] = mungeBool
 		}
 	}
 
-	if d.has(Time) {
-		ok, format := detectKindTime(s)
+	// If s is of a time kind, it can't be anything else, so the first of
+	// these that matches wins.
+	for _, k := range []Kind{Time, Date, Datetime} {
+		if d.has(k) && d.sampleTimeString(k, s) {
+			d.retain(k)
+		}
+	}
+}
+
+// sampleTimeString samples s for time kind k, which must be a candidate. It
+// returns true if one of k's layouts parses s and every string that k
+// sampled before. Otherwise it deletes k: a MungeFunc for k would fail to
+// parse s or an earlier value.
+func (d *Detector) sampleTimeString(k Kind, s string) bool {
+	layouts, ok := d.layouts[k]
+	if !ok {
+		layouts = timeLayouts[k]
+	}
+
+	var keep []string
+	for _, layout := range layouts {
+		if _, err := time.Parse(layout, s); err == nil {
+			keep = append(keep, layout)
+		}
+	}
+
+	if len(keep) == 0 {
+		d.delete(k)
+		delete(d.layouts, k)
+		return false
+	}
+
+	d.layouts[k] = keep
+	d.mungeFns[k] = newTimeMungeFunc(k, keep[0])
+	return true
+}
+
+// newTimeMungeFunc returns a MungeFunc that parses a string value of time
+// kind k with layout. For Time and Date, it returns the value as a string in
+// the canonical format; for Datetime, it returns a time.Time.
+func newTimeMungeFunc(k Kind, layout string) MungeFunc {
+	return func(val any) (any, error) {
+		if val == nil {
+			return nil, nil
+		}
+
+		s, ok := val.(string)
 		if !ok {
-			// It's not a recognized time format
-			d.delete(Time)
-		} else {
-			// If it's kind.Time, it can't be anything else
-			d.retain(Time)
+			return nil, errz.Errorf("expected %T to be string", val)
+		}
 
-			d.mungeFns[Time] = func(val any) (any, error) {
-				if val == nil {
-					return nil, nil //nolint:nilnil
-				}
+		if s == "" {
+			return nil, nil
+		}
 
-				s, ok = val.(string)
-				if !ok {
-					return nil, errz.Errorf("expected %T to be string", val)
-				}
+		t, err := time.Parse(layout, s)
+		if err != nil {
+			return nil, errz.Err(err)
+		}
 
-				if s == "" {
-					return nil, nil //nolint:nilnil
-				}
-
-				var t time.Time
-				t, err = time.Parse(format, s)
-				if err != nil {
-					return nil, errz.Err(err)
-				}
-
-				// REVISIT: Should time always return the canonical format?
-				// return t.Format(format), nil
-				return t.Format(time.TimeOnly), nil
-			}
+		switch k { //nolint:exhaustive
+		case Time:
+			// REVISIT: Should time always return the canonical format?
+			return t.Format(time.TimeOnly), nil
+		case Date:
+			// Always return the date in the canonical format.
+			return t.Format(time.DateOnly), nil
+		default:
+			return t, nil
 		}
 	}
+}
 
-	if d.has(Date) {
-		ok, format := detectKindDate(s)
-		if !ok {
-			// It's not a recognized date format
-			d.delete(Date)
-		} else {
-			// If it's kind.Date, it can't be anything else
-			d.retain(Date)
-
-			d.mungeFns[Date] = func(val any) (any, error) {
-				if val == nil {
-					return nil, nil //nolint:nilnil
-				}
-
-				s, ok = val.(string)
-				if !ok {
-					return nil, errz.Errorf("expected %T to be string", val)
-				}
-
-				if s == "" {
-					return nil, nil //nolint:nilnil
-				}
-
-				var t time.Time
-				t, err = time.Parse(format, s)
-				if err != nil {
-					return nil, errz.Err(err)
-				}
-
-				// Always return the date in the canonical format.
-				return t.Format(time.DateOnly), nil
-			}
-		}
+// mungeBool is the MungeFunc for a Bool column detected from strings. A string
+// that stringz.ParseBool accepts but strconv.ParseBool doesn't, such as "yes",
+// is converted to "true" or "false", which database drivers accept. Other
+// values are returned as they are.
+func mungeBool(val any) (any, error) {
+	s, ok := val.(string)
+	if !ok || s == "" {
+		return val, nil
 	}
 
-	if d.has(Datetime) {
-		ok, format := detectKindDatetime(s)
-		if !ok {
-			// It's not a recognized datetime format
-			d.delete(Datetime)
-		} else {
-			// If it's kind.Datetime, it can't be anything else
-			d.retain(Datetime)
-
-			// This mungeFn differs from kind.Date and kind.Time in that
-			// it returns a time.Time instead of a string
-			d.mungeFns[Datetime] = func(val any) (any, error) {
-				if val == nil {
-					return nil, nil //nolint:nilnil
-				}
-
-				s, ok := val.(string)
-				if !ok {
-					return nil, errz.Errorf("expected %T to be string", val)
-				}
-
-				if s == "" {
-					return nil, nil //nolint:nilnil
-				}
-
-				return errz.Return(time.Parse(format, s))
-			}
-		}
+	if _, err := strconv.ParseBool(s); err == nil {
+		return s, nil
 	}
+
+	b, err := stringz.ParseBool(s)
+	if err != nil {
+		return nil, err
+	}
+
+	return strconv.FormatBool(b), nil
 }
 
 // Detect returns the detected Kind. If ambiguous, Text is returned,
@@ -255,6 +274,11 @@ func (d *Detector) doSampleString(s string) {
 // would accept string "2020-06-11T02:50:54Z" and return a time.Time,
 // while for Date, the MungeFunc would accept "1970-01-01" or "01 Jan 1970"
 // and always return a string in the canonicalized form "1970-01-01".
+// For UUID, the MungeFunc returns the lowercase form of the UUID.
+//
+// UUID is detected only when every non-empty sample is a string in the
+// 8-4-4-4-12 hex form (either case). A UUID sample fails every other
+// kind's parse, so UUID is only ever the sole remaining candidate.
 func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	if !d.dirty {
 		if d.foundString {
@@ -316,10 +340,35 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	}
 
 	if d.has(Bool) {
-		return Bool, nil, nil
+		return Bool, d.mungeFns[Bool], nil
 	}
 
 	return Text, nil, nil
+}
+
+// mungeUUID is the MungeFunc for UUID. It returns nil for nil or empty
+// input, the lowercase form of a valid UUID string, and an error for any
+// other value.
+func mungeUUID(val any) (any, error) {
+	if val == nil {
+		return nil, nil //nolint:nilnil
+	}
+
+	s, ok := val.(string)
+	if !ok {
+		return nil, errz.Errorf("expected %T to be string", val)
+	}
+
+	if s == "" {
+		return nil, nil //nolint:nilnil
+	}
+
+	canonical, err := uuidz.Canonical(s)
+	if err != nil {
+		return nil, err
+	}
+
+	return canonical, nil
 }
 
 // delete deletes each of kinds from d.kinds.
@@ -354,12 +403,75 @@ func (d *Detector) has(kinds ...Kind) bool {
 	return true
 }
 
-func detectKindTime(s string) (ok bool, format string) {
-	if s == "" {
-		return false, ""
+// isPlainNumber returns true if s has the form of a plain decimal number: an
+// optional sign, digits with an optional decimal point, and an optional
+// exponent of "e" or "E", an optional sign and digits, such as "42", "-1.5",
+// ".5", "5." or "2.5E-3". The ingest cache, SQLite, stores such a string in a
+// number column as a number, as SQL engines in general convert it. Go's number
+// parsers also accept other forms, which SQLite stores as text: "Inf", "NaN",
+// a hex float such as "0x1p2", a base-2 exponent such as "1p2", and a digit
+// separator such as "1_000e2".
+func isPlainNumber(s string) bool {
+	i := 0
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		i++
 	}
 
-	formats := []string{
+	digits := 0
+	for ; i < len(s) && isDigit(s[i]); i++ {
+		digits++
+	}
+
+	if i < len(s) && s[i] == '.' {
+		for i++; i < len(s) && isDigit(s[i]); i++ {
+			digits++
+		}
+	}
+
+	if digits == 0 {
+		return false
+	}
+
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+
+		expDigits := 0
+		for ; i < len(s) && isDigit(s[i]); i++ {
+			expDigits++
+		}
+
+		if expDigits == 0 {
+			return false
+		}
+	}
+
+	return i == len(s)
+}
+
+func isDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+// isDecimal returns true if s parses as a decimal within the range of a
+// float64. SQLite stores a number beyond that range as infinity, which can't
+// be read back as a decimal.
+func isDecimal(s string) bool {
+	f, _, err := big.ParseFloat(s, 10, 64, 0)
+	if err != nil {
+		return false
+	}
+
+	v, _ := f.Float64()
+	return !math.IsInf(v, 0)
+}
+
+// timeLayouts holds, for each time kind, the layouts that the detector tries,
+// in order of preference.
+var timeLayouts = map[Kind][]string{ //nolint:exhaustive
+	Time: {
 		time.TimeOnly,
 		"15:04:05 PM",
 		"15:04:05PM",
@@ -370,23 +482,8 @@ func detectKindTime(s string) (ok bool, format string) {
 		"3:04 PM",
 		"3:04pm",
 		"3:04 pm",
-	}
-	var err error
-	for _, f := range formats {
-		if _, err = time.Parse(f, s); err == nil {
-			return true, f
-		}
-	}
-
-	return false, ""
-}
-
-func detectKindDate(s string) (ok bool, format string) {
-	if s == "" {
-		return false, ""
-	}
-
-	formats := []string{
+	},
+	Date: {
 		time.DateOnly,
 		"02 Jan 2006",
 		"2006/01/02",
@@ -403,16 +500,8 @@ func detectKindDate(s string) (ok bool, format string) {
 		"January 2, 2006",
 		"_2/Jan/06",
 		"2/Jan/06",
-	}
-	var err error
-
-	for _, f := range formats {
-		if _, err = time.Parse(f, s); err == nil {
-			return true, f
-		}
-	}
-
-	return false, ""
+	},
+	Datetime: datetimeFormats,
 }
 
 var datetimeFormats = []string{
@@ -431,50 +520,4 @@ var datetimeFormats = []string{
 	timez.ExcelLongDate,
 	timez.ExcelDatetimeMDYSeconds,
 	timez.ExcelDatetimeMDYNoSeconds,
-}
-
-func detectKindDatetime(s string) (ok bool, format string) {
-	if s == "" {
-		return false, ""
-	}
-
-	var err error
-	formats := slices.Clone(datetimeFormats)
-
-	for _, f := range formats {
-		if _, err = time.Parse(f, s); err == nil {
-			return true, f
-		}
-	}
-
-	return false, ""
-}
-
-// Hash generates a hash from the kinds returned by
-// the detectors. The detectors should already have
-// sampled data.
-func Hash(detectors []*Detector) (h string, err error) {
-	if len(detectors) == 0 {
-		return "", errz.New("no kind detectors")
-	}
-
-	kinds := make([]Kind, len(detectors))
-	for i := range detectors {
-		kinds[i], _, err = detectors[i].Detect()
-		if err != nil {
-			return "", err
-		}
-	}
-
-	// TODO: use an actual hash function
-	hash := strings.Builder{}
-	for i := range kinds {
-		if i > 0 {
-			hash.WriteRune('|')
-		}
-		hash.WriteString(kinds[i].String())
-	}
-
-	h = hash.String()
-	return h, nil
 }

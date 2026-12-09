@@ -1,8 +1,11 @@
 package yamlstore
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -76,7 +79,7 @@ func Test_getConfigDirFromFlag(t *testing.T) {
 // the config path.
 func writeTestConfig(t *testing.T, content string) (cfgDir, cfgPath string) {
 	t.Helper()
-	cfgDir = t.TempDir()
+	cfgDir = tu.TempDir(t)
 	cfgPath = filepath.Join(cfgDir, "sq.yml")
 	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o644))
 	return cfgDir, cfgPath
@@ -872,7 +875,7 @@ func Test_Store_writeConfigBackupOnce_DirError(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("ENOTDIR path semantics differ on Windows")
 	}
-	tmp := t.TempDir()
+	tmp := tu.TempDir(t)
 	notDir := filepath.Join(tmp, "notdir")
 	require.NoError(t, os.WriteFile(notDir, []byte("x"), 0o600))
 
@@ -1119,7 +1122,7 @@ func Test_Store_backupNewerConfig_StatError(t *testing.T) {
 	// backup path fails with a permission error, not fs.ErrNotExist.
 	require.NoError(t, os.Chmod(cfgDir, 0o600))
 	t.Cleanup(func() {
-		// Restore perms so t.TempDir cleanup can remove the dir.
+		// Restore perms so tu.TempDir cleanup can remove the dir.
 		require.NoError(t, os.Chmod(cfgDir, 0o755))
 	})
 
@@ -1209,7 +1212,7 @@ func Test_Load_FreshConfig_StampsSchemaVersion(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			setBuildVersion(t, "v0.99.0")
-			t.Setenv(config.EnvarConfig, t.TempDir())
+			t.Setenv(config.EnvarConfig, tu.TempDir(t))
 			ctx := lg.NewContext(context.Background(), lgt.New(t))
 
 			cfg, _, err := Load(ctx, nil, &options.Registry{}, tc.registry)
@@ -1228,7 +1231,7 @@ func Test_Store_Load_newerConfigVersion(t *testing.T) {
 	setBuildVersion(t, "v0.48.0")
 
 	// Create a minimal valid config with a newer version.
-	cfgDir := t.TempDir()
+	cfgDir := tu.TempDir(t)
 	cfgPath := filepath.Join(cfgDir, "sq.yml")
 	cfgContent := `config.version: v99.0.0
 `
@@ -1248,4 +1251,161 @@ func Test_Store_Load_newerConfigVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cfg)
 	require.Equal(t, "v99.0.0", cfg.Version)
+}
+
+// Test_Store_doLoad_KeepsUnprocessableBaseOption verifies that a base config
+// option whose value can't be processed, or that its validator rejects, is
+// kept verbatim and the load still succeeds, as for a source option.
+// Rejecting the config here would stop every command from running, including
+// the config commands needed to repair the value. Save still rejects it.
+func Test_Store_doLoad_KeepsUnprocessableBaseOption(t *testing.T) {
+	optIdle := options.NewDuration("conn.max-idle-time", nil, 2*time.Second, "", "")
+	optLife := options.NewDuration("conn.max-lifetime", nil, 10*time.Minute, "", "")
+	optSample := options.NewInt("ingest.sample-size", nil, 256, func(i int) error {
+		if i < 1 {
+			return errors.New("must be at least 1")
+		}
+		return nil
+	}, "", "")
+	reg := &options.Registry{}
+	reg.Add(optIdle, optLife, optSample)
+
+	const cfgYAML = `config.version: v0.55.0
+options:
+  conn.max-idle-time: 5 minutes
+  conn.max-lifetime: 5m
+  ingest.sample-size: 0
+  unregistered.key: hello
+`
+	_, cfgPath := writeTestConfig(t, cfgYAML)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	store := &Store{Path: cfgPath, OptionsRegistry: reg}
+
+	cfg, err := store.Load(ctx)
+	require.NoError(t, err, "an unprocessable base option must not fail the load")
+
+	require.Equal(t, "5 minutes", cfg.Options[optIdle.Key()],
+		"the unprocessable value is kept verbatim for Save to reject")
+	require.Equal(t, 2*time.Second, optIdle.Get(cfg.Options),
+		"Get falls back to the default for the unprocessable value")
+	require.Equal(t, 256, optSample.Get(cfg.Options),
+		"Get falls back to the default for a value the validator rejects")
+	require.Equal(t, 5*time.Minute, optLife.Get(cfg.Options),
+		"a sibling option is still processed")
+	require.Equal(t, "hello", cfg.Options["unregistered.key"],
+		"an unregistered base option key must survive the load")
+
+	err = store.Save(ctx, cfg)
+	require.Error(t, err, "Save must still reject the invalid values")
+
+	// A failed Save leaves cfg unusable, so load it again to repair it.
+	cfg, err = store.Load(ctx)
+	require.NoError(t, err)
+	cfg.Options[optIdle.Key()] = 5 * time.Minute
+	cfg.Options[optSample.Key()] = 100
+	require.NoError(t, store.Save(ctx, cfg), "Save succeeds once the values are repaired")
+}
+
+// Test_Store_doLoad_WarnsOnUnprocessableOption verifies that an option value
+// kept verbatim on load, in base config or on a source, is logged as a
+// warning naming the option.
+func Test_Store_doLoad_WarnsOnUnprocessableOption(t *testing.T) {
+	opt := options.NewDuration("conn.max-idle-time", nil, 2*time.Second, "", "")
+	reg := &options.Registry{}
+	reg.Add(opt)
+
+	const cfgYAML = `config.version: v0.55.0
+options:
+  conn.max-idle-time: 5 minutes
+collection:
+  active.source: '@src'
+  sources:
+    - handle: '@src'
+      driver: sqlite3
+      location: 'sqlite3://test.db'
+      options:
+        conn.max-idle-time: 7 minutes
+`
+	_, cfgPath := writeTestConfig(t, cfgYAML)
+	buf := &bytes.Buffer{}
+	ctx := lg.NewContext(context.Background(), slog.New(slog.NewTextHandler(buf, nil)))
+	store := &Store{Path: cfgPath, OptionsRegistry: reg}
+
+	_, err := store.Load(ctx)
+	require.NoError(t, err)
+
+	var warnings []string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(line, "level=WARN") {
+			warnings = append(warnings, line)
+		}
+	}
+	require.Len(t, warnings, 2, "got log:\n%s", buf.String())
+	require.Contains(t, warnings[0], "conn.max-idle-time")
+	require.Contains(t, warnings[0], "5 minutes")
+	require.Contains(t, warnings[1], "conn.max-idle-time")
+	require.Contains(t, warnings[1], "@src")
+}
+
+// Test_Store_Load_UpgradeKeepsInvalidOption verifies that a config upgrade
+// succeeds on the first load when the config holds an option value that
+// fails validation, in base config or on a source. The upgrade's final save
+// must keep the value verbatim, as load does, rather than reject it: a
+// value such as ingest.sample-size 0 may have been valid when it was saved.
+func Test_Store_Load_UpgradeKeepsInvalidOption(t *testing.T) {
+	setBuildVersion(t, "v0.55.0")
+
+	optSample := options.NewInt("ingest.sample-size", nil, 256, func(i int) error {
+		if i < 1 {
+			return errors.New("must be at least 1")
+		}
+		return nil
+	}, "", "")
+	optIdle := options.NewDuration("conn.max-idle-time", nil, 2*time.Second, "", "")
+	reg := &options.Registry{}
+	reg.Add(optSample, optIdle)
+
+	const cfgContent = `config.version: v0.48.0
+options:
+  ingest.sample-size: 0
+collection:
+  active.source: '@src'
+  sources:
+    - handle: '@src'
+      driver: sqlite3
+      location: 'sqlite3://test.db'
+      options:
+        conn.max-idle-time: 5 minutes
+`
+	_, cfgPath := writeTestConfig(t, cfgContent)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	store := &Store{
+		Path:            cfgPath,
+		OptionsRegistry: reg,
+		UpgradeRegistry: UpgradeRegistry{
+			"v0.54.0": func(_ context.Context, before []byte) ([]byte, error) {
+				return before, nil
+			},
+		},
+	}
+
+	cfg, err := store.Load(ctx)
+	require.NoError(t, err, "the upgrade must not fail on an invalid option value")
+	require.Equal(t, "v0.54.0", cfg.Version)
+	require.EqualValues(t, 0, cfg.Options[optSample.Key()], "the invalid value is kept verbatim")
+	require.Equal(t, 256, optSample.Get(cfg.Options))
+
+	src, err := cfg.Collection.Get("@src")
+	require.NoError(t, err)
+	require.Equal(t, "5 minutes", src.Options[optIdle.Key()], "the invalid value is kept verbatim")
+
+	gotVers, err := LoadVersionFromFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, "v0.54.0", gotVers, "the upgraded config is saved with its new version")
+
+	data, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "ingest.sample-size: 0", "the saved config keeps the value")
+	require.Contains(t, string(data), "conn.max-idle-time: 5 minutes", "the saved config keeps the value")
 }

@@ -39,11 +39,24 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      # sq.io/install.sh redirects to the install.sh attached to the latest
+      # release (site/static/_redirects). If that asset is missing, publishing
+      # would make the install command 404, so check the target first.
+      - name: Check the sq.io/install.sh redirect target exists
+        run: |
+          target=$(awk '$1 == "/install.sh" { print $2 }' site/static/_redirects)
+          if [ -z "$target" ]; then
+            echo "No /install.sh rule in site/static/_redirects" >&2
+            exit 1
+          fi
+          echo "Checking $target"
+          curl -fsSL -o /dev/null "$target"
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Pin to site/netlify.toml BUN_VERSION so production matches deploy previews.
-          bun-version: 1.4.4
+          bun-version: 1.4.5
 
       # Cache only Bun's download cache, not site/node_modules: restore-keys can
       # restore node_modules from an older bun.lock, and installing over that can

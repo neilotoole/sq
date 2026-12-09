@@ -1,7 +1,9 @@
 // Package typetest is a shared harness for testing how a SQL driver handles
 // each of its database's column types. A driver declares a table of cases,
 // one per column type, and Run checks what sq reports for each: the inspect
-// fields (base_type, column_type, kind, nullable, default_value) from both
+// fields (base_type, column_type, kind, nullable, default_value, the
+// identity, auto_increment and generated flags, generated_expr, and
+// collation where a case sets it) from both
 // the single-table and the source-wide inspect paths, the kind of the query
 // result column, and the values read back through sq's query pipeline.
 //
@@ -10,17 +12,21 @@
 // Case.Issue, so that fixing the issue shows up as a reviewed change to the
 // expected value. See https://github.com/neilotoole/sq/issues/1368.
 //
+// README.md in this package's directory says what the tests prove and don't,
+// and how to write a driver's cases.
+//
 // # Rows
 //
 // Each case is declared as one column per variant: by default a NOT NULL
-// column and a nullable one. Run inserts three rows into the table, and every
-// column gets a value in each:
+// column, a nullable one, and a NOT NULL one with a declared default. Run
+// inserts three rows into the table, giving every column but the defaulted
+// one a value in each:
 //
-//	row_id | NotNull column | Nullable column
-//	-------+----------------+--------------------------
-//	1      | Case.Zero      | Case.Zero
-//	2      | Case.Val       | Case.Val
-//	3      | Case.Val       | NULL (bound as NullInput)
+//	row_id | NotNull column | Nullable column           | Defaulted column
+//	-------+----------------+---------------------------+-----------------
+//	1      | Case.Zero      | Case.Zero                 | (left out)
+//	2      | Case.Val       | Case.Val                  | (left out)
+//	3      | Case.Val       | NULL (bound as NullInput) | (left out)
 //
 // Row 1 holds a zero value (0, "", the zero time) and row 2 a non-zero one,
 // usually an edge value such as the type's maximum, so a value that reads back
@@ -33,6 +39,41 @@
 // column's expected values for the three rows are Want.Zero, Want.Val (each
 // defaulting to its input) and, in row 3, Want.Val for NotNull and NULL for
 // Nullable. Column.In and Column.Want hold them after Resolve.
+//
+// The Defaulted column is never inserted, so it takes its default in every
+// row. The default is the SQL literal for Case.Val (Config.Literal, rewritten
+// by Config.DefaultExpr, or Case.DefaultExpr in its place), so the column's
+// expected value is the same in all three rows: Want.LiteralVal, defaulting
+// to Want.Val. Its expected default_value is required: set it with
+// Case.WithWantDefault. A type that can't take a default leaves Defaulted out
+// of Case.Variants, or of an Override's Variants on older servers.
+//
+// An expression default, such as now() or (1 + 6), is a case of its own,
+// built by NewExprCase: a Defaulted column only, with Case.DefaultExpr set
+// and no inputs. Its expected value is a plain value where the expression
+// always gives the same value, and a Matcher, such as NotNullOf, where it
+// gives a new value each row. NotNullOf checks only that the value isn't
+// NULL and has the right Go type, never what it is: nothing is compared
+// with the clock or the date.
+//
+// A generated column is a case of its own too, built by NewGeneratedCase: a
+// Generated column only, declared with Case.GenClause, and never inserted.
+// Its expression computes from row_id, so the value each row reads back is
+// known in advance, and Want.Rows holds the three. Its expected
+// generated_expr is required.
+//
+// # Identity columns and own tables
+//
+// An identity, auto-increment or sequence-default column is built by
+// NewIdentityCase: an Identity column only, never inserted, whose rows read
+// back 1, 2 and 3. Most databases allow one such column per table, so each
+// Identity case gets a table of its own, holding row_id (declared by
+// Config.IdentityRowIDDecl if set) and the one column. Run checks it as it
+// checks the main table, in a subtest named after the case, and the
+// generated DDL file has it after the main table, named after the case.
+// Case.Setup and Case.Teardown create and drop what the column needs beside
+// its table, such as a sequence, with TableToken standing for the table's
+// name.
 //
 // # Generated DDL
 //
@@ -56,8 +97,9 @@
 // value checks against the result. That proves the literals load on each
 // server version the tests run against, and read back as expected wherever
 // the loading session's time zone is. It doesn't run the committed file
-// itself, through a native client: a case gated by MinVer is in the file but
-// can fail on an older server. A row loaded from literals is expected to read
+// itself, through a native client: a case gated by MinVer, or a variant gated
+// by an Override's Variants, is in the file but can fail on an older server.
+// MySQL's file, for one, doesn't load on 5.x. A row loaded from literals is expected to read
 // back the same as the bound row, unless Want.LiteralZero or Want.LiteralVal
 // says otherwise: typically where the driver mangles a bound value that the
 // literal stores intact. A column with a QueryErr is queried on its own, and
@@ -70,9 +112,10 @@ import (
 
 // Variant identifies one of the columns created for a case. A case tests one
 // column type, but declares it as several columns that differ in a single
-// property, such as nullability, so that each variant's inspect fields and
-// values are checked separately. For example, the case "int" creates the
-// columns "col_int" (NotNull) and "col_int_n" (Nullable), both of type INT.
+// property, such as nullability or a declared default, so that each variant's
+// inspect fields and values are checked separately. For example, the case
+// "int" creates the columns "col_int" (NotNull), "col_int_n" (Nullable) and
+// "col_int_d" (Defaulted), all of type INT.
 //
 // Case.Variants selects which variants a case creates. Expectations that
 // apply to only one variant go in PerVariant.
@@ -84,6 +127,27 @@ const (
 
 	// Nullable is the column "col_<name>_n", declared NULL.
 	Nullable
+
+	// Defaulted is the column "col_<name>_d", declared NOT NULL with a
+	// default, and left out of every INSERT, so that every row reads back the
+	// default. The default expression is the SQL literal for Case.Val (see
+	// Config.DefaultExpr and Case.DefaultExpr). Its expected default_value
+	// must be set, with Case.WithWantDefault.
+	Defaulted
+
+	// Generated is the column "col_<name>_g", a generated column declared
+	// with Case.GenClause, and left out of every INSERT. Its expected values
+	// come from Want.Rows. NewGeneratedCase builds a case with only this
+	// variant.
+	Generated
+
+	// Identity is the column "col_<name>_i", numbered by the database: an
+	// identity, auto-increment or sequence-default column, declared NOT NULL
+	// and left out of every INSERT. It's created in a table of its own (see
+	// the package doc), since most databases allow one such column per
+	// table. Its expected values are 1, 2 and 3 unless Want.Rows says
+	// otherwise. NewIdentityCase builds a case with only this variant.
+	Identity
 )
 
 // String implements fmt.Stringer.
@@ -93,6 +157,12 @@ func (v Variant) String() string {
 		return "not_null"
 	case Nullable:
 		return "nullable"
+	case Defaulted:
+		return "defaulted"
+	case Generated:
+		return "generated"
+	case Identity:
+		return "identity"
 	default:
 		return "unknown"
 	}
@@ -100,14 +170,24 @@ func (v Variant) String() string {
 
 // suffix returns the column name suffix for v.
 func (v Variant) suffix() string {
-	if v == Nullable {
+	switch v {
+	case NotNull:
+		return ""
+	case Nullable:
 		return "_n"
+	case Defaulted:
+		return "_d"
+	case Generated:
+		return "_g"
+	case Identity:
+		return "_i"
+	default:
+		return ""
 	}
-	return ""
 }
 
 // defaultVariants is the variants a case gets when Case.Variants is nil.
-var defaultVariants = []Variant{NotNull, Nullable}
+var defaultVariants = []Variant{NotNull, Nullable, Defaulted}
 
 // Opt is an optional expectation with an explicit presence flag, so that
 // "unset" is distinct from every value, including kind.Unknown (the zero
@@ -120,6 +200,24 @@ type Opt[T any] struct {
 // Is returns an Opt that is set to v.
 func Is[T any](v T) Opt[T] {
 	return Opt[T]{Set: true, Val: v}
+}
+
+// unnamedQueryErrPrefix marks a Want.QueryErr set by UnnamedQueryErr. The
+// NUL byte keeps it from occurring in real error text.
+const unnamedQueryErrPrefix = "\x00unnamed:"
+
+// UnnamedQueryErr returns a Want.QueryErr for a query error that contains
+// text but doesn't name the column. MatchQueryErr then checks the text only.
+// Use it where the driver fails while executing the query, before any row is
+// scanned: the column name in other query errors comes from database/sql's
+// Scan error, which such a failure never reaches. Say why on the case.
+// Otherwise use Is, which also requires the column name.
+//
+// The mark is carried in the text, rather than in a separate Want field, so
+// that a layer that sets QueryErr with Is, such as an Override for older
+// servers, also restores the column-name check.
+func UnnamedQueryErr(text string) Opt[string] {
+	return Is(unnamedQueryErrPrefix + text)
 }
 
 // WantNull returns an expected record value of SQL NULL.
@@ -137,7 +235,8 @@ type SQL string
 // layer field by field: see Resolve.
 type Want struct {
 	// Zero and Val are the expected record values for the Zero and Val
-	// inputs. They default to the inputs themselves.
+	// inputs. They default to the inputs themselves. On a Defaulted column
+	// whose case sets DefaultExpr, Val may be a Matcher (see NewExprCase).
 	Zero, Val Opt[any]
 
 	// LiteralZero and LiteralVal are the expected record values for the Zero
@@ -163,8 +262,25 @@ type Want struct {
 	// Default is the expected default_value. Defaults to "" (no default).
 	Default Opt[string]
 
+	// GeneratedExpr is the expected generated_expr, the generation
+	// expression of a generated column. Defaults to "".
+	GeneratedExpr Opt[string]
+
+	// Rows holds the expected record values for rows 1 to 3 of a column
+	// that isn't inserted and doesn't read back the same value in every row:
+	// a Generated column (see NewGeneratedCase), or an Identity column that
+	// doesn't read back int64 1, 2 and 3. It's an error on any other variant.
+	// A row's value may be a Matcher.
+	Rows Opt[[3]any]
+
+	// Collation is the expected collation. Unlike the other fields, it's
+	// checked only where set: several databases report a collation for every
+	// text column, which says little about the type.
+	Collation Opt[string]
+
 	// QueryErr, if set, records that querying the column fails today. The
-	// error must contain both the column name and this text.
+	// error must contain both the column name and this text, outside the
+	// query text, or only this text if set by UnnamedQueryErr.
 	QueryErr Opt[string]
 
 	// Kind is the expected inspect kind. Required after resolution.
@@ -175,9 +291,17 @@ type Want struct {
 	QueryKind Opt[kind.Kind]
 
 	// Nullable is the expected nullable. Defaults to what the variant
-	// declares: false for NotNull, true for Nullable. Set it to record a
+	// declares: false for NotNull, Defaulted and Identity, true for Nullable
+	// and Generated, whose generation clause is declared with no NULL or NOT
+	// NULL. Set it to record a
 	// database reporting a column's nullability wrongly.
 	Nullable Opt[bool]
+
+	// Identity, AutoIncrement and Generated are the expected identity,
+	// auto_increment and generated flags. Each defaults to false, so every
+	// column is checked for a flag it shouldn't have, except Generated for a
+	// Generated column, which defaults to true.
+	Identity, AutoIncrement, Generated Opt[bool]
 }
 
 // PerVariant holds expectations that apply to only one Variant of a case,
@@ -192,8 +316,11 @@ type Want struct {
 // overrides, and adding a Variant adds a field here without touching
 // existing cases.
 type PerVariant struct {
-	NotNull  Want
-	Nullable Want
+	NotNull   Want
+	Nullable  Want
+	Defaulted Want
+	Generated Want
+	Identity  Want
 }
 
 // get returns the expectations for v.
@@ -203,6 +330,12 @@ func (pv PerVariant) get(v Variant) Want {
 		return pv.NotNull
 	case Nullable:
 		return pv.Nullable
+	case Defaulted:
+		return pv.Defaulted
+	case Generated:
+		return pv.Generated
+	case Identity:
+		return pv.Identity
 	default:
 		return Want{}
 	}
@@ -218,6 +351,12 @@ type Override struct {
 
 	// Want overrides Case.Want, field by field.
 	Want Want
+
+	// Variants, if non-nil, replaces Case.Variants on servers older than
+	// Before: for a type that can take a default only from some version, for
+	// example. Like the rest of an Override, it applies only if this is the
+	// first override whose Before is greater than the server version.
+	Variants []Variant
 
 	// PerVariant overrides this Override's Want for individual variants,
 	// field by field.
@@ -246,6 +385,28 @@ type Case struct {
 	// Decl is the type as written in a column definition, e.g. "VARCHAR(16)".
 	Decl string
 
+	// DefaultExpr, if set, is the Defaulted column's default expression,
+	// used as is. Leave it empty for the SQL literal for Val, rewritten by
+	// Config.DefaultExpr if that's set: set it only where neither will do.
+	// The column's expected value still comes from Val (Want.LiteralVal, then
+	// Want.Val), so an expression that reads back as something else needs
+	// PerVariant.Defaulted's Val set to match. For an expression default,
+	// NewExprCase sets both DefaultExpr and Case.Want.Val.
+	DefaultExpr string
+
+	// GenClause is a Generated column's generation clause, the text after
+	// the type in its declaration, e.g. "GENERATED ALWAYS AS (row_id * 2)
+	// STORED". The expression computes from row_id, so that each row's value
+	// is known. Set only on a case built by NewGeneratedCase.
+	GenClause string
+
+	// Setup and Teardown hold statements run before an Identity case's table
+	// is created and after it's dropped, such as CREATE SEQUENCE and DROP
+	// SEQUENCE. TableToken in them, and in Decl, stands for the case's table
+	// name, so a sequence can be named after it. Set only on an Identity
+	// case.
+	Setup, Teardown []string
+
 	// MinVer, if set, excludes the case on servers older than this canonical
 	// semver.
 	MinVer string
@@ -256,9 +417,9 @@ type Case struct {
 	Issue string
 
 	// Variants selects which columns to create for the case, one per listed
-	// Variant, in the order listed. Leave it nil to create the usual pair,
-	// NotNull ("col_<name>") then Nullable ("col_<name>_n"). Set it only
-	// when the type can't be declared one of those ways, e.g.
+	// Variant, in the order listed. Leave it nil to create the default
+	// variants (see defaultVariants). Set it only when the type can't be
+	// declared one of those ways, e.g.
 	// []Variant{Nullable} for a type the database won't accept as NOT NULL.
 	//
 	// A non-nil empty slice is an error, as is listing a Variant twice:
@@ -299,9 +460,23 @@ type Column struct {
 	// Name is the column name: "col_" + Case.Name + the variant's suffix.
 	Name string
 
-	BaseType   string
-	ColumnType string
-	Default    string
+	// DefaultExpr is the default expression of a Defaulted column, set by
+	// ResolveDefaultExprs once the column's literal is rendered. It's empty
+	// for the other variants.
+	DefaultExpr string
+
+	// GenClause is the generation clause of a Generated column (see
+	// Case.GenClause). It's empty for the other variants.
+	GenClause string
+
+	BaseType      string
+	ColumnType    string
+	Default       string
+	GeneratedExpr string
+
+	// Collation, if set, is the expected collation. Unset means it isn't
+	// checked (see Want.Collation).
+	Collation Opt[string]
 
 	// QueryErr, if set, is expected text of the column's query error.
 	QueryErr Opt[string]
@@ -311,4 +486,29 @@ type Column struct {
 
 	Variant  Variant
 	Nullable bool
+
+	Identity      bool
+	AutoIncrement bool
+	Generated     bool
+
+	// QueryErrUnnamed is true if Want.QueryErr was set by UnnamedQueryErr:
+	// the query error isn't expected to name the column.
+	QueryErrUnnamed bool
+}
+
+// Inserted reports whether c is given a value by the INSERT statements: every
+// column but a Defaulted one, which is left out so that it takes its default,
+// and a Generated or Identity one, whose values the database supplies.
+func (c Column) Inserted() bool {
+	return c.Variant != Defaulted && c.Variant != Generated && c.Variant != Identity
+}
+
+// declExpr returns the expression that c's declaration needs: the default
+// expression of a Defaulted column, or the generation clause of a Generated
+// one. It's empty for the other variants.
+func (c Column) declExpr() string {
+	if c.Variant == Generated {
+		return c.GenClause
+	}
+	return c.DefaultExpr
 }

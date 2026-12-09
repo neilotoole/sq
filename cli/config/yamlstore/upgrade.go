@@ -104,7 +104,10 @@ func (fs *Store) doUpgrade(ctx context.Context, startVersion, targetVersion stri
 	log.Debug("Setting config.version", lga.Val, targetVersion)
 	cfg.Version = targetVersion
 
-	err = fs.Save(ctx, cfg)
+	// Save without rejecting invalid option values. A value that was valid
+	// when it was saved, but that this version rejects, must not fail the
+	// upgrade. Load keeps it too, and a later Save rejects it.
+	err = fs.save(ctx, cfg, false)
 	if err != nil {
 		return nil, err
 	}

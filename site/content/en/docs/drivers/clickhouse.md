@@ -10,7 +10,7 @@ url: /docs/drivers/clickhouse
 
 The `sq` ClickHouse driver implements connectivity for
 [ClickHouse](https://clickhouse.com), an open-source columnar database focused on
-real-time analytics. The driver requires ClickHouse v25+.
+real-time analytics. The driver requires ClickHouse 25.8 or later, and is tested against 25.8, 26.3, 26.8 and 26.11.
 The driver implements all optional driver features.
 
 {{< alert icon="🐥" >}}
@@ -101,7 +101,7 @@ as `String`, which maps to `kind.Text`.
 | `Decimal(P,S)`, `Decimal128(S)`, etc. | `kind.Decimal`  | `Decimal(18,4)`         | All Decimal variants               |
 | `Bool`                                | `kind.Bool`     | `Bool`                  |                                    |
 | `String`, `FixedString(N)`            | `kind.Text`     | `String`                |                                    |
-| `UUID`                                | `kind.Text`     | `String`                |                                    |
+| `UUID`                                | `kind.UUID`     | `UUID`                  |                                    |
 | `Date`, `Date32`                      | `kind.Date`     | `Date`                  |                                    |
 | `DateTime`, `DateTime64`              | `kind.Datetime` | `DateTime`              | Including parameterized variants   |
 | `Array(T)`                            | `kind.Text`     | `String`                | Serialized as comma-separated text |
@@ -160,6 +160,7 @@ and the `system.tables` catalog.
 | ----------- | ------------------------------------------------------------------------------------------------- |
 | `row_count` | `total_rows` from `system.tables` (note: approximate for some engines such as `MergeTree` family) |
 | `size`      | `total_bytes` from `system.tables`                                                                |
+| `layout`    | `sorting_key`, `partition_key` and `engine_full` (for sort directions) from `system.tables`       |
 
 ## Related
 

@@ -163,7 +163,7 @@ func TestXLSXRoundtrip(t *testing.T) {
 	src := th.Source(sakila.SL3)
 
 	// Create a temp file path for the XLSX output
-	xlsxPath := filepath.Join(t.TempDir(), "actor_roundtrip.xlsx")
+	xlsxPath := filepath.Join(tu.TempDir(t), "actor_roundtrip.xlsx")
 
 	// Step 1: Query .actor table and write to XLSX file using --output flag
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)

@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestErrw(t *testing.T) {
@@ -154,7 +155,7 @@ func TestRemoteFileName(t *testing.T) {
 // whose name legally contains '?' is not split into path + DSN options: if
 // the literal path exists on disk, it wins.
 func TestParseLocation_LiteralPathWithQuestionMark(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	fpath := filepath.Join(dir, "data?.parquet")
 	require.NoError(t, os.WriteFile(fpath, []byte("PAR1"), 0o600))
 

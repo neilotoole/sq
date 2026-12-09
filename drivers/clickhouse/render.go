@@ -19,8 +19,9 @@ import (
 // they are preserved in the output (e.g. "`mydb`.`mytable`").
 //
 // ClickHouse uses backtick quoting for identifiers, the same
-// convention as MySQL. The [stringz.BacktickQuote] function escapes
-// any embedded backticks by doubling them.
+// convention as MySQL. Unlike MySQL, ClickHouse also reads backslash
+// escapes inside a quoted identifier, so [enquoteClickHouse] escapes
+// backslashes as well as backticks.
 //
 // This helper mirrors the tblfmt functions in the postgres, mysql,
 // and sqlserver drivers, ensuring that DDL/DML operations such as
@@ -34,7 +35,32 @@ import (
 //	tblfmt(tablefq.T{Table: "actors"})            -> "`actors`"
 //	tblfmt(tablefq.T{Schema: "db", Table: "t"})   -> "`db`.`t`"
 func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.BacktickQuote)
+	return tablefq.Format(tbl, enquoteClickHouse)
+}
+
+// enquoteClickHouse backtick-quotes the identifier s for ClickHouse,
+// doubling any backtick and backslash in s.
+//
+// ClickHouse reads backslash escapes inside a quoted identifier, as it does
+// in a string literal: `a\nb` names a column containing a newline, not a
+// backslash followed by "n". So, unlike [stringz.BacktickQuote], which is
+// correct for MySQL, a backslash is doubled to keep it literal.
+//
+//	path\name  -->  `path\\name`
+//	a`b        -->  `a``b`
+func enquoteClickHouse(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s) + 2)
+	_ = sb.WriteByte('`')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '`' || c == '\\' {
+			_ = sb.WriteByte(c)
+		}
+		_ = sb.WriteByte(c)
+	}
+	_ = sb.WriteByte('`')
+	return sb.String()
 }
 
 // dbTypeNameFromKind maps sq kind.Kind values to ClickHouse type names for use
@@ -55,6 +81,7 @@ func tblfmt[T string | tablefq.T](tbl T) string {
 //	kind.Date    -> Date
 //	kind.Time    -> DateTime (ClickHouse has no separate time-only type)
 //	kind.Bytes   -> String (binary data stored as String)
+//	kind.UUID    -> UUID
 //
 // This is the inverse of kindFromClickHouseType in metadata.go, though not
 // a perfect round-trip since multiple ClickHouse types map to single sq kinds.
@@ -78,6 +105,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DateTime"
 	case kind.Bytes:
 		return "String" // Binary data as String
+	case kind.UUID:
+		return "UUID"
 	}
 	return "String"
 }
@@ -114,7 +143,7 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 //	) ENGINE = MergeTree()
 //	ORDER BY `col1`  -- or ORDER BY tuple() if all columns are nullable
 func buildCreateTableStmt(tblDef *schema.Table) string {
-	return buildCreateTableStmtName(stringz.BacktickQuote(tblDef.Name), tblDef)
+	return buildCreateTableStmtName(enquoteClickHouse(tblDef.Name), tblDef)
 }
 
 // buildCreateTableStmtName builds a CREATE TABLE statement using qtblName as the
@@ -142,7 +171,7 @@ func buildCreateTableStmtName(qtblName string, tblDef *schema.Table) string {
 
 	for i, colDef := range tblDef.Cols {
 		sb.WriteString("  ")
-		sb.WriteString(stringz.BacktickQuote(colDef.Name))
+		sb.WriteString(enquoteClickHouse(colDef.Name))
 		sb.WriteString(" ")
 
 		typeName := dbTypeNameFromKind(colDef.Kind)
@@ -177,7 +206,7 @@ func buildCreateTableStmtName(qtblName string, tblDef *schema.Table) string {
 		}
 	}
 	if orderByCol != "" {
-		sb.WriteString(stringz.BacktickQuote(orderByCol))
+		sb.WriteString(enquoteClickHouse(orderByCol))
 	} else {
 		sb.WriteString("tuple()")
 	}
@@ -232,11 +261,11 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 
 	sb := strings.Builder{}
 	sb.WriteString("ALTER TABLE ")
-	sb.WriteString(stringz.BacktickQuote(tbl))
+	sb.WriteString(enquoteClickHouse(tbl))
 	sb.WriteString(" UPDATE ")
 
 	for i, col := range cols {
-		sb.WriteString(stringz.BacktickQuote(col))
+		sb.WriteString(enquoteClickHouse(col))
 		sb.WriteString(" = ?")
 		if i < len(cols)-1 {
 			sb.WriteString(", ")
@@ -302,14 +331,13 @@ func renderFuncIContains(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	return "positionCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ") > 0", nil
 }
 
-// renderFuncIStartsWith uses startsWithCaseInsensitive. ClickHouse
-// returns FALSE for startsWithCaseInsensitive(col, empty-string) on
-// any non-NULL column (unlike positionCaseInsensitive(col, empty-string)
-// > 0, which returns TRUE). To preserve the cross-driver invariant that
-// an empty pattern matches every non-NULL row, and to keep NULL
-// propagation symmetric across the matchers under negation, emit
-// length(col) >= 0 as a NULL-propagating always-true expression
-// when the literal is empty.
+// renderFuncIStartsWith uses startsWith over lower() of both arguments,
+// which lowercases ASCII, as positionCaseInsensitive does for icontains.
+// ClickHouse's startsWithCaseInsensitive came after 25.8, the oldest
+// supported release. For an empty literal it emits length(col) >= 0, an
+// always-true expression that propagates NULL, so that an empty pattern
+// matches every non-NULL row, as on the other drivers, and NULL behaves the
+// same across the matchers under negation.
 func renderFuncIStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	colSQL, lit, err := render.ParseLikeArgs(rc, fn)
 	if err != nil {
@@ -318,17 +346,11 @@ func renderFuncIStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error)
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "startsWithCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "startsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
 }
 
-// renderFuncIEndsWith uses endsWithCaseInsensitive. ClickHouse
-// returns FALSE for endsWithCaseInsensitive(col, empty-string) on
-// any non-NULL column (unlike positionCaseInsensitive(col, empty-string)
-// > 0, which returns TRUE). To preserve the cross-driver invariant that
-// an empty pattern matches every non-NULL row, and to keep NULL
-// propagation symmetric across the matchers under negation, emit
-// length(col) >= 0 as a NULL-propagating always-true expression
-// when the literal is empty.
+// renderFuncIEndsWith uses endsWith over lower() of both arguments, with
+// the same empty-literal case, for the reasons renderFuncIStartsWith gives.
 func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	colSQL, lit, err := render.ParseLikeArgs(rc, fn)
 	if err != nil {
@@ -337,7 +359,7 @@ func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "endsWithCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "endsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
 }
 
 // renderFuncILike uses ClickHouse's native ILIKE rather than the

@@ -23,15 +23,19 @@ var OptErrgroupLimit = options.NewInt(
 	"tuning.errgroup-limit",
 	nil,
 	16,
+	nil,
 	"Max goroutines in any one errgroup",
 	`Controls the maximum number of goroutines that can be spawned by an errgroup.
 Note that this is the limit for any one errgroup, but not a ceiling on the total
 number of goroutines spawned, as some errgroups may themselves start an
 errgroup.
 
-This knob is primarily for internal use. Ultimately it should go away in favor
-of dynamic errgroup limit setting based on availability of additional DB conns,
-etc.`,
+This option also limits how many tables "sq diff" compares at once. With --data,
+each table compared runs a query on each side of the diff, so the default of 16
+means up to 16 concurrent data queries per side: 32 on one source, when both
+sides are tables of the same source. Raise it to diff many tables faster, if the
+databases can serve that many queries at once, or lower it to reduce the load
+on them.`,
 	options.TagTuning,
 )
 
@@ -39,6 +43,7 @@ var OptRecBufSize = options.NewInt(
 	"tuning.record-buffer",
 	nil,
 	1024,
+	nil,
 	"Size of record buffer",
 	`Controls the size of the channel for buffering records.`,
 	options.TagTuning,

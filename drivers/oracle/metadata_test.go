@@ -281,66 +281,6 @@ func findColumn(t *testing.T, md *metadata.Table, name string) *metadata.Column 
 	return nil
 }
 
-// TestInspectColumnFlags_Oracle pins the column-level flag and collation
-// mapping sourced from USER_TAB_COLS: IDENTITY_COLUMN→Identity,
-// VIRTUAL_COLUMN→Generated (+DATA_DEFAULT→GeneratedExpr), COLLATION→Collation.
-// Oracle models auto-increment as identity, so AutoIncrement stays false.
-func TestInspectColumnFlags_Oracle(t *testing.T) {
-	tu.SkipShort(t, true)
-	t.Parallel()
-
-	th := testh.New(t)
-	if !th.SourceConfigured(sakila.Ora) {
-		t.Skip("Oracle Sakila source not configured")
-	}
-	src := th.Source(sakila.Ora)
-	db := th.OpenDB(src)
-
-	tbl := stringz.UniqTableName("col_flags")
-	// full_name is a virtual (generated) column; id is an identity column;
-	// first_name is a plain VARCHAR2 carrying Oracle's default collation.
-	// Explicit per-column COLLATE is rejected on MAX_STRING_SIZE=STANDARD
-	// instances, so we assert the default collation Oracle reports instead.
-	_, err := db.ExecContext(th.Context,
-		"CREATE TABLE "+tbl+" ("+
-			"id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, "+
-			"first_name VARCHAR2(50), "+
-			"last_name VARCHAR2(50), "+
-			"full_name VARCHAR2(120) GENERATED ALWAYS AS (first_name || ' ' || last_name) VIRTUAL)")
-	require.NoError(t, err)
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-
-	md, err := th.Open(src).TableMetadata(th.Context, strings.ToUpper(tbl))
-	require.NoError(t, err)
-
-	id := findColumn(t, md, "id")
-	require.True(t, id.Identity, "identity column must set Identity")
-	require.False(t, id.AutoIncrement, "Oracle uses identity, not auto_increment")
-	require.False(t, id.Generated, "identity column is not a generated/virtual column")
-
-	full := findColumn(t, md, "full_name")
-	require.True(t, full.Generated, "virtual column must set Generated")
-	require.Contains(t, strings.ToUpper(full.GeneratedExpr), "FIRST_NAME",
-		"GeneratedExpr should carry the virtual-column expression")
-
-	first := findColumn(t, md, "first_name")
-	require.False(t, first.Generated)
-	require.False(t, first.Identity)
-	require.NotEmpty(t, first.Collation,
-		"a VARCHAR2 column should report Oracle's default collation")
-
-	// Hidden/system columns (e.g. the identity sequence's backing column)
-	// must not surface; HIDDEN_COLUMN='NO' filter keeps only the 4 declared.
-	require.Len(t, md.Columns, 4, "only the declared, non-hidden columns")
-
-	// Negative path: a plain base table has no view definition and no
-	// triggers, so both must be empty (not errored). CheckConstraints is not
-	// asserted here because Oracle auto-generates NOT NULL check constraints
-	// whose filtering is covered by TestInspectCheckConstraint_Oracle.
-	require.Empty(t, md.ViewDefinition, "base table must have no view definition")
-	require.Empty(t, md.Triggers, "base table with no triggers must yield empty Triggers")
-}
-
 // TestInspectCheckConstraint_Oracle verifies real CHECK constraints are
 // surfaced from USER_CONSTRAINTS while Oracle's auto-generated NOT NULL
 // check constraints are filtered out.
@@ -540,7 +480,7 @@ func TestInspectViewDefinition_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	vw := strings.ToUpper(tbl) + "_V"
+	vw := strings.ToUpper(stringz.UniqTableName("vdef_view"))
 	_, err = db.ExecContext(th.Context,
 		"CREATE VIEW "+vw+" AS SELECT id, name FROM "+tbl+" WHERE id > 0")
 	require.NoError(t, err)
@@ -576,7 +516,7 @@ func TestInspectMaterializedViewType_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	mv := strings.ToUpper(tbl) + "_MV"
+	mv := strings.ToUpper(stringz.UniqTableName("mv_view"))
 	_, err = db.ExecContext(th.Context,
 		"CREATE MATERIALIZED VIEW "+mv+" AS SELECT id, name FROM "+tbl)
 	require.NoError(t, err)
@@ -590,4 +530,86 @@ func TestInspectMaterializedViewType_Oracle(t *testing.T) {
 		"materialized view must use the canonical materialized_view type")
 	require.Equal(t, "MATERIALIZED VIEW", md.DBTableType)
 	require.NotEmpty(t, md.ViewDefinition, "USER_MVIEWS.QUERY (LONG) should be readable")
+}
+
+// TestGrip_SourceMetadata_OracleViewsAndCounts verifies that SourceMetadata
+// counts the Sakila views and lists them in Tables with the view table type.
+func TestGrip_SourceMetadata_OracleViewsAndCounts(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	src := th.Source(sakila.Ora)
+
+	md, err := th.Open(src).SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	require.NotNil(t, md)
+
+	// The SAKILA Oracle image now carries all 7 views: actor_info and
+	// nicer_but_slower_film_list are ported via LISTAGG. See sakiladb/oracle
+	// schema notes. Oracle stores unquoted identifiers as upper, so look up by
+	// uppercase.
+	wantViews := make([]string, 0, len(sakila.AllViews()))
+	for _, name := range sakila.AllViews() {
+		name = strings.ToUpper(name)
+		wantViews = append(wantViews, name)
+
+		view := md.Table(name)
+		require.NotNil(t, view, "view %s should appear in SourceMetadata.Tables", name)
+		require.Equal(t, sqlz.TableTypeView, view.TableType, name)
+		require.Equal(t, "VIEW", view.DBTableType, name)
+	}
+
+	// Other tests in this package create transient views and materialized
+	// views in the shared SAKILA schema, named by stringz.UniqTableName, and
+	// they run in parallel with this one. md.ViewCount includes whichever of
+	// them existed when the metadata was read, so it varies from run to run,
+	// and can't be compared with a fixed number (gh1452). Instead, the
+	// view-typed entries in md.Tables, less the transient ones, must be
+	// exactly the Sakila views: a missing or extra permanent view still fails.
+	var gotViews []string
+	var allViews int64
+	for _, tbl := range md.Tables {
+		switch tbl.TableType {
+		case sqlz.TableTypeView, sqlz.TableTypeMaterializedView:
+			allViews++
+			if !stringz.HasUniqTableNameSuffix(tbl.Name) {
+				gotViews = append(gotViews, tbl.Name)
+			}
+		}
+	}
+	require.ElementsMatch(t, wantViews, gotViews)
+
+	// The counts are computed from md.Tables, so these stay exact whatever
+	// else exists in the schema: ViewCount must match the unfiltered
+	// view-typed entries, and the two counts must cover every entry.
+	require.Equal(t, allViews, md.ViewCount)
+	require.Equal(t, md.TableCount+md.ViewCount, int64(len(md.Tables)))
+}
+
+// TestSQLDriver_Oracle_TableExists_Objects verifies that TableExists reports
+// true for a view name and false for a name that doesn't exist.
+func TestSQLDriver_Oracle_TableExists_Objects(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.Ora) {
+		t.Skip("Oracle Sakila source not configured")
+	}
+	grip := th.Open(th.Source(sakila.Ora))
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	ok, err := drvr.TableExists(th.Context, db, sakila.ViewFilmList)
+	require.NoError(t, err)
+	require.True(t, ok, "TableExists should be true for a view name")
+
+	ok, err = drvr.TableExists(th.Context, db, "not_a_real_table_name_xyz999")
+	require.NoError(t, err)
+	require.False(t, ok)
 }

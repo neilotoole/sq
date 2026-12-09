@@ -4,9 +4,16 @@ Networked distributed SQLite via [rqlite](https://rqlite.io). Driver type in `sq
 
 **Canonical docs:** [rqlite driver](https://sq.io/docs/drivers/rqlite/)
 
+Tested in CI against rqlite 10, using the [sakiladb/rqlite](https://github.com/sakiladb/rqlite)
+image.
+
 ## Add a source
 
-Use [`sq add`](https://sq.io/docs/cmd/add) with an HTTP(S) URL. Default port: `4001` (auto-applied when missing). Driver type is inferred from the `rqlite://` scheme. TLS is opt-in via `?tls=true`, but `sq add` auto-detects TLS-only endpoints and applies it (skipped with `--skip-verify`, explicit `tls`/`insecure` params, or `${...}` placeholder locations); add `?tls=true&insecure=true` to accept self-signed certificates.
+Use [`sq add`](https://sq.io/docs/cmd/add) with an `rqlite://` URL; the scheme selects the driver.
+`sq` talks to rqlite's HTTP API: plain HTTP by default, HTTPS with `?tls=true`. Default port:
+`4001` (applied when missing). `sq add` detects a TLS-only endpoint and adds `tls=true` for
+you, unless you pass `--skip-verify`, set `tls` or `insecure` yourself, or the location uses a
+`${...}` placeholder. Add `?tls=true&insecure=true` to accept a self-signed certificate.
 
 **Common setups:**
 
@@ -28,7 +35,9 @@ Use [`sq add`](https://sq.io/docs/cmd/add) with an HTTP(S) URL. Default port: `4
   sq add 'rqlite://user:pass@node1:4001'   # any node; leave discovery on
   ```
 
-**Why `?disableClusterDiscovery=true` for the localhost case:** gorqlite asks the node for its cluster peers. A single-node Docker container reports its own internal hostname (e.g. `rqlite1` for `sakiladb/rqlite`, or the container short ID for `rqlite/rqlite`) which is unresolvable from the host. The connection then fails with `dial tcp: lookup rqlite1: no such host`. Disabling discovery sidesteps this. Single-node setups have no peers to discover anyway.
+**Why `?disableClusterDiscovery=true` on localhost:** a single-node container advertises its
+internal hostname as its peer address, which the host cannot resolve
+(`dial tcp: lookup rqlite1: no such host`). A single node has no peers to discover.
 
 ## Common parameters
 
@@ -38,7 +47,7 @@ Use [`sq add`](https://sq.io/docs/cmd/add) with an HTTP(S) URL. Default port: `4
 ## Notes
 
 - rqlite executes SQLite SQL, so queries written for `@sqlite_handle` translate verbatim to `@rqlite_handle`.
-- **No interactive transactions.** rqlite's HTTP API exposes single statements or atomic batches; there is no `BEGIN…COMMIT`. `sq` handles this transparently: single-statement writes are atomic by themselves. `sq tbl copy --data` and `AlterTableColumnKinds` use atomic batches under the hood; `sq tbl copy` with structure only is a single CREATE TABLE.
+- **No interactive transactions.** rqlite's HTTP API takes single statements or atomic batches; there is no `BEGIN...COMMIT`. `sq` handles this for you: `sq tbl copy` and column-type changes run as one atomic batch.
 - **`sq tbl truncate`** is intentionally non-atomic across `DELETE` and the AUTOINCREMENT-counter reset. The deleted-row count is accurate; counter reset is informational.
-- **`sq tbl copy` and `ALTER COLUMN TYPE` preserve DDL constraints** (UNIQUE, FOREIGN KEY, AUTOINCREMENT, CHECK, composite PRIMARY KEY, exact DEFAULT expressions). Indexes and triggers are not copied; tracked at <https://github.com/neilotoole/sq/issues/758>.
+- **`sq tbl copy` keeps the table's constraints** (UNIQUE, FOREIGN KEY, AUTOINCREMENT, CHECK, composite PRIMARY KEY, exact DEFAULT expressions) and copies its indexes and triggers, renamed `<name>_<dest_table>`. Column-type changes keep the constraints but drop indexes and triggers.
 - **No schemas or catalogs.** SQLite has no schema or catalog concept; `sq inspect` reports them as the conventional `main` and `default`.

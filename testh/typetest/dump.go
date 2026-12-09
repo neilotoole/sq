@@ -2,6 +2,7 @@ package typetest
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,7 +81,9 @@ func dumpQuery(th *testh.Helper, src *source.Source, query string) (kind.Kind, [
 
 // formatActual formats what col actually reports: its inspect metadata md,
 // its query result kind, and its values in row order as Go literals, or
-// queryErr if the query failed. In default_value, tbl, the table name as the
+// queryErr if the query failed. Besides the type fields, it prints the
+// identity, auto_increment and generated flags, generated_expr and
+// collation. In default_value and generated_expr, tbl, the table name as the
 // database reports it, is replaced by TableToken, so that the output can be
 // pasted as an expectation.
 func formatActual(col Column, md *metadata.Column, tbl string, queryKind kind.Kind, vals []any,
@@ -93,24 +96,38 @@ func formatActual(col Column, md *metadata.Column, tbl string, queryKind kind.Ki
 	if queryErr == nil && vals != nil {
 		parts := make([]string, len(vals))
 		for i, v := range vals {
-			switch v.(type) {
-			case nil:
-				parts[i] = "<nil>"
-			case int64, uint64, float64, bool:
-				// %#v drops the type of a basic number or bool, and the
-				// comparison is type-sensitive.
-				parts[i] = fmt.Sprintf("%T(%#v)", v, v)
-			default:
-				parts[i] = fmt.Sprintf("%#v", v)
-			}
+			parts[i] = fmtGoValue(v)
 		}
 		valStr = "[" + strings.Join(parts, " ") + "]"
 	}
 
 	return fmt.Sprintf("%s (%s, %s): base_type %q, column_type %q, kind %s, nullable %t, "+
-		"default_value %q, query kind %s, values %s",
+		"default_value %q, identity %t, auto_increment %t, generated %t, generated_expr %q, collation %q, "+
+		"query kind %s, values %s",
 		col.Name, col.Case.Decl, col.Variant, md.BaseType, md.ColumnType, md.Kind, md.Nullable,
-		defaultWithToken(md.DefaultValue, tbl), queryKind, valStr)
+		defaultWithToken(md.DefaultValue, tbl), md.Identity, md.AutoIncrement, md.Generated,
+		defaultWithToken(md.GeneratedExpr, tbl), md.Collation, queryKind, valStr)
+}
+
+// fmtGoValue formats a record value as the dump and the value checks show
+// it, close to how it's written in a case table: a basic number or bool with
+// its type (%#v drops it, and the comparison is type-sensitive), a value
+// with a GoString method by it (time.Time prints as time.Date(...)), one
+// with only a String method as its type and string, such as
+// decimal.Decimal(999.99), and anything else by %#v.
+func fmtGoValue(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return "<nil>"
+	case int64, uint64, float64, bool:
+		return fmt.Sprintf("%T(%#v)", v, v)
+	case fmt.GoStringer:
+		return v.GoString()
+	case fmt.Stringer:
+		return fmt.Sprintf("%T(%s)", v, v)
+	default:
+		return fmt.Sprintf("%#v", v)
+	}
 }
 
 // defaultWithToken returns def with tbl replaced by TableToken. An empty tbl
@@ -129,4 +146,36 @@ func dumpEnabled(t *testing.T) bool {
 	on, err := envBool(EnvDump)
 	require.NoError(t, err)
 	return on
+}
+
+// dumpPlaceholderDefault is the expected default_value that dump mode gives a
+// Defaulted column whose case sets none (see withDumpPlaceholderDefaults).
+const dumpPlaceholderDefault = "<unset: see the dump>"
+
+// dumpConfig returns a copy of cfg for dump mode, with its cases passed
+// through withDumpPlaceholderDefaults. Run uses it for every path, the ddl
+// subtest's rendering included.
+func dumpConfig(cfg Config) Config {
+	cfg.Cases = withDumpPlaceholderDefaults(cfg.Cases)
+	return cfg
+}
+
+// withDumpPlaceholderDefaults returns a copy of cases in which each case that
+// sets no expected default_value for its Defaulted column, in Want or
+// PerVariant.Defaulted, expects dumpPlaceholderDefault instead. Resolve
+// requires that expectation, and dump mode is how it's drafted, so without
+// this the dump would never run. The placeholder can't match a real
+// default_value, so the checks after the dump still fail.
+func withDumpPlaceholderDefaults(cases []Case) []Case {
+	out := slices.Clone(cases)
+	for i := range out {
+		c := &out[i]
+		if !c.Want.Default.Set && !c.PerVariant.Defaulted.Default.Set {
+			c.PerVariant.Defaulted.Default = Is(dumpPlaceholderDefault)
+		}
+		if c.Creates(Generated) && !c.Want.GeneratedExpr.Set && !c.PerVariant.Generated.GeneratedExpr.Set {
+			c.PerVariant.Generated.GeneratedExpr = Is(dumpPlaceholderDefault)
+		}
+	}
+	return out
 }

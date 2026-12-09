@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fatih/color"
 	colorable "github.com/mattn/go-colorable"
 	wordwrap "github.com/mitchellh/go-wordwrap"
 	"github.com/spf13/cobra"
@@ -134,12 +133,15 @@ formats such as CSV are no-ops.
 		true,
 		"Show full multi-line text error reporting",
 		`When true (default), syntax errors shown in "text" error format include the
-full report: the offending span highlighted in the original query, plus any
-"did you mean" suggestion. When false, only the first summary line is shown
-(e.g. "sq: syntax error at line 1, col 10: unexpected 'mx'").
+full report: the offending span highlighted in the line of the query it starts
+on, plus any "did you mean" suggestion. When false, only the first summary line
+is shown (e.g. "sq: syntax error at line 1, col 10: unexpected 'mx'").
+
+Either way, only the query's first syntax error is shown, though with
+error.stack, the error message above each stack trace lists every one.
 
 This only applies when error.format is "text"; "json" error output always
-includes the full structured parse_error.`,
+includes the full structured parse_error, with every syntax error.`,
 		options.TagOutput,
 	)
 
@@ -326,6 +328,7 @@ var OptProgressMaxBars = options.NewInt(
 	"progress.max-bars",
 	nil,
 	progress.DefaultMaxBars,
+	nil,
 	"Max concurrent progress bars shown in terminal",
 	`Limit the number of progress bars shown concurrently in the terminal. When the
 threshold is reached, further progress bars are grouped into a single group bar.
@@ -595,15 +598,13 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		noProg = false
 	}
 
-	if monochrome {
-		color.NoColor = true
-		pr.EnableColor(false)
-		progColors.EnableColor(false)
-	} else {
-		color.NoColor = false
-		pr.EnableColor(true)
-		progColors.EnableColor(true)
-	}
+	// Don't set fatih/color's package-level color.NoColor here. Every
+	// *color.Color in pr and progColors carries its own enabled flag, set by
+	// EnableColor, which takes precedence over the global. And because
+	// getOutputConfig runs for every command, a write to the global races
+	// when commands execute concurrently, as they do in tests (#1510).
+	pr.EnableColor(!monochrome)
+	progColors.EnableColor(!monochrome)
 
 	outCfg.outPr = pr.Clone()
 	outCfg.errOutPr = pr.Clone()

@@ -17,13 +17,18 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A group holds one running and one pending run, and a newer run replaces the
+  # pending one even without cancel-in-progress. So on master, where every
+  # commit must be tested, each commit gets its own group: a shared group let a
+  # burst of merges skip a commit (run 47081686363). Other refs keep one group
+  # per ref, so a new push to a PR cancels its superseded run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
   cancel-in-progress: >-
     ${{ github.ref != 'refs/heads/master'
         && !startsWith(github.ref, 'refs/tags/v') }}
 
 env:
-  GORELEASER_VERSION: 2.20.1
+  GORELEASER_VERSION: 2.20.3
   GOLANGCI_LINT_VERSION: v2.15.0
   TPARSE_VERSION: v0.18.0
   BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
@@ -106,10 +111,90 @@ jobs:
           go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
           tparse -all -sort=elapsed -file gotest.out.json
 
+      # The release binaries' minimum macOS version is pinned in
+      # .goreleaser-darwin.yml and must equal Go's own minimum. The release
+      # job checks the built binaries; this checks the pins on every PR, so a
+      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      # Last, and run even if the tests fail, so neither result hides the other.
+      - name: Check minimum macOS version pin
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
+
+  test-race:
+    # The Go suite under the race detector (#1512). Data races (#1510, #1514)
+    # otherwise go unreported: a racy test usually passes. Linux only, as a
+    # separate job. Not on PRs: at about 7m it's the slowest job, and it would
+    # add about 2m to every PR. It runs on every master merge instead, so a race
+    # still points at one commit. Like test-nix, it passes -short except on the
+    # nightly, release tags and dispatch. It doesn't gate publish: a race found
+    # at release time is fixed forward, not by holding the release.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+
+    env:
+      FULL_RUN: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # Same DuckDB extension cache as test-nix; see there.
+      - name: Resolve DuckDB engine version
+        id: duckdb
+        shell: bash
+        run: echo "engine=$(go list -m -f '{{.Version}}' github.com/duckdb/duckdb-go/v2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache DuckDB extensions
+        uses: actions/cache@v6
+        with:
+          path: ~/.duckdb/extensions
+          key: duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-${{ hashFiles('drivers/duckdb/**/*_test.go') }}
+          restore-keys: |
+            duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-
+
+      - name: "Go tests (-race)"
+        shell: bash
+        run: |
+          # pipefail so a `go test` failure isn't masked by the `| tee` below.
+          set -eo pipefail
+
+          test_args=()
+          if [ "${FULL_RUN}" != "true" ]; then
+            test_args=(-short)
+          fi
+
+          # -count=1: setup-go restores the build cache, which holds test
+          # results, and a cached pass would skip the run that might race.
+          go test -race -count=1 -tags '${{ env.BUILD_TAGS }}' -timeout 30m -json \
+            "${test_args[@]}" ./... | tee gotest.out.json
+
+      - name: "Test output"
+        if: always()
+        shell: bash
+        run: |
+          set -e
+
+          # The race detector fails a test that races even if its assertions
+          # pass, and tparse shows that failure. Count the reports too, first:
+          # tparse exits non-zero when a test failed.
+          races="$(grep -c 'WARNING: DATA RACE' gotest.out.json || true)"
+          echo "Data race reports: ${races}"
+
+          go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
+          tparse -all -sort=elapsed -file gotest.out.json
+
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
     # CGO/SQLite breakage) and run only the focused smoke suite. Runs on every
-    # PR and on master merges; the full suite runs nightly and on release tags.
+    # PR and on master merges. The full suite runs nightly, on release tags, and
+    # on a PR that touches paths listed in the changes job.
     if: >-
       github.event_name == 'pull_request'
       || (github.event_name == 'push' && github.ref == 'refs/heads/master')
@@ -129,15 +214,58 @@ jobs:
       - name: Smoke tests
         run: go test -tags '${{ env.BUILD_TAGS }}' -timeout 10m -v ./test/smoke/...
 
+  changes:
+    # Decides whether a PR runs test-windows-full. It does when the PR touches
+    # code where Windows-only bugs have slipped past the smoke suite, such as
+    # file type detection relying on the Windows registry (#1434), or shell
+    # completion of file paths, which depends on the path separator (#372).
+    # The job runs on every event, not only PRs: test-windows-full needs it,
+    # and a skipped job in the needs chain would also skip publish and
+    # docker-publish, which need test-windows-full.
+    runs-on: ubuntu-24.04
+    outputs:
+      windows_full: ${{ steps.diff.outputs.windows_full }}
+    steps:
+      # A PR checks out its merge commit, whose first parent is the base
+      # branch tip. Diffing against that parent yields only the PR's changes.
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Diff against base
+        id: diff
+        shell: bash
+        run: |
+          set -eo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          printf '%s\n' "$changed"
+          if grep -qE '^(drivers/|libsq/files/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
+            echo "windows_full=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test-windows-full:
     # Full Windows suite. Runs nightly against master, on release tags (it
-    # gates publish), and on manual dispatch — not on PRs or master merges,
-    # which get the fast smoke check above.
+    # gates publish), on manual dispatch, and on a PR that the changes job
+    # flags. Master merges get only the smoke check above.
+    needs: [changes]
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       || github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
+      || needs.changes.outputs.windows_full == 'true'
     runs-on: windows-2022
+    # Every run is the full suite, PRs included. Unlike test-nix, a PR doesn't
+    # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
+    # (measured on #1436).
     steps:
       # Copied from https://github.com/mattn/go-sqlite3/blob/master/.github/workflows/go.yaml#L73
       #    - uses: msys2/setup-msys2@v2
@@ -210,19 +338,36 @@ jobs:
           # base commit (github.event.pull_request.base.sha).
           fetch-depth: 0
 
+      # On a release tag, fail within seconds if CHANGELOG.md has no section
+      # for the version or the section references an undefined [#N]. db-release
+      # and publish wait on lint, so neither starts. The notes go to the run
+      # summary for review.
+      - name: Check release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Lint GH workflow files
         run: |
           # From https://github.com/rhysd/actionlint
           bash <(curl https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
-          ./actionlint -color
+          # actionlint doesn't know concurrency.queue yet; see
+          # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+          ./actionlint -color -ignore 'unexpected key "queue" for "concurrency" section'
 
       - name: shellcheck
         run: |
-          shellcheck ./install.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh
+          shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/repology-check.sh scripts/repology-check_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
-          # dedup stubs docker on PATH).
+          # dedup stubs docker on PATH), the release notes generator, the docker-publish
+          # script and the Repology check (stubs gh).
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
+          bash scripts/release-notes_test.sh
+          bash scripts/docker-publish_test.sh
+          bash scripts/repology-check_test.sh
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -279,6 +424,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+
+      # Fails if the binaries' declared minimum macOS version (minos) differs
+      # from Go's, so a runner image bump can't silently change it (#1435).
+      - name: Check minimum macOS version
+        run: |
+          bins=(dist-darwin/*/sq)
+          if [ "${#bins[@]}" -ne 2 ] || [ ! -f "${bins[0]}" ]; then
+            echo "::error::expected 2 darwin binaries in dist-darwin, found: ${bins[*]}"
+            exit 1
+          fi
+          scripts/check-darwin-minos.sh "${bins[@]}"
 
       - name: Upload assets (darwin)
         uses: actions/upload-artifact@v7
@@ -445,12 +601,19 @@ jobs:
           name: dist-windows
           path: dist-windows
 
+      # The release body, from the version's CHANGELOG.md section. Written
+      # outside the checkout, as an untracked file would fail GoReleaser's
+      # dirty-tree check.
+      - name: Generate release notes
+        shell: bash
+        run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+
       - name: GoReleaser (publish)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser.yml
+          args: release -f .goreleaser.yml --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
@@ -458,14 +621,31 @@ jobs:
           AUR_PRIVATE_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
 
   docker-publish:
-    # Build and push the Docker image to ghcr.io and Docker Hub. Runs as a
-    # sibling of `publish` (gated by the same lint/test jobs, plus the linux
-    # binary builds it consumes), not behind test-install, so the image ships
-    # alongside every other release artifact and is never withheld by an
-    # unrelated install-test failure on some other platform. GoReleaser builds
-    # the image from the linux release binaries (.goreleaser-docker.yml +
-    # packages/docker/alpine.Dockerfile), so the image always matches this
-    # exact release. test-install smoke-tests the published image afterward.
+    # Build the Docker image, push it to ghcr.io, then sign, attest, verify,
+    # and promote latest there. Docker Hub is handled by docker-publish-hub,
+    # which copies this exact image after this job succeeds; this job never
+    # touches Docker Hub and holds no Docker Hub credentials (#1457).
+    #
+    # Runs as a sibling of `publish` (gated by the same lint/test jobs, plus
+    # the linux binary builds it consumes), not behind test-install, so the
+    # image ships alongside every other release artifact and is never withheld
+    # by an unrelated install-test failure on some other platform. GoReleaser
+    # builds the image from the linux release binaries (.goreleaser-docker.yml
+    # + packages/docker/alpine.Dockerfile), so the image always matches this
+    # exact release.
+    #
+    # Every registry read and write goes through scripts/docker-publish.sh,
+    # which fails closed: a lookup that can't confirm a tag is missing never
+    # leads to a write, and a version tag is never overwritten. A rerun
+    # resumes: if the tag already exists, the script checks that it is this
+    # release's image (labels and provenance) and reuses it rather than
+    # building again. latest moves only after the image has verified, and
+    # only for the highest release tag. test-install-docker-ghcr smoke-tests
+    # the image afterward.
+    #
+    # The concurrency group is global, not per ref, so overlapping releases
+    # write to ghcr.io one at a time and the latest guard sees a settled
+    # registry.
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
@@ -475,11 +655,20 @@ jobs:
       - binaries-linux-amd64
       - binaries-linux-arm64
       - db-release
+    concurrency:
+      group: docker-publish-ghcr
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       packages: write
       id-token: write # cosign keyless signing via sigstore/fulcio.
       attestations: write # SLSA provenance + SBOM attestations.
+    outputs:
+      # The image index digest, which docker-publish-hub copies to Docker Hub.
+      digest: ${{ steps.publish.outputs.digest }}
+      # The SBOM, by artifact ID, so docker-publish-hub attests the same file.
+      sbom-artifact-id: ${{ steps.sbom-upload.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -507,7 +696,22 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # The script's registry client. Installed after cosign, so the installer
+      # verifies the regctl binary's signature.
+      - name: Install regctl
+        uses: regclient/actions/regctl-installer@dd58ad94f76adb73d8ac1bf75ed25f01545d5b32 # v0.2.0
+        with:
+          release: v0.11.7
+
+      # The script runs GoReleaser itself, so the action only installs it.
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          distribution: goreleaser-pro
+          version: ${{ env.GORELEASER_VERSION }}
+          install-only: true
 
       - name: Log into registry ghcr.io
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -516,55 +720,40 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Docker Hub is the second publish target. This login also supplies the
-      # auth that the attestation steps below need to push OCI referrers.
-      - name: Log into registry docker.io
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: docker.io
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
-
-      - name: GoReleaser (docker publish)
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
-        with:
-          distribution: goreleaser-pro
-          version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser-docker.yml
+      # Ensures ghcr.io/neilotoole/sq:<tag> exists and prints its digest:
+      # builds and pushes it if the registry confirms it's missing, or reuses
+      # it after a reuse check if a previous attempt already pushed it.
+      - name: Publish image (ghcr.io)
+        id: publish
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
-
-      # GoReleaser pushed identical manifest lists to both registries, so they
-      # share a single content-addressed digest. Capture it once here; the steps
-      # below attest that one digest under each registry's subject name.
-      - name: Capture image digest
-        id: digest
-        env:
-          IMAGE: ghcr.io/neilotoole/sq:${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          digest=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+          digest="$(scripts/docker-publish.sh publish \
+            --image ghcr.io/neilotoole/sq \
+            --tag "$GITHUB_REF_NAME" \
+            --commit "$GITHUB_SHA" \
+            --signer-workflow neilotoole/sq/.github/workflows/main.yml)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Image digest: $digest"
 
-      # SLSA build provenance, attached to each image as an OCI referrer and
-      # recorded in this repo's GitHub attestation store. Attesting the final
-      # stitched digest, rather than enabling buildx `--provenance` on the
-      # per-arch builds, avoids the wrapper-index problem that arises when
-      # already-attested per-arch images are merged into a manifest list.
+      - name: Sign (ghcr.io)
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/neilotoole/sq@${DIGEST}"
+
+      # SLSA build provenance, attached to the image as an OCI referrer and
+      # recorded in this repo's GitHub attestation store. The final index
+      # digest is attested, rather than enabling buildx `--provenance` on the
+      # per-arch builds, so the image index holds only the two platform
+      # manifests.
       - name: Attest provenance (ghcr.io)
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.digest.outputs.digest }}
-          push-to-registry: true
-
-      - name: Attest provenance (docker.io)
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-name: docker.io/neilotoole/sq
-          subject-digest: ${{ steps.digest.outputs.digest }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
 
       # Software Bill of Materials. syft scans the linux/amd64 image (the
@@ -579,11 +768,29 @@ jobs:
         # fit either way; it is set for correctness and headroom.
         env:
           SYFT_FILE_METADATA_SELECTION: none
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ghcr.io/neilotoole/sq@${{ steps.digest.outputs.digest }}
+          image: ghcr.io/neilotoole/sq@${{ steps.publish.outputs.digest }}
           format: spdx-json
           output-file: sbom.spdx.json
+          # The step below uploads the SBOM under an attempt-specific name, so
+          # a rerun doesn't collide with the artifact of an earlier attempt.
+          upload-artifact: false
+          # The action defaults to attaching the SBOM to the GitHub release on
+          # a tag, which needs contents: write. This job has contents: read,
+          # so that upload failed the v0.56.0 run (#1439). The SBOM is attested
+          # to the image below instead.
+          upload-release-assets: false
+
+      # docker-publish-hub downloads this artifact by ID and attests the same
+      # SBOM to the Docker Hub image.
+      - name: Upload SBOM
+        id: sbom-upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-sbom-${{ github.run_attempt }}
+          path: sbom.spdx.json
+          if-no-files-found: error
 
       # Uses the unified actions/attest; actions/attest-sbom is deprecated, and
       # its bundle did not verify as an OCI referrer.
@@ -591,16 +798,7 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.digest.outputs.digest }}
-          predicate-type: https://spdx.dev/Document
-          predicate-path: sbom.spdx.json
-          push-to-registry: true
-
-      - name: Attest SBOM (docker.io)
-        uses: actions/attest@v4
-        with:
-          subject-name: docker.io/neilotoole/sq
-          subject-digest: ${{ steps.digest.outputs.digest }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
           predicate-type: https://spdx.dev/Document
           predicate-path: sbom.spdx.json
           push-to-registry: true
@@ -609,33 +807,197 @@ jobs:
       # "uploaded", not "verifiable", so gate the release on real verification.
       # GitHub's attestation store is written synchronously and is the hard
       # gate. The registry referrer, which the --bundle-from-oci reads below
-      # use, can lag briefly after push, so those reads are retried.
-      - name: Verify attestations
+      # use, can lag briefly after push, so those reads are retried, as is the
+      # cosign signature read. The cosign identity is this workflow on a
+      # release tag.
+      - name: Verify (ghcr.io)
         env:
           GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ steps.digest.outputs.digest }}
+          REGISTRY: ghcr.io
+          DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           set -euo pipefail
           SPDX=https://spdx.dev/Document
+          # A registry's referrers listing can lag after a push (Docker Hub has
+          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
+          # over 10 attempts).
           retry() {
-            local n=0
+            local n=0 delay=5
             until "$@"; do
               n=$((n + 1))
-              [ "$n" -ge 5 ] && return 1
-              echo "not ready (attempt $n), retrying..."
-              sleep 6
+              [ "$n" -ge 10 ] && return 1
+              echo "not ready (attempt $n), retrying in ${delay}s..." >&2
+              sleep "$delay"
+              delay=$((delay * 2 > 30 ? 30 : delay * 2))
             done
           }
-          for reg in ghcr.io docker.io; do
-            ref="oci://$reg/neilotoole/sq@${DIGEST}"
-            echo "::group::verify $ref"
-            gh attestation verify "$ref" --repo neilotoole/sq
-            gh attestation verify "$ref" --repo neilotoole/sq --predicate-type "$SPDX"
-            retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci
-            retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci --predicate-type "$SPDX"
-            echo "::endgroup::"
-          done
-          echo "Verified provenance + SBOM, store + referrer, on both registries."
+          image="$REGISTRY/neilotoole/sq@${DIGEST}"
+          ref="oci://$image"
+          gh attestation verify "$ref" --repo neilotoole/sq
+          gh attestation verify "$ref" --repo neilotoole/sq --predicate-type "$SPDX"
+          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci
+          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci --predicate-type "$SPDX"
+          retry cosign verify "$image" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/neilotoole/sq/\.github/workflows/main\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+            > /dev/null
+          echo "Verified signature, provenance + SBOM (store + referrer) on $image."
+
+      # Moves latest only if this is the highest release tag and the
+      # registry's latest isn't newer (see scripts/docker-publish.sh). Runs
+      # after verification, so latest never points at an unverified image.
+      - name: Promote latest (ghcr.io)
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          scripts/docker-publish.sh promote-latest \
+            --image ghcr.io/neilotoole/sq \
+            --tag "$GITHUB_REF_NAME" \
+            --digest "$DIGEST"
+
+  docker-publish-hub:
+    # Publish the image to Docker Hub. This is the only job that holds the
+    # Docker Hub credentials. It doesn't build: it copies the exact image that
+    # docker-publish pushed to ghcr.io, by digest, so both registries serve the
+    # same index digest. Then it signs, attests and verifies that digest on
+    # Docker Hub, and promotes latest there under the same guard as ghcr.io.
+    # The two registries' latest tags can differ; the version tags can't.
+    #
+    # Reruns resume: the copy is skipped if Docker Hub already has the tag at
+    # this digest, and fails rather than overwrite a tag that resolves to any
+    # other digest. "Re-run failed jobs" reruns this job alone, using
+    # docker-publish's outputs from its successful attempt.
+    # test-install-docker-hub smoke-tests the image afterward.
+    #
+    # Global concurrency group, so writes to Docker Hub are serialized across
+    # releases, as for docker-publish.
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - docker-publish
+    concurrency:
+      group: docker-publish-hub
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      packages: read # Pull the source image from ghcr.io.
+      id-token: write # cosign keyless signing via sigstore/fulcio.
+      attestations: write # SLSA provenance + SBOM attestations.
+    env:
+      DIGEST: ${{ needs.docker-publish.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Installed after cosign, so the installer verifies the regctl binary's
+      # signature.
+      - name: Install regctl
+        uses: regclient/actions/regctl-installer@dd58ad94f76adb73d8ac1bf75ed25f01545d5b32 # v0.2.0
+        with:
+          release: v0.11.7
+
+      # Also supplies the auth that the attestation steps below need to push
+      # OCI referrers to Docker Hub.
+      - name: Log into registry docker.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # Read-only (packages: read). The image is public, but an authenticated
+      # pull avoids anonymous rate limits, and the script's lookups need it.
+      - name: Log into registry ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Copies ghcr.io/neilotoole/sq@DIGEST to docker.io/neilotoole/sq:<tag>,
+      # preserving the digest, and checks that the tag resolves to it.
+      - name: Copy to Docker Hub
+        run: |
+          set -euo pipefail
+          scripts/docker-publish.sh copy \
+            --src-image ghcr.io/neilotoole/sq \
+            --dst-image docker.io/neilotoole/sq \
+            --tag "$GITHUB_REF_NAME" \
+            --digest "$DIGEST"
+
+      - name: Sign (docker.io)
+        run: cosign sign --yes "docker.io/neilotoole/sq@${DIGEST}"
+
+      - name: Attest provenance (docker.io)
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: docker.io/neilotoole/sq
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+
+      # The SBOM that docker-publish generated and attested on ghcr.io.
+      - name: Download SBOM
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.docker-publish.outputs.sbom-artifact-id }}
+          path: sbom
+
+      - name: Attest SBOM (docker.io)
+        uses: actions/attest@v4
+        with:
+          subject-name: docker.io/neilotoole/sq
+          subject-digest: ${{ env.DIGEST }}
+          predicate-type: https://spdx.dev/Document
+          predicate-path: sbom/sbom.spdx.json
+          push-to-registry: true
+
+      # Same checks as "Verify (ghcr.io)" in docker-publish.
+      - name: Verify (docker.io)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: docker.io
+        run: |
+          set -euo pipefail
+          SPDX=https://spdx.dev/Document
+          # A registry's referrers listing can lag after a push (Docker Hub has
+          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
+          # over 10 attempts).
+          retry() {
+            local n=0 delay=5
+            until "$@"; do
+              n=$((n + 1))
+              [ "$n" -ge 10 ] && return 1
+              echo "not ready (attempt $n), retrying in ${delay}s..." >&2
+              sleep "$delay"
+              delay=$((delay * 2 > 30 ? 30 : delay * 2))
+            done
+          }
+          image="$REGISTRY/neilotoole/sq@${DIGEST}"
+          ref="oci://$image"
+          gh attestation verify "$ref" --repo neilotoole/sq
+          gh attestation verify "$ref" --repo neilotoole/sq --predicate-type "$SPDX"
+          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci
+          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci --predicate-type "$SPDX"
+          retry cosign verify "$image" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/neilotoole/sq/\.github/workflows/main\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+            > /dev/null
+          echo "Verified signature, provenance + SBOM (store + referrer) on $image."
+
+      - name: Promote latest (docker.io)
+        run: |
+          set -euo pipefail
+          scripts/docker-publish.sh promote-latest \
+            --image docker.io/neilotoole/sq \
+            --tag "$GITHUB_REF_NAME" \
+            --digest "$DIGEST"
 
       # Sync the image's README to the Docker Hub repository description. This
       # is cosmetic and runs after the image is already published, so a failure
@@ -652,13 +1014,39 @@ jobs:
           readme-filepath: ./packages/docker/README.md
 
   test-install:
-    # Verify that install mechanisms work across the supported platforms,
-    # including the Docker image. Runs *after* both publish and docker-publish,
-    # so every release channel is already live by the time it runs — it gates
-    # nothing. A failure here means users are already hitting the problem, so
-    # fix it ASAP; this is a post-publish canary, not a pre-publish guard.
+    # Verify that install mechanisms work across the supported platforms. Runs
+    # *after* publish, so every package channel is already live by the time it
+    # runs: it gates nothing. A failure here means users are already hitting the
+    # problem, so fix it ASAP; this is a post-publish canary, not a pre-publish
+    # guard. It doesn't wait for the Docker jobs, so a Docker failure can't skip
+    # the package checks (#1439); the image is checked by the two
+    # test-install-docker-* jobs.
     needs:
       - publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: packages
+
+  test-install-docker-ghcr:
+    # The ghcr.io half of the Docker canary: pulls the published image from
+    # ghcr.io and checks its version. Same post-publish canary as test-install,
+    # gated on docker-publish only, so it doesn't wait on Docker Hub.
+    needs:
       - docker-publish
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: ghcr.io
+
+  test-install-docker-hub:
+    # The Docker Hub half of the Docker canary. Runs only if docker-publish-hub
+    # succeeded, including its verification and latest promotion.
+    needs:
+      - docker-publish-hub
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: docker.io

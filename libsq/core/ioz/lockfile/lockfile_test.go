@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // writeForeignOwner writes a lock file at fp whose recorded owner is the parent
@@ -26,7 +27,7 @@ func writeForeignOwner(t *testing.T, fp string) {
 
 func TestNew(t *testing.T) {
 	t.Run("absolute_ok", func(t *testing.T) {
-		fp := filepath.Join(t.TempDir(), "pid.lock")
+		fp := filepath.Join(tu.TempDir(t), "pid.lock")
 		lf, err := lockfile.New(fp)
 		require.NoError(t, err)
 		require.Equal(t, fp, lf.String())
@@ -34,7 +35,7 @@ func TestNew(t *testing.T) {
 
 	t.Run("absolute_nonexistent_ok", func(t *testing.T) {
 		// New must accept an absolute path that doesn't exist yet.
-		fp := filepath.Join(t.TempDir(), "no_such_dir", "pid.lock")
+		fp := filepath.Join(tu.TempDir(t), "no_such_dir", "pid.lock")
 		lf, err := lockfile.New(fp)
 		require.NoError(t, err)
 		require.Equal(t, fp, lf.String())
@@ -47,14 +48,14 @@ func TestNew(t *testing.T) {
 }
 
 func TestLockfile_String(t *testing.T) {
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	lf, err := lockfile.New(fp)
 	require.NoError(t, err)
 	require.Equal(t, fp, lf.String())
 }
 
 func TestLockfile_Lock_noTimeout(t *testing.T) {
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	lf, err := lockfile.New(fp)
 	require.NoError(t, err)
 
@@ -65,7 +66,7 @@ func TestLockfile_Lock_noTimeout(t *testing.T) {
 
 func TestLockfile_Lock_createsParentDir(t *testing.T) {
 	// The parent dir doesn't exist yet; Lock must create it.
-	fp := filepath.Join(t.TempDir(), "sub", "nested", "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "sub", "nested", "pid.lock")
 	lf, err := lockfile.New(fp)
 	require.NoError(t, err)
 
@@ -75,7 +76,7 @@ func TestLockfile_Lock_createsParentDir(t *testing.T) {
 }
 
 func TestLockfile_Lock_withTimeout_success(t *testing.T) {
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	lf, err := lockfile.New(fp)
 	require.NoError(t, err)
 
@@ -87,7 +88,7 @@ func TestLockfile_Lock_noTimeout_busy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("foreign-owner simulation is unreliable on Windows")
 	}
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	writeForeignOwner(t, fp)
 
 	lf, err := lockfile.New(fp)
@@ -101,15 +102,15 @@ func TestLockfile_Lock_withTimeout_busy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("foreign-owner simulation is unreliable on Windows")
 	}
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	writeForeignOwner(t, fp)
 
 	lf, err := lockfile.New(fp)
 	require.NoError(t, err)
 
 	// A busy lock under a timeout must retry and then fail with the "locked by
-	// other process" error. No wall-clock assertion: go-retry's max-duration may
-	// stop before the full timeout, and timing is scheduler-dependent.
+	// other process" error. No wall-clock assertion: timing is
+	// scheduler-dependent.
 	err = lf.Lock(context.Background(), 250*time.Millisecond)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "locked by other process")
@@ -119,7 +120,7 @@ func TestLockfile_Lock_contextCancelled(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("foreign-owner simulation is unreliable on Windows")
 	}
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	writeForeignOwner(t, fp)
 
 	lf, err := lockfile.New(fp)
@@ -133,7 +134,7 @@ func TestLockfile_Lock_contextCancelled(t *testing.T) {
 
 func TestLockfile_Lock_requireDirFails(t *testing.T) {
 	// A regular file sits where the lockfile's parent dir would need to be.
-	blocker := filepath.Join(t.TempDir(), "blocker")
+	blocker := filepath.Join(tu.TempDir(t), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
 
 	fp := filepath.Join(blocker, "pid.lock")
@@ -152,7 +153,7 @@ func TestLockfile_Lock_withTimeout_acquireError(t *testing.T) {
 	// The parent dir exists but is not writable, so the lock file can't be
 	// created. This is a non-temporary error (not ErrBusy), exercising the
 	// generic "acquire lock" failure branch under a timeout.
-	dir := filepath.Join(t.TempDir(), "readonly")
+	dir := filepath.Join(tu.TempDir(t), "readonly")
 	require.NoError(t, os.Mkdir(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // so TempDir cleanup can remove it
 
@@ -167,14 +168,14 @@ func TestLockfile_Lock_withTimeout_acquireError(t *testing.T) {
 
 func TestLockfile_Unlock_notOwned(t *testing.T) {
 	// Unlock without ever holding the lock returns an error.
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	lf, err := lockfile.New(fp)
 	require.NoError(t, err)
 	require.Error(t, lf.Unlock())
 }
 
 func TestLockfile_LockUnlockRelock(t *testing.T) {
-	fp := filepath.Join(t.TempDir(), "pid.lock")
+	fp := filepath.Join(tu.TempDir(t), "pid.lock")
 	lf, err := lockfile.New(fp)
 	require.NoError(t, err)
 

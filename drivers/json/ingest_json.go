@@ -151,7 +151,7 @@ func DetectJSON(sampleSize int) files.TypeDetectFunc {
 	}
 }
 
-func ingestJSON(ctx context.Context, job *ingestJob) error { //nolint:gocognit
+func ingestJSON(ctx context.Context, job *ingestJob) error {
 	bar := progress.FromContext(ctx).NewUnitCounter("Ingest JSON", "object")
 	defer bar.Stop()
 
@@ -198,7 +198,6 @@ func ingestJSON(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 		obj            map[string]any
 		chunk          []byte
 		schemaModified bool
-		insertions     []*insertion
 		hasMore        bool
 	)
 
@@ -214,37 +213,15 @@ func ingestJSON(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 			bar.Incr(1)
 		}
 
-		if schemaModified {
-			if !hasMore || scan.objCount >= job.sampleSize {
-				log.Debug("Time to (re)build the schema", lga.Line, scan.objCount)
-				if proc.curSchema == nil {
-					log.Debug("First time building the schema")
-				}
+		// scan.objCount includes obj, which hasn't been processed yet.
+		if schemaModified && (!hasMore || scan.objCount > job.sampleSize) {
+			log.Debug("Time to (re)build the schema", lga.Line, scan.objCount)
+			if proc.curSchema == nil {
+				log.Debug("First time building the schema")
+			}
 
-				var newSchema *ingestSchema
-				if newSchema, err = proc.buildSchemaFlat(); err != nil {
-					return err
-				}
-
-				if err = execSchemaDelta(ctx, drvr, tx, proc.curSchema, newSchema); err != nil {
-					return err
-				}
-
-				// The DB has been updated with the current schema,
-				// so we mark it as clean.
-				proc.markSchemaClean()
-
-				// curSchema = newSchema
-				proc.curSchema = newSchema
-				newSchema = nil //nolint:wastedassign
-
-				if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
-					return err
-				}
-
-				if err = job.execInsertions(ctx, drvr, tx, insertions); err != nil {
-					return err
-				}
+			if err = job.flushSchemaFlat(ctx, drvr, tx, proc); err != nil {
+				return err
 			}
 		}
 
@@ -272,11 +249,7 @@ func ingestJSON(ctx context.Context, job *ingestJob) error { //nolint:gocognit
 
 		// The schema exists in the DB, and the current JSON chunk hasn't
 		// dirtied the schema, so it's safe to insert the recent rows.
-		if insertions, err = proc.buildInsertionsFlat(proc.curSchema); err != nil {
-			return err
-		}
-
-		if err = job.execInsertions(ctx, drvr, tx, insertions); err != nil {
+		if err = job.insertPendingFlat(ctx, drvr, tx, proc); err != nil {
 			return err
 		}
 	}
@@ -338,6 +311,7 @@ func newObjectInArrayScanner(log *slog.Logger, r io.Reader) *objectsInArrayScann
 	// Everything that dec reads from r is written
 	// to buf via the TeeReader.
 	dec := stdj.NewDecoder(io.TeeReader(r, buf))
+	dec.UseNumber()
 
 	return &objectsInArrayScanner{log: log, buf: buf, dec: dec}
 }
@@ -389,6 +363,9 @@ func (s *objectsInArrayScanner) next() (obj map[string]any, chunk []byte, err er
 	err = s.dec.Decode(&obj)
 	if err != nil {
 		return nil, nil, errz.Err(err)
+	}
+	if err = normalizeObject(obj); err != nil {
+		return nil, nil, err
 	}
 
 	s.curDecPos = int(s.dec.InputOffset())

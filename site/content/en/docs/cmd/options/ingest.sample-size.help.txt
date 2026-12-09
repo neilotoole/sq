@@ -2,3 +2,5 @@ Usage:
   sq config set ingest.sample-size 256
 
 Specify the number of samples that a detector should take to determine type.
+Must be at least 1. A value after the sample that doesn't fit its column's
+type changes the column to a type that fits, for example from int to decimal.

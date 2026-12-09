@@ -1,0 +1,310 @@
+package libsq_test
+
+import (
+	"context"
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/atomic"
+
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// TestDBWriter_cancelReleasesConnBeforeWait verifies that when a DBWriter's
+// ctx is canceled, Wait does not return until the tx is rolled back and its
+// connection is released back to the pool (gh1463).
+//
+// The DBWriter's tx was begun with the cancelable ctx, so database/sql's own
+// Tx.awaitDone goroutine also rolled back the tx on cancel, racing the
+// DBWriter's explicit rollback. When awaitDone won, the DBWriter's Rollback
+// returned ErrTxDone immediately, Wait returned, and the connection was still
+// in use (and then closed) by the awaitDone goroutine. On Windows, a cleanup
+// that deleted the DB file in that window failed with a sharing violation.
+// The race is timing dependent, so the test runs many iterations.
+func TestDBWriter_cancelReleasesConnBeforeWait(t *testing.T) {
+	tu.SkipShort(t, true)
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+
+	qsink, err := th.QuerySQL(src, nil, "SELECT * FROM actor LIMIT 5")
+	require.NoError(t, err)
+	require.NotEmpty(t, qsink.Recs)
+
+	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	require.NoError(t, err)
+	destDB, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+
+	const iterations = 200
+	for i := range iterations {
+		w := libsq.NewDBWriter("test", destGrip, "actor_copy", 16,
+			libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
+		wCtx, wCancel := context.WithCancel(ctx)
+		recCh, _, err := w.Open(wCtx, wCancel, qsink.RecMeta)
+		require.NoError(t, err)
+		for _, rec := range qsink.Recs {
+			recCh <- rec
+		}
+
+		wCancel()
+		_, err = w.Wait()
+		require.Error(t, err)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotContains(t, err.Error(), "already been committed or rolled back",
+			"iteration %d: tx was rolled back by another goroutine", i)
+		require.Zero(t, destDB.Stats().InUse,
+			"iteration %d: tx conn still in use after Wait returned", i)
+	}
+}
+
+// TestDBWriter_cancelWhileWaitingForConn verifies that canceling ctx unblocks
+// DBWriter.Open while it waits for a pooled connection. The tx itself is begun
+// with a non-cancelable ctx (gh1463), so the wait for a connection must not
+// depend on the tx ctx.
+func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
+	grip := newStubGrip(t)
+	grip.db.SetMaxOpenConns(1)
+	held, err := grip.db.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	// The hook stops Open before it reaches the stub's nil SQLDriver, should
+	// Open only get a connection after the cancel (the bug this test catches).
+	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) error {
+		return ctx.Err()
+	}
+	w := libsq.NewDBWriter("test", grip, "probe", 0, ctxErrHook)
+	done := make(chan error, 1)
+	go func() {
+		_, _, openErr := w.Open(ctx, cancel, nil)
+		done <- openErr
+	}()
+
+	require.Eventually(t, func() bool { return grip.db.Stats().WaitCount > 0 },
+		5*time.Second, time.Millisecond, "Open never waited for a connection")
+	cancel()
+
+	select {
+	case err = <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open did not return after ctx was canceled")
+	}
+}
+
+// TestDBWriter_cancelDuringFinalBatchRollsBack verifies that a cancel that
+// arrives after the final batch is written, but before the commit, still rolls
+// back the tx. The tx ctx can't be canceled (gh1463), so tx.Commit won't refuse
+// on its own; DBWriter must check ctx before committing.
+func TestDBWriter_cancelDuringFinalBatchRollsBack(t *testing.T) {
+	grip := newStubGrip(t)
+	_, err := grip.db.ExecContext(t.Context(), "CREATE TABLE probe (id int)")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	grip.sqlDriver = cancelAfterInsertDriver{cancel: cancel}
+	w := libsq.NewDBWriter("test", grip, "probe", 0)
+	recCh, _, err := w.Open(ctx, cancel, nil)
+	require.NoError(t, err)
+	close(recCh)
+
+	_, err = w.Wait()
+	require.ErrorIs(t, err, context.Canceled)
+	var n int
+	require.NoError(t, grip.db.QueryRowContext(t.Context(), "SELECT count(*) FROM probe").Scan(&n))
+	require.Zero(t, n, "a canceled DBWriter must not commit")
+}
+
+// stubGrip is a minimal driver.Grip over a plain SQLite *sql.DB. Only the
+// methods that DBWriter uses are implemented.
+type stubGrip struct {
+	driver.Grip
+	sqlDriver driver.SQLDriver
+	db        *sql.DB
+}
+
+func newStubGrip(t *testing.T) *stubGrip {
+	t.Helper()
+	db, err := sql.Open("sqlite3", filepath.Join(tu.TempDir(t), "stub.sqlite"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return &stubGrip{db: db}
+}
+
+func (g *stubGrip) DB(context.Context) (*sql.DB, error) { return g.db, nil }
+func (g *stubGrip) Source() *source.Source              { return &source.Source{Handle: "@stub"} }
+func (g *stubGrip) SQLDriver() driver.SQLDriver         { return g.sqlDriver }
+
+// cancelAfterInsertDriver is a driver.SQLDriver whose BatchInsert, once its
+// record channel is closed, inserts one row and then cancels the DBWriter's
+// ctx before reporting completion.
+type cancelAfterInsertDriver struct {
+	driver.SQLDriver
+	cancel context.CancelFunc
+}
+
+func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, db sqlz.DB,
+	_ *source.Source, _ string, _ []string,
+) (*driver.BatchInsert, error) {
+	recCh := make(chan []any)
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(errCh)
+		for range recCh { // Drain until DBWriter closes recCh.
+		}
+		if _, err := db.ExecContext(ctx, "INSERT INTO probe VALUES (1)"); err != nil {
+			errCh <- err
+			return
+		}
+		d.cancel()
+	}()
+	return driver.NewBatchInsert(recCh, errCh, atomic.NewInt64(0), nil), nil
+}
+
+// TestDBWriter_batchInsertErrReportedOnce verifies that when the batch inserter
+// fails at commit time, the error is reported once: Wait returns it once, and
+// it is sent once on the error channel (gh1505).
+func TestDBWriter_batchInsertErrReportedOnce(t *testing.T) {
+	grip := newStubGrip(t)
+	insertErr := errz.New("insert failed")
+	grip.sqlDriver = failingBatchInsertDriver{err: insertErr}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	w := libsq.NewDBWriter("test", grip, "probe", 0)
+	recCh, errCh, err := w.Open(ctx, cancel, nil)
+	require.NoError(t, err)
+	close(recCh)
+
+	_, err = w.Wait()
+	require.ErrorIs(t, err, insertErr)
+	require.Equal(t, insertErr.Error(), err.Error())
+
+	var gotErrs []error
+	for chErr := range errCh {
+		gotErrs = append(gotErrs, chErr)
+	}
+	require.Len(t, gotErrs, 1)
+	require.ErrorIs(t, gotErrs[0], insertErr)
+}
+
+// failingBatchInsertDriver is a driver.SQLDriver whose BatchInsert, once its
+// record channel is closed, reports err.
+type failingBatchInsertDriver struct {
+	driver.SQLDriver
+	err error
+}
+
+func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.DB,
+	*source.Source, string, []string,
+) (*driver.BatchInsert, error) {
+	recCh := make(chan []any)
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(errCh)
+		for range recCh { // Drain until DBWriter closes recCh.
+		}
+		errCh <- d.err
+	}()
+	return driver.NewBatchInsert(recCh, errCh, atomic.NewInt64(0), nil), nil
+}
+
+// TestLazyDBWriter_opensDestOnlyAfterQuery verifies that a DBWriter from
+// NewLazyDBWriter opens the destination only once the source query has run
+// without error. Opening a SQLite destination whose file doesn't exist
+// creates the file, so a failed query must not open it (gh1599).
+func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+
+	// badSrc has an INTEGER column holding a text value, so a query of it
+	// runs, and its first row then fails to scan into an int64. The query
+	// fails after it has returned a row, unlike a query of a table that
+	// doesn't exist, so this case fails if QuerySQL opens the writer before
+	// it scans the first row.
+	badSrc := &source.Source{
+		Handle:   "@bad_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+	}
+	_, err := th.OpenDB(badSrc).ExecContext(ctx,
+		`CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
+	require.NoError(t, err)
+	badGrip := th.Open(badSrc)
+
+	testCases := []struct {
+		name     string
+		grip     driver.Grip
+		query    string
+		wantErr  bool
+		wantRows int64
+	}{
+		{name: "query_error", grip: srcGrip, query: "SELECT * FROM no_such_table", wantErr: true},
+		{name: "first_row_scan_error", grip: badGrip, query: "SELECT x FROM src", wantErr: true},
+		{name: "rows", grip: srcGrip, query: "SELECT * FROM actor LIMIT 3", wantRows: 3},
+		{name: "no_rows", grip: srcGrip, query: "SELECT * FROM actor WHERE 1 = 0"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			destGrip, err := th.Grips().OpenJoin(ctx, src)
+			require.NoError(t, err)
+
+			var opens int
+			openDest := func(context.Context) (driver.Grip, error) {
+				opens++
+				return destGrip, nil
+			}
+
+			w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16,
+				libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
+			err = libsq.QuerySQL(ctx, tc.grip, nil, w, nil, tc.query)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Zero(t, opens, "dest must not be opened when the query fails")
+				return
+			}
+
+			require.NoError(t, err)
+			written, err := w.Wait()
+			require.NoError(t, err)
+			require.Equal(t, 1, opens)
+			require.Equal(t, tc.wantRows, written)
+		})
+	}
+}
+
+// TestLazyDBWriter_nilGrip verifies that DBWriter.Open returns an error,
+// rather than panicking, when openDest returns neither a grip nor an error.
+func TestLazyDBWriter_nilGrip(t *testing.T) {
+	th := testh.New(t)
+	srcGrip := th.Open(th.Source(sakila.SL3))
+
+	openDest := func(context.Context) (driver.Grip, error) { return nil, nil } //nolint:nilnil
+	w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16)
+	err := libsq.QuerySQL(th.Context, srcGrip, nil, w, nil, "SELECT * FROM actor LIMIT 1")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no destination grip")
+	_, err = w.Wait()
+	require.NoError(t, err)
+}

@@ -137,6 +137,11 @@ func setScanType(ctx context.Context, colType *record.ColumnTypeData) {
 
 	case kind.Time:
 		scanType = sqlz.RTypeNullString
+
+	case kind.UUID:
+		// go-sqlite3 scans both TEXT and BLOB into sql.NullString, so
+		// leave the scan type open and let the driver distinguish them.
+		scanType = sqlz.RTypeAny
 	}
 
 	colType.ScanType = scanType
@@ -192,6 +197,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		dbTypeName = dbTypeName[0:i]
 	}
 
+	// SQLite reports a multi-word declared type as written, so collapse
+	// its whitespace. Thus "UUID  TEXT " becomes "UUID TEXT".
+	dbTypeName = strings.Join(strings.Fields(dbTypeName), " ")
+
 	// Try direct matches against common type names
 	switch dbTypeName {
 	case "INT", "INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "UNSIGNED BIG INT", "INT2", "INT8":
@@ -204,6 +213,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		knd = kind.Text
 	case "BLOB":
 		knd = kind.Bytes
+	case "UUID", "UUID TEXT":
+		// sq creates a kind.UUID column as UUID TEXT, which has TEXT
+		// affinity. A column declared plain UUID has NUMERIC affinity.
+		knd = kind.UUID
 	case "DATETIME", "TIMESTAMP":
 		knd = kind.Datetime
 	case "DATE":
@@ -277,7 +290,30 @@ func DBTypeForKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Time:
 		return "TIME"
+	case kind.UUID:
+		// The declared type contains TEXT, so that the column has TEXT
+		// affinity, and SQLite stores a non-UUID value such as 00123
+		// unchanged, rather than as the integer 123. A declared type of
+		// plain UUID would have NUMERIC affinity.
+		return "UUID TEXT"
 	}
+}
+
+// noPKIndexExpr returns a SQL expression that is true when the table named by
+// tblExpr (a bound parameter or a column reference) has no primary key index.
+//
+// SQLite allows NULL in a primary key column unless the column is declared NOT
+// NULL, with one exception: a rowid alias (an INTEGER PRIMARY KEY column of a
+// rowid table) can never be NULL, yet pragma_table_xinfo still reports
+// notnull=0 for it. SQLite builds a primary key index (origin "pk" in
+// pragma_index_list) for every primary key except a rowid alias, so a primary
+// key column of a table with no such index is the rowid alias. This defers to
+// SQLite's own rules rather than re-deriving them from the declared type,
+// which has edge cases: "INT PRIMARY KEY" and the column-constraint form
+// "INTEGER PRIMARY KEY DESC" are not rowid aliases, while the table-constraint
+// form "PRIMARY KEY (id DESC)" is.
+func noPKIndexExpr(tblExpr string) string {
+	return "NOT EXISTS (SELECT 1 FROM pragma_index_list(" + tblExpr + ") WHERE origin = 'pk')"
 }
 
 // getTableMetadata returns metadata for tblName in db.
@@ -299,21 +335,30 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	// The type filter matters: a trigger (or index) may share a table's
 	// name in sqlite_master, and without the filter the first matching
 	// row could misreport the table's type.
+	// Resolve the catalog name case-insensitively, like SQLite identifiers,
+	// and use its stored spelling for subsequent metadata lookups.
 	const tpl = `SELECT
 (SELECT COUNT(*) FROM %s),
-(SELECT type FROM sqlite_master WHERE name = ? AND type IN ('table','view') LIMIT 1),
-(SELECT 1 FROM sqlite_master WHERE name = ?
+(SELECT name FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
+(SELECT type FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type IN ('table','view') LIMIT 1),
+(SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE
  AND type = 'table' AND substr("sql",0,21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
 (SELECT name FROM pragma_database_list ORDER BY seq LIMIT 1)`
 
 	var schema string
+	var catalogName, dbTableType sql.NullString
 	var isVirtualTbl sql.NullBool
 	query := fmt.Sprintf(tpl, stringz.DoubleQuote(tblMeta.Name))
-	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name).
-		Scan(&tblMeta.RowCount, &tblMeta.DBTableType, &isVirtualTbl, &schema)
+	err := db.QueryRowContext(ctx, query, tblMeta.Name, tblMeta.Name, tblMeta.Name).
+		Scan(&tblMeta.RowCount, &catalogName, &dbTableType, &isVirtualTbl, &schema)
 	if err != nil {
 		return nil, errw(err)
 	}
+	if !catalogName.Valid || !dbTableType.Valid {
+		return nil, driver.NewNotExistError(errz.Errorf("sqlite3: table {%s} not found", tblName))
+	}
+	tblMeta.Name = catalogName.String
+	tblMeta.DBTableType = dbTableType.String
 	progress.Incr(ctx, 1)
 
 	switch {
@@ -326,7 +371,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	default:
 	}
 
-	tblMeta.FQName = schema + "." + tblName
+	tblMeta.FQName = schema + "." + tblMeta.Name
 
 	// cid	name		type		notnull	dflt_value	pk	hidden
 	// 0	actor_id	INT			1		<null>		1	0
@@ -339,8 +384,11 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	// 2 for a VIRTUAL generated column, and 3 for a STORED one.
 	// The table-valued pragma function takes the table name as a bound
 	// parameter, eliminating an interpolated quoting site (gh777).
-	query = `SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?)`
-	rows, err := db.QueryContext(ctx, query, tblMeta.Name)
+	// The trailing column reports whether the table has no primary key
+	// index; see noPKIndexExpr.
+	query = `SELECT cid, name, type, "notnull", dflt_value, pk, hidden, ` +
+		noPKIndexExpr("?") + ` FROM pragma_table_xinfo(?)`
+	rows, err := db.QueryContext(ctx, query, tblMeta.Name, tblMeta.Name)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -352,9 +400,10 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 
 		col := &metadata.Column{}
 		var notnull, hidden int64
+		var noPKIndex bool
 		defaultValue := &sql.NullString{}
 		pkValue := &sql.NullInt64{}
-		err = rows.Scan(&col.Position, &col.Name, &col.BaseType, &notnull, defaultValue, pkValue, &hidden)
+		err = rows.Scan(&col.Position, &col.Name, &col.BaseType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex)
 		if err != nil {
 			return nil, errw(err)
 		}
@@ -379,7 +428,8 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 
 		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc
 		col.ColumnType = col.BaseType
-		col.Nullable = notnull == 0
+		isRowidAlias := col.PrimaryKey && noPKIndex
+		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = defaultValue.String
 		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
 
@@ -621,12 +671,14 @@ func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 
 	// Filter virtual tables out of the m.type='table' set: their
 	// pragma_foreign_key_list may error on some VTAB modules and they
-	// can't carry FK constraints anyway.
+	// can't carry FK constraints anyway. Internal "sqlite_" tables are
+	// filtered too; "_" is escaped, because in LIKE it matches any
+	// character, which would also drop user tables such as "sqlite1data".
 	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", fkl."to", fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
 WHERE m.type = 'table'
-  AND m.name NOT LIKE 'sqlite_%'
+  AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
   AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
   AND fkl."table" = ?
 ORDER BY m.name, fkl.id, fkl.seq`
@@ -704,10 +756,11 @@ func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]
 	// m.sql (the CREATE DDL) repeats for every column row in the join; it is
 	// captured once per table during the scan via tblDDLs, eliminating a
 	// per-table getTableDDL round-trip in the post-scan loop.
-	const query = `
+	query := `
 SELECT m.name as table_name, m.type, p.cid, p.name, p.type, p.'notnull' as 'notnull', p.dflt_value, p.pk, p.hidden,
 (substr(m.sql, 0, 21) == 'CREATE VIRTUAL TABLE') AS is_virtual,
-COALESCE(m.sql, '') AS table_ddl
+COALESCE(m.sql, '') AS table_ddl,
+` + noPKIndexExpr("m.name") + ` AS no_pk_index
 FROM sqlite_master AS m JOIN pragma_table_xinfo(m.name) AS p
 ORDER BY m.name, p.cid
 `
@@ -740,6 +793,7 @@ ORDER BY m.name, p.cid
 
 		col := &metadata.Column{}
 		var notnull, hidden int64
+		var noPKIndex bool
 		colDefault := &sql.NullString{}
 		pkValue := &sql.NullInt64{}
 
@@ -755,6 +809,7 @@ ORDER BY m.name, p.cid
 			&hidden,
 			&curTblIsVirtual,
 			&curTblDDL,
+			&noPKIndex,
 		)
 		if err != nil {
 			return nil, errw(err)
@@ -811,7 +866,8 @@ ORDER BY m.name, p.cid
 
 		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc
 		col.ColumnType = col.BaseType
-		col.Nullable = notnull == 0
+		isRowidAlias := col.PrimaryKey && noPKIndex
+		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = colDefault.String
 		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
 
@@ -1051,36 +1107,32 @@ func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Ta
 	}
 	log := lg.FromContext(ctx)
 
-	if checks, err := sqlparser.ExtractCheckConstraints(ddl); err != nil {
-		log.Debug("sqlite3: failed to parse CHECK constraints from DDL; skipping",
-			lga.Table, tblMeta.Name, lga.Err, err)
-	} else {
-		for _, c := range checks {
-			tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-				Name:   c.Name,
-				Table:  tblMeta.Name,
-				Clause: c.Clause,
-			})
-		}
-	}
-
-	colInfo, err := sqlparser.ExtractColumnDDLInfo(ddl)
+	info, err := sqlparser.ExtractTableDDLInfo(ddl)
 	if err != nil {
-		log.Debug("sqlite3: failed to parse column DDL info; skipping",
+		log.Debug("sqlite3: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
 		return
 	}
+
+	for _, c := range info.Checks {
+		tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
+			Name:   c.Name,
+			Table:  tblMeta.Name,
+			Clause: c.Clause,
+		})
+	}
+
 	for _, col := range tblMeta.Columns {
-		info, ok := colInfo[col.Name]
+		colInfo, ok := info.Columns[col.Name]
 		if !ok {
 			continue
 		}
-		col.AutoIncrement = info.AutoIncrement
+		col.AutoIncrement = colInfo.AutoIncrement
 		// Only attach an expression to a column the pragma already
 		// flagged as generated, so a stray AS-clause parse can't
 		// mislabel an ordinary column.
-		if col.Generated && info.GeneratedExpr != "" {
-			col.GeneratedExpr = info.GeneratedExpr
+		if col.Generated && colInfo.GeneratedExpr != "" {
+			col.GeneratedExpr = colInfo.GeneratedExpr
 		}
 	}
 }
@@ -1103,10 +1155,18 @@ func buildSQLiteTrigger(ctx context.Context, name, tblName, ddl string) *metadat
 // round-trip and returns them grouped by table name. It is the bulk
 // counterpart of getTableTriggers; per-trigger construction is shared
 // via buildSQLiteTrigger.
+//
+// A trigger's tbl_name holds the table name as spelled in its ON clause,
+// which may differ in case from the table's own name (gh1311). The join
+// back to sqlite_master resolves it to the table's stored spelling, so the
+// map is keyed by the same name as the table metadata.
 func getAllTableTriggers(ctx context.Context, db sqlz.DB) (map[string][]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
-	const q = `SELECT name, tbl_name, COALESCE(sql, '') FROM sqlite_master
-WHERE type = 'trigger' ORDER BY tbl_name, name`
+	const q = `SELECT trg.name, COALESCE(tbl.name, trg.tbl_name), COALESCE(trg.sql, '')
+FROM sqlite_master AS trg
+LEFT JOIN sqlite_master AS tbl
+ ON tbl.name = trg.tbl_name COLLATE NOCASE AND tbl.type IN ('table','view')
+WHERE trg.type = 'trigger' ORDER BY 2, trg.name`
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, errw(err)
@@ -1137,10 +1197,14 @@ WHERE type = 'trigger' ORDER BY tbl_name, name`
 // Trigger.Enabled stays nil; SQLite has no enabled/disabled concept.
 // This per-table function is used by the single-table path (getTableMetadata);
 // the bulk path (getAllTableMetadata) uses getAllTableTriggers instead.
+//
+// The tbl_name match is case-insensitive because tbl_name holds the table
+// name as spelled in the trigger's ON clause, which may differ in case
+// from tblName (gh1311).
 func getTableTriggers(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.Trigger, error) {
 	log := lg.FromContext(ctx)
 	const q = `SELECT name, COALESCE(sql, '') FROM sqlite_master
-WHERE type = 'trigger' AND tbl_name = ? ORDER BY name`
+WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE ORDER BY name`
 	rows, err := db.QueryContext(ctx, q, tblName)
 	if err != nil {
 		return nil, errw(err)

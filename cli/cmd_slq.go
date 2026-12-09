@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -148,38 +149,49 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 ) error {
 	qc := run.NewQueryContext(ru, mArgs)
 
-	slq, err := preprocessUserSLQ(ctx, ru, ru.Args)
+	slq, err := buildSLQ(ru.Args)
 	if err != nil {
+		return err
+	}
+
+	// Check the query before running it, so that a syntax error or an
+	// unknown handle fails before the query opens any source. With
+	// --src.schema, determineSources has already opened the active source
+	// read-only, to check the schema.
+	if err = libsq.CheckSLQ(ctx, qc, slq); err != nil {
 		return err
 	}
 
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
-	// Open destGrip read-write. It lands in the Grips cache under the RW
-	// key (handle + ModeReadWrite).
-	destGrip, err := ru.Grips.Open(ctx, destSrc, driver.ModeReadWrite)
+	// Pipeline sources are read-only, except a source that shares destSrc's
+	// handle (a self-insert, e.g. `sq '@h.t1' --insert @h.t2`): that one is
+	// opened read-write via WriteHandle, so that it and the destination share
+	// one cached grip instead of opening a conflicting second connection
+	// (DuckDB rejects concurrent read-only + read-write of one file, gh
+	// #779). Sources with other handles stay read-only, so inserting from a
+	// read-only source works.
+	//
+	// The self-insert source is opened before the query runs, so a
+	// self-insert from a SQLite file that doesn't exist creates the file
+	// even if the query then fails. That's deliberate: the source is the
+	// destination, and a destination open creates a missing file, which
+	// lets a query that names no table seed a new database.
+	qc.AccessMode = driver.ModeReadOnly
+	qc.WriteHandle = destSrc.Handle
+
+	// Note: We don't need to worry about closing the grips because they are
+	// closed by ru.Grips.Close, which is invoked by ru.Close, and ru is
+	// closed further up the stack.
+	openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
 	if err != nil {
 		return err
 	}
 
-	// Pipeline sources are read-only, except a source that shares destSrc's
-	// handle (a self-insert, e.g. `sq '@h.t1' --insert @h.t2`): that one is
-	// opened read-write via WriteHandle so it reuses destGrip instead of
-	// opening a conflicting second connection (DuckDB rejects concurrent
-	// read-only + read-write of one file, gh #779). Sources with other
-	// handles stay read-only, so inserting from a read-only source works.
-	qc.AccessMode = driver.ModeReadOnly
-	qc.WriteHandle = destSrc.Handle
-
-	// Note: We don't need to worry about closing fromConn and
-	// destConn because they are closed by databases.Close, which
-	// is invoked by ru.Close, and ru is closed further up the
-	// stack.
-
-	inserter := libsq.NewDBWriter(
+	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
-		destGrip,
+		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
 		libsq.DBWriterCreateTableIfNotExistsHook(destTbl),
@@ -203,13 +215,50 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }
 
+// newInsertDestOpener returns the func that an --insert writer calls to
+// open destSrc read-write (see libsq.NewLazyDBWriter). The grip lands in
+// the Grips cache under the RW key (handle + ModeReadWrite).
+//
+// Opening an embedded SQL destination (SQLite, DuckDB: its driver is
+// IsEmbeddedSQL) whose file doesn't exist creates the database file, unless
+// its location makes the open read-only. So such a destination is opened
+// lazily, only once the query's first row has been scanned (or the query
+// has returned no rows) without error, so that a query that fails before
+// then doesn't leave an empty database file behind (gh1599). A query that
+// fails on a later row still leaves the file, empty (gh1607).
+//
+// Any other destination is opened now, before the query runs, as it was
+// before gh1599, so that a destination that can't be opened fails before a
+// query that writes to its source, such as "UPDATE ... RETURNING", has run.
+func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
+	func(ctx context.Context) (driver.Grip, error), error,
+) {
+	drvr, err := grips.DriverFor(destSrc.Type)
+	if err != nil {
+		return nil, err
+	}
+
+	openDest := func(ctx context.Context) (driver.Grip, error) {
+		return grips.Open(ctx, destSrc, driver.ModeReadWrite)
+	}
+	if drvr.DriverMetadata().IsEmbeddedSQL {
+		return openDest, nil
+	}
+
+	destGrip, err := openDest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
+}
+
 // execSLQPrint executes the SLQ query, and prints output to writer.
 func execSLQPrint(ctx context.Context, ru *run.Run, mArgs map[string]string) error {
 	qc := run.NewQueryContext(ru, mArgs)
 	// Printing a query never writes to a source: open read-only.
 	qc.AccessMode = driver.ModeReadOnly
 
-	slq, err := preprocessUserSLQ(ctx, ru, ru.Args)
+	slq, err := buildSLQ(ru.Args)
 	if err != nil {
 		return err
 	}
@@ -249,7 +298,7 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 		)
 	}
 
-	slq, err := preprocessUserSLQ(ctx, ru, ru.Args)
+	slq, err := buildSLQ(ru.Args)
 	if err != nil {
 		return err
 	}
@@ -285,122 +334,33 @@ func renderSQLSupportsFormat(fm format.Format) bool {
 	}
 }
 
-// preprocessUserSLQ does a bit of validation and munging on the
-// SLQ input (provided in args), returning the SLQ query. This
-// function is something of a hangover from the early days of
-// sq and may need to be rethought.
-//
-// If there's piped input but no query args, the first table
-// from the pipe source becomes the query. Invoked like this:
-//
-//	$ cat something.csv | sq
-//
-// The query effectively becomes:
-//
-//	$ cat something.csv | sq @stdin.data
-//
-// For non-monotable sources, the first table is used:
-//
-//	$ cat something.xlsx | sq @stdin.sheet1
-func preprocessUserSLQ(ctx context.Context, ru *run.Run, args []string) (string, error) {
-	log, reg, coll := lg.FromContext(ctx), ru.DriverRegistry, ru.Config.Collection
-	activeSrc := coll.Active()
-
-	if len(args) == 0 {
-		// Special handling for the case where no args are supplied
-		// but sq is receiving pipe input. Let's say the user does this:
-		//
-		//  $ cat something.csv | sq  # query becomes "@stdin.data"
-		//
-		// REVISIT: It's not clear that this is even reachable any more?
-		// Plus, it's a bit ugly in general. Was the code already changed
-		// to force providing at least one query arg?
-		if activeSrc == nil {
-			// Piped input would result in an active @stdin src. We don't
-			// have that; we don't have any active src.
-			return "", errz.New(msgEmptyQueryString)
-		}
-
-		if activeSrc.Handle != source.StdinHandle {
-			// It's not piped input.
-			return "", errz.New(msgEmptyQueryString)
-		}
-
-		// We know for sure that we've got pipe input
-		drvr, err := reg.DriverFor(activeSrc.Type)
-		if err != nil {
-			return "", err
-		}
-
-		tblName := source.MonotableName
-		if !drvr.DriverMetadata().Monotable {
-			// This isn't a monotable src, so we can't
-			// just select @stdin.data. Instead we'll select
-			// the first table name, as found in the source meta.
-
-			db, sqlDrvr, err := ru.DB(ctx, activeSrc, driver.ModeReadOnly)
-			if err != nil {
-				return "", err
-			}
-
-			tables, err := sqlDrvr.ListTableNames(ctx, db, "", true, true)
-			if err != nil {
-				return "", err
-			}
-
-			if len(tables) == 0 {
-				return "", errz.New(msgSrcNoData)
-			}
-
-			tblName = tables[0]
-			if tblName == "" {
-				return "", errz.New(msgSrcEmptyTableName)
-			}
-
-			log.Debug("Using first table name from document source metadata as table selector",
-				lga.Src, activeSrc, lga.Table, tblName)
-		}
-
-		selector := source.StdinHandle + "." + tblName
-		log.Debug("Added selector to argument-less piped query",
-			lga.Handle, source.StdinHandle, "selector", selector)
-
-		return selector, nil
-	}
-
-	// We have at least one query arg
+// buildSLQ returns the SLQ query in args, the query args of the slq
+// command. It trims each arg and joins them with ast.JoinQueryArgs. It
+// returns an error if the query is empty: every arg is empty or whitespace,
+// or the query is only comments. Checking the query's source handles is
+// left to libsq, which parses the query.
+func buildSLQ(args []string) (string, error) {
+	// Trim each arg, but keep the empty ones: ast.JoinQueryArgs joins the
+	// args, usually with spaces, and an empty arg between the pieces of a
+	// quoted literal, as in sq '"a' '' 'b"', still adds a space to the
+	// literal. If every arg is empty, as in sq '' or sq '   ', the query is
+	// empty.
+	trimmed := make([]string, len(args))
+	var nonEmpty bool
 	for i, arg := range args {
-		args[i] = strings.TrimSpace(arg)
+		trimmed[i] = strings.TrimSpace(arg)
+		nonEmpty = nonEmpty || trimmed[i] != ""
+	}
+	if !nonEmpty {
+		return "", errz.New(msgEmptyQueryString)
 	}
 
-	start := strings.TrimSpace(args[0])
-	parts := strings.Split(start, " ")
-
-	if parts[0][0] == '@' {
-		// The query starts with a handle, e.g. sq '@my | .person'.
-		// Let's perform some basic checks on it.
-
-		// We split on . because both @my1.person and @my1 need to be checked.
-		dsParts := strings.Split(parts[0], ".")
-
-		handle := dsParts[0]
-		if len(handle) < 2 {
-			// handle name is too short
-			return "", errz.Errorf("invalid data source: %s", handle)
-		}
-
-		// Check that the handle actual exists
-		_, err := coll.Get(handle)
-		if err != nil {
-			return "", err
-		}
-
-		// All is good, return the query.
-		query := strings.Join(args, " ")
-		return query, nil
+	query := ast.JoinQueryArgs(trimmed)
+	if ast.IsBlank(query) {
+		// The query is only comments, as in sq '# a note'.
+		return "", errz.New(msgEmptyQueryString)
 	}
 
-	query := strings.Join(args, " ")
 	return query, nil
 }
 

@@ -42,6 +42,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Bytes:
 		return "BYTEA"
+	case kind.UUID:
+		return "UUID"
 	}
 }
 
@@ -57,6 +59,7 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 	kind.Date:     "DEFAULT 'epoch'::date",
 	kind.Time:     "DEFAULT '00:00:00'::time",
 	kind.Bytes:    "DEFAULT ''::bytea",
+	kind.UUID:     "DEFAULT '00000000-0000-0000-0000-000000000000'",
 	kind.Unknown:  `DEFAULT ''`,
 }
 

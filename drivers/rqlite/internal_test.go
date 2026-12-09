@@ -100,6 +100,7 @@ func TestDBTypeForKind(t *testing.T) {
 		kind.Datetime: "DATETIME",
 		kind.Date:     "DATE",
 		kind.Time:     "TIME",
+		kind.UUID:     "UUID TEXT",
 		kind.Unknown:  "TEXT",
 		kind.Null:     "TEXT",
 	}
@@ -117,28 +118,36 @@ func TestKindFromDBTypeName(t *testing.T) {
 	// the common direct matches, the parameterized-suffix stripping, and
 	// the fallback affinity branches.
 	testCases := map[string]kind.Kind{
-		"INTEGER":      kind.Int,
-		"BIGINT":       kind.Int,
-		"TEXT":         kind.Text,
-		"VARCHAR(45)":  kind.Text,
-		"BLOB":         kind.Bytes,
-		"DATETIME":     kind.Datetime,
-		"TIMESTAMP":    kind.Datetime,
-		"DATE":         kind.Date,
-		"TIME":         kind.Time,
-		"BOOLEAN":      kind.Bool,
-		"NUMERIC":      kind.Decimal,
-		"DECIMAL":      kind.Decimal,
-		"REAL":         kind.Float,
-		"FLOAT":        kind.Float,
-		"INT2":         kind.Int,
-		"MEDIUMINT":    kind.Int,
-		"NCHAR":        kind.Text,
-		"DOUBLE":       kind.Float,
-		"someInteger":  kind.Int,  // affinity rule: contains "INT"
-		"someText":     kind.Text, // affinity rule: contains "TEXT"
-		"longCLOB":     kind.Text, // affinity rule: contains "CLOB"
-		"weirdBLOBish": kind.Bytes,
+		"INTEGER":        kind.Int,
+		"BIGINT":         kind.Int,
+		"TEXT":           kind.Text,
+		"VARCHAR(45)":    kind.Text,
+		"BLOB":           kind.Bytes,
+		"DATETIME":       kind.Datetime,
+		"TIMESTAMP":      kind.Datetime,
+		"DATE":           kind.Date,
+		"TIME":           kind.Time,
+		"BOOLEAN":        kind.Bool,
+		"NUMERIC":        kind.Decimal,
+		"DECIMAL":        kind.Decimal,
+		"REAL":           kind.Float,
+		"FLOAT":          kind.Float,
+		"INT2":           kind.Int,
+		"MEDIUMINT":      kind.Int,
+		"NCHAR":          kind.Text,
+		"DOUBLE":         kind.Float,
+		"someInteger":    kind.Int,  // affinity rule: contains "INT"
+		"someText":       kind.Text, // affinity rule: contains "TEXT"
+		"longCLOB":       kind.Text, // affinity rule: contains "CLOB"
+		"weirdBLOBish":   kind.Bytes,
+		"UUID":           kind.UUID,
+		"uuid":           kind.UUID,
+		"UUID TEXT":      kind.UUID,
+		"uuid text":      kind.UUID,
+		"UUID  TEXT":     kind.UUID,
+		"UUID\nTEXT":     kind.UUID,
+		"DECIMAL (10,2)": kind.Decimal,
+		"DATETIME (6)":   kind.Datetime,
 	}
 	for dbType, want := range testCases {
 		t.Run(dbType, func(t *testing.T) {
@@ -828,4 +837,57 @@ func TestParseSemver(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestListTableNames_SqlitePrefix verifies that only SQLite's internal tables,
+// whose names start with "sqlite_", are filtered from the table listing. The
+// filter was NOT LIKE 'sqlite_%', in which "_" matches any character, and
+// LIKE ignores ASCII case, so it also dropped user tables and views such as
+// "sqlite1data", "sqliteXview" and "SQLiteInfo".
+// rqlite speaks SQLite's SQL, so the listing query runs here against an
+// in-memory SQLite database, rather than a shared rqlite server. See #1534.
+func TestListTableNames_SqlitePrefix(t *testing.T) {
+	ctx := context.Background()
+
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	// Each connection to ":memory:" gets its own database, so use only one.
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		// AUTOINCREMENT, plus a row, creates the internal sqlite_sequence
+		// table, which must stay filtered.
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY AUTOINCREMENT)`,
+		`INSERT INTO parent DEFAULT VALUES`,
+		`CREATE TABLE sqlite1data (v INTEGER)`,
+		`CREATE TABLE SQLiteInfo (v INTEGER)`,
+		`CREATE VIEW sqliteXview AS SELECT 1 AS x`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	var seq int
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_sequence'`).Scan(&seq))
+	require.Equal(t, 1, seq, "test setup must create sqlite_sequence, to check that it's filtered")
+
+	d := &driveri{}
+
+	got, err := d.ListTableNames(ctx, db, "", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data", "sqliteXview"}, got)
+
+	got, err = d.ListTableNames(ctx, db, "", true, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data"}, got)
+
+	got, err = d.ListTableNames(ctx, db, "", false, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"sqliteXview"}, got)
+
+	got, err = d.ListTableNames(ctx, db, "main", true, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data", "sqliteXview"}, got)
 }

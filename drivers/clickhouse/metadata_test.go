@@ -102,7 +102,7 @@ func TestKindFromClickHouseType(t *testing.T) {
 		{"DateTime('UTC')", kind.Datetime},     // DateTime with timezone
 
 		// UUID
-		{"UUID", kind.Text},
+		{"UUID", kind.UUID},
 
 		// Decimal
 		{"Decimal(18,4)", kind.Decimal},
@@ -225,7 +225,7 @@ func TestLowCardinalityWrapperStripping(t *testing.T) {
 		{"LowCardinality(Nullable(DateTime))", kind.Datetime, "LowCardinality+Nullable wrapping DateTime"},
 
 		// Edge cases
-		{"LowCardinality(UUID)", kind.Text, "LowCardinality wrapping UUID"},
+		{"LowCardinality(UUID)", kind.UUID, "LowCardinality wrapping UUID"},
 		{"LowCardinality(Bool)", kind.Bool, "LowCardinality wrapping Bool"},
 	}
 
@@ -253,7 +253,7 @@ func TestNullableWrapperStripping(t *testing.T) {
 		{"Nullable(DateTime)", kind.Datetime},
 		{"Nullable(Date)", kind.Date},
 		{"Nullable(Bool)", kind.Bool},
-		{"Nullable(UUID)", kind.Text},
+		{"Nullable(UUID)", kind.UUID},
 	}
 
 	for _, tc := range testCases {
@@ -723,4 +723,201 @@ func TestClickHouse_CheckConstraints(t *testing.T) {
 		}
 	}
 	require.NotNil(t, found2, "chk_price_pos should appear in source-wide metadata")
+}
+
+// TestClickHouse_Layout verifies that a table's sort order and partitioning
+// are reported in its layout, by the per-table and source-wide metadata
+// paths.
+func TestClickHouse_Layout(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	tblKeys := stringz.UniqTableName("layout_keys")
+	tblNoKey := stringz.UniqTableName("layout_nokey")
+	tblMem := stringz.UniqTableName("layout_mem")
+	tblNested := stringz.UniqTableName("layout_nested")
+	tblTuple := stringz.UniqTableName("layout_tuple")
+	tblVersioned := stringz.UniqTableName("layout_versioned")
+	tblKeyword := stringz.UniqTableName("layout_keyword")
+	tblDescExpr := stringz.UniqTableName("layout_desc_expr")
+	tblDescExprDesc := stringz.UniqTableName("layout_desc_expr_desc")
+	tblDirCols := stringz.UniqTableName("layout_dir_cols")
+	tblVersionedDesc := stringz.UniqTableName("layout_versioned_desc")
+	tblParens := stringz.UniqTableName("layout_parens")
+	tblEmptyParens := stringz.UniqTableName("layout_empty_parens")
+
+	// A descending key position needs allow_experimental_reverse_key, which
+	// every ClickHouse version that sq tests against supports.
+	th.ExecSQL(src, "CREATE TABLE "+tblKeys+" (ts DateTime, user_id UInt64, `my col` String, v Int32)"+
+		" ENGINE = MergeTree PARTITION BY toYYYYMM(ts)"+
+		" ORDER BY (user_id, toDate(ts) DESC, `my col`)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblKeys) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblNoKey+" (d Date, s String)"+
+		" ENGINE = MergeTree PARTITION BY (toYear(d), s) ORDER BY tuple()")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblNoKey) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblMem+" (a Int32) ENGINE = Memory")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblMem) })
+
+	// A Nested column's field is a column of its own, data.a.
+	th.ExecSQL(src, "CREATE TABLE "+tblNested+" (data Nested(a UInt32, b UInt32))"+
+		" ENGINE = MergeTree PARTITION BY data.a ORDER BY data.a")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblNested) })
+
+	// A tuple-valued sorting key is a single key position.
+	th.ExecSQL(src, "CREATE TABLE "+tblTuple+" (a UInt32, b UInt32, c UInt32)"+
+		" ENGINE = MergeTree ORDER BY ((a, b) DESC, c)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblTuple) })
+
+	// VersionedCollapsingMergeTree appends its version column to the sorting
+	// key, but not to the ORDER BY clause.
+	th.ExecSQL(src, "CREATE TABLE "+tblVersioned+" (a UInt32, b UInt32, sign Int8, ver UInt32)"+
+		" ENGINE = VersionedCollapsingMergeTree(sign, ver) ORDER BY (a, b DESC)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblVersioned) })
+
+	// A column named like a keyword, TTL, in a key that ClickHouse writes
+	// unwrapped, followed by a real TTL clause.
+	th.ExecSQL(src, "CREATE TABLE "+tblKeyword+" (a UInt32, TTL UInt32)"+
+		" ENGINE = MergeTree ORDER BY a + TTL DESC TTL toDateTime(a) + toIntervalDay(1)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblKeyword) })
+
+	// Columns named DESC and ASC, which ClickHouse writes unquoted, so that
+	// a direction keyword and a column name can look alike.
+	th.ExecSQL(src, "CREATE TABLE "+tblDescExpr+" (a UInt32, `DESC` UInt32)"+
+		" ENGINE = MergeTree ORDER BY a + `DESC`")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblDescExpr) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblDescExprDesc+" (a UInt32, `DESC` UInt32)"+
+		" ENGINE = MergeTree ORDER BY (a + `DESC`) DESC"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblDescExprDesc) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblDirCols+" (`ASC` UInt32, `DESC` UInt32, a UInt32, b UInt32)"+
+		" ENGINE = MergeTree ORDER BY (`ASC` DESC, `DESC`, a - `DESC`, b + `ASC` DESC)"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblDirCols) })
+
+	// A VersionedCollapsingMergeTree whose version column, appended to the
+	// sorting key, is named DESC.
+	th.ExecSQL(src, "CREATE TABLE "+tblVersionedDesc+" (a UInt32, sign Int8, `DESC` UInt32)"+
+		" ENGINE = VersionedCollapsingMergeTree(sign, `DESC`) ORDER BY a DESC"+
+		" SETTINGS allow_experimental_reverse_key = 1")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblVersionedDesc) })
+
+	// ClickHouse 26.11 keeps redundant parentheses around a key: ((a, b)) is
+	// two positions, and (tuple()) is none.
+	th.ExecSQL(src, "CREATE TABLE "+tblParens+" (a UInt32, b UInt32)"+
+		" ENGINE = MergeTree PARTITION BY ((a, b)) ORDER BY ((a, b))")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblParens) })
+
+	th.ExecSQL(src, "CREATE TABLE "+tblEmptyParens+" (sign Int8, `DESC` UInt32)"+
+		" ENGINE = VersionedCollapsingMergeTree(sign, `DESC`) PARTITION BY ((tuple())) ORDER BY ((tuple()))")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblEmptyParens) })
+
+	want := map[string]*metadata.Layout{
+		tblKeys: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "user_id", Direction: metadata.SortAsc},
+				{Expr: "toDate(ts)", Direction: metadata.SortDesc},
+				{Column: "my col", Direction: metadata.SortAsc},
+			},
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Expr: "toYYYYMM(ts)"}},
+			},
+		},
+		tblNoKey: {
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Expr: "toYear(d)"}, {Column: "s"}},
+			},
+		},
+		tblMem: nil,
+		tblNested: {
+			SortOrder: []*metadata.SortKeyPart{{Column: "data.a", Direction: metadata.SortAsc}},
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Column: "data.a"}},
+			},
+		},
+		tblTuple: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Expr: "(a, b)", Direction: metadata.SortDesc},
+				{Column: "c", Direction: metadata.SortAsc},
+			},
+		},
+		tblKeyword: {
+			SortOrder: []*metadata.SortKeyPart{{Expr: "a + TTL", Direction: metadata.SortDesc}},
+		},
+		tblDescExpr: {
+			SortOrder: []*metadata.SortKeyPart{{Expr: "a + DESC", Direction: metadata.SortAsc}},
+		},
+		tblDescExprDesc: {
+			SortOrder: []*metadata.SortKeyPart{{Expr: "a + DESC", Direction: metadata.SortDesc}},
+		},
+		tblDirCols: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "ASC", Direction: metadata.SortDesc},
+				{Column: "DESC", Direction: metadata.SortAsc},
+				{Expr: "a - DESC", Direction: metadata.SortAsc},
+				{Expr: "b + ASC", Direction: metadata.SortDesc},
+			},
+		},
+		tblVersionedDesc: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "a", Direction: metadata.SortDesc},
+				{Column: "DESC", Direction: metadata.SortAsc},
+			},
+		},
+		tblParens: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "a", Direction: metadata.SortAsc},
+				{Column: "b", Direction: metadata.SortAsc},
+			},
+			Partitioning: &metadata.Partitioning{
+				Method: metadata.PartitionValue,
+				Keys:   []*metadata.KeyPart{{Column: "a"}, {Column: "b"}},
+			},
+		},
+		tblEmptyParens: {
+			SortOrder: []*metadata.SortKeyPart{{Column: "DESC", Direction: metadata.SortAsc}},
+		},
+		tblVersioned: {
+			SortOrder: []*metadata.SortKeyPart{
+				{Column: "a", Direction: metadata.SortAsc},
+				{Column: "b", Direction: metadata.SortDesc},
+				{Column: "ver", Direction: metadata.SortAsc},
+			},
+		},
+	}
+
+	grip := th.Open(src)
+	srcMd, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+
+	for tbl, wantLayout := range want {
+		// Per-table path.
+		md, err := grip.TableMetadata(th.Context, tbl)
+		require.NoError(t, err)
+		require.Equal(t, wantLayout, md.Layout, tbl)
+
+		// Source-wide path.
+		srcTbl := srcMd.Table(tbl)
+		require.NotNil(t, srcTbl, tbl)
+		require.Equal(t, wantLayout, srcTbl.Layout, tbl)
+	}
+
+	// A sakila table, created with ORDER BY its id column.
+	md, err := grip.TableMetadata(th.Context, sakila.TblActor)
+	require.NoError(t, err)
+	require.Equal(t, &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
+		{Column: "actor_id", Direction: metadata.SortAsc},
+	}}, md.Layout)
 }

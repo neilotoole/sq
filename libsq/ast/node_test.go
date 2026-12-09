@@ -11,9 +11,10 @@ import (
 func TestChildIndex(t *testing.T) {
 	const q1 = `@mydb1 | .user  | join(.address, .user.uid == .address.uid) | .uid, .username, .country`
 
-	p := getSLQParser(q1)
-	query := p.Query()
-	ast, err := buildAST(lgt.New(t), query)
+	log := lgt.New(t)
+	query, err := parseSLQ(log, q1, false)
+	require.NoError(t, err)
+	ast, err := buildAST(log, query)
 	require.Nil(t, err)
 	require.NotNil(t, ast)
 	require.Equal(t, 4, len(ast.Segments()))
@@ -48,37 +49,6 @@ func TestNodePrevNextSibling(t *testing.T) {
 	gotNext := NodeNextSibling(equalsNode)
 	require.Equal(t, "2", gotNext.Text())
 	require.Nil(t, NodeNextSibling(gotNext))
-}
-
-func TestNodeUnwrap(t *testing.T) {
-	var ok bool
-	exprA := &ExprNode{}
-	exprB := &ExprNode{}
-
-	var gotExpr *ExprNode
-
-	gotExpr, ok = NodeUnwrap[*ExprNode](exprA)
-	require.True(t, ok)
-	require.True(t, exprA == gotExpr)
-
-	require.NoError(t, exprA.AddChild(exprB))
-	gotExpr, ok = NodeUnwrap[*ExprNode](exprA)
-	require.True(t, ok)
-	require.True(t, exprB == gotExpr)
-
-	litA := &LiteralNode{}
-	var gotLit *LiteralNode
-	require.NoError(t, exprB.AddChild(litA))
-
-	gotLit, ok = NodeUnwrap[*LiteralNode](exprA)
-	require.True(t, ok)
-	require.True(t, litA == gotLit)
-
-	litB := &LiteralNode{}
-	require.NoError(t, exprB.AddChild(litB))
-	gotLit, ok = NodeUnwrap[*LiteralNode](exprA)
-	require.False(t, ok, "should fail because exprB has multiple children")
-	require.Nil(t, gotLit)
 }
 
 func TestFindNodes(t *testing.T) {

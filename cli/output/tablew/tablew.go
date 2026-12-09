@@ -67,7 +67,7 @@ func (t *table) renderResultCell(knd kind.Kind, val any) string {
 			return t.pr.Bool.Sprint(val)
 		case kind.Bytes:
 			return t.sprintBytes([]byte(val))
-		case kind.Text:
+		case kind.Text, kind.UUID:
 			return t.pr.String.Sprint(val)
 		default:
 			// Shouldn't happen

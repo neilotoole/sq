@@ -384,6 +384,7 @@ func TestSetScanType(t *testing.T) {
 		{"int", sqlz.RTypeInt64, kind.Int, sqlz.RTypeNullInt64},
 		{"float", sqlz.RTypeFloat64, kind.Float, sqlz.RTypeNullFloat64},
 		{"string", sqlz.RTypeString, kind.Text, sqlz.RTypeNullString},
+		{"uuid_scans_untyped", sqlz.RTypeString, kind.UUID, sqlz.RTypeAny},
 		{"bool", sqlz.RTypeBool, kind.Bool, sqlz.RTypeNullBool},
 		{"time_scantype_datetime_kind", sqlz.RTypeTime, kind.Datetime, rtypeNullTime},
 		{"bytes", sqlz.RTypeBytes, kind.Bytes, sqlz.RTypeBytes},

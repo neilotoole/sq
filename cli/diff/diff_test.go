@@ -1,15 +1,21 @@
 package diff_test
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -98,4 +104,1693 @@ func TestDiff_unsupportedFormat(t *testing.T) {
 			require.Contains(t, err.Error(), "diff does not support output format")
 		})
 	}
+}
+
+// TestDiff_Data_PKAlignScatteredInserts is the end-to-end gate for issue #947.
+// It confirms that sq diff --data, when both tables share an integer primary
+// key, reports exactly one clean "added" line per row that exists in the right
+// table but is absent (at a scattered PK position) in the left table, rather
+// than the positional cascade the pre-#947 code produced.
+//
+// Fixture: the Sakila actor table (actor_id INTEGER PRIMARY KEY, 200 rows).
+// We delete 5 scattered actor_ids from a left-side copy, so the right-side
+// (intact) copy has those 5 rows as scattered inserts.
+func TestDiff_Data_PKAlignScatteredInserts(t *testing.T) {
+	// wantAdded is the count of rows present in the right table but not in
+	// the left table: exactly one per scattered actor_id we delete below.
+	const wantAdded = 5
+
+	th := testh.New(t)
+	srcA := th.Source(sakila.SL3) // writable temp copy of sakila; handle @sakila_sl3
+
+	// Remove 5 scattered rows from the left copy. After this, srcA.actor has
+	// 195 rows, and the intact right copy has 5 extra rows at those scattered
+	// PK positions, mirroring the payment-table scenario from issue #947.
+	th.ExecSQL(srcA, "DELETE FROM actor WHERE actor_id IN (2, 4, 6, 8, 10)")
+	require.Equal(t, int64(sakila.TblActorCount-wantAdded), th.RowCount(srcA, sakila.TblActor))
+
+	// Build the right-side source: an intact copy of the original Sakila
+	// fixture with all 200 actor rows.
+	origPath := proj.Abs(sakila.PathSL3)
+	dstPath := filepath.Join(tu.TempDir(t), "sakila_right.db")
+	require.NoError(t, ioz.CopyFile(dstPath, origPath, true))
+	srcB := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + dstPath,
+	}
+
+	// --unified 0 suppresses context so each diff line is exactly one data row
+	// (no surrounding context), keeping the assertion count unambiguous.
+	// --stop 0 disables truncation.
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*srcA).Add(srcB)
+	err := tr.Exec(
+		"diff", "--data", "--unified", "0", "--stop", "0",
+		srcA.Handle+"."+sakila.TblActor,
+		srcB.Handle+"."+sakila.TblActor,
+	)
+
+	// sq diff exits with code 1 when differences exist; that surfaces as a
+	// non-nil error here.
+	require.Error(t, err, "diff must report differences (exit code 1)")
+	require.Equal(t, 1, errz.ExitCode(err), "sq diff exits 1 when differences exist")
+
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got) // diagnostic: confirms clean adds in test log
+
+	// Count added (+) and removed (-) data lines. Skip the file-header lines
+	// (--- / +++) and hunk-header lines (@@ ... @@).
+	var added, removed int
+	for _, line := range strings.Split(got, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+			// file header line, not a data row
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		}
+	}
+
+	t.Logf("added=%d removed=%d (want added=%d removed=0)", added, removed, wantAdded)
+
+	// The critical assertion: PK-aware diff produces exactly wantAdded "+"
+	// lines, one per scattered insert. The pre-#947 positional alignment
+	// would have cascaded to ~190 diff lines for the same input.
+	require.Equal(t, wantAdded, added,
+		"PK-aware diff must report exactly one added line per scattered insert; "+
+			"positional alignment would cascade to far more diff lines")
+	require.Zero(t, removed,
+		"no rows were removed from the right table; zero removed lines expected")
+}
+
+// TestDiff_Data_PKAlignDefaultContext is the default-context (3 lines) gate for
+// issue #947. Unlike TestDiff_Data_PKAlignScatteredInserts, which pins
+// --unified 0 (hiding the writer's mid-stream single-sided cascade behind the
+// absence of context lines), this test runs with the DEFAULT context so that
+// the unchanged neighbour rows of each scattered insert/delete are rendered.
+//
+// The bug it guards: the text/csv hunk writers pre-render only the non-nil
+// records into per-side buffers, then walk the pairs scanning one line per
+// non-equal pair WITHOUT checking which side is nil. A single-sided pair
+// (added: Rec1()==nil, removed: Rec2()==nil) made the scanner consume the line
+// belonging to a later pair, mislabeling an unchanged neighbour as a deletion
+// or insertion and cascading down the hunk.
+//
+// We assert, for both the text and csv formats:
+//   - ADDED scenario  (right has scattered rows the left lacks): exactly N "+"
+//     lines, ZERO "-" lines, and unchanged neighbours appear as context lines.
+//   - REMOVED scenario (left has scattered rows the right lacks): exactly N "-"
+//     lines, ZERO "+" lines, neighbours as context.
+func TestDiff_Data_PKAlignDefaultContext(t *testing.T) {
+	// Scattered actor_ids, spaced far apart so each forms its own hunk with a
+	// full 3-line context window on each side (no clamping, no hunk overlap).
+	ids := []int{50, 100, 150}
+	const wantN = 3
+
+	for _, format := range []string{"text", "csv"} {
+		format := format
+		t.Run(format, func(t *testing.T) {
+			t.Run("added", func(t *testing.T) {
+				// Modified copy on the LEFT (missing the rows); intact copy on the
+				// RIGHT. The right rows absent from the left are "added".
+				added, removed, ctxLines := runDiffDefaultContext(t, format, ids, false)
+				t.Logf("added=%d removed=%d context=%d (want added=%d removed=0)",
+					added, removed, ctxLines, wantN)
+				require.Equal(t, wantN, added,
+					"PK-aware diff must report exactly one added line per scattered insert")
+				require.Zero(t, removed,
+					"no rows removed; the writer must not mislabel neighbours as deletions")
+				require.Positive(t, ctxLines,
+					"unchanged neighbours must render as context lines, not diff lines")
+			})
+
+			t.Run("removed", func(t *testing.T) {
+				// Intact copy on the LEFT; modified copy (missing the rows) on the
+				// RIGHT. The left rows absent from the right are "removed".
+				added, removed, ctxLines := runDiffDefaultContext(t, format, ids, true)
+				t.Logf("added=%d removed=%d context=%d (want removed=%d added=0)",
+					added, removed, ctxLines, wantN)
+				require.Equal(t, wantN, removed,
+					"PK-aware diff must report exactly one removed line per scattered delete")
+				require.Zero(t, added,
+					"no rows added; the writer must not mislabel neighbours as insertions")
+				require.Positive(t, ctxLines,
+					"unchanged neighbours must render as context lines, not diff lines")
+			})
+		})
+	}
+}
+
+// runDiffDefaultContext sets up an intact Sakila actor table and a modified
+// copy with the given actor_ids deleted, then runs sq diff --data at the
+// default context with the given output format. If intactLeft is true the
+// intact copy is the left diff operand (so the deleted rows surface as
+// removals); otherwise the modified copy is on the left (deleted rows surface
+// as additions). It returns the count of "+" (added), "-" (removed), and " "
+// (context) data lines, excluding the ---/+++ file headers and @@ hunk headers.
+func runDiffDefaultContext(t *testing.T, format string, ids []int, intactLeft bool,
+) (added, removed, ctxLines int) {
+	t.Helper()
+	th := testh.New(t)
+
+	// modified: writable temp copy of sakila with the scattered rows deleted.
+	srcMod := th.Source(sakila.SL3)
+	idStrs := make([]string, len(ids))
+	for i, id := range ids {
+		idStrs[i] = strconv.Itoa(id)
+	}
+	th.ExecSQL(srcMod, "DELETE FROM actor WHERE actor_id IN ("+strings.Join(idStrs, ", ")+")")
+	require.Equal(t, int64(sakila.TblActorCount-len(ids)), th.RowCount(srcMod, sakila.TblActor))
+
+	// intact: fresh untouched copy of the sakila fixture (all 200 actor rows).
+	origPath := proj.Abs(sakila.PathSL3)
+	dstPath := filepath.Join(tu.TempDir(t), "sakila_intact.db")
+	require.NoError(t, ioz.CopyFile(dstPath, origPath, true))
+	srcIntact := source.Source{
+		Handle:   "@test_intact",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + dstPath,
+	}
+
+	left, right := srcMod.Handle, srcIntact.Handle
+	if intactLeft {
+		left, right = srcIntact.Handle, srcMod.Handle
+	}
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*srcMod).Add(srcIntact)
+	args := []string{"diff", "--data", "--stop", "0"}
+	if format != "text" {
+		args = append(args, "-f", format)
+	}
+	args = append(args, left+"."+sakila.TblActor, right+"."+sakila.TblActor)
+
+	err := tr.Exec(args...)
+	require.Error(t, err, "diff must report differences (exit code 1)")
+	require.Equal(t, 1, errz.ExitCode(err), "sq diff exits 1 when differences exist")
+
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+
+	for _, line := range strings.Split(got, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+			// file header line, not a data row
+		case strings.HasPrefix(line, "@@"):
+			// hunk header line, not a data row
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		case strings.HasPrefix(line, " "):
+			ctxLines++
+		}
+	}
+	return added, removed, ctxLines
+}
+
+// TestDiff_Data_PKAlignChangedAdjacent is the gate for the residual #947 writer
+// bug where a CHANGED row that is adjacent (in PK order, same differing run) to
+// an ADDED or REMOVED row had one of its diff lines silently dropped.
+//
+// The pre-fix text/csv writers rendered a contiguous run of differing pairs with
+// TWO break-on-nil loops (a deletion loop emitting Rec1 lines and an insertion
+// loop emitting Rec2 lines), then advanced the outer index by max(j,k)-1. When a
+// single-sided pair (added: Rec1()==nil, removed: Rec2()==nil) preceded a changed
+// pair in the same run, the corresponding loop broke at the single-sided pair and
+// never reached the changed pair's line, and the index jump skipped it:
+//
+//   - changed adjacent to ADDED   → the changed row's "-old" line was dropped.
+//   - changed adjacent to REMOVED → the changed row's "+new" line was dropped.
+//
+// We build a copied actor table where actor_id K is single-sided (deleted from
+// one side) and the adjacent actor_id K+1 is changed (a non-key column set to a
+// distinct sentinel on each side). We then assert the rendered diff contains BOTH
+// the changed row's "-old" line (left sentinel) AND its "+new" line (right
+// sentinel), for text AND csv.
+func TestDiff_Data_PKAlignChangedAdjacent(t *testing.T) {
+	const (
+		k        = 50 // single-sided actor_id (added/removed)
+		changeID = 51 // adjacent changed actor_id (k+1)
+		leftSent = "LEFTSENT"
+		rightSnt = "RIGHTSENT"
+	)
+
+	for _, format := range []string{"text", "csv"} {
+		format := format
+		t.Run(format, func(t *testing.T) {
+			t.Run("added", func(t *testing.T) {
+				// Modified copy on the LEFT: actor_id k deleted (so it surfaces as
+				// "added" relative to the left), and the adjacent changed row set to
+				// the left sentinel. Intact copy on the RIGHT with the right sentinel.
+				got := runDiffChangedAdjacent(t, format,
+					func(th *testh.Helper, left, right *source.Source) {
+						th.ExecSQL(left, fmt.Sprintf(
+							"DELETE FROM actor WHERE actor_id = %d", k,
+						))
+						th.ExecSQL(left, fmt.Sprintf(
+							"UPDATE actor SET first_name = '%s' WHERE actor_id = %d", leftSent, changeID,
+						))
+						th.ExecSQL(right, fmt.Sprintf(
+							"UPDATE actor SET first_name = '%s' WHERE actor_id = %d", rightSnt, changeID,
+						))
+					})
+
+				requireHasDiffLine(t, got, "-", leftSent,
+					"changed row's -old line (adjacent to an added row) must not be dropped")
+				requireHasDiffLine(t, got, "+", rightSnt,
+					"changed row's +new line must be present")
+			})
+
+			t.Run("removed", func(t *testing.T) {
+				// Intact copy on the LEFT with the left sentinel. Modified copy on the
+				// RIGHT: actor_id k deleted (so it surfaces as "removed"), adjacent
+				// changed row set to the right sentinel.
+				got := runDiffChangedAdjacent(t, format,
+					func(th *testh.Helper, left, right *source.Source) {
+						th.ExecSQL(right, fmt.Sprintf(
+							"DELETE FROM actor WHERE actor_id = %d", k,
+						))
+						th.ExecSQL(right, fmt.Sprintf(
+							"UPDATE actor SET first_name = '%s' WHERE actor_id = %d", rightSnt, changeID,
+						))
+						th.ExecSQL(left, fmt.Sprintf(
+							"UPDATE actor SET first_name = '%s' WHERE actor_id = %d", leftSent, changeID,
+						))
+					})
+
+				requireHasDiffLine(t, got, "-", leftSent,
+					"changed row's -old line must be present")
+				requireHasDiffLine(t, got, "+", rightSnt,
+					"changed row's +new line (adjacent to a removed row) must not be dropped")
+			})
+		})
+	}
+}
+
+// runDiffChangedAdjacent sets up two writable copies of the Sakila actor table
+// (left @test_left, right @test_right), applies mutate to them, then runs
+// sq diff --data at the default context with the given format and returns the
+// rendered output.
+func runDiffChangedAdjacent(t *testing.T, format string,
+	mutate func(th *testh.Helper, left, right *source.Source),
+) string {
+	t.Helper()
+	th := testh.New(t)
+
+	srcLeft := th.Source(sakila.SL3) // writable temp copy
+
+	// Build a second writable copy for the right operand.
+	origPath := proj.Abs(sakila.PathSL3)
+	dstPath := filepath.Join(tu.TempDir(t), "sakila_right.db")
+	require.NoError(t, ioz.CopyFile(dstPath, origPath, true))
+	srcRight := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + dstPath,
+	}
+
+	mutate(th, srcLeft, &srcRight)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*srcLeft).Add(srcRight)
+	args := []string{"diff", "--data", "--stop", "0"}
+	if format != "text" {
+		args = append(args, "-f", format)
+	}
+	args = append(args, srcLeft.Handle+"."+sakila.TblActor, srcRight.Handle+"."+sakila.TblActor)
+
+	err := tr.Exec(args...)
+	require.Error(t, err, "diff must report differences (exit code 1)")
+	require.Equal(t, 1, errz.ExitCode(err), "sq diff exits 1 when differences exist")
+
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+	return got
+}
+
+// TestDiff_Data_PKAlignDifferentOrdinal is the cross-table PK ordinal regression
+// test. It verifies that sq diff --data correctly aligns rows by PK when the PK
+// column sits at different ordinal positions in the two tables.
+//
+//	left:  CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)  -- id at index 0
+//	right: CREATE TABLE t (name TEXT, id INTEGER PRIMARY KEY)  -- id at index 1
+//
+// Pre-fix, collateByKey resolved PK column indexes from rs1 (left) only, then
+// applied those same indexes to both sides. On the right table, index 0 is the
+// name TEXT column, not id. compareIntKey cast rec2[0] to int64, got a string,
+// and returned "PK value at index 0 in right record is string, want int64" →
+// exit 2. Post-fix, keyIdxs are resolved independently per side (keyIdxs1=[0],
+// keyIdxs2=[1]), so rec2[1] (the id column) is read correctly.
+//
+// With all three rows present on both sides, the PK merge pairs each id with
+// its counterpart. Because the column order differs, record.Equal compares
+// [id,name] vs [name,id] positionally and marks each pair as "changed" (not
+// equal), so the diff exits 1 (differences exist), not 0. The critical
+// assertion is that exit code is 1, NOT 2.
+func TestDiff_Data_PKAlignDifferentOrdinal(t *testing.T) {
+	const tbl = "t"
+
+	th := testh.New(t)
+
+	leftPath := filepath.Join(tu.TempDir(t), "left_ordinal.db")
+	rightPath := filepath.Join(tu.TempDir(t), "right_ordinal.db")
+
+	srcLeft := source.Source{
+		Handle:   "@test_left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + leftPath,
+	}
+	srcRight := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + rightPath,
+	}
+
+	// Left: id at column index 0.
+	th.ExecSQL(&srcLeft, `CREATE TABLE "t" ("id" INTEGER PRIMARY KEY, "name" TEXT)`)
+	th.ExecSQL(&srcLeft, `INSERT INTO "t" VALUES (1,'alice'), (2,'bob'), (3,'carol')`)
+
+	// Right: id at column index 1 (name comes first).
+	th.ExecSQL(&srcRight, `CREATE TABLE "t" ("name" TEXT, "id" INTEGER PRIMARY KEY)`)
+	th.ExecSQL(&srcRight, `INSERT INTO "t" VALUES ('alice',1), ('bob',2), ('carol',3)`)
+
+	// --unified 0 suppresses context so each diff line is exactly one data row.
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	err := tr.Exec(
+		"diff", "--data", "--unified", "0", "--stop", "0",
+		srcLeft.Handle+"."+tbl,
+		srcRight.Handle+"."+tbl,
+	)
+
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+
+	// The tables differ (column order makes each row appear changed), so exit 1.
+	// Pre-fix this would be exit 2 ("PK value ... is string, want int64").
+	require.Error(t, err, "diff must report differences (column order makes rows appear changed)")
+	require.Equal(t, 1, errz.ExitCode(err),
+		"exit 2 means the PK index bug is still present; post-fix must exit 1")
+
+	// Count added (+) and removed (-) data lines. With all three rows paired by
+	// PK (same id values on both sides), there must be zero "added" and zero
+	// "removed" lines. Each changed pair produces one "-" and one "+", so
+	// added_diff_lines == removed_diff_lines == 3.
+	var added, removed int
+	for _, line := range strings.Split(got, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+			// file header line
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		}
+	}
+	t.Logf("added=%d removed=%d (want added==removed==3, no single-sided pairs)", added, removed)
+	require.Equal(t, 3, added,
+		"each of the 3 changed pairs produces one + line; pre-fix exit 2 produces zero lines")
+	require.Equal(t, 3, removed,
+		"each of the 3 changed pairs produces one - line; miskeyed alignment would produce wrong counts")
+	require.Equal(t, added, removed,
+		"no rows are missing on either side: added and removed line counts must match")
+}
+
+// requireHasDiffLine asserts that got contains a diff data line beginning with
+// the single-character prefix ("-" or "+") and containing substr, excluding the
+// ---/+++ file-header lines.
+func requireHasDiffLine(t *testing.T, got, prefix, substr, msg string) {
+	t.Helper()
+	header := prefix + prefix + prefix // "---" or "+++"
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, header) {
+			continue // file header line, not a data row
+		}
+		if strings.HasPrefix(line, prefix) && strings.Contains(line, substr) {
+			return
+		}
+	}
+	t.Fatalf("%s: no %q data line containing %q found in diff output:\n%s", msg, prefix, substr, got)
+}
+
+// TestDiff_Data_PKAlignSpecialCharPK is an integration gate for the D-2A/D-2B
+// bug class: dataQuery formerly emitted `.name` (unquoted) for PK column
+// selectors, which broke when the PK column name contained an SLQ operator
+// character (e.g., `+`). The fix always emits `."name"` (double-quoted).
+//
+// This test creates two SQLite tables whose INTEGER PRIMARY KEY column is
+// named `my+id`, a name that causes `order_by(.my+id)` to be mis-parsed
+// by the SLQ engine as `.my` with ascending direction (D-2A) or to abort with
+// a syntax error (D-2B), depending on whether a column named `my` exists.
+// Post-fix, `order_by(."my+id")` is emitted, the SLQ lexer recognises the
+// quoted NAME token, and the diff engine correctly aligns rows by their PK.
+func TestDiff_Data_PKAlignSpecialCharPK(t *testing.T) {
+	const tbl = "items"
+
+	th := testh.New(t)
+
+	// Create two fresh SQLite databases with a table whose PK column name
+	// contains '+', the SLQ sort-direction operator.
+	leftPath := filepath.Join(tu.TempDir(t), "left.db")
+	rightPath := filepath.Join(tu.TempDir(t), "right.db")
+
+	srcLeft := source.Source{
+		Handle:   "@test_left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + leftPath,
+	}
+	srcRight := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + rightPath,
+	}
+
+	// Create the table on both sides with a PK column named "my+id".
+	const createDDL = `CREATE TABLE "items" ("my+id" INTEGER PRIMARY KEY, val TEXT)`
+	th.ExecSQL(&srcLeft, createDDL)
+	th.ExecSQL(&srcRight, createDDL)
+
+	// Left: rows 1, 3, 4 (missing row 2).
+	th.ExecSQL(&srcLeft, `INSERT INTO "items" VALUES (1,'a'), (3,'c'), (4,'d')`)
+	// Right: rows 1, 2, 3, 4 (row 2 is the scattered-insert that should appear as "added").
+	th.ExecSQL(&srcRight, `INSERT INTO "items" VALUES (1,'a'), (2,'b'), (3,'c'), (4,'d')`)
+
+	// --unified 0 suppresses context rows so each diff line is exactly one data
+	// row, keeping the assertion count unambiguous.
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	err := tr.Exec(
+		"diff", "--data", "--unified", "0", "--stop", "0",
+		srcLeft.Handle+"."+tbl,
+		srcRight.Handle+"."+tbl,
+	)
+
+	require.Error(t, err, "diff must report differences (exit code 1)")
+	require.Equal(t, 1, errz.ExitCode(err),
+		"sq diff exits 1 when differences exist; exit 2 indicates a query error "+
+			"(likely a misquoted order_by selector)")
+
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+
+	var added, removed int
+	for _, line := range strings.Split(got, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+			// file header: skip
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		}
+	}
+
+	t.Logf("added=%d removed=%d (want added=1 removed=0)", added, removed)
+	require.Equal(t, 1, added,
+		"PK-aware diff must report exactly one added row for the scattered PK value; "+
+			"a misquoted selector silently misaligns rows or aborts with exit 2")
+	require.Zero(t, removed,
+		"no rows were removed from the right table; zero removed lines expected")
+}
+
+// TestDiff_Data_NullablePKFallsBack verifies that a table whose integer
+// primary key can hold NULL falls back to positional alignment instead of
+// aborting. SQLite allows NULL in a primary key column that isn't the rowid
+// alias, such as "id INT PRIMARY KEY". Key-aware merging can't order or compare
+// a NULL key, so before the fix the diff failed with exit code 2 ("PK value
+// ... is <nil>, want int64").
+//
+// The complementary case, an "INTEGER PRIMARY KEY" rowid alias without an
+// explicit NOT NULL still getting key-aware alignment, is covered by
+// TestDiff_Data_PKAlignSpecialCharPK.
+func TestDiff_Data_NullablePKFallsBack(t *testing.T) {
+	const tbl = "items"
+
+	th := testh.New(t)
+	srcLeft := source.Source{
+		Handle:   "@test_left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+	}
+	srcRight := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+	}
+
+	const createDDL = `CREATE TABLE "items" (id INT PRIMARY KEY, val TEXT)`
+	th.ExecSQL(&srcLeft, createDDL)
+	th.ExecSQL(&srcRight, createDDL)
+	th.ExecSQL(&srcLeft, `INSERT INTO "items" VALUES (1,'a'), (NULL,'z'), (3,'c')`)
+	th.ExecSQL(&srcRight, `INSERT INTO "items" VALUES (1,'a'), (2,'b'), (3,'c')`)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	err := tr.Exec(
+		"diff", "--data", "--stop", "0",
+		srcLeft.Handle+"."+tbl,
+		srcRight.Handle+"."+tbl,
+	)
+
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+
+	require.Error(t, err, "diff must report differences (exit code 1)")
+	require.Equal(t, 1, errz.ExitCode(err),
+		"sq diff exits 1 when differences exist; exit 2 means the diff aborted")
+	require.Contains(t, got, "rows aligned by position",
+		"a nullable primary key must fall back to positional alignment")
+}
+
+// runSQLiteDiff creates the table t in two fresh SQLite databases, using
+// ddlLeft and ddlRight, fills each with its insert statement, and runs
+// "sq diff --data" on the two tables with the extra args. It returns the
+// output and the error from the run.
+func runSQLiteDiff(t *testing.T, ddlLeft, ddlRight, insertLeft, insertRight string,
+	args ...string,
+) (string, error) {
+	t.Helper()
+
+	th := testh.New(t)
+	srcLeft := source.Source{
+		Handle:   "@test_left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+	}
+	srcRight := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+	}
+	th.ExecSQL(&srcLeft, ddlLeft)
+	th.ExecSQL(&srcRight, ddlRight)
+	th.ExecSQL(&srcLeft, insertLeft)
+	th.ExecSQL(&srcRight, insertRight)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	cmdArgs := append([]string{"diff", "--data"}, args...)
+	cmdArgs = append(cmdArgs, srcLeft.Handle+".t", srcRight.Handle+".t")
+	err := tr.Exec(cmdArgs...)
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+	return got, err
+}
+
+// diffDataLines returns the "+" and "-" data lines of a diff, excluding the
+// ---/+++ file header lines.
+func diffDataLines(got string) []string {
+	var lines []string
+	for _, line := range strings.Split(got, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+		case strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-"):
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// TestDiff_Data_PKAlignSortsRows verifies that the key-aware path really sorts
+// the rows of each side by key. The key is an indexed INT NOT NULL PRIMARY
+// KEY, not a rowid alias, so SQLite returns the rows of a plain scan in
+// insertion order, and each side inserts its rows in a different order. If
+// the ORDER BY were dropped or ineffective, the merge would read unsorted
+// rows and report rows that are in both tables as added and removed. The key
+// column name has a space in it, which must survive the SLQ order_by.
+func TestDiff_Data_PKAlignSortsRows(t *testing.T) {
+	const ddl = `CREATE TABLE t ("my id" INT NOT NULL PRIMARY KEY, val TEXT)`
+	got, err := runSQLiteDiff(t, ddl, ddl,
+		`INSERT INTO t VALUES (3,'c'), (1,'a'), (4,'d')`,
+		`INSERT INTO t VALUES (4,'d'), (2,'b'), (1,'a'), (3,'c')`,
+		"--unified", "0", "--stop", "0", "--format", "csv",
+	)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.NotContains(t, got, "rows aligned by position")
+	require.Equal(t, []string{"+2,b"}, diffDataLines(got))
+}
+
+// TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name
+// contains `"` or `\` falls back to positional alignment. The SLQ order_by
+// that sorts the rows can't carry such a name to the SQL renderer intact, and
+// SQLite treats the mangled, unknown identifier as a string literal, so the
+// rows arrived unsorted and the diff reported rows that are in both tables as
+// added and removed: here "+1,x", "+2,x" and "-1,x", where only "+2,x" is
+// right. SQLite also permits an empty column name, whose selector `.""` SLQ
+// rejects outright, so the diff aborted with exit code 2.
+func TestDiff_Data_PKQuotedNameFallsBack(t *testing.T) {
+	for _, colName := range []string{`"a""b"`, `"a\b"`, `""`} {
+		t.Run(colName, func(t *testing.T) {
+			ddl := `CREATE TABLE t (` + colName + ` INT NOT NULL PRIMARY KEY, val TEXT)`
+			got, err := runSQLiteDiff(t, ddl, ddl,
+				`INSERT INTO t VALUES (3,'x'), (1,'x')`,
+				`INSERT INTO t VALUES (1,'x'), (2,'x'), (3,'x')`,
+				"--unified", "0", "--stop", "0", "--format", "csv",
+			)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Contains(t, got, "rows aligned by position")
+		})
+	}
+}
+
+// TestDiff_Data_PKAlignColumnOrder verifies that two tables with the same
+// composite primary key, but with the key columns in a different table column
+// order, are matched by key. Key columns are matched by name, so neither the
+// table column order nor the order in which the key's columns are declared
+// matters.
+func TestDiff_Data_PKAlignColumnOrder(t *testing.T) {
+	testCases := []struct {
+		name, ddlLeft, ddlRight string
+	}{
+		{
+			name:     "column_order",
+			ddlLeft:  `CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, val TEXT, PRIMARY KEY (a, b))`,
+			ddlRight: `CREATE TABLE t (b INT NOT NULL, a INT NOT NULL, val TEXT, PRIMARY KEY (a, b))`,
+		},
+		{
+			name:     "declared_order",
+			ddlLeft:  `CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, val TEXT, PRIMARY KEY (a, b))`,
+			ddlRight: `CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, val TEXT, PRIMARY KEY (b, a))`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, tc.ddlLeft, tc.ddlRight,
+				`INSERT INTO t (a, b, val) VALUES (1, 1, 'x'), (3, 3, 'x')`,
+				`INSERT INTO t (a, b, val) VALUES (1, 1, 'x'), (2, 2, 'x'), (3, 3, 'x')`,
+				"--unified", "0", "--stop", "0",
+			)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err))
+			require.NotContains(t, got, "rows aligned by position")
+			lines := diffDataLines(got)
+			require.Len(t, lines, 1, "only the inserted key is reported")
+			require.True(t, strings.HasPrefix(lines[0], "+"), lines[0])
+		})
+	}
+}
+
+// TestDiff_Data_PKAlignAllDrivers verifies that key-aware alignment works for
+// each SQL driver, not only SQLite. Each driver's actor table is diffed
+// against a SQLite copy of sakila with 5 scattered actors deleted. Key-aware
+// merging needs both sides to report a matching, non-nullable integer primary
+// key, so this catches a driver that misreports its key metadata (for example,
+// reporting actor_id as nullable) and thereby silently falls back to
+// positional alignment, which cascades.
+//
+// Two drivers currently fall back, for reasons unrelated to the driver's
+// nullability reporting, and are pinned here so that a change in either
+// direction is noticed:
+//
+//   - ClickHouse doesn't report its sort key as a primary key.
+//   - Oracle reports the key column as ACTOR_ID, which doesn't match SQLite's
+//     actor_id; key-aware merging requires identical key column names.
+func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
+	const wantRemoved = 5
+	wantFallback := map[string]bool{sakila.CH: true, sakila.Ora: true}
+
+	for _, handle := range sakila.SQLAll() {
+		t.Run(tu.Name(handle), func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+
+			rightPath := filepath.Join(tu.TempDir(t), "right.db")
+			require.NoError(t, ioz.CopyFile(rightPath, proj.Abs(sakila.PathSL3), true))
+			srcRight := source.Source{
+				Handle:   "@test_right",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + rightPath,
+			}
+			th.ExecSQL(&srcRight, "DELETE FROM actor WHERE actor_id IN (2, 4, 6, 8, 10)")
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src, srcRight)
+			err := tr.Exec(
+				"diff", "--data", "--unified", "0", "--stop", "0",
+				src.Handle+"."+sakila.TblActor,
+				srcRight.Handle+"."+sakila.TblActor,
+			)
+			require.Error(t, err, "diff must report differences (exit code 1)")
+			require.Equal(t, 1, errz.ExitCode(err))
+
+			got := tr.Out.String()
+			fellBack := strings.Contains(got, "rows aligned by position")
+			if wantFallback[handle] {
+				require.True(t, fellBack, "expected positional fallback for %s", handle)
+				return
+			}
+
+			require.False(t, fellBack, "%s must use key-aware alignment; got:\n%s", handle, got)
+			var added, removed int
+			for _, line := range strings.Split(got, "\n") {
+				switch {
+				case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+				case strings.HasPrefix(line, "+"):
+					added++
+				case strings.HasPrefix(line, "-"):
+					removed++
+				}
+			}
+			require.Equal(t, wantRemoved, removed, "one removed line per deleted actor")
+			require.Zero(t, added)
+		})
+	}
+}
+
+// TestDiff_Data_StopTrailer verifies that the --stop trailer appears only when
+// a difference beyond the stop limit actually exists. Previously the trailer
+// was printed whenever the diff stopped reading with rows left over, even if
+// every remaining row was identical, which claimed truncation that hadn't
+// happened. Both alignment paths own their own stop logic, so both are
+// covered: key-aware (integer primary key) and positional (no primary key).
+//
+// Each table pair has exactly 3 differences, the last of which is followed by
+// identical rows, so the diff stops with rows unread when --stop is 3.
+func TestDiff_Data_StopTrailer(t *testing.T) {
+	const trailer = "stopped after"
+
+	testCases := []struct {
+		name       string
+		ddl        string
+		left       string
+		right      string
+		stop       int
+		unified    int
+		wantDiffs  int // data lines (+ or -) expected in the output
+		wantMarker bool
+
+		// wantUnchecked expects the trailer for a look-ahead that reached its
+		// cap without finding a further difference, instead of "more exist".
+		wantUnchecked bool
+	}{
+		{
+			name:  "key_exact",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(3,'c'),(4,'d'),(6,'f'),(7,'g'),(9,'i'),(10,'j')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g'),(8,'h'),(9,'i'),(10,'j')`,
+			stop:  3, wantDiffs: 3, wantMarker: false,
+		},
+		{
+			name:  "key_more",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(3,'c'),(4,'d'),(6,'f'),(7,'g'),(9,'i'),(10,'j')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g'),(8,'h'),(9,'i'),(10,'j')`,
+			stop:  2, wantDiffs: 2, wantMarker: true,
+		},
+		{
+			name:  "positional_exact",
+			ddl:   `CREATE TABLE t (id INTEGER, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g'),(8,'h'),(9,'i'),(10,'j')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'c'),(4,'d'),(5,'E'),(6,'f'),(7,'g'),(8,'H'),(9,'i'),(10,'j')`,
+			stop:  3, wantDiffs: 6, wantMarker: false,
+		},
+		{
+			name:  "positional_more",
+			ddl:   `CREATE TABLE t (id INTEGER, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g'),(8,'h'),(9,'i'),(10,'j')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'c'),(4,'d'),(5,'E'),(6,'f'),(7,'g'),(8,'H'),(9,'i'),(10,'j')`,
+			stop:  2, wantDiffs: 4, wantMarker: true,
+		},
+		// With a nonzero context, a difference right after the last one shown
+		// must not be emitted as if it were a context line: it's a truncated
+		// difference, so the output stops before it, with the trailer.
+		{
+			name:  "key_adjacent_context",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'C'),(4,'d'),(5,'e')`,
+			stop:  1, unified: 1, wantDiffs: 2, wantMarker: true,
+		},
+		{
+			name:  "positional_adjacent_context",
+			ddl:   `CREATE TABLE t (id INTEGER, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'C'),(4,'D'),(5,'e')`,
+			stop:  1, unified: 1, wantDiffs: 2, wantMarker: true,
+		},
+		// The look-ahead reads at most 1,000 rows past the last shown difference.
+		// Here the next difference is 1,198 rows further on, so the diff stops
+		// without finding it, and says the rest wasn't compared.
+		{
+			name:  "key_lookahead_cap",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  bigInsert(nil),
+			right: bigInsert(map[int]string{1: "X", 1200: "X"}),
+			stop:  1, wantDiffs: 2, wantMarker: true, wantUnchecked: true,
+		},
+		{
+			name:  "key_lookahead_found",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  bigInsert(nil),
+			right: bigInsert(map[int]string{1: "X", 500: "X"}),
+			stop:  1, wantDiffs: 2, wantMarker: true,
+		},
+		{
+			name:  "positional_lookahead_cap",
+			ddl:   `CREATE TABLE t (id INTEGER, name TEXT)`,
+			left:  bigInsert(nil),
+			right: bigInsert(map[int]string{1: "X", 1200: "X"}),
+			stop:  1, wantDiffs: 2, wantMarker: true, wantUnchecked: true,
+		},
+		{
+			name:  "key_exact_context",
+			ddl:   `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`,
+			left:  `INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')`,
+			right: `INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'c'),(4,'d'),(5,'e')`,
+			stop:  1, unified: 1, wantDiffs: 2, wantMarker: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			srcLeft := source.Source{
+				Handle:   "@test_left",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+			}
+			srcRight := source.Source{
+				Handle:   "@test_right",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+			}
+			th.ExecSQL(&srcLeft, tc.ddl)
+			th.ExecSQL(&srcRight, tc.ddl)
+			th.ExecSQL(&srcLeft, tc.left)
+			th.ExecSQL(&srcRight, tc.right)
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+			err := tr.Exec(
+				"diff", "--data", "--unified", strconv.Itoa(tc.unified), "--stop", strconv.Itoa(tc.stop),
+				srcLeft.Handle+".t", srcRight.Handle+".t",
+			)
+			require.Error(t, err, "diff must report differences (exit code 1)")
+			require.Equal(t, 1, errz.ExitCode(err))
+
+			got := tr.Out.String()
+			t.Log("diff output:\n" + got)
+
+			var diffLines int
+			for _, line := range strings.Split(got, "\n") {
+				switch {
+				case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+				case strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-"):
+					diffLines++
+				}
+			}
+			require.Equal(t, tc.wantDiffs, diffLines)
+
+			if tc.wantMarker {
+				noun := "differences"
+				if tc.stop == 1 {
+					noun = "difference"
+				}
+				want := fmt.Sprintf("stopped after %d %s; more exist", tc.stop, noun)
+				if tc.wantUnchecked {
+					want = fmt.Sprintf("stopped after %d %s; remaining rows not compared", tc.stop, noun)
+				}
+				require.Contains(t, got, want)
+				require.Equal(t, 1, strings.Count(got, trailer))
+			} else {
+				require.NotContains(t, got, trailer,
+					"no difference beyond the stop limit exists, so nothing was truncated")
+			}
+		})
+	}
+}
+
+// bigInsert returns an INSERT statement for table t(id, name) with ids 1 to
+// 1200, each named "v", except that the ids in changed get the given name.
+func bigInsert(changed map[int]string) string {
+	var sb strings.Builder
+	sb.WriteString("INSERT INTO t VALUES ")
+	for id := 1; id <= 1200; id++ {
+		if id > 1 {
+			sb.WriteString(",")
+		}
+		name := "v"
+		if v, ok := changed[id]; ok {
+			name = v
+		}
+		fmt.Fprintf(&sb, "(%d,'%s')", id, name)
+	}
+	return sb.String()
+}
+
+// TestDiff_Data_MissingTable verifies that a data diff where a table exists on
+// only one side completes, treating the missing table as empty: the existing
+// side's rows are reported as removed (or added). Previously the query for the
+// missing table returned without signaling end-of-data, so the diff blocked
+// forever. That affected table-level diffs naming a missing table, and
+// source-level diffs whenever the two sources' table sets differ, since
+// source-level --data diffs the union of both sides' table names.
+//
+// Each case runs under a timeout so that a regression fails fast rather than
+// hanging the test run.
+func TestDiff_Data_MissingTable(t *testing.T) {
+	const (
+		sharedDDL  = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`
+		onlyDDL    = `CREATE TABLE only_one (id INTEGER PRIMARY KEY, v TEXT)`
+		onlyInsert = `INSERT INTO only_one VALUES (1,'only1'),(2,'only2'),(3,'only3')`
+	)
+
+	testCases := []struct {
+		name      string
+		onlyLeft  bool // only_one exists in left (true) or right (false)
+		args      func(left, right string) []string
+		wantPrefx string // "-" when the rows are only in left, "+" when only in right
+	}{
+		{
+			name:     "table_right_missing",
+			onlyLeft: true,
+			args: func(left, right string) []string {
+				return []string{left + ".only_one", right + ".only_one"}
+			},
+			wantPrefx: "-",
+		},
+		{
+			name:     "table_left_missing",
+			onlyLeft: false,
+			args: func(left, right string) []string {
+				return []string{left + ".only_one", right + ".only_one"}
+			},
+			wantPrefx: "+",
+		},
+		{
+			name:     "source_extra_table",
+			onlyLeft: true,
+			args: func(left, right string) []string {
+				return []string{left, right}
+			},
+			wantPrefx: "-",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			srcLeft := source.Source{
+				Handle:   "@test_left",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+			}
+			srcRight := source.Source{
+				Handle:   "@test_right",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+			}
+			th.ExecSQL(&srcLeft, sharedDDL)
+			th.ExecSQL(&srcRight, sharedDDL)
+			th.ExecSQL(&srcLeft, `INSERT INTO t VALUES (1,'a'),(2,'b')`)
+			th.ExecSQL(&srcRight, `INSERT INTO t VALUES (1,'a'),(2,'b')`)
+			onlySrc := &srcRight
+			if tc.onlyLeft {
+				onlySrc = &srcLeft
+			}
+			th.ExecSQL(onlySrc, onlyDDL)
+			th.ExecSQL(onlySrc, onlyInsert)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcLeft, srcRight)
+			args := append([]string{"diff", "--data", "--stop", "0"}, tc.args(srcLeft.Handle, srcRight.Handle)...)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+
+			got := tr.Out.String()
+			t.Log("diff output:\n" + got)
+
+			require.Error(t, err, "diff must report differences (exit code 1)")
+			require.Equal(t, 1, errz.ExitCode(err))
+			for _, v := range []string{"only1", "only2", "only3"} {
+				requireHasDiffLine(t, got, tc.wantPrefx, v, "row of the one-sided table")
+			}
+			// With one side empty, nothing can cascade, so the positional
+			// fallback note would be noise.
+			require.NotContains(t, got, "rows aligned by position")
+		})
+	}
+}
+
+// TestDiff_Data_HunkHeaderCounts verifies the unified-diff hunk headers that
+// the native text and csv writers emit, against the exact headers GNU diff
+// produces for the same line sequences (one line per row). The expected values
+// were generated with "diff -U<n>" over files with one line per row.
+//
+// With key-aligned diffs, an ADDED pair (Rec1()==nil) contributes zero lines to
+// the left side and one to the right; a REMOVED pair is the inverse. The header
+// must carry per-side counts, and a zero-count range must use the GNU form, in
+// which the start is the line before the (empty) range: inserting after left
+// line 1 is "-1,0", and an empty side is "0,0". Tools such as patch(1) place
+// the change using that start, so an off-by-one there misplaces the row.
+//
+// These cases each produce a single hunk. With multiple hunks, the left start
+// line drifts once the sides have different row counts (a known limitation,
+// tracked separately), so exact headers aren't asserted for that shape.
+func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
+	const tbl = "items"
+
+	testCases := []struct {
+		name        string
+		unified     int
+		leftInsert  string
+		rightInsert string
+		want        []string
+	}{
+		{
+			name:        "pure_insertion",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			want:        []string{"@@ -1,0 +2 @@"},
+		},
+		{
+			name:        "pure_deletion",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(3,'c')`,
+			want:        []string{"@@ -2 +1,0 @@"},
+		},
+		{
+			name:        "insert_at_top",
+			leftInsert:  `INSERT INTO "items" VALUES (2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			want:        []string{"@@ -0,0 +1 @@"},
+		},
+		{
+			name:       "right_empty",
+			leftInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'b')`,
+			want:       []string{"@@ -1,2 +0,0 @@"},
+		},
+		{
+			name:        "changed",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'B'),(3,'c')`,
+			want:        []string{"@@ -2 +2 @@"},
+		},
+		{
+			// A changed row and an added row in one hunk, with context.
+			name:        "mixed_with_context",
+			unified:     1,
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(4,'d')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'a'),(2,'B'),(3,'c'),(4,'d')`,
+			want:        []string{"@@ -1,3 +1,4 @@"},
+		},
+	}
+
+	for _, format := range []string{"text", "csv"} {
+		t.Run(format, func(t *testing.T) {
+			for _, tc := range testCases {
+				t.Run(tc.name, func(t *testing.T) {
+					got := runDiffHunkHeader(t, format, tbl, tc.unified, tc.leftInsert, tc.rightInsert)
+					require.Equal(t, tc.want, parseHunkHeaders(got))
+				})
+			}
+		})
+	}
+}
+
+// runDiffHunkHeader creates two SQLite databases with the given table and
+// insert statements (an empty statement leaves that side's table empty), runs
+// sq diff --data --unified <unified>, and returns the raw diff output. The
+// table is created with an INTEGER PRIMARY KEY so the PK-aware alignment path
+// is exercised.
+func runDiffHunkHeader(t *testing.T, format, tbl string, unified int, leftInsert, rightInsert string) string {
+	t.Helper()
+	th := testh.New(t)
+
+	leftPath := filepath.Join(tu.TempDir(t), "left_hdr.db")
+	rightPath := filepath.Join(tu.TempDir(t), "right_hdr.db")
+
+	srcLeft := source.Source{
+		Handle:   "@test_left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + leftPath,
+	}
+	srcRight := source.Source{
+		Handle:   "@test_right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + rightPath,
+	}
+
+	ddl := fmt.Sprintf(`CREATE TABLE "%s" ("id" INTEGER PRIMARY KEY, "val" TEXT)`, tbl)
+	th.ExecSQL(&srcLeft, ddl)
+	th.ExecSQL(&srcRight, ddl)
+	if leftInsert != "" {
+		th.ExecSQL(&srcLeft, leftInsert)
+	}
+	if rightInsert != "" {
+		th.ExecSQL(&srcRight, rightInsert)
+	}
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	args := []string{"diff", "--data", "--unified", strconv.Itoa(unified), "--stop", "0"}
+	if format != "text" {
+		args = append(args, "-f", format)
+	}
+	args = append(args, srcLeft.Handle+"."+tbl, srcRight.Handle+"."+tbl)
+
+	err := tr.Exec(args...)
+	require.Error(t, err, "diff must report differences (exit code 1)")
+	require.Equal(t, 1, errz.ExitCode(err), "sq diff exits 1 when differences exist")
+
+	got := tr.Out.String()
+	t.Log("diff output:\n" + got)
+	return got
+}
+
+// parseHunkHeaders returns all "@@ ... @@" hunk header lines from a unified
+// diff output.
+func parseHunkHeaders(output string) []string {
+	var headers []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.HasPrefix(line, "@@") {
+			headers = append(headers, line)
+		}
+	}
+	return headers
+}
+
+// TestDiff_Data_QuotedTableNames verifies that diff --data finds tables whose
+// names contain characters that must be escaped in a SLQ quoted selector:
+// `\` and `"`. Each source also holds a decoy table, "path<newline>ame", with
+// identical rows on both sides. If the diff's SLQ query left the backslash in
+// `path\name` unescaped, the SLQ parser would decode `\n` to a newline and
+// diff the decoy instead, reporting no differences. See issue #1487.
+func TestDiff_Data_QuotedTableNames(t *testing.T) {
+	const (
+		tblBackslash = `path\name`
+		tblQuote     = `a"b`
+		tblDecoy     = "path\name"
+	)
+
+	// Create dir before th: cleanups run in reverse order, so dir is removed
+	// only after th has closed the DB files in it. Windows can't delete a
+	// file that is still open.
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+
+	newSrc := func(handle string, val int) source.Source {
+		src := source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		db := th.OpenDB(&src)
+		for _, stmt := range []string{
+			"CREATE TABLE " + stringz.DoubleQuote(tblBackslash) + " (v INTEGER)",
+			"CREATE TABLE " + stringz.DoubleQuote(tblQuote) + " (v INTEGER)",
+			"CREATE TABLE " + stringz.DoubleQuote(tblDecoy) + " (v INTEGER)",
+			fmt.Sprintf("INSERT INTO %s VALUES (%d)", stringz.DoubleQuote(tblBackslash), val),
+			fmt.Sprintf("INSERT INTO %s VALUES (%d)", stringz.DoubleQuote(tblQuote), val+1),
+			"INSERT INTO " + stringz.DoubleQuote(tblDecoy) + " VALUES (0)",
+		} {
+			_, err := db.ExecContext(th.Context, stmt)
+			require.NoError(t, err, stmt)
+		}
+		return src
+	}
+
+	srcA := newSrc("@quoted_a", 10)
+	srcB := newSrc("@quoted_b", 20)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(srcA, srcB)
+	err := tr.Exec("diff", "--data", srcA.Handle, srcB.Handle)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences")
+
+	out := tr.OutString()
+	require.Contains(t, out, "-10\n+20", "table %q not diffed", tblBackslash)
+	require.Contains(t, out, "-11\n+21", "table %q not diffed", tblQuote)
+}
+
+// TestDiff_Source_ListedNotFound verifies that a source diff reports an error
+// (exit 2) when the source metadata lists a table, but the table can't be read
+// as it exists: its data query, or its table metadata, fails as not found.
+// Treating such a table as absent on both sides made the two sides compare
+// equal, so diff reported no differences and exited 0 without comparing the
+// table. See #1498 and #1563.
+//
+// The trigger here is a SQLite view whose underlying table was dropped: the
+// view is listed, but querying it fails with "no such table". That also fails
+// reading the source's metadata, which --overview compares. The original
+// trigger was a quoting bug in the data query (#1497), since fixed.
+func TestDiff_Source_ListedNotFound(t *testing.T) {
+	testCases := []struct {
+		name     string
+		flags    []string
+		wantView bool // the error names the view
+	}{
+		{name: "data", flags: []string{"--data"}, wantView: true},
+		{name: "schema", flags: []string{"--schema"}, wantView: true},
+		{name: "overview", flags: []string{"--overview"}},
+		{name: "default"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range []string{
+					"CREATE TABLE gone (v INTEGER)",
+					"CREATE VIEW broken AS SELECT * FROM gone",
+					"DROP TABLE gone",
+				} {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@listed_a")
+			srcB := newSrc("@listed_b")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle, srcB.Handle)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "listed table not found must not pass as no differences")
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+			require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+			if tc.wantView {
+				require.Contains(t, err.Error(), "broken")
+			}
+		})
+	}
+}
+
+// TestDiff_Table_MissingBothSides verifies that a table diff naming a table
+// that exists in neither source reports an error (exit 2). Previously each
+// side was treated as an empty table, so the diff compared nothing, reported
+// no differences, and exited 0. A table that exists on only one side is still
+// diffed as all removed or all added: see TestDiff_Data_MissingTable. See
+// #1498.
+func TestDiff_Table_MissingBothSides(t *testing.T) {
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "data", flags: []string{"--data"}},
+		{name: "all", flags: []string{"--all"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				th.ExecSQL(&src, "CREATE TABLE t (v INTEGER)")
+				return src
+			}
+
+			srcA := newSrc("@missing_a")
+			srcB := newSrc("@missing_b")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle+".nope", srcB.Handle+".nope")
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "table missing from both sources must not pass as no differences")
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
+			require.Contains(t, err.Error(), "@missing_a.nope")
+			require.Contains(t, err.Error(), "@missing_b.nope")
+		})
+	}
+}
+
+// TestDiff_Table_QueryableWithoutMeta verifies that a table data diff runs the
+// data queries even when neither side has table metadata, as long as the
+// relation can be queried. SQLite's sqlite_schema has no catalog entry of its
+// own, so its table metadata is absent, but it can be queried. A check that
+// the table exists in either source must not stop that diff.
+func TestDiff_Table_QueryableWithoutMeta(t *testing.T) {
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "data", flags: []string{"--data"}},
+		{name: "all", flags: []string{"--all"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle, tbl string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				th.ExecSQL(&src, "CREATE TABLE "+tbl+" (v INTEGER)")
+				return src
+			}
+
+			srcA := newSrc("@nometa_a", "apple")
+			srcB := newSrc("@nometa_b", "banana")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle+".sqlite_schema", srcB.Handle+".sqlite_schema")
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences")
+
+			got := tr.OutString()
+			requireHasDiffLine(t, got, "-", "apple", "left catalog row")
+			requireHasDiffLine(t, got, "+", "banana", "right catalog row")
+		})
+	}
+}
+
+// TestDiff_Table_ListedNotFound verifies that a table diff reports an error
+// when a named table is listed by its source's metadata, but its data query,
+// or its table metadata, fails as not found. Here the left table is a SQLite
+// view whose underlying table was dropped, and the right table exists but is
+// empty. Treating the view as empty would compare two empty sides and report
+// no differences, or in schema mode, report the right table as all added.
+//
+// The view is named "Broken", and is also diffed as "broken" and "BROKEN":
+// SQLite resolves names case-insensitively, so each spelling names the same
+// listed view. See #1498 and #1563.
+func TestDiff_Table_ListedNotFound(t *testing.T) {
+	testCases := []struct {
+		name     string
+		view     string
+		reversed bool     // the view is the right operand
+		flags    []string // nil means --data
+	}{
+		{name: "exact", view: "Broken"},
+		{name: "lower", view: "broken"},
+		{name: "upper", view: "BROKEN"},
+		{name: "lower_reversed", view: "broken", reversed: true},
+		{name: "lower_all", view: "broken", flags: []string{"--all"}},
+		{name: "default", view: "broken", flags: []string{}},
+		{name: "schema", view: "broken", flags: []string{"--schema"}},
+		{name: "schema_reversed", view: "broken", reversed: true, flags: []string{"--schema"}},
+		{name: "counts", view: "broken", flags: []string{"--counts"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@listed_tbl_a",
+				"CREATE TABLE gone (v INTEGER)",
+				"CREATE VIEW Broken AS SELECT * FROM gone",
+				"DROP TABLE gone",
+			)
+			srcB := newSrc("@listed_tbl_b", "CREATE TABLE empty (v INTEGER)")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			viewArg, emptyArg := srcA.Handle+"."+tc.view, srcB.Handle+".empty"
+			flags := tc.flags
+			if flags == nil {
+				flags = []string{"--data"}
+			}
+			args := append([]string{"diff"}, flags...)
+			if tc.reversed {
+				args = append(args, emptyArg, viewArg)
+			} else {
+				args = append(args, viewArg, emptyArg)
+			}
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "listed table not found must not pass as no differences")
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
+			require.Contains(t, err.Error(), viewArg)
+		})
+	}
+}
+
+// TestDiff_Table_BothListedNoMeta verifies that a table diff of two listed
+// tables, neither of whose table metadata can be read, reports that the tables
+// can't be read, rather than that neither source has them. Each side is a
+// SQLite view whose underlying table was dropped: reading its metadata fails
+// as not found, which the metadata cache reports as no metadata. See #1563.
+func TestDiff_Table_BothListedNoMeta(t *testing.T) {
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "counts", flags: []string{"--counts"}},
+		{name: "data", flags: []string{"--data"}},
+		{name: "all", flags: []string{"--all"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range []string{
+					"CREATE TABLE gone (v INTEGER)",
+					"CREATE VIEW broken AS SELECT * FROM gone",
+					"DROP TABLE gone",
+				} {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@nometa_listed_a")
+			srcB := newSrc("@nometa_listed_b")
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, srcA.Handle+".broken", srcB.Handle+".broken")
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+			require.NotContains(t, err.Error(), "not found in either source")
+			require.Contains(t, err.Error(), "matches a table in source metadata")
+		})
+	}
+}
+
+// TestDiff_Table_CaseMismatchExactEngine verifies that, on an engine that
+// resolves a quoted table name exactly, a table diff naming a table that
+// differs from a listed table only in case treats it as missing. Postgres has
+// "actor", but no "ACTOR", so diffing ACTOR against actor shows actor as all
+// added (exit 1), rather than reporting ACTOR as a listed table that can't be
+// read (exit 2). See #1563.
+func TestDiff_Table_CaseMismatchExactEngine(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	testCases := []struct {
+		name  string
+		flags []string
+	}{
+		{name: "default"},
+		{name: "schema", flags: []string{"--schema"}},
+		{name: "data", flags: []string{"--data"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Pg)
+
+			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src)
+			args := append([]string{"diff"}, tc.flags...)
+			args = append(args, src.Handle+".ACTOR", src.Handle+"."+sakila.TblActor)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences: %v", err)
+			require.NotEmpty(t, tr.OutString())
+		})
+	}
+}
+
+// TestDiff_Table_MetaErrorNotCanceled verifies that a table diff whose table
+// metadata can't be read reports that error, rather than only "canceled". A
+// CSV source's table must be named "data", so reading the metadata of "DATA"
+// fails. The two sides' metadata is fetched in parallel, and that failure
+// canceled the other side's fetch, which the metadata cache then kept: the
+// diff's error combined the CSV error with the cancellation, and the CLI
+// printed only "canceled". See #1563.
+func TestDiff_Table_MetaErrorNotCanceled(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+
+	csvPath := filepath.Join(dir, "x.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte("a,b\n1,2\n"), 0o600))
+	src := source.Source{Handle: "@meta_err_csv", Type: drivertype.CSV, Location: csvPath}
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	tr := testrun.New(ctx, t, nil).Hush().Add(src)
+	err := tr.Exec("diff", "--schema", src.Handle+".DATA", src.Handle+".data")
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err)
+	require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error: %v", err)
+	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+	require.Contains(t, err.Error(), "DATA")
+}
+
+// TestDiff_Table_ListedMatchIsASCIIOnly verifies that, when a table diff checks
+// whether a named table is listed by its source, names are matched ignoring
+// case for ASCII letters only. SQLite folds only ASCII case, so a table named
+// with U+212A KELVIN SIGN is distinct from "K", although Unicode case folding
+// equates them. Here the left source has only the Kelvin table, so "K" on the
+// left is absent, and is diffed as empty: the right table's row is reported as
+// added (exit 1), rather than "K" being treated as listed and failing (exit 2).
+func TestDiff_Table_ListedMatchIsASCIIOnly(t *testing.T) {
+	const kelvin = "K"
+
+	testCases := []struct {
+		name     string
+		reversed bool
+		flags    []string // defaults to --data
+		wantPrfx string
+	}{
+		{name: "data", wantPrfx: "+"},
+		{name: "reversed", reversed: true, wantPrfx: "-"},
+		{name: "all", flags: []string{"--all"}, wantPrfx: "+"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) source.Source {
+				src := source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(&src, stmt)
+				}
+				return src
+			}
+
+			srcA := newSrc("@kelvin_a",
+				"CREATE TABLE "+stringz.DoubleQuote(kelvin)+" (v INTEGER)",
+				"INSERT INTO "+stringz.DoubleQuote(kelvin)+" VALUES (2)",
+			)
+			srcB := newSrc("@kelvin_b",
+				"CREATE TABLE K (v INTEGER)",
+				"INSERT INTO K VALUES (1)",
+			)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			flags := tc.flags
+			if flags == nil {
+				flags = []string{"--data"}
+			}
+			args := append([]string{"diff"}, flags...)
+			if tc.reversed {
+				args = append(args, srcB.Handle+".K", srcA.Handle+".K")
+			} else {
+				args = append(args, srcA.Handle+".K", srcB.Handle+".K")
+			}
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+			err := tr.Exec(args...)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences: %v", err)
+			requireHasDiffLine(t, tr.OutString(), tc.wantPrfx, "1", "row of the one-sided table")
+		})
+	}
+}
+
+// TestDiff_Data_SqlitePrefixedTable verifies that a source diff compares a
+// SQLite table whose name starts with "sqlite" plus one more character, such
+// as "sqlite1data". The SQLite driver's table listing filtered internal tables
+// with NOT LIKE 'sqlite_%', in which "_" matches any character, so such a table
+// was never listed: the diff skipped it and reported no differences. See #1534.
+func TestDiff_Data_SqlitePrefixedTable(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+
+	newSrc := func(handle string, val int) source.Source {
+		src := source.Source{
+			Handle:   handle,
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+		}
+		th.ExecSQL(&src, "CREATE TABLE sqlite1data (v INTEGER)")
+		th.ExecSQL(&src, fmt.Sprintf("INSERT INTO sqlite1data VALUES (%d)", val))
+		return src
+	}
+
+	srcA := newSrc("@prefix_a", 1)
+	srcB := newSrc("@prefix_b", 2)
+
+	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	defer cancel()
+
+	tr := testrun.New(ctx, t, nil).Hush().Add(srcA, srcB)
+	err := tr.Exec("diff", "--data", srcA.Handle, srcB.Handle)
+	require.NoError(t, ctx.Err(), "diff must complete, not block")
+	require.Error(t, err, "sqlite1data differs, so diff must report differences")
+	require.Equal(t, 1, errz.ExitCode(err), "should be exit code 1 on differences")
+
+	got := tr.OutString()
+	require.Contains(t, got, srcA.Handle+".sqlite1data")
+	requireHasDiffLine(t, got, "-", "1", "left row of sqlite1data")
+	requireHasDiffLine(t, got, "+", "2", "right row of sqlite1data")
 }

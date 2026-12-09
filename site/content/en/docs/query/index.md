@@ -398,6 +398,16 @@ above would be rendered into SQL like this:
 SELECT "first_name" AS "given_name", "last_name" AS "family_name" FROM "actor"
 ```
 
+The alias must be written right after the column, with no whitespace around the colon:
+
+```shell
+$ sq '.actor | .first_name :given_name'
+sq: syntax error at line 1, col 22: unexpected whitespace before ':'
+
+  .actor | .first_name :given_name
+                       ~
+```
+
 This works for any type of column expression, including functions.
 
 ```shell
@@ -983,6 +993,14 @@ That renders to SQL as:
 SELECT count(*) AS "count" FROM "actor"
 ```
 
+`count()` and `count(*)` are the same as `count`:
+
+```shell
+$ sq '.actor | count(*)'
+count
+200
+```
+
 With an argument, `count(.x)` returns a count of the number of times
 that `.x` is not null in a group.
 
@@ -1001,12 +1019,18 @@ quantity
 
 #### `count_unique`
 
-`count_unique` counts the unique non-null values of a column.
+`count_unique` counts the unique non-null values of a column. It takes exactly one column.
 
 ```shell
 $ sq '.actor | count_unique(.first_name)'
 count_unique(.first_name)
 128
+```
+
+That renders to SQL as:
+
+```sql
+SELECT count(DISTINCT "first_name") AS "count_unique(.first_name)" FROM "actor"
 ```
 
 #### `max`
@@ -1171,7 +1195,7 @@ $ sq '.actor | where(istartswith(.last_name, "mc"))'
 ```
 
 Per-driver implementation mirrors [`icontains`](#icontains); on
-ClickHouse, `startsWithCaseInsensitive()` is used. An empty pattern
+ClickHouse, `startsWith()` over `lower()` of both arguments is used. An empty pattern
 matches every non-NULL row.
 
 #### `endswith`
@@ -1200,7 +1224,7 @@ $ sq '.actor | where(iendswith(.last_name, "son"))'
 ```
 
 Per-driver implementation mirrors [`icontains`](#icontains); on
-ClickHouse, `endsWithCaseInsensitive()` is used. An empty pattern
+ClickHouse, `endsWith()` over `lower()` of both arguments is used. An empty pattern
 matches every non-NULL row.
 
 #### `like`

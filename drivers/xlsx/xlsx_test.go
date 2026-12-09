@@ -1,9 +1,15 @@
 package xlsx_test
 
 import (
+	"archive/zip"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -11,6 +17,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	excelize "github.com/xuri/excelize/v2"
 	"golang.org/x/exp/maps"
 
 	"github.com/neilotoole/sq/cli/testrun"
@@ -23,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
@@ -119,9 +127,24 @@ func TestSakila_query_cmd(t *testing.T) {
 	}
 }
 
+// TestOpenFileFormats verifies that each Excel format variant in
+// testdata/file_formats opens, and that its actor sheet holds the same data
+// as the canonical sakila.xlsx fixture. The variants are trimmed to the actor
+// sheet by genxlsx; see testdata/README.md.
 func TestOpenFileFormats(t *testing.T) {
 	t.Parallel()
 	tu.SkipShort(t, true)
+
+	const actorQuery = "SELECT * FROM actor ORDER BY actor_id"
+
+	th := testh.New(t)
+	wantSink, err := th.QuerySQL(th.Source(sakila.XLSX), nil, actorQuery)
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(wantSink.Recs))
+	require.Equal(t, record.Record{
+		int64(1), "PENELOPE", "GUINESS",
+		time.Date(2006, time.February, 15, 4, 34, 33, 0, time.UTC),
+	}, wantSink.Recs[0])
 
 	testCases := []struct {
 		filename string
@@ -162,17 +185,82 @@ func TestOpenFileFormats(t *testing.T) {
 			err = db.PingContext(th.Context)
 			require.NoError(t, err)
 
-			sink, err := th.QuerySQL(src, nil, "SELECT * FROM actor")
+			sink, err := th.QuerySQL(src, nil, actorQuery)
 
 			require.NoError(t, err)
 			require.Equal(t, sakila.TblActorCols(), sink.RecMeta.MungedNames())
-			require.Equal(t, sakila.TblActorCount, len(sink.Recs))
 			require.Equal(t, sakila.TblActorColKinds(), sink.RecMeta.Kinds())
-			wantRec0 := record.Record{
-				int64(1), "PENELOPE", "GUINESS",
-				time.Date(2020, time.February, 15, 6, 59, 28, 0, time.UTC),
+			require.Equal(t, wantSink.Recs, sink.Recs)
+		})
+	}
+}
+
+// TestFileFormatsContentType verifies that each Excel format variant in
+// testdata/file_formats still declares the workbook content type (and, for
+// Strict OOXML, the namespace) of its format. Without this, regenerating the
+// variants as plain .xlsx would go unnoticed: sq opens them all the same way.
+func TestFileFormatsContentType(t *testing.T) {
+	t.Parallel()
+
+	const (
+		transitionalNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+		strictNS       = `xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main"`
+	)
+
+	testCases := []struct {
+		filename        string
+		wantContentType string
+		wantNamespace   string
+	}{
+		{
+			"sakila.xlsx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xlam",
+			"application/vnd.ms-excel.addin.macroEnabled.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xlsm",
+			"application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xltm",
+			"application/vnd.ms-excel.template.macroEnabled.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.xltx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml",
+			transitionalNS,
+		},
+		{
+			"sakila.strict_openxml.xlsx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+			strictNS,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.filename, func(t *testing.T) {
+			t.Parallel()
+
+			zr, err := zip.OpenReader(filepath.Join("testdata", "file_formats", tc.filename))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = zr.Close() })
+
+			readPart := func(name string) string {
+				b, err := fs.ReadFile(zr, name)
+				require.NoError(t, err)
+				return string(b)
 			}
-			require.Equal(t, wantRec0, sink.Recs[0])
+
+			wantOverride := `<Override PartName="/xl/workbook.xml" ContentType="` + tc.wantContentType + `"/>`
+			require.Contains(t, readPart("[Content_Types].xml"), wantOverride)
+			require.Contains(t, readPart("xl/workbook.xml"), tc.wantNamespace)
 		})
 	}
 }
@@ -512,7 +600,7 @@ func TestDatetime(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
-			src = th.Add(src)
+			src := th.Add(src)
 
 			sink, err := th.QuerySLQ(src.Handle+"."+tc.sheet, nil)
 			require.NoError(t, err)
@@ -538,4 +626,426 @@ func TestDatetime(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestIngestSampleSizeOne verifies that with ingest.sample-size set to 1 and
+// --ingest.header, the header row does not use up the sample, so column kinds
+// are still detected from the data.
+func TestIngestSampleSizeOne(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec(
+		"add",
+		"--handle", "@actor_s1",
+		"--ingest.header=true",
+		filepath.Join("testdata", "actor_header.xlsx"),
+	))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", "@actor_s1",
+		driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@actor_s1.actor"))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	actorID := tblMeta.Column("actor_id")
+	require.NotNil(t, actorID)
+	require.Equal(t, kind.Int, actorID.Kind)
+}
+
+// TestIngestSampleSkipsBlankRows verifies that a blank row doesn't use up the
+// type-detection sample. Here the sample is a single data row, and a blank
+// row sits between the header and the data, so the sample must skip the
+// blank row to see the data and detect the column as int.
+func TestIngestSampleSkipsBlankRows(t *testing.T) {
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	const sheet = "Sheet1"
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"num"}))
+	// Row 2 is left blank.
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{1}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A4", &[]any{10}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A5", &[]any{9}))
+	fp := filepath.Join(tu.TempDir(t), "blank_row.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", "@blank", "--ingest.header=true", fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", "@blank",
+		driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@blank."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("num")
+	require.NotNil(t, col)
+	require.Equal(t, kind.Int, col.Kind)
+}
+
+// TestIngestLateValue verifies that a cell value after the sample that doesn't
+// fit its column's detected kind changes the column's kind, instead of being
+// stored in a column it doesn't fit, which made every query of the sheet fail
+// with a scan error. Each case is ingested with ingest.sample-size set to 1, so
+// that only the first data row is sampled, and must produce the same kinds as
+// when every row is sampled, and the same data, unless the case sets lossyData.
+func TestIngestLateValue(t *testing.T) {
+	testCases := []struct {
+		name      string
+		header    []any
+		rows      [][]any
+		wantKinds []kind.Kind
+		// lossyData, if set, is the data ingested with sample size 1, where
+		// it differs from the data ingested with every row sampled. The
+		// sheet is read once, so values inserted before the column widened
+		// keep their conversion to the sampled kind.
+		lossyData [][]string
+	}{
+		{"int_then_decimal", []any{"a"}, [][]any{{1}, {2}, {1.5}}, []kind.Kind{kind.Decimal}, nil},
+		{"int_then_text", []any{"a"}, [][]any{{1}, {2}, {"abc"}}, []kind.Kind{kind.Text}, nil},
+		{
+			"leading_zero_then_text",
+			[]any{"a"},
+			[][]any{{"0001"}, {"foo"}},
+			[]kind.Kind{kind.Text},
+			[][]string{{"1"}, {"foo"}},
+		},
+		{"bool_then_text", []any{"a"}, [][]any{{true}, {false}, {"abc"}}, []kind.Kind{kind.Text}, nil},
+		{"date_then_text", []any{"a"}, [][]any{{"2025-01-01"}, {"unknown"}}, []kind.Kind{kind.Text}, nil},
+		{
+			// The sampled value fits a layout that requires "Z", and the
+			// later one a more general layout that parses both.
+			"datetime_offset",
+			[]any{"a"},
+			[][]any{{"2025-01-01T00:00:00Z"}, {"2025-01-02T01:00:00+01:00"}},
+			[]kind.Kind{kind.Datetime},
+			nil,
+		},
+		{"blank_then_int", []any{"a", "b"}, [][]any{{nil, 1}, {42, 2}}, []kind.Kind{kind.Int, kind.Int}, nil},
+		{"int_fits", []any{"a"}, [][]any{{1}, {2}, {3}}, []kind.Kind{kind.Int}, nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			const sheet = "Sheet1"
+			require.NoError(t, xf.SetSheetRow(sheet, "A1", &tc.header))
+			for i, row := range tc.rows {
+				for j, v := range row {
+					if v == nil {
+						continue
+					}
+					cell, err := excelize.CoordinatesToCellName(j+1, i+2)
+					require.NoError(t, err)
+					require.NoError(t, xf.SetCellValue(sheet, cell, v))
+				}
+			}
+			fp := filepath.Join(tu.TempDir(t), "late.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			wantKinds, wantData := ingestXLSXKindsData(t, fp, sheet, 0)
+			require.Equal(t, tc.wantKinds, wantKinds)
+
+			gotKinds, gotData := ingestXLSXKindsData(t, fp, sheet, 1)
+			require.Equal(t, wantKinds, gotKinds)
+			if tc.lossyData != nil {
+				require.NotEqual(t, wantData, tc.lossyData)
+				wantData = tc.lossyData
+			}
+			require.Equal(t, wantData, gotData)
+		})
+	}
+}
+
+// ingestXLSXKindsData ingests the file at fp, which has a header row, and
+// returns the kinds of sheet's columns, and its data as CSV records. If
+// sampleSize is non-zero, it sets ingest.sample-size on the source.
+func ingestXLSXKindsData(t *testing.T, fp, sheet string, sampleSize int) ([]kind.Kind, [][]string) {
+	t.Helper()
+	ctx := context.Background()
+	// A distinct handle per ingest keeps one ingest from reusing another's
+	// cached result.
+	handle := "@late_" + strconv.Itoa(sampleSize)
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, "--ingest.header=true", fp))
+	if sampleSize != 0 {
+		tr = testrun.New(ctx, t, tr)
+		require.NoError(t, tr.Exec("config", "set", "--src", handle,
+			driver.OptIngestSampleSize.Key(), strconv.Itoa(sampleSize)))
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	kinds := make([]kind.Kind, len(tblMeta.Columns))
+	for i, col := range tblMeta.Columns {
+		kinds[i] = col.Kind
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--csv", "--header=false", handle+"."+sheet))
+	return kinds, tr.BindCSV()
+}
+
+// TestIngestSampleSizeMax verifies that the largest accepted
+// ingest.sample-size works with an explicit header: the header adjustment
+// must not overflow and leave the sample empty.
+func TestIngestSampleSizeMax(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec(
+		"add",
+		"--handle", "@actor_max",
+		"--ingest.header=true",
+		filepath.Join("testdata", "actor_header.xlsx"),
+	))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", "@actor_max",
+		driver.OptIngestSampleSize.Key(), strconv.Itoa(math.MaxInt)))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", "@actor_max.actor"))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+	actorID := tblMeta.Column("actor_id")
+	require.NotNil(t, actorID)
+	require.Equal(t, kind.Int, actorID.Kind)
+}
+
+// TestIngestLeadingBlankRows verifies that blank rows above the header row
+// are skipped, and that the header row is not inserted as data, whether the
+// header is set with --ingest.header or detected. See #1420.
+//
+// A blank row can be absent from the sheet XML, which is how excelize writes
+// a row that was never set, or it can be present with formatting but no
+// values, as Excel writes a styled empty row. The formatted cases cover the
+// latter.
+func TestIngestLeadingBlankRows(t *testing.T) {
+	headerSet := []string{"--ingest.header=true"}
+
+	testCases := []struct {
+		name       string
+		headerArgs []string
+		blankRows  int
+		// formatted gives each blank row a fill, a border and a custom height,
+		// with no cell values.
+		formatted bool
+		// sampleSize, if non-zero, sets ingest.sample-size on the source.
+		sampleSize int
+	}{
+		{name: "one_blank_header_set", headerArgs: headerSet, blankRows: 1},
+		{name: "three_blank_header_set", headerArgs: headerSet, blankRows: 3},
+		{name: "one_blank_header_set_sample_1", headerArgs: headerSet, blankRows: 1, sampleSize: 1},
+		{name: "one_blank_header_detected", blankRows: 1},
+		{name: "three_blank_header_detected", blankRows: 3},
+		{name: "one_formatted_header_set", headerArgs: headerSet, blankRows: 1, formatted: true},
+		{name: "three_formatted_header_set", headerArgs: headerSet, blankRows: 3, formatted: true},
+		{name: "one_formatted_header_detected", blankRows: 1, formatted: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			const sheet = "Sheet1"
+
+			if tc.formatted {
+				style, err := xf.NewStyle(&excelize.Style{
+					Fill:   excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"FFFF00"}},
+					Border: []excelize.Border{{Type: "bottom", Color: "000000", Style: 1}},
+				})
+				require.NoError(t, err)
+				for r := 1; r <= tc.blankRows; r++ {
+					require.NoError(t, xf.SetCellStyle(sheet, fmt.Sprintf("A%d", r), fmt.Sprintf("B%d", r), style))
+					require.NoError(t, xf.SetRowHeight(sheet, r, 30))
+				}
+			}
+
+			// Rows 1 to tc.blankRows have no values.
+			rows := [][]any{{"name", "age"}, {"alice", 30}, {"bob", 40}}
+			for i, row := range rows {
+				cell, err := excelize.CoordinatesToCellName(1, tc.blankRows+1+i)
+				require.NoError(t, err)
+				require.NoError(t, xf.SetSheetRow(sheet, cell, &row))
+			}
+			fp := filepath.Join(tu.TempDir(t), "leading_blank.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			if tc.formatted {
+				// Confirm the saved file holds the styled empty cell, so that
+				// the case tests what it claims to.
+				saved, err := excelize.OpenFile(fp)
+				require.NoError(t, err)
+				styleID, err := saved.GetCellStyle(sheet, "A1")
+				require.NoError(t, err)
+				require.NotZero(t, styleID, "A1 must carry a style")
+				val, err := saved.GetCellValue(sheet, "A1")
+				require.NoError(t, err)
+				require.Empty(t, val, "A1 must have no value")
+				require.NoError(t, saved.Close())
+			}
+
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			args := append([]string{"add", "--handle", "@lead"}, tc.headerArgs...)
+			require.NoError(t, tr.Exec(append(args, fp)...))
+
+			if tc.sampleSize > 0 {
+				tr = testrun.New(ctx, t, tr)
+				require.NoError(t, tr.Exec("config", "set", "--src", "@lead",
+					driver.OptIngestSampleSize.Key(), strconv.Itoa(tc.sampleSize)))
+			}
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("inspect", "--json", "@lead."+sheet))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			require.Equal(t, int64(2), tblMeta.RowCount)
+			age := tblMeta.Column("age")
+			require.NotNil(t, age)
+			require.Equal(t, kind.Int, age.Kind)
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("--csv", "@lead."+sheet))
+			require.Equal(t, [][]string{{"name", "age"}, {"alice", "30"}, {"bob", "40"}}, tr.BindCSV())
+		})
+	}
+}
+
+// TestIngestKindUUID verifies that an XLSX column of UUIDs is detected as
+// kind.UUID, that the header row is detected, that values are stored
+// lowercase, and that a filter in the sheet's (uppercase) case matches.
+//
+// Header detection counts kind.UUID as kind.Text, so the header row is
+// detected from the age column, whose kind differs between the header and
+// the data rows.
+func TestIngestKindUUID(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_xlsx"
+		upper1 = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+		upper2 = "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"id", "name", "age"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{upper1, "Alice", 30}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{upper2, "Bob", 40}))
+	fp := filepath.Join(tu.TempDir(t), "uuid.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("id")
+	require.NotNil(t, col)
+	require.Equal(t, kind.UUID, col.Kind)
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+	want := [][]string{
+		{"id", "name", "age"},
+		{"f47ac10b-58cc-4372-a567-0e02b2c3d479", "Alice", "30"},
+		{"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "Bob", "40"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet+` | where(.id == "`+upper2+`")`))
+	require.Equal(t, [][]string{want[0], want[2]}, tr.BindCSV())
+}
+
+// TestIngestKindUUIDHeaderless verifies that a headerless sheet whose first
+// row has free text in a column where later rows have UUIDs is not taken to
+// have a header row. Header detection counts kind.UUID as kind.Text, so
+// the first data row is kept.
+func TestIngestKindUUIDHeaderless(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_noheader_xlsx"
+		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		uuid2  = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{"local-key", "Alice"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A2", &[]any{uuid1, "Bob"}))
+	require.NoError(t, xf.SetSheetRow(sheet, "A3", &[]any{uuid2, "Cara"}))
+	fp := filepath.Join(tu.TempDir(t), "uuid_noheader.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+	want := [][]string{
+		{"A", "B"},
+		{"local-key", "Alice"},
+		{uuid1, "Bob"},
+		{uuid2, "Cara"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+}
+
+// TestIngestKindUUIDNonUUIDText verifies that a non-UUID cell beyond the
+// sample, in a column detected as kind.UUID, widens the column to text, and
+// is stored unchanged. The cell 00123 looks like a number: the UUID column in
+// the ingest cache must have TEXT affinity, or SQLite would store it as the
+// integer 123 before the column widens.
+func TestIngestKindUUIDNonUUIDText(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_nonuuid_xlsx"
+		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{uuid1}))
+	// SetCellStr stores 00123 as a string cell, so excelize doesn't turn
+	// it into the number 123.
+	require.NoError(t, xf.SetCellStr(sheet, "A2", "00123"))
+	fp := filepath.Join(tu.TempDir(t), "uuid_nonuuid.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, "--ingest.header=false", fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--src", handle,
+		driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+	tblMeta := &metadata.Table{}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+	col := tblMeta.Column("A")
+	require.NotNil(t, col)
+	require.Equal(t, kind.Text, col.Kind)
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--json", handle+"."+sheet))
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+	require.Equal(t, []map[string]any{{"A": uuid1}, {"A": "00123"}}, got)
 }

@@ -8,9 +8,12 @@
 package ast
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
@@ -20,10 +23,16 @@ import (
 )
 
 // Parse parses the SLQ input string and builds the AST.
-func Parse(log *slog.Logger, input string) (*AST, error) { //nolint:staticcheck
+func Parse(_ *slog.Logger, input string) (*AST, error) {
+	return parse(input, false)
+}
+
+// parse implements Parse. If catalogSchema is true, input is the SLQ that
+// ParseCatalogSchema builds from a --src.schema value: see parseSLQ.
+func parse(input string, catalogSchema bool) (*AST, error) {
 	// REVISIT: We need a better solution for disabling parser logging.
-	log = lg.Discard() //nolint:staticcheck // Disable parser logging.
-	ptree, err := parseSLQ(log, input)
+	log := lg.Discard() // Disable parser logging.
+	ptree, err := parseSLQ(log, input, catalogSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -199,8 +208,11 @@ func errorf(format string, v ...any) error {
 
 // ParseCatalogSchema parses a string of the form 'catalog.schema'
 // and returns the catalog and schema. It is permissible for one of the
-// components to be empty (but not both). Whitespace and quotes are handled
-// correctly.
+// components to be empty (but not both). Leading and trailing whitespace is
+// trimmed. A part may be quoted, and a quoted part may contain any
+// character. Otherwise s may contain only the catalog and schema names: no
+// whitespace between the parts, no comment, no ';', no alias such as
+// "sales:x", and no second element such as "sales, .x".
 //
 // Examples:
 //
@@ -230,10 +242,26 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 		sel += schemaNameHack
 	}
 
-	a, err := Parse(lg.Discard(), sel)
+	// Parse in catalogSchema mode, so that SLQ with no place in a
+	// catalog.schema value, such as a comment ("sales #2024"), a ';'
+	// ("sales;") or an alias ("sales:x"), is an error rather than dropped.
+	a, err := parse(sel, true)
 	if err != nil {
-		// Preserve original parse error for debugging.
-		return "", "", errz.Wrapf(err, "invalid catalog.schema %q", s)
+		var ene *emptyNameError
+		if errors.As(err, &ene) {
+			// The error names the selector built from s, such as `.""`.
+			return "", "", errz.Errorf("invalid catalog.schema %q: empty name", s)
+		}
+
+		var pe *ParseError
+		if !errors.As(err, &pe) || pe.First() == nil {
+			return "", "", errz.Wrapf(err, "invalid catalog.schema %q", s)
+		}
+
+		// Don't return the *ParseError itself: its position and input refer
+		// to sel, the SLQ built above, not to the value the user gave.
+		return "", "", errz.Errorf("invalid catalog.schema %q: %s", s,
+			catalogSchemaIssueMsg(s, pe.First(), schemaNameHack))
 	}
 
 	if len(a.Segments()) != 1 {
@@ -258,8 +286,44 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 	case "":
 		return "", "", errz.Errorf("invalid catalog.schema %q: schema name is required", s)
 	case schemaNameHack:
+		if catalog == "" {
+			// The only selector the parser found is the one appended
+			// above, so s named neither a catalog nor a schema.
+			return "", "", errz.Errorf("invalid catalog.schema %q: no catalog or schema name", s)
+		}
 		schema = ""
 	}
 
 	return catalog, schema, nil
+}
+
+// catalogSchemaIssueMsg returns the message of iss, an issue from parsing
+// the SLQ that ParseCatalogSchema builds from the user's value s, phrased in
+// terms of s. That SLQ prepends "." to s, and may append hack, a placeholder
+// schema name, so neither must appear in the message.
+func catalogSchemaIssueMsg(s string, iss *ParseIssue, hack string) string {
+	if iss.Span != nil && iss.Span.Start == 0 {
+		// The issue starts at the prepended ".". Usually that's because the
+		// first character of s can't start a name. But a lexer issue for a
+		// character at the start of s that joins the one before it, such as
+		// a combining mark, a zero-width joiner, a variation selector or a
+		// skin-tone modifier, starts at the "." too, since the two form one
+		// user-perceived character: then the issue's text, less the ".", is
+		// s's.
+		if t, ok := strings.CutPrefix(iss.Token, "."); ok && t != "" && iss.stage == "lexer" {
+			return fmt.Sprintf("unexpected '%s'", t)
+		}
+		r, _ := utf8.DecodeRuneInString(s)
+		return fmt.Sprintf("unexpected '%c'", r)
+	}
+
+	if strings.Contains(iss.Token, hack) {
+		// The issue is at the placeholder, so s ends with ".".
+		if strings.HasPrefix(iss.Msg, "unexpected whitespace") {
+			return "unexpected whitespace before the trailing '.'"
+		}
+		return strings.ReplaceAll(iss.Msg, hack, "")
+	}
+
+	return iss.Msg
 }

@@ -211,6 +211,113 @@ func TestExtractClickHouseCheckConstraints(t *testing.T) {
 				{"c", "\"a\\\")b\" > 0"},
 			},
 		},
+		{
+			// ClickHouse stores the CHECK expression as it formats it, without
+			// parentheses of its own: on 26.3 and earlier even a
+			// parenthesized declaration such as CHECK (price > 0) reads back as
+			// below.
+			name: "unparenthesized expression",
+			ddl: "CREATE TABLE sakila.chk_t (`id` Int64, `price` Decimal(10, 2), CONSTRAINT chk_price_pos" +
+				" CHECK price > 0) ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			tblName: "chk_t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"chk_price_pos", "price > 0"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 both report it. An expression that starts with
+			// a parenthesis but doesn't end with its match is not a wrapped
+			// one: the clause is the whole expression, not "age >= 0". One
+			// that starts with a function call has no CHECK ( at all.
+			name: "unparenthesized expressions, several",
+			ddl: "CREATE TABLE sakila.chk_t (`id` Int64, `age` Int32, `name` String," +
+				" CONSTRAINT chk_age CHECK (age >= 0) AND (age <= 150)," +
+				" CONSTRAINT `chk name` CHECK name != ',)'," +
+				" CONSTRAINT c3 CHECK length(name) < 10) ENGINE = MergeTree ORDER BY id" +
+				" SETTINGS index_granularity = 8192",
+			tblName: "chk_t",
+			wantLen: 3,
+			wantCons: []wantConstraint{
+				{"chk_age", "(age >= 0) AND (age <= 150)"},
+				{"chk name", "name != ',)'"},
+				{"c3", "length(name) < 10"},
+			},
+		},
+		{
+			// A comma inside a function call's arguments doesn't end the
+			// expression; only one at the column list's own level does.
+			name: "comma inside function arguments",
+			ddl: "CREATE TABLE t (`id` Int64, `name` String," +
+				" CONSTRAINT c CHECK position(name, 'x') = 0, `other` Int32) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", "position(name, 'x') = 0"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 report it. A comma inside an array literal
+			// doesn't end the expression.
+			name: "comma inside array literal",
+			ddl: "CREATE TABLE sakila.chk_arr (`id` Int64, `tags` Array(String)," +
+				" CONSTRAINT c_arr CHECK tags != ['x', 'y'], CONSTRAINT c_next CHECK id > 0)" +
+				" ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192",
+			tblName: "chk_arr",
+			wantLen: 2,
+			wantCons: []wantConstraint{
+				{"c_arr", "tags != ['x', 'y']"},
+				{"c_next", "id > 0"},
+			},
+		},
+		{
+			// A comma inside a map literal doesn't end the expression either.
+			name: "comma inside map literal",
+			ddl: "CREATE TABLE t (`id` Int64, `m` Map(String, Int32)," +
+				" CONSTRAINT c CHECK m != {'a': 1, 'b': 2}, `n` Int32) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", "m != {'a': 1, 'b': 2}"},
+			},
+		},
+		{
+			// As 25.8 and 26.11 report it. Text in a comment that looks like a
+			// constraint, with or without parentheses, isn't one.
+			name: "constraint-like text in a column comment",
+			ddl: "CREATE TABLE sakila.chk_cmt (`id` Int64 COMMENT 'CONSTRAINT fake CHECK id > 0'," +
+				" `price` Int32 COMMENT 'CONSTRAINT fake2 CHECK (price > 0)'," +
+				" CONSTRAINT real_chk CHECK price > 0) ENGINE = MergeTree ORDER BY id" +
+				" SETTINGS index_granularity = 8192",
+			tblName: "chk_cmt",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"real_chk", "price > 0"},
+			},
+		},
+		{
+			// A quoted constraint name that looks like a header is still the
+			// one constraint.
+			name: "constraint-like quoted constraint name",
+			ddl: "CREATE TABLE t (`id` Int64," +
+				" CONSTRAINT `CONSTRAINT x CHECK y` CHECK id > 0) ENGINE = MergeTree ORDER BY id",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"CONSTRAINT x CHECK y", "id > 0"},
+			},
+		},
+		{
+			// Malformed DDL with no end to the expression: the name is still
+			// surfaced, with an empty clause.
+			name:    "unterminated expression",
+			ddl:     "CREATE TABLE t (`id` Int64, CONSTRAINT c CHECK id > (0",
+			tblName: "t",
+			wantLen: 1,
+			wantCons: []wantConstraint{
+				{"c", ""},
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -455,4 +562,63 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, buf.String(), "Applied default ClickHouse port at connection time")
 	require.NotContains(t, buf.String(), passwd, "password leaked to log")
+}
+
+// TestCompareBatchColumns verifies that a prepared batch whose columns differ
+// from the insert columns, in name or order, is rejected. With no column list
+// in the INSERT, the batch's columns are the table's at prepare time, so a
+// concurrent ALTER could otherwise send values to the wrong columns.
+func TestCompareBatchColumns(t *testing.T) {
+	want := []string{`col\q`, "plain"}
+	require.NoError(t, compareBatchColumns("t", []string{`col\q`, "plain"}, want))
+
+	err := compareBatchColumns("t", []string{"plain", `col\q`}, want)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "don't match insert columns")
+
+	require.Error(t, compareBatchColumns("t", []string{`col\q`}, want))
+	require.Error(t, compareBatchColumns("t", []string{`col\q`, "plain", "extra"}, want))
+}
+
+// TestParenListBreak verifies which column lists parenListBreak accepts, and
+// which name it blames for the others. The integration cases in cli's
+// TestCmdSLQ_Insert_ClickHouseEscapedColumnNames check the same names against
+// clickhouse-go. See #1501.
+func TestParenListBreak(t *testing.T) {
+	testCases := []struct {
+		name string
+		cols []string
+		want int
+	}{
+		{name: "plain", cols: []string{"a", "b"}, want: -1},
+		{name: "balanced", cols: []string{"count(x)", "plain"}, want: -1},
+		{name: "whole_name", cols: []string{"(x)"}, want: -1},
+		{name: "two_groups", cols: []string{"f(a)(b)"}, want: -1},
+		{name: "empty_parens", cols: []string{"f()"}, want: -1},
+		{name: "space_inside", cols: []string{"f( x)"}, want: -1},
+		{name: "pair_across_names", cols: []string{"open(", "close)", "plain"}, want: -1},
+		{name: "pair_across_three", cols: []string{"a(", "b", "c)"}, want: -1},
+		{name: "close_only", cols: []string{"plain", "col)q"}, want: 1},
+		{name: "open_only", cols: []string{"col(q", "plain"}, want: 0},
+		{name: "open_last", cols: []string{"plain", "col(q"}, want: 1},
+		{name: "reversed_pair", cols: []string{"close)", "open("}, want: 0},
+		{name: "nested", cols: []string{"plain", "f((x))"}, want: 1},
+		{name: "nested_across_names", cols: []string{"a(", "b(", "c))"}, want: 1},
+		{name: "space_before", cols: []string{"f (x)"}, want: 0},
+		{name: "tab_before", cols: []string{"f\t(x)"}, want: 0},
+		{name: "newline_before", cols: []string{"f\n(x)"}, want: 0},
+		// Go's regexp \s doesn't match a vertical tab, so clickhouse-go
+		// doesn't take "\v(" for the start of the list.
+		{name: "vtab_before", cols: []string{"f\v(x)"}, want: -1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			quoted := make([]string, len(tc.cols))
+			for i, col := range tc.cols {
+				quoted[i] = enquoteClickHouse(col)
+			}
+			require.Equal(t, tc.want, parenListBreak(quoted))
+		})
+	}
 }

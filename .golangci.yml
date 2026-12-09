@@ -67,6 +67,19 @@ linters:
       check:
         - switch
         - mapliteral
+    forbidigo:
+      # Type analysis resolves t.TempDir() to testing.T.TempDir, whatever the
+      # receiver is named.
+      analyze-types: true
+      forbid:
+        # forbidigo's default pattern, which setting forbid replaces.
+        - pattern: ^(fmt\.Print(|f|ln)|print|println)$
+        # The stdlib TempDir registers its removal cleanup on first call. When
+        # that's after testh.New, the dir is removed before the Helper closes
+        # its grips, which fails on Windows if a file in the dir is open
+        # (#1587). tu.TempDir is removed after the Helper closes (#1591).
+        - pattern: ^testing\.(T|B|F|TB)\.TempDir$
+          msg: use tu.TempDir
     funlen:
       lines: 175
       statements: 100
@@ -345,12 +358,19 @@ linters:
         - github.com/jmoiron/sqlx
   exclusions:
     generated: lax
+    # The legacy preset is deliberately absent: it also suppresses staticcheck
+    # SA4011 (ineffective break statement), which hid #1212. The gosec rule
+    # below keeps the parts of legacy that the codebase still relies on.
     presets:
       - comments
       - common-false-positives
-      - legacy
       - std-error-handling
     rules:
+      # From the legacy preset. G104 (unhandled error) duplicates errcheck,
+      # which has its own exclusions; G301 flags 0o777 dirs that umask narrows.
+      - linters:
+          - gosec
+        text: "G104|G301"
       - linters:
           - lll
         source: ^//\s*go:generate\s

@@ -93,7 +93,7 @@ GitHub Actions secrets.
 
 Runs `netlify-cli deploy --build --context deploy-preview` and polls the
 Netlify API until `state=ready`. See
-[`.agents/skills/sq-site-dependabot/`](../.agents/skills/sq-site-dependabot/).
+[`.agents/skills/sq-dependabot/`](../.agents/skills/sq-dependabot/).
 
 ### Site testing
 
@@ -267,7 +267,8 @@ lifecycle scripts cannot prevent the link crawl from starting.
   maintain an old path that will redirect to the new path.
 - If you need a redirect that's not associated with Hugo content, add an entry to
   the [`static/_redirects`](./static/_redirects) file. This is what the site uses to
-  serve the [sq.io/install.sh](https://sq.io/install.sh) script.
+  redirect [sq.io/install.sh](https://sq.io/install.sh) to the `install.sh` attached to the latest
+  GitHub release.
 
 ## Misc
 
