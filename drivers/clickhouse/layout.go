@@ -262,10 +262,13 @@ func cutKeyword(elem, kw string) (string, bool) {
 	return rest, rest != ""
 }
 
-// clauseKeywords are the keywords of the clauses that can follow ORDER BY in a ClickHouse
-// engine_full value. ClickHouse writes the clauses in a fixed order, and
-// PRIMARY KEY comes before ORDER BY, but it's included anyway. UNIQUE KEY is
-// an experimental clause in ClickHouse 26.11, which writes it after ORDER BY.
+// clauseKeywords are the keywords that can end the ORDER BY clause in a
+// ClickHouse engine_full value: those of the clauses that ClickHouse writes
+// after it, in a fixed order. UNIQUE KEY is an experimental clause in
+// ClickHouse 26.11. PRIMARY KEY, which ClickHouse writes before ORDER BY, and
+// COMMENT, which it reports in system.tables.comment instead, are included
+// anyway: a keyword that doesn't end the clause only adds a candidate that
+// can't match.
 var clauseKeywords = []string{"PRIMARY KEY", "UNIQUE KEY", "SAMPLE BY", "TTL", "SETTINGS", "COMMENT"}
 
 // orderByClauses returns the possible texts of the ORDER BY clause in

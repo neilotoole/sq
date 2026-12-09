@@ -118,6 +118,8 @@ func TestParseIdent(t *testing.T) {
 		{s: "`we``ird`", want: "we`ird", wantOK: true},
 		{s: "`back\\\\slash`", want: `back\slash`, wantOK: true},
 		{s: "`tab\\there`", want: "tab\there", wantOK: true},
+		{s: "`line\\nbreak`", want: "line\nbreak", wantOK: true},
+		{s: "`\\a\\b\\f\\r\\v\\0`", want: "\a\b\f\r\v\x00", wantOK: true},
 		{s: "`quo'te`", want: "quo'te", wantOK: true},
 		{s: "`\"q\"`", want: `"q"`, wantOK: true},
 		{s: `"my col"`, want: "my col", wantOK: true},
