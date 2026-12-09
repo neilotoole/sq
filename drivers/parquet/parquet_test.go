@@ -18,6 +18,7 @@ import (
 
 	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/parquet"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -327,9 +328,18 @@ func TestInspectSakilaParquet(t *testing.T) {
 	require.NotZero(t, md.Size)
 	require.Equal(t, "actor.parquet", md.Name)
 
-	// The "data" view's columns must match the parquet schema.
+	// The "data" view reports as a table, like other monotables, while
+	// table_type_db keeps DuckDB's type, and its internal read_parquet DDL
+	// isn't exposed as a view definition.
+	require.Equal(t, int64(1), md.TableCount)
+	require.Equal(t, int64(0), md.ViewCount)
 	require.Len(t, md.Tables, 1)
 	require.Equal(t, source.MonotableName, md.Tables[0].Name)
+	require.Equal(t, sqlz.TableTypeTable, md.Tables[0].TableType)
+	require.Equal(t, "VIEW", md.Tables[0].DBTableType)
+	require.Empty(t, md.Tables[0].ViewDefinition)
+
+	// The "data" view's columns must match the parquet schema.
 	gotCols := make([]string, len(md.Tables[0].Columns))
 	for i, col := range md.Tables[0].Columns {
 		gotCols[i] = col.Name
@@ -340,6 +350,9 @@ func TestInspectSakilaParquet(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, source.MonotableName, tblMd.Name)
 	require.Equal(t, int64(sakila.TblActorCount), tblMd.RowCount)
+	require.Equal(t, sqlz.TableTypeTable, tblMd.TableType)
+	require.Equal(t, "VIEW", tblMd.DBTableType)
+	require.Empty(t, tblMd.ViewDefinition)
 }
 
 // TestQuerySLQ_SakilaParquet runs SLQ queries through the libsq pipeline

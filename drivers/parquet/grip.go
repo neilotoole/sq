@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
@@ -23,7 +24,8 @@ var _ driver.Grip = (*grip)(nil)
 // grip implements driver.Grip for a Parquet source. It wraps an in-memory
 // DuckDB grip that holds a "data" view pointing at read_parquet(<path>).
 // SourceMetadata is rewritten so the source reports as drivertype.Parquet
-// rather than the underlying DuckDB.
+// rather than the underlying DuckDB, and the "data" view reports as a table
+// (see asMonotable).
 type grip struct {
 	log    *slog.Logger
 	src    *source.Source
@@ -57,6 +59,10 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	md.Handle = g.src.Handle
 	md.Driver = drivertype.Parquet
 	md.Location = g.src.Location
+	for _, tbl := range md.Tables {
+		asMonotable(tbl)
+	}
+	md.RecomputeTableCounts()
 
 	if isRemote(g.src.Location) {
 		// DuckDB's httpfs reads remote files directly, so sq's download
@@ -101,7 +107,25 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 			source.MonotableName, tblName)
 	}
 	md, err := g.dbGrip.TableMetadata(ctx, tblName)
-	return md, errw(err)
+	if err != nil {
+		return nil, errw(err)
+	}
+	asMonotable(md)
+	return md, nil
+}
+
+// asMonotable makes the "data" view that backs a parquet source report as a
+// table, like the monotable of the other document drivers. The view is how
+// the driver reads the file (lazily, with pushdown), not something the user
+// created, so TableType says "table" while DBTableType keeps DuckDB's "VIEW".
+// ViewDefinition is cleared: it holds sq's own read_parquet SQL, and the
+// path or URL in it is already in the source's location.
+func asMonotable(tbl *metadata.Table) {
+	if tbl == nil || tbl.Name != source.MonotableName {
+		return
+	}
+	tbl.TableType = sqlz.TableTypeTable
+	tbl.ViewDefinition = ""
 }
 
 // DBSemver implements driver.Grip.

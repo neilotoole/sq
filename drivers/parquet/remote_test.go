@@ -91,6 +91,21 @@ func TestRemote_CLI(t *testing.T) {
 			require.Equal(t, tc.wantName, md["name"])
 			require.NotContains(t, md, "size", "size of a remote parquet file is not known")
 
+			// The "data" view reports as a table, like other monotables.
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("inspect", "-j", handle))
+			md = tr.BindMap()
+			require.EqualValues(t, 1, md["table_count"])
+			require.EqualValues(t, 0, md["view_count"])
+			tbls, ok := md["tables"].([]any)
+			require.True(t, ok)
+			require.Len(t, tbls, 1)
+			tbl, ok := tbls[0].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, "table", tbl["table_type"])
+			require.Equal(t, "VIEW", tbl["table_type_db"])
+			require.NotContains(t, tbl, "view_definition")
+
 			tr = testrun.New(ctx, t, tr).Hush()
 			require.NoError(t, tr.Exec("--csv", "--no-header", handle+".data | count"))
 			require.Equal(t, [][]string{{"200"}}, tr.BindCSV())
