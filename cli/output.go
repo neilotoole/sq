@@ -138,7 +138,7 @@ on, plus any "did you mean" suggestion. When false, only the first summary line
 is shown (e.g. "sq: syntax error at line 1, col 10: unexpected 'mx'").
 
 Either way, only the query's first syntax error is shown, though with
-error.stack, the error message above the stack trace lists every one.
+error.stack, the error message above each stack trace lists every one.
 
 This only applies when error.format is "text"; "json" error output always
 includes the full structured parse_error, with every syntax error.`,
