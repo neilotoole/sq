@@ -22,6 +22,16 @@ import (
 // (a CTE, say) is not. SQLite has no such DDL form, so the check is exact in
 // practice for the statements sq's CLI passes through.
 func isDDLStmt(sql string) bool {
+	switch firstSQLKeyword(sql) {
+	case "CREATE", "DROP", "ALTER":
+		return true
+	default:
+		return false
+	}
+}
+
+// firstSQLKeyword returns the first keyword after whitespace and SQL comments.
+func firstSQLKeyword(sql string) string {
 	rest := sql
 	for {
 		rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
@@ -29,13 +39,13 @@ func isDDLStmt(sql string) bool {
 		case strings.HasPrefix(rest, "--"):
 			i := strings.IndexByte(rest, '\n')
 			if i < 0 {
-				return false
+				return ""
 			}
 			rest = rest[i+1:]
 		case strings.HasPrefix(rest, "/*"):
 			i := strings.Index(rest[2:], "*/")
 			if i < 0 {
-				return false
+				return ""
 			}
 			// Skip the opener, the body up to the closer, and the closer.
 			rest = rest[2+i+2:]
@@ -46,11 +56,7 @@ func isDDLStmt(sql string) bool {
 			}); i >= 0 {
 				word = rest[:i]
 			}
-			switch strings.ToUpper(word) {
-			case "CREATE", "DROP", "ALTER":
-				return true
-			}
-			return false
+			return strings.ToUpper(word)
 		}
 	}
 }
