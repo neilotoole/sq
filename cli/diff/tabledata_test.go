@@ -376,7 +376,7 @@ func TestExecTableDiff_NoStopQueryErrorWhileHunkWriterBlocked(t *testing.T) {
 
 	start := time.Now()
 	_, err := diff.ExecTableDiff(ctx, cfg, left, "v", right, "v")
-	require.NoError(t, ctx.Err(), "diff must complete, not wait for the blocked output")
+	require.NoError(t, ctx.Err(), "diff must complete, not wait for the blocked hunk writer")
 	require.Less(t, time.Since(start), 5*time.Second)
 	require.ErrorContains(t, err, "integer overflow")
 }

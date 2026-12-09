@@ -312,8 +312,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	//
 	// With --stop 0, the collation reads all the data, so the error is certain to
 	// be reported, and the query cancels the diff at once. Otherwise, while the
-	// collation is blocked handing a pair to the output, the error would wait for
-	// the output.
+	// collation is blocked handing a pair to the exec goroutine, as when the hunk
+	// writer is slow, the error would wait for it.
 	query := func(td source.Table, rs *dbResults, side *sideListing) {
 		err := libsq.ExecSLQ(dbCtx, newQC(), dataQuery(td, pkColNames), rs)
 		switch {
@@ -335,19 +335,25 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		default:
 			// The query failed, possibly before it executed.
 			err = wrapNotExist(ctx, err, td, side)
-			if cfg.StopAfter <= 0 {
-				if !errz.IsErrContext(err) {
-					log.Error("Error executing query", lga.Table, td.String(), lga.Err, err)
-				}
-				cancelFn(err)
-				break
-			}
-			// The collation logs the error if it reports it.
-			if !errz.IsErrContext(err) {
-				log.Debug("Diff: query failed", lga.Table, td.String(), lga.Err, err)
-			}
+		}
+
+		// Cancel the diff, and hand the error to rs, before logging, so that
+		// a slow log write doesn't hold them up.
+		cancelNow := err != nil && cfg.StopAfter <= 0
+		if cancelNow {
+			cancelFn(err)
 		}
 		rs.finish(err)
+		switch {
+		case err == nil || errz.IsErrContext(err):
+			// No need to generate logs for context errors; the cause will be
+			// logged elsewhere.
+		case cancelNow:
+			log.Error("Error executing query", lga.Table, td.String(), lga.Err, err)
+		default:
+			// The collation logs the error if it reports it.
+			log.Debug("Diff: query failed", lga.Table, td.String(), lga.Err, err)
+		}
 	}
 
 	wg.Go(func() { query(td1, rs1, listed.left) })
@@ -507,10 +513,11 @@ func collatePositional(ctx context.Context, c collation) {
 		if err != nil {
 			if ctx.Err() == nil {
 				// A query failed. Set the cause before the close of
-				// recPairsCh becomes visible to the exec goroutine.
-				lg.FromContext(ctx).Error("Diff: error reading query results", lga.Err, err)
+				// recPairsCh becomes visible to the exec goroutine, and log
+				// after both, so that a slow log write doesn't hold them up.
 				c.cancelFn(err)
 				close(recPairsCh)
+				lg.FromContext(ctx).Error("Diff: error reading query results", lga.Err, err)
 			}
 			return
 		}
@@ -692,15 +699,17 @@ func collateByKey(ctx context.Context, kc collation) (err error) {
 	// plain `defer close` would let the exec goroutine finish its range over the
 	// closed channel and Seal(nil) while the cause is still nil, masking err.
 	defer func() {
+		// If ctx is already done, err is its cause, which is logged where it
+		// was set. Log after the cancel and the close, so that a slow log
+		// write doesn't hold them up.
+		logErr := err != nil && ctx.Err() == nil
 		if err != nil {
-			if ctx.Err() == nil {
-				// Otherwise err is the cause of ctx, which is logged where it
-				// was set.
-				lg.FromContext(ctx).Error("Diff: collation failed", lga.Err, err)
-			}
 			kc.cancelFn(err)
 		}
 		close(kc.recPairsCh)
+		if logErr {
+			lg.FromContext(ctx).Error("Diff: collation failed", lga.Err, err)
+		}
 	}()
 
 	// The key merge reads a side again only after it has paired that side's
