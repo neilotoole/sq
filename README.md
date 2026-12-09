@@ -105,17 +105,6 @@ scoop install sq
 Other package managers carry `sq` too, maintained by others. They can lag behind the latest
 release; see [Other packages](https://sq.io/docs/install#other-packages) on the install page.
 
-### Source
-
-Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
-`go install` needs the SQLite build tags, and its binary reports version `v0.0.0-dev`; use
-`make install` from a clone with its tags for a version-stamped build.
-
-```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \
-  github.com/neilotoole/sq@latest
-```
-
 ### Docker
 
 The [`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq)
@@ -149,6 +138,19 @@ $ kubectl exec -it sq-shell -- zsh
 ```
 
 See other [install options](https://sq.io/docs/install/).
+
+### Build from source
+
+Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
+To build `sq` yourself, you need Go, a C toolchain (`sq` uses CGo), and a full clone with tags:
+
+```shell
+git clone https://github.com/neilotoole/sq && cd sq && make install
+```
+
+A plain `go install github.com/neilotoole/sq@latest` builds without the SQLite build tags `sq`
+needs, and its binary reports version `v0.0.0-dev`. See
+[Build from source](https://sq.io/docs/install#build-from-source) for the requirements and details.
 
 ## Agent skills
 

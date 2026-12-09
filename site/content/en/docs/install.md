@@ -51,22 +51,6 @@ source, it is highly recommended to manually install shell completion. For instr
 sq completion --help
 ```
 
-## Source
-
-Requires [Go](https://go.dev/dl/). The build tags enable the SQLite features that `sq` needs.
-Without them, FTS5 tables cannot be read, and the SQLite math functions are missing.
-
-```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \
-  github.com/neilotoole/sq@latest
-```
-
-A binary installed this way reports its version as `v0.0.0-dev`, so `sq version` always shows that
-an update is available. To get a stamped version, build with `make install` from a clone with its
-tags, which sets the build tags and the version ldflags. If no release tag is reachable from the
-checked-out commit, as in a clone made with `--no-tags` or a shallow clone that stops before the
-last release tag, the build also reports `v0.0.0-dev`.
-
 ## Binaries
 
 Pre-built binaries are available from [GitHub releases](https://github.com/neilotoole/sq/releases).
@@ -206,6 +190,47 @@ $ kubectl run sq-shell --image ghcr.io/neilotoole/sq
 # Shell into the pod.
 $ kubectl exec -it sq-shell -- zsh
 ```
+
+## Build from source
+
+`sq` takes more to build than a plain `go install`: it uses CGo, it needs SQLite build tags, and it
+stamps its version at link time. The repository's `Makefile` does all of that. Unless you need to
+build `sq` yourself, use a package manager or a [release binary](#binaries).
+
+Requirements:
+
+- [Go](https://go.dev/dl/), at the version named in
+  [`go.mod`](https://github.com/neilotoole/sq/blob/master/go.mod) or later.
+- A C toolchain, because `sq` needs CGo: the Xcode Command Line Tools on macOS
+  (`xcode-select --install`), `gcc` on Linux (e.g. `build-essential` on Debian and Ubuntu), or
+  [MinGW-w64](https://www.mingw-w64.org/) on Windows.
+- `git` and GNU `make`. The `Makefile` runs shell tools such as `grep` and `sed`, so on Windows,
+  run it from a POSIX shell such as [MSYS2](https://www.msys2.org/).
+- A full clone, with tags. The build takes its version from the nearest release tag. If no release
+  tag is reachable from the checked-out commit, as in a clone made with `--no-tags` or a shallow
+  clone that stops before the last release tag, the build reports `v0.0.0-dev`.
+
+```shell
+git clone https://github.com/neilotoole/sq && cd sq && make install
+```
+
+`make install` installs `sq` into the Go bin dir (`GOBIN`, or `GOPATH/bin`). To build without
+installing, use `make build`, which writes the binary to `dist/sq`.
+
+A build from source doesn't install [shell completion](#shell-completion); set it up yourself.
+
+### Why not `go install ...@latest`?
+
+`go install github.com/neilotoole/sq@latest` builds `sq`, but it falls short of a `make install`
+build:
+
+- It doesn't set `sq`'s SQLite build tags. FTS5 tables can't be read (`no such module: fts5`),
+  [`sq inspect`](/docs/inspect) fails on any SQLite source that contains an FTS5 table, and the
+  SQLite math functions are missing (`no such function: sqrt`).
+- It doesn't stamp the version. `sq version` reports `v0.0.0-dev`, and always says that an update
+  is available.
+- With `CGO_ENABLED=0`, or with no C compiler, it doesn't build at all, because the DuckDB and
+  SQLite drivers need CGo.
 
 ## Agent Skills
 
