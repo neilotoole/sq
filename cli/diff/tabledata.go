@@ -242,8 +242,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// PK-ordered, and collation aligns rows by key. Otherwise pkColNames is nil
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
-	if md1, md2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2); mdErr == nil {
-		if names, ok := pkMergeKey(md1, md2); ok {
+	if r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2); mdErr == nil {
+		if names, ok := pkMergeKey(r1.Meta, r2.Meta); ok {
 			pkColNames = names
 		}
 	} else {

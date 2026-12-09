@@ -49,10 +49,11 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	// because a relation can be queryable without table metadata: SQLite's
 	// sqlite_schema, for example.
 	if !elems.Data {
-		md1, md2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2)
+		r1, r2, mdErr := ru.MDCache.TableMetaPair(ctx, td1, td2)
 		if mdErr != nil {
 			return false, mdErr
 		}
+		md1, md2 := r1.Meta, r2.Meta
 		if md1 == nil && md2 == nil && listed.left.absent(ctx) && listed.right.absent(ctx) {
 			return false, errTableNotFoundEither(td1, td2)
 		}

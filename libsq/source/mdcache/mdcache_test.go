@@ -161,22 +161,25 @@ func TestCache_TableMeta(t *testing.T) {
 	ctx := context.Background()
 
 	tbl := source.Table{Handle: src.Handle, Name: sakila.TblActor}
-	md, err := c.TableMeta(ctx, tbl)
+	r, err := c.TableMeta(ctx, tbl)
 	require.NoError(t, err)
-	require.NotNil(t, md)
-	require.Equal(t, sakila.TblActor, md.Name)
+	require.NotNil(t, r.Meta)
+	require.Nil(t, r.NotExist)
+	require.Equal(t, sakila.TblActor, r.Meta.Name)
 
 	// Cached call returns the same pointer.
-	md2, err := c.TableMeta(ctx, tbl)
+	r2, err := c.TableMeta(ctx, tbl)
 	require.NoError(t, err)
-	require.Same(t, md, md2)
+	require.Same(t, r.Meta, r2.Meta)
 
-	// A nonexistent table triggers the NotExistError branch, which
-	// returns (nil, nil).
+	// A nonexistent table isn't an error: the result has no metadata, and
+	// carries the driver's not-found error, which names the table.
 	missing := source.Table{Handle: src.Handle, Name: "no_such_table_xyz"}
-	md3, err := c.TableMeta(ctx, missing)
+	r3, err := c.TableMeta(ctx, missing)
 	require.NoError(t, err)
-	require.Nil(t, md3)
+	require.Nil(t, r3.Meta)
+	require.NotNil(t, r3.NotExist)
+	require.Equal(t, "no_such_table_xyz", r3.NotExist.Name)
 
 	// Unknown handle should error (collection lookup fails).
 	_, err = c.TableMeta(ctx, source.Table{Handle: "@nope", Name: sakila.TblActor})
@@ -218,18 +221,39 @@ func TestCache_TableMetaPair(t *testing.T) {
 	tbl2 := source.Table{Handle: src.Handle, Name: sakila.TblFilm}
 
 	// Neither cached yet: parallel fetch path in getPair.
-	md1, md2, err := c.TableMetaPair(ctx, tbl1, tbl2)
+	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2)
 	require.NoError(t, err)
-	require.NotNil(t, md1)
-	require.NotNil(t, md2)
-	require.Equal(t, sakila.TblActor, md1.Name)
-	require.Equal(t, sakila.TblFilm, md2.Name)
+	require.NotNil(t, r1.Meta)
+	require.NotNil(t, r2.Meta)
+	require.Equal(t, sakila.TblActor, r1.Meta.Name)
+	require.Equal(t, sakila.TblFilm, r2.Meta.Name)
 
 	// Both cached now: sequential path in getPair (has1 && has2).
-	md1b, md2b, err := c.TableMetaPair(ctx, tbl1, tbl2)
+	r1b, r2b, err := c.TableMetaPair(ctx, tbl1, tbl2)
 	require.NoError(t, err)
-	require.Same(t, md1, md1b)
-	require.Same(t, md2, md2b)
+	require.Same(t, r1.Meta, r1b.Meta)
+	require.Same(t, r2.Meta, r2b.Meta)
+}
+
+// TestCache_TableMetaPair_oneMissing verifies that when one table of a pair
+// doesn't exist, the pair returns no error: the missing side has no metadata
+// and carries the driver's not-found error, and the other side's metadata is
+// returned. A missing table is a normal case for sq diff, so it must not fail
+// the pair, or cancel the other side's fetch. See #1568.
+func TestCache_TableMetaPair_oneMissing(t *testing.T) {
+	c, src := newCacheWithSL3(t)
+	ctx := context.Background()
+
+	tbl1 := source.Table{Handle: src.Handle, Name: sakila.TblActor}
+	tbl2 := source.Table{Handle: src.Handle, Name: "no_such_table_xyz"}
+
+	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2)
+	require.NoError(t, err)
+	require.NotNil(t, r1.Meta)
+	require.Equal(t, sakila.TblActor, r1.Meta.Name)
+	require.Nil(t, r2.Meta)
+	require.NotNil(t, r2.NotExist)
+	require.Equal(t, "no_such_table_xyz", r2.NotExist.Name)
 }
 
 func TestCache_TableMetaPair_oneCached(t *testing.T) {
@@ -244,12 +268,12 @@ func TestCache_TableMetaPair_oneCached(t *testing.T) {
 	require.NoError(t, err)
 
 	// has1 && !has2: takes the sequential branch (has1 || has2).
-	md1, md2, err := c.TableMetaPair(ctx, tbl1, tbl2)
+	r1, r2, err := c.TableMetaPair(ctx, tbl1, tbl2)
 	require.NoError(t, err)
-	require.NotNil(t, md1)
-	require.NotNil(t, md2)
-	require.Equal(t, sakila.TblActor, md1.Name)
-	require.Equal(t, sakila.TblFilm, md2.Name)
+	require.NotNil(t, r1.Meta)
+	require.NotNil(t, r2.Meta)
+	require.Equal(t, sakila.TblActor, r1.Meta.Name)
+	require.Equal(t, sakila.TblFilm, r2.Meta.Name)
 }
 
 func TestCache_TableMetaPair_parallelError(t *testing.T) {
@@ -570,9 +594,9 @@ func TestCache_TableMetaPair_failureDoesNotCancelPeer(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, errz.IsErrContext(err), "want the fetch error, not a context error: %v", err)
 
-	md, err := c.TableMeta(th.Context, goodTbl)
+	r, err := c.TableMeta(th.Context, goodTbl)
 	require.NoError(t, err, "the peer fetch must not be cached as canceled")
-	require.NotNil(t, md)
+	require.NotNil(t, r.Meta)
 
 	_, _, err = c.TableMetaPair(th.Context, badTbl, goodTbl)
 	require.Error(t, err)

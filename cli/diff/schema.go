@@ -66,10 +66,11 @@ func diffTableSchema(ctx context.Context, cfg *Config, showRowCounts bool,
 
 	defer func() { doc.Seal(err) }()
 
-	md1, md2, err = cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	r1, r2, err := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
 	if err != nil {
 		return
 	}
+	md1, md2 = r1.Meta, r2.Meta
 	if md1 == nil {
 		if err = errTableNoMeta(ctx, td1, listed.left); err != nil {
 			return
