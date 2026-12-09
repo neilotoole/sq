@@ -153,7 +153,7 @@ Changes to this package must preserve these:
   Both paths share this logic in `stopTracker`.
 - **A missing table is empty.** If a table doesn't exist on one side, the query engine never
   calls `dbResults.Open`, so the query goroutine calls `signalNotExist` to signal end-of-data.
-  Without it, the collation would block forever waiting for records.
+  Without it, the collation would report that the query returned no results.
 - **Unified-diff headers follow GNU diff.** The native writers build `@@ -l,s +l,s @@` headers
   with `diffdoc.HunkRange`, using separate counts for each side and GNU diff's conventions,
   including the start line of an empty range. `TestDiff_Data_HunkHeaderCounts` checks single-hunk
@@ -162,9 +162,33 @@ Changes to this package must preserve these:
 - **Errors seal the document.** On error, the collation sets the cause before closing
   `recPairsCh`, so the consumer can't seal the diff document with a nil error while the real
   error is still in flight.
+- **A query error is reported if and only if the diff reads that far, or is certain to.** The query
+  engine closes a query's record channel before it returns the query's error, so the collation reads
+  each side via `dbResults.next`, which treats a closed channel as the end of the data only once the
+  query has returned without error. With a `--stop` limit (above 0), a query doesn't cancel the diff
+  itself: the diff can stop before it reaches the row that failed, which makes the error moot, and
+  if the query canceled the diff, the outcome would depend on timing
+  ([#1602](https://github.com/neilotoole/sq/issues/1602)). So that a slow other side doesn't delay
+  an error the diff is certain to report, `next`, `waitOpen` and `wait` watch the other side's
+  query. If that query failed, and the collation is certain to read its error before it could stop,
+  given how far it has got, they return the error at once. The positional collation works that out
+  from `stopTracker.minPairsToStop`; the key merge only when it must read that side before it pairs
+  another record, and has none of its records left to read. Otherwise the error waits until the
+  collation reads up to it or stops, as a diff that read both sides in order would, and so does an
+  error that arrives while the collation is blocked handing a pair to the exec goroutine, as when
+  the hunk writer is slow. The wait is bounded only by those: a hunk writer that never returns holds
+  up the error with it, as it would for a diff that read in order. That can be later than a query
+  that canceled the diff at once, but it's the price of the same outcome, error or stop, on every
+  run, and it's deliberate. (If both sides fail, which of their errors is reported can vary.) With
+  `--stop 0`, every error is certain to be reported, so the query cancels the diff at once, without
+  waiting for the collation to read up to it. (A command that writes more than one diff, for several
+  tables, or for another mode such as `--schema` with `--data`, still returns only once any write of
+  an earlier diff to its output has returned.)
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
-  package after changing the pipeline: CI doesn't run the race detector.
+  package after changing the pipeline: CI runs the race detector on master merges and nightly,
+  but not on pull requests. To run it in CI on a branch, dispatch the workflow
+  (`gh workflow run main.yml --ref <branch>`).
 
 ## Known limitations
 
@@ -192,5 +216,8 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   building.
 - `tabledata_internal_test.go`: hunk grouping, the stop trailer, the fallback note and collation
   edge cases, using synthetic record streams.
+- `tabledata_test.go` and `listing_test.go`: runs of a single table's diff against SQLite
+  files, for query errors, stops, failed table listings and a failed or blocked hunk writer.
 - `diff_test.go`: end-to-end runs of `sq diff` against SQLite files, plus
-  `TestDiff_Data_PKAlignAllDrivers`, which runs against every SQL driver's test database.
+  `TestDiff_Data_PKAlignAllDrivers` and `TestDiff_Data_StopCancelsQueryAllDrivers`, which run
+  against every SQL driver's test database.
