@@ -128,6 +128,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1442]: [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the
   `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
   changes to the script ship with a release.
+- [#1518]: `make build` and `make install` no longer build SQLite with ICU, matching the release
+  binaries. A package built with the `Makefile`, such as MacPorts, no longer has ICU's Unicode-aware
+  `upper()`, `lower()` and `LIKE`, its `REGEXP`, or the `icu` tokenizer for FTS3 and FTS4 tables.
 
 ### Fixed
 
@@ -2214,6 +2217,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1518]: https://github.com/neilotoole/sq/issues/1518
 [#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1530]: https://github.com/neilotoole/sq/issues/1530

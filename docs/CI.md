@@ -248,7 +248,8 @@ it against a release tag; against a branch it starts and skips every job.
 
 Pinned tool versions live in the `env:` block at the top of the file (`GORELEASER_VERSION`,
 `GOLANGCI_LINT_VERSION`, `TPARSE_VERSION`) and `BUILD_TAGS` is the SQLite feature set every job
-builds with.
+builds with. It must match `BUILD_TAGS` in the `Makefile` and the `tags` in the `.goreleaser-*.yml`
+files, so that local builds, CI and releases behave the same.
 
 ## DB integration
 
