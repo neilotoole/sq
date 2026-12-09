@@ -126,8 +126,9 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 //
 // A column that SELECT * doesn't return (metadata.Column.Invisible), such as a
 // ClickHouse EPHEMERAL column, or a MATERIALIZED or ALIAS column by default,
-// is skipped. The diff doesn't compare it, so ordering by it can't change which
-// rows the diff pairs, and ordering by it can fail where SELECT * doesn't:
+// is skipped. The diff doesn't need it: rows that tie on every column it
+// compares look the same to it, in any order. Ordering by it would also bring
+// in values the diff can't see, and can fail where SELECT * doesn't:
 // ClickHouse rejects ordering by an EPHEMERAL column, which has no value, and
 // computes an ALIAS column, or a MATERIALIZED column that ALTER TABLE added
 // after a part was written, for every row, which fails if the expression does,

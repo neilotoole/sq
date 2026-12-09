@@ -162,8 +162,9 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     source settings `asterisk_include_materialized_columns` and `asterisk_include_alias_columns`
     make it return those. The metadata query reads the settings with `getSetting`, and
     `metadata.Column.Invisible` marks the columns that `SELECT *` doesn't return on that source.
-    Ordering by a hidden column can't change which rows are paired, and can fail where `SELECT *`
-    doesn't: ClickHouse rejects an `ORDER BY` on an EPHEMERAL column, which has no value, and
+    The order doesn't need a hidden column: rows that tie on every column the diff compares look
+    the same to the diff, in any order. Ordering by a hidden column would also bring in values the
+    diff can't see, and can fail where `SELECT *` doesn't: ClickHouse rejects an `ORDER BY` on an EPHEMERAL column, which has no value, and
     computes an ALIAS column, or a MATERIALIZED column that `ALTER TABLE` added after a part was
     written, for every row, which fails if its expression does, as `toDate(s)` does on a string
     that isn't a date.
