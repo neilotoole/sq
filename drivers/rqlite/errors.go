@@ -21,39 +21,46 @@ import (
 
 // errw wraps any error from the db. It should be called at every
 // interaction with the db. If err is nil, nil is returned. Certain errors
-// are wrapped in specific error types, e.g. errz.NotExistError.
+// are wrapped in specific error types, e.g. driver.NotExistError.
+//
+// A missing table is recognized only in a statement error, which gorqlite
+// returns as gorqlite.StatementErrors: other errors, such as an HTTP error,
+// can carry arbitrary text, like the body of an error response.
 func errw(err error) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case strings.Contains(err.Error(), "no such table:"):
-		// rqlite returns SQLite-formatted error messages over the wire,
-		// so the "no such table:" prefix carries through verbatim.
-		return driver.NewNotExistError(err, noSuchTableName(err))
-	default:
-		return errz.Err(err)
 	}
+	if stmtErrs, ok := errors.AsType[gorqlite.StatementErrors](err); ok {
+		for _, e := range stmtErrs {
+			if name, ok := noSuchTable(e); ok {
+				return driver.NewNotExistError(err, name)
+			}
+		}
+	}
+	return errz.Err(err)
 }
 
-// noSuchTableName returns the name of the missing table if err holds a
-// statement error from the server that is a SQLite "no such table" error, as
-// in "no such table: actor". It returns empty otherwise. Only a statement
-// error is SQLite's own message: other errors, such as an HTTP error, can
-// carry arbitrary text, like the body of an error response.
-func noSuchTableName(err error) string {
-	stmtErrs, ok := errors.AsType[gorqlite.StatementErrors](err)
-	if !ok {
-		return ""
+// errwStatement is like errw, for err, an error the server returned for a
+// single SQL statement, which isn't wrapped in gorqlite.StatementErrors.
+func errwStatement(err error) error {
+	if err == nil {
+		return nil
 	}
-	for _, e := range stmtErrs {
-		msg := e.Error()
-		if !strings.HasPrefix(msg, "no such table: ") {
-			continue
-		}
-		name, _ := sqlparser.NoSuchTableName(msg)
-		return name
+	if name, ok := noSuchTable(err); ok {
+		return driver.NewNotExistError(err, name)
 	}
-	return ""
+	return errw(err)
+}
+
+// noSuchTable reports whether err, a statement error, is SQLite's error for
+// a missing table, as in "no such table: actor", and returns the name of the
+// table. See sqlparser.NoSuchTableName.
+func noSuchTable(err error) (name string, ok bool) {
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "no such table: ") {
+		return "", false
+	}
+	return sqlparser.NoSuchTableName(msg)
 }
 
 // stripURLError unwraps a *url.Error so its embedded raw URL, which may
