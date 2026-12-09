@@ -37,7 +37,7 @@ func Wrap(err error) error {
 
 	switch errCode(err) {
 	case ErrCodeTableNotFound, ErrCodeInvalidIdentifier:
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	}
 
 	return errz.Err(err)

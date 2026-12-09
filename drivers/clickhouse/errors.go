@@ -37,9 +37,9 @@ func errw(err error) error {
 	case err == nil:
 		return nil
 	case hasErrCode(err, errCodeUnknownTable):
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	case hasErrCode(err, errCodeUnknownDatabase):
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	default:
 		return errz.Err(err)
 	}

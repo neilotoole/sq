@@ -376,7 +376,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		// "converting NULL to string" scan error). Return the canonical
 		// vanished error: the source scan skips the object
 		// (isObjectVanishedErr), and the per-table path reports not-found.
-		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName))
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), "")
 	}
 	tblMeta.Name = spName.String
 	progress.Incr(ctx, 1)

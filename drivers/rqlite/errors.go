@@ -26,7 +26,7 @@ func errw(err error) error {
 	case strings.Contains(err.Error(), "no such table:"):
 		// rqlite returns SQLite-formatted error messages over the wire,
 		// so the "no such table:" prefix carries through verbatim.
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	default:
 		return errz.Err(err)
 	}

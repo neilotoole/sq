@@ -407,15 +407,24 @@ func NewEmptyDataError(format string, args ...any) error {
 // as a table, does not exist.
 type NotExistError struct {
 	error
+
+	// Name is the name of the table or view that wasn't found. It's empty if
+	// the driver doesn't know the name, or the missing object isn't known to
+	// be a table or view. Callers compare it with the name of the table they
+	// queried, so a driver must set it only when not-found is authoritative
+	// for that name.
+	Name string
 }
 
 // Unwrap satisfies the stdlib errors.Unwrap function.
 func (e *NotExistError) Unwrap() error { return e.error }
 
-// NewNotExistError returns a NotExistError, or nil.
-func NewNotExistError(err error) error {
+// NewNotExistError returns a NotExistError wrapping err, or nil if err is
+// nil. The name arg is the name of the missing table or view, or empty if it
+// isn't known: see [NotExistError.Name].
+func NewNotExistError(err error, name string) error {
 	if err == nil {
 		return nil
 	}
-	return errz.Err(&NotExistError{error: err})
+	return errz.Err(&NotExistError{error: err, Name: name}, errz.Skip(1))
 }

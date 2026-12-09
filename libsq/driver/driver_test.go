@@ -1587,10 +1587,18 @@ func TestNotExistError(t *testing.T) {
 	var nee2 *driver.NotExistError
 	require.True(t, errors.As(nee1, &nee2))
 
-	err = driver.NewNotExistError(errz.New("huzzah"))
+	err = driver.NewNotExistError(errz.New("huzzah"), "")
 	require.True(t, errz.Has[*driver.NotExistError](err))
 	err = fmt.Errorf("wrap me: %w", err)
 	require.True(t, errz.Has[*driver.NotExistError](err))
+
+	// Name survives wrapping.
+	err = driver.NewNotExistError(errz.New("no such table: t"), "t")
+	err = fmt.Errorf("wrap me: %w", errz.Wrap(err, "more context"))
+	nfe, ok := errz.As[*driver.NotExistError](err)
+	require.True(t, ok)
+	require.Equal(t, "t", nfe.Name)
+	require.Nil(t, driver.NewNotExistError(nil, "t"))
 }
 
 // TestDriver_Open_PrimesDBSemver verifies that opening a SQL source primes the
