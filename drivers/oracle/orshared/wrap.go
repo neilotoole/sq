@@ -17,6 +17,11 @@ import (
 const (
 	ErrCodeTableNotFound     = 942 // ORA-00942: table or view does not exist
 	ErrCodeInvalidIdentifier = 904 // ORA-00904: invalid identifier
+
+	// ErrCodeNotAllowedHere is ORA-04044: procedure, function, package, or
+	// type is not allowed here. A query gets it for a name, in place of a
+	// table, that resolves to such an object.
+	ErrCodeNotAllowedHere = 4044
 )
 
 // errCode reports the ORA-NNNNN code carried by err, or 0 if err does not

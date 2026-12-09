@@ -1571,32 +1571,23 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 	}
 
 	// DuckDB resolves "ACTOR" to the existing table actor, even though its
-	// catalog lookup is exact: the not-found error must not name ACTOR.
+	// catalog lookup is exact: the lookup's not-found isn't a NotExistError,
+	// because a query finds the table.
 	t.Run("duckdb_case", func(t *testing.T) {
 		th := testh.New(t)
 		grip := th.Open(th.Source(sakila.Duck))
 		_, err := grip.TableMetadata(th.Context, "ACTOR")
-		if err == nil {
-			return
-		}
-		nfe, ok := errz.As[*driver.NotExistError](err)
-		require.True(t, ok, "want driver.NotExistError, got: %v", err)
-		require.Empty(t, nfe.Name)
+		require.Error(t, err)
+		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 	})
 
-	// DuckDB, ClickHouse and Oracle look the table up in their current schema,
-	// not the source's schema override. With an override of another schema,
-	// not-found isn't NotExistError, because the table may exist there. With
-	// an override that names the current schema, it still is. DuckDB ignores
-	// case in a schema name, and a query on Oracle upper-cases it, so on those
-	// an override in another case can name the current schema too. ClickHouse
-	// matches case.
-	names := map[string]func(override, current string) bool{
-		sakila.Duck: strings.EqualFold, // The test's names are ASCII.
-		sakila.CH:   func(override, current string) bool { return override == current },
-		sakila.Ora:  func(override, current string) bool { return strings.ToUpper(override) == current },
-	}
-	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora} {
+	// The metadata lookups on DuckDB, ClickHouse, Oracle and SQL Server don't
+	// apply the source's schema override, but a not-found lookup is confirmed
+	// by querying the table as a query against the source does, with the
+	// override. So with any override, a missing table is a NotExistError,
+	// whether the override names the current schema, in any case, or a schema
+	// that doesn't exist.
+	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora, sakila.MS} {
 		t.Run(h+"_schema_override", func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(h)
@@ -1628,21 +1619,22 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 				th.Add(src2)
 				_, err = open(src2).TableMetadata(th.Context, tbl)
 				require.Error(t, err)
-				wantNFE := names[h](override, current)
-				require.Equal(t, wantNFE, errz.Has[*driver.NotExistError](err),
+				require.True(t, errz.Has[*driver.NotExistError](err),
 					"override %q, current %q: %v", override, current, err)
 			}
 		})
 	}
 }
 
-// TestSQLDriver_TableMetadata_Synonym verifies that, on SQL Server and
-// Oracle, reading the metadata of a synonym isn't a driver.NotExistError. A
-// query on a synonym works, but the metadata lookups find only tables and
-// views, so a missing synonym would be diffed as an absent table. See #1568.
-func TestSQLDriver_TableMetadata_Synonym(t *testing.T) {
+// TestSQLDriver_TableMetadata_QueryableNotInCatalog verifies that, on DuckDB,
+// SQL Server and Oracle, reading the metadata of something that a query can
+// read, but that the driver's metadata lookup doesn't find, isn't a
+// driver.NotExistError. Otherwise sq diff would treat it as an absent table.
+// Such objects include synonyms on SQL Server and Oracle, and DuckDB's
+// internal views. See #1568.
+func TestSQLDriver_TableMetadata_QueryableNotInCatalog(t *testing.T) {
 	for _, h := range []string{sakila.MS, sakila.Ora} {
-		t.Run(h, func(t *testing.T) {
+		t.Run(h+"_synonym", func(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(h)
 			syn := stringz.UniqTableName("synonym")
@@ -1659,13 +1651,36 @@ func TestSQLDriver_TableMetadata_Synonym(t *testing.T) {
 		})
 	}
 
-	// DUAL is one of Oracle's public synonyms.
-	t.Run(sakila.Ora+"_public", func(t *testing.T) {
-		th := testh.New(t)
-		_, err := th.Open(th.Source(sakila.Ora)).TableMetadata(th.Context, "dual")
-		require.Error(t, err)
-		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
-	})
+	testCases := []struct {
+		handle string
+		tbl    string
+	}{
+		// DUAL is one of Oracle's public synonyms.
+		{sakila.Ora, "dual"},
+		// duckdb_tables is one of DuckDB's internal views.
+		{sakila.Duck, "duckdb_tables"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.handle+"_"+tc.tbl, func(t *testing.T) {
+			th := testh.New(t)
+			grip, err := th.Grips().Open(th.Context, th.Source(tc.handle), driver.ModeReadOnly)
+			require.NoError(t, err)
+			_, err = grip.TableMetadata(th.Context, tc.tbl)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		})
+	}
+}
+
+// TestSQLDriver_TableMetadata_NotARelation verifies that, on Oracle, a name
+// that resolves to something a query can't read as a table, such as the
+// public synonym JOB for a type, is a driver.NotExistError: there's no table
+// of that name. See #1568.
+func TestSQLDriver_TableMetadata_NotARelation(t *testing.T) {
+	th := testh.New(t)
+	_, err := th.Open(th.Source(sakila.Ora)).TableMetadata(th.Context, "job")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 }
 
 func TestMungeColNames(t *testing.T) {
@@ -1764,41 +1779,6 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 			v, err := grip.DBSemver(ctx)
 			require.NoError(t, err, "DBSemver should be served from the cache primed at open")
 			require.True(t, semver.IsValid(v), "expected a canonical semver, got %q", v)
-		})
-	}
-}
-
-func TestNotExistIgnoringOverride(t *testing.T) {
-	ctx := context.Background()
-	nfe := driver.NewNotExistError(errz.New("table not found: main.orders"), "orders")
-	other := errz.New("connection refused")
-	searchedMain := func(_ context.Context, override string) (bool, error) { return override == "main", nil }
-	searchedFails := func(context.Context, string) (bool, error) { return false, errz.New("boom") }
-
-	require.NoError(t, driver.NotExistIgnoringOverride(ctx, &source.Source{Schema: "x"}, nil, searchedMain))
-	require.Equal(t, nfe, driver.NotExistIgnoringOverride(ctx, nil, nfe, searchedMain))
-	require.Equal(t, nfe, driver.NotExistIgnoringOverride(ctx, &source.Source{}, nfe, searchedMain))
-	require.Equal(t, other, driver.NotExistIgnoringOverride(ctx, &source.Source{Schema: "x"}, other, searchedMain))
-
-	// An override that names the searched schema leaves not-found reliable.
-	require.Equal(t, nfe, driver.NotExistIgnoringOverride(ctx, &source.Source{Schema: "main"}, nfe, searchedMain))
-
-	testCases := []struct {
-		name     string
-		src      *source.Source
-		searched func(context.Context, string) (bool, error)
-	}{
-		{name: "other_schema", src: &source.Source{Schema: "x"}, searched: searchedMain},
-		{name: "catalog", src: &source.Source{Catalog: "y"}, searched: searchedMain},
-		{name: "catalog_and_schema", src: &source.Source{Catalog: "y", Schema: "main"}, searched: searchedMain},
-		{name: "searched_fails", src: &source.Source{Schema: "main"}, searched: searchedFails},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := driver.NotExistIgnoringOverride(ctx, tc.src, nfe, tc.searched)
-			require.Error(t, got)
-			require.False(t, errz.Has[*driver.NotExistError](got))
-			require.Equal(t, nfe.Error(), got.Error())
 		})
 	}
 }

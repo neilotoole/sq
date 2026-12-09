@@ -431,34 +431,52 @@ func NewNotExistError(err error, name string) error {
 	return errz.Err(&NotExistError{error: err, Name: name}, errz.Skip(1))
 }
 
-// NotExistIgnoringOverride is for a driver whose table lookup ignores the
-// source's schema and catalog overrides. If err is a NotExistError and src has
-// a catalog override, or a schema override that doesn't name the schema the
-// lookup searched, it returns a plain error with the same message. Otherwise
-// it returns err unchanged.
+// ConfirmNotExist is for a driver whose table metadata lookup can miss a table
+// that a query finds: the lookup may search only the catalog's tables and
+// views, missing a synonym, or ignore the source's schema and catalog
+// overrides, which a query applies. If lookupErr, the error of the lookup of
+// table tblName in src, is a NotExistError, ConfirmNotExist queries the table
+// as a query against src would, with the overrides, and reads no rows:
 //
-// The isSearched func reports whether the schema override names the schema
-// the lookup searched, as the database resolves the name: on a database that
-// ignores case or upper-cases names, that isn't string equality. It's called
-// only for a NotExistError with a schema override, and if it fails, err is
-// treated as not reliable.
+//   - If the query fails as not found, the table doesn't exist, and lookupErr
+//     is returned.
+//   - If the query works, the table exists, though the lookup didn't find it,
+//     and a plain error is returned.
+//   - If the query fails otherwise, its error is returned.
 //
-// A query against src applies the overrides, but such a lookup doesn't: the
-// table it didn't find may still exist in the override schema, so not-found
-// isn't reliable.
-func NotExistIgnoringOverride(ctx context.Context, src *source.Source, err error,
-	isSearched func(ctx context.Context, override string) (bool, error),
+// Otherwise lookupErr is returned unchanged. The isNotExist func reports
+// whether the query's error, wrapped by drvr's ErrWrapFunc, means that the
+// table doesn't exist. If it's nil, the error must be a NotExistError.
+func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *source.Source,
+	tblName string, lookupErr error, isNotExist func(error) bool,
 ) error {
-	if err == nil || src == nil || (src.Schema == "" && src.Catalog == "") {
-		return err
+	if !errz.Has[*NotExistError](lookupErr) {
+		return lookupErr
 	}
-	if !errz.Has[*NotExistError](err) {
-		return err
+	if src.Catalog != "" && src.Schema == "" {
+		// A catalog without a schema can't be rendered as a qualified name.
+		return errz.New(lookupErr.Error(), errz.Skip(1))
 	}
-	if src.Catalog == "" {
-		if ok, sErr := isSearched(ctx, src.Schema); sErr == nil && ok {
-			return err
+	if isNotExist == nil {
+		isNotExist = errz.Has[*NotExistError]
+	}
+
+	tbl := tablefq.T{Catalog: src.Catalog, Schema: src.Schema, Table: tblName}
+	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
+	rows, err := db.QueryContext(ctx, query)
+	if err == nil {
+		err = rows.Err()
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
 		}
 	}
-	return errz.New(err.Error(), errz.Skip(1))
+
+	switch err = drvr.ErrWrapFunc()(err); {
+	case err == nil:
+		return errz.Errorf("metadata of {%s} not found, but it can be queried", tblName)
+	case isNotExist(err):
+		return lookupErr
+	default:
+		return err
+	}
 }
