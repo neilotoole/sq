@@ -188,8 +188,9 @@ func TestContainsDML(t *testing.T) {
 		{"string with semicolon then insert", `SELECT ';'; INSERT INTO t VALUES (1)`, true},
 		{"byte order mark after semicolon", "VACUUM;\uFEFFDELETE FROM t", true},
 		// The SQLite driver trims Unicode whitespace from the text that follows
-		// a statement before it runs the next one.
-		{"no-break space at start", "\u00a0INSERT INTO t VALUES (1)", true},
+		// a statement before it runs the next one. It doesn't trim the start of
+		// the text, where SQLite reads a no-break space as part of a word.
+		{"no-break space at start", "\u00a0INSERT INTO t VALUES (1)", false},
 		{"no-break space after semicolon", "REINDEX t;\u00a0INSERT INTO t VALUES (1)", true},
 		{"newline and ideographic space after semicolon", "VACUUM;\n\u3000DELETE FROM t", true},
 		{"two ddl statements", `CREATE TABLE e (n INTEGER); CREATE TABLE f (n INTEGER)`, false},
@@ -202,6 +203,16 @@ func TestContainsDML(t *testing.T) {
 		{"unterminated line comment", `-- INSERT INTO t VALUES (1)`, false},
 		{"unterminated block comment", `/* INSERT INTO t VALUES (1)`, false},
 		{"unterminated string", `SELECT 'x; INSERT INTO t VALUES (1)`, false},
+
+		// Bind parameters. SQLite reads a Tcl-style parameter's parenthesized
+		// suffix, up to ")" or whitespace, as part of its name.
+		{"bind parameters", `INSERT INTO t VALUES (:n, @m, #k, $a, $a::b, ?1, ?)`, true},
+		{"dollar inside identifier", `CREATE TABLE a$b (n INTEGER); INSERT INTO a$b VALUES (1)`, true},
+		{"comment in tcl parameter", `WITH c(n) AS (VALUES ($p(--x))) INSERT INTO t SELECT n FROM c`, true},
+		{"semicolon in tcl parameter", `CREATE TABLE b (n INTEGER); SELECT $p(x;UPDATE)`, false},
+		{"parenthesis in tcl parameter", `WITH c(v) AS (VALUES ($key(a(b))) UPDATE t SET n = (SELECT v FROM c)`, true},
+		{"quote in tcl parameter", `SELECT $p(it's); INSERT INTO t VALUES (1)`, true},
+		{"tcl parameter after double colon", `SELECT $a::b(x;DELETE)`, false},
 
 		// SQLite stops reading the text at a NUL byte.
 		{"insert after nul", "CREATE TABLE b (n INTEGER);\x00INSERT INTO t VALUES (3)", false},

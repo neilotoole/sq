@@ -111,8 +111,8 @@ type sqStmt struct {
 	// dml reports whether query contains DML; see containsDML. The first
 	// ExecContext that succeeds computes it, so a statement that is only
 	// queried never scans its text, and one executed many times, such as a
-	// batch insert, scans it once. database/sql doesn't use a driver.Stmt from more than
-	// one goroutine at a time, so these fields need no lock.
+	// batch insert, scans it once. database/sql doesn't use a driver.Stmt
+	// from more than one goroutine at a time, so these fields need no lock.
 	dml        bool
 	classified bool
 }

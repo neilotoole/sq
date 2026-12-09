@@ -34,10 +34,6 @@ import (
 // for a REPLACE statement. A statement that starts with EXPLAIN [QUERY PLAN]
 // doesn't count: it changes no rows. The statement it explains still
 // decides where it ends, as for EXPLAIN CREATE TRIGGER.
-//
-// The scan doesn't parse Tcl-style bind parameters such as $name(...), whose
-// names may contain parentheses, semicolons or "--". Text with such a
-// parameter may be misclassified.
 func containsDML(sql string) bool {
 	var (
 		first       string // The statement's first keyword.
@@ -121,18 +117,18 @@ func isDMLKeyword(word string) bool {
 // sqlTokens yields the tokens of sql that containsDML needs: each word (a
 // keyword, unquoted identifier or number) in upper case, and each ";", ",",
 // "(" and ")". It skips whitespace, comments, string literals, quoted
-// identifiers and other punctuation. Like SQLite, it treats a UTF-8 byte
-// order mark at the start of a token as whitespace, and stops at a NUL
-// byte. Like the SQLite driver, which trims the text that follows a
-// statement with strings.TrimSpace before running it, it treats Unicode
-// whitespace at the start of a statement as whitespace. An unterminated
+// identifiers, bind parameters and other punctuation. Like SQLite, it
+// treats a UTF-8 byte order mark at the start of a token as whitespace, and
+// stops at a NUL byte. Like the SQLite driver, which trims the text after
+// each statement with strings.TrimSpace before running it, it treats
+// Unicode whitespace right after a semicolon as whitespace. An unterminated
 // comment, string literal or quoted identifier runs to the end of the text.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]
 	}
 	return func(yield func(string) bool) {
-		start := true // Only whitespace since the start of the text or a ";".
+		start := false // Only whitespace since a ";".
 		for i := 0; i < len(sql); {
 			c := sql[i]
 			if start && c >= utf8.RuneSelf {
@@ -161,6 +157,8 @@ func sqlTokens(sql string) iter.Seq[string] {
 				i = skipPast(sql, i+1, string(c))
 			case c == '[':
 				i = skipPast(sql, i+1, "]")
+			case c == '$' || c == '@' || c == ':' || c == '#':
+				i = skipBindParam(sql, i)
 			case strings.HasPrefix(sql[i:], byteOrderMark):
 				i += len(byteOrderMark)
 			case isWordByte(c):
@@ -192,8 +190,39 @@ func skipPast(sql string, i int, end string) int {
 	return i + j + len(end)
 }
 
-// isASCIISpace reports whether c is an ASCII whitespace byte, as
-// strings.TrimSpace defines it.
+// skipBindParam returns the index just past the bind parameter, such as
+// :name, @name, #name or $name, that starts at sql[i]. It follows SQLite's
+// tokenizer: a name may contain "::", and may end in a Tcl-style suffix
+// that runs from "(" to the first ")" or whitespace, so that $p(a;--b) is a
+// single parameter.
+func skipBindParam(sql string, i int) int {
+	j, n := i+1, 0 // n counts the name's word bytes.
+	for j < len(sql) {
+		c := sql[j]
+		switch {
+		case isWordByte(c):
+			n++
+			j++
+		case c == '(' && n > 0:
+			j++
+			for j < len(sql) && !isASCIISpace(sql[j]) && sql[j] != ')' {
+				j++
+			}
+			if j < len(sql) && sql[j] == ')' {
+				j++
+			}
+			return j
+		case c == ':' && strings.HasPrefix(sql[j:], "::"):
+			j += 2
+		default:
+			return j
+		}
+	}
+	return j
+}
+
+// isASCIISpace reports whether c is an ASCII whitespace byte, as both
+// strings.TrimSpace and SQLite define it.
 func isASCIISpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
 }
