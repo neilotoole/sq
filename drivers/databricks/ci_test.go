@@ -200,14 +200,16 @@ ORDER BY rc.constraint_name, fk.ordinal_position`)
 
 func checkChecks(t *testing.T, db *sakilaDB) {
 	t.Helper()
-	props := map[string]bool{}
+	props := map[string]string{}
 	for _, r := range db.query(t, "SHOW TBLPROPERTIES film") {
-		props[r[0]] = true
+		props[r[0]] = strings.ToLower(r[1])
 	}
 	// Delta records CHECK constraints as table properties, with the
 	// constraint name in lower case.
-	require.True(t, props["delta.constraints.check_special_rating"])
-	require.True(t, props["delta.constraints.check_special_features"])
+	require.Contains(t, props["delta.constraints.check_special_rating"], "rating is null")
+	require.Contains(t, props["delta.constraints.check_special_rating"], "'nc-17'")
+	require.Contains(t, props["delta.constraints.check_special_features"], "forall")
+	require.Contains(t, props["delta.constraints.check_special_features"], "'behind the scenes'")
 
 	// Enforcement, on a scratch copy: Sakila's own rows never change.
 	tbl := stringz.UniqTableName("film")

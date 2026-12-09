@@ -45,7 +45,9 @@ type Fixture struct {
 	lockDir string
 
 	// lockTimeout bounds waiting for the lock, and waiting for another
-	// process's build of the same catalog.
+	// process's build of the same catalog. It is at least the most a build
+	// can take (buildTimeout, plus the client's submit and drain timeouts),
+	// so a healthy slow build is waited for.
 	lockTimeout time.Duration
 
 	// abandonAfter is how old a build may be before it is considered
@@ -96,7 +98,7 @@ func newFixture(cfg *Config, be backend) (*Fixture, error) {
 		log:          slog.Default(),
 		hash:         hash,
 		lockDir:      os.TempDir(),
-		lockTimeout:  5 * time.Minute,
+		lockTimeout:  10 * time.Minute,
 		abandonAfter: 10 * time.Minute,
 		pollEvery:    5 * time.Second,
 		buildTimeout: 7 * time.Minute,
@@ -158,10 +160,11 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 	wctx, cancel := context.WithTimeout(ctx, f.lockTimeout)
 	defer cancel()
 	createRaces := 0
+	sawBuilding := false
 	for {
 		info, err := f.be.getCatalog(wctx, name)
 		if err != nil {
-			if wctx.Err() != nil && ctx.Err() == nil {
+			if sawBuilding && wctx.Err() != nil && ctx.Err() == nil {
 				return errz.Errorf("catalog {%s} is still being built by another process after %s",
 					name, f.lockTimeout)
 			}
@@ -192,6 +195,7 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 				name, m.hash, f.hash)
 
 		case markerBuilding:
+			sawBuilding = true
 			age := f.now().Sub(m.since)
 			if age >= f.abandonAfter {
 				return errz.Errorf("catalog {%s} is an abandoned build: building since %s (%s ago)",
@@ -309,28 +313,36 @@ func (f *Fixture) runGroups(ctx context.Context, name string, groups [][]stmt) e
 	sctx, stop := context.WithCancel(gctx)
 	defer stop()
 
-	// The failure that stopped the stage. Statements cancelled because of
-	// it fail with context.Canceled, possibly before it is returned, so
-	// errgroup's first error is not necessarily the cause.
+	// The cause is the error of the group that failed first: the one whose
+	// fail hook ran first. Its siblings, stopped because of it, may return
+	// their own errors before it does, so errgroup's first error is not
+	// necessarily the cause.
 	var (
 		mu       sync.Mutex
-		cause    error
+		first    = -1
+		errs     = make([]error, len(groups))
 		cleanups []error
 	)
-	for _, group := range groups {
+	for i, group := range groups {
 		if sctx.Err() != nil {
 			break
 		}
+		fail := func() {
+			mu.Lock()
+			if first < 0 {
+				first = i
+			}
+			mu.Unlock()
+			stop()
+		}
 		g.Go(func() error {
 			for _, s := range group {
-				err := f.execStmt(sctx, name, s, stop)
+				err := f.execStmt(sctx, name, s, fail)
 				if err == nil {
 					continue
 				}
 				mu.Lock()
-				if cause == nil && !errors.Is(err, context.Canceled) {
-					cause = err
-				}
+				errs[i] = err
 				if errors.Is(err, errCleanupFailed) {
 					cleanups = append(cleanups, err)
 				}
@@ -345,16 +357,17 @@ func (f *Fixture) runGroups(ctx context.Context, name string, groups [][]stmt) e
 	if err == nil {
 		return nil
 	}
-	if cause == nil {
-		cause = err
+	cause := err
+	if first >= 0 && errs[first] != nil {
+		cause = errs[first]
 	}
-	errs := []error{cause}
+	out := []error{cause}
 	for _, c := range cleanups {
 		if c != cause { //nolint:errorlint // Identity: skip the error already first.
-			errs = append(errs, c)
+			out = append(out, c)
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(out...)
 }
 
 // execStmt runs s in catalog name. It submits nothing if ctx is done, and

@@ -184,6 +184,30 @@ func TestExecFailedStates(t *testing.T) {
 	}
 }
 
+// TestExecPollOmittedState checks that a poll response with no state is not
+// read as the previous poll's state.
+func TestExecPollOmittedState(t *testing.T) {
+	var cancelled atomic.Bool
+	api := &fakeAPI{
+		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
+			writeJSON(w, http.StatusOK, stmtJSON("s9", statePending, nil))
+		},
+		onPoll: func(id string, _ int) map[string]any {
+			if cancelled.Load() {
+				return stmtJSON(id, "CANCELED", nil)
+			}
+			return map[string]any{"statement_id": id, "status": map[string]any{}}
+		},
+		onCancel: func(string) { cancelled.Store(true) },
+	}
+	c := newTestClient(t, api)
+
+	var failed atomic.Bool
+	_, err := c.exec(context.Background(), "", "", "SELECT 1", func() { failed.Store(true) })
+	require.ErrorContains(t, err, "unknown state")
+	require.True(t, failed.Load())
+}
+
 func TestExecPollsUntilFinal(t *testing.T) {
 	api := &fakeAPI{
 		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -286,8 +310,10 @@ func TestExecCancelDuringPolling(t *testing.T) {
 	}
 	c := newTestClient(t, api)
 
-	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", nil)
+	var failed atomic.Bool
+	_, err := c.exec(ctx, "", "", "INSERT INTO t VALUES (1)", func() { failed.Store(true) })
 	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, failed.Load(), "a cancelled caller is not a statement failure")
 	_, cancels := api.counts()
 	require.Equal(t, []string{"s2"}, cancels)
 }
@@ -315,8 +341,15 @@ func TestExecPollFailureCancels(t *testing.T) {
 	}
 	c := newTestClient(t, api)
 
-	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)", nil)
+	var failed atomic.Bool
+	_, err := c.exec(context.Background(), "", "", "INSERT INTO t VALUES (1)", func() {
+		mu.Lock()
+		defer mu.Unlock()
+		require.False(t, cancelled, "onFail must be called before the cleanup")
+		failed.Store(true)
+	})
 	require.ErrorContains(t, err, "poll statement s3")
+	require.True(t, failed.Load())
 	_, cancels := api.counts()
 	require.Equal(t, []string{"s3"}, cancels)
 }

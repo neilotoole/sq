@@ -47,8 +47,15 @@ jobs:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
         run: |
           # GitHub masks the secret's exact value, but not the token alone,
-          # should something extract and print it.
-          token="${SQ_TEST_SRC__SAKILA_DBX#databricks://token:}"
+          # should something extract and print it. A secret with a line
+          # break or surrounding whitespace fails here, printing nothing:
+          # it could split the add-mask command and leave the token unmasked.
+          s="$SQ_TEST_SRC__SAKILA_DBX"
+          if [[ "$s" == *[[:space:]]* ]]; then
+            echo "::error::Secret SQ_TEST_SRC__SAKILA_DBX contains whitespace."
+            exit 1
+          fi
+          token="${s#databricks://token:}"
           token="${token%%@*}"
           if [ -n "$token" ]; then echo "::add-mask::$token"; fi
 

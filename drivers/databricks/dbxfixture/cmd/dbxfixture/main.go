@@ -29,6 +29,9 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
+// dropTimeout bounds the drop command, below CI's 3-minute teardown step.
+const dropTimeout = 2 * time.Minute
+
 const usage = `usage: dbxfixture <command>
 
 commands:
@@ -103,7 +106,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		var fx *dbxfixture.Fixture
 		if fx, err = newFixture(); err == nil {
-			err = fx.Drop(ctx, rest[0])
+			// Bounded below CI's teardown step timeout, so a slow API
+			// yields an error the step can report, not a killed step.
+			dctx, cancel := context.WithTimeout(ctx, dropTimeout)
+			err = fx.Drop(dctx, rest[0])
+			cancel()
 		}
 
 	default:
@@ -125,6 +132,9 @@ func checkEnv(ci bool) error {
 	val := os.Getenv(dbxfixture.EnvVar)
 	if strings.TrimSpace(val) == "" {
 		return errz.Errorf("envar {%s} is not set", dbxfixture.EnvVar)
+	}
+	if ci && val != strings.TrimSpace(val) {
+		return errz.Errorf("envar {%s} has leading or trailing whitespace", dbxfixture.EnvVar)
 	}
 	if ci && strings.ContainsAny(val, "?#") {
 		return errz.Errorf("envar {%s} must have no query string or fragment in CI", dbxfixture.EnvVar)

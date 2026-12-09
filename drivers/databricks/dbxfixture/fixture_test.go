@@ -23,6 +23,9 @@ type fakeBackend struct {
 	// execHook, if set, runs for each submitted statement; a non-nil error
 	// fails the statement.
 	execHook func(ctx context.Context, stmt string) error
+	// failHook, if set, runs like execHook but also gets the statement's
+	// fail hook, as the real client calls it on a poll failure.
+	failHook func(ctx context.Context, stmt string, onFail func()) error
 
 	// countOverride, if set, replaces a table's count in the verify query.
 	countOverride map[string]string
@@ -148,7 +151,7 @@ func (b *fakeBackend) deleteCatalog(_ context.Context, name string) error {
 	return nil
 }
 
-func (b *fakeBackend) exec(ctx context.Context, _, _, stmt string, _ func()) ([][]*string, error) {
+func (b *fakeBackend) exec(ctx context.Context, _, _, stmt string, onFail func()) ([][]*string, error) {
 	if err := ctx.Err(); err != nil && !b.ignoreCtx {
 		return nil, err // As the real client: nothing is submitted.
 	}
@@ -170,6 +173,11 @@ func (b *fakeBackend) exec(ctx context.Context, _, _, stmt string, _ func()) ([]
 
 	if b.execHook != nil {
 		if err := b.execHook(ctx, stmt); err != nil {
+			return nil, err
+		}
+	}
+	if b.failHook != nil {
+		if err := b.failHook(ctx, stmt, onFail); err != nil {
 			return nil, err
 		}
 	}
@@ -371,6 +379,51 @@ func TestEnsureStatementFailure(t *testing.T) {
 	for _, call := range be.callLog() {
 		require.NotContains(t, call, "exec ALTER", "no later stage may start")
 	}
+}
+
+// TestEnsureFailureCause pins the reported cause to the statement that
+// failed first, even when the siblings it stopped return their own errors
+// before it does, as a statement waiting out its cleanup lets them. A
+// sibling's unconfirmed cleanup is reported too.
+func TestEnsureFailureCause(t *testing.T) {
+	be := newFakeBackend()
+	be.ignoreCtx = true
+	f := newTestFixture(t, be)
+	var (
+		inserts     atomic.Int32
+		siblingDone = make(chan struct{})
+		once        sync.Once
+	)
+	be.failHook = func(ctx context.Context, stmt string, onFail func()) error {
+		if !strings.HasPrefix(stmt, "INSERT") {
+			return nil
+		}
+		switch inserts.Add(1) {
+		case 1:
+			for inserts.Load() < 3 { // Siblings are in flight.
+				time.Sleep(time.Millisecond)
+			}
+			onFail() // As the real client on a poll failure, before its drain.
+			<-siblingDone
+			time.Sleep(20 * time.Millisecond) // Let the sibling's error land first.
+			return errors.New("quota exceeded")
+		case 2:
+			<-ctx.Done()
+			return errors.Join(errors.New("cancel not confirmed"), errCleanupFailed)
+		default:
+			<-ctx.Done()
+			once.Do(func() { close(siblingDone) })
+			return errors.New("cancelled by sibling failure")
+		}
+	}
+
+	_, _, err := f.Ensure(context.Background())
+	require.Error(t, err)
+	require.True(t, strings.HasPrefix(err.Error(), "catalog {"+testCatalog+"}"), err.Error())
+	require.ErrorContains(t, err, "quota exceeded")
+	require.NotContains(t, strings.SplitN(err.Error(), "\n", 2)[0], "cancelled by sibling failure")
+	require.ErrorIs(t, err, errCleanupFailed)
+	require.ErrorContains(t, err, "cancel not confirmed")
 }
 
 func TestEnsureBuildTimeout(t *testing.T) {

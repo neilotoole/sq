@@ -30,6 +30,8 @@ func TestCheckEnv(t *testing.T) {
 		{name: "ci_query", val: testLoc + "?schema=default", args: []string{"check-env", "--ci"}, wantCode: 1},
 		{name: "ci_bare_query", val: testLoc + "?", args: []string{"check-env", "--ci"}, wantCode: 1},
 		{name: "ci_bare_fragment", val: testLoc + "#", args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "ci_trailing_newline", val: testLoc + "\n", args: []string{"check-env", "--ci"}, wantCode: 1},
+		{name: "ci_leading_space", val: " " + testLoc, args: []string{"check-env", "--ci"}, wantCode: 1},
 		{name: "extra_arg", val: testLoc, args: []string{"check-env", "x"}, wantCode: 2},
 	}
 

@@ -122,7 +122,11 @@ func ParseLocation(loc string) (*Config, error) {
 	if err != nil {
 		return nil, invalid("malformed query string")
 	}
-	if c.Catalog = q.Get("catalog"); c.Catalog != "" {
+	if vals, ok := q["catalog"]; ok {
+		if len(vals) != 1 || vals[0] == "" {
+			return nil, invalid("catalog must be given once, and not be empty")
+		}
+		c.Catalog = vals[0]
 		if err = validatePinnedCatalog(c.Catalog); err != nil {
 			return nil, errz.New(c.Redact(err.Error()))
 		}

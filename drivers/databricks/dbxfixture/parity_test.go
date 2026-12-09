@@ -54,7 +54,10 @@ func newParity(t *testing.T) *parity {
 	}
 
 	u, err := url.Parse(myLoc)
-	require.NoError(t, err)
+	if err != nil || u.Scheme != "mysql" {
+		// Not err itself: it would echo the location, password included.
+		t.Fatalf("envar {%s} must be a mysql:// location", envMySQL)
+	}
 	mc := mysql.NewConfig()
 	mc.User = u.User.Username()
 	mc.Passwd, _ = u.User.Password()
@@ -169,7 +172,8 @@ WHERE c.table_schema = DATABASE() AND tb.table_type = 'BASE TABLE'`) {
 	for _, r := range p.dbxRows(t, `SELECT c.table_name, c.column_name, c.full_data_type, c.is_nullable
 FROM information_schema.columns c JOIN information_schema.tables tb
   ON tb.table_schema = c.table_schema AND tb.table_name = c.table_name
-WHERE c.table_schema = 'sakila' AND tb.table_type <> 'VIEW'`, "c.table_name, c.column_name") {
+WHERE c.table_schema = 'sakila' AND tb.table_type <> 'VIEW'
+  AND c.table_name IN ('`+strings.Join(sakila.AllTbls(), "', '")+`')`, "c.table_name, c.column_name") {
 		got[r[0]+"."+r[1]] = strings.ToLower(r[2]) + " " + r[3]
 	}
 	require.Equal(t, want, got)

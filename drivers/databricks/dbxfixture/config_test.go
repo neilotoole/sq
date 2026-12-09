@@ -39,6 +39,8 @@ func TestParseLocation(t *testing.T) {
 		{name: "bare_fragment", loc: testLoc + "#", wantErr: true},
 		{name: "opaque", loc: "databricks:" + testCreds + ":443" + testWH, wantErr: true},
 		{name: "malformed_query", loc: testLoc + "?catalog=sq_test_dev_%ZZ", wantErr: true},
+		{name: "catalog_empty", loc: testLoc + "?catalog=", wantErr: true},
+		{name: "catalog_twice", loc: testLoc + "?catalog=sq_test_dev_a&catalog=sq_test_dev_b", wantErr: true},
 		{name: "token_as_catalog", loc: testLoc + "?catalog=" + testToken, wantErr: true},
 		{name: "raw_dsn_no_prefix", loc: testCreds + ":443" + testWH, wantErr: true},
 		{name: "token_as_user", loc: "databricks://" + testToken + "@" + testHost + ":443" + testWH, wantErr: true},

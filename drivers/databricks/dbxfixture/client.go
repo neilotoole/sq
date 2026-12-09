@@ -237,6 +237,9 @@ func (c *client) exec(ctx context.Context, catalog, schema, stmt string, onFail 
 		case <-time.After(c.pollEvery):
 		}
 
+		// A fresh response each time: decoding into the previous one would
+		// keep its state if the server omitted the field.
+		resp = stmtResponse{}
 		if err = c.get(ctx, "/api/2.0/sql/statements/"+id, &resp); err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, c.abort(id, ctxErr)
