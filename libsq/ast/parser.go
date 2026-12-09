@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	antlr "github.com/antlr4-go/antlr/v4"
+	"github.com/clipperhouse/uax29/v2/graphemes"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -209,7 +210,9 @@ func (el *antlrErrorListener) SyntaxError(recognizer antlr.Recognizer, offending
 // token began, at (line, column). When the failed-on character can't begin
 // any token, as with '日', the lexer rejects the text through that
 // character, and the issue names it rather than the start of the failed
-// token: in ".日", the '.' is in error only because of the '日'. Otherwise,
+// token: in ".日", the '.' is in error only because of the '日'. If that
+// character is part of a user-perceived character that begins before it,
+// as a combining mark is, the issue names that whole character. Otherwise,
 // as in ".)", the failed-on character is fine on its own: the lexer rejects
 // only the text before it, and the issue names the start of the failed
 // token. A rejection whose named character can't begin any token, and
@@ -274,10 +277,29 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		return
 	}
 
+	// A character in error, such as a combining mark, can be part of a
+	// user-perceived character that begins before it: in ".á" written as 'a'
+	// and U+0301, the lexer accepts ".a" and rejects the mark, which is drawn
+	// on the 'a'. The issue then reports that whole character, from its
+	// first rune, though not overlapping the previous issue.
+	issStart := bad
+	if inError {
+		issStart = graphemeStart(runes, bad)
+		if n := len(el.issues); n > 0 && el.issues[n-1].Span != nil {
+			issStart = max(issStart, el.issues[n-1].Span.Stop+1)
+		}
+	}
+
 	// The issue's Token and Msg are set by finishRejections, once the run
 	// that the issue reports is complete. Its position is that of start,
-	// which ANTLR reports, advanced to bad.
-	issLine, issCol := advanceLineCol(line, column, runes[start:bad])
+	// which ANTLR reports, moved to issStart. A user-perceived character
+	// never spans lines, so moving back from start stays on its line.
+	var issLine, issCol int
+	if issStart >= start {
+		issLine, issCol = advanceLineCol(line, column, runes[start:issStart])
+	} else {
+		issLine, issCol = line, column-(start-issStart)
+	}
 	el.rejections = append(el.rejections, rejection{
 		span:    Span{Start: start, Stop: stop},
 		issue:   len(el.issues),
@@ -287,8 +309,28 @@ func (el *antlrErrorListener) lexerError(recognizer antlr.Recognizer, line, colu
 		stage: el.name,
 		Line:  issLine,
 		Col:   issCol,
-		Span:  &Span{Start: bad, Stop: bad},
+		Span:  &Span{Start: issStart, Stop: bad},
 	})
+}
+
+// graphemeLookback bounds how many runes graphemeStart looks back for the
+// start of a user-perceived character.
+const graphemeLookback = 32
+
+// graphemeStart returns the offset in runes of the first rune of the
+// user-perceived character (Unicode grapheme cluster) that runes[i] is part
+// of, looking back no more than graphemeLookback runes. For a combining mark
+// after a base character, it's the base character's offset; for most runes,
+// it's i.
+func graphemeStart(runes []rune, i int) int {
+	lo := max(0, i-graphemeLookback)
+	off, last := lo, i
+	iter := graphemes.FromString(string(runes[lo : i+1]))
+	for iter.Next() {
+		last = off
+		off += utf8.RuneCountInString(iter.Value())
+	}
+	return last
 }
 
 // finishRejections sets the Token and Msg of each issue that reports

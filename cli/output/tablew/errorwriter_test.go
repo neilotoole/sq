@@ -3,6 +3,8 @@ package tablew_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -101,6 +103,44 @@ func TestErrorWriter_ParseError_StacktraceHonored(t *testing.T) {
 		"parse error message should appear above the stack")
 	require.NotEqual(t, bufOff.String(), bufOn.String(),
 		"stacktrace=true should produce different output than stacktrace=false")
+}
+
+// TestErrorWriter_ParseError_StacktraceControlChars verifies that with
+// stacktrace on, the parse error's message above the stack frames shows a
+// control character as a symbol, as the summary does, in verbose and
+// non-verbose output: written as is, a carriage return would send the cursor
+// back to the start of the line, and a line feed would split the message.
+func TestErrorWriter_ParseError_StacktraceControlChars(t *testing.T) {
+	for _, verbose := range []bool{true, false} {
+		t.Run(fmt.Sprintf("verbose=%v", verbose), func(t *testing.T) {
+			pe := &ast.ParseError{
+				Input: "@x | .abcd: \"a\rb\nc\"",
+				Issues: []ast.ParseIssue{
+					{
+						Line:  1,
+						Col:   12,
+						Span:  &ast.Span{Start: 12, Stop: 18},
+						Token: "\"a\rb\nc\"",
+						Msg:   "unexpected whitespace before '\"a\rb\nc\"'",
+					},
+				},
+			}
+			wrapped := errz.Err(pe)
+
+			buf := &bytes.Buffer{}
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			w := tablew.NewErrorWriter(buf, pr, true, verbose)
+			w.Error(wrapped, wrapped)
+
+			got := buf.String()
+			require.Contains(t, got, "*errz.errz: *ast.ParseError", "expected the stack section")
+			require.NotContains(t, got, "\r")
+			require.NotContains(t, got, "a\rb\nc")
+			require.Equal(t, 2, strings.Count(got, "'\"a\u240db\u240ac\"'"),
+				"expected the summary and the message above the stack to show symbols")
+		})
+	}
 }
 
 func TestErrorWriter_ParseError_NonVerbose(t *testing.T) {
