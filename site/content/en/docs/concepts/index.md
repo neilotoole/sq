@@ -57,7 +57,7 @@ invoking [`sq add`](/docs/cmd/add).
 The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`.
 The handle must begin with `@`. You specify the handle when adding a source with [`sq add`](/docs/cmd/add).
 The handle can also be used to specify a source [group](/docs/source#groups), e.g. `@prod/sales`, `@dev/sales`.
-Data piped into a query gets the reserved handle [`@stdin`](/docs/query#stdin).
+Data piped into a query or `sq inspect` gets the reserved handle [`@stdin`](/docs/query#stdin).
 
 ## Active source
 

@@ -47,7 +47,7 @@ NAME  TYPE   ROWS  COLS
 data  table  2     name, score
 ```
 
-However, note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
+Note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
 repeatedly inspect the same `stdin` data, you should probably just [`sq add`](#add) it.
 {{< /alert >}}

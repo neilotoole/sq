@@ -525,7 +525,7 @@ The piped data becomes a source with the handle [`@stdin`](/docs/query#stdin). I
 detect the data's format, or detects the wrong format, specify the driver with `--ingest.driver`,
 e.g. `--ingest.driver csv`.
 
-However, note that `stdin` sources can't take advantage of the ingest cache, because
+Note that `stdin` sources can't take advantage of the ingest cache, because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
 repeatedly use the same `stdin` data, you should probably just [`sq add`](/docs/source#add) it.
 {{< /alert >}}

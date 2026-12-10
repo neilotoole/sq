@@ -35,8 +35,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   columns and expressions of the table's sorting key, with the direction of each, and
   `layout.partitioning` lists those of its partition key.
 - [#1701]: [`sq inspect`](https://sq.io/docs/inspect) accepts `--ingest.driver`, which sets the
-  format of data piped on stdin when `sq` can't detect it. The query command and
-  [`sq sql`](https://sq.io/docs/cmd/sql) already had this flag.
+  format of data piped on stdin when `sq` can't detect it, or detects the wrong format. The query
+  command and [`sq sql`](https://sq.io/docs/cmd/sql) already had this flag.
 
 ### Changed
 
