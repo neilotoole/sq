@@ -346,7 +346,7 @@ func decodesItself(t reflect.Type) bool {
 
 // keepExactKeys returns v, a value decoded from JSON, keeping only the
 // object keys that name a field of t exactly, each value filtered by its
-// field's type in turn. t is a flat struct type, or a pointer to one (see
+// field's type in turn. t is a flat struct type, or pointers to one (see
 // checkFlat). A v that isn't an object, or a t that isn't a struct, is
 // returned as is.
 func keepExactKeys(v any, t reflect.Type) any {

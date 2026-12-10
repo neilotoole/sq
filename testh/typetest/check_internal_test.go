@@ -213,6 +213,12 @@ func Test_diffRebuild_exactKeys(t *testing.T) {
 				`want "varchar(11)", got "(11)"`,
 		},
 		{
+			"underlying_type_params",
+			func(m map[string]any) { rename(m["underlying_type"].(map[string]any), "type_params", "TYPE_PARAMS") },
+			`underlying_type column_type rebuilt from {"base_type":"varchar"}: ` +
+				`want "varchar(11)", got "varchar"`,
+		},
+		{
 			"underlying_type_params_length",
 			func(m map[string]any) {
 				u := m["underlying_type"].(map[string]any)
