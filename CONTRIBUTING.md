@@ -105,7 +105,8 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 
 CI is PR-centric: a branch gets CI once a pull request exists. Every push runs a
 fast lint + `-short` test set (plus a Windows smoke test). A PR that touches
-`drivers/` or `libsq/files/` also runs the full Windows suite. A PR that touches a
+`drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/` or the shell completion code
+(`cli/complete*`) also runs the full Windows suite. A PR that touches a
 database driver under `drivers/<engine>/`, or the DB CI machinery, also runs that
 engine's integration legs against live containers. The full suites run nightly
 against master and on release tags. For the job-by-job breakdown, see

@@ -14,8 +14,8 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
 - Touch `drivers/`, `libsq/files/` or `libsq/core/ioz/lockfile/` and the PR also runs the full
-  Windows suite, about eight minutes. File handling and file locking are where Windows-only bugs
-  have slipped past the smoke suite.
+  Windows suite, about eight minutes. File handling is where Windows-only bugs have slipped past
+  the smoke suite, and the smoke suite doesn't run the file-locking tests at all.
 - Every night the full suite runs against every SQL engine at both version bookends; every
   week against every supported version.
 - A `v*` tag runs everything, including every engine at every version, and only then publishes
@@ -226,11 +226,12 @@ it against a release tag; against a branch it starts and skips every job.
   CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch. It gates
   `publish`. It also runs on a PR that touches `drivers/`, `libsq/files/`,
-  `libsq/core/ioz/lockfile/`, the shell completion code (`cli/complete*`) or `main.yml` itself, without `-short`, which on Windows saves only about
-  5% of the test time. The smoke suite missed a Windows-only bug in file type detection (#1434),
-  caught only by the nightly, and shell completion of file paths depends on the path separator
-  (#372). The `changes` job makes that call. It runs on every event, because a skipped job
-  anywhere in `publish`'s needs chain would skip `publish` too.
+  `libsq/core/ioz/lockfile/`, the shell completion code (`cli/complete*`) or `main.yml` itself,
+  without `-short`, which on Windows saves only about 5% of the test time. The smoke suite
+  missed a Windows-only bug in file type detection (#1434), caught only by the nightly, and shell
+  completion of file paths depends on the path separator (#372). The `changes` job makes that
+  call. It runs on every event, because a skipped job anywhere in `publish`'s needs chain would
+  skip `publish` too.
 - `lint`: actionlint over the workflow files, shellcheck over `install.sh` and its test
   (`scripts/test-install-sh.sh`), `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh`, the
   four DB-matrix scripts, the two release notes scripts and the Repology check script, the

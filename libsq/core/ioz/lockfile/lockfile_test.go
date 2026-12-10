@@ -233,7 +233,12 @@ func TestLockfile_Lock_otherContentKept(t *testing.T) {
 		"negative_number": "-17\n",
 		"signed_number":   "+5\n",
 		"long_number":     strings.Repeat("0", 32) + "1\n",
+		"21_digits":       strings.Repeat("1", 21) + "\n",
 		"number_and_text": "42 precious\n",
+		"bare_cr":         "42\r",
+		"only_newline":    "\n",
+		"newlines":        "\n\n",
+		"spaces":          "  \n",
 	}
 	for name, content := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -293,7 +298,7 @@ func TestLockfile_Lock_contextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := lf.Lock(ctx, time.Minute)
-	require.ErrorIs(t, err, context.Canceled, "a cancelled context must abort the retry loop")
+	require.ErrorIs(t, err, context.Canceled, "a canceled context must abort the retry loop")
 }
 
 func TestLockfile_Lock_requireDirFails(t *testing.T) {

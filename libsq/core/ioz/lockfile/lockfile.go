@@ -377,7 +377,7 @@ func writePID(f *os.File) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return
 	}
-	if n == len(buf) || !isPIDContent(buf[:n]) {
+	if !isPIDContent(buf[:n]) {
 		return
 	}
 	_ = f.Truncate(0)
@@ -385,11 +385,21 @@ func writePID(f *os.File) {
 }
 
 // isPIDContent reports whether b is the content of a lock file written by
-// sq: empty, or a PID (up to 20 ASCII digits), optionally followed by a
-// newline.
+// sq: empty, or a PID (1 to 20 ASCII digits) optionally followed by "\n" or
+// "\r\n". Content longer than that, as from a partial read of a larger file,
+// isn't.
 func isPIDContent(b []byte) bool {
-	s := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
-	if len(s) > 20 {
+	if len(b) == 0 {
+		return true
+	}
+	s := string(b)
+	switch {
+	case strings.HasSuffix(s, "\r\n"):
+		s = s[:len(s)-2]
+	case strings.HasSuffix(s, "\n"):
+		s = s[:len(s)-1]
+	}
+	if s == "" || len(s) > 20 {
 		return false
 	}
 	for _, c := range s {

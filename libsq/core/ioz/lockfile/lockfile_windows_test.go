@@ -4,11 +4,14 @@ package lockfile_test
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
+
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 )
 
 // TestLockfile_Lock_sharingViolation covers a contender opening the lock
@@ -28,6 +31,13 @@ func TestLockfile_Lock_sharingViolation(t *testing.T) {
 	require.NoError(t, err)
 	time.AfterFunc(200*time.Millisecond, func() { _ = windows.CloseHandle(h) })
 
+	var opens int
+	t.Cleanup(lockfile.SetOpenFn(func(path string) (*os.File, error) {
+		opens++
+		return lockfile.DefaultOpen(path)
+	}))
+
 	require.NoError(t, lf.Lock(context.Background(), 10*time.Second))
+	require.GreaterOrEqual(t, opens, 2, "the first open must have failed and been retried")
 	require.NoError(t, lf.Unlock())
 }
