@@ -18,7 +18,9 @@ name: DB integration (Databricks)
 
 on:
   schedule:
-    - cron: "30 4 * * *" # Nightly, 04:30 UTC.
+    # Every day except Monday, like db-scheduled.yml: its Monday 05:00 run
+    # calls this workflow, so Monday runs once.
+    - cron: "30 4 * * 0,2-6" # Nightly, 04:30 UTC.
   workflow_dispatch:
   # Reusable workflows get no secrets unless the caller passes them.
   workflow_call:
@@ -124,13 +126,14 @@ jobs:
           # The shared suites run against the workspace too. test.json holds
           # test output, so it is never printed or uploaded: only test names
           # and actions are. The -timeout value is provisional, about twice
-          # the local run, pending a measurement of the first CI run.
+          # the local run, pending a measurement of the first CI run. The
+          # step timeout must cover the catalog build time plus the test timeout.
           set +e
           go test -json -count=1 -timeout 25m -tags "$BUILD_TAGS" \
             ./drivers/databricks/... ./libsq/... ./cli/... > test.json
           rc=$?
           set -e
-          jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' test.json || true
+          jq -R -r 'fromjson? // empty | select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' test.json || true
           # A parent passes when all its children skip, so also require
           # named leaves to have passed.
           arc=0

@@ -179,7 +179,8 @@ uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it i
   example
   `databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>?catalog=sq_test_dev_<name>`. The
   first run builds the copy; later runs reuse it (see Pinned copies below). Tests that write
-  never use the pinned copy: they build a throwaway run catalog.
+  (they call `th.DBXWritable`) skip with a pinned catalog, so run them with the `?catalog=` query
+  removed, which builds a throwaway run catalog.
 - **Opt-in:** `SQ_TEST_SRC__SAKILA_DBX` holds sq's Databricks location. Unset or blank, the
   Databricks tests skip; set but malformed, they fail, without printing the token. Run them with
   `go test -count=1 ./drivers/databricks/...`: a cached result never contacts the workspace. The

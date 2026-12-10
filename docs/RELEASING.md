@@ -97,7 +97,8 @@ The GitHub release body is generated from the version's CHANGELOG section by
 
 Pushing the tag triggers the release path of the **Main Pipeline**
 ([`main.yml`](../.github/workflows/main.yml)): the full test suites run, every SQL engine is
-tested at every supported version (`db-release`), then
+tested at every supported version (`db-release`), and Databricks is tested
+(`db-release-databricks`), then
 per-platform [GoReleaser](https://goreleaser.com) builds
 (`.goreleaser-*.yml`) produce the binaries, `publish` cuts the GitHub release,
 `docker-publish` builds the image and pushes it to `ghcr.io`, then `docker-publish-hub`
