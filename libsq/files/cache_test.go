@@ -323,11 +323,15 @@ func TestFiles_CacheClearAll_Canceled(t *testing.T) {
 	require.Equal(t, 1, strings.Count(err.Error(), context.Canceled.Error()),
 		"the cancellation must be reported once: %v", err)
 
-	// A clear whose context is already canceled does nothing.
+	// A clear whose context is already canceled does nothing, not even
+	// remove the dirs that older sq versions left next to the cache dir.
 	other := populateLeaf(t, filepath.Join(fs.CacheDir(), "sources", "y", "1234abcd"))
+	stray := filepath.Join(filepath.Dir(fs.CacheDir()), "sq_dead_cache_stale")
+	require.NoError(t, os.MkdirAll(stray, 0o700))
 	err = fs.CacheClearAll(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.True(t, ioz.FileAccessible(other))
+	require.True(t, ioz.DirExists(stray))
 }
 
 // TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf verifies that
