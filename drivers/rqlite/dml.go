@@ -122,13 +122,14 @@ func isDMLKeyword(word string) bool {
 // stops at a NUL byte. An unterminated comment, string literal or quoted
 // identifier runs to the end of the text.
 //
-// It also treats Unicode whitespace at the start of a token as whitespace.
+// It also treats Unicode whitespace as whitespace, including inside a word.
 // SQLite reads it as part of a word, but the SQLite driver trims it from the
 // text after each statement (with strings.TrimSpace), and rqlite's rewrite
-// of SQL that calls random() treats it as whitespace. Where SQLite alone
-// would read it as part of a word, the scan's result doesn't matter: a word
-// that starts with it can't be valid where the scan looks for a keyword, so
-// the statement fails.
+// of SQL that calls random() or randomblob() treats it as whitespace: at the
+// start of a token, and before rqlite v10.6.0 also inside a word, so that
+// "INSERT\u00a0INTO" runs as an INSERT. Where SQLite alone would read it as
+// part of a word, the scan's result doesn't matter: a word containing it
+// can't be valid where the scan looks for a keyword, so the statement fails.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]
@@ -136,11 +137,9 @@ func sqlTokens(sql string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for i := 0; i < len(sql); {
 			c := sql[i]
-			if c >= utf8.RuneSelf {
-				if r, size := utf8.DecodeRuneInString(sql[i:]); unicode.IsSpace(r) {
-					i += size
-					continue
-				}
+			if size := unicodeSpaceLen(sql[i:]); size > 0 {
+				i += size
+				continue
 			}
 
 			switch {
@@ -171,7 +170,7 @@ func sqlTokens(sql string) iter.Seq[string] {
 				i += len(byteOrderMark)
 			case isWordByte(c):
 				j := i + 1
-				for j < len(sql) && isWordByte(sql[j]) {
+				for j < len(sql) && isWordByte(sql[j]) && unicodeSpaceLen(sql[j:]) == 0 {
 					j++
 				}
 				if !yield(strings.ToUpper(sql[i:j])) {
@@ -183,6 +182,18 @@ func sqlTokens(sql string) iter.Seq[string] {
 			}
 		}
 	}
+}
+
+// unicodeSpaceLen returns the length in bytes of the non-ASCII whitespace
+// character that s starts with, or 0 if it doesn't start with one.
+func unicodeSpaceLen(s string) int {
+	if s == "" || s[0] < utf8.RuneSelf {
+		return 0
+	}
+	if r, size := utf8.DecodeRuneInString(s); unicode.IsSpace(r) {
+		return size
+	}
+	return 0
 }
 
 // byteOrderMark is the UTF-8 encoding of U+FEFF.

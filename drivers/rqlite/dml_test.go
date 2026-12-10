@@ -187,10 +187,11 @@ func TestContainsDML(t *testing.T) {
 		{"insert then create", `INSERT INTO a VALUES (7); CREATE TABLE c (n INTEGER)`, true},
 		{"string with semicolon then insert", `SELECT ';'; INSERT INTO t VALUES (1)`, true},
 		{"byte order mark after semicolon", "VACUUM;\uFEFFDELETE FROM t", true},
-		// Unicode whitespace at the start of a token. SQLite reads it as part
-		// of a word, so these fail in SQLite. But the SQLite driver trims it
-		// from the text after a statement, and rqlite's rewrite of SQL that
-		// calls random() treats it as whitespace, so these run.
+		// Unicode whitespace outside a quoted name. SQLite reads it as part of
+		// a word, so these fail in SQLite. But the SQLite driver trims it from
+		// the text after a statement, and rqlite's rewrite of SQL that calls
+		// random() treats it as whitespace (before v10.6.0, also inside a
+		// word), so these run.
 		{"no-break space at start", "\u00a0INSERT INTO t VALUES (random())", true},
 		{"no-break space after line comment", "VACUUM; -- c\n\u00a0INSERT INTO t VALUES (random())", true},
 		{"ideographic space after block comment", "SELECT 1;/**/\u3000DELETE FROM t WHERE n < random()", true},
@@ -200,6 +201,9 @@ func TestContainsDML(t *testing.T) {
 			"CREATE TRIGGER trg AFTER INSERT ON a BEGIN DELETE FROM b; /*c*/\u00a0END; INSERT INTO a VALUES (random())",
 			true,
 		},
+		{"no-break space between keywords", "INSERT\u00a0INTO t VALUES (random())", true},
+		{"no-break space after keyword", "UPDATE\u00a0t SET n = random()", true},
+		{"no-break space in with clause", "WITH c AS (SELECT 1) INSERT\u00a0INTO t SELECT random() FROM c", true},
 		{"no-break space after semicolon", "REINDEX t;\u00a0INSERT INTO t VALUES (1)", true},
 		{"newline and ideographic space after semicolon", "VACUUM;\n\u3000DELETE FROM t", true},
 		{"two ddl statements", `CREATE TABLE e (n INTEGER); CREATE TABLE f (n INTEGER)`, false},
@@ -257,6 +261,8 @@ func TestSQLTokens(t *testing.T) {
 		{"tcl parameter after double colon", `$a::(x)`, nil},
 		{"tcl parameter ends at whitespace", `$p(a b)`, []string{"B", ")"}},
 		{"tcl suffix needs a name", `$(x)`, []string{"(", "X", ")"}},
+		{"unicode whitespace inside word", "insert\u00a0into\u3000t", []string{"INSERT", "INTO", "T"}},
+		{"other non-ascii inside word", "caf\u00e9\u00a0x", []string{"CAF\u00c9", "X"}},
 		{"stops at nul", "a\x00b", []string{"A"}},
 	}
 
