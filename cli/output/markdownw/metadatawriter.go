@@ -134,13 +134,14 @@ func (w *metadataWriter) DriverMetadata(drvrs []driver.Metadata) error {
 	}
 
 	buf := &bytes.Buffer{}
-	buf.WriteString("| Driver | Description | User-defined |\n| --- | --- | :---: |\n")
+	buf.WriteString("| Driver | Description | User-defined | Read-only |\n| --- | --- | :---: | :---: |\n")
 	for _, md := range drvrs {
 		writeTableRow(
 			buf,
 			escapeMarkdown(string(md.Type)),
 			escapeMarkdown(md.Description),
 			yesNo(md.UserDefined),
+			yesNo(md.ReadOnly),
 		)
 	}
 

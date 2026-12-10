@@ -1631,3 +1631,22 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 		})
 	}
 }
+
+// TestRegistry_DriverMetadata_ReadOnly verifies that only the databricks
+// driver reports itself as read-only.
+func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
+	th := testh.New(t)
+	mds := th.Registry().DriversMetadata()
+	require.NotEmpty(t, mds)
+
+	var foundDBX bool
+	for _, md := range mds {
+		if md.Type == drivertype.Databricks {
+			foundDBX = true
+			require.True(t, md.ReadOnly)
+			continue
+		}
+		require.False(t, md.ReadOnly, "driver %s", md.Type)
+	}
+	require.True(t, foundDBX)
+}

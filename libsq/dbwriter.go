@@ -3,6 +3,7 @@ package libsq
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -132,6 +133,12 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	}
 	if w.destGrip == nil {
 		return nil, nil, errz.Errorf("%s: no destination grip for table %s", w.msg, w.destTbl)
+	}
+
+	// A read-only destination must be refused before anything touches the DB.
+	if md := w.destGrip.SQLDriver().DriverMetadata(); md.ReadOnly {
+		return nil, nil, errz.Wrapf(errors.ErrUnsupported, "%s: driver {%s} is read-only",
+			w.destGrip.Source().Handle, md.Type)
 	}
 
 	db, err := w.destGrip.DB(ctx)

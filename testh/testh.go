@@ -681,6 +681,7 @@ func (h *Helper) RowCount(src *source.Source, tbl string) int64 {
 func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.Table,
 	data ...[]any,
 ) (affected int64) {
+	h.skipIfReadOnly(src)
 	grip := h.openNew(src)
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
@@ -709,6 +710,7 @@ func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.
 // records inserted. Note that the records arg may be mutated by src's
 // driver InsertMungeFunc.
 func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records ...[]any) (affected int64) {
+	h.skipIfReadOnly(src)
 	if len(records) == 0 {
 		return 0
 	}
@@ -787,6 +789,7 @@ func (h *Helper) CopyTable(
 	fromTable, toTable tablefq.T,
 	copyData bool,
 ) string {
+	h.skipIfReadOnly(src)
 	generated := lo.IsEmpty(toTable)
 	if generated {
 		toTable = fromTable
@@ -854,6 +857,7 @@ func (h *Helper) CopyTable(
 
 // DropTable drops tbl from src, if it exists.
 func (h *Helper) DropTable(src *source.Source, tbl tablefq.T) {
+	h.skipIfReadOnly(src)
 	require.NoError(h.T, h.dropTableE(src, tbl))
 }
 
@@ -962,6 +966,7 @@ func (h *Helper) ExecSQL(src *source.Source, query string, args ...any) (affecte
 // this method may fail for a MySQL column "col_text TEXT NOT NULL",
 // as TEXT and BLOB cannot have a DEFAULT value.
 func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
+	h.skipIfReadOnly(src)
 	drvr := h.SQLDriverFor(src)
 	var query string
 
@@ -980,6 +985,7 @@ func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
 
 // TruncateTable truncates tbl in src.
 func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) {
+	h.skipIfReadOnly(src)
 	grip := h.openNew(src)
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
@@ -989,6 +995,18 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 	affected, err := drvr.Truncate(h.Context, src, tbl, true)
 	require.NoError(h.T, err)
 	return affected
+}
+
+// skipIfReadOnly skips the test if src's driver is read-only, because sq's
+// writes to such a source return an unsupported error.
+func (h *Helper) skipIfReadOnly(src *source.Source) {
+	h.T.Helper()
+	drvr, err := h.Registry().DriverFor(src.Type)
+	require.NoError(h.T, err)
+	if drvr.DriverMetadata().ReadOnly {
+		h.T.Skipf("source %s is read-only: sq's writes to it are not supported yet (gh698 writes PR)",
+			src.Handle)
+	}
 }
 
 // Registry returns the helper's registry instance,

@@ -85,7 +85,7 @@ func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	// The hook stops Open before it reaches the stub's nil SQLDriver, should
+	// The hook stops Open before it reaches the stub's SQLDriver, should
 	// Open only get a connection after the cancel (the bug this test catches).
 	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) error {
 		return ctx.Err()
@@ -146,12 +146,20 @@ func newStubGrip(t *testing.T) *stubGrip {
 	db, err := sql.Open("sqlite3", filepath.Join(tu.TempDir(t), "stub.sqlite"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	return &stubGrip{db: db}
+	return &stubGrip{db: db, sqlDriver: writableSQLDriver{}}
 }
 
 func (g *stubGrip) DB(context.Context) (*sql.DB, error) { return g.db, nil }
 func (g *stubGrip) Source() *source.Source              { return &source.Source{Handle: "@stub"} }
 func (g *stubGrip) SQLDriver() driver.SQLDriver         { return g.sqlDriver }
+
+// writableSQLDriver is the default stubGrip driver. It supplies only the
+// metadata that DBWriter.Open consults, and panics on any other method.
+type writableSQLDriver struct {
+	driver.SQLDriver
+}
+
+func (writableSQLDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
 
 // cancelAfterInsertDriver is a driver.SQLDriver whose BatchInsert, once its
 // record channel is closed, inserts one row and then cancels the DBWriter's
@@ -160,6 +168,8 @@ type cancelAfterInsertDriver struct {
 	driver.SQLDriver
 	cancel context.CancelFunc
 }
+
+func (cancelAfterInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
 
 func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, db sqlz.DB,
 	_ *source.Source, _ string, _ []string,
@@ -212,6 +222,8 @@ type failingBatchInsertDriver struct {
 	driver.SQLDriver
 	err error
 }
+
+func (failingBatchInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
 
 func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.DB,
 	*source.Source, string, []string,
