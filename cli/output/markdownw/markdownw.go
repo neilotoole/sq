@@ -173,7 +173,7 @@ var mdInlineEscaper = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "`", 
 func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 	links := make([]string, len(tables))
 	for i, tbl := range tables {
-		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(oneLine(tbl.Name)))
+		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(codeSpanText(oneLine(tbl.Name))))
 		if commonw.IsView(tbl) {
 			// Markdown can't tint the link like HTML; italicize views instead.
 			link = "*" + link + "*"
@@ -185,7 +185,7 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 
 // mdAnchor returns the heading anchor a Markdown renderer generates for a
 // table heading (`### `+"`name`"), given the name as the heading shows it
-// (see oneLine): lower-cased, with characters outside
+// (see oneLine and codeSpanText): lower-cased, with characters outside
 // [a-z0-9_-] dropped and spaces turned into hyphens. For ordinary snake_case
 // identifiers this is just the name.
 func mdAnchor(name string) string {
@@ -232,6 +232,16 @@ func mdCodeCell(s string) string {
 	}
 	s = strings.ReplaceAll(oneLine(s), "|", `\|`)
 	return mdCodeSpan(s)
+}
+
+// codeSpanText returns the text a CommonMark renderer shows for the code
+// span that mdCodeSpan writes for s. When s starts and ends with a space and
+// isn't all spaces, the renderer strips one space from each end.
+func codeSpanText(s string) string {
+	if len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.Trim(s, " ") != "" {
+		return s[1 : len(s)-1]
+	}
+	return s
 }
 
 // oneLine replaces each line ending in s ("\r\n", "\n", or a lone "\r", all

@@ -736,3 +736,59 @@ func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
 	require.Contains(t, out, "| `idx_t` | `a` |  |  | "+want+" |\n", "index type")
 	require.NotContains(t, out, "<b>")
 }
+
+// TestMetadataWriter_tocAnchorTrimmedName verifies that the TOC anchor for a
+// name that starts and ends with a line ending matches the heading. The line
+// endings become spaces, and CommonMark strips one space from each end of a
+// code span that starts and ends with a space, so the heading text is "lead".
+func TestMetadataWriter_tocAnchorTrimmedName(t *testing.T) {
+	testCases := []struct {
+		name string
+		want string
+	}{
+		{name: "\nlead\n", want: "[` lead `](#lead)"},
+		{name: " lead ", want: "[` lead `](#lead)"},
+		{name: "  lead  ", want: "[`  lead  `](#-lead-)"},
+		{name: " lead", want: "[` lead`](#-lead)"},
+		{name: "lead\n", want: "[`lead `](#lead-)"},
+		{name: " ", want: "[` `](#-)"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.want, func(t *testing.T) {
+			src := &metadata.Source{
+				Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+				Schema: "main", TableCount: 1,
+				Tables: []*metadata.Table{{
+					Name: tc.name, TableType: "table",
+					Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+				}},
+			}
+			buf := &bytes.Buffer{}
+			w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+			require.NoError(t, w.SourceMetadata(src, true))
+			require.Contains(t, buf.String(), "\n"+tc.want+"\n")
+		})
+	}
+}
+
+// TestMetadataWriter_inlineSyntaxEscaped verifies that link, image and code
+// span syntax is escaped in sq inspect text that goes through escapeMarkdown,
+// such as the table comment and a check constraint clause.
+func TestMetadataWriter_inlineSyntaxEscaped(t *testing.T) {
+	tbl := &metadata.Table{
+		Name: "t", TableType: "table", Comment: "![i](u) `c` \\",
+		Columns: []*metadata.Column{{Name: "amount", ColumnType: "INTEGER"}},
+		CheckConstraints: []*metadata.CheckConstraint{
+			{Name: "ck", Table: "t", Clause: "([amount]>(0))"},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	out := buf.String()
+
+	require.Contains(t, out, "\n_!\\[i\\](u) \\`c\\` \\\\_\n", "table comment")
+	require.Contains(t, out, "| `ck` | (\\[amount\\]&gt;(0)) |\n", "check clause")
+}

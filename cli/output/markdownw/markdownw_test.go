@@ -117,6 +117,9 @@ func TestRecordWriter_EscapeInlineSyntax(t *testing.T) {
 		{name: "backslash_before_newline", in: "a\\\nb", want: `a\\<br/>b`},
 		{name: "backslash_before_cr", in: "a\\\rb", want: `a\\<br/>b`},
 		{name: "escaped_bracket", in: `\[x]`, want: `\\\[x\]`},
+		{name: "backslash_before_pipe", in: `a\|b`, want: `a\\&vert;b`},
+		{name: "backslash_before_amp", in: `a\&b`, want: `a\\&amp;b`},
+		{name: "entity_text", in: "&vert;<br/>", want: "&amp;vert;&lt;br/&gt;"},
 		{name: "snake_case_unchanged", in: "first_name", want: "first_name"},
 		{name: "arithmetic_unchanged", in: "a*b", want: "a*b"},
 	}

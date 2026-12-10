@@ -138,10 +138,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`sq config set`](https://sq.io/docs/cmd/config-set) and
   [`sq cache clear`](https://sq.io/docs/cmd/cache-clear), and queries of document sources such
   as CSV, JSON and Excel, now fail with `file locking not supported`. They previously worked.
-- [#1699]: In [`--markdown`](https://sq.io/docs/output#markdown) output, `\`, `[`, `]` and `` ` ``
-  in a column name or value are now escaped with a backslash, so text from the data can't render
-  as a link, an image or inline code. The rendered table shows the text as it is in the data, but
-  the raw Markdown has the extra backslashes.
+- [#1699]: `\`, `[`, `]` and `` ` `` are now escaped with a backslash in column names and values
+  in [`--markdown`](https://sq.io/docs/output#markdown) output, and in text such as table comments
+  and check constraint clauses in [`sq inspect --markdown`](https://sq.io/docs/inspect). Text from
+  the data can no longer render as an image, as inline code, or as a link written in Markdown link
+  syntax. A renderer such as GitHub's can still show a bare URL as a link. The rendered output
+  shows the text as it is in the data, but the raw Markdown has the extra backslashes.
 
 ### Fixed
 
