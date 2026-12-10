@@ -209,7 +209,7 @@ In outline:
 - Bring the fix and the CHANGELOG section to `master`.
 - For a security fix, publish the advisory.
 
-The details below use v0.56.1, which was cut from v0.56.0 to fix
+The details below use v0.56.1 as an example, which was cut from v0.56.0 to fix
 [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
 
 ### Procedure
