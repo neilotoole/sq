@@ -398,6 +398,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   action, no longer splits its table row.
 - [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
   line break as the text `<br/>`.
+- [#1703]: In `sq inspect --markdown` output, the source handle in the first heading, such as
+  `@sakila`, is now written as inline code. When the output was pasted into a GitHub issue, pull
+  request or comment, the handle could mention, and notify, a GitHub user or team with that name.
 - [#1736]: On Oracle, `sq inspect --catalogs` failed with `Oracle does not support catalogs`, and
   `sq inspect --schemata` showed an empty catalog for each schema. Both now report the database
   name (`DB_NAME`, the PDB name in a multitenant database) as the catalog, as `sq inspect` of the
@@ -2299,6 +2302,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1686]: https://github.com/neilotoole/sq/issues/1686
 [#1691]: https://github.com/neilotoole/sq/issues/1691
 [#1699]: https://github.com/neilotoole/sq/issues/1699
+[#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

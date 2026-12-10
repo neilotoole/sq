@@ -68,8 +68,11 @@ func newTestSource() *metadata.Source {
 }
 
 func TestMetadataWriter_SourceMetadata(t *testing.T) {
-	const want = `# @test
-
+	// The heading is prepended in the assertion, not in this constant. The
+	// constant is already a long chain of + operands, and one more overflows
+	// the stack of the dprint gofumpt plugin (v0.0.19). Plugin v0.0.20 fixes
+	// that.
+	const wantBody = `
 | Property | Value |
 | --- | --- |
 | Name | ` + "`testdb`" + ` |
@@ -158,14 +161,13 @@ erDiagram
 	buf := &bytes.Buffer{}
 	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
 	require.NoError(t, w.SourceMetadata(newTestSource(), true))
-	require.Equal(t, want, buf.String())
+	require.Equal(t, "# `@test`\n"+wantBody, buf.String())
 }
 
 func TestMetadataWriter_SourceMetadata_overview(t *testing.T) {
 	// Overview (showSchema=false): no ERD, no Tables, and table/view
 	// counts are omitted since they aren't populated in overview mode.
-	const want = `# @test
-
+	const want = "# `@test`\n" + `
 | Property | Value |
 | --- | --- |
 | Name | ` + "`testdb`" + ` |
