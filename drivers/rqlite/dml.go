@@ -5,19 +5,19 @@ import (
 	"iter"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // containsDML reports whether the SQL text contains a top-level DML
 // statement: INSERT, UPDATE, DELETE or REPLACE, including one that follows a
 // WITH clause.
 //
-// This exists because rqlite reports rows_affected as SQLite's changes()
-// value, which only INSERT, UPDATE and DELETE update. For SQL text with no
-// DML, the server's count is the row count of the most recent DML statement
-// on the server's connection, which may belong to another client (gh1592,
-// gh1661, rqlite/rqlite#3127). For text with DML, the server's count belongs
-// to the text's last DML statement, which is what SQLite reports.
+// This exists because rqlite before v10.9.1 reports rows_affected as
+// SQLite's changes() value, which only INSERT, UPDATE and DELETE update. For
+// SQL text with no DML, the server's count is the row count of the most
+// recent INSERT, UPDATE or DELETE on the server's connection, which may
+// belong to another client (gh1592, gh1661, rqlite/rqlite#3127). For text
+// with DML, the server's count belongs to the text's last DML statement,
+// which is what SQLite reports.
 //
 // The text is split into statements on semicolons outside parentheses,
 // string literals, quoted identifiers and comments. Like SQLite, the scan
@@ -61,8 +61,8 @@ func containsDML(sql string) bool {
 			continue
 		case ",":
 			// A comma is a token so that in WITH a AS (...), replace AS (...),
-			// the word after the closing parenthesis is the comma, and
-			// REPLACE isn't taken for the statement after the WITH clause.
+			// the token before replace is the comma, not ")", and REPLACE
+			// isn't taken for the statement after the WITH clause.
 			continue
 		case ";":
 			if depth > 0 || (trigger && !bodyEnded) {
@@ -120,24 +120,27 @@ func isDMLKeyword(word string) bool {
 	}
 }
 
-// sqlTokens yields the tokens of sql that containsDML needs: each word (a
-// keyword, unquoted identifier or number) in upper case, and each ";", ",",
-// "(" and ")". It skips whitespace, comments, string literals, quoted
-// identifiers, bind parameters and other punctuation. Like SQLite, it
-// treats a UTF-8 byte order mark at the start of a token as whitespace, and
-// stops at a NUL byte. An unterminated comment, string literal or quoted
-// identifier runs to the end of the text.
+// sqlTokens yields the tokens of sql that containsDML needs: each word in
+// upper case, and each ";", ",", "(" and ")". A word is a run of ASCII
+// letters, digits, underscores, dollar signs and non-ASCII characters: a
+// keyword or unquoted identifier, or part of a number, so 1.25 yields 1 and
+// 25. It skips whitespace, comments, string literals, quoted identifiers,
+// bind parameters and other punctuation. Like SQLite, it treats a UTF-8 byte
+// order mark at the start of a token as whitespace, and stops at a NUL byte.
+// An unterminated comment, string literal or quoted identifier runs to the
+// end of the text.
 //
-// It also treats Unicode whitespace as whitespace, including inside a word
-// (but not inside a bind parameter's name, which keeps it, as in SQLite).
-// SQLite reads it as part of a word, but the SQLite driver trims it from the
-// text after each statement (with strings.TrimSpace), and when rqlite
-// rewrites the SQL (as it does for SQL that calls random()), its parser
-// treats it as whitespace: at the start of a token, and before rqlite
+// Its tokens start and end where SQLite's do, with one difference: it splits
+// a run of word characters into words at Unicode whitespace, such as a
+// no-break space, which SQLite reads as part of the word. Two things in
+// front of SQLite treat it as whitespace. rqlite's SQLite driver
+// (go-sqlite3) trims it from the start of each statement after the first,
+// and when rqlite rewrites SQL (as it does for SQL that calls random()), its
+// parser treats it as whitespace at the start of a token, and before rqlite
 // v10.6.0 also inside a word, so that "INSERT\u00a0INTO" runs as an INSERT.
-// Where SQLite alone would read it as part of a word, the scan's result
-// doesn't matter: a word containing it can't be valid where the scan looks
-// for a keyword, so the statement fails.
+// Where SQLite reads the run as one word, the split doesn't change the
+// result: a word containing Unicode whitespace can't be valid where the scan
+// looks for a keyword, so the statement fails.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]
@@ -145,11 +148,6 @@ func sqlTokens(sql string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for i := 0; i < len(sql); {
 			c := sql[i]
-			if size := unicodeSpaceLen(sql[i:]); size > 0 {
-				i += size
-				continue
-			}
-
 			switch {
 			case c == ';' || c == ',' || c == '(' || c == ')':
 				if !yield(sql[i : i+1]) {
@@ -177,12 +175,16 @@ func sqlTokens(sql string) iter.Seq[string] {
 			case strings.HasPrefix(sql[i:], byteOrderMark):
 				i += len(byteOrderMark)
 			case isWordByte(c):
+				// SQLite's token is the whole run of word bytes. The scan
+				// splits it into words at Unicode whitespace.
 				j := i + 1
-				for j < len(sql) && isWordByte(sql[j]) && unicodeSpaceLen(sql[j:]) == 0 {
+				for j < len(sql) && isWordByte(sql[j]) {
 					j++
 				}
-				if !yield(strings.ToUpper(sql[i:j])) {
-					return
+				for _, word := range strings.FieldsFunc(sql[i:j], unicode.IsSpace) {
+					if !yield(strings.ToUpper(word)) {
+						return
+					}
 				}
 				i = j
 			default:
@@ -190,18 +192,6 @@ func sqlTokens(sql string) iter.Seq[string] {
 			}
 		}
 	}
-}
-
-// unicodeSpaceLen returns the length in bytes of the non-ASCII whitespace
-// character that s starts with, or 0 if it doesn't start with one.
-func unicodeSpaceLen(s string) int {
-	if s == "" || s[0] < utf8.RuneSelf {
-		return 0
-	}
-	if r, size := utf8.DecodeRuneInString(s); unicode.IsSpace(r) {
-		return size
-	}
-	return 0
 }
 
 // byteOrderMark is the UTF-8 encoding of U+FEFF.
@@ -271,8 +261,8 @@ type noRowsResult struct {
 
 // RowsAffected implements driver.Result. SQL text with no DML doesn't update
 // SQLite's changes() value (even CREATE TABLE ... AS SELECT, which fills a
-// table), so the server's count for it is left over from an earlier write
-// (gh1592), and is reported as zero.
+// table), so before rqlite v10.9.1 the server's count for it is left over
+// from an earlier INSERT, UPDATE or DELETE (gh1592). It is reported as zero.
 func (noRowsResult) RowsAffected() (int64, error) {
 	return 0, nil
 }

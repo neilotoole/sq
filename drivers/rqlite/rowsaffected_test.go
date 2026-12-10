@@ -13,17 +13,19 @@ import (
 )
 
 // TestExecRowsAffected runs statements against a live rqlite server and
-// checks the rows-affected count the driver reports. The server reports
-// SQLite's changes() value, which only INSERT, UPDATE and DELETE update, so
-// a statement of any other kind would otherwise report the previous write's
-// count. The driver reports zero for SQL text containing no DML, and passes
-// the server's count through for text that does (gh1592, gh1661).
+// checks the rows-affected count the driver reports. rqlite before v10.9.1
+// reports SQLite's changes() value, which only INSERT, UPDATE and DELETE
+// update, so a statement of any other kind would otherwise report the count
+// of the INSERT, UPDATE or DELETE before it. The driver reports zero for SQL
+// text containing no DML, and passes the server's count through for text
+// that does (gh1592, gh1661).
 //
-// Each step that isn't DML follows a write that leaves changes() nonzero on
-// the server (the 6-row insert leaves it at 6), so without the driver's
-// handling, those steps would report that count. Another client's write
-// between the statements can change that value, but never to one that makes
-// a correct driver fail.
+// Each step after the first that isn't DML follows a statement that leaves
+// changes() nonzero on the server (the 6-row insert leaves it at 6), so on
+// rqlite before v10.9.1, without the driver's handling, those steps would
+// report that count. On v10.9.1 and later the server's own counts pass too.
+// Another client's write between the statements can change the value, but
+// never to one that makes a correct driver fail.
 func TestExecRowsAffected(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.RQ)
@@ -54,7 +56,8 @@ func TestExecRowsAffected(t *testing.T) {
 		{"DROP INDEX tbl_a_n; DELETE FROM tbl_a WHERE n > 10", 2},
 		{"CREATE TRIGGER tbl_a_trg AFTER INSERT ON tbl_a BEGIN INSERT INTO tbl_b VALUES (new.n); END", 0},
 		{"INSERT INTO tbl_a VALUES (7)", 1},
-		// The SQLite driver trims the no-break space after the semicolon.
+		// rqlite's SQLite driver (go-sqlite3) trims the no-break space after
+		// the semicolon.
 		{"REINDEX tbl_a;\u00a0INSERT INTO tbl_a VALUES (8)", 1},
 		// rqlite rewrites SQL that calls random(), and its parser drops the
 		// no-break space.

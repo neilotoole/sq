@@ -191,10 +191,11 @@ func TestContainsDML(t *testing.T) {
 		{"ddl with semicolons only", `;; CREATE TABLE e (n INTEGER) ;;`, false},
 
 		// Unicode whitespace outside a quoted name. SQLite reads it as part of
-		// a word, so these fail in SQLite. But the SQLite driver trims it from
-		// the text after a statement, and when rqlite rewrites the SQL (as it
-		// does for SQL that calls random()), its parser treats it as
-		// whitespace (before v10.6.0, also inside a word), so these run.
+		// a word, so these fail in SQLite. But rqlite's SQLite driver
+		// (go-sqlite3) trims it from the start of each statement after the
+		// first, and when rqlite rewrites the SQL (as it does for SQL that
+		// calls random()), its parser treats it as whitespace (before v10.6.0,
+		// also inside a word), so these run.
 		{"no-break space at start", "\u00a0INSERT INTO t VALUES (random())", true},
 		{"no-break space after line comment", "VACUUM; -- c\n\u00a0INSERT INTO t VALUES (random())", true},
 		{"ideographic space after block comment", "SELECT 1;/**/\u3000DELETE FROM t WHERE n < random()", true},
@@ -209,6 +210,18 @@ func TestContainsDML(t *testing.T) {
 		{"no-break space in with clause", "WITH c AS (SELECT 1) INSERT\u00a0INTO t SELECT random() FROM c", true},
 		{"no-break space after semicolon", "REINDEX t;\u00a0INSERT INTO t VALUES (1)", true},
 		{"newline and ideographic space after semicolon", "VACUUM;\n\u3000DELETE FROM t", true},
+		// Valid in SQLite: the table name is t, a no-break space, and $p. The
+		// whitespace mustn't change where SQLite's tokens start and end.
+		{
+			"no-break space before dollar in name",
+			"CREATE TABLE t\u00a0$p(\")\"); INSERT INTO t\u00a0$p VALUES (1)",
+			true,
+		},
+		{
+			"name starting with no-break space and dollar",
+			"CREATE TABLE \u00a0$p(\")\"); INSERT INTO \"\u00a0$p\" VALUES (1)",
+			true,
+		},
 
 		// Degenerate input.
 		{"empty", ``, false},
@@ -264,6 +277,9 @@ func TestSQLTokens(t *testing.T) {
 		{"tcl suffix needs a name", `$(x)`, []string{"(", "X", ")"}},
 		{"unicode whitespace inside word", "insert\u00a0into\u3000t", []string{"INSERT", "INTO", "T"}},
 		{"other non-ascii inside word", "caf\u00e9\u00a0x", []string{"CAF\u00c9", "X"}},
+		{"dollar after unicode whitespace in word", "t\u00a0$p(x)", []string{"T", "$P", "(", "X", ")"}},
+		{"dollar after unicode whitespace at start", "\u00a0$p(x)", []string{"$P", "(", "X", ")"}},
+		{"unicode whitespace only", "\u00a0\u3000", nil},
 		{"stops at nul", "a\x00b", []string{"A"}},
 	}
 
