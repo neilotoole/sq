@@ -24,6 +24,21 @@ var comparisonChainMinVersion = map[drivertype.Type]string{
 	drivertype.Oracle: "v23.0.0",
 }
 
+// bitwiseDrivers are the driver types whose SQL has the bitwise operators
+// &, << and >>. ClickHouse and Oracle don't. See #1683.
+var bitwiseDrivers = []drivertype.Type{
+	drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+	drivertype.MySQL, drivertype.MSSQL,
+}
+
+// shiftMinVersion is the minDBVersion for the << and >> operators. SQL Server
+// has them only from 2022.
+//
+//nolint:exhaustive // Only these driver types need a minimum version.
+var shiftMinVersion = map[drivertype.Type]string{
+	drivertype.MSSQL: "v16.0.0",
+}
+
 //nolint:exhaustive,lll
 func TestQuery_where(t *testing.T) {
 	testCases := []queryTestCase{
@@ -208,6 +223,77 @@ func TestQuery_where(t *testing.T) {
 			onlyFor:      comparisonChainDrivers,
 			minDBVersion: comparisonChainMinVersion,
 			wantRecCount: 183,
+		},
+		{
+			// Rendered flat, as "actor_id" & 6 << 1 = 8, MySQL and MariaDB
+			// bound << tighter than & and returned 49 rows.
+			name:    "where_bitwise_shift_operand",
+			in:      `@sakila | .actor | where(.actor_id & 6 << 1 == 8)`,
+			wantSQL: `SELECT * FROM "actor" WHERE (("actor_id" & 6) << 1) = 8`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT * FROM `actor` WHERE ((`actor_id` & 6) << 1) = 8",
+			},
+			onlyFor:      bitwiseDrivers,
+			minDBVersion: shiftMinVersion,
+			wantRecCount: 50,
+		},
+		{
+			// Rendered flat, as "actor_id" << 1+1 = 4, SQL Server put << and +
+			// at one level, read ("actor_id" << 1)+1, and returned no rows.
+			name:    "where_shift_arithmetic_operand",
+			in:      `@sakila | .actor | where(.actor_id << 1 + 1 == 4)`,
+			wantSQL: `SELECT * FROM "actor" WHERE ("actor_id" << (1+1)) = 4`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT * FROM `actor` WHERE (`actor_id` << (1+1)) = 4",
+			},
+			onlyFor:      bitwiseDrivers,
+			minDBVersion: shiftMinVersion,
+			wantRecCount: 1,
+		},
+		{
+			// Rendered flat, as "actor_id" & 1+2 = 1, SQL Server put & at the
+			// level of + and returned no rows.
+			name:    "where_bitwise_arithmetic_operand",
+			in:      `@sakila | .actor | where(.actor_id & 1 + 2 == 1)`,
+			wantSQL: `SELECT * FROM "actor" WHERE ("actor_id" & (1+2)) = 1`,
+			override: driverMap{
+				drivertype.MySQL: "SELECT * FROM `actor` WHERE (`actor_id` & (1+2)) = 1",
+			},
+			onlyFor:      bitwiseDrivers,
+			wantRecCount: 50,
+		},
+		{
+			// Rendered flat, as "actor_id" % -100*10 = 50, SQL Server bound the
+			// sign looser than * and %, read "actor_id" % -1000, and returned
+			// 1 row. Oracle has no % operator.
+			name:    "where_signed_modulo_operand",
+			in:      `@sakila | .actor | where(.actor_id % -100 * 10 == 50)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" % (-100)*10 = 50`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` % (-100)*10 = 50",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` % (-100)*10 = 50",
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.ClickHouse,
+			},
+			wantRecCount: 2,
+		},
+		{
+			// The left operand of * is -2 on every row, and the product is
+			// the int minimum. Rendered flat, SQL Server bound the sign looser
+			// than *, computed 2*1073741824 as an int first, and failed with
+			// an arithmetic overflow. The operand is computed from the column,
+			// not filtered by it, because SQL doesn't promise to evaluate a
+			// filter such as "actor_id" = 2 before the product.
+			name:    "where_signed_left_operand",
+			in:      `@sakila | .actor | where(-(.actor_id - .actor_id + 2) * 1073741824 == -2147483648)`,
+			wantSQL: `SELECT * FROM "actor" WHERE (-("actor_id"-"actor_id"+2))*1073741824 = -2147483648`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE (-(`actor_id`-`actor_id`+2))*1073741824 = -2147483648",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE (-(`actor_id`-`actor_id`+2))*1073741824 = -2147483648",
+			},
+			wantRecCount: 200,
 		},
 		{
 			name:    "where_using_col_alias",

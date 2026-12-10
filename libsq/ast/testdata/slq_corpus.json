@@ -48,6 +48,50 @@
     "result": "ok"
   },
   {
+    "query": ".a % -100 * 10 == 50",
+    "result": "ok"
+  },
+  {
+    "query": ".a & (6 << 1) == 4",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 1 + 2 == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 4 == 4",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 4 == 4 && .b << 1 > 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 6 << 1 == 8",
+    "result": "ok"
+  },
+  {
+    "query": ".a * -.b / 3 == 0",
+    "result": "ok"
+  },
+  {
+    "query": ".a * 2 >> 1 == .a",
+    "result": "ok"
+  },
+  {
+    "query": ".a + -1 * 2 == 0",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 & 2 == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 * 2 == 3",
+    "result": "ok"
+  },
+  {
     "query": ".a + 1 == 2 * .b",
     "result": "ok"
   },
@@ -56,7 +100,27 @@
     "result": "ok"
   },
   {
+    "query": ".a - -1 == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a / (-2) == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a / +.b == 1",
+    "result": "ok"
+  },
+  {
     "query": ".a < 5 == true",
+    "result": "ok"
+  },
+  {
+    "query": ".a << 1 & 6 == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a << 1 + 1 == 4",
     "result": "ok"
   },
   {
@@ -73,6 +137,10 @@
   },
   {
     "query": ".a == (null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == -1",
     "result": "ok"
   },
   {
@@ -2228,7 +2296,23 @@
     "result": "{where} requires at least one argument"
   },
   {
+    "query": "@sakila | .actor | where(-(.actor_id - .actor_id + 2) * 1073741824 == -2147483648)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | where(.actor_id != 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id % -100 * 10 == 50)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id & 1 + 2 == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id & 6 << 1 == 8)",
     "result": "ok"
   },
   {
@@ -2237,6 +2321,10 @@
   },
   {
     "query": "@sakila | .actor | where(.actor_id < 5 == .actor_id < 3)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id << 1 + 1 == 4)",
     "result": "ok"
   },
   {

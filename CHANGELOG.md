@@ -185,6 +185,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   grouping too, but its result still depends on the database: Oracle 23ai and later treat any
   non-zero number as true and return every row, and Postgres and SQL Server reject it. Oracle before
   23ai has no boolean values in SQL.
+- [#1685]: SLQ bitwise operators mixed with each other or with arithmetic, such as
+  `.actor_id & 6 << 1` or `.actor_id & 1 + 2`, rendered flat. MySQL and MariaDB bind `<<` tighter
+  than `&`, and SQL Server puts `<<`, `>>` and `&` at the level of `+` and `-`, so they returned
+  different rows from SQLite. The inner expression now renders in parentheses:
+  `("actor_id" & 6) << 1` and `"actor_id" & (1+2)`.
+- [#1685]: An SLQ `*`, `/` or `%` with an operand that starts with a sign misbehaved on SQL
+  Server, which binds a sign looser than `*`, `/` and `%`. `.actor_id % -100 * 10` returned
+  different rows, because SQL Server read the flat `"actor_id" % -100*10` as
+  `"actor_id" % -(100*10)`. For `actor_id` 2, `-.actor_id * 1073741824` failed with an arithmetic
+  overflow where other databases returned `-2147483648`, because SQL Server read it as
+  `-("actor_id"*1073741824)`. The operand now renders in parentheses: `"actor_id" % (-100)*10` and
+  `(-"actor_id")*1073741824`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2337,6 +2349,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1659]: https://github.com/neilotoole/sq/issues/1659
 [#1661]: https://github.com/neilotoole/sq/issues/1661
 [#1684]: https://github.com/neilotoole/sq/issues/1684
+[#1685]: https://github.com/neilotoole/sq/pull/1685
 [#1686]: https://github.com/neilotoole/sq/issues/1686
 [#1691]: https://github.com/neilotoole/sq/issues/1691
 [#1699]: https://github.com/neilotoole/sq/issues/1699
