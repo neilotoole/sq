@@ -2,6 +2,7 @@ package ioz_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -255,6 +256,120 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		require.False(t, ioz.DirExists(filepath.Join(root, "b", "c")))
 		require.True(t, ioz.DirExists(filepath.Join(root, "d")), "dir with a file must be spared")
 		require.True(t, ioz.DirExists(root), "the root itself is never pruned")
+	})
+
+	// A file created in a dir after the dir was read as empty, such as a
+	// lock file that another process now holds, must not be removed.
+	t.Run("file_created_after_read", func(t *testing.T) {
+		root := tu.TempDir(t)
+		leaf := filepath.Join(root, "a", "b")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+		lockFile := filepath.Join(leaf, "pid.lock")
+
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			if dir == leaf {
+				require.NoError(t, os.WriteFile(lockFile, nil, 0o600))
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 0, count)
+		require.True(t, ioz.FileAccessible(lockFile), "a file created after the read must survive")
+	})
+
+	// A dir that another process removes after it was read is gone, so
+	// its parent is pruned, but it isn't counted.
+	t.Run("dir_removed_after_read", func(t *testing.T) {
+		root := tu.TempDir(t)
+		parent := filepath.Join(root, "a")
+		leaf := filepath.Join(parent, "b")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			if dir == leaf {
+				require.NoError(t, os.Remove(dir))
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 1, count, "only the parent is counted")
+		require.False(t, ioz.DirExists(parent))
+	})
+
+	// A remove that fails because a file was in the dir, which is gone again
+	// by the time the failure is checked, is tried once more.
+	t.Run("transient_file", func(t *testing.T) {
+		root := tu.TempDir(t)
+		leaf := filepath.Join(root, "a")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+
+		var calls int
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			calls++
+			if calls == 1 {
+				return &os.PathError{Op: "remove", Path: dir, Err: errors.New("directory not empty")}
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+		require.Equal(t, 2, calls)
+		require.False(t, ioz.DirExists(leaf))
+	})
+
+	// A remove that fails because a file was in the dir, where another
+	// process then removes the file and the dir before the failure is
+	// checked: the dir is gone, so its parent is pruned.
+	t.Run("transient_file_then_dir_removed", func(t *testing.T) {
+		root := tu.TempDir(t)
+		parent := filepath.Join(root, "a")
+		leaf := filepath.Join(parent, "b")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			if dir == leaf {
+				require.NoError(t, os.Remove(dir))
+				return &os.PathError{Op: "remove", Path: dir, Err: errors.New("directory not empty")}
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 1, count, "only the parent is counted")
+		require.False(t, ioz.DirExists(parent))
+	})
+
+	// A dir that another process removes after its parent was read, but
+	// before the walk reads it, is gone: it isn't counted, and doesn't stop
+	// the walk.
+	t.Run("dir_removed_before_read", func(t *testing.T) {
+		root := tu.TempDir(t)
+		parent := filepath.Join(root, "a", "b")
+		first := filepath.Join(parent, "c")
+		second := filepath.Join(parent, "d")
+		require.NoError(t, os.MkdirAll(first, 0o700))
+		require.NoError(t, os.MkdirAll(second, 0o700))
+
+		// The walk reads parent, then prunes c, then reads d. Pruning c
+		// removes d too, before the walk reads it.
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			if dir == first {
+				require.NoError(t, os.Remove(second))
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 3, count, "c, b and a are counted, d isn't")
+		require.False(t, ioz.DirExists(filepath.Join(root, "a")))
 	})
 
 	t.Run("empty_root_not_removed", func(t *testing.T) {

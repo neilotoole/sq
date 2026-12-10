@@ -101,6 +101,10 @@ scripts, so they never drift.
 | oracle     | `SQ_TEST_SRC__SAKILA_OR`    | 1521 | latest, 23, 21                                |
 | rqlite     | `SQ_TEST_SRC__SAKILA_RQ`    | 4001 | latest, 10                                    |
 
+When you change the tags, update the supported-versions table on the sq.io
+[drivers page](../site/content/en/docs/drivers/_index.md) to match. That table gives the database
+version behind each tag (for example, `postgres:9` is 9.6 and `mysql:8` is 8.4), not the tag.
+
 The `mariadb` tags are MariaDB 12.x, 11.8 and 10.11. Its image listens on 3306 like `mysql`'s,
 and is published on host port 3307 (`container_port` in the manifest), so both can run at once.
 

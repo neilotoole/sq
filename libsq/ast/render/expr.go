@@ -26,6 +26,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 	}
 
 	children := swapNullFirstComparison(expr.Children())
+	op := binaryOperator(children)
 	for i, child := range children {
 		var val string
 		var err error
@@ -64,6 +65,23 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			val = "(" + val + ")"
 		}
 
+		if i != 1 && isMultiplicativeOperator(op) && startsWithSign(val) {
+			// An operand of *, / or % starts with a sign, as in
+			// .a % -100 * 10 or -.a * 2. SQL Server binds a sign looser than
+			// *, / and %, so it reads a % -100*10 as a % -(100*10), which
+			// returns a different value, and -a*2 as -(a*2), which can
+			// overflow where (-a)*2 doesn't. Parenthesize the operand:
+			// a % (-100)*10 and (-a)*2.
+			val = "(" + val + ")"
+		}
+
+		if i != 1 && operandNeedsParens(op, child) {
+			// Databases disagree on how some operators group, so the
+			// operand keeps the AST's grouping in parentheses. See
+			// operandNeedsParens.
+			val = "(" + val + ")"
+		}
+
 		writeExprFragment(&sb, val)
 	}
 
@@ -91,6 +109,90 @@ func swapNullFirstComparison(children []ast.Node) []ast.Node {
 		return children
 	}
 	return []ast.Node{children[2], children[1], children[0]}
+}
+
+// binaryOperator returns the operator of children, the children of an
+// expression, if they are a binary expression: an operand, an operator, and
+// an operand. Otherwise it returns "".
+func binaryOperator(children []ast.Node) string {
+	if len(children) != 3 {
+		return ""
+	}
+	op, ok := children[1].(*ast.OperatorNode)
+	if !ok {
+		return ""
+	}
+	return op.Text()
+}
+
+// operandNeedsParens reports whether child, an operand of the binary operator
+// op, must render in parentheses to keep the grouping SLQ parsed. The renderer
+// emits expressions flat, so the database's precedence decides how flat SQL
+// groups, and databases disagree on these cases:
+//
+//   - A comparison whose operand is a comparison, as in .a == 1 < 2. MySQL,
+//     MariaDB and ClickHouse group a = 1 < 2 as (a = 1) < 2, and DuckDB,
+//     Postgres, SQL Server and Oracle reject it. See #1659.
+//   - A bitwise operator whose operand is an arithmetic or bitwise expression,
+//     as in .a & 6 << 1 or .a & 1 + 2. MySQL and MariaDB bind << and >>
+//     tighter than &. SQL Server puts <<, >> and & at the level of + and -,
+//     grouped left to right. SLQ puts <<, >> and & together, below + and -.
+//   - A comparison whose operand is a bitwise expression, as in .a & 4 == 4.
+//     The databases that have the bitwise operators agree on this one, but
+//     C binds == tighter than &, so it's a common trap and gets parentheses
+//     too.
+//
+// An operand that the user already parenthesized keeps those parentheses and
+// gets no more.
+func operandNeedsParens(op string, child ast.Node) bool {
+	expr, ok := child.(*ast.ExprNode)
+	if !ok || expr.HasParens() {
+		return false
+	}
+	childOp := binaryOperator(expr.Children())
+	switch {
+	case isComparisonOperator(op):
+		return isComparisonOperator(childOp) || isBitwiseOperator(childOp)
+	case isBitwiseOperator(op):
+		return isArithmeticOperator(childOp) || isBitwiseOperator(childOp)
+	default:
+		return false
+	}
+}
+
+// isComparisonOperator reports whether op is a binary comparison operator.
+func isComparisonOperator(op string) bool {
+	switch op {
+	case "==", "!=", "<", "<=", ">", ">=":
+		return true
+	default:
+		return false
+	}
+}
+
+// isBitwiseOperator reports whether op is a binary bitwise operator.
+func isBitwiseOperator(op string) bool {
+	switch op {
+	case "<<", ">>", "&":
+		return true
+	default:
+		return false
+	}
+}
+
+// isMultiplicativeOperator reports whether op is *, / or %.
+func isMultiplicativeOperator(op string) bool {
+	return op == "*" || op == "/" || op == "%"
+}
+
+// isArithmeticOperator reports whether op is a binary arithmetic operator.
+func isArithmeticOperator(op string) bool {
+	switch op {
+	case "*", "/", "%", "+", "-":
+		return true
+	default:
+		return false
+	}
 }
 
 // writeExprFragment appends fragment to sb. Expression fragments are joined

@@ -37,8 +37,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db *sql.DB, noSc
 	}
 
 	// One round-trip for the SYS_CONTEXT scalars: schema, session user, and
-	// database name (which serves as the catalog — see Renderer's catalog()
-	// override).
+	// database name, which serves as the catalog. See also selectCatalog,
+	// and the catalog() override in Renderer.
 	const summaryQuery = `SELECT
     SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'),
     SYS_CONTEXT('USERENV', 'SESSION_USER'),

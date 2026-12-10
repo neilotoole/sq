@@ -1343,9 +1343,10 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		{handle: sakila.CH, catalog: "system", wantOK: true},
 		{handle: sakila.CH, catalog: "not_exist", wantOK: false},
 		{handle: sakila.CH, catalog: "", wantOK: false},
-		{handle: sakila.Ora, catalog: "sakila", wantOK: false, wantErr: true},
-		{handle: sakila.Ora, catalog: "X", wantOK: false, wantErr: true},
-		{handle: sakila.Ora, catalog: "", wantOK: false, wantErr: true},
+		{handle: sakila.Ora, catalog: "SAKILA", wantOK: true},
+		{handle: sakila.Ora, catalog: "sakila", wantOK: true},
+		{handle: sakila.Ora, catalog: "not_exist", wantOK: false},
+		{handle: sakila.Ora, catalog: "", wantOK: false},
 	}
 
 	for _, tc := range testCases {

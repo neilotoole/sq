@@ -314,20 +314,19 @@ func (gs *Grips) OpenEphemeral(ctx context.Context) (Grip, error) {
 	return g, nil
 }
 
-func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source) (grip Grip,
+// openNewCacheGrip opens a new, empty cache DB in cacheDir, the cache dir
+// for src that the caller has locked.
+func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source, cacheDir string) (grip Grip,
 	cleanFn func() error, err error,
 ) {
 	const msgRemoveScratch = "Remove cache db"
 	log := lg.FromContext(ctx)
 
-	if err = gs.files.CacheClearSource(ctx, src, false); err != nil {
+	if err = gs.files.CacheClearDir(ctx, cacheDir, src.Handle, false); err != nil {
 		return nil, nil, err
 	}
 
-	cacheDir, srcCacheDBFilepath, _, err := gs.files.CachePaths(src)
-	if err != nil {
-		return nil, nil, err
-	}
+	srcCacheDBFilepath := files.CacheDBPath(cacheDir)
 
 	if err = ioz.RequireDir(cacheDir); err != nil {
 		return nil, nil, err
@@ -367,7 +366,16 @@ func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache 
 ) (Grip, error) {
 	log := lg.FromContext(ctx).With(lga.Handle, src.Handle)
 	ctx = lg.NewContext(ctx, log)
-	unlock, err := gs.files.CacheLockAcquire(ctx, src)
+
+	// The cache dir is computed once, and passed along: for stdin, each
+	// call to CacheDirFor returns a new dir, and the ingest must write the
+	// cache DB into the dir that it locked.
+	cacheDir, err := gs.files.CacheDirFor(src)
+	if err != nil {
+		return nil, err
+	}
+
+	unlock, err := gs.files.CacheLockAcquireDir(ctx, cacheDir, src.Handle)
 	if err != nil {
 		return nil, err
 	}
@@ -376,24 +384,21 @@ func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache 
 	if !allowCache || src.Handle == source.StdinHandle {
 		// Note that we can never cache stdin, because it's a stream
 		// that is effectively unique each time.
-		return gs.openIngestGripNoCache(ctx, src, ingestFn)
+		return gs.openIngestGripNoCache(ctx, src, cacheDir, ingestFn)
 	}
 
-	return gs.openIngestGripCache(ctx, src, ingestFn)
+	return gs.openIngestGripCache(ctx, src, cacheDir, ingestFn)
 }
 
-func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
+func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source, cacheDir string,
 	ingestFn func(ctx context.Context, destGrip Grip) error,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
 
-	// Clear any existing ingest cache (but don't delete any downloads).
-	// Note that we have already acquired the cache lock at this point.
-	if err := gs.files.CacheClearSource(ctx, src, false); err != nil {
-		return nil, err
-	}
-
-	impl, cleanFn, err := gs.openNewCacheGrip(ctx, src)
+	// openNewCacheGrip clears any existing ingest cache in cacheDir (but
+	// doesn't delete any downloads). Note that we have already acquired
+	// the cache lock at this point.
+	impl, cleanFn, err := gs.openNewCacheGrip(ctx, src, cacheDir)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +431,7 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 	return g, nil
 }
 
-func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
+func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source, cacheDir string,
 	ingestFn func(ctx context.Context, destGrip Grip) error,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
@@ -448,7 +453,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 	log.Info("Ingest cache MISS: no cache for source", lga.Src, src)
 
 	var cleanFn func() error
-	impl, cleanFn, err = gs.openNewCacheGrip(ctx, src)
+	impl, cleanFn, err = gs.openNewCacheGrip(ctx, src, cacheDir)
 	if err != nil {
 		return nil, err
 	}
