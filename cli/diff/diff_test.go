@@ -1041,17 +1041,22 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 	require.NotContains(t, got, "different order")
 }
 
-// TestDiff_Data_StableRead_ClickHouse_MetadataFails verifies that a diff of two
-// keyless ClickHouse tables fails when the tables' metadata, which gives the
-// order of their sorted read, can't be fetched, instead of reading the tables
-// unordered, which could pair unrelated rows (sq#1598). The source's
-// max_query_size rejects the metadata query, but not a plain read.
+// TestDiff_Data_StableRead_ClickHouse_MetadataFails verifies that a side of a
+// diff of keyless ClickHouse tables fails when its table's metadata, which
+// gives the order of its sorted read, can't be fetched, instead of reading the
+// table unordered, which could pair unrelated rows (sq#1598). The limited
+// source's max_query_size rejects the metadata query, but not a plain read. A
+// table with no rows, or one that doesn't exist, needs no order, so its diff
+// goes on.
 func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.CH)
 	left := stringz.UniqTableName("sq1598_left")
 	right := stringz.UniqTableName("sq1598_right")
-	for _, tbl := range []string{left, right} {
+	empty1 := stringz.UniqTableName("sq1598_empty1")
+	empty2 := stringz.UniqTableName("sq1598_empty2")
+	missing := stringz.UniqTableName("sq1598_missing")
+	for _, tbl := range []string{left, right, empty1, empty2} {
 		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
 		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 	}
@@ -1070,12 +1075,67 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	}
 	limited.Location += sep + "max_query_size=100"
 
-	tr := testrun.New(th.Context, t, nil).Hush().Add(*limited)
-	err := tr.Exec("diff", "--data", limited.Handle+"."+left, limited.Handle+"."+right)
-	t.Log("diff output:\n" + tr.Out.String())
-	require.Error(t, err)
-	require.Equal(t, 2, errz.ExitCode(err))
-	require.ErrorContains(t, err, "in sorted order")
+	testCases := []struct {
+		name        string
+		left, right string
+		// wantErr is the start of the error, or empty if the diff must not
+		// fail.
+		wantErr string
+		// wantExit is the exit code if the diff doesn't fail with an error.
+		wantExit int
+		// wantOut is in the output.
+		wantOut string
+	}{
+		{
+			name:    "both_fail",
+			left:    limited.Handle + "." + left,
+			right:   limited.Handle + "." + right,
+			wantErr: "read " + limited.Handle + "." + left + " in sorted order: fetch table metadata",
+		},
+		{
+			// The error names the side whose metadata couldn't be fetched.
+			name:    "right_fails",
+			left:    src.Handle + "." + left,
+			right:   limited.Handle + "." + right,
+			wantErr: "read " + limited.Handle + "." + right + " in sorted order: fetch table metadata",
+		},
+		{
+			name:  "no_rows",
+			left:  limited.Handle + "." + empty1,
+			right: limited.Handle + "." + empty2,
+		},
+		{
+			// The metadata of a missing ClickHouse table fails to fetch, but
+			// the table needs no order, and the other side is sorted.
+			name:     "missing_table",
+			left:     src.Handle + "." + left,
+			right:    src.Handle + "." + missing,
+			wantExit: 1,
+			wantOut:  "-4  d",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src, *limited)
+			err := tr.Exec("diff", "--data", "--stop", "0", tc.left, tc.right)
+			got := tr.Out.String()
+			t.Log("diff output:\n" + got)
+
+			switch {
+			case tc.wantErr != "":
+				require.Error(t, err)
+				require.Equal(t, 2, errz.ExitCode(err))
+				require.ErrorContains(t, err, tc.wantErr)
+			case tc.wantExit == 0:
+				require.NoError(t, err)
+			default:
+				require.Error(t, err)
+				require.Equal(t, tc.wantExit, errz.ExitCode(err))
+			}
+			require.Contains(t, got, tc.wantOut)
+		})
+	}
 }
 
 // TestDiff_Data_StableRead_ClickHouse_Materialized verifies that the stable

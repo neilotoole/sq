@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 // differsForAllTableData returns a slice containing a *diffdoc.Differ for the
@@ -251,8 +252,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 	} else {
 		// Metadata fetch failed; fall back to positional alignment rather than
-		// failing the whole diff, unless a side's stable read needs the
-		// metadata: see below.
+		// failing the whole diff. A side whose stable read needs the metadata
+		// is handled below.
 		log.Warn("Diff: could not fetch table metadata; using positional alignment",
 			lga.Err, mdErr)
 		md1, md2 = nil, nil
@@ -267,19 +268,25 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// If the database rejects the ORDER BY of a stable read, such as when the
 	// sort exceeds a server limit, the diff fails. Reading the table unordered
 	// instead could pair unrelated rows, and report differences between
-	// identical tables. For the same reason, the diff fails if the read would
-	// be sorted, but the tables' metadata, which gives the order, couldn't be
-	// fetched (see sortedReadMetaErr).
+	// identical tables. For the same reason, a side whose read would be sorted,
+	// but that has no metadata to give the order, fails if its table has any
+	// rows (see unsortedReadErr).
 	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
 	var sorted1, sorted2 bool
 	var txStmts1, txStmts2 []string
-	var preErr1, preErr2 error
+	var unsortedErr1, unsortedErr2 error
 	if pkColNames == nil {
 		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
-		if mdErr != nil {
-			preErr1 = sortedReadMetaErr(ctx, mdErr, td1, sr1, listed)
-			preErr2 = sortedReadMetaErr(ctx, mdErr, td2, sr2, listed)
+		var mdErr1, mdErr2 error
+		if mdErr != nil && (sr1.OrderByColumns || sr2.OrderByColumns) {
+			// The pair's error doesn't say which side's fetch failed, so fetch
+			// each side on its own. The cache keeps a fetch that succeeded, so
+			// only a failed fetch is repeated.
+			md1, mdErr1 = cfg.Run.MDCache.TableMeta(ctx, td1)
+			md2, mdErr2 = cfg.Run.MDCache.TableMeta(ctx, td2)
 		}
+		unsortedErr1 = unsortedReadErr(td1, sr1, md1, mdErr1)
+		unsortedErr2 = unsortedReadErr(td2, sr2, md2, mdErr2)
 		terms1, terms2 := stableOrders(md1, md2, sr1, sr2)
 		if len(terms1) > 0 {
 			query1, sorted1 = orderedDataQuery(td1, terms1), true
@@ -311,6 +318,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	errCh := make(chan error)
 	rs1 := newDBResults(recBufSize, errCh)
 	rs2 := newDBResults(recBufSize, errCh)
+	rs1.unsortedErr, rs2.unsortedErr = unsortedErr1, unsortedErr2
 	pairResults(rs1, rs2)
 
 	// wg tracks the goroutines below that do the diff's work. diffTableData
@@ -351,15 +359,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// be reported, and the query cancels the diff at once. Otherwise, while the
 	// collation is blocked handing a pair to the exec goroutine, as when the hunk
 	// writer is slow, the error would wait for it.
-	//
-	// If preErr isn't nil, the query isn't executed: it fails with preErr.
-	query := func(td source.Table, q string, sorted bool, txStmts []string, preErr error,
-		rs *dbResults, side *sideListing,
+	query := func(td source.Table, q string, sorted bool, txStmts []string, rs *dbResults,
+		side *sideListing,
 	) {
-		err := preErr
-		if err == nil {
-			err = execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
-		}
+		err := execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
 		switch {
 		case err == nil:
 		case errz.Has[*driver.NotExistError](err) && side.absent(ctx):
@@ -400,8 +403,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 	}
 
-	wg.Go(func() { query(td1, query1, sorted1, txStmts1, preErr1, rs1, listed.left) })
-	wg.Go(func() { query(td2, query2, sorted2, txStmts2, preErr2, rs2, listed.right) })
+	wg.Go(func() { query(td1, query1, sorted1, txStmts1, rs1, listed.left) })
+	wg.Go(func() { query(td2, query2, sorted2, txStmts2, rs2, listed.right) })
 
 	// At this point, both of our DB query goroutines have kicked off. This next
 	// goroutine collates the records from rs1 and rs2 into record.Pair instances,
@@ -1172,20 +1175,22 @@ func execDataQuery(ctx context.Context, qc *libsq.QueryContext, query string, so
 	return errz.Wrapf(err, "read %s in sorted order", td.String())
 }
 
-// sortedReadMetaErr returns the error of the side of a table-data diff that
+// unsortedReadErr returns the error of the side of a table-data diff that
 // reads td, if sr sorts the read by the table's columns (OrderByColumns), but
-// the tables' metadata, which gives the order, couldn't be fetched (mdErr):
-// reading td unordered instead could pair unrelated rows. It returns nil if sr
-// doesn't sort the read, or if either side's table is absent (per listed):
-// then every row of the other side is one-sided, and their order doesn't
-// change which rows differ.
-func sortedReadMetaErr(ctx context.Context, mdErr error, td source.Table, sr dialect.StableRead,
-	listed tableListing,
-) error {
-	if !sr.OrderByColumns || listed.left.absent(ctx) || listed.right.absent(ctx) {
+// there's no metadata md to give the order: its fetch failed with mdErr, or
+// the metadata reported that the table doesn't exist. Then td is read
+// unordered, which could pair unrelated rows, so the side fails with the
+// error at its first row (see dbResults.unsortedErr). A table that doesn't
+// exist, or has no rows, needs no order, and the diff goes on. It returns nil
+// if sr doesn't sort the read, or md isn't nil.
+func unsortedReadErr(td source.Table, sr dialect.StableRead, md *metadata.Table, mdErr error) error {
+	if !sr.OrderByColumns || md != nil {
 		return nil
 	}
-	return errz.Wrapf(mdErr, "read %s in sorted order", td.String())
+	if mdErr != nil {
+		return errz.Wrapf(mdErr, "read %s in sorted order: fetch table metadata", td.String())
+	}
+	return errz.Errorf("read %s in sorted order: no table metadata", td.String())
 }
 
 // positionalNote is the trailer of a data diff whose rows were aligned by
@@ -1253,6 +1258,14 @@ type dbResults struct {
 	// err is the query's error, set by finish. It's safe to read after
 	// receiving from done.
 	err error
+
+	// unsortedErr, if not nil, is returned by next in place of the query's
+	// first record: the query reads its table unordered, because the table
+	// has no metadata to give the order of its stable read, so its rows must
+	// not be paired (see unsortedReadErr). A table that doesn't exist, or has
+	// no rows, returns no record, so its read succeeds. It's set before the
+	// query starts, and not changed after.
+	unsortedErr error
 
 	// recMeta is set by Open.
 	recMeta record.Meta
@@ -1388,7 +1401,18 @@ func (rs *dbResults) waitOpen(ctx context.Context, needs func(unread int) bool) 
 // produced its next record, which can take as long as this side's query
 // does. Whether needs reports true depends on the collation's state, which
 // doesn't change during the call, so next calls it at most once.
+//
+// If unsortedErr isn't nil, next returns it in place of the first record.
 func (rs *dbResults) next(ctx context.Context, needs func(unread int) bool) (record.Record, error) {
+	rec, err := rs.nextRecord(ctx, needs)
+	if rec != nil && rs.unsortedErr != nil {
+		return nil, rs.unsortedErr
+	}
+	return rec, err
+}
+
+// nextRecord is next, without the check of unsortedErr.
+func (rs *dbResults) nextRecord(ctx context.Context, needs func(unread int) bool) (record.Record, error) {
 	peerDone := rs.peerDone(needs)
 	for {
 		select {

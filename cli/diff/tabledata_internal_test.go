@@ -587,6 +587,63 @@ func TestPositionalFallbackNote_Sorted(t *testing.T) {
 	require.NotContains(t, out, "different order")
 }
 
+// TestDBResults_UnsortedErr verifies that a side whose table has no metadata
+// to give the order of its stable read fails at its first record, but not when
+// its table has no rows or doesn't exist, because then it needs no order
+// (sq#1598).
+func TestDBResults_UnsortedErr(t *testing.T) {
+	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
+	wantErr := errz.New("no table metadata")
+
+	testCases := []struct {
+		name    string
+		send    func(t *testing.T, rs *dbResults)
+		wantErr bool
+	}{
+		{
+			name: "rows",
+			send: func(t *testing.T, rs *dbResults) {
+				t.Helper()
+				recCh, _, err := rs.Open(context.Background(), nil, rm)
+				require.NoError(t, err)
+				recCh <- record.Record{int64(1), "a"}
+				close(recCh)
+			},
+			wantErr: true,
+		},
+		{
+			name: "no_rows",
+			send: func(t *testing.T, rs *dbResults) {
+				t.Helper()
+				recCh, _, err := rs.Open(context.Background(), nil, rm)
+				require.NoError(t, err)
+				close(recCh)
+			},
+		},
+		{
+			name: "not_exist",
+			send: func(_ *testing.T, rs *dbResults) { rs.signalNotExist() },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := newDBResults(4, nil)
+			rs.unsortedErr = wantErr
+			tc.send(t, rs)
+			rs.finish(nil)
+
+			rec, err := rs.next(context.Background(), nil)
+			require.Nil(t, rec)
+			if tc.wantErr {
+				require.ErrorIs(t, err, wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 // TestCollateByKey_MissingSide verifies that collateByKey treats a side whose
 // table doesn't exist as empty, instead of blocking. On the key-aware path this
 // arises when a table is dropped between the metadata fetch (which found the

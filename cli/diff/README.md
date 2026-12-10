@@ -206,9 +206,16 @@ the same rows line up, except for rows that tie on every column ClickHouse can s
 ClickHouse table and a table from another driver line up only if the other table is stored in the
 same order. When both tables were read sorted, the note leaves out the same rows in a different
 order, and adds a changed value that moves a row: the row's new place in the sort puts the rows
-between its old and new places out of step. If either table's metadata can't be fetched, a
-ClickHouse side can't be sorted, and the diff fails, as when the sort itself fails, unless one of
-the tables doesn't exist.
+between its old and new places out of step.
+
+A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
+has no order to read its table in, so it's read unordered, and fails at its first row
+(`dbResults.unsortedErr`), as when the sort itself fails. A table that doesn't exist, or has no
+rows, needs no order, so its diff goes on. That covers a missing ClickHouse table, whose metadata
+fetch fails with `sql: no rows in result set`
+([#1752](https://github.com/neilotoole/sq/issues/1752)). When the fetch of the pair fails, each
+side's metadata is fetched again on its own, so that the error names the side that failed, and the
+other side is still sorted.
 
 ### Prior art
 

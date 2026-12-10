@@ -123,10 +123,14 @@ between its old and new places out of step:
 … (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)
 ```
 
+If a ClickHouse table can't be sorted, such as when the sort exceeds a server limit, or `sq` can't
+fetch the table's metadata, which gives the order, `sq diff` reports an error and exits 2, rather
+than compare unsorted rows.
+
 A table that exists in only one of the sources is treated as empty, so its rows are all shown as
-removed or added, with no note. If the table exists in neither source, `sq diff` reports an error and exits 2.
-It does the same if a source lists the table but can't read it, such as a SQLite view whose
-underlying table was dropped, with or without `--data`.
+removed or added, with no note. If the table exists in neither source, `sq diff` reports an error
+and exits 2. It does the same if a source lists the table but can't read it, such as a SQLite
+view whose underlying table was dropped, with or without `--data`.
 
 ### `--stop`
 
