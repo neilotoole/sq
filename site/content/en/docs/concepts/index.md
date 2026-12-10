@@ -182,8 +182,8 @@ drivers don't support the catalog mechanism. See the
 [driver comparison](/docs/drivers#schema-and-catalog) for each driver's default schema and catalog.
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
-the schema and catalog of the active source. See the docs for details of how each driver implements
-these functions.
+the schema and catalog of the source the query runs against. See the docs for details of how each
+driver implements these functions.
 
 {{< alert icon="👉" >}}
 You can override the active schema (and catalog) using the `--src.schema` flag
