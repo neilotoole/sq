@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"errors"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -47,6 +48,13 @@ func TestQuery_sum_floatColumn(t *testing.T) {
 
 			tblName := stringz.UniqTableName("sum_float")
 			tblDef := schema.NewTable(tblName, []string{"col_float"}, []kind.Kind{kind.Float})
+			if drvr.DriverMetadata().ReadOnly {
+				// A read-only driver refuses the CREATE TABLE.
+				err := drvr.CreateTable(th.Context, db, tblDef)
+				require.Error(t, err)
+				require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
+				return
+			}
 			require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 

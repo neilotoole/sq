@@ -228,12 +228,25 @@ func TestLive_InspectActor(t *testing.T) {
 }
 
 // TestLive_InsertIntoReadOnly checks that sq refuses to insert into a
-// Databricks source, which is read-only, with an unsupported error.
+// Databricks source, which is read-only, with an unsupported error. This
+// test runs on the pinned catalog too, so the destination name is unique:
+// if the read-only check ever regressed, the insert couldn't append to a
+// table that already exists there.
 func TestLive_InsertIntoReadOnly(t *testing.T) {
 	tr := newLiveRun(t)
-	err := tr.Exec(sakila.DBX+".actor", "--insert", sakila.DBX+".actor_copy")
+	dest := stringz.UniqTableName("actor_copy")
+	err := tr.Exec(sakila.DBX+".actor", "--insert", sakila.DBX+"."+dest)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", dbxfixture.Redact(err))
+}
+
+// TestLive_StringLiteralEscapes checks that an SLQ string literal holding a
+// single quote and a backslash reaches Databricks as the same string.
+func TestLive_StringLiteralEscapes(t *testing.T) {
+	tr := newLiveRun(t)
+	rows := execJSON(t, tr, sakila.DBX+`.actor | .[0:1] | "O'B\\x":v`)
+	require.Len(t, rows, 1)
+	require.Equal(t, `O'B\x`, rows[0]["v"])
 }
 
 // TestLive_EmptyAndDrained checks that an empty result set, and a result set

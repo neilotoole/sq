@@ -172,6 +172,25 @@ func TestRunCatalogName(t *testing.T) {
 	require.True(t, strings.HasPrefix(got, "sq_test_run_"+hostHash()+"_"))
 }
 
+func TestIsRunCatalog(t *testing.T) {
+	testCases := []struct {
+		catalog string
+		want    bool
+	}{
+		{catalog: "sq_test_run_1a2b3c4d_123", want: true},
+		{catalog: "sq_test_run_gh12345_1", want: true},
+		{catalog: "sq_test_dev_alice", want: false},
+		{catalog: "sq_test_runner", want: false},
+		{catalog: "main", want: false},
+		{catalog: "", want: false},
+	}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%s_%v", tc.catalog, tc.want), func(t *testing.T) {
+			require.Equal(t, tc.want, IsRunCatalog(tc.catalog))
+		})
+	}
+}
+
 func TestRedact(t *testing.T) {
 	cfg, err := ParseLocation(testLoc)
 	require.NoError(t, err)

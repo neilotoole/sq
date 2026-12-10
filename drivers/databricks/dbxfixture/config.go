@@ -32,6 +32,15 @@ const (
 	runCatalogPref = "sq_test_run_"
 )
 
+// IsRunCatalog reports whether name is a run catalog: a catalog that a single
+// test run builds and owns, which the sweep deletes. These are the catalogs
+// Ensure names itself, and those CI names explicitly. Any other catalog, such
+// as a developer's pinned catalog, is reused across runs, and tests must not
+// write to it.
+func IsRunCatalog(name string) bool {
+	return strings.HasPrefix(name, runCatalogPref)
+}
+
 // catalogNameRe is the rule every catalog name must satisfy before the
 // fixture uses it in SQL, in a REST path, or in a lock file name.
 var catalogNameRe = regexp.MustCompile(`^sq_test_[a-z0-9_]{1,100}$`)
@@ -249,7 +258,7 @@ func validatePinnedCatalog(name string) error {
 	if err := ValidateCatalogName(name); err != nil {
 		return err
 	}
-	if strings.HasPrefix(name, runCatalogPref) && !ciRunCatalogRe.MatchString(name) {
+	if IsRunCatalog(name) && !ciRunCatalogRe.MatchString(name) {
 		return errz.Errorf("invalid pinned catalog name {%s}: prefix %s is reserved for run catalogs",
 			name, runCatalogPref)
 	}

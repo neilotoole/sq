@@ -193,3 +193,24 @@ func TestRenderNullComparison(t *testing.T) {
 		})
 	}
 }
+
+// TestQuoteString checks that quoteString uses the renderer's QuoteString,
+// and falls back to stringz.SingleQuote when there is none.
+func TestQuoteString(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, `'O''B'`, quoteString(nil, `O'B`))
+	require.Equal(t, `'O''B'`, quoteString(&Context{}, `O'B`))
+	require.Equal(t, `'O''B'`, quoteString(&Context{Renderer: NewDefaultRenderer()}, `O'B`))
+
+	r := NewDefaultRenderer()
+	r.QuoteString = func(s string) string { return "<" + s + ">" }
+	require.Equal(t, `<O'B>`, quoteString(&Context{Renderer: r}, `O'B`))
+
+	a, err := ast.Parse(lgt.New(t), `.actor | where(.last_name == "O'B")`)
+	require.NoError(t, err)
+	lit := ast.FindFirstNode[*ast.LiteralNode](a)
+	require.NotNil(t, lit)
+	got, err := r.Literal(&Context{Renderer: r}, lit)
+	require.NoError(t, err)
+	require.Equal(t, `<O'B>`, got)
+}

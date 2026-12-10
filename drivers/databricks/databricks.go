@@ -9,7 +9,6 @@ import (
 
 	_ "github.com/databricks/databricks-sql-go" // Databricks driver
 
-	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
@@ -130,10 +129,7 @@ func placeholders(numCols, numRows int) string {
 
 // Renderer implements driver.SQLDriver.
 func (d *driveri) Renderer() *render.Renderer {
-	r := render.NewDefaultRenderer()
-	r.FunctionNames[ast.FuncNameSchema] = "current_schema"
-	r.FunctionNames[ast.FuncNameCatalog] = "current_catalog"
-	return r
+	return newRenderer()
 }
 
 // RecordMeta implements driver.SQLDriver.

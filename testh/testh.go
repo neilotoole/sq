@@ -482,18 +482,6 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	return src, false
 }
 
-// dbxRunCatalogPrefix is the name prefix of the Databricks catalogs that a
-// single test run builds and owns: the run catalogs of dbxfixture.Ensure,
-// and those CI names explicitly. Any other catalog, such as a developer's
-// pinned catalog, is reused across runs, and tests must not write to it.
-const dbxRunCatalogPrefix = "sq_test_run_"
-
-// isDBXRunCatalog reports whether catalog is a Databricks run catalog (see
-// dbxRunCatalogPrefix).
-func isDBXRunCatalog(catalog string) bool {
-	return strings.HasPrefix(catalog, dbxRunCatalogPrefix)
-}
-
 // loadDBXFixture points src, the source sakila.DBX, at the Sakila catalog
 // and schema returned by dbxfixture.Ensure, which builds the catalog if
 // needed, and records the catalog for DBXCatalog. As for the fixture copies
@@ -526,13 +514,13 @@ func (h *Helper) DBXCatalog() string {
 }
 
 // DBXWritable skips the test unless sakila.DBX points at a catalog that this
-// test run owns (see dbxRunCatalogPrefix). A test that writes to sakila.DBX
+// test run owns (see dbxfixture.IsRunCatalog). A test that writes to sakila.DBX
 // calls it first, so that it never writes to a pinned catalog.
 func (h *Helper) DBXWritable() {
 	h.T.Helper()
-	if catalog := h.DBXCatalog(); !isDBXRunCatalog(catalog) {
-		h.T.Skipf("source %s points at catalog {%s}, which isn't a run catalog (%s*)",
-			sakila.DBX, catalog, dbxRunCatalogPrefix)
+	if catalog := h.DBXCatalog(); !dbxfixture.IsRunCatalog(catalog) {
+		h.T.Skipf("source %s points at catalog {%s}, which isn't a run catalog",
+			sakila.DBX, catalog)
 	}
 }
 
@@ -1426,7 +1414,7 @@ func (h *Helper) sweepStaleScratchTables(src *source.Source) {
 		h.mu.Lock()
 		catalog := h.dbxCatalog
 		h.mu.Unlock()
-		if !isDBXRunCatalog(catalog) {
+		if !dbxfixture.IsRunCatalog(catalog) {
 			return
 		}
 	}
