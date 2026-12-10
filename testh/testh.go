@@ -44,6 +44,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -515,7 +516,8 @@ func (h *Helper) DBXCatalog() string {
 
 // DBXWritable skips the test unless sakila.DBX points at a catalog that this
 // test run owns (see dbxfixture.IsRunCatalog). A test that writes to sakila.DBX
-// calls it first, so that it never writes to a pinned catalog.
+// calls it first, so that it never writes to a pinned catalog. The harness's
+// write helpers, and ExecSQL, call it themselves.
 func (h *Helper) DBXWritable() {
 	h.T.Helper()
 	if catalog := h.DBXCatalog(); !dbxfixture.IsRunCatalog(catalog) {
@@ -733,7 +735,7 @@ func (h *Helper) RowCount(src *source.Source, tbl string) int64 {
 func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.Table,
 	data ...[]any,
 ) (affected int64) {
-	h.skipIfReadOnly(src)
+	h.skipUnlessWritable(src)
 	grip := h.openNew(src)
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
@@ -762,7 +764,7 @@ func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.
 // records inserted. Note that the records arg may be mutated by src's
 // driver InsertMungeFunc.
 func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records ...[]any) (affected int64) {
-	h.skipIfReadOnly(src)
+	h.skipUnlessWritable(src)
 	if len(records) == 0 {
 		return 0
 	}
@@ -841,7 +843,7 @@ func (h *Helper) CopyTable(
 	fromTable, toTable tablefq.T,
 	copyData bool,
 ) string {
-	h.skipIfReadOnly(src)
+	h.skipUnlessWritable(src)
 	generated := lo.IsEmpty(toTable)
 	if generated {
 		toTable = fromTable
@@ -909,7 +911,7 @@ func (h *Helper) CopyTable(
 
 // DropTable drops tbl from src, if it exists.
 func (h *Helper) DropTable(src *source.Source, tbl tablefq.T) {
-	h.skipIfReadOnly(src)
+	h.skipUnlessWritable(src)
 	require.NoError(h.T, h.dropTableE(src, tbl))
 }
 
@@ -1022,7 +1024,7 @@ func (h *Helper) ExecSQL(src *source.Source, query string, args ...any) (affecte
 // this method may fail for a MySQL column "col_text TEXT NOT NULL",
 // as TEXT and BLOB cannot have a DEFAULT value.
 func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
-	h.skipIfReadOnly(src)
+	h.skipUnlessWritable(src)
 	drvr := h.SQLDriverFor(src)
 	var query string
 
@@ -1041,7 +1043,7 @@ func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
 
 // TruncateTable truncates tbl in src.
 func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) {
-	h.skipIfReadOnly(src)
+	h.skipUnlessWritable(src)
 	grip := h.openNew(src)
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
@@ -1053,16 +1055,76 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 	return affected
 }
 
+// skipUnlessWritable skips the test unless the harness may write to src. A
+// write helper calls it before it writes. For sakila.DBX, it calls
+// h.DBXWritable, so that no helper writes to a pinned catalog. For any
+// source, it calls skipIfReadOnly.
+func (h *Helper) skipUnlessWritable(src *source.Source) {
+	h.T.Helper()
+	if src.Handle == sakila.DBX {
+		h.DBXWritable()
+	}
+	h.skipIfReadOnly(src)
+}
+
 // skipIfReadOnly skips the test if src's driver is read-only, because sq's
-// writes to such a source return an unsupported error.
+// writes to such a source return an unsupported error. No built-in driver
+// is read-only: the check is for a future read-only driver, and for the
+// test driver of ReadOnlyProvider.
 func (h *Helper) skipIfReadOnly(src *source.Source) {
 	h.T.Helper()
 	drvr, err := h.Registry().DriverFor(src.Type)
 	require.NoError(h.T, err)
 	if drvr.DriverMetadata().ReadOnly {
-		h.T.Skipf("source %s is read-only: sq's writes to it are not supported yet (gh698 writes PR)",
-			src.Handle)
+		h.T.Skipf("source %s is read-only: sq doesn't write to it", src.Handle)
 	}
+}
+
+// ReadOnlyType is the driver type of the test-only read-only driver that
+// ReadOnlyProvider provides. No built-in driver is read-only, so tests of
+// sq's read-only handling (driver.Metadata.ReadOnly) use this one.
+const ReadOnlyType drivertype.Type = "readonly_test"
+
+// ReadOnlyProvider is a driver.Provider for ReadOnlyType, for tests. Its
+// driver is the SQL driver that Inner provides for InnerType, except that
+// the driver's metadata has type ReadOnlyType and ReadOnly set. A test
+// registers it with a driver.Registry, and adds a source of type
+// ReadOnlyType whose location suits InnerType.
+type ReadOnlyProvider struct {
+	Inner     driver.Provider
+	InnerType drivertype.Type
+}
+
+// DriverFor implements driver.Provider.
+func (p *ReadOnlyProvider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
+	if typ != ReadOnlyType {
+		return nil, errz.Errorf("unsupported driver type {%s}", typ)
+	}
+
+	drvr, err := p.Inner.DriverFor(p.InnerType)
+	if err != nil {
+		return nil, err
+	}
+
+	sqlDrvr, ok := drvr.(driver.SQLDriver)
+	if !ok {
+		return nil, errz.Errorf("driver {%s} is not a SQL driver", p.InnerType)
+	}
+	return readOnlyDriver{SQLDriver: sqlDrvr}, nil
+}
+
+// readOnlyDriver is the driver that ReadOnlyProvider provides.
+type readOnlyDriver struct {
+	driver.SQLDriver
+}
+
+// DriverMetadata implements driver.Driver.
+func (d readOnlyDriver) DriverMetadata() driver.Metadata {
+	md := d.SQLDriver.DriverMetadata()
+	md.Type = ReadOnlyType
+	md.Description = "Read-only test driver"
+	md.ReadOnly = true
+	return md
 }
 
 // Registry returns the helper's registry instance,

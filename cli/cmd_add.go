@@ -113,7 +113,7 @@ minimum, the following drivers are bundled:
   mysql      MySQL
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
-  databricks Databricks SQL (beta, read-only)
+  databricks Databricks SQL (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -161,7 +161,7 @@ More examples:
   # Add an Oracle source (experimental)
   $ sq add 'oracle://user:pass@localhost:1521/ORCLPDB1'
 
-  # Add a Databricks SQL warehouse (beta, read-only), prompting for the token
+  # Add a Databricks SQL warehouse (beta), prompting for the token
   $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
 
   # Add a SQLite DB, and immediately make it the active source

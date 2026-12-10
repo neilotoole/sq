@@ -385,6 +385,10 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 		ru.Files.AddDriverDetectors(udp.Detectors()...)
 	}
 
+	for typ, p := range ru.ExtraDriverProviders {
+		dr.AddProvider(typ, p)
+	}
+
 	return nil
 }
 

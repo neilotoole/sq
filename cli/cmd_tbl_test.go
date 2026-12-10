@@ -10,7 +10,6 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
-	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -26,11 +25,8 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			srcTblHandle := src.Handle + "." + sakila.TblActor
 			destTbl1 := stringz.UniqTableName(sakila.TblActor)
 
-			if isReadOnly(th, src) {
-				err := testrun.New(th.Context, t, nil).Add(*src).
-					Exec("tbl", "copy", "--data=false", srcTblHandle, src.Handle+"."+destTbl1)
-				requireUnsupported(t, err)
-				return
+			if handle == sakila.DBX {
+				th.DBXWritable() // The commands below write to the source.
 			}
 
 			// Register the drop before executing the copy: if the command or
@@ -64,13 +60,8 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			th := testh.New(t)
 			src := th.Source(handle)
 
-			if isReadOnly(th, src) {
-				// The table doesn't exist: the drop must fail as
-				// unsupported before it reaches the database.
-				err := testrun.New(th.Context, t, nil).Add(*src).
-					Exec("tbl", "drop", src.Handle+"."+stringz.UniqTableName(sakila.TblActor))
-				requireUnsupported(t, err)
-				return
+			if handle == sakila.DBX {
+				th.DBXWritable() // The commands below write to the source.
 			}
 
 			// dropAfter=true registers an ifExists drop at creation time, so
@@ -111,11 +102,8 @@ func TestCmdTblTruncate(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle)
 
-			if isReadOnly(th, src) {
-				err := testrun.New(th.Context, t, nil).Add(*src).
-					Exec("tbl", "truncate", src.Handle+"."+stringz.UniqTableName(sakila.TblActor))
-				requireUnsupported(t, err)
-				return
+			if handle == sakila.DBX {
+				th.DBXWritable() // The commands below write to the source.
 			}
 
 			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
@@ -132,13 +120,6 @@ func TestCmdTblTruncate(t *testing.T) {
 			require.Equal(t, int64(0), tblMeta.RowCount)
 		})
 	}
-}
-
-// isReadOnly reports whether src's driver is read-only.
-func isReadOnly(th *testh.Helper, src *source.Source) bool {
-	drvr, err := th.Registry().DriverFor(src.Type)
-	require.NoError(th.T, err)
-	return drvr.DriverMetadata().ReadOnly
 }
 
 // requireUnsupported requires that err matches errors.ErrUnsupported, as

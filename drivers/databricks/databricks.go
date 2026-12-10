@@ -101,7 +101,6 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 		Doc:         "https://github.com/databricks/databricks-sql-go",
 		IsSQL:       true,
 		DefaultPort: defaultPort,
-		ReadOnly:    true,
 	}
 }
 

@@ -45,11 +45,6 @@ func TestQuery_sum_floatColumn(t *testing.T) {
 			tu.SkipIf(t, src.Type == drivertype.ClickHouse,
 				"ClickHouse needs the batch-insert pipeline; sum(float) is covered via its result cast")
 
-			// sq refuses writes to a read-only source before they reach the
-			// driver, so the driver's CreateTable may still write.
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly,
-				"read-only driver: sq refuses its writes before they reach the driver")
-
 			tblName := stringz.UniqTableName("sum_float")
 			tblDef := schema.NewTable(tblName, []string{"col_float"}, []kind.Kind{kind.Float})
 			require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))

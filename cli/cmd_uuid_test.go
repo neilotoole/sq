@@ -89,8 +89,6 @@ func wantUUIDColType(src *source.Source) string {
 		return "VARCHAR2(36)"
 	case drivertype.Databricks:
 		// Databricks has no UUID type: sq creates a UUID column as STRING.
-		// The driver is read-only until the writes PR, so no test reaches
-		// this yet.
 		return "STRING"
 	default:
 		return ""
@@ -256,12 +254,6 @@ func TestKindUUID_Insert(t *testing.T) {
 				th.DBXWritable() // The --insert below writes to the dest.
 			}
 			destTbl := stringz.UniqTableName("test_uuid_insert")
-			if isReadOnly(th, destSrc) {
-				err := testrun.New(th.Context, t, nil).Add(*originSrc, *destSrc).Hush().
-					Exec("sql", "--src", originSrc.Handle, "--insert", destSrc.Handle+"."+destTbl, lg.query)
-				requireUnsupported(t, err)
-				return
-			}
 			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Add(*originSrc, *destSrc).Hush()
@@ -330,12 +322,6 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 				th.DBXWritable() // The --insert below writes to the dest.
 			}
 			destTbl := stringz.UniqTableName("test_uuid_insert_empty")
-			if isReadOnly(th, destSrc) {
-				err := testrun.New(th.Context, t, nil).Add(*csvSrc, *destSrc).Hush().
-					Exec("sql", "--src", csvSrc.Handle, "--insert", destSrc.Handle+"."+destTbl, "SELECT * FROM data")
-				requireUnsupported(t, err)
-				return
-			}
 			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
 
 			tr := testrun.New(th.Context, t, nil).Add(*csvSrc, *destSrc).Hush()

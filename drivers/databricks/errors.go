@@ -36,7 +36,8 @@ func hasSQLState(err error, state string) bool {
 }
 
 // errUnsupported returns an error, wrapping errors.ErrUnsupported, for an
-// operation that the driver doesn't support.
+// operation that the driver doesn't support. Only AlterTableColumnKinds
+// uses it.
 func errUnsupported(op string) error {
 	return errz.Wrapf(errors.ErrUnsupported, "databricks: %s", op)
 }

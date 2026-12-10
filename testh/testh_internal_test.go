@@ -2,6 +2,7 @@ package testh
 
 import (
 	"flag"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -9,7 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
+	"github.com/neilotoole/sq/drivers/postgres"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/proj"
@@ -194,4 +199,109 @@ func TestStaleScratchTableQuery_Databricks(t *testing.T) {
 		require.NoError(t, rows.Scan(&name))
 	}
 	require.NoError(t, dbxfixture.Redact(rows.Err()))
+}
+
+// skipRecorder is a testing.TB that records the message of its last Skipf
+// call, so that a test can tell which check skipped a subtest.
+type skipRecorder struct {
+	testing.TB
+	msg string
+}
+
+// Skipf records the message, then skips via the wrapped TB.
+func (r *skipRecorder) Skipf(format string, args ...any) {
+	r.msg = fmt.Sprintf(format, args...)
+	r.TB.Skipf(format, args...)
+}
+
+// writeHelpers returns each of Helper's write helpers, by name, as a func
+// that writes to src.
+func writeHelpers() map[string]func(h *Helper, src *source.Source) {
+	tblDef := schema.NewTable("t", []string{"c"}, []kind.Kind{kind.Int})
+	return map[string]func(h *Helper, src *source.Source){
+		"CreateTable": func(h *Helper, src *source.Source) { h.CreateTable(true, src, tblDef, []any{1}) },
+		"Insert":      func(h *Helper, src *source.Source) { h.Insert(src, "t", []string{"c"}, []any{1}) },
+		"CopyTable": func(h *Helper, src *source.Source) {
+			h.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		},
+		"DropTable":        func(h *Helper, src *source.Source) { h.DropTable(src, tablefq.From("t")) },
+		"InsertDefaultRow": func(h *Helper, src *source.Source) { h.InsertDefaultRow(src, "t") },
+		"TruncateTable":    func(h *Helper, src *source.Source) { h.TruncateTable(src, "t") },
+	}
+}
+
+// requireHelpersSkip runs each write helper in a subtest, with a Helper made
+// by newHelper and the source returned by getSrc, and requires that the
+// helper skips the subtest with a message containing wantMsg. Nothing must
+// reach src: its location names a closed port, so a helper that called the
+// driver would fail the subtest rather than skip it.
+func requireHelpersSkip(t *testing.T, getSrc func(h *Helper) *source.Source, wantMsg string) {
+	t.Helper()
+	for name, write := range writeHelpers() {
+		rec := &skipRecorder{}
+		var subT *testing.T
+		t.Run(name, func(t *testing.T) {
+			subT, rec.TB = t, t
+			h := New(rec)
+			write(h, getSrc(h))
+		})
+		require.False(t, subT.Failed(), name)
+		require.True(t, subT.Skipped(), name)
+		require.Contains(t, rec.msg, wantMsg, name)
+	}
+}
+
+// TestHelper_WritesNeedRunCatalog verifies that each of Helper's write
+// helpers skips the test, before it calls the driver, when sakila.DBX points
+// at a catalog that the test run doesn't own, such as a developer's pinned
+// catalog. The test never connects to Databricks: it fakes the loaded
+// sakila.DBX source and its catalog.
+func TestHelper_WritesNeedRunCatalog(t *testing.T) {
+	const location = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
+	const pinned = "sq_test_pinned"
+	require.False(t, dbxfixture.IsRunCatalog(pinned))
+
+	// Helper.Source skips sakila.DBX under -short, or without its envar.
+	t.Setenv("SQ_TEST_SRC__SAKILA_DBX", location)
+	t.Setenv(proj.EnvTestConfigFile, "")
+	t.Setenv(envDiffDB, "false")
+	t.Setenv(envScratchSweep, "false")
+	wasShort := testing.Short()
+	require.NoError(t, flag.Set("test.short", "false"))
+	t.Cleanup(func() { require.NoError(t, flag.Set("test.short", strconv.FormatBool(wasShort))) })
+
+	// fakeDBX makes h hold sakila.DBX as already loaded, pointing at the
+	// pinned catalog, so that h.Source doesn't call dbxfixture.Ensure.
+	fakeDBX := func(h *Helper) *source.Source {
+		h.mu.Lock()
+		h.init()
+		h.coll = mustLoadCollection(h.Context, h.T)
+		h.srcCache = map[string]*source.Source{
+			sakila.DBX: {Handle: sakila.DBX, Type: drivertype.Databricks, Location: location},
+		}
+		h.dbxCatalog = pinned
+		h.mu.Unlock()
+		return h.Source(sakila.DBX)
+	}
+
+	requireHelpersSkip(t, fakeDBX, "isn't a run catalog")
+}
+
+// TestHelper_WritesSkipReadOnly verifies that each of Helper's write helpers
+// skips the test, before it calls the driver, when the source's driver is
+// read-only.
+func TestHelper_WritesSkipReadOnly(t *testing.T) {
+	roSrc := func(h *Helper) *source.Source {
+		h.Registry().AddProvider(ReadOnlyType, &ReadOnlyProvider{
+			Inner:     &postgres.Provider{Log: h.Log()},
+			InnerType: drivertype.Pg,
+		})
+		return &source.Source{
+			Handle:   "@ro",
+			Type:     ReadOnlyType,
+			Location: "postgres://sakila:p_ssW0rd@localhost:1/sakila",
+		}
+	}
+
+	requireHelpersSkip(t, roSrc, "is read-only")
 }

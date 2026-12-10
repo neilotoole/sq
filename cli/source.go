@@ -43,8 +43,8 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 // the driver metadata from dp, so it opens no grip and makes no network
 // call. sq's write commands (--insert, "tbl copy", "tbl drop" and
 // "tbl truncate") call it before they open the destination, so that a
-// read-only destination such as Databricks is refused without connecting
-// to it. libsq.DBWriter.Open has the same check, for library callers.
+// read-only destination is refused without connecting to it.
+// libsq.DBWriter.Open has the same check, for library callers.
 func checkWritable(dp driver.Provider, src *source.Source) error {
 	drvr, err := dp.DriverFor(src.Type)
 	if err != nil {

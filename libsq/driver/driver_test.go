@@ -42,7 +42,6 @@ func TestDriver_DropTable(t *testing.T) {
 
 			tblName := stringz.UniqTableName(sakila.TblActor)
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -185,7 +184,6 @@ func TestDriver_CopyTable(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, sakila.TblActor),
 				"fromTable should have ActorCount rows beforehand")
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -277,7 +275,6 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			colNames, colKinds := fixt.ColNamePerKind(drvr.Dialect().IntBool, false, false)
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -356,7 +353,6 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 			tblDef.PKColName = "id"
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -417,7 +413,6 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 				[]string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			tblDef.PKColName = "id"
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -493,13 +488,6 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 				for i := range colTypes {
 					eqName(wantColNames[i], colTypes[i].Name())
 				}
-			}
-
-			if drvr.DriverMetadata().ReadOnly {
-				// A read-only driver can't copy the table, so read the
-				// Sakila table itself, which has rows.
-				checkColumnTypes(sakila.TblActor)
-				return
 			}
 
 			// Run the test both with and without data in the target table.
@@ -948,7 +936,6 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 
 			const wantCol, wantKind = "col_int", kind.Int
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -1006,7 +993,6 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -1045,7 +1031,6 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 
 			newName := "given_name"
 
-			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -1889,8 +1874,9 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 	}
 }
 
-// TestRegistry_DriverMetadata_ReadOnly verifies that only the databricks
-// driver reports itself as read-only.
+// TestRegistry_DriverMetadata_ReadOnly verifies that no registered driver,
+// Databricks included, reports itself as read-only. The read-only handling
+// stays for a future driver, and is tested with testh.ReadOnlyProvider.
 func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
 	th := testh.New(t)
 	mds := th.Registry().DriversMetadata()
@@ -1900,19 +1886,11 @@ func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
 	for _, md := range mds {
 		if md.Type == drivertype.Databricks {
 			foundDBX = true
-			require.True(t, md.ReadOnly)
-			continue
 		}
 		require.False(t, md.ReadOnly, "driver %s", md.Type)
 	}
 	require.True(t, foundDBX)
 }
-
-// msgReadOnlyDriver is the reason that a test of a driver's write methods
-// skips a read-only driver. sq refuses writes to a read-only source before
-// they reach the driver (the CLI's checks and DBWriter's backstop, tested
-// elsewhere), so the driver's write methods may still write.
-const msgReadOnlyDriver = "read-only driver: sq refuses its writes before they reach the driver"
 
 // dbxCatalog stands in for the catalog of @sakila_dbx in test case tables:
 // the catalog is named per test run, so resolveDBXCatalog replaces it with
