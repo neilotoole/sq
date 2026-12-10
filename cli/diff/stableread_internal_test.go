@@ -51,9 +51,9 @@ func TestStableOrderTerms(t *testing.T) {
 		md     *metadata.Table
 		sr     dialect.StableRead
 		prefix []orderTerm
-		// mismatched and late are passed through to stableOrderTerms.
+		// mismatched are the columns whose types sort differently in the
+		// other table.
 		mismatched map[string]bool
-		late       []orderTerm
 		want       []orderTerm
 	}{
 		{name: "zero_value", md: md, sr: dialect.StableRead{}, want: nil},
@@ -89,12 +89,19 @@ func TestStableOrderTerms(t *testing.T) {
 			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "pa"}},
 		},
 		{
-			name:       "mismatched_last",
+			name:       "skip_mismatched",
 			md:         md,
 			sr:         dialect.StableRead{OrderByColumns: true},
 			mismatched: map[string]bool{"id": true, "name": true, "nope": true},
-			late:       []orderTerm{{col: "id"}},
-			want:       []orderTerm{{col: "v"}, {col: "pa"}, {col: "id"}},
+			want:       []orderTerm{{col: "v"}, {col: "pa"}},
+		},
+		{
+			name:       "skip_mismatched_in_prefix_order",
+			md:         md,
+			sr:         dialect.StableRead{OrderByColumns: true},
+			prefix:     []orderTerm{{col: "pa", desc: true}},
+			mismatched: map[string]bool{"id": true},
+			want:       []orderTerm{{col: "pa", desc: true}, {col: "v"}, {col: "name"}},
 		},
 		{
 			name:   "prefix_unused_without_order_by_columns",
@@ -107,7 +114,7 @@ func TestStableOrderTerms(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, stableOrderTerms(tc.md, tc.sr, tc.prefix, tc.mismatched, tc.late))
+			require.Equal(t, tc.want, stableOrderTerms(tc.md, tc.sr, tc.prefix, tc.mismatched))
 		})
 	}
 }
@@ -255,37 +262,68 @@ func TestStableOrders(t *testing.T) {
 			want2: []orderTerm{{col: "c"}, {col: "a"}, {col: "b"}},
 		},
 		{
+			// A column whose types sort differently is left out of both
+			// orders.
 			name: "type_differs",
 			md1:  table(nil), md2: retyped(nil, "a", "Enum8('b' = 1, 'a' = 2)"),
 			sr1: ch, sr2: ch,
-			want1: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
-			want2: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
+			want1: []orderTerm{{col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "b"}, {col: "c"}},
 		},
 		{
+			// The shared sort order ends before the column, and the key
+			// column after it is ordered as any other column.
 			name: "type_differs_in_key",
 			md1:  table(sortOrder("a", "b", "c")), md2: retyped(sortOrder("a", "b", "c"), "b", "UInt64"),
 			sr1: ch, sr2: ch,
-			want1: []orderTerm{{col: "a"}, {col: "c"}, {col: "b"}},
-			want2: []orderTerm{{col: "a"}, {col: "c"}, {col: "b"}},
+			want1: []orderTerm{{col: "a"}, {col: "c"}},
+			want2: []orderTerm{{col: "a"}, {col: "c"}},
 		},
 		{
 			name: "type_differs_first_in_key",
 			md1:  retyped(sortOrder("a", "b"), "a", "String"), md2: table(sortOrder("a", "b")),
 			sr1: ch, sr2: ch,
-			want1: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
-			want2: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
+			want1: []orderTerm{{col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "b"}, {col: "c"}},
 		},
 		{
+			// No other column is left to order by, so both sides are ordered
+			// by the columns whose types differ, in the first side's column
+			// order.
 			name: "every_type_differs",
-			md1:  table(sortOrder("a")),
-			md2: &metadata.Table{Layout: sortOrder("a"), Columns: []*metadata.Column{
+			md1:  table(sortOrder("b")),
+			md2: &metadata.Table{Layout: sortOrder("b"), Columns: []*metadata.Column{
+				{Name: "c", ColumnType: "UUID"},
 				{Name: "a", ColumnType: "Int8"},
 				{Name: "b", ColumnType: "Int8"},
-				{Name: "c", ColumnType: "UUID"},
 			}},
 			sr1: ch, sr2: ch,
 			want1: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
 			want2: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+		},
+		{
+			// As every_type_differs, but one side can't order by a, so
+			// neither does.
+			name: "every_type_differs_one_unsortable",
+			md1: &metadata.Table{Columns: []*metadata.Column{
+				{Name: "a", ColumnType: "Variant(String, UInt8)"},
+				{Name: "b", ColumnType: "String"},
+				{Name: "c", ColumnType: "UInt8"},
+			}},
+			md2: table(nil),
+			sr1: chUnsortable, sr2: chUnsortable,
+			want1: []orderTerm{{col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "b"}, {col: "c"}},
+		},
+		{
+			// The first side has no other column to order by, so both sides
+			// are also ordered by the column whose types differ.
+			name: "one_side_has_no_other_column",
+			md1:  &metadata.Table{Columns: []*metadata.Column{{Name: "a", ColumnType: "String"}}},
+			md2:  table(nil),
+			sr1:  ch, sr2: ch,
+			want1: []orderTerm{{col: "a"}},
+			want2: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
 		},
 		{
 			name: "same_sort_type",

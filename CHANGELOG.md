@@ -293,8 +293,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   order that repeats from one read to the next. On ClickHouse, that means sorting the table, so a
   diff of a large table can now fail with an error from ClickHouse, such as when the sort exceeds
   the server's memory limit, and two ClickHouse tables with the same columns in the same order
-  now line up when they hold the same rows in a different order. On other databases, such tables
-  are still reported as different.
+  now line up when they hold the same rows in a different order, apart from rows that differ only
+  in a column left out of the sort, such as one whose type differs between the tables. On other
+  databases, such tables are still reported as different.
 - [#1602]: `sq diff --data` could report a failed table read as a stopped diff: it took the row that
   failed to read for a missing row, reported a difference, and exited 1. This could happen whenever
   the diff reached its [`--stop`](https://sq.io/docs/diff#--stop) limit, which is 3 by default. It

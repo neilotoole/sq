@@ -131,6 +131,11 @@ func (d *driveri) Dialect() dialect.Dialect {
 //
 // SET LOCAL limits each setting to the transaction: it can't stay on a pooled
 // connection or affect other sessions. See dialect.StableRead and sq#1598.
+//
+// The settings cover the scan of a table, not every query. A view can still
+// return its rows in a different order each time: a UNION ALL over
+// postgres_fdw foreign tables with async_capable set returns each table's
+// rows as they arrive.
 var stableReadTxStmts = []string{
 	"SET LOCAL synchronize_seqscans = off",
 	"SET LOCAL max_parallel_workers_per_gather = 0",

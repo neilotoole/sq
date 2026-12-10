@@ -627,46 +627,6 @@ func TestParenListBreak(t *testing.T) {
 // Each case was checked against ClickHouse 26.11 with "SELECT 1 FROM t ORDER BY
 // col": the unsortable types fail with code 44 (ILLEGAL_COLUMN), including when
 // they're nested in another type, and the others succeed.
-func TestSortType(t *testing.T) {
-	testCases := []struct {
-		colType string
-		want    string
-	}{
-		{colType: "String", want: "String"},
-		{colType: "Nullable(String)", want: "String"},
-		{colType: "LowCardinality(String)", want: "String"},
-		{colType: "LowCardinality(Nullable(String))", want: "String"},
-		{colType: "UInt32", want: "Int"},
-		{colType: "Nullable(Int8)", want: "Int"},
-		{colType: "Float32", want: "Float"},
-		{colType: "Array(Nullable(UInt64))", want: "Array(Int)"},
-		{colType: "Map(LowCardinality(String), Nullable(Float64))", want: "Map(String, Float)"},
-		{colType: "Tuple(a Nullable(Int16), b String)", want: "Tuple(a Int, b String)"},
-		{colType: "Decimal(10, 2)", want: "Decimal(10, 2)"},
-		{colType: "DateTime64(3, 'UTC')", want: "DateTime64(3, 'UTC')"},
-		{colType: "UUID", want: "UUID"},
-		// Labels stay as they are, even one that names a wrapper or a type.
-		{colType: "Enum8('b' = 1, 'a' = 2)", want: "Enum8('b' = 1, 'a' = 2)"},
-		{colType: "Enum8('Nullable(' = 1, 'UInt8' = 2)", want: "Enum8('Nullable(' = 1, 'UInt8' = 2)"},
-		{colType: `Enum8('it\'s Nullable(' = 1)`, want: `Enum8('it\'s Nullable(' = 1)`},
-		{colType: "Nullable(Enum8('a' = 1))", want: "Enum8('a' = 1)"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.colType, func(t *testing.T) {
-			require.Equal(t, tc.want, sortType(tc.colType))
-		})
-	}
-
-	sr := (&driveri{}).Dialect().StableRead
-	require.NotNil(t, sr.SortType)
-	require.Equal(t, "String", sr.SortType("Nullable(String)"))
-
-	require.NotEqual(t, sortType("Enum8('b' = 1, 'a' = 2)"), sortType("String"))
-	require.NotEqual(t, sortType("UUID"), sortType("String"))
-	require.NotEqual(t, sortType("Int64"), sortType("Float64"))
-}
-
 func TestUnsortableType(t *testing.T) {
 	testCases := []struct {
 		colType string
@@ -698,6 +658,17 @@ func TestUnsortableType(t *testing.T) {
 		{colType: "Tuple(UInt8, Dynamic)", want: true},
 		{colType: "Map(String, Dynamic)", want: true},
 		{colType: "JSON(a Dynamic)", want: true},
+		// A quoted Tuple field name isn't a type, and a quote inside it
+		// doesn't hide the types after it.
+		{colType: "Tuple(`Variant(x)` Int32)", want: false},
+		{colType: "Tuple(`a\\`b Dynamic` Int32)", want: false},
+		{colType: "Tuple(`it's` Int32, v Variant(String, UInt8))", want: true},
+		{colType: "Tuple(`a\\`b` Dynamic)", want: true},
+		{
+			colType: "Tuple(`it's` Int32, `Nullable(` Nullable(UInt32), `a\\`b` UInt8, `c\\\\d` UInt8, " +
+				"plain UInt8, v Variant(String, UInt8))",
+			want: true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -705,4 +676,55 @@ func TestUnsortableType(t *testing.T) {
 			require.Equal(t, tc.want, unsortableType(tc.colType))
 		})
 	}
+}
+
+// TestSortType verifies the type that sortType says each column type sorts
+// like: it drops the Nullable and LowCardinality wrappers, gives every integer
+// type one name and every floating-point type another, and keeps quoted text
+// as it is.
+func TestSortType(t *testing.T) {
+	testCases := []struct {
+		colType string
+		want    string
+	}{
+		{colType: "String", want: "String"},
+		{colType: "Nullable(String)", want: "String"},
+		{colType: "LowCardinality(String)", want: "String"},
+		{colType: "LowCardinality(Nullable(String))", want: "String"},
+		{colType: "UInt32", want: "Int"},
+		{colType: "Nullable(Int8)", want: "Int"},
+		{colType: "Float32", want: "Float"},
+		{colType: "Array(Nullable(UInt64))", want: "Array(Int)"},
+		{colType: "Map(LowCardinality(String), Nullable(Float64))", want: "Map(String, Float)"},
+		{colType: "Tuple(a Nullable(Int16), b String)", want: "Tuple(a Int, b String)"},
+		{colType: "Decimal(10, 2)", want: "Decimal(10, 2)"},
+		{colType: "DateTime64(3, 'UTC')", want: "DateTime64(3, 'UTC')"},
+		{colType: "UUID", want: "UUID"},
+		// Labels stay as they are, even one that names a wrapper or a type.
+		{colType: "Enum8('b' = 1, 'a' = 2)", want: "Enum8('b' = 1, 'a' = 2)"},
+		{colType: "Enum8('Nullable(' = 1, 'UInt8' = 2)", want: "Enum8('Nullable(' = 1, 'UInt8' = 2)"},
+		{colType: `Enum8('it\'s Nullable(' = 1)`, want: `Enum8('it\'s Nullable(' = 1)`},
+		{colType: "Nullable(Enum8('a' = 1))", want: "Enum8('a' = 1)"},
+		// A quoted Tuple field name stays as it is too, and a quote inside
+		// it doesn't hide the types after it.
+		{colType: "Tuple(`it's` Nullable(UInt32))", want: "Tuple(`it's` Int)"},
+		{
+			colType: "Tuple(`Nullable(` Nullable(UInt32), `a\\`b` UInt8, `c\\\\d` LowCardinality(String))",
+			want:    "Tuple(`Nullable(` Int, `a\\`b` Int, `c\\\\d` String)",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.colType, func(t *testing.T) {
+			require.Equal(t, tc.want, sortType(tc.colType))
+		})
+	}
+
+	sr := (&driveri{}).Dialect().StableRead
+	require.NotNil(t, sr.SortType)
+	require.Equal(t, "String", sr.SortType("Nullable(String)"))
+
+	require.NotEqual(t, sortType("Enum8('b' = 1, 'a' = 2)"), sortType("String"))
+	require.NotEqual(t, sortType("UUID"), sortType("String"))
+	require.NotEqual(t, sortType("Int64"), sortType("Float64"))
 }

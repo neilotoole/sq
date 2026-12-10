@@ -1043,14 +1043,21 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 
 // TestDiff_Data_StableRead_ClickHouse_TypesDiffer verifies that a data diff of
 // two keyless ClickHouse tables that hold the same rows reports no differences
-// when a column has a different type in each table (sq#1598). Each row is its
-// own part, inserted in the opposite order in the right table.
+// when a column has a different type in each table (sq#1598).
 //
-// In the enum cases, ClickHouse sorts the Enum8 column by its numbers, so "b"
-// comes before "a", but sorts the String column "a" first, so the diff orders
-// by v last, after id. In the other cases, both types sort the same values in
-// the same order, so the diff still orders by the column: the rows tie on the
-// other column, and would otherwise come out in any order.
+// In the enum cases, ClickHouse sorts the Enum8 column by its numbers, but
+// sorts the String column by its text, so the diff leaves the column out of
+// both orders, and orders by the other column. In enum_ties, the rows tie on
+// that other column, and both tables store them in the same order: ordered by
+// the Enum8 column too, each pair of tied rows would come out in the opposite
+// order in the two tables.
+//
+// In the nullable, low_cardinality and int_widths cases, both types sort the
+// same values in the same order, so the diff still orders by the column: the
+// rows tie on the other column, and would otherwise come out in any order.
+//
+// In fixed_string_only_column, the diff doesn't know that the types sort
+// alike, but it has no other column to order by, so it orders by the column.
 func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -1058,9 +1065,13 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 		left, right string
 		// orderBy is the ORDER BY clause of both tables.
 		orderBy string
-		// rows are inserted into the left table in this order, and into the
+		// rows are the rows of both tables. Each row is inserted on its own,
+		// as its own part, into the left table in this order, and into the
 		// right table in the reverse order.
 		rows []string
+		// onePart inserts the rows into each table in one INSERT instead, so
+		// that both tables store them in this order, in one part.
+		onePart bool
 	}{
 		{
 			name:    "enum_no_sorting_key",
@@ -1077,6 +1088,14 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 			rows:    []string{"('a', 1)", "('b', 2)"},
 		},
 		{
+			name:    "enum_ties",
+			left:    "id UInt32, v Enum8('b' = 1, 'a' = 2)",
+			right:   "id UInt32, v String",
+			orderBy: "tuple()",
+			rows:    []string{"(1, 'a')", "(1, 'b')", "(2, 'a')", "(2, 'b')"},
+			onePart: true,
+		},
+		{
 			name:    "nullable",
 			left:    "v String, id UInt32",
 			right:   "v Nullable(String), id UInt32",
@@ -1091,8 +1110,6 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 			rows:    []string{"('a', 1)", "('b', 1)", "('c', 1)"},
 		},
 		{
-			// sq reads both as the same text, but the types don't share a
-			// SortType, so the diff orders by v last, which here is first.
 			name:    "fixed_string_only_column",
 			left:    "v String",
 			right:   "v FixedString(1)",
@@ -1119,9 +1136,15 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = MergeTree ORDER BY "+tc.orderBy)
 				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 			}
-			for i, row := range tc.rows {
-				th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
-				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+tc.rows[len(tc.rows)-1-i])
+			if tc.onePart {
+				for _, tbl := range []string{left, right} {
+					th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES "+strings.Join(tc.rows, ", "))
+				}
+			} else {
+				for i, row := range tc.rows {
+					th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
+					th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+tc.rows[len(tc.rows)-1-i])
+				}
 			}
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)

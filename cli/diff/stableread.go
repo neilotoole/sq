@@ -66,18 +66,20 @@ func ascTerms(cols []string) []orderTerm {
 // orders share none, and are ordered by all their columns, in column order.
 //
 // If both sides are ordered, a column whose type sorts differently in the two
-// tables is moved to the end of both orders, and the shared sort order ends
-// before it (see sortMismatches).
+// tables is left out of both orders, and the shared sort order ends before it
+// (see sortMismatches). If that leaves either read with no column to order by,
+// both are ordered by those columns after all, so that each read still
+// repeats from one read to the next.
 func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1, terms2 []orderTerm) {
 	ordered1 := sr1.OrderByColumns && md1 != nil
 	ordered2 := sr2.OrderByColumns && md2 != nil
 
 	var prefix1, prefix2 []orderTerm
 	var mismatched map[string]bool
-	var late []orderTerm
+	var fallback []orderTerm
 	switch {
 	case ordered1 && ordered2:
-		mismatched, late = sortMismatches(md1, md2, sr1, sr2)
+		mismatched, fallback = sortMismatches(md1, md2, sr1, sr2)
 		prefix1 = commonPrefix(sortPrefix(md1), sortPrefix(md2))
 		if i := slices.IndexFunc(prefix1, func(t orderTerm) bool { return mismatched[t.col] }); i >= 0 {
 			prefix1 = prefix1[:i:i]
@@ -92,25 +94,37 @@ func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1
 		prefix2 = sortPrefix(md2)
 	}
 
-	return stableOrderTerms(md1, sr1, prefix1, mismatched, late),
-		stableOrderTerms(md2, sr2, prefix2, mismatched, late)
+	terms1 = stableOrderTerms(md1, sr1, prefix1, mismatched)
+	terms2 = stableOrderTerms(md2, sr2, prefix2, mismatched)
+	if ordered1 && ordered2 && (len(terms1) == 0 || len(terms2) == 0) {
+		terms1 = append(terms1, fallback...)
+		terms2 = append(terms2, fallback...)
+	}
+	return terms1, terms2
 }
 
 // sortMismatches returns the names of the columns that md1 and md2 both have,
 // but whose types sort differently, per sr1.SortType and sr2.SortType (see
-// sortTypeOf). It also returns an ascending term for each of those columns,
-// in md1's column order, that both sides can order by.
+// sortTypeOf). It also returns fallback: an ascending term for each of those
+// columns, in md1's column order, that both sides can order by.
 //
 // The database sorts each side by its own type, but the diff compares the
 // values as sq reads them, and two types can read as the same values but sort
 // them differently. For example, ClickHouse sorts an Enum8('b' = 1, 'a' = 2)
 // column by its numbers, so "b" comes before "a", but a String column holding
-// the same labels sorts "a" first. Such a column comes last in both orders, so
-// that it decides the order only of rows that tie on every other column. It
-// still decides theirs, so that each read stays repeatable, even if every
-// column's type differs.
+// the same labels sorts "a" first. Ordered by such a column, rows that tie on
+// every other column would come out in a different order on each side
+// wherever the two types order their values differently, and would do so
+// every time. Unordered, they often come out in the same order, such as the
+// order in which a table and its copy store them. So the column is left out
+// of both orders, like a column that can't be ordered by.
+//
+// The fallback terms are for a read that has no other column to order by,
+// such as when every column's type differs. Unordered, the read wouldn't
+// repeat from one read to the next. Ordered by the fallback terms it does,
+// and two types that differ but do sort alike still line up.
 func sortMismatches(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (mismatched map[string]bool,
-	late []orderTerm,
+	fallback []orderTerm,
 ) {
 	for _, col1 := range md1.Columns {
 		if col1 == nil {
@@ -126,10 +140,10 @@ func sortMismatches(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (mism
 		mismatched[col1.Name] = true
 		if col1.Name != "" && !col1.Invisible && !col2.Invisible &&
 			!unsortable(sr1, col1.ColumnType) && !unsortable(sr2, col2.ColumnType) {
-			late = append(late, orderTerm{col: col1.Name})
+			fallback = append(fallback, orderTerm{col: col1.Name})
 		}
 	}
-	return mismatched, late
+	return mismatched, fallback
 }
 
 // sortTypeOf returns sr.SortType(colType), or colType if sr.SortType is nil.
@@ -186,7 +200,7 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 // stableOrderTerms returns the order_by terms of a stable read of md, per sr:
 // nil if sr.OrderByColumns is false or md is nil, otherwise prefix, followed
 // by every other column of md, ascending, except those sr.Unsortable reports
-// and those in mismatched, followed by late.
+// and those in mismatched.
 //
 // A column that SELECT * doesn't return (metadata.Column.Invisible), such as a
 // ClickHouse EPHEMERAL column, or a MATERIALIZED or ALIAS column by default,
@@ -200,7 +214,7 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 // which SQLite permits, is skipped too, because the SLQ parser rejects the
 // empty selector `.""`.
 func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm,
-	mismatched map[string]bool, late []orderTerm,
+	mismatched map[string]bool,
 ) []orderTerm {
 	if !sr.OrderByColumns || md == nil {
 		return nil
@@ -219,5 +233,5 @@ func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderT
 		}
 		terms = append(terms, orderTerm{col: col.Name})
 	}
-	return append(terms, late...)
+	return terms
 }

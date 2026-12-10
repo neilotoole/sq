@@ -110,13 +110,14 @@ that hold the same rows in a different order, such as a copy of a table that was
 different order, are reported as different. The exception is two ClickHouse tables with the same
 columns in the same order: `sq` sorts each one by its columns before comparing, so the same rows
 line up whatever order they're stored in. A column of a type ClickHouse can't sort by is left out
-of the sort. A column whose type differs between the two tables, such as `Enum8` in one and
-`String` in the other, is sorted last, because the two types can sort the same values in a
-different order. A column whose types differ only by `Nullable` or `LowCardinality`, or that holds
-integers in both tables, or floating-point numbers in both, is sorted as usual. Rows that differ
-only in a column left out of the sort or sorted last, or only in values that ClickHouse sorts as
-equal, such as `[-0]` and `[0]` in an `Array(Float64)` column, can still come out in a different
-order. When tables compared by position differ, and both have rows, the output ends with a note:
+of the sort. So is a column whose type differs between the two tables, such as `Enum8` in one and
+`String` in the other, because the two types can sort the same values in a different order: it's
+sorted only if there's no other column to sort by. A column whose types differ only by `Nullable`
+or `LowCardinality`, or that holds integers in both tables, or floating-point numbers in both, is
+still sorted. Rows that differ only in a column left out of the sort, or only in values that
+ClickHouse sorts as equal, such as `[-0]` and `[0]` in an `Array(Float64)` column, can still come
+out in a different order. When tables compared by position differ, and both have rows, the output
+ends with a note:
 
 ```text
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)

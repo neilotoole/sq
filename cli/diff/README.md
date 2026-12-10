@@ -139,12 +139,16 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   settings end with the transaction, so they can't stay on a pooled connection or reach another
   client behind a pooler such as PgBouncer. A pooler in statement mode rejects the transaction:
   through PgBouncer with `pool_mode = statement`, the diff fails with `transaction blocks not
-  allowed in statement pooling mode`. The rollback also undoes any write the query makes, such
-  as an audit row inserted by a function that a view calls, which a read outside a transaction
-  keeps. The settings cost nothing measurable. Ordering the query
-  instead would cost a full sort of the table before the first row arrives: on 5M rows, an early
-  `--stop` took 1.4 s with an integer first column and about 9 s with a text first column, against
-  0.2 to 0.5 s unordered.
+  allowed in statement pooling mode`. The rollback also undoes a write the query makes, such as
+  an audit row inserted by a function that a view calls, which a read outside a transaction
+  keeps. It doesn't undo everything: a sequence that `nextval` advanced stays advanced. The
+  settings cover the scan of a table, not every query. A view can still return its rows in a
+  different order each time: a `UNION ALL` over `postgres_fdw` foreign tables with
+  `async_capable` set returns each table's rows as they arrive, and a diff of such a view against
+  itself, with 20,000 rows in each table, reported differences in 8 of 8 runs, with or without
+  the settings. The settings cost nothing measurable. Ordering the query instead would cost a full
+  sort of the table before the first row arrives: on 5M rows, an early `--stop` took 1.4 s with an
+  integer first column and about 9 s with a text first column, against 0.2 to 0.5 s unordered.
 - **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except
   those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit`
   and `Geometry`, alone or nested). The columns of the table's sorting key come first, as
@@ -177,17 +181,21 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     ClickHouse tables, both use only the sorting key columns that the two keys share at their
     start, in the same direction. Two copies of a table with the same sorting key share all of
     it.
-  - If both are ClickHouse tables, a column whose type sorts differently in the two tables comes
-    last in both orders, and the shared sorting key ends before it (`sortMismatches`); the key
+  - If both are ClickHouse tables, a column whose type sorts differently in the two tables is
+    left out of both orders, and the shared sorting key ends before it (`sortMismatches`); the key
     columns after it are ordered with the other columns. ClickHouse sorts each table by its own
     type, and two types can read as the same values but sort them differently:
     `Enum8('b' = 1, 'a' = 2)` sorts by the numbers, so `b` comes before `a`, but `String` sorts
-    `a` first, and `UUID` sorts by its two 64-bit halves rather than as text. Last in the order,
-    the column decides the order only of rows that tie on every other column, and the read stays
-    repeatable even if every column's type differs. `StableRead.SortType` says which types sort
-    alike: on ClickHouse, a type sorts like the type it wraps in `Nullable` or `LowCardinality`,
-    every integer type sorts like every other, and so does every floating-point type. Any other
-    two types that differ are taken to sort differently.
+    `a` first, and `UUID` sorts by its two 64-bit halves rather than as text. Ordered by such a
+    column, rows that tie on every other column come out in a different order in the two tables
+    wherever the two types order their values differently, and do so every time. Left unordered,
+    they often come out in the same order, such as the order in which a table and a copy of it
+    store them. If leaving such columns out leaves either read with no column to order by, such
+    as when every column's type differs, both reads are ordered by them after all, so that each
+    read still repeats. `StableRead.SortType` says which types sort alike: on ClickHouse, a type
+    sorts like the type it wraps in `Nullable` or `LowCardinality`, every integer type sorts like
+    every other, and so does every floating-point type. Any other two types that differ are taken
+    to sort differently.
   - A table with no sorting key, or none that it shares with the other table, is sorted in full.
     Diffing two keyless 50M-row tables used 1.2 GiB of server memory, and took 1.4 to 6.9 s to
     stop early.
@@ -218,10 +226,10 @@ keyless tables on the whole row, instead of by position, would fix that (see
 [Prior art](#prior-art)).
 
 ClickHouse sorts the rows, so two ClickHouse tables with the same columns in the same order and
-the same rows line up, except for rows that tie on every column that sorts alike in both tables:
-rows that differ only in a column left out of the sort, or in a column whose type sorts
-differently in the two tables, or in values that ClickHouse sorts as equal but sq reads as
-different, such as `[-0]` and `[0]` in an `Array(Float64)` column. A ClickHouse table and a
+the same rows line up, except for rows that tie in the sort but that the diff tells apart: rows
+that differ only in a column left out of the sort, such as one whose type sorts differently in
+the two tables, or in values that ClickHouse sorts as equal but sq reads as different, such as
+`[-0]` and `[0]` in an `Array(Float64)` column. A ClickHouse table and a
 table from another driver line up only if the other table is stored in the same order. When both
 tables were read sorted, the note leaves out the same rows in a different order, and adds a
 changed value that moves a row: the row's new place in the sort puts the rows between its old and
@@ -250,7 +258,7 @@ treat the whole row as the key. Only generic text diffs, and sq's fallback, comp
 | [SQLite `sqldiff`][sqldiff]                  | rowid, or the declared primary key with `--primarykey`   | uses rowid                                                                        |
 | [SQL Server `tablediff`][tablediff]          | primary key, identity or ROWGUID column                  | refuses                                                                           |
 | [Redgate SQL Data Compare][redgate]          | primary key, unique index or constraint, or a custom key | needs a custom key                                                                |
-| [dbForge Data Compare][dbforge]              | primary key, unique identifier, or a custom key          | falls back to the first column, or all mapped columns                             |
+| [dbForge Data Compare][dbforge]              | primary key, unique identifier, or a custom key          | excludes the rows; optionally uses the first column, or all mapped columns        |
 | [DBeaver Data Compare][dbeaver]              | unique key, or key columns chosen by the user            | the user chooses key columns                                                      |
 | [Oracle `DBMS_COMPARISON`][oracle]           | an index column that uniquely identifies rows            | not supported                                                                     |
 | [data-diff][data-diff], [reladiff][reladiff] | a key given with `-k`, which needn't be declared         | assumes a column named `id`                                                       |
@@ -269,7 +277,7 @@ Notes:
   DBeaver says results can be incorrect, dbForge marks such rows as conflicts, and datacompy pairs
   duplicates within a key arbitrarily.
 - **Whole-row matching** is the established fallback for tables with no key: Dolt, spark-extension
-  without id columns, and dbForge's all-columns fallback. Dolt's handling of keyless tables is
+  without id columns, and dbForge's all-mapped-columns option. Dolt's handling of keyless tables is
   described in [this post](https://www.dolthub.com/blog/2020-12-21-keyless-tables): with no row
   identity, every change is an add or a delete. That is a better fallback than positional matching,
   and a candidate for future work ([#1390](https://github.com/neilotoole/sq/issues/1390)).

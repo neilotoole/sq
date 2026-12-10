@@ -258,8 +258,12 @@ var unsortableTypeNames = map[string]struct{}{
 // unsortableType reports whether a column of ClickHouse type colType, as in
 // system.columns.type (for example "Array(Variant(String, UInt8))"), can't
 // appear in ORDER BY. It looks for a type name from unsortableTypeNames among
-// the identifiers in colType, skipping quoted literals such as Enum labels. It
+// the identifiers in colType, skipping quoted text (see quotedEnd). It
 // implements dialect.StableRead.Unsortable.
+//
+// A Tuple field or JSON path whose name needs no quoting isn't told apart
+// from a type, so a field named Dynamic, as in "Tuple(Dynamic String)", makes
+// the column unsortable. That only leaves the column out of the order.
 //
 // A plain read of a ClickHouse table reads its parts in parallel, and returns
 // the rows in a different order from one read to the next, so sq diff orders
@@ -267,43 +271,43 @@ var unsortableTypeNames = map[string]struct{}{
 // because each part of a MergeTree table is stored sorted by it, and ClickHouse
 // merges the sorted parts rather than sorting the whole table.
 func unsortableType(colType string) bool {
-	var inQuote bool
-	start := -1
-	for i := 0; i <= len(colType); i++ {
-		var c byte
-		if i < len(colType) {
-			c = colType[i]
-		}
-
-		if inQuote {
-			switch c {
-			case '\\':
-				i++ // Skip the escaped character.
-			case '\'':
-				inQuote = false
+	for i := 0; i < len(colType); {
+		c := colType[i]
+		switch {
+		case c == '\'' || c == '`':
+			i = quotedEnd(colType, i)
+		case isIdentByte(c):
+			j := i
+			for j < len(colType) && isIdentByte(colType[j]) {
+				j++
 			}
-			continue
-		}
-
-		if isIdentByte(c) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-
-		if start >= 0 {
-			if _, ok := unsortableTypeNames[colType[start:i]]; ok {
+			if _, ok := unsortableTypeNames[colType[i:j]]; ok {
 				return true
 			}
-			start = -1
-		}
-
-		if c == '\'' {
-			inQuote = true
+			i = j
+		default:
+			i++
 		}
 	}
 	return false
+}
+
+// quotedEnd returns the index just after the quoted text in a ClickHouse type
+// that starts at s[i], which is its opening quote: a single quote, as around
+// an Enum label or a time zone, or a backquote, as around a Tuple field name
+// that needs quoting, such as `it's`. A backslash in the text escapes the
+// next character. It returns len(s) if the text has no closing quote.
+func quotedEnd(s string, i int) int {
+	quote := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			j++ // Skip the escaped character.
+		case quote:
+			return j + 1
+		}
+	}
+	return len(s)
 }
 
 // sortWrappers are the ClickHouse type wrappers that don't change how the
@@ -327,8 +331,9 @@ var sortTypeClasses = map[string]string{
 // system.columns.type, sorts like, so that two types that sort the same
 // values in the same order give the same result. It drops the sortWrappers,
 // at any depth, and renames each type in sortTypeClasses to its class, so
-// "Array(Nullable(UInt32))" gives "Array(Int)". Quoted literals, such as Enum
-// labels, are kept as they are. It implements dialect.StableRead.SortType.
+// "Array(Nullable(UInt32))" gives "Array(Int)". Quoted text, such as an Enum
+// label or a quoted Tuple field name, is kept as it is (see quotedEnd). It
+// implements dialect.StableRead.SortType.
 //
 // Any other two types that differ are taken to sort differently. Some do:
 // ClickHouse sorts an Enum by its numbers rather than its labels, and a UUID
@@ -342,16 +347,9 @@ func sortType(colType string) string {
 	for i := 0; i < len(colType); {
 		c := colType[i]
 		switch {
-		case c == '\'':
-			// Copy the quoted literal as it is.
-			j := i + 1
-			for j < len(colType) && colType[j] != '\'' {
-				if colType[j] == '\\' {
-					j++
-				}
-				j++
-			}
-			j = min(j+1, len(colType))
+		case c == '\'' || c == '`':
+			// Copy the quoted text as it is.
+			j := quotedEnd(colType, i)
 			sb.WriteString(colType[i:j])
 			i = j
 		case isIdentByte(c):
