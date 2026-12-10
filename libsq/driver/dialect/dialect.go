@@ -138,14 +138,6 @@ type StableRead struct {
 	// itself.
 	SortType func(colType string) string
 
-	// TxStmts are statements to execute in a transaction before the query,
-	// which then runs in the same transaction. They must be scoped to the
-	// transaction (for example, SET LOCAL on PostgreSQL, or set_config with
-	// is_local true), so that the setting ends with the transaction: it must
-	// not stay on a pooled connection, or reach another client behind a
-	// connection pooler such as PgBouncer.
-	TxStmts []string
-
 	// StoredOrder returns the columns that give the position at which a
 	// table stores each of its rows, for a table of the given database table
 	// type, as reported in metadata.Table.DBTableType: ordered by them,
@@ -157,6 +149,14 @@ type StableRead struct {
 	// an order that repeats. It applies only when OrderByColumns is true.
 	// Nil means that no table has such columns.
 	StoredOrder func(dbTableType string) []string
+
+	// TxStmts are statements to execute in a transaction before the query,
+	// which then runs in the same transaction. They must be scoped to the
+	// transaction (for example, SET LOCAL on PostgreSQL, or set_config with
+	// is_local true), so that the setting ends with the transaction: it must
+	// not stay on a pooled connection, or reach another client behind a
+	// connection pooler such as PgBouncer.
+	TxStmts []string
 
 	// OrderByColumns indicates that the read must be ordered by the table's
 	// columns that SELECT * returns. A caller leaves out a column that

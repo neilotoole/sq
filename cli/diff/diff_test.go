@@ -1266,7 +1266,7 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 					th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
 				}
 				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+allRows)
-			default:
+			case reversedParts:
 				for i, row := range tc.rows {
 					th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
 					th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+tc.rows[len(tc.rows)-1-i])
