@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	duckdbdriver "github.com/duckdb/duckdb-go/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -18,42 +19,46 @@ import (
 )
 
 // TestTableMetadata_SchemaOverride verifies that TableMetadata searches the
-// source's schema override, as a query against the source does. DuckDB
-// ignores case in a schema name, so "REPORTING" names the schema reporting
-// too.
+// source's schema override, as a query against the source does, with or
+// without a catalog override. DuckDB ignores case in a schema name, so
+// "REPORTING" names the schema reporting too. The default schema has a table
+// of the same name, which the lookup mustn't describe instead.
 func TestTableMetadata_SchemaOverride(t *testing.T) {
 	dbPath := filepath.Join(tu.TempDir(t), "override.duckdb")
 	rawDB, err := sql.Open("duckdb", dbPath)
 	require.NoError(t, err)
 	_, err = rawDB.ExecContext(context.Background(),
-		`CREATE SCHEMA reporting; CREATE TABLE reporting.orders (id INTEGER)`)
+		`CREATE SCHEMA reporting; CREATE TABLE reporting.orders (id INTEGER);
+CREATE TABLE main.orders (a INTEGER, b INTEGER);
+CREATE TABLE main.other (id INTEGER)`)
 	require.NoError(t, err)
 	require.NoError(t, rawDB.Close())
 
 	th := testh.New(t)
-	for i, override := range []string{"reporting", "REPORTING"} {
+	for i, tc := range []struct{ catalog, schema string }{
+		{"", "reporting"},
+		{"", "REPORTING"},
+		{"override", "reporting"},
+	} {
 		src := &source.Source{
 			Handle:   "@override_" + strconv.Itoa(i),
 			Type:     drivertype.DuckDB,
 			Location: "duckdb://" + dbPath,
-			Schema:   override,
+			Catalog:  tc.catalog,
+			Schema:   tc.schema,
 		}
 		th.Add(src)
 
-		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
-		require.NoError(t, err, "override %q", override)
-		require.Equal(t, "reporting.orders", md.FQName)
-	}
+		grip := openReadOnly(t, th, src)
+		md, err := grip.TableMetadata(th.Context, "orders")
+		require.NoError(t, err, "override %+v", tc)
+		require.Equal(t, "reporting.orders", md.FQName, "override %+v", tc)
+		require.Len(t, md.Columns, 1, "override %+v", tc)
 
-	// Without the override, the table isn't in the default schema.
-	src := &source.Source{
-		Handle:   "@no_override",
-		Type:     drivertype.DuckDB,
-		Location: "duckdb://" + dbPath,
+		// A table that's only in the default schema isn't in the override.
+		_, err = grip.TableMetadata(th.Context, "other")
+		require.True(t, errz.Has[*driver.NotExistError](err), "override %+v: %v", tc, err)
 	}
-	th.Add(src)
-	_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
-	require.True(t, errz.Has[*driver.NotExistError](err))
 }
 
 // TestTableMetadata_BrokenView verifies that TableMetadata doesn't return a
@@ -76,11 +81,16 @@ DROP TABLE reporting.base`)
 	require.NoError(t, rawDB.Close())
 
 	th := testh.New(t)
-	for i, tc := range []struct{ override, view string }{{"", "v"}, {"reporting", "w"}} {
+	for i, tc := range []struct{ catalog, override, view string }{
+		{"", "", "v"},
+		{"", "reporting", "w"},
+		{"broken_view", "reporting", "w"},
+	} {
 		src := &source.Source{
 			Handle:   "@broken_view_" + strconv.Itoa(i),
 			Type:     drivertype.DuckDB,
 			Location: "duckdb://" + dbPath,
+			Catalog:  tc.catalog,
 			Schema:   tc.override,
 		}
 		th.Add(src)
@@ -88,6 +98,8 @@ DROP TABLE reporting.base`)
 		_, err = openReadOnly(t, th, src).TableMetadata(th.Context, tc.view)
 		require.Error(t, err, "override %q", tc.override)
 		require.False(t, errz.Has[*driver.NotExistError](err), "override %q: %v", tc.override, err)
+		// The error is the dropped table's, and keeps DuckDB's error.
+		require.True(t, errz.Has[*duckdbdriver.Error](err), "override %q: %v", tc.override, err)
 	}
 }
 

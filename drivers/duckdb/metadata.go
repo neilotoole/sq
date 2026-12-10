@@ -450,10 +450,11 @@ LIMIT 1`
 	}
 
 	// The table exists, so a not-found error from here on is about something
-	// else, such as the table of a view whose table was dropped.
+	// else, such as the table of a view whose table was dropped. Return the
+	// error it wraps.
 	defer func() {
-		if errz.Has[*driver.NotExistError](err) {
-			err = errz.New(err.Error())
+		if nfe, ok := errz.As[*driver.NotExistError](err); ok {
+			err = errz.Err(nfe.Unwrap())
 		}
 	}()
 

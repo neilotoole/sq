@@ -801,17 +801,16 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	}
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName)
 	// The lookup searches only the catalog's tables and views, not internal
-	// views, and with a catalog override, the current catalog.
+	// views.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 }
 
 // lookupSchema returns the schema that TableMetadata searches: the source's
 // schema override, as a query against the source applies it, or else the
-// current schema. The metadata queries are scoped to the current catalog, so
-// with a catalog override, it's the current schema, and ConfirmNotExist
-// applies the overrides.
+// current schema. A catalog override doesn't change it: a DuckDB source has
+// one database, which is the only catalog it can name.
 func (g *grip) lookupSchema(ctx context.Context) (string, error) {
-	if g.src.Schema == "" || g.src.Catalog != "" {
+	if g.src.Schema == "" {
 		return g.drvr.CurrentSchema(ctx, g.db)
 	}
 
