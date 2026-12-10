@@ -1404,7 +1404,9 @@ catalog()  schema()
 postgres   information_schema
 ```
 
-However, not every driver supports the catalog mechanism fully.
+However, not every driver can switch catalog this way. See the
+[driver comparison](/docs/drivers#schema-and-catalog) for which ones can. Some drivers also report a
+placeholder catalog:
 
 - MySQL treats catalog and schema as somewhat
   [interchangeable](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html).
@@ -1412,8 +1414,8 @@ However, not every driver supports the catalog mechanism fully.
   `def` (for `default`). Thus, with a MySQL source, `catalog()` returns the value of
   `CATALOG_NAME`, i.e. `def`.
 - SQLite doesn't support catalogs at all. Nor does it implement `INFORMATION_SCHEMA`. Rather
-  than return `NULL` or an empty string, `sq`'s SQLite driver chooses to implement `catalog()`
-  by returning the string `default`.
+  than return `NULL` or an empty string, `sq`'s SQLite and rqlite drivers choose to implement
+  `catalog()` by returning the string `default`.
 
 #### `schema`
 
