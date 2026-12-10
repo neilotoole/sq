@@ -329,6 +329,33 @@ func TestEnsureSlowBuilderClock(t *testing.T) {
 	require.Empty(t, be.mutations())
 }
 
+// TestEnsureAbandonedFutureMarker checks that when a marker from a clock
+// far ahead makes created_at decide that a build is abandoned, the error
+// reports created_at's age, not a negative one.
+func TestEnsureAbandonedFutureMarker(t *testing.T) {
+	be := newFakeBackend()
+	f := newTestFixture(t, be)
+	now := time.Now()
+	be.catalogs[testCatalog] = &catalogInfo{
+		Name: testCatalog, Comment: buildingComment(now.Add(20 * time.Minute)), CreatedAt: now.Add(-11 * time.Minute),
+	}
+
+	_, _, err := f.Ensure(context.Background())
+	require.ErrorContains(t, err, "abandoned build")
+	require.ErrorContains(t, err, "(11m0s ago)")
+	require.Empty(t, be.mutations())
+}
+
+func TestBuildAbandonedUnknownCreated(t *testing.T) {
+	f := newTestFixture(t, newFakeBackend())
+	now := time.Now()
+	require.False(t, f.buildAbandoned(time.Time{}, now.Add(-time.Minute)))
+	require.True(t, f.buildAbandoned(time.Time{}, now.Add(-11*time.Minute)))
+	// With created_at unknown, a marker far in the future is no evidence of
+	// abandonment.
+	require.False(t, f.buildAbandoned(time.Time{}, now.Add(20*time.Minute)))
+}
+
 func TestEnsureWaitsForOtherBuilder(t *testing.T) {
 	be := newFakeBackend()
 	f := newTestFixture(t, be)

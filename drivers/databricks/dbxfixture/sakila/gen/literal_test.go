@@ -56,13 +56,12 @@ func TestLiteral(t *testing.T) {
 }
 
 // TestMySQLDSN checks that the generator reads timestamps as stored, in
-// UTC, and keeps the location's tls setting.
+// UTC.
 func TestMySQLDSN(t *testing.T) {
-	dsn, err := mysqlDSN("mysql://sakila:p_ssW0rd@localhost:3306/sakila?tls=true")
+	dsn, err := mysqlDSN("mysql://sakila:p_ssW0rd@localhost:3306/sakila")
 	require.NoError(t, err)
 	cfg, err := mysql.ParseDSN(dsn)
 	require.NoError(t, err)
-	require.Equal(t, "true", cfg.TLSConfig)
 	require.True(t, cfg.ParseTime)
 	require.Equal(t, time.UTC, cfg.Loc)
 	require.Equal(t, "'+00:00'", cfg.Params["time_zone"])

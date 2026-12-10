@@ -200,7 +200,8 @@ uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it i
   committed; it is byte-identical on regeneration.
 - **Parity:** `drivers/databricks/dbxfixture/parity_test.go` compares the fixture with MySQL,
   column by column, row by row and view by view. It needs both envars, so it runs locally, not
-  in CI.
+  in CI. The generator and the parity tests use only the MySQL location's user, password, host
+  and database, so they reject a location with a query string.
 
 See [CI.md](./CI.md#databricks) for the workflow.
 

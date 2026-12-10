@@ -219,10 +219,15 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 
 		case markerBuilding:
 			sawBuilding = true
-			age := f.now().Sub(m.since)
 			if f.buildAbandoned(info.CreatedAt, m.since) {
+				// Report the time that decided it: the marker's, unless it is
+				// in the future, when only created_at counts.
+				at := m.since
+				if at.After(f.now()) {
+					at = info.CreatedAt
+				}
 				return errz.Errorf("catalog {%s} is an abandoned build: building since %s (%s ago)",
-					name, m.since.Format(time.RFC3339), age.Round(time.Second))
+					name, at.Format(time.RFC3339), f.now().Sub(at).Round(time.Second))
 			}
 			if strings.HasPrefix(name, runCatalogPref) {
 				// A run catalog is built only on this host, and this process
@@ -528,11 +533,15 @@ func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ..
 // the server or the builder cannot make a live build look abandoned. A
 // since further in the future than the threshold comes from a clock that
 // is plainly wrong, and only created counts: otherwise the catalog would
-// never look abandoned. A skew of this host's own clock still shifts both.
+// never look abandoned. A zero created is unknown, and only since counts.
+// A skew of this host's own clock still shifts both.
 func (f *Fixture) buildAbandoned(created, since time.Time) bool {
 	now := f.now()
-	byCreated := now.Sub(created) >= f.abandonAfter
 	sinceAge := now.Sub(since)
+	if created.IsZero() {
+		return sinceAge >= f.abandonAfter
+	}
+	byCreated := now.Sub(created) >= f.abandonAfter
 	if sinceAge < -f.abandonAfter {
 		return byCreated
 	}

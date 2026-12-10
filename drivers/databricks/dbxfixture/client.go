@@ -341,7 +341,8 @@ type catalogResponse struct {
 }
 
 // info returns r as a catalogInfo. A missing or invalid created_at gives a
-// zero CreatedAt, which the fixture treats as unknown, never as old.
+// zero CreatedAt, which the fixture treats as unknown: the sweep never
+// deletes such a catalog, and Ensure judges its build by the marker alone.
 func (r catalogResponse) info() catalogInfo {
 	info := catalogInfo{Name: r.Name, Comment: r.Comment}
 	if r.CreatedAt > 0 {
