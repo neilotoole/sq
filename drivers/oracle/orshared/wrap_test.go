@@ -12,7 +12,7 @@ import (
 )
 
 // TestWrap covers the error-translation paths: nil passthrough, the two
-// "object does not exist" codes that map to driver.NotExistError, and a
+// codes that map to driver.NotExistError (ORA-00942 and ORA-04044), and a
 // generic Oracle/standard error that is annotated but not reclassified.
 func TestWrap(t *testing.T) {
 	t.Parallel()
@@ -25,6 +25,13 @@ func TestWrap(t *testing.T) {
 	require.Error(t, tableNotFound)
 	require.ErrorAs(t, tableNotFound, &notExist,
 		"ORA-00942 must classify as NotExistError")
+
+	// ORA-04044: the name resolves to a type or package, not a table.
+	notExist = nil
+	notAllowed := Wrap(goora.NewOracleError(ErrCodeNotAllowedHere))
+	require.Error(t, notAllowed)
+	require.ErrorAs(t, notAllowed, &notExist,
+		"ORA-04044 must classify as NotExistError")
 
 	// ORA-00904 "invalid identifier" is usually about a column, not a
 	// table: a caller that treats NotExistError as "the table doesn't
