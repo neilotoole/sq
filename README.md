@@ -436,7 +436,6 @@ See [CHANGELOG.md](./CHANGELOG.md).
 - A modified version [`dolmen-go/contextio`](https://github.com/dolmen-go/contextio) is
   incorporated into the codebase.
 - [`djherbis/buffer`](https://github.com/djherbis/buffer) is used for caching.
-- A forked version of [`nightlyone/lockfile`](https://github.com/nightlyone/lockfile) is incorporated.
 - The human-friendly `text` log format handler is a fork of [`lmittmann/tint`](https://github.com/lmittmann/tint).
 
 ## Similar, related, or noteworthy projects

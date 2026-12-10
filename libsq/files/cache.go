@@ -557,7 +557,7 @@ func (fs *Files) doCacheClearAll(ctx context.Context) error {
 
 	// Instead of directly deleting the existing cache dir, we first move it
 	// aside, then delete it. This should help with the situation where
-	// another sq instance has an open pid lock in the cache dir.
+	// another sq instance holds a cache lock in the cache dir.
 	//
 	// The relocation target is a sibling of the cache dir (same parent, hence
 	// same filesystem) rather than the global temp dir: os.Rename can't move

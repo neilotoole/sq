@@ -46,6 +46,11 @@ engines, versions and DSNs are declared in
 [`.github/sakila-db.json`](../.github/sakila-db.json); see
 [SAKILA.md](./SAKILA.md) and [CI.md](./CI.md).
 
+A hosted-only engine, which has no docker image, gets a fixture that builds Sakila in the hosted
+service instead. Databricks is the first: see
+[`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture),
+[SAKILA.md](./SAKILA.md#databricks) and [CI.md](./CI.md#databricks).
+
 **Getting started:** Examine an existing driver implementation as a reference.
 
 For client/server SQL drivers, [`postgres`](../drivers/postgres) or

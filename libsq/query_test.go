@@ -118,7 +118,7 @@ var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhausti
 // runsFor reports whether a test case whose onlyFor field is onlyFor runs on
 // driver type typ: onlyFor is empty, or lists typ. Unlike expected values,
 // onlyFor isn't inherited (see inheritedDriverType): rqlite's SQLite build
-// differs from sq's, lacking the math functions and ICU, for example, so a
+// differs from sq's, lacking the math functions, for example, so a
 // SQLite-only test case doesn't necessarily hold on rqlite. A case that does
 // lists both.
 func runsFor(onlyFor []drivertype.Type, typ drivertype.Type) bool {
