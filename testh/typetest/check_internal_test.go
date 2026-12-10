@@ -285,6 +285,7 @@ type flatInner struct {
 
 type flatOK struct {
 	P     *flatInner `json:"p"`
+	PP    **string   `json:"pp"`
 	S     string     `json:"s"`
 	F     float64    `json:"f,omitempty"`
 	Inner flatInner  `json:"inner"`
@@ -350,6 +351,10 @@ type flatStringOpt struct {
 	B bool `json:"b,string"`
 }
 
+type flatLaterOpt struct {
+	B bool `json:"b,omitempty,string"`
+}
+
 type flatOptsOK struct {
 	A *int64 `json:"a,omitempty,omitzero"`
 }
@@ -408,6 +413,7 @@ func Test_checkFlat(t *testing.T) {
 		{reflect.TypeFor[flatNestedSelf](), "flatNestedSelf.N: field of type typetest.flatSelf decodes itself"},
 		{reflect.TypeFor[flatFieldValueSelf](), "flatFieldValueSelf.V: field of type typetest.flatValueSelf decodes itself"},
 		{reflect.TypeFor[flatStringOpt](), `flatStringOpt.B: json tag options "string" are not only`},
+		{reflect.TypeFor[flatLaterOpt](), `flatLaterOpt.B: json tag options "omitempty,string" are not only`},
 		{reflect.TypeFor[flatTwice](), `flatTwice.B: json name "x" is used twice`},
 		{reflect.TypeFor[flatSlice](), "flatSlice.S: field of type []string is not supported"},
 		{reflect.TypeFor[flatMap](), "flatMap.M: field of type map[string]int is not supported"},

@@ -953,3 +953,25 @@ func TestResolve_TypeFieldsCleared(t *testing.T) {
 	require.Empty(t, cols[0].TypeSchema)
 	require.Nil(t, cols[0].UnderlyingType)
 }
+
+func TestResolve_RebuildLayers(t *testing.T) {
+	// RebuildExempt and RebuiltColumnType are read from the resolved
+	// layers, not only from the case's Want.
+	c := intCase("int")
+	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{RebuildExempt: typetest.Is("nullable only")}}
+	cols := mustResolve(t, c)
+	require.Empty(t, cols[0].RebuildExempt)
+	require.Equal(t, "nullable only", cols[1].RebuildExempt)
+
+	c = intCase("int").WithVersionOverrides(typetest.Override{
+		Before: "v8.0.0",
+		Want:   typetest.Want{RebuiltColumnType: typetest.Is("integer")},
+	})
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.Equal(t, "integer", cols[0].RebuiltColumnType)
+	require.Equal(t, "integer", cols[1].RebuiltColumnType)
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v8.0.0")
+	require.NoError(t, err)
+	require.Equal(t, "int", cols[0].RebuiltColumnType)
+}

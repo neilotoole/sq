@@ -261,7 +261,7 @@ func decodeExact(raw []byte, v any) error {
 	return nil
 }
 
-// checkFlat panics unless t is a flat struct type, or a pointer to one: each
+// checkFlat panics unless t is a flat struct type, or pointers to one: each
 // field is exported, not embedded, and named by its json tag in lowercase
 // letters, digits and underscores, with no tag option but omitempty and
 // omitzero (which don't change decoding), no two fields have the same name,
@@ -270,9 +270,9 @@ func decodeExact(raw []byte, v any) error {
 // UnmarshalText). keepExactKeys filters only such a type correctly: with
 // embedded fields, untagged or unusual names, slices or custom decoding,
 // matching what encoding/json would decode needs more than it does, and an
-// option such as string would decode a value a client reads differently. The types DiffRebuild
-// decodes are flat, and a change that makes one not flat panics on the first
-// rebuild check, rather than filtering it wrongly.
+// option such as string would decode a value a client reads differently.
+// The types DiffRebuild decodes are flat, and a change that makes one not
+// flat panics on the first rebuild check, rather than filtering it wrongly.
 func checkFlat(t reflect.Type) {
 	t = derefType(t)
 	if t.Kind() != reflect.Struct {
