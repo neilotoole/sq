@@ -436,9 +436,7 @@ func NewNotExistError(err error, name string) error {
 // views, missing a synonym, or ignore the source's schema and catalog
 // overrides, which a query applies. If lookupErr, the error of the lookup of
 // table tblName in src, is a NotExistError, ConfirmNotExist queries the table
-// as a query against src would, with the overrides, and reads no rows. With
-// a catalog override but no schema override, it names the connection's
-// current schema:
+// as a query against src would, with the overrides, and reads no rows:
 //
 //   - If the query fails as not found, the table doesn't exist, and lookupErr
 //     is returned.
@@ -458,19 +456,9 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 	if !errz.Has[*NotExistError](lookupErr) {
 		return lookupErr
 	}
+	// Name the table as a query against src does: with a catalog override
+	// and no schema override, that's catalog.table.
 	tbl := tablefq.T{Catalog: src.Catalog, Schema: src.Schema, Table: tblName}
-	if tbl.Catalog != "" && tbl.Schema == "" {
-		// A catalog without a schema can't be rendered as a qualified name,
-		// so name the connection's current schema, which a query against
-		// the source reads.
-		var err error
-		if tbl.Schema, err = drvr.CurrentSchema(ctx, db); err != nil {
-			return err
-		}
-		if tbl.Schema == "" {
-			return errz.New(lookupErr.Error(), errz.Skip(1))
-		}
-	}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
 	rows, err := db.QueryContext(ctx, query)
 	if err == nil {

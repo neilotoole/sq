@@ -614,7 +614,7 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	if err := db.QueryRowContext(ctx, stmtCurrentCatalog).Scan(&current); err != nil {
 		return false, errw(err)
 	}
-	return strings.EqualFold(catalog, current), nil
+	return identEqualFold(catalog, current), nil
 }
 
 // SchemaExists implements driver.SQLDriver.
@@ -795,25 +795,27 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
-	if g.src.Catalog != "" {
+	catalog, err := g.drvr.CurrentCatalog(ctx, g.db)
+	if err != nil {
+		return nil, err
+	}
+	if g.src.Catalog != "" && !identEqualFold(g.src.Catalog, catalog) {
 		// The lookup reads only the source's own database. A query against
-		// the source reads from the catalog override, so if that names
-		// another database, the lookup can't describe what the query reads.
-		exists, err := g.drvr.CatalogExists(ctx, g.db, g.src.Catalog)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			return nil, errz.Errorf("%s: catalog {%s} doesn't exist or not referenceable",
-				g.src.Handle, g.src.Catalog)
-		}
+		// the source names the catalog override, which is something else:
+		// another database, or a schema, which DuckDB also accepts there.
+		// So report only what the query finds.
+		notFound := driver.NewNotExistError(errz.Errorf(
+			"table {%s} not found: catalog {%s} isn't the database of %s",
+			tblName, g.src.Catalog, g.src.Handle,
+		), "")
+		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, notFound)
 	}
 
 	schemaName, err := g.lookupSchema(ctx)
 	if err != nil {
 		return nil, err
 	}
-	md, err := getTableMetadata(ctx, g.db, schemaName, tblName)
+	md, err := getTableMetadata(ctx, g.db, catalog, schemaName, tblName)
 	// The lookup searches only the catalog's tables and views, not internal
 	// views.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)

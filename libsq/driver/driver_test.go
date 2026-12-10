@@ -1581,12 +1581,12 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 	})
 
-	// The metadata lookups on DuckDB, ClickHouse, Oracle and SQL Server don't
-	// apply the source's schema override, but a not-found lookup is confirmed
-	// by querying the table as a query against the source does, with the
-	// override. So with any override, a missing table is a NotExistError,
-	// whether the override names the current schema, in any case, or a schema
-	// that doesn't exist.
+	// The metadata lookups on Oracle and SQL Server don't apply the source's
+	// schema override, but a not-found lookup is confirmed by querying the
+	// table as a query against the source does, with the overrides. So with
+	// any override, a missing table is a NotExistError, whether the override
+	// names the current schema, in any case, or a schema that doesn't exist,
+	// or is a catalog override alone.
 	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora, sakila.MS} {
 		t.Run(h+"_schema_override", func(t *testing.T) {
 			th := testh.New(t)
@@ -1622,6 +1622,21 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 				require.True(t, errz.Has[*driver.NotExistError](err),
 					"override %q, current %q: %v", override, current, err)
 			}
+
+			// A catalog override without a schema override. A query names
+			// the table as catalog.table, which is a schema and table on a
+			// driver without catalogs.
+			catalog := current
+			if grip.SQLDriver().Dialect().Catalog {
+				catalog, err = grip.SQLDriver().CurrentCatalog(th.Context, db)
+				require.NoError(t, err)
+			}
+			src2 := src.Clone()
+			src2.Handle = src.Handle + "_catalog_only"
+			src2.Catalog = catalog
+			th.Add(src2)
+			_, err = open(src2).TableMetadata(th.Context, tbl)
+			require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
 		})
 	}
 }

@@ -140,12 +140,14 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 }
 
 // TestTableMetadata_OtherCatalog verifies that TableMetadata doesn't describe
-// a table in the source's file when the source's catalog names another
-// database. A query against the source reads from that catalog, which doesn't
-// exist, so the lookup fails too, and not as driver.NotExistError: sq diff
-// mustn't treat the table as absent.
+// a table in the source's database when the source's catalog override names
+// something else. A query against the source reads the table by that catalog,
+// so TableMetadata reports what the query finds: not found if the query fails
+// as not found, else an error, but never the table in the source's database.
+// The file is named in non-ASCII case to check that the catalog is matched to
+// the database ignoring only ASCII case, as DuckDB does.
 func TestTableMetadata_OtherCatalog(t *testing.T) {
-	dbPath := filepath.Join(tu.TempDir(t), "other_catalog.duckdb")
+	dbPath := filepath.Join(tu.TempDir(t), "äcase.duckdb")
 	rawDB, err := sql.Open("duckdb", dbPath)
 	require.NoError(t, err)
 	_, err = rawDB.ExecContext(context.Background(),
@@ -155,21 +157,75 @@ CREATE TABLE main.orders (id INTEGER)`)
 	require.NoError(t, rawDB.Close())
 
 	th := testh.New(t)
-	for i, override := range []string{"", "reporting"} {
+	for i, tc := range []struct {
+		catalog, schema string
+		wantNotExist    bool
+	}{
+		// No such catalog: the query fails as not found.
+		{"bogus", "", true},
+		{"bogus", "reporting", true},
+		// DuckDB doesn't fold non-ASCII case, so this isn't the database.
+		{"Äcase", "", true},
+		// DuckDB reads "reporting"."orders" as a table in schema reporting,
+		// which TableMetadata doesn't look up.
+		{"reporting", "", false},
+	} {
 		src := &source.Source{
 			Handle:   "@other_catalog_" + strconv.Itoa(i),
 			Type:     drivertype.DuckDB,
 			Location: "duckdb://" + dbPath,
-			Catalog:  "bogus",
-			Schema:   override,
+			Catalog:  tc.catalog,
+			Schema:   tc.schema,
 		}
 		th.Add(src)
 
-		grip := openReadOnly(t, th, src)
-		_, err = grip.TableMetadata(th.Context, "orders")
-		require.Error(t, err, "override %q", override)
-		require.False(t, errz.Has[*driver.NotExistError](err), "override %q: %v", override, err)
+		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
+		require.Error(t, err, "%+v", tc)
+		require.Nil(t, md, "%+v", tc)
+		require.Equal(t, tc.wantNotExist, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
 	}
+}
+
+// TestTableMetadata_CatalogNamedLikeSchema verifies TableMetadata on a
+// database that has a schema of the same name. With a catalog override and
+// no schema override, a query against the source names the table as
+// "clash"."t", which DuckDB can't resolve, so a missing table isn't reported
+// as not found. With both overrides, TableMetadata describes the table in
+// that schema, row count included.
+func TestTableMetadata_CatalogNamedLikeSchema(t *testing.T) {
+	dbPath := filepath.Join(tu.TempDir(t), "clash.duckdb")
+	rawDB, err := sql.Open("duckdb", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.ExecContext(context.Background(),
+		`CREATE SCHEMA clash; CREATE TABLE clash.clash.orders (id INTEGER);
+INSERT INTO clash.clash.orders VALUES (1), (2)`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@clash_catalog",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + dbPath,
+		Catalog:  "clash",
+	}
+	th.Add(src)
+	_, err = openReadOnly(t, th, src).TableMetadata(th.Context, "does_not_exist")
+	require.Error(t, err)
+	require.False(t, errz.Has[*driver.NotExistError](err), "%v", err)
+
+	src = &source.Source{
+		Handle:   "@clash_both",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + dbPath,
+		Catalog:  "clash",
+		Schema:   "clash",
+	}
+	th.Add(src)
+	md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
+	require.NoError(t, err)
+	require.Equal(t, "clash.orders", md.FQName)
+	require.Equal(t, int64(2), md.RowCount)
 }
 
 // TestTableMetadata_CatalogOnly verifies that a missing table is reported as
