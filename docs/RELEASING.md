@@ -90,6 +90,9 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    Push only the tag: `git push --tags` would also push any other local tags.
 
+   To ship an urgent fix from the last release instead of `master`, see
+   [Patch releases](#patch-releases).
+
 The GitHub release body is generated from the version's CHANGELOG section by
 [`scripts/release-notes.sh`](../scripts/release-notes.sh). To preview it, run
 `scripts/release-notes.sh vX.Y.Z`. The tag run fails early if the section is missing or uses an
@@ -184,3 +187,94 @@ introduced runs that tag's old workflow, which rebuilds the image and can move t
 
 The `latest` tag on ghcr.io and Docker Hub can differ, for example after a Docker Hub
 failure, until the Hub job is rerun. Only the version tags are guaranteed to match.
+
+## Patch releases
+
+A patch release ships one urgent fix, usually a security fix, without shipping everything else
+that has landed on `master` since the last release. It is cut from the last release's tag, not
+from `master`, and bumps only the patch number: v0.56.1 was cut from v0.56.0 to fix
+[GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
+A patch release contains the fix, its tests, a CHANGELOG entry, and nothing else, unless
+something else is needed to build or release it (see **The tag runs its own workflows** below).
+
+Patch only the latest release. Older release lines are not maintained (see
+[`SECURITY.md`](../SECURITY.md#supported-versions)).
+
+### Procedure
+
+1. **Build the release commit locally**, on a branch from the last release's tag:
+
+   ```shell
+   PREV=v0.56.0 NEXT=v0.56.1
+   git fetch origin --tags
+   git switch -c release/v0.56.x "$PREV"
+   git cherry-pick -x <fix-commit>
+   ```
+
+   Keep the fix's author and `Signed-off-by`. If the fix doesn't apply cleanly, resolve it
+   minimally rather than pulling in other changes from `master`.
+
+2. **Add the CHANGELOG section**: a `## [v0.56.1] - YYYY-MM-DD` section above the previous
+   release's section, with a `### Fixed` entry and the comparison link at the bottom
+   (`[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1`). For a security fix,
+   link the advisory instead of an `[#N]` issue, and credit the reporter. Commit it as
+   `CHANGELOG: v0.56.1`.
+
+3. **Test and lint the branch** (`make test-short`, `make lint`, or whatever the targets are at
+   that tag). Confirm that the new test fails with the fix reverted, and that
+   `git diff --stat "$PREV"..HEAD` touches only the files you expect.
+
+4. **Tag and push only the tag**:
+
+   ```shell
+   git tag -a "$NEXT" -m "$NEXT"
+   git push origin "$NEXT"
+   ```
+
+   Don't push the `release/vX.Y.x` branch; the tag keeps its commits reachable. Pushing the tag
+   starts the normal release pipeline (see [Release procedure](#release-procedure)).
+
+5. **Bring the fix and the CHANGELOG section to `master`**, so the next release includes both.
+   Put the patch's section below `## Unreleased` and above the previous release. For a security
+   fix, this is the advisory's pull request (see below).
+
+### The tag runs its own workflows
+
+A tag runs `.github/workflows` as they were at that tag's commit, so a patch cut from `v0.56.0`
+runs v0.56.0's release pipeline, with no CI fixes merged since. Check how the last release's tag
+run went. If a job failed for a reason that has since been fixed on `master`, cherry-pick that CI
+fix too, and say so in the PR or advisory. For v0.56.1 this was
+[#1453](https://github.com/neilotoole/sq/pull/1453): without it, `docker-publish` would have
+failed at `Generate SBOM` as it did for v0.56.0. Test flakes fixed only on `master` can also
+recur, so expect to rerun a failed job.
+
+### After the release
+
+- **sq.io**: Site Publish (release)
+  ([`site-publish-release.yml`](../.github/workflows/site-publish-release.yml)) deploys the site
+  from the patch tag, which rolls back any site changes published from `master` since the last
+  release. If `master`'s site had moved on, rerun Site Publish (dispatch)
+  ([`site-publish-dispatch.yml`](../.github/workflows/site-publish-dispatch.yml)) from `master`.
+- **`install.sh`**: the patch release attaches the tag's `install.sh`, and `sq.io/install.sh`
+  serves the latest release's copy. If `install.sh` has fixes on `master` that should stay live,
+  replace the asset as described in [`install.sh`](#installsh).
+- **Docker**: `latest` moves to the patch, since it's the highest version tag. Nothing extra is
+  needed.
+
+### Security fixes
+
+Security fixes follow [`SECURITY.md`](../SECURITY.md) and stay private until the tag is pushed:
+
+1. Develop and review the fix in the advisory's temporary private fork, not in a public branch or
+   pull request.
+2. Build, test and tag the patch as above. Pushing the tag is what discloses the fix, so do the
+   remaining steps soon after.
+3. Once the GitHub release is published, merge the advisory's pull request into `master` from the
+   advisory page.
+4. Fill in the advisory: affected `<= vX.Y.Z`, patched `vX.Y.Z+1`, CWE, severity, and credit.
+   Then publish it, requesting a CVE if you want one. GitHub deletes the temporary fork on
+   publish, and later adds the advisory to the GitHub Advisory Database, which feeds Dependabot
+   and the Go vulnerability database.
+
+A low-severity issue that doesn't warrant an advisory can be fixed in the open, in the next
+regular release, with a CHANGELOG `Fixed` entry.
