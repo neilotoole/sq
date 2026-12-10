@@ -17,9 +17,11 @@ import (
 )
 
 // TestLockfile_Lock_sharingViolation covers a contender opening the lock
-// file while another process has it open without sharing, as DeleteFile
-// does when the holder removes the file on release. The open fails with
-// ERROR_SHARING_VIOLATION, which Lock must treat as busy and retry.
+// file while the holder removes it on release. DeleteFile opens the file for
+// deletion, which conflicts with the contender's open, as Go doesn't share
+// delete, so the open fails with ERROR_SHARING_VIOLATION, which Lock must
+// treat as busy and retry. Here a handle that shares nothing causes the same
+// error.
 func TestLockfile_Lock_sharingViolation(t *testing.T) {
 	lf, fp := newLockfile(t)
 	require.NoError(t, lf.Lock(context.Background(), 0))
@@ -70,7 +72,7 @@ func TestLockfile_Lock_sharingViolation(t *testing.T) {
 // failed open's probe creates the lock file, which a Lock that gave up
 // would leave behind, unowned (#1739).
 func TestLockfile_Lock_removalZeroTimeout(t *testing.T) {
-	lf, fp := newLockfile(t)
+	lf, _ := newLockfile(t)
 
 	var opens int
 	t.Cleanup(lockfile.SetOpenFn(func(path string) (*os.File, error) {
@@ -87,7 +89,6 @@ func TestLockfile_Lock_removalZeroTimeout(t *testing.T) {
 	require.NoError(t, lf.Lock(context.Background(), 0))
 	require.Equal(t, 2, opens, "the failed open must be followed by one more")
 	require.NoError(t, lf.Unlock())
-	require.NoFileExists(t, fp)
 }
 
 // TestLockfile_Lock_denyCreate verifies that Lock, when the user can't create

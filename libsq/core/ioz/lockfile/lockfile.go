@@ -294,10 +294,12 @@ func acquire(path string) (*os.File, error) {
 					return nil, errz.Err(errSymlink)
 				}
 				return nil, errz.Err(err)
-			case oslock.IsBusyOpen(path, err):
+			case oslock.IsBusyOpen(err):
+				return nil, errz.Err(oslock.ErrBusy)
+			case oslock.IsRemovedOpen(path, err):
 				// A releasing holder is removing the lock file, which
 				// takes moments. Start over rather than report the lock
-				// as busy: on Windows, IsBusyOpen may have created the
+				// as busy: on Windows, IsRemovedOpen may have created the
 				// file, and the next pass most likely locks it, rather
 				// than leave it behind unowned when Lock, with a zero
 				// timeout, gives up.

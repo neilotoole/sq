@@ -30,10 +30,10 @@ func openLockFile(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 }
 
-// TestIsBusyOpen_deletePending verifies that an open that fails because the
-// lock file is pending deletion, as it is while a releasing holder removes
-// it, is busy (#1739).
-func TestIsBusyOpen_deletePending(t *testing.T) {
+// TestIsRemovedOpen_deletePending verifies that an open that fails because
+// the lock file is pending deletion, as it is while a releasing holder
+// removes it, is a removal (#1739).
+func TestIsRemovedOpen_deletePending(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "pid.lock")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 
@@ -54,24 +54,25 @@ func TestIsBusyOpen_deletePending(t *testing.T) {
 		_ = f.Close()
 	}
 	require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED)
-	require.True(t, oslock.IsBusyOpen(path, err))
+	require.True(t, oslock.IsRemovedOpen(path, err))
 }
 
-// TestIsBusyOpen_removed verifies that an ERROR_ACCESS_DENIED for a lock file
-// that is gone by the time IsBusyOpen looks is busy: the removal finished.
-// IsBusyOpen repeats the open, which creates the file, as the retried open
-// would.
-func TestIsBusyOpen_removed(t *testing.T) {
+// TestIsRemovedOpen_removed verifies that an ERROR_ACCESS_DENIED for a lock
+// file that is gone by the time IsRemovedOpen looks is a removal: it
+// finished. IsRemovedOpen repeats the open, which creates the file, as the
+// retried open would.
+func TestIsRemovedOpen_removed(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "pid.lock")
-	require.True(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
+	require.True(t, oslock.IsRemovedOpen(path, windows.ERROR_ACCESS_DENIED))
 	require.FileExists(t, path)
 }
 
-// TestIsBusyOpen_sharingViolation verifies that an ERROR_ACCESS_DENIED for a
-// lock file that another process has open without sharing, as DeleteFile
-// has it while removing the file, is busy: the probe's open fails with
-// STATUS_SHARING_VIOLATION.
-func TestIsBusyOpen_sharingViolation(t *testing.T) {
+// TestIsRemovedOpen_sharingViolation verifies that an ERROR_ACCESS_DENIED for
+// a lock file whose probe fails with STATUS_SHARING_VIOLATION is a removal.
+// DeleteFile opens the file for deletion, which conflicts with any open that
+// doesn't share delete, as the probe's doesn't. Here a handle that shares
+// nothing causes the same status.
+func TestIsRemovedOpen_sharingViolation(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "pid.lock")
 	p, err := windows.UTF16PtrFromString(path)
 	require.NoError(t, err)
@@ -80,22 +81,22 @@ func TestIsBusyOpen_sharingViolation(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = windows.CloseHandle(h) })
 
-	require.True(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
+	require.True(t, oslock.IsRemovedOpen(path, windows.ERROR_ACCESS_DENIED))
 }
 
-// TestIsBusyOpen_dirRemoved verifies that an ERROR_ACCESS_DENIED for a lock
-// file whose dir is gone by the time IsBusyOpen looks is busy: the dir was
-// removed along with the file. The probe doesn't create the dir.
-func TestIsBusyOpen_dirRemoved(t *testing.T) {
+// TestIsRemovedOpen_dirRemoved verifies that an ERROR_ACCESS_DENIED for a
+// lock file whose dir is gone by the time IsRemovedOpen looks is a removal:
+// the dir was removed along with the file. The probe doesn't create the dir.
+func TestIsRemovedOpen_dirRemoved(t *testing.T) {
 	dir := filepath.Join(tu.TempDir(t), "gone")
-	require.True(t, oslock.IsBusyOpen(filepath.Join(dir, "pid.lock"), windows.ERROR_ACCESS_DENIED))
+	require.True(t, oslock.IsRemovedOpen(filepath.Join(dir, "pid.lock"), windows.ERROR_ACCESS_DENIED))
 	require.NoDirExists(t, dir)
 }
 
-// TestIsBusyOpen_symlink verifies that the probe doesn't follow a symlink
+// TestIsRemovedOpen_symlink verifies that the probe doesn't follow a symlink
 // at the lock path: it never creates the symlink's target. Lock finds the
 // symlink when it starts over.
-func TestIsBusyOpen_symlink(t *testing.T) {
+func TestIsRemovedOpen_symlink(t *testing.T) {
 	dir := tu.TempDir(t)
 	target := filepath.Join(dir, "target")
 	path := filepath.Join(dir, "pid.lock")
@@ -103,14 +104,14 @@ func TestIsBusyOpen_symlink(t *testing.T) {
 		t.Skipf("can't create a symlink: %v", err)
 	}
 
-	require.True(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
+	require.True(t, oslock.IsRemovedOpen(path, windows.ERROR_ACCESS_DENIED))
 	require.NoFileExists(t, target)
 }
 
-// TestIsBusyOpen_denyCreate verifies that a missing lock file in a dir the
-// user can't create files in is a real error, not busy, so Lock reports it
-// at once rather than waiting out its timeout.
-func TestIsBusyOpen_denyCreate(t *testing.T) {
+// TestIsRemovedOpen_denyCreate verifies that a missing lock file in a dir the
+// user can't create files in is a real error, not a removal, so Lock reports
+// it at once rather than waiting out its timeout.
+func TestIsRemovedOpen_denyCreate(t *testing.T) {
 	dir := tu.TempDir(t)
 	path := filepath.Join(dir, "pid.lock")
 	lockfiletest.DenyCreate(t, dir)
@@ -120,13 +121,13 @@ func TestIsBusyOpen_denyCreate(t *testing.T) {
 		_ = f.Close()
 	}
 	require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED)
-	require.False(t, oslock.IsBusyOpen(path, err))
+	require.False(t, oslock.IsRemovedOpen(path, err))
 	require.NoFileExists(t, path)
 }
 
-// TestIsBusyOpen_readOnly verifies that a lock file that can't be opened for
-// writing is a real error, not busy, so Lock reports it at once.
-func TestIsBusyOpen_readOnly(t *testing.T) {
+// TestIsRemovedOpen_readOnly verifies that a lock file that can't be opened
+// for writing is a real error, not a removal, so Lock reports it at once.
+func TestIsRemovedOpen_readOnly(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "pid.lock")
 	require.NoError(t, os.WriteFile(path, nil, 0o400))
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
@@ -136,12 +137,12 @@ func TestIsBusyOpen_readOnly(t *testing.T) {
 		_ = f.Close()
 	}
 	require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED)
-	require.False(t, oslock.IsBusyOpen(path, err))
+	require.False(t, oslock.IsRemovedOpen(path, err))
 }
 
-// TestIsBusyOpen_dir verifies that a dir at the lock path is a real error,
-// not busy.
-func TestIsBusyOpen_dir(t *testing.T) {
+// TestIsRemovedOpen_dir verifies that a dir at the lock path is a real
+// error, not a removal.
+func TestIsRemovedOpen_dir(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "pid.lock")
 	require.NoError(t, os.Mkdir(path, 0o700))
 
@@ -152,17 +153,26 @@ func TestIsBusyOpen_dir(t *testing.T) {
 	// Go reports opening a dir for writing as EISDIR, not
 	// ERROR_ACCESS_DENIED, so this needs no probe.
 	require.ErrorIs(t, err, syscall.EISDIR)
-	require.False(t, oslock.IsBusyOpen(path, err))
+	require.False(t, oslock.IsRemovedOpen(path, err))
 	// The probe itself must not mistake the dir for a file: an
 	// ERROR_ACCESS_DENIED for this path is real.
-	require.False(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
+	require.False(t, oslock.IsRemovedOpen(path, windows.ERROR_ACCESS_DENIED))
 }
 
-// TestIsBusyOpen_errors verifies how IsBusyOpen treats errors that need no
-// probe.
-func TestIsBusyOpen_errors(t *testing.T) {
+// TestIsBusyOpen verifies which open errors mean that another process holds
+// the lock file in a way that will soon end.
+func TestIsBusyOpen(t *testing.T) {
+	require.True(t, oslock.IsBusyOpen(windows.ERROR_SHARING_VIOLATION))
+	require.False(t, oslock.IsBusyOpen(windows.ERROR_ACCESS_DENIED))
+	require.False(t, oslock.IsBusyOpen(windows.ERROR_FILE_NOT_FOUND))
+}
+
+// TestIsRemovedOpen_errors verifies that IsRemovedOpen probes only for
+// ERROR_ACCESS_DENIED: other errors are never a removal.
+func TestIsRemovedOpen_errors(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "pid.lock")
-	require.True(t, oslock.IsBusyOpen(path, windows.ERROR_SHARING_VIOLATION))
-	require.False(t, oslock.IsBusyOpen(path, windows.ERROR_FILE_NOT_FOUND))
-	require.False(t, oslock.IsBusyOpen(path, windows.ERROR_INVALID_FUNCTION))
+	require.False(t, oslock.IsRemovedOpen(path, windows.ERROR_SHARING_VIOLATION))
+	require.False(t, oslock.IsRemovedOpen(path, windows.ERROR_FILE_NOT_FOUND))
+	require.False(t, oslock.IsRemovedOpen(path, windows.ERROR_INVALID_FUNCTION))
+	require.NoFileExists(t, path, "no probe, so no file created")
 }

@@ -68,22 +68,32 @@ func IsSymlinkOpen(error) bool {
 	return false
 }
 
-// IsBusyOpen reports whether err, from opening the lock file at path, means
-// that another process holds the file in a way that will soon end: a
-// releasing holder is removing it.
+// IsBusyOpen reports whether err, from opening a lock file, means that
+// another process holds the file in a way that will soon end. That is
+// ERROR_SHARING_VIOLATION: Go opens files without FILE_SHARE_DELETE, so
+// while a releasing holder removes the lock file, which opens it for
+// deletion, other opens of the file fail with a sharing violation. An open
+// can also fail with ERROR_ACCESS_DENIED during the removal: see
+// IsRemovedOpen.
+func IsBusyOpen(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
+// IsRemovedOpen reports whether err, from opening the lock file at path,
+// means that the open failed because another process was removing the file.
 //
-// Go opens files without FILE_SHARE_DELETE, so while the remover has the
-// file open for deletion, other opens fail with ERROR_SHARING_VIOLATION.
-// Once it's marked for deletion, and until the remover's handle closes, the
-// file is pending deletion, and opens fail with STATUS_DELETE_PENDING, which
-// Win32 reports as ERROR_ACCESS_DENIED. That window is short, but processes
-// contending for one lock hit it, even on a local NTFS volume (#1739).
+// Once a releasing holder marks the lock file for deletion, and until its
+// handle closes, the file is pending deletion, and opens fail with
+// STATUS_DELETE_PENDING, which Win32 reports as ERROR_ACCESS_DENIED. That
+// window is short, but processes contending for one lock hit it, even on a
+// local NTFS volume (#1739).
 //
 // A real permission error, such as a read-only lock file or a dir the user
 // can't create files in, is also ERROR_ACCESS_DENIED, and Lock must report
 // it rather than retry until the timeout. So, for ERROR_ACCESS_DENIED,
-// IsBusyOpen repeats the open with NtCreateFile, which reports the NTSTATUS.
-// By then the removal has usually finished.
+// IsRemovedOpen repeats the open with NtCreateFile, which reports the
+// NTSTATUS. By then the removal has usually finished, and the repeated open
+// creates the file, as the open that Lock is about to retry would.
 //
 // Where deletion isn't immediate, such as on FAT or some SMB shares, another
 // program that has the file open, such as a virus scanner, can keep it
@@ -93,10 +103,7 @@ func IsSymlinkOpen(error) bool {
 // waits, up to its timeout, rather than failing at once: the condition is
 // transient, and the wait is the cost of not mistaking it for a permission
 // error.
-func IsBusyOpen(path string, err error) bool {
-	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-		return true
-	}
+func IsRemovedOpen(path string, err error) bool {
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return false
 	}
