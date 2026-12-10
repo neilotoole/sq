@@ -48,9 +48,9 @@ func (g roGrip) DB(context.Context) (*sql.DB, error) {
 // or runs any pre-write hook.
 func TestDBWriter_ReadOnlyDest(t *testing.T) {
 	hookRan := false
-	hook := func(context.Context, record.Meta, driver.Grip, sqlz.DB) error {
+	hook := func(context.Context, record.Meta, driver.Grip, sqlz.DB) (bool, error) {
 		hookRan = true
-		return nil
+		return false, nil
 	}
 
 	grip := roGrip{t: t, src: &source.Source{Handle: "@dbx", Type: drivertype.Databricks}}

@@ -88,8 +88,8 @@ func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
 	t.Cleanup(cancel)
 	// The hook stops Open before it reaches the stub's batch insert, should
 	// Open only get a connection after the cancel (the bug this test catches).
-	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) error {
-		return ctx.Err()
+	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) (bool, error) {
+		return false, ctx.Err()
 	}
 	w := libsq.NewDBWriter("test", grip, "probe", 0, ctxErrHook)
 	done := make(chan error, 1)

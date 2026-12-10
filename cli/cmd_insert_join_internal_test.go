@@ -43,6 +43,12 @@ func TestJoinWriterErr(t *testing.T) {
 	got = joinWriterErr(srcErr, rollbackErr)
 	require.Equal(t, "source failed; rollback failed: context canceled", got.Error())
 
+	// So is the no-transaction writer's report of the rows written before
+	// the cancellation (see libsq.DBWriter).
+	partialErr := errz.Wrap(context.Canceled, "insert into t: 1400 rows written")
+	got = joinWriterErr(srcErr, partialErr)
+	require.Equal(t, "source failed; insert into t: 1400 rows written: context canceled", got.Error())
+
 	// With no source error, a cancellation is the outcome, and is kept.
 	require.ErrorIs(t, joinWriterErr(nil, context.Canceled), context.Canceled)
 }

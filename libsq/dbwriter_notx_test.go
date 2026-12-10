@@ -88,6 +88,21 @@ type fakeSQLDriver struct {
 	munged      *atomic.Int64
 	execsDone   *atomic.Int64
 
+	// execs counts the calls to Exec.
+	execs *atomic.Int64
+
+	// execScript, if non-nil, scripts Exec: it is called with the 1-based
+	// number of the Exec call, and run, which executes the statement. Exec
+	// returns what execScript returns.
+	execScript func(n int64, run func() (int64, error)) (int64, error)
+
+	// classifier is returned by ExecErrClassifier. If nil, the batch
+	// inserter uses driver.DefaultExecErrClassifier.
+	classifier driver.ExecErrClassifier
+
+	// bi is the BatchInsert most recently returned by NewBatchInsert.
+	bi *driver.BatchInsert
+
 	txSupport      dialect.TxSupport
 	maxBatchValues int
 	mungeFailAt    int64
@@ -103,7 +118,13 @@ func newFakeSQLDriver(t *testing.T, txSupport dialect.TxSupport, maxBatchValues 
 		maxBatchValues: maxBatchValues,
 		munged:         atomic.NewInt64(0),
 		execsDone:      atomic.NewInt64(0),
+		execs:          atomic.NewInt64(0),
 	}
+}
+
+// ExecErrClassifier implements driver.ExecErrClassifierProvider.
+func (d *fakeSQLDriver) ExecErrClassifier() driver.ExecErrClassifier {
+	return d.classifier
 }
 
 func (d *fakeSQLDriver) Dialect() dialect.Dialect {
@@ -116,7 +137,9 @@ func (d *fakeSQLDriver) Dialect() dialect.Dialect {
 func (d *fakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
-	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
+	bi, err := driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
+	d.bi = bi
+	return bi, err
 }
 
 func (d *fakeSQLDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string,
@@ -135,6 +158,7 @@ func (d *fakeSQLDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destT
 	}
 
 	exec := func(ctx context.Context, args ...any) (int64, error) {
+		n := d.execs.Inc()
 		if d.stall != nil {
 			select {
 			case d.execEntered <- struct{}{}:
@@ -146,13 +170,19 @@ func (d *fakeSQLDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destT
 				return 0, ctx.Err()
 			}
 		}
-		res, err := stmt.ExecContext(ctx, args...)
-		if err != nil {
-			return 0, err
+		run := func() (int64, error) {
+			res, err := stmt.ExecContext(ctx, args...)
+			if err != nil {
+				return 0, err
+			}
+			affected, err := res.RowsAffected()
+			d.execsDone.Inc()
+			return affected, err
 		}
-		affected, err := res.RowsAffected()
-		d.execsDone.Inc()
-		return affected, err
+		if d.execScript != nil {
+			return d.execScript(n, run)
+		}
+		return run()
 	}
 
 	return driver.NewStmtExecer(stmt, munge, exec, nil), nil
@@ -313,6 +343,7 @@ sendLoop:
 	written, err := waitWithin(t, w, 5*time.Second)
 	require.Error(t, err)
 	require.ErrorIs(t, err, mungeErr)
+	require.Equal(t, "insert into notx: 0 rows written: munge failed", err.Error())
 	require.Zero(t, written)
 	require.Zero(t, rowCount(t, grip.db))
 	require.Zero(t, begins.Load(), "BeginTx must not be called")
@@ -355,6 +386,9 @@ func TestDBWriter_NoTx_LateSourceFailure(t *testing.T) {
 	written, err := waitWithin(t, w, 5*time.Second)
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
+	// The error wraps the cancellation with the rows written, so it isn't a
+	// bare cancellation, which the CLI would drop after a source failure.
+	require.Equal(t, "insert into notx: 1400 rows written: context canceled", err.Error())
 	require.Equal(t, int64(wantRows), written)
 	require.Equal(t, written, rowCount(t, grip.db))
 	require.Zero(t, begins.Load(), "BeginTx must not be called")
@@ -423,10 +457,15 @@ func TestDBWriter_NoTx_Cancel(t *testing.T) {
 
 			written, err := waitWithin(t, w, 5*time.Second)
 			require.Error(t, err)
+			// The stalled batch was canceled mid-Exec, so its rows are
+			// unconfirmed, whatever the cause.
+			const prefix = "insert into notx: 0 rows written; 10 rows in an unconfirmed batch: "
 			if tc.cancelCtx {
 				require.ErrorIs(t, err, context.Canceled)
+				require.Equal(t, prefix+"context canceled", err.Error())
 			} else {
 				require.ErrorIs(t, err, mungeErr)
+				require.Equal(t, prefix+"munge failed", err.Error())
 			}
 			require.Zero(t, written)
 			require.Zero(t, begins.Load(), "BeginTx must not be called")
@@ -509,10 +548,21 @@ func TestDBWriter_TxFull_Unchanged(t *testing.T) {
 // and doesn't claim a rollback. A CHECK constraint rejects the batch: a NULL
 // in a NOT NULL column doesn't, because the default munge func replaces it
 // with the column's zero value.
+//
+// The error states the rows written. ClickHouse's native batch inserter
+// doesn't classify a failed Send, so it reports no unconfirmed rows. rqlite
+// uses the default batch inserter with the default classifier, which counts
+// the failed batch, whose statement was submitted, as unconfirmed.
 func TestDBWriter_NoOpPartialFailure(t *testing.T) {
+	const lastBatchRows = 5
+
 	testCases := []struct {
 		handle string
 		ddl    string
+
+		// wantUnconfirmed is the clause, if any, that the error has for the
+		// failed batch.
+		wantUnconfirmed string
 	}{
 		{
 			handle: sakila.CH,
@@ -520,8 +570,9 @@ func TestDBWriter_NoOpPartialFailure(t *testing.T) {
 ENGINE = MergeTree ORDER BY id`,
 		},
 		{
-			handle: sakila.RQ,
-			ddl:    `CREATE TABLE %s (id INTEGER NOT NULL, v TEXT NOT NULL CHECK (v <> 'bad'))`,
+			handle:          sakila.RQ,
+			ddl:             `CREATE TABLE %s (id INTEGER NOT NULL, v TEXT NOT NULL CHECK (v <> 'bad'))`,
+			wantUnconfirmed: fmt.Sprintf("; %d rows in an unconfirmed batch", lastBatchRows),
 		},
 	}
 
@@ -554,7 +605,7 @@ ENGINE = MergeTree ORDER BY id`,
 
 			// Batches 1 and 2 are full and valid. Batch 3 is short, and its
 			// last record breaks the CHECK constraint.
-			numRecs := 2*batchRows + 5
+			numRecs := 2*batchRows + lastBatchRows
 		sendLoop:
 			for i := range numRecs {
 				rec := noTxRecord(i)
@@ -572,9 +623,274 @@ ENGINE = MergeTree ORDER BY id`,
 
 			written, err := waitWithin(t, w, time.Minute)
 			require.Error(t, err)
+			wantPrefix := fmt.Sprintf("insert into %s: %d rows written%s: ", tbl, 2*batchRows,
+				tc.wantUnconfirmed)
+			require.True(t, strings.HasPrefix(err.Error(), wantPrefix),
+				"want prefix %q, got: %s", wantPrefix, err.Error())
+			require.Equal(t, 1, strings.Count(err.Error(), "rows written"), err.Error())
 			require.Equal(t, int64(2*batchRows), written)
 			require.Equal(t, int64(2*batchRows), th.RowCount(src, tbl))
 			require.NotContains(t, strings.ToLower(logBuf.String()), "rollback")
 		})
 	}
+}
+
+// writeNoTx writes numRecs test records through a DBWriter for grip's
+// noTxTbl, with hooks, sending until the writer reports an error, as
+// QuerySQL does. It returns Wait's results.
+func writeNoTx(t *testing.T, grip *stubGrip, numRecs int, hooks ...libsq.DBWriterPreWriteHook,
+) (int64, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, hooks...)
+	recCh, errCh, err := w.Open(ctx, cancel, noTxRecMeta())
+	require.NoError(t, err)
+sendLoop:
+	for i := range numRecs {
+		select {
+		case recCh <- noTxRecord(i):
+		case chErr := <-errCh:
+			require.Error(t, chErr)
+			break sendLoop
+		}
+	}
+	close(recCh)
+	return waitWithin(t, w, 10*time.Second)
+}
+
+// failSecondExec returns an execScript whose second Exec fails with
+// execErr. If runFirst is true, that Exec executes its statement first, as
+// when the server accepted the statement and its status was then lost.
+func failSecondExec(execErr error, runFirst bool) func(int64, func() (int64, error)) (int64, error) {
+	return func(n int64, run func() (int64, error)) (int64, error) {
+		if n != 2 {
+			return run()
+		}
+		if runFirst {
+			if _, err := run(); err != nil {
+				return 0, err
+			}
+		}
+		return 0, execErr
+	}
+}
+
+// TestBatchInsert_RejectedSecondBatch verifies that when the second batch's
+// Exec fails, and the driver classifies the failure as a rejection, only
+// the first batch counts as written, nothing is unconfirmed, and the error
+// says so.
+func TestBatchInsert_RejectedSecondBatch(t *testing.T) {
+	grip, drvr, _ := newNoTxGrip(t, 200) // Batches of 100 rows.
+	createNoTxTable(t, grip.db)
+	execErr := errz.New("server rejected the statement")
+	drvr.execScript = failSecondExec(execErr, false)
+	var gotSubmitted []bool
+	drvr.classifier = func(err error, submitted bool) driver.ExecErrClass {
+		gotSubmitted = append(gotSubmitted, submitted)
+		require.ErrorIs(t, err, execErr)
+		return driver.ExecErrRejected
+	}
+
+	written, err := writeNoTx(t, grip, 300)
+	require.Error(t, err)
+	require.ErrorIs(t, err, execErr)
+	require.Equal(t, []bool{true}, gotSubmitted)
+	require.Equal(t, int64(100), drvr.bi.Acknowledged())
+	require.Zero(t, drvr.bi.Unconfirmed())
+	require.False(t, drvr.bi.InFlight())
+	require.Equal(t, int64(100), written)
+	require.Equal(t, int64(100), rowCount(t, grip.db))
+	require.Equal(t, "insert into notx: 100 rows written: server rejected the statement", err.Error())
+	require.NotContains(t, err.Error(), "unconfirmed")
+}
+
+// TestBatchInsert_LostStatus verifies that when the second batch's
+// statement executes but its Exec then fails, which the default classifier
+// treats as unconfirmed, the error names that batch's rows as unconfirmed.
+func TestBatchInsert_LostStatus(t *testing.T) {
+	grip, drvr, _ := newNoTxGrip(t, 200) // Batches of 100 rows.
+	createNoTxTable(t, grip.db)
+	execErr := errz.New("status lost")
+	drvr.execScript = failSecondExec(execErr, true)
+
+	written, err := writeNoTx(t, grip, 300)
+	require.Error(t, err)
+	require.ErrorIs(t, err, execErr)
+	require.Equal(t, int64(100), drvr.bi.Acknowledged())
+	require.Equal(t, int64(100), drvr.bi.Unconfirmed())
+	require.Equal(t, int64(100), written)
+	require.Equal(t, int64(200), rowCount(t, grip.db), "the unconfirmed batch did land")
+	require.Equal(t,
+		"insert into notx: 100 rows written; 100 rows in an unconfirmed batch: status lost",
+		err.Error())
+}
+
+// TestBatchInsert_SuccessNoCount verifies that when every Exec succeeds but
+// reports no affected rows, a destination without transactions counts the
+// rows submitted, while one with full transactions counts the reported 0.
+func TestBatchInsert_SuccessNoCount(t *testing.T) {
+	const numRecs = 250 // Batches of 100 rows: two full, one short.
+
+	testCases := []struct {
+		txSupport   dialect.TxSupport
+		wantWritten int64
+	}{
+		{txSupport: dialect.TxNone, wantWritten: numRecs},
+		{txSupport: dialect.TxNoOp, wantWritten: numRecs},
+		{txSupport: dialect.TxFull, wantWritten: 0},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.txSupport.String(), func(t *testing.T) {
+			grip, drvr, _ := newNoTxGrip(t, 200)
+			createNoTxTable(t, grip.db)
+			drvr.txSupport = tc.txSupport
+			drvr.execScript = func(_ int64, run func() (int64, error)) (int64, error) {
+				_, err := run()
+				return 0, err
+			}
+
+			ctx := t.Context()
+			conn, err := grip.db.Conn(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+
+			bi, err := drvr.NewBatchInsert(ctx, "test", conn, nil, noTxTbl, noTxRecMeta().Names())
+			require.NoError(t, err)
+			for i := range numRecs {
+				bi.RecordCh <- noTxRecord(i)
+			}
+			close(bi.RecordCh)
+			for err = range bi.ErrCh {
+				require.NoError(t, err)
+			}
+
+			require.Equal(t, tc.wantWritten, bi.Written())
+			require.Equal(t, int64(numRecs), bi.Acknowledged())
+			require.Zero(t, bi.Unconfirmed())
+			require.Equal(t, int64(numRecs), rowCount(t, grip.db))
+		})
+	}
+}
+
+// TestBatchInsert_CancelInFlight verifies that Cancel, while a batch's Exec
+// is blocked, stops the batch inserter promptly, and that InFlight reports
+// the blocked Exec.
+func TestBatchInsert_CancelInFlight(t *testing.T) {
+	grip, drvr, _ := newNoTxGrip(t, 20) // Batches of 10 rows.
+	createNoTxTable(t, grip.db)
+	drvr.stall = make(chan struct{})
+	t.Cleanup(func() { close(drvr.stall) })
+	drvr.execEntered = make(chan struct{}, 1)
+
+	ctx := t.Context()
+	conn, err := grip.db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	bi, err := drvr.NewBatchInsert(ctx, "test", conn, nil, noTxTbl, noTxRecMeta().Names())
+	require.NoError(t, err)
+	require.False(t, bi.InFlight())
+	for i := range 10 {
+		bi.RecordCh <- noTxRecord(i)
+	}
+	select {
+	case <-drvr.execEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Exec did not start")
+	}
+	require.True(t, bi.InFlight())
+
+	bi.Cancel()
+	var errs []error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for err := range bi.ErrCh {
+			errs = append(errs, err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("batch inserter did not stop after Cancel")
+	}
+
+	require.Len(t, errs, 1)
+	require.ErrorIs(t, errs[0], context.Canceled)
+	require.False(t, bi.InFlight())
+	require.Zero(t, bi.Acknowledged())
+	require.Zero(t, bi.Written())
+	// The default classifier counts a batch canceled mid-Exec as unconfirmed.
+	require.Equal(t, int64(10), bi.Unconfirmed())
+	require.NoError(t, t.Context().Err(), "Cancel must not cancel the parent ctx")
+}
+
+// TestDBWriter_NoTx_CreatedTableNamed verifies that when a write fails after
+// the create hook created the destination table, the error says that the
+// table may have been created by this command, and that it doesn't say so
+// when the table already existed.
+func TestDBWriter_NoTx_CreatedTableNamed(t *testing.T) {
+	const tblClause = "the table may have been created by this command"
+
+	testCases := []struct {
+		name    string
+		exists  bool
+		wantErr string
+	}{
+		{
+			name:    "created",
+			wantErr: "insert into notx: 100 rows written; " + tblClause + ": server rejected the statement",
+		},
+		{
+			name:    "existed",
+			exists:  true,
+			wantErr: "insert into notx: 100 rows written: server rejected the statement",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			grip, drvr, _ := newNoTxGrip(t, 200) // Batches of 100 rows.
+			if tc.exists {
+				createNoTxTable(t, grip.db)
+			}
+			drvr.execScript = failSecondExec(errz.New("server rejected the statement"), false)
+			drvr.classifier = func(error, bool) driver.ExecErrClass { return driver.ExecErrRejected }
+
+			written, err := writeNoTx(t, grip, 300, libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl))
+			require.Error(t, err)
+			require.Equal(t, tc.wantErr, err.Error())
+			require.Equal(t, int64(100), written)
+			require.Equal(t, int64(100), rowCount(t, grip.db))
+		})
+	}
+}
+
+// TestDBWriter_NoTx_CreateHookFails verifies that when the create hook
+// fails after it tried to create the table, Open returns the partial-write
+// error, which says that the table may have been created, and Wait returns
+// the same error.
+func TestDBWriter_NoTx_CreateHookFails(t *testing.T) {
+	grip, _, _ := newNoTxGrip(t, 200)
+	hookErr := errz.New("create failed")
+	hook := func(context.Context, record.Meta, driver.Grip, sqlz.DB) (bool, error) {
+		return true, hookErr
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, hook)
+	_, _, openErr := w.Open(ctx, cancel, noTxRecMeta())
+	require.Error(t, openErr)
+	require.ErrorIs(t, openErr, hookErr)
+	require.Equal(t,
+		"insert into notx: 0 rows written; the table may have been created by this command: create failed",
+		openErr.Error())
+
+	_, waitErr := waitWithin(t, w, 5*time.Second)
+	require.ErrorIs(t, waitErr, openErr, "Wait must return the error that Open returned")
+	require.Zero(t, grip.db.Stats().InUse, "conn still in use after Wait returned")
 }
