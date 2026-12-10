@@ -352,7 +352,21 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 	}
 
-	defer sqlz.CloseRows(log, rows)
+	// rowsLocked is true if rows.Scan panicked. database/sql's Rows.Scan holds
+	// a read lock on the rows while it scans, and releases it only when Scan
+	// returns. After a panic in Scan, the lock is still held, and rows.Close
+	// would block forever waiting for it. So the rows aren't closed: the query
+	// fails with an error instead of hanging, but the rows and their
+	// connection are never released. That only follows a driver bug, and sq
+	// usually exits right after a failed query.
+	var rowsLocked bool
+	defer func() {
+		if rowsLocked {
+			log.Warn("Not closing rows after panic in rows.Scan: connection leaked")
+			return
+		}
+		sqlz.CloseRows(log, rows)
+	}()
 
 	// guard runs step, a call into the database driver, and fails the query
 	// instead of crashing sq if step panics. See guardQueryStep.
@@ -429,12 +443,20 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 
 	// scanCurrent scans the current row into scanRow.
 	scanCurrent := func() error {
-		return guard("scan row", func() error {
-			if scanErr := rows.Scan(scanRow...); scanErr != nil {
-				return errz.Wrapf(errw(scanErr), "query against %s", grip.Source().Handle)
+		var scanned bool
+		scanErr := guard("scan row", func() error {
+			rowsErr := rows.Scan(scanRow...)
+			scanned = true
+			if rowsErr != nil {
+				return errz.Wrapf(errw(rowsErr), "query against %s", grip.Source().Handle)
 			}
 			return nil
 		})
+		if !scanned {
+			// rows.Scan panicked, and left the rows locked. See rowsLocked.
+			rowsLocked = true
+		}
+		return scanErr
 	}
 
 	// convertRow returns the row in scanRow as a Record.
@@ -562,7 +584,8 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 // rows.Scan, or the driver's row conversion. If step panics, guardQueryStep
 // returns an error naming the source and the step, and the query fails
 // instead of crashing sq. A driver can panic on a value it can't handle
-// (gh1684, gh1750).
+// (gh1684, gh1750). After a panic in rows.Scan, the caller must not close
+// the rows: see QuerySQL.
 func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (err error) {
 	var finished bool
 	defer func() {

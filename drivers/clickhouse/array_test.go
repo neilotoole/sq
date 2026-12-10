@@ -122,11 +122,13 @@ func TestArrayElementTypes(t *testing.T) {
 
 // TestRowsNextPanic reads column types that make clickhouse-go v2.52.0 panic
 // in rows.Next, before sq's row conversion sees the row. libsq recovers, and
-// the query fails with an error (gh1750). The source must still answer the
-// next query.
+// the query fails with an error (gh1750). The connection must be released,
+// and the source must still answer the next query.
 //
 // When clickhouse-go fixes these panics (ClickHouse/clickhouse-go#2210 and
-// #2287), these cases fail. Move them to TestArrayElementTypes then.
+// #2287), these cases fail. The array of tuples cases then fail with the
+// driver's unsupported type error, and move to TestArrayElementTypes. sq
+// can't read a Map column yet (gh1388), so the Map cases move to its tests.
 func TestRowsNextPanic(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -151,12 +153,15 @@ func TestRowsNextPanic(t *testing.T) {
 
 	th := testh.New(t)
 	src := th.Source(sakila.CH)
+	db, err := th.Open(src).DB(th.Context)
+	require.NoError(t, err)
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := th.QuerySQL(src, nil, tc.query)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "query against "+src.Handle+": read row: panic: ")
+			require.Zero(t, db.Stats().InUse, "connection not released")
 
 			sink, err := th.QuerySQL(src, nil, "SELECT 1 AS a")
 			require.NoError(t, err)

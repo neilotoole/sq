@@ -6,7 +6,9 @@ import (
 	sqldriver "database/sql/driver"
 	"errors"
 	"io"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -110,40 +112,45 @@ func TestQuerySQL_RecordFuncPanicNil(t *testing.T) {
 	require.Contains(t, err.Error(), "query against "+sakila.Duck+": convert row: did not finish")
 }
 
-// panicNextConnector is a database/sql connector whose rows panic with val
-// in Rows.Next on row number panicRow (1-based). Each query returns up to
-// three rows, with one column.
-type panicNextConnector struct {
+// panicRowsConnector is a database/sql connector whose rows panic with val
+// on row number panicRow (1-based): in Rows.Next, or if inScan is true, in
+// Rows.Scan. Each query returns up to three rows, with one column.
+type panicRowsConnector struct {
 	val      any
 	panicRow int
+	inScan   bool
 }
 
-func (c panicNextConnector) Connect(context.Context) (sqldriver.Conn, error) {
-	return panicNextConn(c), nil
+func (c panicRowsConnector) Connect(context.Context) (sqldriver.Conn, error) {
+	return panicRowsConn(c), nil
 }
 
-func (c panicNextConnector) Driver() sqldriver.Driver {
+func (c panicRowsConnector) Driver() sqldriver.Driver {
 	return nil
 }
 
-type panicNextConn panicNextConnector
+type panicRowsConn panicRowsConnector
 
-func (c panicNextConn) Prepare(string) (sqldriver.Stmt, error) {
+func (c panicRowsConn) Prepare(string) (sqldriver.Stmt, error) {
 	return nil, errors.New("not supported")
 }
 
-func (c panicNextConn) Close() error {
+func (c panicRowsConn) Close() error {
 	return nil
 }
 
-func (c panicNextConn) Begin() (sqldriver.Tx, error) {
+func (c panicRowsConn) Begin() (sqldriver.Tx, error) {
 	return nil, errors.New("not supported")
 }
 
-func (c panicNextConn) QueryContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Rows, error) {
+func (c panicRowsConn) QueryContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Rows, error) {
+	if c.inScan {
+		return &panicScanRows{panicRow: c.panicRow, val: c.val}, nil
+	}
 	return &panicNextRows{panicRow: c.panicRow, val: c.val}, nil
 }
 
+// panicNextRows panics in Rows.Next.
 type panicNextRows struct {
 	val      any
 	panicRow int
@@ -170,31 +177,96 @@ func (r *panicNextRows) Next(dest []sqldriver.Value) error {
 	return nil
 }
 
+// panicScanRows panics in Rows.Scan. It implements
+// driver.RowsColumnScanner, so that Rows.Scan calls into the driver, as the
+// Postgres and MySQL drivers do.
+type panicScanRows struct {
+	val      any
+	panicRow int
+	n        int
+}
+
+func (r *panicScanRows) Columns() []string {
+	return []string{"a"}
+}
+
+func (r *panicScanRows) Close() error {
+	return nil
+}
+
+func (r *panicScanRows) Next([]sqldriver.Value) error {
+	return errors.New("not supported: use NextRow")
+}
+
+func (r *panicScanRows) NextRow() error {
+	r.n++
+	if r.n > 3 {
+		return io.EOF
+	}
+	return nil
+}
+
+func (r *panicScanRows) ScanColumn(scanCtx sqldriver.ScanContext, _ int, dest any) error {
+	if r.n == r.panicRow {
+		panic(r.val)
+	}
+	return sql.ConvertAssign(scanCtx, dest, int64(r.n))
+}
+
+// queryPanicRows runs QuerySQL against a DuckDB source's driver, with rows
+// from panicRowsConnector. It fails the test if QuerySQL doesn't return. It
+// returns the number of connections still in use, and the error.
+func queryPanicRows(t *testing.T, c panicRowsConnector) (inUse int, err error) {
+	t.Helper()
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	db := sql.OpenDB(c)
+	t.Cleanup(func() { _ = db.Close() })
+
+	sink := &testh.RecordSink{}
+	recw := output.NewRecordWriterAdapter(th.Context, sink)
+	done := make(chan error, 1)
+	go func() {
+		done <- libsq.QuerySQL(th.Context, th.Open(src), db, recw, nil, "SELECT a")
+	}()
+
+	select {
+	case err = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("QuerySQL didn't return")
+	}
+	return db.Stats().InUse, err
+}
+
 // TestQuerySQL_RowsNextPanic verifies that a panic in the database driver's
 // Rows.Next fails the query with an error, and doesn't crash sq. The
 // ClickHouse driver panics there on some column types (gh1750).
 func TestQuerySQL_RowsNextPanic(t *testing.T) {
-	testCases := []struct {
-		name     string
-		panicRow int
-	}{
-		// Row 1 is read before the RecordWriter is opened, and row 2 after.
-		{"row1", 1},
-		{"row2", 2},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			th := testh.New(t)
-			src := th.Source(sakila.Duck)
-			db := sql.OpenDB(panicNextConnector{panicRow: tc.panicRow, val: "read bug"})
-			t.Cleanup(func() { _ = db.Close() })
-
-			sink := &testh.RecordSink{}
-			recw := output.NewRecordWriterAdapter(th.Context, sink)
-			err := libsq.QuerySQL(th.Context, th.Open(src), db, recw, nil, "SELECT a")
+	// Row 1 is read before the RecordWriter is opened, and row 2 after.
+	for _, panicRow := range []int{1, 2} {
+		t.Run("row"+strconv.Itoa(panicRow), func(t *testing.T) {
+			inUse, err := queryPanicRows(t, panicRowsConnector{panicRow: panicRow, val: "read bug"})
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "query against "+sakila.Duck+": read row: panic: read bug")
+			// Rows.Next releases its locks on panic, so the rows are closed,
+			// and the connection is released.
+			require.Zero(t, inUse)
+		})
+	}
+}
+
+// TestQuerySQL_RowsScanPanic verifies that a panic in the database driver
+// during Rows.Scan fails the query with an error. Rows.Scan leaves the rows
+// locked after a panic, so closing them would hang: the rows aren't closed,
+// and the connection stays in use (gh1750).
+func TestQuerySQL_RowsScanPanic(t *testing.T) {
+	// Row 1 is scanned before the RecordWriter is opened, and row 2 after.
+	for _, panicRow := range []int{1, 2} {
+		t.Run("row"+strconv.Itoa(panicRow), func(t *testing.T) {
+			inUse, err := queryPanicRows(t, panicRowsConnector{panicRow: panicRow, val: "scan bug", inScan: true})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "query against "+sakila.Duck+": scan row: panic: scan bug")
+			require.Equal(t, 1, inUse)
 		})
 	}
 }
