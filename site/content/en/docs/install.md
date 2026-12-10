@@ -57,7 +57,7 @@ Requires [Go](https://go.dev/dl/). The build tags enable the SQLite features tha
 Without them, FTS5 tables cannot be read, and the SQLite math functions are missing.
 
 ```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \
+go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions" \
   github.com/neilotoole/sq@latest
 ```
 
