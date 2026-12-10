@@ -136,9 +136,9 @@ Use the `@stdin` handle, as in `@stdin.data`, if you set a different active sour
 [`--src`](/docs/source#source-override), or if the leftmost table in a [join](#cross-source-joins)
 comes from another source.
 
-`sq` detects the format of the piped data. If it can't, specify the driver with
-`--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only one or two
-columns.
+`sq` detects the format of the piped data. If it can't, or it detects the wrong format, specify
+the driver with `--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only
+one or two columns.
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'

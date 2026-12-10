@@ -522,7 +522,8 @@ $ cat actor.csv | sq inspect
 ```
 
 The piped data becomes a source with the handle [`@stdin`](/docs/query#stdin). If `sq` can't
-detect the data's format, specify the driver with `--ingest.driver`, e.g. `--ingest.driver csv`.
+detect the data's format, or detects the wrong format, specify the driver with `--ingest.driver`,
+e.g. `--ingest.driver csv`.
 
 However, note that `stdin` sources can't take advantage of the ingest cache, because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to

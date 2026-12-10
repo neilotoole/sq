@@ -279,7 +279,8 @@ $ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_na
 2 rows inserted into @sakila_sl3.person
 ```
 
-If `sq` can't detect the format of the piped data, specify the driver with `--ingest.driver`.
+If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
+with `--ingest.driver`.
 For example, `sq` doesn't detect a CSV or TSV file with only one or two columns.
 
 ```shell

@@ -114,7 +114,8 @@ stderr as `{"error": "..."}`.
 
 `sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
 SQLite or DuckDB file).
-Detection can fail on short input; name the driver with `--ingest.driver`:
+Detection fails on a CSV or TSV with only one or two columns; name the driver with
+`--ingest.driver`:
 
 ```shell
 cat people.csv | sq --ingest.driver=csv '.data | .name, .email'

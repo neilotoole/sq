@@ -35,7 +35,8 @@ You can also use `sq inspect` with `stdin`, e.g.:
 $ cat actor.csv | sq inspect
 ```
 
-If `sq` can't detect the format of the piped data, specify the driver with `--ingest.driver`:
+If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
+with `--ingest.driver`:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq inspect --ingest.driver csv
