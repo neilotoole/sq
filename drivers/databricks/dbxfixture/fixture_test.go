@@ -310,6 +310,25 @@ func TestEnsureRefuses(t *testing.T) {
 	}
 }
 
+// TestEnsureSlowBuilderClock checks that Ensure judges a build abandoned by
+// both its created_at and its marker, as Sweep does: a builder whose clock
+// runs slow writes a marker that looks old, but the catalog is new, so the
+// build is waited for, not reported as abandoned.
+func TestEnsureSlowBuilderClock(t *testing.T) {
+	be := newFakeBackend()
+	f := newTestFixture(t, be)
+	f.lockTimeout = 200 * time.Millisecond
+	now := time.Now()
+	be.catalogs[testCatalog] = &catalogInfo{
+		Name: testCatalog, Comment: buildingComment(now.Add(-11 * time.Minute)), CreatedAt: now.Add(-time.Second),
+	}
+
+	_, _, err := f.Ensure(context.Background())
+	require.ErrorContains(t, err, "still being built")
+	require.NotContains(t, err.Error(), "abandoned")
+	require.Empty(t, be.mutations())
+}
+
 func TestEnsureWaitsForOtherBuilder(t *testing.T) {
 	be := newFakeBackend()
 	f := newTestFixture(t, be)

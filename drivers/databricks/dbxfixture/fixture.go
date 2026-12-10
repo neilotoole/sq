@@ -220,7 +220,7 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 		case markerBuilding:
 			sawBuilding = true
 			age := f.now().Sub(m.since)
-			if age >= f.abandonAfter {
+			if f.buildAbandoned(info.CreatedAt, m.since) {
 				return errz.Errorf("catalog {%s} is an abandoned build: building since %s (%s ago)",
 					name, m.since.Format(time.RFC3339), age.Round(time.Second))
 			}

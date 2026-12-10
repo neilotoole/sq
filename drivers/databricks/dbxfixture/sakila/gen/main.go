@@ -18,12 +18,9 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
 	"time"
-
-	"github.com/go-sql-driver/mysql"
 
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -104,29 +101,14 @@ func run(ctx context.Context, out string, batch int) error {
 }
 
 // mysqlDSN converts a mysql:// location to a go-sql-driver DSN that reads
-// timestamps as stored: in UTC, with parseTime. The location's query
-// parameters, such as tls, are kept; the settings above override them.
+// timestamps as stored: in UTC, with parseTime.
 func mysqlDSN(loc string) (string, error) {
-	u, err := url.Parse(loc)
-	if err != nil || u.Scheme != "mysql" {
-		return "", errz.Errorf("envar {%s} must be a mysql:// location", envMySQL)
-	}
-	cfg, err := mysql.ParseDSN("/?" + u.RawQuery)
+	cfg, err := dbxfixture.MySQLConfig(envMySQL, loc)
 	if err != nil {
-		// Not err itself: it could echo part of the location.
-		return "", errz.Errorf("envar {%s} has an invalid query string", envMySQL)
+		return "", err
 	}
-	cfg.User = u.User.Username()
-	cfg.Passwd, _ = u.User.Password()
-	cfg.Net = "tcp"
-	cfg.Addr = u.Host
-	cfg.DBName = strings.TrimPrefix(u.Path, "/")
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
-	if cfg.Params == nil {
-		cfg.Params = map[string]string{}
-	}
-	cfg.Params["time_zone"] = "'+00:00'"
 	return cfg.FormatDSN(), nil
 }
 

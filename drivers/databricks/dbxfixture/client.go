@@ -251,9 +251,11 @@ func (c *client) exec(ctx context.Context, catalog, schema, stmt string, onFail 
 		// keep its state if the server omitted the field.
 		resp = stmtResponse{}
 		if err = c.get(ctx, "/api/2.0/sql/statements/"+id, &resp); err != nil {
-			if ctx.Err() != nil {
-				// err carries ctx's error (see get), and any API error that
-				// arrived with it.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				// get joins ctx's error, unless ctx ended after get returned.
+				if !errors.Is(err, ctxErr) {
+					err = errors.Join(errz.Err(ctxErr), err)
+				}
 				return nil, c.abort(id, errz.Wrapf(err, "poll statement %s", id))
 			}
 			return nil, fail(errz.Wrapf(err, "poll statement %s", id))

@@ -11,7 +11,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -19,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/testh/sakila"
@@ -71,25 +69,8 @@ func newParity(t *testing.T) *parity {
 		t.Skipf("envar {%s} is not set", envMySQL)
 	}
 
-	u, err := url.Parse(myLoc)
-	if err != nil || u.Scheme != "mysql" {
-		// Not err itself: it would echo the location, password included.
-		t.Fatalf("envar {%s} must be a mysql:// location", envMySQL)
-	}
-	// Keep the location's query parameters, such as tls.
-	mc, err := mysql.ParseDSN("/?" + u.RawQuery)
-	if err != nil {
-		t.Fatalf("envar {%s} has an invalid query string", envMySQL)
-	}
-	mc.User = u.User.Username()
-	mc.Passwd, _ = u.User.Password()
-	mc.Net = "tcp"
-	mc.Addr = u.Host
-	mc.DBName = strings.TrimPrefix(u.Path, "/")
-	if mc.Params == nil {
-		mc.Params = map[string]string{}
-	}
-	mc.Params["time_zone"] = "'+00:00'"
+	mc, err := MySQLConfig(envMySQL, myLoc)
+	require.NoError(t, err)
 	my, err := sql.Open("mysql", mc.FormatDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = my.Close() })
