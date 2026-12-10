@@ -372,11 +372,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   exits.
 - [#1691]: `sq cache clear` with no handle deleted the whole ingest cache even while another `sq`
   process was ingesting a source into it, and another `sq` process could then ingest the same
-  source at the same time. It now waits for an ingest in progress, up to
-  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout). If an ingest doesn't finish
-  in time, the rest of the cache is still cleared, and the command fails. `sq cache clear @handle`
-  does the same: it previously stopped at the first cache it couldn't lock, and waited the full
-  timeout for each one.
+  source at the same time. It now waits for an ingest in progress. If an ingest doesn't finish in
+  time, the rest of the cache is still cleared, and the command fails. `sq cache clear @handle` now
+  does the same: it previously waited the full timeout for each busy cache, and stopped at the
+  first one that timed out. Both forms wait up to
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) in all.
 
 ## [v0.56.1] - 2026-12-10
 

@@ -251,8 +251,8 @@ func TestFiles_CacheClearAll_StrayCleanupGlobMetacharParent(t *testing.T) {
 		"stray must be cleaned even when the parent path contains glob metacharacters")
 }
 
-// TestFiles_CacheClearSource verifies both clearDownloads modes.
-func TestFiles_CacheClearSource(t *testing.T) {
+// TestFiles_CacheClearDir verifies both clearDownloads modes.
+func TestFiles_CacheClearDir(t *testing.T) {
 	for _, clearDownloads := range []bool{true, false} {
 		t.Run(tu.Name("clearDownloads", clearDownloads), func(t *testing.T) {
 			ctx, fs := newTestFiles(t)
@@ -269,7 +269,7 @@ func TestFiles_CacheClearSource(t *testing.T) {
 			dlFile := filepath.Join(dlDir, "body")
 			require.NoError(t, os.WriteFile(dlFile, []byte("body"), 0o600))
 
-			require.NoError(t, fs.CacheClearSource(ctx, src, clearDownloads))
+			require.NoError(t, fs.CacheClearDir(ctx, leafDir, src.Handle, clearDownloads))
 			require.False(t, ioz.FileAccessible(cacheDB), "cache DB always cleared")
 
 			if clearDownloads {
@@ -281,13 +281,15 @@ func TestFiles_CacheClearSource(t *testing.T) {
 	}
 }
 
-// TestFiles_CacheClearSource_NotExist clears a source whose cache dir
-// doesn't exist (no-op success).
-func TestFiles_CacheClearSource_NotExist(t *testing.T) {
+// TestFiles_CacheClearDir_NotExist clears a source's cache dir that doesn't
+// exist (no-op success).
+func TestFiles_CacheClearDir_NotExist(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	src := &source.Source{Handle: "@gone", Type: drivertype.CSV, Location: "/tmp/gone.csv"}
-	require.NoError(t, fs.CacheClearSource(ctx, src, true))
+	cacheDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.NoError(t, fs.CacheClearDir(ctx, cacheDir, src.Handle, true))
 }
 
 func TestFiles_CacheLockAcquire(t *testing.T) {
@@ -571,15 +573,30 @@ func TestFiles_CacheClearSourceAll_NoHandleDir(t *testing.T) {
 	require.NoError(t, fs.CacheClearSourceAll(ctx, src, []string{src.Handle}))
 }
 
-// TestFiles_CacheClearSource_InvalidHandle covers the CacheDirFor error branch
-// of doCacheClearSource via an invalid handle.
-func TestFiles_CacheClearSource_InvalidHandle(t *testing.T) {
+// TestFiles_CacheClearDir_OutsideCache verifies that CacheClearDir refuses
+// a dir that isn't below the cache dir, including the cache dir itself, and
+// leaves it untouched.
+func TestFiles_CacheClearDir_OutsideCache(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	bad := &source.Source{Handle: "bad handle", Type: drivertype.CSV, Location: "/tmp/a.csv"}
-	err := fs.CacheClearSource(ctx, bad, true)
-	require.Error(t, err)
+	outside := tu.TempDir(t, "outside")
+	keep := filepath.Join(outside, "keep.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o600))
+	require.NoError(t, ioz.RequireDir(fs.CacheDir()))
+	topFile := filepath.Join(fs.CacheDir(), "update-check.json")
+	require.NoError(t, os.WriteFile(topFile, []byte("{}"), 0o600))
+
+	for _, dir := range []string{
+		outside,
+		fs.CacheDir(),
+		filepath.Dir(fs.CacheDir()),
+		filepath.Join(fs.CacheDir(), "..", filepath.Base(outside)),
+	} {
+		require.Error(t, fs.CacheClearDir(ctx, dir, "@h", true), dir)
+	}
+	require.True(t, ioz.FileAccessible(keep))
+	require.True(t, ioz.FileAccessible(topFile))
 }
 
 // TestFiles_CachedBackingSourceFor_RemoteBadURL covers the error path of

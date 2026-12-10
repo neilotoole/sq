@@ -323,6 +323,29 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		require.False(t, ioz.DirExists(leaf))
 	})
 
+	// A remove that fails because a file was in the dir, where another
+	// process then removes the file and the dir before the failure is
+	// checked: the dir is gone, so its parent is pruned.
+	t.Run("transient_file_then_dir_removed", func(t *testing.T) {
+		root := tu.TempDir(t)
+		parent := filepath.Join(root, "a")
+		leaf := filepath.Join(parent, "b")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			if dir == leaf {
+				require.NoError(t, os.Remove(dir))
+				return &os.PathError{Op: "remove", Path: dir, Err: errors.New("directory not empty")}
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 1, count, "only the parent is counted")
+		require.False(t, ioz.DirExists(parent))
+	})
+
 	t.Run("empty_root_not_removed", func(t *testing.T) {
 		root := tu.TempDir(t)
 		count, err := ioz.PruneEmptyDirTree(context.Background(), root)

@@ -407,34 +407,27 @@ func lockAcquireTimeout(ctx context.Context, lock lockfile.Lockfile, label strin
 // does not keep out an ingest in this process. Note that this operation is
 // distinct from Files.doCacheSweep.
 func (fs *Files) CacheClearAll(ctx context.Context) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return errz.Err(cause)
+	}
+
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
 	return fs.doCacheClearAll(ctx)
 }
 
-// CacheClearSource clears the ingest cache for src. If arg downloads is true,
-// the source's download dir is also cleared. The caller should typically
-// first acquire the cache lock for src via Files.CacheLockAcquire.
-//
-// Note that this clears only the cache dir for src's current location
-// hash (see CacheDirFor). For clearing a source's cache wholesale, see
-// CacheClearSourceAll. For stdin, use CacheClearDir instead: see
-// CacheDirFor.
-func (fs *Files) CacheClearSource(ctx context.Context, src *source.Source, clearDownloads bool) error {
-	cacheDir, err := fs.CacheDirFor(src)
-	if err != nil {
-		return err
+// CacheClearDir clears the ingest cache in cacheDir, a dir returned by
+// CacheDirFor. If clearDownloads is true, the download dir is also cleared.
+// Arg handle is used for logging and error messages. It is used by ingest,
+// which holds cacheDir's lock (see CacheLockAcquireDir). An error is returned
+// if cacheDir is not a dir below the cache dir.
+func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, clearDownloads bool) error {
+	rel, err := filepath.Rel(fs.cacheDir, cacheDir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errz.Errorf("%s: clear cache: not a dir below the cache dir: %s", handle, cacheDir)
 	}
 
-	return fs.CacheClearDir(ctx, cacheDir, src.Handle, clearDownloads)
-}
-
-// CacheClearDir clears the ingest cache in cacheDir, a dir returned by
-// CacheDirFor. If arg downloads is true, the download dir is also cleared.
-// Arg handle is used for logging and error messages. It is used by ingest,
-// which holds cacheDir's lock (see CacheLockAcquireDir).
-func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, clearDownloads bool) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
@@ -442,7 +435,7 @@ func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, cle
 		return nil
 	}
 
-	if err := clearCacheDirContents(cacheDir, clearDownloads, handle); err != nil {
+	if err = clearCacheDirContents(cacheDir, clearDownloads, handle); err != nil {
 		return err
 	}
 
@@ -476,6 +469,10 @@ func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, cle
 // but it can exist in configs created before that validation, or
 // hand-edited YAML, which is never re-validated for nesting.
 func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, collHandles []string) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return errz.Err(cause)
+	}
+
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
@@ -515,7 +512,12 @@ func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, co
 		}
 
 		if cause := context.Cause(ctx); cause != nil {
-			return errz.Append(errs, errz.Err(cause))
+			// The error from the previous leaf may already report the
+			// cause: don't report it again.
+			if !errors.Is(errs, cause) {
+				errs = errz.Append(errs, errz.Err(cause))
+			}
+			return errs
 		}
 
 		// Acquire the leaf's cache lock before touching it: a concurrent
@@ -603,10 +605,6 @@ const relocateDirPrefix = "sq_dead_cache_"
 func (fs *Files) doCacheClearAll(ctx context.Context) error {
 	log := lg.FromContext(ctx).With(lga.Dir, fs.cacheDir)
 	log.Debug("Clearing cache dir")
-
-	if cause := context.Cause(ctx); cause != nil {
-		return errz.Err(cause)
-	}
 
 	removeStrayRelocatedDirs(log, filepath.Dir(fs.cacheDir))
 

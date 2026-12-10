@@ -233,7 +233,11 @@ func pruneDir(dir string) (n int, gone bool, err error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return 0, true, nil
 		}
-		if entries, errRead := os.ReadDir(dir); errRead == nil && len(entries) > 0 {
+		entries, errRead := os.ReadDir(dir)
+		switch {
+		case errors.Is(errRead, os.ErrNotExist):
+			return 0, true, nil
+		case errRead == nil && len(entries) > 0:
 			return 0, false, nil
 		}
 	}
@@ -246,10 +250,11 @@ var pruneRemoveFn = os.Remove
 
 // doPruneEmptyDirTree implements [PruneEmptyDirTree] via a single post-order
 // pass. It returns the number of dirs removed in the subtree rooted at dir, and
-// removedSelf reports whether dir itself was removed (always false for the root,
-// which is never pruned). The parent uses removedSelf to decide whether it has
-// in turn become empty, so chains of dirs containing only empty dirs collapse in
-// one pass without re-reading any dir.
+// removedSelf reports whether dir itself is gone, whether this walk removed it
+// or another process did (always false for the root, which is never pruned).
+// The parent uses removedSelf to decide whether it has in turn become empty,
+// so chains of dirs containing only empty dirs collapse in one pass without
+// re-reading any dir.
 func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count int, removedSelf bool, err error) {
 	if !filepath.IsAbs(dir) {
 		return 0, false, errz.Errorf("dir must be absolute: %s", dir)

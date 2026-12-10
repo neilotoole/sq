@@ -172,7 +172,7 @@ func TestFiles_CacheClearAll_BlockedByLockHolder(t *testing.T) {
 func TestFiles_CacheClearAll_TimeoutIsOverall(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	const n = 8
+	const n = 12
 	const timeout = 300 * time.Millisecond
 	for i := range n {
 		leafDir := filepath.Join(fs.CacheDir(), "sources", "h"+strconv.Itoa(i), "1234abcd")
@@ -312,14 +312,11 @@ func TestFiles_CacheClearAll_Canceled(t *testing.T) {
 		files.OptCacheLockTimeout.Key(): "1m",
 	})
 	ctx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(100*time.Millisecond, cancel)
-	t.Cleanup(func() { timer.Stop(); cancel() })
+	t.Cleanup(cancel)
 
-	start := time.Now()
-	err := fs.CacheClearAll(ctx)
-	require.Error(t, err)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Less(t, time.Since(start), 30*time.Second)
+	err := clearCanceledWhileWaiting(t, cancel, filepath.Dir(leafDir), func() error {
+		return fs.CacheClearAll(ctx)
+	})
 	require.Equal(t, 1, strings.Count(err.Error(), context.Canceled.Error()),
 		"the cancellation must be reported once: %v", err)
 
@@ -334,6 +331,69 @@ func TestFiles_CacheClearAll_Canceled(t *testing.T) {
 	require.True(t, ioz.DirExists(stray))
 }
 
+// TestFiles_CacheClearSourceAll_Canceled is like
+// TestFiles_CacheClearAll_Canceled, for clearing a source's cache.
+func TestFiles_CacheClearSourceAll_Canceled(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+
+	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: "/tmp/a.csv"}
+	handleDir := filepath.Join(fs.CacheDir(), "sources", "prod")
+	leafDir := filepath.Join(handleDir, "a0000000")
+	populateLeaf(t, leafDir)
+	after := populateLeaf(t, filepath.Join(handleDir, "b0000000"))
+	lockfiletest.Hold(t, filepath.Join(leafDir, "pid.lock"))
+
+	ctx = options.NewContext(ctx, options.Options{
+		files.OptCacheLockTimeout.Key(): "1m",
+	})
+	ctx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+
+	// CacheClearSourceAll holds no lock while it waits for a leaf's lock,
+	// so the test can't tell when it is waiting: it cancels after a delay.
+	// The cancellation must be reported once whether or not the clear had
+	// started waiting.
+	timer := time.AfterFunc(100*time.Millisecond, cancel)
+	t.Cleanup(func() { timer.Stop() })
+
+	err := fs.CacheClearSourceAll(ctx, src, []string{src.Handle})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, strings.Count(err.Error(), context.Canceled.Error()),
+		"the cancellation must be reported once: %v", err)
+	require.True(t, ioz.FileAccessible(after), "no leaf is cleared after the cancellation")
+
+	err = fs.CacheClearSourceAll(ctx, src, []string{src.Handle})
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, ioz.FileAccessible(after))
+}
+
+// clearCanceledWhileWaiting runs clearFn, which must wait for the lock of a
+// leaf in parentDir, and cancels it via cancel once it is waiting. The clear
+// holds the lock of each of a dir's ancestors while it clears the dir, so
+// once parentDir's lock is held, the clear is waiting for the leaf's lock.
+// It returns the clear's error, which must report the cancellation.
+func clearCanceledWhileWaiting(t *testing.T, cancel context.CancelFunc, parentDir string,
+	clearFn func() error,
+) error {
+	t.Helper()
+	errCh := make(chan error, 1)
+	go func() { errCh <- clearFn() }()
+
+	parentLock := filepath.Join(parentDir, "pid.lock")
+	require.Eventually(t, func() bool { return lockfiletest.Held(t, parentLock) },
+		30*time.Second, 10*time.Millisecond, "the clear must reach the locked leaf")
+	cancel()
+
+	select {
+	case err := <-errCh:
+		require.ErrorIs(t, err, context.Canceled)
+		return err
+	case <-time.After(30 * time.Second):
+		require.Fail(t, "the clear did not return after it was canceled")
+		return nil
+	}
+}
+
 // TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf verifies that
 // clearing a source's cache still clears its other leaves when one leaf's
 // lock is held, and waits the lock timeout once, not once per locked leaf.
@@ -343,7 +403,7 @@ func TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf(t *testing.T) {
 	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: "/tmp/a.csv"}
 	handleDir := filepath.Join(fs.CacheDir(), "sources", "prod")
 
-	const n = 8
+	const n = 12
 	const timeout = 300 * time.Millisecond
 	var lockedDBs []string
 	for i := range n {
