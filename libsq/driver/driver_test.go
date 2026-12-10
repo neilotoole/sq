@@ -1581,12 +1581,13 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 	})
 
-	// The metadata lookups on Oracle and SQL Server don't apply the source's
-	// schema override, but a not-found lookup is confirmed by querying the
-	// table as a query against the source does, with the overrides. So with
-	// any override, a missing table is a NotExistError, whether the override
-	// names the current schema, in any case, or a schema that doesn't exist,
-	// or is a catalog override alone.
+	// The metadata lookups on DuckDB and ClickHouse apply the source's schema
+	// override, and those on Oracle and SQL Server don't. Either way, a
+	// not-found lookup is confirmed by querying the table as a query against
+	// the source does, with the overrides. So with any override, a missing
+	// table is a NotExistError, whether the override names the current
+	// schema, in any case, or a schema that doesn't exist, or is a catalog
+	// override alone.
 	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora, sakila.MS} {
 		t.Run(h+"_schema_override", func(t *testing.T) {
 			th := testh.New(t)
