@@ -497,8 +497,9 @@ func mungeLocationForType(ctx context.Context, typ drivertype.Type, loc string) 
 		return "", err
 	}
 	if munged != loc {
+		// loc is unvalidated user input: log only outlines (gh1561).
 		lg.FromContext(ctx).Debug("Munged location",
-			lga.Before, location.Redact(loc), lga.After, location.Redact(munged))
+			lga.Before, location.Outline(loc), lga.After, location.Outline(munged))
 	}
 	return munged, nil
 }

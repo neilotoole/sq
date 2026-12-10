@@ -92,7 +92,7 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), ru.Config.Options))
 	log := lg.FromContext(ctx)
 	rootCmd := newCommandTree(ru)
-	log.Info("EXECUTE", "args", logArgs(rootCmd, args))
+	log.Info("EXECUTE", "cmd", logCommand(rootCmd, args), "argc", len(args))
 	log.Info("Build info", "build", buildinfo.Get())
 	log.Info(
 		"Config", "config_version", ru.Config.Version,

@@ -109,10 +109,16 @@ func TestWithPassword_InvalidLoc(t *testing.T) {
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func TestWithPassword_InvalidLocNoLeak(t *testing.T) {
-	const secret = "s3cr3tVALUE"
+	const secret = "S3CRET"
 	locs := []string{
 		"postgres://alice:" + secret + "@host:badport/db",
 		"sqlserver://alice@host:badport?database=db&password=" + secret,
+		// An invalid escape in the password: net/url's error quotes it.
+		"postgres://alice:%X" + secret + "@db/sakila",
+		// A "#" or "/" in the password defeats redaction.
+		"postgres://alice:2024#" + secret + "@db/sakila",
+		"postgres://alice:2024/" + secret + "@db/sakila",
+		"postgres://alice@host#x/db?sslpassword=" + secret,
 	}
 	for _, loc := range locs {
 		_, err := location.WithPassword(loc, "pw")
@@ -847,7 +853,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func TestOutline(t *testing.T) {
-	const secret = "s3cr3tVALUE"
+	const secret = "S3CRET"
 
 	testCases := []struct {
 		loc  string
@@ -856,31 +862,51 @@ func TestOutline(t *testing.T) {
 		{loc: "", want: ""},
 		{loc: "/path/to/sakila.db", want: "/path/to/sakila.db"},
 		{loc: "relative/sakila.csv", want: "relative/sakila.csv"},
+		{loc: `C:\data\sakila.db`, want: `C:\data\sakila.db`},
+		{loc: "C:/data/sakila.db", want: "C:/data/sakila.db"},
 		{loc: "sqlite3:///path/to/sakila.db", want: "sqlite3:///path/to/sakila.db"},
 		{loc: "sqlite3:///path/to/sakila.db?_auth_pass=" + secret, want: "sqlite3:///path/to/sakila.db"},
-		{loc: "postgres://alice:" + secret + "@host:5432/db", want: "postgres://host:5432/db"},
+		{loc: `sqlite3://C:\data\sakila.db`, want: `sqlite3://C:\data\sakila.db`},
+		{loc: "duckdb:///data/sakila.duckdb#" + secret, want: "duckdb:///data/sakila.duckdb"},
+		{loc: "${env:PG_DSN}", want: "${env:PG_DSN}"},
+		{loc: "${file:///run/secrets/pg.dsn}", want: "${file:///run/secrets/pg.dsn}"},
+		{loc: "postgres://alice:" + secret + "@host:5432/db", want: "postgres://host/db"},
 		{loc: "postgres://alice@host/db?sslpassword=" + secret, want: "postgres://host/db"},
+		{loc: "postgres://alice:" + secret + "@[::1]:5432/db", want: "postgres://[::1]/db"},
 		{
 			// A secret under a key that IsSecretQueryParam doesn't know.
 			loc:  "databricks://host:443/sql/1.0/warehouses/w?clientSecrt=" + secret,
-			want: "databricks://host:443/sql/1.0/warehouses/w",
+			want: "databricks://host/sql/1.0/warehouses/w",
+		},
+		{
+			// A partially typed, all-digit password parses as a port.
+			loc:  "postgres://alice:12345",
+			want: "postgres://alice",
+		},
+		{
+			// A "/" in the password ends the authority early.
+			loc:  "postgres://alice:1234/" + secret + "@host/db",
+			want: "postgres://" + location.OutlineHidden,
+		},
+		{
+			// So does a "#" or a "?".
+			loc:  "postgres://alice:1234#" + secret + "@host/db",
+			want: "postgres://" + location.OutlineHidden,
+		},
+		{
+			loc:  "postgres://alice:1234?" + secret + "@host/db",
+			want: "postgres://" + location.OutlineHidden,
 		},
 		{loc: "postgres://alice:" + secret + "@ho st/db", want: "postgres://" + location.OutlineHidden},
-		{loc: "jdbc:databricks://host:443/default;UID=token;PWD=" + secret, want: "jdbc:"},
+		{
+			loc:  "jdbc:databricks://host:443/default;UID=token;PWD=" + secret,
+			want: "jdbc:databricks://" + location.OutlineHidden,
+		},
 		{loc: "token:" + secret + "@host:443/sql/1.0/warehouses/w", want: location.OutlineHidden},
 		{loc: "alice:" + secret + "@tcp(localhost:3306)/db", want: location.OutlineHidden},
+		{loc: "alice:" + secret, want: location.OutlineHidden},
 		{loc: "host=localhost user=u password=" + secret, want: location.OutlineHidden},
-		{
-			// Parses as an opaque URL with scheme "token".
-			loc:  "token:" + secret + "@host bad://x",
-			want: "token:",
-		},
-		{
-			// Doesn't parse, and the text before "://" isn't a scheme.
-			loc:  "a b:" + secret + "@host://x",
-			want: location.OutlineHidden,
-		},
-		{loc: "${env:PG_DSN}", want: "${env:PG_DSN}"},
+		{loc: "a b:" + secret + "@host://x", want: location.OutlineHidden},
 	}
 
 	for _, tc := range testCases {

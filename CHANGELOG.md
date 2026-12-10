@@ -259,7 +259,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1561]: [`sq add`](https://sq.io/docs/cmd/add) showed a password in its error message for an
   invalid location when the password was in a query parameter such as `sslpassword` or
   `access_token`, as in `postgres://alice@db:99999999999999999999/sakila?sslpassword=pw`. The
-  password is now shown as `xxxxx`.
+  password is now shown as `xxxxx`. `sq add -p` could also show such a location, with its password,
+  when the location wasn't a valid URL. It no longer shows the location.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
@@ -398,19 +399,16 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   action, no longer splits its table row.
 - [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
   line break as the text `<br/>`.
-- [#1561]: With [logging](https://sq.io/docs/config#logging) enabled, `sq` wrote each command
+- [#1561]: With [logging](https://sq.io/docs/config#logging) enabled, `sq` wrote its whole command
   line to the log file, including a password in a source location, such as in
-  `sq add postgres://alice:pw@db/sakila`, and the secret value given to `sq config keyring create`
-  or `sq config keyring update`. The log now records the command and its flag names only. A query
-  given to `sq` is still logged, with any password masked.
-- [#1561]: With logging enabled, `sq add` and shell completion could write a secret from a
-  location to the log file when the secret was in a query parameter that `sq` doesn't recognize as
-  secret. They now log only the location's scheme, host and path. The query parameters
-  `clientSecret`, `accessToken` and `OAuth2Secret` are now masked like a password wherever `sq`
-  shows a location.
-- [#1561]: `sq add -p` could show the source location in its error message, including a password
-  in a query parameter, when the location wasn't a valid URL. The location is now shown with its
-  passwords masked.
+  `sq add postgres://alice:pw@db/sakila`, and the secret value given to
+  [`sq config keyring create`](https://sq.io/docs/cmd/config-keyring-create) or
+  `sq config keyring update`. The log now records only the command, such as `add` or
+  `config keyring create`.
+- [#1561]: With logging enabled, `sq add` and shell completion could write a secret from a source
+  location to the log file, such as one in a query parameter that `sq` doesn't recognize as secret.
+  They now log only the location's scheme, host and path. The query parameters `clientSecret`,
+  `accessToken` and `OAuth2Secret` are now masked like a password in redacted output.
 - [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
   location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
   resolves the reference first, as the other commands do.

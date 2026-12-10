@@ -98,22 +98,18 @@ func WithPassword(loc, passw string) (string, error) {
 		return loc, nil
 	}
 
+	// These errors don't show loc. It may carry inline credentials, and a
+	// password containing "/", "?" or "#" defeats redaction. Nor do they
+	// keep url.ParseRequestURI's error, which embeds loc, or that error's
+	// cause, which can quote part of it, as in `invalid URL escape "%XY"`.
+	// See: https://github.com/neilotoole/sq/issues/1561.
 	u, err := url.ParseRequestURI(loc)
 	if err != nil {
-		// url.Error embeds the raw input URL, which may carry inline
-		// credentials. Strip that wrapper, keep the underlying cause.
-		// See: https://github.com/neilotoole/sq/issues/1561.
-		if uerr, ok := errors.AsType[*url.Error](err); ok {
-			err = uerr.Err
-		}
-		return "", errz.Wrapf(err, "set password: invalid location: %s", redactBestEffort(loc))
+		return "", errz.New("cannot set password: location is not a valid URL")
 	}
 
 	if passw != "" && (u.User == nil || u.User.Username() == "") {
-		return "", errz.Errorf(
-			"cannot set password: location has no username (got %q)",
-			Redact(loc),
-		)
+		return "", errz.New("cannot set password: location has no username")
 	}
 
 	if passw == "" {
@@ -133,6 +129,10 @@ func WithPassword(loc, passw string) (string, error) {
 // parse only if it matches.
 var outlineSchemeRx = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.:-]*$`)
 
+// outlinePlaceholderRx matches a location that is a single whole
+// placeholder, such as "${env:PG_DSN}" or "${file:///run/secrets/pg.dsn}".
+var outlinePlaceholderRx = regexp.MustCompile(`^\$\{[A-Za-z][A-Za-z0-9_-]*:[^}]*\}$`)
+
 // OutlineHidden is what Outline returns for a location that may carry
 // credentials but has no recognizable structure to keep.
 const OutlineHidden = "<location>"
@@ -140,12 +140,22 @@ const OutlineHidden = "<location>"
 // Outline returns a credential-free outline of loc, for logging a
 // location that hasn't been validated, such as one typed at "sq add" or
 // during shell completion. Unlike Redact, it keeps no part of loc that
-// might hold a secret, even one under an unrecognized key: for a URL it
-// keeps only the scheme, host and path, dropping userinfo, the query and
-// the fragment. A URL that doesn't parse keeps only its scheme. A
-// scheme-less loc is returned as is if it looks like a plain file path,
-// and as OutlineHidden otherwise, since it may be a scheme-less DSN
-// such as "alice:pw@tcp(host)/db".
+// might hold a secret, even one under an unrecognized key or one that
+// defeats URL parsing.
+//
+//   - A whole placeholder, such as "${env:PG_DSN}", is returned as is.
+//   - A sqlite3 or duckdb location keeps its path, minus any query or
+//     fragment.
+//   - Any other URL keeps only its scheme, host name and path, dropping
+//     userinfo, port, query and fragment. The port is dropped because a
+//     partially typed password ("postgres://alice:1234") parses as one.
+//     If the URL doesn't parse, is opaque (as is a JDBC URL), or its
+//     authority holds an "@" that the parser didn't take as userinfo, as
+//     happens when a password contains "/", "?" or "#", only the scheme
+//     is kept.
+//   - A scheme-less loc is returned as is if it looks like a plain file
+//     path, and as OutlineHidden otherwise, since it may be a scheme-less
+//     DSN such as "alice:pw@tcp(host)/db".
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func Outline(loc string) string {
@@ -153,21 +163,54 @@ func Outline(loc string) string {
 		return ""
 	}
 
-	if scheme, _, ok := strings.Cut(loc, "://"); ok {
-		u, err := url.Parse(loc)
-		if err != nil || u.Scheme == "" {
-			if outlineSchemeRx.MatchString(scheme) {
-				return scheme + "://" + OutlineHidden
-			}
-			return OutlineHidden
-		}
-		return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
+	if outlinePlaceholderRx.MatchString(loc) {
+		return loc
 	}
 
-	if strings.ContainsAny(loc, "@;=?&#") {
+	scheme, rest, ok := strings.Cut(loc, "://")
+	if !ok {
+		if strings.ContainsAny(loc, "@;=?&#") || outlineHasNonDriveColon(loc) {
+			return OutlineHidden
+		}
+		return loc
+	}
+
+	if !outlineSchemeRx.MatchString(scheme) {
 		return OutlineHidden
 	}
-	return loc
+
+	if typ := drivertype.Type(strings.ToLower(scheme)); typ == drivertype.SQLite || typ == drivertype.DuckDB {
+		fpath, _, _ := strings.Cut(rest, "?")
+		fpath, _, _ = strings.Cut(fpath, "#")
+		if strings.Contains(fpath, "@") {
+			return scheme + "://" + OutlineHidden
+		}
+		return scheme + "://" + fpath
+	}
+
+	u, err := url.Parse(loc)
+	if err != nil || u.Scheme == "" || u.Opaque != "" || (u.User == nil && strings.Contains(rest, "@")) {
+		return scheme + "://" + OutlineHidden
+	}
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // IPv6
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: host, Path: u.Path}).String()
+}
+
+// outlineHasNonDriveColon reports whether loc contains a colon other than
+// a Windows drive letter's, as in "C:\data".
+func outlineHasNonDriveColon(loc string) bool {
+	idx := strings.IndexByte(loc, ':')
+	if idx < 0 {
+		return false
+	}
+	isDrive := idx == 1 && (loc[0] >= 'a' && loc[0] <= 'z' || loc[0] >= 'A' && loc[0] <= 'Z')
+	if !isDrive {
+		return true
+	}
+	return strings.IndexByte(loc[idx+1:], ':') >= 0
 }
 
 // Short returns a short location string. For example, the
