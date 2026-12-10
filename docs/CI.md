@@ -60,7 +60,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 ```mermaid
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
-  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/** or cli/complete*"| twf["Main Pipeline<br/>test-windows-full"]
+  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml"| twf["Main Pipeline<br/>test-windows-full"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]

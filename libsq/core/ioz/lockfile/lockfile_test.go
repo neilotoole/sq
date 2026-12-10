@@ -213,15 +213,17 @@ func TestLockfile_Unlock_removesFile(t *testing.T) {
 // PID reused after the holder crashed, or a file written by an older sq) is
 // not treated as held.
 func TestLockfile_Lock_ignoresPIDInFile(t *testing.T) {
+	ppid := strconv.Itoa(os.Getppid())
 	testCases := map[string]string{
-		"lf":     "%d\n",
-		"crlf":   "%d\r\n",
-		"no_eol": "%d",
+		"lf":         ppid + "\n",
+		"crlf":       ppid + "\r\n",
+		"no_eol":     ppid,
+		"max_digits": strings.Repeat("9", 20) + "\n",
 	}
-	for name, format := range testCases {
+	for name, content := range testCases {
 		t.Run(name, func(t *testing.T) {
 			lf, fp := newLockfile(t)
-			require.NoError(t, os.WriteFile(fp, fmt.Appendf(nil, format, os.Getppid()), 0o600))
+			require.NoError(t, os.WriteFile(fp, []byte(content), 0o600))
 
 			require.NoError(t, lf.Lock(context.Background(), 0))
 			b, err := os.ReadFile(fp)
