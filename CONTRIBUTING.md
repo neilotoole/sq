@@ -105,11 +105,12 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 
 CI is PR-centric: a branch gets CI once a pull request exists. Every push runs a
 fast lint + `-short` test set (plus a Windows smoke test). A PR that touches
-`drivers/` or `libsq/files/` also runs the full Windows suite. A PR that touches a
-database driver under `drivers/<engine>/`, or the DB CI machinery, also runs that
-engine's integration legs against live containers. The full suites run nightly
-against master and on release tags. For the job-by-job breakdown, see
-[`docs/CI.md`](./docs/CI.md#what-runs-when).
+`drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
+(`cli/complete*`) or `.github/workflows/main.yml` also runs the full Windows
+suite. A PR that touches a database driver under `drivers/<engine>/`, or the DB CI
+machinery, also runs that engine's integration legs against live containers. The
+full suites run nightly against master and on release tags. For the job-by-job
+breakdown, see [`docs/CI.md`](./docs/CI.md#what-runs-when).
 
 Mark long-running tests with [`tu.SkipShort`](./testh/tu/skip.go) so they stay out of the dev loop
 but still run in the nightly, release, and DB integration suites.
