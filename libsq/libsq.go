@@ -12,6 +12,8 @@ package libsq
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -602,6 +604,16 @@ func (e *RowsLeakedError) Error() string {
 // Unwrap returns the underlying error.
 func (e *RowsLeakedError) Unwrap() error {
 	return e.err
+}
+
+// Format implements fmt.Formatter. It formats the underlying error, so that
+// %+v prints its stack trace, which includes the frames that panicked.
+func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
+	if f, ok := e.err.(fmt.Formatter); ok {
+		f.Format(s, verb)
+		return
+	}
+	_, _ = io.WriteString(s, e.Error())
 }
 
 // guardQueryStep runs step, which calls into the database driver: rows.Next,

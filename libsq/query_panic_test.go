@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"testing"
@@ -158,6 +159,10 @@ func (c panicRowsConn) Begin() (sqldriver.Tx, error) {
 	return nil, errors.New("not supported")
 }
 
+func (c panicRowsConn) ExecContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Result, error) {
+	return sqldriver.ResultNoRows, nil
+}
+
 func (c panicRowsConn) QueryContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Rows, error) {
 	if c.inScan {
 		return &panicScanRows{panicRow: c.panicRow, val: c.val}, nil
@@ -293,6 +298,8 @@ func TestQuerySQL_RowsScanPanic(t *testing.T) {
 			require.Contains(t, err.Error(), "query against "+sakila.Duck+": scan row: panic: scan bug")
 			require.True(t, errz.Has[*libsq.RowsLeakedError](err))
 			require.Equal(t, 1, inUse)
+			// The stack trace includes the frames that panicked.
+			require.Contains(t, fmt.Sprintf("%+v", err), "(*panicScanRows).ScanColumn")
 		})
 	}
 }
@@ -339,6 +346,64 @@ func TestQuerySQL_PanicConn(t *testing.T) {
 				return
 			}
 			require.ErrorIs(t, conn.PingContext(context.Background()), sql.ErrConnDone)
+			require.Zero(t, db.Stats().InUse)
+		})
+	}
+}
+
+// dbGrip wraps a driver.Grip, and returns db from DB.
+type dbGrip struct {
+	driver.Grip
+	db *sql.DB
+}
+
+func (g dbGrip) DB(context.Context) (*sql.DB, error) {
+	return g.db, nil
+}
+
+// TestPipeline_PanicConn verifies that the SLQ pipeline returns after a
+// driver panic in a query with pre-exec statements, which the pipeline runs
+// with the query on a dedicated *sql.Conn. After a panic in Rows.Scan, the
+// rows are left open, and closing the connection would block forever, so
+// the pipeline leaves it open (gh1750).
+func TestPipeline_PanicConn(t *testing.T) {
+	testCases := []struct {
+		name       string
+		inScan     bool
+		wantLeaked bool
+	}{
+		{"next", false, false},
+		{"scan", true, true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			db := sql.OpenDB(panicRowsConnector{panicRow: 2, val: "bug", inScan: tc.inScan})
+			t.Cleanup(func() { _ = db.Close() })
+			grip := dbGrip{Grip: th.Open(th.Source(sakila.Duck)), db: db}
+
+			sink := &testh.RecordSink{}
+			recw := output.NewRecordWriterAdapter(th.Context, sink)
+			done := make(chan error, 1)
+			go func() {
+				done <- libsq.ExecutePipeline(th.Context, grip, []string{"SELECT 1"}, "SELECT a", recw)
+			}()
+
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("pipeline didn't return")
+			}
+
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "panic: bug")
+			require.Equal(t, tc.wantLeaked, errz.Has[*libsq.RowsLeakedError](err))
+			if tc.wantLeaked {
+				require.Equal(t, 1, db.Stats().InUse)
+				return
+			}
 			require.Zero(t, db.Stats().InUse)
 		})
 	}
