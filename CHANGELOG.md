@@ -417,6 +417,14 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq inspect --schemata` showed an empty catalog for each schema. Both now report the database
   name (`DB_NAME`, the PDB name in a multitenant database) as the catalog, as `sq inspect` of the
   source and the SLQ [`catalog()`](https://sq.io/docs/query#catalog) function already did.
+- [#1684]: Querying a ClickHouse `Array(T)` column crashed `sq` with a panic for many element types
+  `T`, such as `Nullable(String)`, `Date`, `UUID` or `Decimal`. The query now fails with an error
+  that names the column and its type, such as
+  `column "a": unsupported type Array(Nullable(String)) (scanned as []*string)`. Reading these
+  element types is tracked in [#545]. Arrays of 128- and 256-bit integers, such as `Array(Int128)`,
+  are now read as text like other arrays. A crash while reading or converting a row from any
+  database now fails the query with an error instead. This covers a few ClickHouse types, such as
+  `Map(String, Int128)`, that crash the ClickHouse Go driver itself ([#1750]).
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2157,6 +2165,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#531]: https://github.com/neilotoole/sq/issues/531
 [#532]: https://github.com/neilotoole/sq/issues/532
 [#542]: https://github.com/neilotoole/sq/issues/542
+[#545]: https://github.com/neilotoole/sq/issues/545
 [#527]: https://github.com/neilotoole/sq/issues/527
 [#546]: https://github.com/neilotoole/sq/pull/546
 [#552]: https://github.com/neilotoole/sq/pull/552
@@ -2311,12 +2320,14 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
+[#1684]: https://github.com/neilotoole/sq/issues/1684
 [#1686]: https://github.com/neilotoole/sq/issues/1686
 [#1691]: https://github.com/neilotoole/sq/issues/1691
 [#1699]: https://github.com/neilotoole/sq/issues/1699
 [#1701]: https://github.com/neilotoole/sq/issues/1701
 [#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1736]: https://github.com/neilotoole/sq/issues/1736
+[#1750]: https://github.com/neilotoole/sq/issues/1750
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
