@@ -378,6 +378,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
+- [#1691]: `sq cache clear` with no handle deleted the whole ingest cache even while another `sq`
+  process was ingesting a source into it, and another `sq` process could then ingest the same
+  source at the same time. It now waits for an ingest in progress. If an ingest doesn't finish in
+  time, the rest of the cache is still cleared, and the command fails. `sq cache clear @handle` now
+  does the same: it previously waited up to the full timeout for each busy cache in turn, and
+  stopped at the first one that timed out. Both forms now wait up to
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) in total.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -2286,6 +2293,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1686]: https://github.com/neilotoole/sq/issues/1686
+[#1691]: https://github.com/neilotoole/sq/issues/1691
 [#1699]: https://github.com/neilotoole/sq/issues/1699
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

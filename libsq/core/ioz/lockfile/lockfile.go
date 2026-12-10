@@ -88,8 +88,7 @@ func New(fp string) (Lockfile, error) {
 func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 	log := lg.FromContext(ctx).With(lga.Lock, l, lga.Timeout, timeout)
 
-	dir := filepath.Dir(string(l))
-	if err := ioz.RequireDir(dir); err != nil {
+	if err := requireDir(filepath.Dir(string(l))); err != nil {
 		return errz.Wrapf(err, "failed to create parent dir of lockfile: %s", string(l))
 	}
 
@@ -245,6 +244,24 @@ var (
 	pathStatFn = os.Lstat
 )
 
+// requireDirFn creates a dir and its parents. Tests replace it to simulate
+// filesystem behavior.
+var requireDirFn = ioz.RequireDir
+
+// requireDir creates dir and its parents if they don't exist. If a parent is
+// removed while the dirs below it are being created, as sq cache clear and
+// the cache sweep do to an empty dir, creating the dir fails with ENOENT:
+// requireDir then starts over, up to maxAcquireRestarts times.
+func requireDir(dir string) error {
+	var err error
+	for range maxAcquireRestarts {
+		if err = requireDirFn(dir); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return err
+}
+
 // errSymlink is returned by acquire when the lock path is a symlink. Lock
 // never follows one: it would write the PID into whatever the symlink points
 // to.
@@ -282,7 +299,7 @@ func acquire(path string) (*os.File, error) {
 				// The lock file's dir was removed after Lock created it,
 				// as sq cache clear does to a cache leaf after releasing
 				// its lock. Recreate it and start over.
-				if errDir := ioz.RequireDir(filepath.Dir(path)); errDir != nil {
+				if errDir := requireDir(filepath.Dir(path)); errDir != nil {
 					return nil, errz.Err(errDir)
 				}
 				restartErr = err
@@ -420,9 +437,10 @@ func release(path string, f *os.File) error {
 		// acquire.
 		//
 		// Remove it only if path still names the file we locked. If our
-		// file was moved or removed while held, for example by sq cache
-		// clear moving the cache dir aside, another process may have
-		// created and locked a new file at path, which we must not remove.
+		// file was moved or removed while held, for example by an older sq
+		// version's sq cache clear moving the cache dir aside, another
+		// process may have created and locked a new file at path, which we
+		// must not remove.
 		var errRm error
 		fiLocked, errLocked := f.Stat()
 		fiPath, errPath := os.Lstat(path)
