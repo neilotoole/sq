@@ -169,6 +169,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#698]: When [`sq add`](https://sq.io/docs/cmd/add) couldn't determine the driver type of an
+  `http://` or `https://` location with a password in it, the error showed the password. It's now
+  masked, as are such passwords in the log.
+- [#698]: `sq add` without `--handle` failed with `unable to suggest a handle` for a location whose
+  password is a `${...}` placeholder, such as `postgres://alice:${env:PGPASS}@localhost/sakila`. It
+  now suggests a handle, as it does for a literal password.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
