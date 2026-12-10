@@ -46,6 +46,8 @@ func TryRLock(f *os.File) error {
 // Windows allows to overlap the exclusive lock because both are taken
 // through the same handle, and then unlocks the range once, which releases
 // the exclusive lock and leaves the shared one.
+// If it fails, f still holds the lock exclusive: the error never matches
+// ErrLost.
 func Downgrade(f *os.File) error {
 	if err := tryLockFileEx(f, 0); err != nil {
 		return err

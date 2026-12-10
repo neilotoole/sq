@@ -12,3 +12,7 @@ import "errors"
 
 // ErrBusy is returned by TryLock when another file handle holds the lock.
 var ErrBusy = errors.New("file lock held by another file handle")
+
+// ErrLost is matched by the error from Downgrade when the downgrade failed
+// and released the lock: the file handle no longer holds it.
+var ErrLost = errors.New("file lock lost")

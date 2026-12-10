@@ -1,10 +1,17 @@
 package driver_test
 
 import (
+	"bufio"
 	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +26,115 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+// Envars that switch the test binary into a helper process that ingests a
+// remote source. See TestMain and ingestHelper.
+const (
+	envIngestHelper   = "SQ_TEST_DRIVER_INGEST_HELPER"
+	envIngestCacheDir = "SQ_TEST_DRIVER_INGEST_CACHE_DIR"
+	envIngestURL      = "SQ_TEST_DRIVER_INGEST_URL"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(envIngestHelper) != "" {
+		os.Exit(ingestHelper())
+	}
+	os.Exit(m.Run())
+}
+
+// ingestHelper opens an ingest grip on the remote CSV source at the URL in
+// envIngestURL, with the cache dir in envIngestCacheDir, as another sq
+// process would. It prints "opened" and holds the grip until stdin is
+// closed.
+func ingestHelper() int {
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	tmpDir, err := os.MkdirTemp("", "sq-ingest-helper")
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	ctx, fs, gs, err := newRemoteIngester(os.Getenv(envIngestCacheDir), tmpDir)
+	if err != nil {
+		return fail(err)
+	}
+	src := remoteSource(os.Getenv(envIngestURL))
+	g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
+	if err != nil {
+		return fail(err)
+	}
+	if _, err = fmt.Fprintln(os.Stdout, "opened"); err != nil {
+		return fail(err)
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	if err = g.Close(); err != nil {
+		return fail(err)
+	}
+	if err = gs.Close(); err != nil {
+		return fail(err)
+	}
+	if err = fs.Close(); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+// newRemoteIngester returns Files and Grips, over a fake driver, for
+// ingesting a remote source with the cache dir cacheDir, and a ctx with a
+// cache lock timeout of 5s.
+func newRemoteIngester(cacheDir, tmpDir string) (context.Context, *files.Files, *driver.Grips, error) {
+	optReg := &options.Registry{}
+	optReg.Add(files.OptCacheLockTimeout)
+	ctx := options.NewContext(context.Background(), options.Options{files.OptCacheLockTimeout.Key(): "5s"})
+	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+	fs, err := files.New(ctx, optReg, noopLock, tmpDir, cacheDir)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchSrcFn(nil))
+	return ctx, fs, gs, nil
+}
+
+// remoteSource returns a remote CSV source at url.
+func remoteSource(url string) *source.Source {
+	return &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: url}
+}
+
+// readingIngestFn returns an ingest func that reads src to the end, as a
+// real ingest does, so that a download of src completes.
+func readingIngestFn(fs *files.Files, src *source.Source) func(context.Context, driver.Grip) error {
+	return func(ctx context.Context, _ driver.Grip) error {
+		r, err := fs.NewReader(ctx, src, true)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(io.Discard, r)
+		if errClose := r.Close(); err == nil {
+			err = errClose
+		}
+		return err
+	}
+}
+
+// newScratchSrcFn returns a scratch source func whose sources create the
+// cache DB file, as a real ingest does, so that a later OpenIngest finds the
+// cache valid, and remove it on cleanup. If onCreate is non-nil, it's
+// called with each cache DB path.
+func newScratchSrcFn(onCreate func(name string)) driver.ScratchSrcFunc {
+	return func(_ context.Context, name string) (*source.Source, func() error, error) {
+		if onCreate != nil {
+			onCreate(name)
+		}
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			return nil, nil, err
+		}
+		scratch := &source.Source{Handle: "@scratch", Type: drivertype.SQLite, Location: name}
+		return scratch, func() error { return os.Remove(name) }, nil
+	}
+}
 
 // ingestTester opens ingest grips over a fake driver. Its scratch sources
 // create the cache DB file, as a real ingest does, so that a later
@@ -51,14 +167,7 @@ func newIngestTester(t *testing.T) *ingestTester {
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
 	it.fs = fs
 
-	scratchSrcFn := func(_ context.Context, name string) (*source.Source, func() error, error) {
-		it.dbPaths = append(it.dbPaths, name)
-		if err := os.WriteFile(name, nil, 0o600); err != nil {
-			return nil, nil, err
-		}
-		scratch := &source.Source{Handle: "@scratch", Type: drivertype.SQLite, Location: name}
-		return scratch, func() error { return os.Remove(name) }, nil
-	}
+	scratchSrcFn := newScratchSrcFn(func(name string) { it.dbPaths = append(it.dbPaths, name) })
 	it.gs = driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, scratchSrcFn)
 	t.Cleanup(func() { require.NoError(t, it.gs.Close()) })
 
@@ -186,34 +295,150 @@ func TestGrips_OpenIngest_otherProcessReading(t *testing.T) {
 }
 
 // TestGrips_OpenIngest_otherProcessIngestedWhileWaiting verifies that if
-// another process ingests the source while OpenIngest waits for the
-// exclusive lock, OpenIngest uses that process's cache DB rather than
-// ingesting the source again.
+// OpenIngest finds no valid cache DB, and another process then ingests the
+// source while OpenIngest waits for the exclusive lock, OpenIngest reads that
+// process's cache DB, rather than ingest the source again, and doesn't wait
+// for the other process to finish reading the cache DB too (#1706).
 func TestGrips_OpenIngest_otherProcessIngestedWhileWaiting(t *testing.T) {
 	it := newIngestTester(t)
 	it.ctx = options.NewContext(it.ctx, options.Options{files.OptCacheLockTimeout.Key(): "5s"})
 	leafDir, err := it.fs.CacheDirFor(it.src)
 	require.NoError(t, err)
+	lockPath := filepath.Join(leafDir, "pid.lock")
 
-	// The other process holds the lock shared, so OpenIngest finds no cache
-	// DB, and then waits for the exclusive lock. Meanwhile, the other
-	// process writes the cache DB, and releases the lock.
-	release := lockfiletest.HoldShared(t, filepath.Join(leafDir, "pid.lock"))
-	time.AfterFunc(200*time.Millisecond, func() {
-		defer release()
-		if err := os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600); err != nil {
-			t.Error(err)
-			return
-		}
-		backingSrc := &source.Source{Handle: "@csv_cached", Type: drivertype.SQLite}
-		if err := it.fs.WriteIngestChecksum(it.ctx, it.src, backingSrc); err != nil {
-			t.Error(err)
-		}
-	})
+	// The other process holds the lock shared, as when it too has just
+	// looked for a valid cache DB, and found none. So OpenIngest finds none,
+	// and waits for the exclusive lock.
+	releaseShared := lockfiletest.HoldShared(t, lockPath)
+	type result struct {
+		g   driver.Grip
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		g, err := it.open(it.src, true)
+		done <- result{g: g, err: err}
+	}()
+	time.Sleep(200 * time.Millisecond)
 
-	g, err := it.open(it.src, true)
-	require.NoError(t, err)
+	// The other process takes the lock exclusive, ingests the source, and
+	// downgrades the lock to shared, which it keeps for the rest of the
+	// test: it's still reading the cache DB.
+	releaseShared()
+	downgrade, _ := lockfiletest.HoldDowngradable(t, lockPath)
+	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
+	backingSrc := &source.Source{Handle: "@csv_cached", Type: drivertype.SQLite}
+	require.NoError(t, it.fs.WriteIngestChecksum(it.ctx, it.src, backingSrc))
+	downgrade()
+
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("OpenIngest didn't return")
+	}
+	require.NoError(t, res.err)
 	require.Zero(t, it.ingests, "the other process's cache DB is used")
+	require.NoError(t, res.g.Close())
+}
+
+// TestGrips_OpenIngest_remoteTwoProcesses verifies that two processes that
+// ingest the same remote source at once both succeed, and download it only
+// once: the second waits for the first to download and ingest the source,
+// and then reads its cache DB. Before #1706 was fixed, each could wait for a
+// lock that the other held, until one timed out: the cache lock, held shared
+// by one, and the download lock, held by the other.
+func TestGrips_OpenIngest_remoteTwoProcesses(t *testing.T) {
+	var requests atomic.Int32
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("a,b\n1,2\n"))
+	}))
+	t.Cleanup(srvr.Close)
+	cacheDir := tu.TempDir(t, "cache")
+
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(),
+		envIngestHelper+"=1",
+		envIngestCacheDir+"="+cacheDir,
+		envIngestURL+"="+srvr.URL,
+	)
+	cmd.Stderr = os.Stderr
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	helperOpened := make(chan error, 1)
+	go func() {
+		line, err := bufio.NewReader(stdout).ReadString('\n')
+		if err == nil && strings.TrimSpace(line) != "opened" {
+			err = fmt.Errorf("helper: unexpected output: %q", line)
+		}
+		helperOpened <- err
+	}()
+
+	ctx, fs, gs, err := newRemoteIngester(cacheDir, tu.TempDir(t, "temp"))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, gs.Close())
+		require.NoError(t, fs.Close())
+	})
+	src := remoteSource(srvr.URL)
+	g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
+	require.NoError(t, err)
+
+	select {
+	case err = <-helperOpened:
+		require.NoError(t, err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("helper didn't open the source")
+	}
+
+	// Both processes hold a grip on the cache DB, so the second read the
+	// first's.
+	require.Equal(t, int32(1), requests.Load(), "the source is downloaded once")
+	require.NoError(t, stdin.Close())
+	require.NoError(t, cmd.Wait())
+	require.NoError(t, g.Close())
+}
+
+// TestGrips_OpenIngest_noCacheRemoteHoldsSourceLock verifies that an ingest
+// of a remote source with the cache disabled holds the lock of the source's
+// cache dir shared while it reads the source's download, which is in that
+// dir, so that clearing the cache in another process doesn't delete the
+// download under it.
+func TestGrips_OpenIngest_noCacheRemoteHoldsSourceLock(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("a,b\n1,2\n"))
+	}))
+	t.Cleanup(srvr.Close)
+
+	it := newIngestTester(t)
+	src := remoteSource(srvr.URL)
+	leafDir, err := it.fs.CacheDirFor(src)
+	require.NoError(t, err)
+	lockPath := filepath.Join(leafDir, "pid.lock")
+
+	var held, heldExcl bool
+	ingest := readingIngestFn(it.fs, src)
+	g, err := it.gs.OpenIngest(it.ctx, src, false, func(ctx context.Context, dest driver.Grip) error {
+		err := ingest(ctx, dest)
+		held = lockfiletest.Held(t, lockPath)
+		heldExcl = lockfiletest.HeldExclusive(t, lockPath)
+		return err
+	})
+	require.NoError(t, err)
+	require.True(t, held, "the ingest holds the source's cache lock")
+	require.False(t, heldExcl, "the ingest holds the source's cache lock shared")
+	require.False(t, lockfiletest.Held(t, lockPath), "the lock is released after the ingest")
 	require.NoError(t, g.Close())
 }
 

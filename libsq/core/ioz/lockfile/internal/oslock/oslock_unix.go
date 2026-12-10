@@ -44,12 +44,23 @@ func TryRLock(f *os.File) error {
 	return tryFlock(f, unix.LOCK_SH)
 }
 
-// Downgrade converts the exclusive lock held on f to a shared lock. flock
-// doesn't promise that the conversion is atomic, but no other file handle can
-// hold the lock to conflict with the shared lock, and the lockfile package
-// never blocks waiting for a lock, so no waiter can take it in between.
+// Downgrade converts the exclusive lock held on f to a shared lock. No other
+// file handle can hold the lock to conflict with the shared lock, so the
+// conversion fails only where flock isn't atomic: older Linux kernels, such
+// as 3.10, release the lock part way through, and a non-blocking attempt by
+// another file handle can take it in between. Downgrade then tries to take
+// the lock exclusive again. If it does, f holds the lock exclusive, as
+// before, and the conversion's error is returned. If it doesn't, f holds no
+// lock, and the error matches ErrLost.
 func Downgrade(f *os.File) error {
-	return tryFlock(f, unix.LOCK_SH)
+	err := tryFlock(f, unix.LOCK_SH)
+	if err == nil {
+		return nil
+	}
+	if errEx := tryFlock(f, unix.LOCK_EX); errEx != nil {
+		return errz.Wrapf(ErrLost, "downgrade: %v", err)
+	}
+	return err
 }
 
 // tryFlock takes the flock of type how (LOCK_EX or LOCK_SH) on f without

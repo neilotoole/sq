@@ -161,14 +161,16 @@ func (fs *Files) downloadLockAcquire(ctx context.Context, src *source.Source) (u
 }
 
 // unlockWhenFilled invokes unlock, which releases the download lock (see
-// downloadLockAcquire), once stream's download completes or fails, or when
-// fs is closed, whichever happens first.
+// downloadLockAcquire), once stream's download completes or fails, or its
+// readers are all closed, which ends the download, or when fs is closed,
+// whichever happens first.
 func (fs *Files) unlockWhenFilled(stream *streamcache.Stream, unlock func()) {
 	unlock = sync.OnceFunc(unlock)
 	fs.downloadUnlocks = append(fs.downloadUnlocks, unlock)
 	go func() {
 		select {
 		case <-stream.Filled():
+		case <-stream.Done():
 		case <-fs.closed:
 		}
 		unlock()

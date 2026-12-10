@@ -393,6 +393,22 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
 
+	if location.TypeOf(src.Location) == location.TypeHTTP {
+		// The ingest reads src's download, which is in src's cache dir, and
+		// not in the private dir. Hold the lock of src's cache dir shared
+		// while the ingest reads it, so that clearing the cache doesn't
+		// delete the download.
+		srcCacheDir, err := gs.files.CacheDirFor(src)
+		if err != nil {
+			return nil, err
+		}
+		runlock, err := gs.files.CacheRLockAcquireDir(ctx, srcCacheDir, src.Handle)
+		if err != nil {
+			return nil, err
+		}
+		defer runlock()
+	}
+
 	// Hold the private dir's lock until the grip is closed, so that clearing
 	// the cache doesn't delete the cache DB while it's open. Cleanup runs in
 	// reverse order: the cache DB is removed, then the lock is released,
@@ -453,38 +469,50 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 		return nil, err
 	}
 
-	// Look for a valid cache DB with the lock held shared: if there is one,
-	// other sq processes can go on reading it too.
-	runlock, err := gs.files.CacheRLockAcquireDir(ctx, cacheDir, src.Handle)
+	// Reading a valid cache DB needs the lock only shared, so that other sq
+	// processes can read it too, but writing it needs the lock exclusive.
+	// See files.Files.CacheLockAcquireIngest.
+	//
+	// Checking the cache of a remote source can mean downloading the
+	// source, which takes the download lock, and holds it until the
+	// download completes, which is during the ingest. If the cache were
+	// checked under the shared lock, and the lock then released and taken
+	// exclusive for the ingest, two processes could each wait for a lock
+	// the other holds: one for the download lock, and the other for the
+	// exclusive lock, held off by the first's shared lock. So a remote
+	// source is checked against a fresh download only with the lock held
+	// exclusive. With the lock held shared, while another process holds it,
+	// the cache is checked against the download already on disk (see
+	// files.Files.CachedBackingSourceOnDisk).
+	remote := location.TypeOf(src.Location) == location.TypeHTTP
+	var impl Grip
+	unlock, excl, err := gs.files.CacheLockAcquireIngest(ctx, cacheDir, src.Handle, !remote,
+		func() (ok bool, err error) {
+			impl, ok, err = gs.openCachedGripFor(ctx, src, false)
+			return ok, err
+		},
+	)
 	if err != nil {
 		return nil, err
 	}
-	impl, foundCached, err := gs.openCachedGripFor(ctx, src)
-	if err != nil {
-		runlock()
-		return nil, err
-	}
-	if foundCached {
+	if !excl {
 		log.Info(
 			"Ingest cache HIT: found cached ingest DB",
 			lga.Src, src, "cached", impl.Source(),
 		)
-		return &cleanOnCloseGrip{Grip: impl, clnup: cleanup.New().Add(runlock)}, nil
+		return &cleanOnCloseGrip{Grip: impl, clnup: cleanup.New().Add(unlock)}, nil
 	}
-	runlock()
 
-	// Writing the cache DB needs the lock exclusive. When this func returns,
-	// the exclusive hold is released, and the lock is downgraded to the
-	// shared hold that the returned grip keeps (see readLockOnClose).
-	unlock, err := gs.files.CacheLockAcquireDir(ctx, cacheDir, src.Handle)
-	if err != nil {
-		return nil, err
-	}
+	// When this func returns, the exclusive hold is released, and the lock
+	// is downgraded to the shared hold that the returned grip keeps (see
+	// readLockOnClose).
 	defer unlock()
 
-	// Another process may have ingested src while this one waited for the
-	// lock.
-	if impl, foundCached, err = gs.openCachedGripFor(ctx, src); err != nil {
+	// Check the cache again: another process may have ingested src while
+	// this one waited for the lock, and a remote source is checked against
+	// a fresh download only now.
+	impl, foundCached, err := gs.openCachedGripFor(ctx, src, true)
+	if err != nil {
 		return nil, err
 	}
 	if foundCached {
@@ -542,11 +570,19 @@ func (gs *Grips) readLockOnClose(ctx context.Context, grip Grip, cacheDir, handl
 	return &cleanOnCloseGrip{Grip: grip, clnup: cleanup.New().Add(runlock)}, nil
 }
 
-// openCachedGripFor returns the cached backing grip for src.
-// If not cached, exists returns false.
-func (gs *Grips) openCachedGripFor(ctx context.Context, src *source.Source) (backingGrip Grip, exists bool, err error) {
+// openCachedGripFor returns the cached backing grip for src. If not cached,
+// exists returns false. If fetch is false, a remote source's cache is checked
+// against its download already on disk, without contacting the server (see
+// files.Files.CachedBackingSourceOnDisk).
+func (gs *Grips) openCachedGripFor(ctx context.Context, src *source.Source, fetch bool) (backingGrip Grip,
+	exists bool, err error,
+) {
 	var backingSrc *source.Source
-	backingSrc, exists, err = gs.files.CachedBackingSourceFor(ctx, src)
+	if fetch {
+		backingSrc, exists, err = gs.files.CachedBackingSourceFor(ctx, src)
+	} else {
+		backingSrc, exists, err = gs.files.CachedBackingSourceOnDisk(ctx, src)
+	}
 	if err != nil {
 		return nil, false, err
 	}

@@ -1,6 +1,8 @@
 package files_test
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,11 +18,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // newBlockingCSVServer returns an httptest server that serves head, then
@@ -264,6 +272,191 @@ func TestFiles_PrivateCacheDir(t *testing.T) {
 		require.False(t, strings.HasPrefix(rel, ".."), dir)
 		require.False(t, strings.HasPrefix(rel, "sources"+string(filepath.Separator)), dir)
 	}
+}
+
+// newTestFilesAt is like newTestFiles, but with the cache dir cacheDir, as
+// another sq process with the same config has.
+func newTestFilesAt(t *testing.T, cacheDir string) (context.Context, *files.Files) {
+	t.Helper()
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	optReg := &options.Registry{}
+	optReg.Add(files.OptCacheLockTimeout)
+	fs, err := files.New(ctx, optReg, testh.TempLockFunc(t), tu.TempDir(t, "temp"), cacheDir)
+	require.NoError(t, err)
+	return ctx, fs
+}
+
+// TestFiles_downloadLock_releasedOnEarlyClose verifies that when the final
+// reader of a download is closed before the download completes, which ends
+// the download, the download lock is released, rather than held until Files
+// is closed.
+func TestFiles_downloadLock_releasedOnEarlyClose(t *testing.T) {
+	const head = "a,b,c\n"
+	srvr, _ := newBlockingCSVServer(t, head, "1,2,3\n")
+
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	lockPath := downloadLockPath(t, fs, src)
+
+	r, err := fs.NewReader(ctx, src, true)
+	require.NoError(t, err)
+	_, err = io.ReadFull(r, make([]byte, len(head)))
+	require.NoError(t, err)
+	require.True(t, lockfiletest.Held(t, lockPath))
+
+	require.NoError(t, r.Close())
+	require.Eventually(t, func() bool { return !lockfiletest.Held(t, lockPath) },
+		5*time.Second, 10*time.Millisecond, "the download lock is released when the download ends")
+}
+
+// TestFiles_CachedBackingSourceOnDisk verifies that CachedBackingSourceOnDisk
+// checks a remote source's cache against its download on disk, without
+// contacting the server.
+func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
+	const body = "a,b,c\n1,2,3\n"
+	var requests atomic.Int32
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srvr.Close)
+
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	_, ok, err := fs.CachedBackingSourceOnDisk(ctx, src)
+	require.NoError(t, err)
+	require.False(t, ok, "the source isn't downloaded")
+	require.Zero(t, requests.Load())
+
+	// Ingest the source, as far as the cache is concerned: download it, and
+	// write the cache DB and its checksum.
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = readAllAndClose(t, r)
+	require.NoError(t, err)
+	leafDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
+	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
+	require.Equal(t, int32(1), requests.Load())
+
+	// In fs, the download's stream lingers, so the download counts as in
+	// progress. Another process, with the same cache dir, finds the cache
+	// valid.
+	_, ok, err = fs.CachedBackingSourceOnDisk(ctx, src)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
+	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
+	got, ok, err := fs2.CachedBackingSourceOnDisk(ctx2, src)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NotNil(t, got)
+	require.Equal(t, int32(1), requests.Load(), "the server isn't contacted")
+}
+
+// TestFiles_CacheLockAcquireIngest verifies that CacheLockAcquireIngest
+// acquires the lock exclusive, unless the cache is valid when it can take
+// the lock shared, and then keeps it shared.
+func TestFiles_CacheLockAcquireIngest(t *testing.T) {
+	errValid := errors.New("valid failed")
+	testCases := []struct {
+		name      string
+		readFirst bool
+		other     string // "", "shared" or "exclusive": another process's hold
+		valid     bool
+		validErr  error
+		wantExcl  bool
+		wantCalls int // -1 for at least one
+		wantErr   error
+	}{
+		{name: "free/readFirst/valid", readFirst: true, valid: true, wantCalls: 1},
+		{name: "free/readFirst/invalid", readFirst: true, wantExcl: true, wantCalls: 1},
+		{name: "free/exclusiveFirst", wantExcl: true, wantCalls: 0},
+		{name: "shared/readFirst/valid", readFirst: true, other: "shared", valid: true, wantCalls: 1},
+		{name: "shared/exclusiveFirst/valid", other: "shared", valid: true, wantCalls: 1},
+		{name: "shared/invalid", readFirst: true, other: "shared", wantCalls: -1, wantErr: lockfile.ErrBusy},
+		{name: "exclusive", readFirst: true, other: "exclusive", wantCalls: 0, wantErr: lockfile.ErrBusy},
+		{name: "validErr", readFirst: true, validErr: errValid, wantCalls: 1, wantErr: errValid},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, fs := newTestFiles(t)
+			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+			ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
+			dir := filepath.Join(fs.CacheDir(), "sources", "x")
+			lockPath := filepath.Join(dir, "pid.lock")
+
+			release := func() {}
+			switch tc.other {
+			case "shared":
+				release = lockfiletest.HoldShared(t, lockPath)
+			case "exclusive":
+				release = lockfiletest.Hold(t, lockPath)
+			}
+
+			var calls int
+			unlock, excl, err := fs.CacheLockAcquireIngest(ctx, dir, "@x", tc.readFirst, func() (bool, error) {
+				calls++
+				return tc.valid, tc.validErr
+			})
+			switch {
+			case tc.wantCalls < 0:
+				require.Positive(t, calls)
+			default:
+				require.Equal(t, tc.wantCalls, calls)
+			}
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Contains(t, err.Error(), "@x: acquire cache lock")
+				release()
+				require.False(t, lockfiletest.Held(t, lockPath), "the lock isn't left held")
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, tc.wantExcl, excl)
+			require.Equal(t, tc.wantExcl, lockfiletest.HeldExclusive(t, lockPath))
+			require.True(t, lockfiletest.Held(t, lockPath))
+			unlock()
+			release()
+			require.False(t, lockfiletest.Held(t, lockPath))
+		})
+	}
+}
+
+// TestFiles_Close_sweepsPrivateDirs verifies that closing Files removes the
+// private cache dirs that no process holds the lock of, as left by a killed
+// process, and leaves the others alone.
+func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+	priv := filepath.Join(fs.CacheDir(), "private")
+
+	staleDir := filepath.Join(priv, "stale")
+	populateLeaf(t, staleDir)
+	require.NoError(t, os.WriteFile(filepath.Join(staleDir, "pid.lock"), nil, 0o600))
+
+	otherDir := filepath.Join(priv, "other")
+	otherDB := populateLeaf(t, otherDir)
+	lockfiletest.Hold(t, filepath.Join(otherDir, "pid.lock"))
+
+	selfDir := filepath.Join(priv, "self")
+	selfDB := populateLeaf(t, selfDir)
+	unlock, err := fs.CacheLockAcquireDir(ctx, selfDir, "self")
+	require.NoError(t, err)
+	t.Cleanup(unlock)
+
+	require.NoError(t, fs.Close())
+	require.False(t, ioz.DirExists(staleDir), "the stale private dir is removed")
+	require.True(t, ioz.FileAccessible(otherDB), "another process's private dir is left alone")
+	require.True(t, ioz.FileAccessible(selfDB), "this process's private dir is left alone")
 }
 
 var _ io.Closer = (*files.Files)(nil)

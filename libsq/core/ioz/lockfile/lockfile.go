@@ -152,14 +152,33 @@ func (l Lockfile) lock(ctx context.Context, timeout time.Duration, shared bool) 
 	return nil
 }
 
+// ErrBusy is matched, with errors.Is, by the error from Lock or RLock when
+// the lock is busy: another process holds it in a conflicting mode, or, for
+// Lock, this process holds it only shared.
+var ErrBusy = oslock.ErrBusy
+
+// busyError is the error from Lock or RLock when the lock is busy. It
+// matches ErrBusy.
+type busyError struct {
+	msg string
+}
+
+func (e *busyError) Error() string {
+	return e.msg
+}
+
+func (*busyError) Unwrap() error {
+	return ErrBusy
+}
+
 // lockErr returns the error for a failure of lock with err.
 func (l Lockfile) lockErr(err error) error {
 	var heldShared *heldSharedError
 	switch {
 	case errors.As(err, &heldShared):
-		return errz.Errorf("locked shared by this process: %s", l)
+		return errz.Err(&busyError{msg: "locked shared by this process: " + l.String()})
 	case errors.Is(err, oslock.ErrBusy):
-		return errz.Errorf("locked by other process: %s", l)
+		return errz.Err(&busyError{msg: "locked by other process: " + l.String()})
 	default:
 		return errz.Wrapf(err, "acquire lock: %s", l)
 	}
@@ -213,16 +232,28 @@ func (l Lockfile) unlock(shared bool) error {
 			return nil
 		}
 		// The process's last exclusive hold is gone, but shared holds
-		// remain: downgrade the lock. If that fails, the lock stays
+		// remain: downgrade the lock. If that fails, the lock usually stays
 		// exclusive, which still excludes every process that the shared
-		// lock would, and a later Unlock tries again.
+		// lock would, and a later Unlock tries again. But if the failed
+		// downgrade released the lock (see oslock.Downgrade), another
+		// process may hold it now. Then f is closed, but the lock file is
+		// left in place, as it may be the other process's, and the
+		// remaining holds hold nothing (see held.f).
 		if err := downgradeFn(h.f); err != nil {
+			if errors.Is(err, oslock.ErrLost) {
+				_ = h.f.Close()
+				h.f, h.excl = nil, false
+			}
 			return errz.Wrapf(err, "unlock: downgrade lock to shared: %s", l)
 		}
 		h.excl = false
 		return nil
 	default:
 		delete(heldBy, l.key())
+		if h.f == nil {
+			// The lock was lost: there's nothing to release.
+			return nil
+		}
 		return release(l.key(), h.f, h.excl)
 	}
 }
@@ -235,6 +266,14 @@ func (l Lockfile) key() string {
 	return filepath.Clean(string(l))
 }
 
+// HeldByProcess reports whether this process holds the lock, shared or
+// exclusive.
+func (l Lockfile) HeldByProcess() bool {
+	heldMu.Lock()
+	defer heldMu.Unlock()
+	return heldBy[l.key()] != nil
+}
+
 // String returns the Lockfile's absolute path.
 func (l Lockfile) String() string {
 	return string(l)
@@ -245,7 +284,10 @@ type LockFunc func(ctx context.Context) (unlock func(), err error)
 
 // held is a lock held by this process.
 type held struct {
-	// f is the open lock file, which holds the OS lock.
+	// f is the open lock file, which holds the OS lock. It's nil if a
+	// failed downgrade lost the lock (see unlock): the process's remaining
+	// holds then hold nothing, and the process can't take the lock again
+	// until they're released.
 	f *os.File
 
 	// nExcl is the number of Lock calls not yet matched by Unlock.
@@ -258,6 +300,10 @@ type held struct {
 	// shared.
 	excl bool
 }
+
+// errLost is returned by tryLock while the process's holds on a lost lock
+// remain: see held.f.
+var errLost = errors.New("lock lost by a failed downgrade, and not yet released by this process")
 
 // heldSharedError is returned by tryLock when Lock is called while this
 // process holds the lock only shared. It matches oslock.ErrBusy, so Lock
@@ -294,6 +340,8 @@ func (l Lockfile) tryLock(shared bool) error {
 
 	if h := heldBy[l.key()]; h != nil {
 		switch {
+		case h.f == nil:
+			return errz.Err(errLost)
 		case shared:
 			h.nShared++
 		case h.excl:

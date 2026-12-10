@@ -32,7 +32,7 @@ const (
 	envPath       = "SQ_TEST_LOCKFILE_PATH"
 	envMarker     = "SQ_TEST_LOCKFILE_MARKER"
 	envIterations = "SQ_TEST_LOCKFILE_ITERATIONS"
-	envShared     = "SQ_TEST_LOCKFILE_SHARED" // "1" to use RLock
+	envShared     = "SQ_TEST_LOCKFILE_SHARED" // "1" to use RLock, "downgrade" to downgrade
 )
 
 func TestMain(m *testing.M) {
@@ -91,8 +91,11 @@ func helperContend() int {
 		return 2
 	}
 
-	if os.Getenv(envShared) == "1" {
+	switch os.Getenv(envShared) {
+	case "1":
 		return helperContendShared(lf, marker, n)
+	case "downgrade":
+		return helperContendDowngrade(lf, marker, n)
 	}
 
 	for range n {
@@ -159,6 +162,49 @@ func helperContendShared(lf lockfile.Lockfile, marker string, n int) int {
 		if err := os.Remove(readerMarker); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
+		}
+		if err := lf.RUnlock(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+	}
+	return 0
+}
+
+// helperContendDowngrade is helperContend for a holder that writes data
+// while it holds the lock exclusive, and then downgrades the lock and reads
+// the data back. The data file is the marker. If the data isn't what the
+// helper wrote, another process wrote it in between, holding the lock
+// exclusive while it was being downgraded, and the helper fails with exit
+// code 3.
+func helperContendDowngrade(lf lockfile.Lockfile, marker string, n int) int {
+	for i := range n {
+		if err := lf.Lock(context.Background(), time.Minute); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		want := fmt.Sprintf("%d.%d", os.Getpid(), i)
+		if err := os.WriteFile(marker, []byte(want), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if err := lf.RLock(context.Background(), 0); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if err := lf.Unlock(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		time.Sleep(time.Millisecond)
+		got, err := os.ReadFile(marker)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if string(got) != want {
+			fmt.Fprintf(os.Stderr, "data written while the lock was downgraded: want %s, got %s\n", want, got)
+			return 3
 		}
 		if err := lf.RUnlock(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -839,20 +885,29 @@ func TestLockfile_Lock_notExistNotTransient(t *testing.T) {
 // which exercises the path where a waiter locks a file that has just been
 // removed.
 func TestLockfile_contention(t *testing.T) {
-	testContention(t, false)
+	testContention(t, "")
 }
 
 // TestLockfile_contention_shared is like TestLockfile_contention, but half
 // the helpers take the lock shared. No shared holder may hold the lock at
 // the same time as an exclusive one.
 func TestLockfile_contention_shared(t *testing.T) {
-	testContention(t, true)
+	testContention(t, "1")
+}
+
+// TestLockfile_contention_downgrade is like TestLockfile_contention, but each
+// helper writes data under the exclusive lock, downgrades the lock, and
+// reads the data back: no other helper may take the lock exclusive while
+// it's downgraded, and write the data in between.
+func TestLockfile_contention_downgrade(t *testing.T) {
+	testContention(t, "downgrade")
 }
 
 // testContention runs helper processes that take the lock at one path over
 // and over, and fails if two of them ever hold it in conflicting modes. If
-// shared is true, half the helpers take the lock shared.
-func testContention(t *testing.T, shared bool) {
+// mode is "1", half the helpers take the lock shared; if it's "downgrade",
+// every helper downgrades the lock (see helperContendDowngrade).
+func testContention(t *testing.T, mode string) {
 	t.Helper()
 	const procs, iterations = 4, 25
 	dir := tu.TempDir(t)
@@ -868,7 +923,10 @@ func testContention(t *testing.T, shared bool) {
 			envMarker+"="+marker,
 			envIterations+"="+strconv.Itoa(iterations),
 		)
-		if shared && i%2 == 1 {
+		switch {
+		case mode == "downgrade":
+			cmd.Env = append(cmd.Env, envShared+"="+mode)
+		case mode == "1" && i%2 == 1:
 			cmd.Env = append(cmd.Env, envShared+"=1")
 		}
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -1098,6 +1156,89 @@ func TestLockfile_downgrade_fails(t *testing.T) {
 	require.NoError(t, lf.RUnlock())
 	require.False(t, lockfiletest.Held(t, fp))
 	require.False(t, fileExists(fp))
+}
+
+// TestLockfile_downgrade_lost verifies that when a failed downgrade loses the
+// lock, as on older Linux kernels (see oslock.Downgrade), the process no
+// longer holds the lock, doesn't remove the lock file, which may now be
+// another process's, and can't take the lock again until its remaining holds
+// are released.
+func TestLockfile_downgrade_lost(t *testing.T) {
+	lf, fp := newLockfile(t)
+	t.Cleanup(lockfile.SetDowngradeFn(func(f *os.File) error {
+		// The kernel released the lock part way through the conversion.
+		require.NoError(t, oslock.Unlock(f))
+		return fmt.Errorf("downgrade: %w", oslock.ErrLost)
+	}))
+
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.NoError(t, lf.RLock(context.Background(), 0))
+	require.ErrorIs(t, lf.Unlock(), oslock.ErrLost)
+	require.False(t, lockfiletest.Held(t, fp), "the lock is lost")
+	require.True(t, lf.HeldByProcess(), "the shared hold remains")
+
+	// Another process takes the lock.
+	release := lockfiletest.Hold(t, fp)
+
+	err := lf.RLock(context.Background(), 0)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "lock lost")
+	err = lf.Lock(context.Background(), time.Second)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, lockfile.ErrBusy, "a lost lock isn't retried")
+
+	require.NoError(t, lf.RUnlock())
+	require.False(t, lf.HeldByProcess())
+	require.True(t, fileExists(fp), "the other process's lock file is left in place")
+	require.True(t, lockfiletest.HeldExclusive(t, fp))
+
+	release()
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.NoError(t, lf.Unlock())
+}
+
+// TestLockfile_ErrBusy verifies that the error from Lock or RLock matches
+// ErrBusy when the lock is busy, and not otherwise.
+func TestLockfile_ErrBusy(t *testing.T) {
+	lf, fp := newLockfile(t)
+
+	release := lockfiletest.Hold(t, fp)
+	err := lf.Lock(context.Background(), 0)
+	require.ErrorIs(t, err, lockfile.ErrBusy)
+	require.Equal(t, "locked by other process: "+fp, err.Error())
+	err = lf.RLock(context.Background(), 0)
+	require.ErrorIs(t, err, lockfile.ErrBusy)
+	release()
+
+	require.NoError(t, lf.RLock(context.Background(), 0))
+	err = lf.Lock(context.Background(), 0)
+	require.ErrorIs(t, err, lockfile.ErrBusy)
+	require.Equal(t, "locked shared by this process: "+fp, err.Error())
+	require.NoError(t, lf.RUnlock())
+
+	t.Cleanup(lockfile.SetRequireDirFn(func(string) error { return os.ErrPermission }))
+	err = lf.Lock(context.Background(), 0)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, lockfile.ErrBusy)
+}
+
+// TestLockfile_HeldByProcess verifies that HeldByProcess reports a hold of
+// this process, in either mode, but not one of another process.
+func TestLockfile_HeldByProcess(t *testing.T) {
+	lf, fp := newLockfile(t)
+	require.False(t, lf.HeldByProcess())
+
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.True(t, lf.HeldByProcess())
+	require.NoError(t, lf.Unlock())
+	require.False(t, lf.HeldByProcess())
+
+	require.NoError(t, lf.RLock(context.Background(), 0))
+	require.True(t, lf.HeldByProcess())
+	require.NoError(t, lf.RUnlock())
+
+	lockfiletest.Hold(t, fp)
+	require.False(t, lf.HeldByProcess())
 }
 
 // TestLockfile_Unlock_wrongMode verifies that Unlock and RUnlock each

@@ -19,16 +19,32 @@ import (
 // is released by the returned func, or at test cleanup.
 func Hold(tb testing.TB, path string) (release func()) {
 	tb.Helper()
-	return hold(tb, path, oslock.TryLock)
+	_, release = hold(tb, path, oslock.TryLock)
+	return release
 }
 
 // HoldShared is like Hold, but takes the lock shared.
 func HoldShared(tb testing.TB, path string) (release func()) {
 	tb.Helper()
-	return hold(tb, path, oslock.TryRLock)
+	_, release = hold(tb, path, oslock.TryRLock)
+	return release
 }
 
-func hold(tb testing.TB, path string, lockFn func(*os.File) error) (release func()) {
+// HoldDowngradable is like Hold, but also returns downgrade, which
+// downgrades the lock to shared, as another process does when it's written
+// the data that the lock guards, and goes on to read it.
+func HoldDowngradable(tb testing.TB, path string) (downgrade, release func()) {
+	tb.Helper()
+	f, release := hold(tb, path, oslock.TryLock)
+	downgrade = func() {
+		if err := oslock.Downgrade(f); err != nil {
+			tb.Errorf("downgrade lock: %s: %v", path, err)
+		}
+	}
+	return downgrade, release
+}
+
+func hold(tb testing.TB, path string, lockFn func(*os.File) error) (f *os.File, release func()) {
 	tb.Helper()
 	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o700))
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
@@ -45,7 +61,7 @@ func hold(tb testing.TB, path string, lockFn func(*os.File) error) (release func
 		_ = f.Close()
 	}
 	tb.Cleanup(release)
-	return release
+	return f, release
 }
 
 // Held reports whether any file handle, in this process or another, holds
