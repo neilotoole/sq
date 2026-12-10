@@ -306,6 +306,8 @@ available in the source.
 
 ![sq inspect source catalogs pg yaml](sq_inspect_source_catalogs_yaml.png)
 
+For what each field means, see the [catalog output reference](/docs/inspect/schema#catalogs).
+
 ## Schemata
 
 Like `--catalogs`, the `--schemata` mode lists the [schemas](/docs/concepts#schema--catalog)
