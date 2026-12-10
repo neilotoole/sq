@@ -477,12 +477,11 @@ func TestQuery_join_cross_source_duplicate_user_alias(t *testing.T) {
 
 // TestQuery_join_cross_source_strips_catalog_schema asserts that any
 // Catalog/Schema overrides set on a source (in the config) are not leaked
-// into the SQL rendered against
-// the join scratch DB. The scratch DB only knows the bare table names
-// copied into it; emitting `"X"."Y"."actor"` against it would fail
-// with `no such table`. The fix in joinCrossSource normalizes each
-// participant's AST table value to a scratch-local form after the
-// copy task is captured.
+// into the SQL rendered against the join scratch DB. The scratch DB only
+// knows the bare table names copied into it; emitting `"X"."Y"."actor"`
+// against it would fail with `no such table`. The fix in joinCrossSource
+// normalizes each participant's AST table value to a scratch-local form
+// after the copy task is captured.
 func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	t.Parallel()
 

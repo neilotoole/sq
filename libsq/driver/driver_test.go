@@ -1627,8 +1627,8 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 			}
 
 			// A catalog override without a schema override. A query names
-			// the table as catalog.table, which is a schema and table on a
-			// driver without catalogs.
+			// the table as catalog.table on a driver with catalogs, and
+			// leaves the catalog out on a driver without them.
 			catalog := current
 			if grip.SQLDriver().Dialect().Catalog {
 				catalog, err = grip.SQLDriver().CurrentCatalog(th.Context, db)
