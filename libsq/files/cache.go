@@ -170,8 +170,10 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 // remote source, it checks the cache against the source's download already
 // on disk, without contacting the server, or starting a download. So it
 // doesn't take the download lock (see downloadLockAcquire). A remote source
-// that hasn't been downloaded, or whose download is in progress in this
-// process, has no cached backing source.
+// has no cached backing source if it hasn't been downloaded, or its download
+// is in progress in this process, or replaced by another process while it's
+// checked, or if download caching is disabled ([OptDownloadCache]): then the
+// download on disk may be stale, and nothing would refresh it.
 func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Source) (backingSrc *source.Source,
 	ok bool, err error,
 ) {
@@ -182,6 +184,9 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 	case location.TypeFile:
 		return fs.cachedBackingSourceForFile(ctx, src)
 	case location.TypeHTTP:
+		if !OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options)) {
+			return nil, false, nil
+		}
 		_, dlFile, err := fs.downloadPaths(src)
 		if err != nil {
 			return nil, false, err
@@ -189,11 +194,26 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 		if !ioz.FileAccessible(dlFile) {
 			return nil, false, nil
 		}
-		return fs.cachedBackingSourceForFile(ctx, src)
+		if onDiskCheckHook != nil {
+			onDiskCheckHook()
+		}
+		backingSrc, ok, err = fs.cachedBackingSourceForFile(ctx, src)
+		if errors.Is(err, os.ErrNotExist) {
+			// A download in another process, which holds only the download
+			// lock, replaced the download after it was found above.
+			return nil, false, nil
+		}
+		return backingSrc, ok, err
 	default:
 		return nil, false, errz.Errorf("caching not applicable for source: %s", src.Handle)
 	}
 }
+
+// onDiskCheckHook, if non-nil, is called by CachedBackingSourceOnDisk after
+// it finds a remote source's download on disk, and before it checks the
+// cache against it. Tests use it to force a race; it is always nil
+// otherwise.
+var onDiskCheckHook func()
 
 // cachedBackingSourceForFile returns the underlying cached backing
 // source for src, if it exists.
@@ -442,10 +462,12 @@ func (fs *Files) CacheRLockAcquireDir(ctx context.Context, cacheDir, label strin
 // If readFirst is true, each attempt tries the lock shared first, and then
 // exclusive; otherwise exclusive first, and then shared. The caller must
 // invoke the returned unlock func, which releases the lock in the mode it's
-// held.
+// held. When the lock is held exclusive, and this process also holds it
+// shared, unlock downgrades the lock to shared, and returns an error if that
+// fails: see lockfile.Lockfile.Unlock.
 func (fs *Files) CacheLockAcquireIngest(ctx context.Context, cacheDir, label string, readFirst bool,
 	valid func() (bool, error),
-) (unlock func(), excl bool, err error) {
+) (unlock func() error, excl bool, err error) {
 	lock, err := lockfile.New(filepath.Join(cacheDir, cacheLockName))
 	if err != nil {
 		return nil, false, errz.Wrapf(err, "cache lock for %s", label)
@@ -512,10 +534,8 @@ func (fs *Files) CacheLockAcquireIngest(ctx context.Context, cacheDir, label str
 	if excl {
 		unlockFn = lock.Unlock
 	}
-	return func() {
-		if err := unlockFn(); err != nil {
-			log.Warn("Failed to release cache lock", lga.Err, err)
-		}
+	return func() error {
+		return errz.Wrap(unlockFn(), label+": release cache lock")
 	}, excl, nil
 }
 
@@ -952,11 +972,19 @@ func (fs *Files) doCacheSweep() {
 	log.Info("Swept cache dir", "deleted_dirs", count)
 }
 
+// privateDirMinSweepAge is how old a private cache dir must be for
+// sweepPrivateDirs to remove it.
+const privateDirMinSweepAge = time.Minute
+
 // sweepPrivateDirs removes the private cache dirs (see PrivateCacheDir) whose
 // cache lock no process holds. An ingest holds its private dir's lock until
 // it removes the dir, so such a dir was left behind by a process that was
 // killed, or crashed, during or after its ingest. A dir whose lock is held,
-// by another process or by this one, is left alone.
+// by another process or by this one, is left alone. So is a dir modified in
+// the last privateDirMinSweepAge: an ingest creates its private dir before it
+// locks it, and in between, the sweep could take the lock. In this process,
+// as the lock is re-entrant, the ingest would then go on to share the
+// sweep's hold, and have its cache DB deleted.
 func (fs *Files) sweepPrivateDirs(ctx context.Context) {
 	log := fs.log.With(lga.Dir, fs.cacheDir)
 	parent := filepath.Join(fs.cacheDir, privateDirName)
@@ -973,6 +1001,9 @@ func (fs *Files) sweepPrivateDirs(ctx context.Context) {
 	c := &cacheClearer{deadline: time.Now(), cacheDir: fs.cacheDir}
 	for _, entry := range entries {
 		if !entry.IsDir() {
+			continue
+		}
+		if info, errInfo := entry.Info(); errInfo != nil || time.Since(info.ModTime()) < privateDirMinSweepAge {
 			continue
 		}
 		dir := filepath.Join(parent, entry.Name())

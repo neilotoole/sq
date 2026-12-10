@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -304,12 +305,15 @@ func TestGrips_OpenIngest_otherProcessIngestedWhileWaiting(t *testing.T) {
 	it.ctx = options.NewContext(it.ctx, options.Options{files.OptCacheLockTimeout.Key(): "5s"})
 	leafDir, err := it.fs.CacheDirFor(it.src)
 	require.NoError(t, err)
-	lockPath := filepath.Join(leafDir, "pid.lock")
 
-	// The other process holds the lock shared, as when it too has just
-	// looked for a valid cache DB, and found none. So OpenIngest finds none,
-	// and waits for the exclusive lock.
-	releaseShared := lockfiletest.HoldShared(t, lockPath)
+	// The other process holds the lock shared for the rest of the test, so
+	// OpenIngest can't take it exclusive. At first there's no cache DB, so
+	// OpenIngest waits for the exclusive lock. Then the cache DB appears, as
+	// when the other process has ingested the source, and downgraded the
+	// lock to go on reading the cache DB. (Writing the cache DB needs the
+	// lock exclusive, which the other process would take in between; but
+	// here, OpenIngest could take the lock exclusive in that gap too.)
+	lockfiletest.HoldShared(t, filepath.Join(leafDir, "pid.lock"))
 	type result struct {
 		g   driver.Grip
 		err error
@@ -321,15 +325,15 @@ func TestGrips_OpenIngest_otherProcessIngestedWhileWaiting(t *testing.T) {
 	}()
 	time.Sleep(200 * time.Millisecond)
 
-	// The other process takes the lock exclusive, ingests the source, and
-	// downgrades the lock to shared, which it keeps for the rest of the
-	// test: it's still reading the cache DB.
-	releaseShared()
-	downgrade, _ := lockfiletest.HoldDowngradable(t, lockPath)
+	// Write the checksums file atomically: OpenIngest may be reading it.
 	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
-	backingSrc := &source.Source{Handle: "@csv_cached", Type: drivertype.SQLite}
-	require.NoError(t, it.fs.WriteIngestChecksum(it.ctx, it.src, backingSrc))
-	downgrade()
+	_, _, checksumsPath, err := it.fs.CachePaths(it.src)
+	require.NoError(t, err)
+	sum, err := checksum.ForFile(it.src.Location)
+	require.NoError(t, err)
+	tmp := checksumsPath + ".tmp"
+	require.NoError(t, checksum.WriteFile(tmp, sum, it.src.Location))
+	require.NoError(t, os.Rename(tmp, checksumsPath))
 
 	var res result
 	select {

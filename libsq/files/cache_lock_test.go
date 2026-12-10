@@ -425,7 +425,7 @@ func TestFiles_CacheLockAcquireIngest(t *testing.T) {
 			require.Equal(t, tc.wantExcl, excl)
 			require.Equal(t, tc.wantExcl, lockfiletest.HeldExclusive(t, lockPath))
 			require.True(t, lockfiletest.Held(t, lockPath))
-			unlock()
+			require.NoError(t, unlock())
 			release()
 			require.False(t, lockfiletest.Held(t, lockPath))
 		})
@@ -453,10 +453,20 @@ func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(unlock)
 
+	// Every dir so far is old enough to sweep. A new dir isn't, as another
+	// ingest may be about to lock it.
+	old := time.Now().Add(-2 * time.Minute)
+	for _, dir := range []string{staleDir, otherDir, selfDir} {
+		require.NoError(t, os.Chtimes(dir, old, old))
+	}
+	newDir := filepath.Join(priv, "new")
+	newDB := populateLeaf(t, newDir)
+
 	require.NoError(t, fs.Close())
 	require.False(t, ioz.DirExists(staleDir), "the stale private dir is removed")
 	require.True(t, ioz.FileAccessible(otherDB), "another process's private dir is left alone")
 	require.True(t, ioz.FileAccessible(selfDB), "this process's private dir is left alone")
+	require.True(t, ioz.FileAccessible(newDB), "a new private dir is left alone")
 }
 
 var _ io.Closer = (*files.Files)(nil)

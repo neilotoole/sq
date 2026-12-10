@@ -121,7 +121,13 @@ func (l Lockfile) lock(ctx context.Context, timeout time.Duration, shared bool) 
 
 	if timeout == 0 {
 		if err := l.tryLock(shared); err != nil {
-			log.Warn("Failed to acquire lock", lga.Err, err)
+			// A busy lock is expected of a single attempt, which callers
+			// such as a retry loop of their own make over and over.
+			level := slog.LevelWarn
+			if errors.Is(err, oslock.ErrBusy) {
+				level = slog.LevelDebug
+			}
+			log.Log(ctx, level, "Failed to acquire lock", lga.Err, err)
 			return l.lockErr(err)
 		}
 		lg.Depth(log, slog.LevelDebug, 2, "Acquired lock")
@@ -232,13 +238,14 @@ func (l Lockfile) unlock(shared bool) error {
 			return nil
 		}
 		// The process's last exclusive hold is gone, but shared holds
-		// remain: downgrade the lock. If that fails, the lock usually stays
-		// exclusive, which still excludes every process that the shared
-		// lock would, and a later Unlock tries again. But if the failed
-		// downgrade released the lock (see oslock.Downgrade), another
-		// process may hold it now. Then f is closed, but the lock file is
-		// left in place, as it may be the other process's, and the
-		// remaining holds hold nothing (see held.f).
+		// remain: downgrade the lock. If that fails on Windows, the lock
+		// stays exclusive, which still excludes every process that the
+		// shared lock would, and a later Unlock tries again. On Unix, a
+		// failed downgrade may have released the lock (see
+		// oslock.Downgrade), and another process may hold it now. Then f is
+		// closed, but the lock file is left in place, as it may be the
+		// other process's, and the remaining holds hold nothing (see
+		// held.f).
 		if err := downgradeFn(h.f); err != nil {
 			if errors.Is(err, oslock.ErrLost) {
 				_ = h.f.Close()
