@@ -314,6 +314,7 @@ func TestDriver_Catalogs_IndependentOfSchema(t *testing.T) {
 
 	schemas, err := s.drvr.ListSchemaMetadata(ctx, conn)
 	require.NoError(t, err)
+	require.NotEmpty(t, schemas)
 	for _, md := range schemas {
 		require.Equal(t, "SAKILA", md.Catalog, "schema %s", md.Name)
 	}

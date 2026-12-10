@@ -170,15 +170,6 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 			src.Handle, src.Type)
 	}
 
-	// A driver whose SQL can't qualify names with a catalog may still report
-	// one (MySQL's "def", Oracle's DB_NAME), so CatalogExists can succeed.
-	// Reject the catalog here, as processFlagActiveSchema does for the
-	// CATALOG.SCHEMA form; otherwise it reaches the SQL as an invalid
-	// three-part table name.
-	if src.Catalog != "" && !sqlDrvr.Dialect().Catalog {
-		return errz.Errorf("driver {%s} does not support catalog", src.Type)
-	}
-
 	// This validation open is always read-only (a pure catalog/schema
 	// existence check). mode is passed by the caller: ModeReadOnly for
 	// the implicit case, or ModeReadOnlyExplicit when the user requested
