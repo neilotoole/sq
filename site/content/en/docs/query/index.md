@@ -1208,8 +1208,7 @@ Per-driver implementation:
   collation configurations.
 - **SQL Server:** `LIKE` with `COLLATE Latin1_General_CI_AS`.
 - **SQLite:** `LIKE ... ESCAPE '|'` (SQLite's default LIKE is ASCII
-  case-insensitive; non-ASCII characters are not case-folded unless
-  the ICU extension is loaded).
+  case-insensitive; non-ASCII characters are not case-folded).
 - **ClickHouse:** native `positionCaseInsensitive()`.
 
 An empty pattern matches every non-NULL row, consistent across
@@ -1304,8 +1303,8 @@ need portable literal-substring matching.
 so on SQLite `like` behaves the same as [`ilike`](#ilike) for ASCII
 input. This matches SQLite's standard semantics rather than
 overriding them globally via `PRAGMA case_sensitive_like`.
-Non-ASCII characters are not case-folded unless the ICU extension is
-loaded — same caveat as [`icontains`](#icontains).
+Non-ASCII characters are not case-folded, the same caveat as
+[`icontains`](#icontains).
 
 No `ESCAPE '|'` clause is emitted on any driver, so `|` is a literal
 character in the pattern. Other engine-default escape semantics remain
