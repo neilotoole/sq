@@ -79,11 +79,19 @@ func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Ta
 // TABLE LIKE, which copies fromTable's columns, constraints, comments and
 // table properties. If copyData is true, it then copies the rows with
 // INSERT ... SELECT, and returns the count of rows copied. If the INSERT
-// fails, CopyTable drops toTable, which it created.
+// fails, CopyTable drops toTable, which it created. If CREATE TABLE fails
+// without the server rejecting it, CopyTable drops nothing, and its error
+// says that the table may have been created.
 func (d *driveri) CopyTable(ctx context.Context, db sqlz.DB, fromTable, toTable tablefq.T, copyData bool,
 ) (int64, error) {
 	stmt := "CREATE TABLE " + tblfmt(toTable) + " LIKE " + tblfmt(fromTable)
 	if _, err := db.ExecContext(ctx, stmt); err != nil {
+		// Unless the server rejected the statement, CopyTable can't know
+		// whether it created toTable, so it drops nothing, and says so.
+		if classifyExecErr(err, true) != driver.ExecErrRejected {
+			return 0, errz.Wrapf(errw(err), "create table %s: the table may have been created by this command",
+				toTable.Table)
+		}
 		return 0, errw(err)
 	}
 	if !copyData {

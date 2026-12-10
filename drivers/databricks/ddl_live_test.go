@@ -174,6 +174,22 @@ func TestLive_CopyTable(t *testing.T) {
 		require.False(t, ok, "the failed copy's destination is dropped")
 	})
 
+	t.Run("insert_fails_identity", func(t *testing.T) {
+		// CREATE TABLE LIKE copies the GENERATED ALWAYS AS IDENTITY column,
+		// into which INSERT ... SELECT * can't write, so the server fails
+		// the INSERT.
+		execAll(t, ctx, db,
+			"CREATE TABLE src_ident (id BIGINT GENERATED ALWAYS AS IDENTITY, name STRING)",
+			"INSERT INTO src_ident (name) VALUES ('a'), ('b')",
+		)
+		_, err := drvr.CopyTable(ctx, db, tablefq.New("src_ident"), tablefq.New("copy_ident"), true)
+		require.Error(t, err)
+		require.Contains(t, dbxfixture.Redact(err).Error(), "DELTA_IDENTITY_COLUMNS_EXPLICIT_INSERT_NOT_SUPPORTED")
+		ok, err := drvr.TableExists(ctx, db, "copy_ident")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.False(t, ok, "the failed copy's destination is dropped")
+	})
+
 	t.Run("create_fails_view", func(t *testing.T) {
 		// CREATE TABLE LIKE doesn't accept a view as its source.
 		_, err := drvr.CopyTable(ctx, db, tablefq.New("src_view"), tablefq.New("copy_view"), true)
@@ -260,7 +276,7 @@ func TestLive_AlterTable(t *testing.T) {
 
 	err = drvr.AlterTableRenameColumn(ctx, db, "alt2", "a", "a2")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "DELTA_UNSUPPORTED_RENAME_COLUMN")
+	require.Contains(t, dbxfixture.Redact(err).Error(), "DELTA_UNSUPPORTED_RENAME_COLUMN")
 
 	require.NoError(t, dbxfixture.Redact(drvr.DropTable(ctx, db, tablefq.New("alt2"), false)))
 	ok, err = drvr.TableExists(ctx, db, "alt2")
@@ -269,5 +285,5 @@ func TestLive_AlterTable(t *testing.T) {
 	require.NoError(t, dbxfixture.Redact(drvr.DropTable(ctx, db, tablefq.New("alt2"), true)))
 	err = drvr.DropTable(ctx, db, tablefq.New("alt2"), false)
 	require.Error(t, err)
-	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", dbxfixture.Redact(err))
 }

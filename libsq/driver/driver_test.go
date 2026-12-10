@@ -43,6 +43,9 @@ func TestDriver_DropTable(t *testing.T) {
 			tblName := stringz.UniqTableName(sakila.TblActor)
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Copy a table that we can play with. dropAfter=true registers
 			// a safety-net ifExists drop at creation time, so the table is
@@ -183,6 +186,9 @@ func TestDriver_CopyTable(t *testing.T) {
 				"fromTable should have ActorCount rows beforehand")
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Each block scopes its own toTable so that t.Cleanup's closure
 			// captures the correct name even if a later block reassigns. The
@@ -272,6 +278,9 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
@@ -348,6 +357,9 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			tblDef.PKColName = "id"
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err, "CreateTable must escape the delimiter in %q", weird)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
@@ -406,6 +418,9 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 			tblDef.PKColName = "id"
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
@@ -934,6 +949,9 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 			const wantCol, wantKind = "col_int", kind.Int
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
@@ -989,6 +1007,9 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Make a copy of the table to play with. dropAfter=true registers
 			// an ifExists drop for the original name, which is a no-op after
@@ -1025,6 +1046,9 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 			newName := "given_name"
 
 			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)

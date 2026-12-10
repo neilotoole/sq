@@ -173,18 +173,38 @@ func TestCopyTable_InsertFails(t *testing.T) {
 }
 
 // TestCopyTable_CreateFails checks that when CREATE TABLE LIKE fails,
-// CopyTable drops nothing: it didn't create the destination.
+// CopyTable drops nothing. If the server rejected the statement, it created
+// nothing. Otherwise (a cancellation, or a failure with no server verdict),
+// the error says that the table may have been created.
 func TestCopyTable_CreateFails(t *testing.T) {
-	errCreate := errors.New("create failed")
-	db := &fakeExecDB{errFor: func(q string) error {
-		if strings.HasPrefix(q, "CREATE") {
-			return errCreate
-		}
-		return nil
-	}}
-	_, err := (&driveri{}).CopyTable(context.Background(), db, tablefq.New("src"), tablefq.New("dst"), true)
-	require.ErrorIs(t, err, errCreate)
-	require.Equal(t, []string{"CREATE TABLE `dst` LIKE `src`"}, db.stmts)
+	const mayHave = "the table may have been created by this command"
+	testCases := []struct {
+		name        string
+		err         error
+		wantMayHave bool
+	}{
+		{name: "rejected", err: &fakeExecError{msg: failedStateMsg, sqlState: "42P07"}},
+		{name: "canceled", err: context.Canceled, wantMayHave: true},
+		{name: "unknown", err: errors.New("connection reset"), wantMayHave: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &fakeExecDB{errFor: func(q string) error {
+				if strings.HasPrefix(q, "CREATE") {
+					return tc.err
+				}
+				return nil
+			}}
+			_, err := (&driveri{}).CopyTable(context.Background(), db, tablefq.New("src"), tablefq.New("dst"), true)
+			require.ErrorIs(t, err, tc.err)
+			require.Equal(t, []string{"CREATE TABLE `dst` LIKE `src`"}, db.stmts, "nothing is dropped")
+			if tc.wantMayHave {
+				require.Contains(t, err.Error(), "create table dst: "+mayHave)
+			} else {
+				require.NotContains(t, err.Error(), mayHave)
+			}
+		})
+	}
 }
 
 func TestDDLStatements(t *testing.T) {
