@@ -10,4 +10,7 @@ Vulnerabilities are only addressed for
 
 ## Reporting a Vulnerability
 
-Open a GitHub [issue](https://github.com/neilotoole/sq/issues/new).
+Report vulnerabilities privately, using GitHub's
+[Report a vulnerability](https://github.com/neilotoole/sq/security/advisories/new) form.
+
+Do not open a public issue, discussion, or pull request for a vulnerability.

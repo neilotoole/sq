@@ -97,9 +97,16 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 
 - Name your branch per [AGENTS.md: Git branch naming](./AGENTS.md#git-branch-naming).
 - Merge the latest `master` into your branch: `git merge origin/master`.
+- Add tests for any new functionality or bug fix (see [Tests](#tests)).
 - Run `make all`.
 - If the PR adds a **new driver type**, complete the
   [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist) (sq.io and `skills/sq/`).
+
+### Tests
+
+New functionality and bug fixes should come with automated tests in the existing Go
+test suite, next to the code they cover. A bug fix should include a test that fails
+without the fix. For test conventions, see [AGENTS.md: Testing](./AGENTS.md#testing).
 
 ### CI
 
