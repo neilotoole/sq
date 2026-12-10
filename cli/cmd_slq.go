@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -209,18 +210,36 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	execErr := libsq.ExecSLQ(ctx, qc, slq, inserter)
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if execErr != nil {
-		return errz.Wrapf(execErr, "insert %s.%s failed", destSrc.Handle, destTbl)
-	}
-
-	if waitErr != nil {
-		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if err = joinWriterErr(execErr, waitErr); err != nil {
+		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
 		lga.Count, affected, lga.Elapsed, elapsed)
 
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
+}
+
+// joinWriterErr returns the error of an --insert: srcErr, the error from
+// reading the source, followed by waitErr, the outcome that the writer's
+// Wait reports. The read can return an error that the writer reported, so
+// each of waitErr's errors that srcErr already holds is omitted. Either arg
+// may be nil.
+func joinWriterErr(srcErr, waitErr error) error {
+	if waitErr == nil {
+		return srcErr
+	}
+	if srcErr == nil {
+		return waitErr
+	}
+
+	errs := []error{srcErr}
+	for _, err := range errz.Errors(waitErr) {
+		if !errors.Is(srcErr, err) {
+			errs = append(errs, err)
+		}
+	}
+	return errz.Combine(errs...)
 }
 
 // newInsertDestOpener returns destSrc's driver, and the func that an

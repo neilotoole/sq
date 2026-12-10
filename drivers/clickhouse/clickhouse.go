@@ -235,6 +235,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Ops:                       dialect.DefaultOps(),
 		Joins:                     jointype.All(),
 		IsRowsAffectedUnsupported: true,
+		// clickhouse-go's transactions do nothing, and NewBatchInsert
+		// writes over its own native connection.
+		TxSupport: dialect.TxNoOp,
 	}
 }
 

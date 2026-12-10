@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -85,7 +86,7 @@ func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	// The hook stops Open before it reaches the stub's SQLDriver, should
+	// The hook stops Open before it reaches the stub's batch insert, should
 	// Open only get a connection after the cancel (the bug this test catches).
 	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) error {
 		return ctx.Err()
@@ -161,6 +162,9 @@ type writableSQLDriver struct {
 
 func (writableSQLDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
 
+// Dialect returns a dialect with full transactions, the zero TxSupport.
+func (writableSQLDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
+
 // cancelAfterInsertDriver is a driver.SQLDriver whose BatchInsert, once its
 // record channel is closed, inserts one row and then cancels the DBWriter's
 // ctx before reporting completion.
@@ -170,6 +174,8 @@ type cancelAfterInsertDriver struct {
 }
 
 func (cancelAfterInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+func (cancelAfterInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
 func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, db sqlz.DB,
 	_ *source.Source, _ string, _ []string,
@@ -224,6 +230,8 @@ type failingBatchInsertDriver struct {
 }
 
 func (failingBatchInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+func (failingBatchInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
 func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.DB,
 	*source.Source, string, []string,
