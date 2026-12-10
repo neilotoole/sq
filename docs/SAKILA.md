@@ -53,7 +53,7 @@ test code. It defines:
 
 - **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`,
   `@sakila_duck`, `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`,
-  `@sakila_ch`, `@sakila_or`, `@sakila_rq`, plus the document handles `@sakila_xlsx`,
+  `@sakila_ch`, `@sakila_or`, `@sakila_rq`, `@sakila_dbx`, plus the document handles `@sakila_xlsx`,
   `@sakila_csv_actor`, `@sakila_tsv_actor`, and their variants. The engine
   **version** is a property of the image the source points at, not of the
   handle (see gh #958). MySQL and MariaDB are separate engines with separate
@@ -80,7 +80,7 @@ handle to a location:
 - **Embedded** handles resolve to a fixture path under the repo (e.g.
   `sqlite3://.../drivers/sqlite3/testdata/sakila.db`).
 - **External** handles resolve to an envar that carries the DSN:
-  `SQ_TEST_SRC__SAKILA_PG`, `_MY`, `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`. When the envar
+  `SQ_TEST_SRC__SAKILA_PG`, `_MY`, `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`, `_DBX`. When the envar
   is unset, that source is simply unavailable and its tests skip.
 
 ## The engine matrix
@@ -100,6 +100,9 @@ scripts, so they never drift.
 | clickhouse | `SQ_TEST_SRC__SAKILA_CH`    | 9000 | latest, 26.11, 26.8, 26.3, 25.8               |
 | oracle     | `SQ_TEST_SRC__SAKILA_OR`    | 1521 | latest, 23, 21                                |
 | rqlite     | `SQ_TEST_SRC__SAKILA_RQ`    | 4001 | latest, 10                                    |
+
+Databricks (`SQ_TEST_SRC__SAKILA_DBX`) is not in the manifest: it is hosted, not a container. See
+[Databricks](#databricks).
 
 The `mariadb` tags are MariaDB 12.x, 11.8 and 10.11. Its image listens on 3306 like `mysql`'s,
 and is published on host port 3307 (`container_port` in the manifest), so both can run at once.
@@ -171,10 +174,16 @@ Databricks is hosted only, so there is no `sakiladb/databricks` image. Instead,
 in a Databricks workspace, through the Statement Execution and Unity Catalog REST APIs. It never
 uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it is tested against.
 
-- **Opt-in:** set `SQ_TEST_SRC__SAKILA_DBX` to sq's Databricks location, for example
-  `databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`. Unset or blank, the Databricks
-  tests skip; set but malformed, they fail, without printing the token. Run them with
-  `go test -count=1 ./drivers/databricks/...`: a cached result never contacts the workspace.
+- **Local workflow:** pin a catalog so the copy is built once and reused. Set
+  `SQ_TEST_SRC__SAKILA_DBX` to sq's Databricks location with `?catalog=sq_test_dev_<name>`, for
+  example
+  `databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>?catalog=sq_test_dev_<name>`. The
+  first run builds the copy; later runs reuse it (see Pinned copies below). Tests that write
+  never use the pinned copy: they build a throwaway run catalog.
+- **Opt-in:** `SQ_TEST_SRC__SAKILA_DBX` holds sq's Databricks location. Unset or blank, the
+  Databricks tests skip; set but malformed, they fail, without printing the token. Run them with
+  `go test -count=1 ./drivers/databricks/...`: a cached result never contacts the workspace. The
+  shared suites (`./libsq/...`, `./cli/...`) pick up `@sakila_dbx` from the same envar.
 - **One copy per `go test` invocation:** the first test process that needs Sakila builds catalog
   `sq_test_run_<host>_<runid>`, schema `sakila`; the invocation's other processes reuse it. A build
   takes about 15 to 40 seconds. A run catalog whose build fails stays marked as building, so the

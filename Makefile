@@ -141,8 +141,10 @@ install: ## Build and install sq into the Go bin dir (GOBIN/GOPATH/bin).
 deps: ## Install dev dependencies: bun packages (dprint, biome) + Go modules.
 	@# bun provides the formatting/lint tooling used by fmt, lint, and the site.
 	@bun install --frozen-lockfile
-	@# Pre-fetch Go module deps; go build/test would fetch them lazily otherwise.
-	@go mod download
+	@# Pre-fetch Go module deps (including test-only ones); go build/test would
+	@# fetch them lazily otherwise. Unlike go mod download, this pulls only
+	@# what the build graph needs, not every module in go.sum.
+	@go list -deps -test ./... > /dev/null
 
 .PHONY: init
 init: deps ## One-time clone setup: install deps and activate the git hooks.

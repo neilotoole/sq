@@ -11,15 +11,28 @@ name: DB integration (Databricks)
 # SQ_TEST_SRC__SAKILA_DBX, in sq's databricks:// form with no query string.
 # Fork PRs and Dependabot PRs get no Actions secrets, so the job is skipped
 # for them rather than run without credentials.
+#
+# Trigger parity with the other engines: the same PR paths as db-pr.yml's
+# machinery trigger, the weekly run (db-scheduled.yml) and the release gate
+# (main.yml's db-release-databricks) call this workflow.
 
 on:
   schedule:
     - cron: "30 4 * * *" # Nightly, 04:30 UTC.
   workflow_dispatch:
+  # Reusable workflows get no secrets unless the caller passes them.
+  workflow_call:
+    secrets:
+      SQ_TEST_SRC__SAKILA_DBX:
+        required: true
   pull_request:
     paths:
       - "drivers/databricks/**"
-      - ".github/workflows/db-databricks.yml"
+      - ".github/workflows/db-*.yml"
+      - ".github/sakila-db.json"
+      - "scripts/*db-matrix*"
+      - "go.mod"
+      - "go.sum"
       # Fixture dependencies that only this workflow exercises against a
       # live workspace.
       - "libsq/core/ioz/lockfile/**"
@@ -41,6 +54,9 @@ jobs:
     runs-on: ubuntu-24.04
     # Larger than the sum of the step timeouts, so that a slow step cannot
     # pre-empt the teardown step.
+    #
+    # Provisional: about twice the local run of the shared suites (roughly
+    # 12 minutes), pending a measurement of the first CI run.
     timeout-minutes: 50
     env:
       CATALOG: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
@@ -103,7 +119,29 @@ jobs:
         timeout-minutes: 27
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}?catalog=${{ env.CATALOG }}
-        run: go test -count=1 -timeout 25m ./drivers/databricks/...
+          BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
+        run: |
+          # The shared suites run against the workspace too. test.json holds
+          # test output, so it is never printed or uploaded: only test names
+          # and actions are. The -timeout value is provisional, about twice
+          # the local run, pending a measurement of the first CI run.
+          set +e
+          go test -json -count=1 -timeout 25m -tags "$BUILD_TAGS" \
+            ./drivers/databricks/... ./libsq/... ./cli/... > test.json
+          rc=$?
+          set -e
+          jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' test.json || true
+          # A parent passes when all its children skip, so also require
+          # named leaves to have passed.
+          arc=0
+          scripts/assert-go-test-leaves.sh test.json \
+            drivers/databricks:TestDriverSmoke \
+            'cli:TestCmdSLQ_Join_cross_source/origin_@sakila_dbx/dest_@sakila_dbx' \
+            'libsq/driver:TestGrip_SourceMetadata/@sakila_dbx' \
+            'cli:TestCmdTblCopy/@sakila_dbx' || arc=$?
+          if [ "$rc" -ne 0 ]; then echo "::error::go test exited $rc"; fi
+          if [ "$arc" -ne 0 ]; then echo "::error::a named leaf test did not pass"; fi
+          [ "$rc" -eq 0 ] && [ "$arc" -eq 0 ]
 
       - name: Drop this run's catalog
         # Always, once the secret is valid: an invalid one is never sent.
