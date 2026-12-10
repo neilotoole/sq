@@ -13,9 +13,10 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
-- Touch `drivers/`, `libsq/files/` or `libsq/core/ioz/lockfile/` and the PR also runs the full
-  Windows suite, about eight minutes. File handling is where Windows-only bugs have slipped past
-  the smoke suite, and the smoke suite doesn't run the file-locking tests at all.
+- Touch `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
+  (`cli/complete*`) or `.github/workflows/main.yml` and the PR also runs the full Windows suite,
+  about eight minutes. File handling is where Windows-only bugs have slipped past the smoke suite,
+  and the smoke suite doesn't run the file-locking tests at all.
 - Every night the full suite runs against every SQL engine at both version bookends; every
   week against every supported version.
 - A `v*` tag runs everything, including every engine at every version, and only then publishes

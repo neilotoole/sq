@@ -213,14 +213,23 @@ func TestLockfile_Unlock_removesFile(t *testing.T) {
 // PID reused after the holder crashed, or a file written by an older sq) is
 // not treated as held.
 func TestLockfile_Lock_ignoresPIDInFile(t *testing.T) {
-	lf, fp := newLockfile(t)
-	require.NoError(t, os.WriteFile(fp, fmt.Appendf(nil, "%d\n", os.Getppid()), 0o600))
+	testCases := map[string]string{
+		"lf":     "%d\n",
+		"crlf":   "%d\r\n",
+		"no_eol": "%d",
+	}
+	for name, format := range testCases {
+		t.Run(name, func(t *testing.T) {
+			lf, fp := newLockfile(t)
+			require.NoError(t, os.WriteFile(fp, fmt.Appendf(nil, format, os.Getppid()), 0o600))
 
-	require.NoError(t, lf.Lock(context.Background(), 0))
-	b, err := os.ReadFile(fp)
-	require.NoError(t, err)
-	require.Equal(t, strconv.Itoa(os.Getpid())+"\n", string(b), "a stale PID is overwritten")
-	require.NoError(t, lf.Unlock())
+			require.NoError(t, lf.Lock(context.Background(), 0))
+			b, err := os.ReadFile(fp)
+			require.NoError(t, err)
+			require.Equal(t, strconv.Itoa(os.Getpid())+"\n", string(b), "a stale PID is overwritten")
+			require.NoError(t, lf.Unlock())
+		})
+	}
 }
 
 // TestLockfile_Lock_otherContentKept verifies that Lock doesn't overwrite a
@@ -239,6 +248,9 @@ func TestLockfile_Lock_otherContentKept(t *testing.T) {
 		"only_newline":    "\n",
 		"newlines":        "\n\n",
 		"spaces":          "  \n",
+		"pid_two_lines":   "42\n\n",
+		"leading_space":   " 42\n",
+		"trailing_space":  "42 \n",
 	}
 	for name, content := range testCases {
 		t.Run(name, func(t *testing.T) {

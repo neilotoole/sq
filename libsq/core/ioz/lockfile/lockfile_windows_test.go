@@ -29,15 +29,29 @@ func TestLockfile_Lock_sharingViolation(t *testing.T) {
 	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil,
 		windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	require.NoError(t, err)
-	time.AfterFunc(200*time.Millisecond, func() { _ = windows.CloseHandle(h) })
+	closed := false
+	closeHandle := func() {
+		if !closed {
+			closed = true
+			_ = windows.CloseHandle(h)
+		}
+	}
+	t.Cleanup(closeHandle)
 
+	// The first open fails against the unshared handle. The handle is then
+	// closed, so Lock's retry succeeds.
 	var opens int
 	t.Cleanup(lockfile.SetOpenFn(func(path string) (*os.File, error) {
 		opens++
-		return lockfile.DefaultOpen(path)
+		f, err := lockfile.DefaultOpen(path)
+		if opens == 1 {
+			require.ErrorIs(t, err, windows.ERROR_SHARING_VIOLATION)
+			closeHandle()
+		}
+		return f, err
 	}))
 
 	require.NoError(t, lf.Lock(context.Background(), 10*time.Second))
-	require.GreaterOrEqual(t, opens, 2, "the first open must have failed and been retried")
+	require.Equal(t, 2, opens, "the first open must have failed and been retried")
 	require.NoError(t, lf.Unlock())
 }
