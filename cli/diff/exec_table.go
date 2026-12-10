@@ -36,6 +36,13 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs []*diffdoc.Differ
 	)
 
+	concurrency := cfg.Concurrency
+	if elems.Data {
+		if concurrency, err = dataConcurrency(concurrency, src1, src2); err != nil {
+			return false, err
+		}
+	}
+
 	listed := tableListingPair(cfg, src1, table1, src2, table2)
 
 	// Without a data diff, nothing queries the tables, so check here that the
@@ -83,7 +90,7 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs = append(differs, differ)
 	}
 
-	return diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
+	return diffdoc.Execute(ctx, ru.Out, concurrency, differs)
 }
 
 // tableListingPair returns what src1's metadata says about table1, and what
