@@ -172,7 +172,7 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 // CachedBackingSourceOnDisk is like CachedBackingSourceFor, except that for a
 // remote source, it checks the cache against the source's download already
 // on disk, without contacting the server, or starting a download. So it
-// doesn't take the download lock (see downloadLockAcquire). A remote source
+// doesn't take the download lock (see DownloadLockAcquire). A remote source
 // has no cached backing source if it hasn't been downloaded; or if this
 // process has started a download of it that is in progress, or failed, or
 // isn't written to disk (see streamOnDisk); or if another process replaces
@@ -442,7 +442,7 @@ const cacheLockName = "pid.lock"
 
 // downloadDirName is the name of the dir, in a source's cache dir, that
 // holds the source's downloads. It has its own cache lock: see
-// downloadLockAcquire.
+// DownloadLockAcquire.
 const downloadDirName = "download"
 
 // privateDirName is the name of the dir, in the cache dir, that holds the

@@ -457,37 +457,63 @@ func TestGrips_OpenIngest_remoteTwiceInProcess(t *testing.T) {
 	}
 }
 
-// TestGrips_OpenIngest_noCacheRemoteHoldsSourceLock verifies that an ingest
-// of a remote source with the cache disabled holds the lock of the source's
-// cache dir shared while it reads the source's download, which is in that
-// dir, so that clearing the cache in another process doesn't delete the
-// download under it.
-func TestGrips_OpenIngest_noCacheRemoteHoldsSourceLock(t *testing.T) {
+// TestGrips_OpenIngest_noCacheRemoteHoldsSourceLocks verifies that an ingest
+// of a remote source with the cache disabled holds, for the whole ingest,
+// the lock of the source's cache dir shared, and the source's download lock.
+// The ingest reads the source's download, which is in that dir. The shared
+// lock keeps another process from clearing it. The download lock keeps
+// another such ingest, which also holds the cache lock only shared, from
+// replacing the download while this one reads it. The locks are held whether
+// the ingest reads the download from a stream, as the first ingest here
+// does, or from the download on disk, as the second does.
+func TestGrips_OpenIngest_noCacheRemoteHoldsSourceLocks(t *testing.T) {
+	var requests atomic.Int32
 	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
 		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Cache-Control", "max-age=300")
 		_, _ = w.Write([]byte("a,b\n1,2\n"))
 	}))
 	t.Cleanup(srvr.Close)
+	cacheDir := tu.TempDir(t, "cache")
 
-	it := newIngestTester(t)
-	src := remoteSource(srvr.URL)
-	leafDir, err := it.fs.CacheDirFor(src)
-	require.NoError(t, err)
-	lockPath := filepath.Join(leafDir, "pid.lock")
+	// Each ingest has its own Files, as another sq process would.
+	for i, readsFrom := range []string{"stream", "file"} {
+		ctx, fs, gs, err := newRemoteIngester(cacheDir, tu.TempDir(t, "temp_"+readsFrom))
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			require.NoError(t, gs.Close())
+			require.NoError(t, fs.Close())
+		})
+		src := remoteSource(srvr.URL)
+		leafDir, err := fs.CacheDirFor(src)
+		require.NoError(t, err)
+		leafLock := filepath.Join(leafDir, "pid.lock")
+		dlLock := filepath.Join(leafDir, "download", "pid.lock")
 
-	var held, heldExcl bool
-	ingest := readingIngestFn(it.fs, src)
-	g, err := it.gs.OpenIngest(it.ctx, src, false, func(ctx context.Context, dest driver.Grip) error {
-		err := ingest(ctx, dest)
-		held = lockfiletest.Held(t, lockPath)
-		heldExcl = lockfiletest.HeldExclusive(t, lockPath)
-		return err
-	})
-	require.NoError(t, err)
-	require.True(t, held, "the ingest holds the source's cache lock")
-	require.False(t, heldExcl, "the ingest holds the source's cache lock shared")
-	require.False(t, lockfiletest.Held(t, lockPath), "the lock is released after the ingest")
-	require.NoError(t, g.Close())
+		var leafHeld, leafHeldExcl bool
+		ingest := readingIngestFn(fs, src)
+		g, err := gs.OpenIngest(ctx, src, false, func(ctx context.Context, dest driver.Grip) error {
+			if err := ingest(ctx, dest); err != nil {
+				return err
+			}
+			leafHeld = lockfiletest.Held(t, leafLock)
+			leafHeldExcl = lockfiletest.HeldExclusive(t, leafLock)
+			// The source has been read to the end, so a download of it has
+			// completed, and has released its own hold on the download
+			// lock. The ingest's hold remains.
+			require.Never(t, func() bool { return !lockfiletest.HeldExclusive(t, dlLock) },
+				150*time.Millisecond, 10*time.Millisecond, "the ingest holds the download lock")
+			return nil
+		})
+		require.NoError(t, err, readsFrom)
+		require.True(t, leafHeld, "the ingest holds the source's cache lock")
+		require.False(t, leafHeldExcl, "the ingest holds the source's cache lock shared")
+		require.False(t, lockfiletest.Held(t, leafLock), "the cache lock is released after the ingest")
+		require.False(t, lockfiletest.Held(t, dlLock), "the download lock is released after the ingest")
+		require.NoError(t, g.Close())
+		require.Equal(t, int32(1), requests.Load(), "ingest %d reads from the %s", i, readsFrom)
+	}
 }
 
 // TestGrips_OpenIngest_staleWhileOpenInProcess verifies that OpenIngest

@@ -5,6 +5,7 @@ package files
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -203,19 +204,26 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		// src's ingest cache, which another process wrote, having checked it
 		// against that process's download (see CachedBackingSourceOnDisk).
 		// The downloader can't be asked for the file: it only knows of its
-		// cache once it has been asked for the download. Hold the download
-		// lock, so that a download in another process doesn't replace the
-		// file just as it's examined.
+		// cache once it has been asked for the download.
 		defer fs.mu.Unlock()
-		var unlock func()
-		if unlock, err = fs.downloadLockAcquire(ctx, src); err != nil {
-			return 0, err
-		}
-		defer unlock()
-
 		if _, dlFile, err = fs.downloadPaths(src); err != nil {
 			return 0, err
 		}
+		if size, err = ioz.Filesize(dlFile); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return size, err
+		}
+
+		// The file isn't there. A download in another process may be putting
+		// a new one in place, which takes two renames: wait for it, by
+		// taking the download lock, and look again. The lock isn't taken
+		// for the first look: that would wait for any download of src in
+		// another process to complete, and fail if it took too long, when
+		// the size of the download on disk is there to be had.
+		var unlock func()
+		if unlock, err = fs.DownloadLockAcquire(ctx, src); err != nil {
+			return 0, err
+		}
+		defer unlock()
 
 		return ioz.Filesize(dlFile)
 

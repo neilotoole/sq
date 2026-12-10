@@ -387,7 +387,9 @@ func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache 
 }
 
 // openIngestGripNoCache ingests src into a private cache DB, which is removed
-// when the returned Grip is closed.
+// when the returned Grip is closed. While a remote source is ingested, the
+// lock of the source's cache dir is held shared, and the source's download
+// lock is held, as the ingest reads the source's download.
 func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 	ingestFn func(ctx context.Context, destGrip Grip) error,
 ) (Grip, error) {
@@ -407,6 +409,18 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 			return nil, err
 		}
 		defer runlock()
+
+		// The shared lock doesn't keep out another ingest of src with the
+		// cache disabled, which could download src again, and replace the
+		// download while this ingest reads it: on Windows it couldn't, and
+		// would fail. So hold the download lock too, for the whole ingest.
+		// (An ingest into the ingest cache holds the cache lock exclusive,
+		// which keeps every other ingest of src out.)
+		dlUnlock, err := gs.files.DownloadLockAcquire(ctx, src)
+		if err != nil {
+			return nil, err
+		}
+		defer dlUnlock()
 	}
 
 	// Hold the private dir's lock until the grip is closed, so that clearing

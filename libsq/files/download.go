@@ -70,7 +70,7 @@ Contrast with http.request.timeout.`,
 //     treat src as still downloading until the stream completes, and the
 //     download is on disk: see streamOnDisk.
 //   - Otherwise a downloader is consulted, under the download lock (see
-//     downloadLockAcquire). If checkFresh is false and the file is already
+//     DownloadLockAcquire). If checkFresh is false and the file is already
 //     cached on disk, that path is returned (but is not added to
 //     downloadedFiles). Otherwise the downloader either returns an
 //     already-cached file path (which is added to downloadedFiles) or starts a
@@ -98,7 +98,7 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		return "", dlStream, nil
 	}
 
-	unlock, err := fs.downloadLockAcquire(ctx, src)
+	unlock, err := fs.DownloadLockAcquire(ctx, src)
 	if err != nil {
 		return "", nil, err
 	}
@@ -143,17 +143,22 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 	}
 }
 
-// downloadLockAcquire acquires the cache lock of the download dir in src's
-// cache dir, exclusive, honoring [OptCacheLockTimeout]. It's held while the
-// downloader reads or writes the download dir, and for as long as a
-// download is in progress, so that clearing the cache doesn't delete a
-// download in another sq process while it's written, and so that two sq
-// processes don't write the same download at once. The download dir has a
-// lock of its own, rather than sharing the lock of src's cache dir, because
-// an ingest of src, which holds that lock exclusive, can start while the
-// download is still in progress. The caller must invoke the returned unlock
-// func.
-func (fs *Files) downloadLockAcquire(ctx context.Context, src *source.Source) (unlock func(), err error) {
+// DownloadLockAcquire acquires the download lock of src, a remote source:
+// the cache lock of the download dir in src's cache dir, exclusive, honoring
+// [OptCacheLockTimeout]. It's held while the downloader reads or writes the
+// download dir, and for as long as a download is in progress, so that
+// clearing the cache doesn't delete a download in another sq process while
+// it's written, and so that two sq processes don't write the same download
+// at once. The download dir has a lock of its own, rather than sharing the
+// lock of src's cache dir, because an ingest of src, which holds that lock
+// exclusive, can start while the download is still in progress.
+//
+// An ingest that holds the lock of src's cache dir only shared, as an ingest
+// with the ingest cache disabled does, holds the download lock for the whole
+// ingest: see driver.Grips.OpenIngest. The lock is a process-level lock (see
+// package lockfile), so the downloads that the holder itself starts aren't
+// kept out. The caller must invoke the returned unlock func.
+func (fs *Files) DownloadLockAcquire(ctx context.Context, src *source.Source) (unlock func(), err error) {
 	cacheDir, err := fs.CacheDirFor(src)
 	if err != nil {
 		return nil, err
@@ -162,7 +167,7 @@ func (fs *Files) downloadLockAcquire(ctx context.Context, src *source.Source) (u
 }
 
 // unlockWhenFilled invokes unlock, which releases the download lock (see
-// downloadLockAcquire), once stream's download completes or fails, or its
+// DownloadLockAcquire), once stream's download completes or fails, or its
 // readers are all closed, which ends the download, or when fs is closed,
 // whichever happens first.
 func (fs *Files) unlockWhenFilled(stream *streamcache.Stream, unlock func()) {

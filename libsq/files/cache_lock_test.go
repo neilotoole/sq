@@ -140,21 +140,45 @@ func TestFiles_downloadLock_otherProcess(t *testing.T) {
 	require.Equal(t, body, string(got))
 }
 
-// TestFiles_downloadLock_Filesize verifies that Filesize, which consults the
-// downloader, takes the download lock.
+// TestFiles_downloadLock_Filesize verifies how Filesize uses the download
+// lock, for a remote source that this process hasn't downloaded. If the
+// source's download isn't on disk, Filesize takes the lock before it looks
+// again, as a download in another process may be putting the file in place.
+// If the download is on disk, Filesize gets its size without the lock, so
+// that it doesn't wait for a download in another process.
 func TestFiles_downloadLock_Filesize(t *testing.T) {
-	srvr := newCSVServer(t, "a,b,c\n")
+	const body = "a,b,c\n1,2,3\n"
+	srvr := newCSVServer(t, body)
 
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	ctx = options.NewContext(ctx, options.Options{files.OptCacheLockTimeout.Key(): "25ms"})
 
 	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
-	lockfiletest.Hold(t, downloadLockPath(t, fs, src))
+	release := lockfiletest.Hold(t, downloadLockPath(t, fs, src))
 
 	_, err := fs.Filesize(ctx, src)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "download: acquire cache lock")
+
+	// Another process, with the same cache dir, downloads the source. Then
+	// a process holds the download lock again, as while it downloads the
+	// source once more.
+	release()
+	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
+	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
+	r, err := fs2.NewReader(ctx2, src, false)
+	require.NoError(t, err)
+	_, err = readAllAndClose(t, r)
+	require.NoError(t, err)
+	lockPath := downloadLockPath(t, fs, src)
+	require.Eventually(t, func() bool { return !lockfiletest.Held(t, lockPath) },
+		5*time.Second, 10*time.Millisecond)
+	lockfiletest.Hold(t, lockPath)
+
+	size, err := fs.Filesize(ctx, src)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(body)), size)
 }
 
 // populateDownload creates a fake download body in leafDir's download dir,
