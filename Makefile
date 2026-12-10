@@ -47,7 +47,7 @@ endif
 # CGO build tags for the SQLite features sq turns on (vtable, FTS5, stat4, math
 # functions). JSON and the introspection pragmas are built into SQLite and need
 # no tag. The same SQLite tags are in the CI workflows' BUILD_TAGS envar, the
-# per-platform goreleaser configs and the go install line in README.md and
+# per-platform goreleaser configs and the go install lines in README.md and
 # site/content/en/docs/install.md, so that SQLite behaves the same in local
 # builds, CI and release builds. To change this list, update every tag list that
 # `git grep sqlite_fts5` finds. sqlite_icu is left out on purpose: it adds a
