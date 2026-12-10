@@ -287,3 +287,30 @@ func TestLive_AlterTable(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", dbxfixture.Redact(err))
 }
+
+// TestLive_BatchSize checks that a 25,001-row, 4-column insert through the
+// driver's batch inserter writes every row, and that the batch size is the
+// probed 10,000 placeholders.
+func TestLive_BatchSize(t *testing.T) {
+	th, grip, db := scratchGrip(t)
+	drvr := grip.SQLDriver()
+	require.Equal(t, 10000, drvr.Dialect().MaxBatchValues)
+
+	execAll(t, th.Context, db, "CREATE TABLE bs (id BIGINT, a STRING, b DECIMAL(10,2), c BOOLEAN)")
+	conn, err := db.(*sql.DB).Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	const numRows = 25001
+	bi, err := drvr.NewBatchInsert(th.Context, "batch size", conn, grip.Source(), "bs", []string{"id", "a", "b", "c"})
+	require.NoError(t, dbxfixture.Redact(err))
+	for i := range numRows {
+		rec := []any{int64(i), "row", "1.50", i%2 == 0}
+		require.NoError(t, bi.Munge(rec))
+		bi.RecordCh <- rec
+	}
+	close(bi.RecordCh)
+	require.NoError(t, dbxfixture.Redact(<-bi.ErrCh))
+	require.Equal(t, int64(numRows), bi.Written())
+	require.Equal(t, int64(numRows), countRows(t, th.Context, db, "bs"))
+}

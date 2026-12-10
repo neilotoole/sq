@@ -112,7 +112,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Placeholders:   placeholders,
 		Enquote:        stringz.BacktickQuote,
 		ExecModeFor:    execModeFor,
-		MaxBatchValues: 1000,
+		MaxBatchValues: 10000,
 		Ops:            dialect.DefaultOps(),
 		Joins:          jointype.All(),
 		Catalog:        true,
@@ -462,7 +462,13 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 	if err != nil {
 		return nil, err
 	}
+	return d.prepareInsert(ctx, db, destTbl, cols, plan, numRows)
+}
 
+// prepareInsert prepares the INSERT of numRows rows of cols into destTbl.
+func (d *driveri) prepareInsert(ctx context.Context, db sqlz.DB, destTbl string, cols []destCol, plan bindPlan,
+	numRows int,
+) (*driver.StmtExecer, error) {
 	stmt, err := db.PrepareContext(ctx, insertSQL(destTbl, cols, plan, numRows))
 	if err != nil {
 		return nil, errw(err)
@@ -496,5 +502,5 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB, _ *source.Source, destTbl string,
 	destColNames []string,
 ) (*driver.BatchInsert, error) {
-	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
+	return driver.DefaultNewBatchInsert(ctx, msg, &batchDriver{driveri: d}, db, destTbl, destColNames)
 }

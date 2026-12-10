@@ -518,6 +518,12 @@ func prepareCols(ctx context.Context, db sqlz.DB, tbl string, colNames []string)
 	if err != nil {
 		return nil, nil, err
 	}
+	return resolveCols(all, colNames)
+}
+
+// resolveCols returns the columns of all named by colNames, and their bind
+// plan.
+func resolveCols(all []destCol, colNames []string) ([]destCol, bindPlan, error) {
 	cols, err := selectDestCols(all, colNames)
 	if err != nil {
 		return nil, nil, err
@@ -527,6 +533,43 @@ func prepareCols(ctx context.Context, db sqlz.DB, tbl string, colNames []string)
 		return nil, nil, err
 	}
 	return cols, plan, nil
+}
+
+// batchDriver is the driver.SQLDriver that one batch insert into a single
+// table uses. The batch inserter prepares two statements (the full batch and
+// the final, shorter batch), and batchDriver describes the table once for
+// both, instead of once per statement. It lives for a single insert, never
+// longer: the table can change between commands.
+type batchDriver struct {
+	*driveri
+
+	// all holds the columns of the destination table, once loaded.
+	all []destCol
+}
+
+// PrepareInsertStmt implements driver.SQLDriver. It describes destTbl on its
+// first call only.
+func (b *batchDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string, destColNames []string,
+	numRows int,
+) (*driver.StmtExecer, error) {
+	if numRows <= 0 {
+		return nil, errz.Errorf("databricks: numRows must be a positive integer but got %d", numRows)
+	}
+	if len(destColNames) == 0 {
+		return nil, errz.Errorf("databricks: table {%s}: no columns to write", destTbl)
+	}
+	if b.all == nil {
+		all, err := destColumns(ctx, db, destTbl)
+		if err != nil {
+			return nil, err
+		}
+		b.all = all
+	}
+	cols, plan, err := resolveCols(b.all, destColNames)
+	if err != nil {
+		return nil, err
+	}
+	return b.prepareInsert(ctx, db, destTbl, cols, plan, numRows)
 }
 
 // newStmtExecFunc returns a StmtExecFunc that converts its args with conv,
