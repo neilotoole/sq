@@ -12,5 +12,6 @@ Vulnerabilities are only addressed for
 
 Report vulnerabilities privately, using GitHub's
 [Report a vulnerability](https://github.com/neilotoole/sq/security/advisories/new) form.
+The maintainer will respond to vulnerability reports within 14 days.
 
 Do not open a public issue, discussion, or pull request for a vulnerability.
