@@ -463,6 +463,25 @@ func TestQuery_func_rownum(t *testing.T) {
 			},
 		},
 		{
+			// The order_by names a constant alone. A window leaves a constant
+			// out, since an integer there is a column's position, and falls
+			// back to its default ordering.
+			name:    "constant_alias_orderby",
+			in:      `@sakila | .actor | 1:g, rownum():rn | order_by(.g) | .[0:3]`,
+			wantSQL: `SELECT 1 AS "g", (row_number() OVER (ORDER BY 1)) AS "rn" FROM "actor" ORDER BY "g" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "",
+				drivertype.ClickHouse: "SELECT 1 AS `g`, (row_number() OVER (ORDER BY 1)) AS `rn` FROM `actor` ORDER BY `g` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT 1 AS "g", (row_number() OVER (ORDER BY (SELECT NULL))) AS "rn" FROM "actor" ORDER BY "g" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT 1 AS "G", (row_number() OVER (ORDER BY 1)) AS "RN" FROM "ACTOR" ORDER BY "G" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(2, 0, "1"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
 			// As above, for the alias of a computed column: the window sorts
 			// on its expression. See #1653.
 			name:    "computed_alias_orderby",

@@ -2332,6 +2332,40 @@ func TestQuery_subquery(t *testing.T) {
 				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "145"), assertSinkCellString(2, 2, "21"), assertSinkCellString(2, 3, "5"),
 			},
 		},
+		{
+			// The group key is a constant, whose alias X differs from the
+			// count's only in case. The where reads the grouped query as a
+			// subquery, which renames X to keep its column names distinct: the
+			// GROUP BY names the constant by its new name. SQL Server can't
+			// group by an alias.
+			name:    "unique-group-by-literal-alias-other-case-where",
+			in:      `@sakila | .actor | .actor_id | unique | count:x, 1:X | group_by(.X) | where(.x > 0)`,
+			wantSQL: `SELECT * FROM (SELECT count(*) AS "x", 1 AS "X_1" FROM (SELECT DISTINCT "actor_id" FROM "actor") "actor" GROUP BY "X_1") "actor" WHERE "actor"."x" > 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM (SELECT count(*) AS `x`, 1 AS `X_1` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` GROUP BY `X_1`) `actor` WHERE `actor`.`x` > 0",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT count(*) AS `x`, 1 AS `X_1` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` GROUP BY `X_1`) `actor` WHERE `actor`.`x` > 0",
+				drivertype.Oracle:     `SELECT * FROM (SELECT count(*) AS "X", 1 AS "X_1" FROM (SELECT DISTINCT "ACTOR_ID" FROM "ACTOR") "ACTOR" GROUP BY "X_1") "ACTOR" WHERE "ACTOR"."X" > 0`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "1"),
+			},
+		},
+		{
+			// The order_by sorts on customer_id, a column of the subquery that
+			// the where reads. The projection after it gives that name to the
+			// count, so it reads the order_by's SELECT as a subquery, and the
+			// unique drops the sort column: the row range can't take the rows
+			// in that order. In one SELECT with the order_by, the SELECT
+			// DISTINCT would sort on the count.
+			name:            "where-order-by-shadowing-alias-unique-range",
+			in:              `@sakila | .payment | .customer_id, .amount | unique | .customer_id, count:n | group_by(.customer_id) | where(.n > 10) | order_by(.customer_id) | .n:customer_id | unique | .[0:3]`,
+			wantErrContains: "can't reach the row range",
+		},
 	}
 
 	for _, tc := range testCases {

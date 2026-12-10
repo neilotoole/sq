@@ -280,6 +280,20 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// The where reads the grouped query as a subquery, whose columns
+			// are known. The projection's alias has the exact name of the
+			// column that the order_by sorts on, so the projection reads the
+			// order_by's SELECT as a subquery.
+			name: "where-order-by-shadowing-alias-known-cols",
+			in:   `@sakila | .payment | .customer_id, .amount | unique | .customer_id, count:n | group_by(.customer_id) | where(.n > 10) | order_by(.customer_id) | .n:customer_id | unique | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .customer_id,.amount | unique`,
+				`.customer_id,count:n | group_by(.customer_id)`,
+				`where(.n>10) | order_by(.customer_id)`,
+				`.n:customer_id | unique | .[0:3]`,
+			},
+		},
+		{
 			// The projection's alias would shadow the subquery's last_name,
 			// which the order_by sorts on: the projection reads the order_by's
 			// SELECT as a subquery.
