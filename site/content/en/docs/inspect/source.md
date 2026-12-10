@@ -145,6 +145,8 @@ catalog: def
 # ...
 ```
 
+On Oracle, the catalog is the database name, such as `SAKILA`.
+
 #### `driver` {#source-driver}
 
 The source's [driver type](/docs/concepts#driver-type), such as `postgres` or `csv`. Always

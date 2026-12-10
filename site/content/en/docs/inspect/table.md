@@ -308,26 +308,6 @@ type with no underlying built-in type, such as a Postgres enum.
 Unlike `base_type` and `column_type`, which are strings, `underlying_type` is an object, with its
 own `base_type`, `column_type` and `type_params` fields.
 
-For example, a SQL Server column `ssn` of alias type `dbo.ssn`, based on `varchar(11)`:
-
-<!--
-TODO(#1575): hand-written from the #1365 spec, not real output. Sakila has no column with a
-user-defined type that has an underlying type. Replace with output from a real run of the phase A
-release, against a table made for the purpose.
--->
-
-```yaml
-- name: ssn
-  base_type: ssn
-  type_schema: dbo
-  column_type: dbo.ssn
-  underlying_type:
-    base_type: varchar
-    column_type: varchar(11)
-    type_params:
-      length: 11
-```
-
 To get the name of a column's built-in type, whether or not the column uses a user-defined type,
 use this `jq` expression:
 

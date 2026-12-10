@@ -59,12 +59,13 @@ database itself. Always present.
 
 Databases differ in what they call a catalog and a schema. On MySQL, a database is a schema, and
 the catalog is always `def`. On ClickHouse, each database is both a schema and a catalog, so the
-two names are the same.
+two names are the same. On Oracle, the catalog is the database name, such as `SAKILA`, for every
+schema.
 
 #### `owner` {#schema-owner}
 
 The user or role that owns the schema, such as `sakila` or `dbo`. Not present when the database
-doesn't report owners, as on MySQL, ClickHouse and SQLite.
+doesn't report owners, as on MySQL, ClickHouse, Oracle and SQLite.
 
 ```shell
 $ sq inspect @sakila_my --schemata --yaml
@@ -122,7 +123,8 @@ catalogs, such as SQLite, return an error.
 
 #### `catalog` {#catalog-catalog}
 
-The catalog's name, such as `sakila`. Always present. On MySQL, the only catalog is `def`.
+The catalog's name, such as `sakila`. Always present. On MySQL, the only catalog is `def`. On
+Oracle, the only catalog is the database name, such as `SAKILA`.
 
 #### `active` {#catalog-active}
 
