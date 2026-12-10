@@ -266,7 +266,8 @@ type schemaObject struct {
 // scratch database (a custom collation in a column definition, or a CHECK
 // constraint calling an app-defined function). So each table and view
 // becomes a plain table with the same columns, which also makes rowid
-// resolve.
+// resolve. That includes SQLite's internal tables that a trigger can read,
+// such as sqlite_sequence and sqlite_stat1.
 //
 // Nothing is loaded under the name dst. If db has an object of that name,
 // the caller fails when it creates the destination table.
@@ -287,13 +288,8 @@ func (sc *scratch) loadSchema(ctx context.Context, db sqlz.DB, srcSchema, dst st
 	// Virtual tables come first, because creating one also creates its
 	// shadow tables (such as docs_data for an FTS5 table docs), which are
 	// listed in sqlite_master as ordinary tables.
-	var hasSequence bool
 	for _, obj := range objs {
-		switch {
-		case obj.typ != "table" || sqlparser.EqualIdent(obj.name, dst):
-		case sqlparser.EqualIdent(obj.name, "sqlite_sequence"):
-			hasSequence = true
-		case virtualTableRegex.MatchString(obj.ddl):
+		if obj.typ == "table" && !sqlparser.EqualIdent(obj.name, dst) && virtualTableRegex.MatchString(obj.ddl) {
 			sc.loadVirtualTable(ctx, db, obj, pragmaSchema)
 		}
 	}
@@ -303,19 +299,6 @@ func (sc *scratch) loadSchema(ctx context.Context, db sqlz.DB, srcSchema, dst st
 	existing, err := sc.names(ctx)
 	if err != nil {
 		return err
-	}
-
-	if hasSequence {
-		// sqlite_sequence can't be created directly, but SQLite creates it
-		// with the first AUTOINCREMENT table.
-		name, nameErr := sc.unusedName(ctx, "sq_autoincrement")
-		if nameErr != nil {
-			return nameErr
-		}
-		if err = sc.exec(ctx, fmt.Sprintf("CREATE TABLE %s (id INTEGER PRIMARY KEY AUTOINCREMENT)",
-			stringz.DoubleQuote(name))); err != nil {
-			return err
-		}
 	}
 
 	for _, obj := range objs {
@@ -342,9 +325,10 @@ func (sc *scratch) loadSchema(ctx context.Context, db sqlz.DB, srcSchema, dst st
 
 // loadVirtualTable loads virtual table obj into the scratch database: its
 // real DDL, if the scratch database has the module; otherwise a stand-in
-// with its columns, if db has the module (the rqlite server may, for
-// example); otherwise nothing, in which case a trigger that references the
-// virtual table fails the rename with "no such table".
+// with its columns, as db reports them if db has the module (the rqlite
+// server may, for example), or else as its module arguments declare them
+// (see moduleColumns). If neither works, it loads nothing, and a trigger
+// that references the virtual table fails the rename with "no such table".
 func (sc *scratch) loadVirtualTable(ctx context.Context, db sqlz.DB, obj schemaObject, pragmaSchema string) {
 	log := lg.FromContext(ctx)
 	err := sc.exec(ctx, obj.ddl)
@@ -356,7 +340,9 @@ func (sc *scratch) loadVirtualTable(ctx context.Context, db sqlz.DB, obj schemaO
 	colNames, err := tableColumns(ctx, db, obj.name, pragmaSchema)
 	if err != nil || len(colNames) == 0 {
 		log.Debug("Can't read virtual table's columns", lga.Table, obj.name, lga.Err, err)
-		return
+		if colNames = moduleColumns(obj.name, obj.ddl); len(colNames) == 0 {
+			return
+		}
 	}
 	if err = sc.createStandIn(ctx, obj.name, colNames); err != nil {
 		log.Debug("Can't create virtual table stand-in", lga.Table, obj.name, lga.Err, err)
@@ -384,13 +370,30 @@ func (sc *scratch) loadIndex(ctx context.Context, name, tblName, ddl string) {
 }
 
 // createStandIn creates a plain table name with columns colNames.
-func (sc *scratch) createStandIn(ctx context.Context, name string, colNames []string) error {
+func (sc *scratch) createStandIn(ctx context.Context, name string, colNames []string) (err error) {
 	quoted := make([]string, len(colNames))
 	for i, c := range colNames {
 		quoted[i] = stringz.DoubleQuote(c)
 	}
+
+	if strings.HasPrefix(foldIdent(name), "sqlite_") {
+		// SQLite reserves names starting with sqlite_ for the internal
+		// tables it creates itself, such as sqlite_sequence and the
+		// sqlite_stat tables that ANALYZE writes. writable_schema lifts
+		// that, and works whether or not this build of SQLite would create
+		// the table (sqlite_stat4 needs build tag sqlite_stat4).
+		if err = sc.exec(ctx, "PRAGMA writable_schema = ON"); err != nil {
+			return err
+		}
+		defer func() {
+			if offErr := sc.exec(ctx, "PRAGMA writable_schema = OFF"); err == nil {
+				err = offErr
+			}
+		}()
+	}
+
 	stmt := fmt.Sprintf("CREATE TABLE %s (%s)", stringz.DoubleQuote(name), strings.Join(quoted, ", "))
-	if err := sc.exec(ctx, stmt); err != nil {
+	if err = sc.exec(ctx, stmt); err != nil {
 		return errz.Wrapf(err, "create stand-in for {%s}", name)
 	}
 	sc.cols[foldIdent(name)] = colNames
@@ -524,7 +527,7 @@ func listSchemaObjects(ctx context.Context, db sqlz.DB, srcSchema string) ([]sch
 }
 
 // standInColumns returns the column names of each table and view in objs,
-// except virtual tables and SQLite's internal tables, keyed by folded name
+// except virtual tables, keyed by folded name
 // (see foldIdent). It reads all of them in one query, which matters for
 // rqlite, where each query is an HTTP round trip. If that query fails, for
 // example because a view is broken, it reads each table and view on its
@@ -534,8 +537,7 @@ func standInColumns(ctx context.Context, db sqlz.DB, srcSchema, pragmaSchema str
 ) map[string][]string {
 	q := fmt.Sprintf(`SELECT m.name, p.name FROM %s AS m
 JOIN pragma_table_xinfo(m.name, ?) AS p
-WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\_%%' ESCAPE '\'
-AND m.sql NOT LIKE 'CREATE VIRTUAL%%'
+WHERE m.type IN ('table', 'view') AND m.sql NOT LIKE 'CREATE VIRTUAL%%'
 ORDER BY m.name, p.cid`, masterTable(srcSchema))
 
 	cols, err := queryColumns(ctx, db, q, pragmaSchema)
@@ -546,8 +548,7 @@ ORDER BY m.name, p.cid`, masterTable(srcSchema))
 
 	cols = map[string][]string{}
 	for _, obj := range objs {
-		if (obj.typ != "table" && obj.typ != "view") || virtualTableRegex.MatchString(obj.ddl) ||
-			strings.HasPrefix(foldIdent(obj.name), "sqlite_") {
+		if (obj.typ != "table" && obj.typ != "view") || virtualTableRegex.MatchString(obj.ddl) {
 			continue
 		}
 		colNames, err := tableColumns(ctx, db, obj.name, pragmaSchema)

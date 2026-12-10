@@ -17,7 +17,8 @@ import (
 
 // baseSchema is the schema each test starts from. The source table is
 // widget, and other has a different column, so that a qualifier bound to
-// the wrong table fails to resolve.
+// the wrong table fails to resolve. ANALYZE creates sqlite_stat1, and
+// sqlite_stat4 when built with tag sqlite_stat4.
 const baseSchema = `
 CREATE TABLE widget (id INTEGER);
 CREATE TABLE other (oid INTEGER);
@@ -28,6 +29,7 @@ CREATE VIEW v_other AS SELECT oid AS void FROM other;
 CREATE TABLE seq_t (id INTEGER PRIMARY KEY AUTOINCREMENT);
 INSERT INTO seq_t DEFAULT VALUES;
 INSERT INTO other VALUES (500);
+ANALYZE;
 `
 
 // openDB returns a new SQLite database with baseSchema, plus stmts.
@@ -204,6 +206,11 @@ func TestBuildCopyTableDDL_Triggers(t *testing.T) {
 				`SELECT seq FROM sqlite_sequence WHERE name = 'seq_t'; END`,
 		},
 		{
+			name: "sqlite_stat1",
+			trigger: `AFTER INSERT ON widget BEGIN INSERT INTO audit ` +
+				`SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'other'; END`,
+		},
+		{
 			name: "update_of_column_with_when",
 			trigger: `AFTER UPDATE OF id ON widget WHEN NEW.id > 1 BEGIN ` +
 				`INSERT INTO audit SELECT widget.id + OLD.id FROM widget; END`,
@@ -286,12 +293,13 @@ func TestBuildCopyTableDDL_TriggerErrors(t *testing.T) {
 		},
 		{
 			// A virtual table whose module neither the scratch database nor
-			// the source has gets no stand-in.
-			name: "virtual_table_without_module",
+			// the source has, and whose module arguments declare no
+			// columns, gets no stand-in.
+			name: "virtual_table_without_module_or_columns",
 			stmts: []string{
 				`PRAGMA writable_schema = ON`,
 				`INSERT INTO sqlite_master VALUES ('table', 'vt', 'vt', 0, ` +
-					`'CREATE VIRTUAL TABLE vt USING nosuchmodule(a)')`,
+					`'CREATE VIRTUAL TABLE vt USING nosuchmodule(opt=1)')`,
 				`PRAGMA writable_schema = OFF`,
 				`CREATE TRIGGER widget_trg AFTER INSERT ON widget BEGIN ` +
 					`INSERT INTO audit SELECT a FROM vt; END`,
@@ -355,6 +363,57 @@ func TestBuildCopyTableDDL_FTS5(t *testing.T) {
 	require.NoError(t, copyWidget(t, db))
 	got := fire(t, db, `INSERT INTO {t} VALUES (1)`, "widget_copy")
 	require.Equal(t, want, got)
+}
+
+// TestBuildCopyTableDDL_VirtualTableWithoutModule verifies that a trigger
+// using a virtual table whose module isn't available is copied, with a
+// stand-in for the virtual table built from the columns its module
+// arguments declare. The FTS5 case also needs FTS5's hidden columns. With
+// build tag sqlite_fts5, the scratch database creates the FTS5 table from
+// its real DDL instead.
+func TestBuildCopyTableDDL_VirtualTableWithoutModule(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		name    string
+		ddl     string
+		body    string
+		wantDDL string
+	}{
+		{
+			name: "unknown_module",
+			ddl:  `CREATE VIRTUAL TABLE vt USING nosuchmodule(a, "b c", +aux, opt=1)`,
+			body: `INSERT INTO audit SELECT a + "b c" + aux FROM vt WHERE vt.a = NEW.id; `,
+			wantDDL: `CREATE TRIGGER "widget_trg_widget_copy" AFTER INSERT ON "widget_copy" BEGIN ` +
+				`INSERT INTO audit SELECT a + "b c" + aux FROM vt WHERE vt.a = NEW.id; END`,
+		},
+		{
+			name: "fts5",
+			ddl:  `CREATE VIRTUAL TABLE vt USING fts5(body, tokenize = 'porter')`,
+			body: `INSERT INTO audit SELECT rank FROM vt, widget WHERE vt MATCH 'x' AND widget.id = NEW.id; `,
+			wantDDL: `CREATE TRIGGER "widget_trg_widget_copy" AFTER INSERT ON "widget_copy" BEGIN ` +
+				`INSERT INTO audit SELECT rank FROM vt, "widget_copy" ` +
+				`WHERE vt MATCH 'x' AND "widget_copy".id = NEW.id; END`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// The sqlite_master row stands in for a virtual table created
+			// by a build of SQLite that has the module.
+			db := openDB(t,
+				`PRAGMA writable_schema = ON`,
+				fmt.Sprintf(`INSERT INTO sqlite_master VALUES ('table', 'vt', 'vt', 0, '%s')`,
+					strings.ReplaceAll(tc.ddl, "'", "''")),
+				`PRAGMA writable_schema = OFF`,
+				`CREATE TRIGGER widget_trg AFTER INSERT ON widget BEGIN `+tc.body+`END`,
+			)
+			ddl, err := sl3shared.BuildCopyTableDDL(context.Background(), db,
+				tablefq.From("widget"), tablefq.From("widget_copy"))
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDDL, ddl.Companions[len(ddl.Companions)-1])
+		})
+	}
 }
 
 // TestBuildCopyTableDDL_BrokenView verifies that a view whose table was
