@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/drivers/postgres"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/testh"
@@ -390,6 +391,72 @@ func TestIsErrRelationDoesNotExist(t *testing.T) {
 	_, err := th.QuerySQL(src, nil, "SELECT * FROM tbl_does_not_exist")
 	require.Error(t, err)
 	require.True(t, postgres.IsErrRelationNotExist(err))
+}
+
+// TestStableReadTxStmts verifies the statements of the dialect's
+// StableRead.TxStmts, which sq diff runs before it reads a table that has no
+// usable key (sq#1598). Each sets its setting until the end of the
+// transaction. A statement for a setting that the server doesn't have, as an
+// older server doesn't have max_parallel_workers_per_gather, sets nothing, and
+// doesn't fail.
+func TestStableReadTxStmts(t *testing.T) {
+	th, _, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	stmts := drvr.Dialect().StableRead.TxStmts
+	require.Equal(t, []string{
+		postgres.StableReadSetting("synchronize_seqscans", "off"),
+		postgres.StableReadSetting("max_parallel_workers_per_gather", "0"),
+	}, stmts)
+
+	// The settings are read back on the connection that set them.
+	conn, err := db.Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+
+	// settings returns the value of each of the two settings that the server
+	// has.
+	settings := func(q sqlz.Queryer) map[string]string {
+		rows, err := q.QueryContext(th.Context, `SELECT name, setting FROM pg_settings
+WHERE name IN ('synchronize_seqscans', 'max_parallel_workers_per_gather')`)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, rows.Close()) }()
+
+		vals := map[string]string{}
+		for rows.Next() {
+			var name, val string
+			require.NoError(t, rows.Scan(&name, &val))
+			vals[name] = val
+		}
+		require.NoError(t, rows.Err())
+		return vals
+	}
+
+	before := settings(conn)
+	require.Contains(t, before, "synchronize_seqscans")
+	want := map[string]string{"synchronize_seqscans": "off"}
+	if _, ok := before["max_parallel_workers_per_gather"]; ok {
+		want["max_parallel_workers_per_gather"] = "0"
+	}
+	require.NotEqual(t, want, before, "the server's settings must differ from those of the stable read")
+
+	tx, err := conn.BeginTx(th.Context, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	for _, stmt := range stmts {
+		_, err = tx.ExecContext(th.Context, stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.Equal(t, want, settings(tx))
+
+	// The statement for a setting that the server doesn't have returns no
+	// row, where SET LOCAL would fail.
+	var n int
+	require.NoError(t, tx.QueryRowContext(th.Context, "SELECT count(*) FROM ("+
+		postgres.StableReadSetting("sq_no_such_setting", "0")+") AS t").Scan(&n))
+	require.Zero(t, n)
+	require.Equal(t, want, settings(tx))
+
+	require.NoError(t, tx.Rollback())
+	require.Equal(t, before, settings(conn), "the settings must end with the transaction")
 }
 
 func TestDBSemver(t *testing.T) {

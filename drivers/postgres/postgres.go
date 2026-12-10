@@ -117,9 +117,9 @@ func (d *driveri) Dialect() dialect.Dialect {
 	}
 }
 
-// stableReadTxStmts make a read of a table a single sequential scan from the
-// first block of the table, so that two reads return its rows in the same
-// order:
+// stableReadTxStmts make a sequential scan of a table start at the table's
+// first block, and run without parallel workers, so that two reads of the
+// table return its rows in the same order:
 //
 //   - With synchronize_seqscans on (the default), a scan of a table larger
 //     than a quarter of shared_buffers can start where an earlier scan of the
@@ -129,16 +129,36 @@ func (d *driveri) Dialect() dialect.Dialect {
 //     rows in whatever order they read them. It rarely does for a plain read of
 //     a whole table, but a server tuned for parallel queries can.
 //
-// SET LOCAL limits each setting to the transaction: it can't stay on a pooled
-// connection or affect other sessions. See dialect.StableRead and sq#1598.
+// Each setting lasts until the end of the transaction, and is set only if
+// the server has it (see stableReadSetting). See dialect.StableRead and
+// sq#1598.
 //
-// The settings cover the scan of a table, not every query. A view can still
-// return its rows in a different order each time: a UNION ALL over
-// postgres_fdw foreign tables with async_capable set returns each table's
-// rows as they arrive.
+// The settings cover a sequential scan of a table, not every query:
+//
+//   - They don't choose the plan. If the planner reads the table another way,
+//     the rows come back in that plan's order: with enable_seqscan off, a
+//     table that has an index on all its columns is read by an index-only
+//     scan, in the index's order.
+//   - A view can still return its rows in a different order each time: a
+//     UNION ALL over postgres_fdw foreign tables on different foreign servers,
+//     with async_capable set, returns each table's rows as they arrive.
 var stableReadTxStmts = []string{
-	"SET LOCAL synchronize_seqscans = off",
-	"SET LOCAL max_parallel_workers_per_gather = 0",
+	stableReadSetting("synchronize_seqscans", "off"),
+	stableReadSetting("max_parallel_workers_per_gather", "0"),
+}
+
+// stableReadSetting returns a statement that sets the server setting name to
+// value until the end of the transaction, as SET LOCAL does, so that the
+// setting can't stay on a pooled connection or affect other sessions.
+//
+// Unlike SET LOCAL, which fails with "unrecognized configuration parameter"
+// if the server doesn't have the setting, the statement then does nothing:
+// it sets the setting from its row in pg_settings, and there is none. Not
+// every server has every setting: PostgreSQL 9.5 has no
+// max_parallel_workers_per_gather.
+func stableReadSetting(name, value string) string {
+	return "SELECT pg_catalog.set_config(name, " + stringz.SingleQuote(value) +
+		", true) FROM pg_catalog.pg_settings WHERE name = " + stringz.SingleQuote(name)
 }
 
 func placeholders(numCols, numRows int) string {

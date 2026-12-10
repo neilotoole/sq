@@ -239,6 +239,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 			OrderByColumns: true,
 			Unsortable:     unsortableType,
 			SortType:       sortType,
+			StoredOrder:    storedOrder,
 		},
 	}
 }
@@ -387,6 +388,28 @@ func sortType(colType string) string {
 		}
 	}
 	return sb.String()
+}
+
+// storedOrder returns the virtual columns that give the position at which a
+// table of the given engine, as in system.tables.engine, stores each row, or
+// nil if the engine has none. It implements dialect.StableRead.StoredOrder.
+//
+// Every engine of the MergeTree family, such as ReplacingMergeTree or
+// ReplicatedMergeTree, has _part_index, the index of the row's part among the
+// parts that the query reads, and _part_offset, the row's offset in that
+// part. Ordered by them, the rows come back as a read on one thread returns
+// them: part by part, in the order of the parts' block numbers, and within a
+// part in the order it stores them. A merge of parts keeps rows that tie on
+// the sorting key in that order, so the order of such rows doesn't change
+// when parts are merged.
+//
+// The order doesn't use _part, the part's name, because it sorts as text:
+// all_10_10_0 sorts before all_2_2_0, though the table stores it after.
+func storedOrder(engine string) []string {
+	if strings.HasSuffix(engine, "MergeTree") {
+		return []string{"_part_index", "_part_offset"}
+	}
+	return nil
 }
 
 // isIdentByte reports whether c can appear in a ClickHouse type identifier.

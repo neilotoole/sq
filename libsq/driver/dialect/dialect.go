@@ -140,18 +140,33 @@ type StableRead struct {
 
 	// TxStmts are statements to execute in a transaction before the query,
 	// which then runs in the same transaction. They must be scoped to the
-	// transaction (for example, SET LOCAL on PostgreSQL), so that the setting
-	// ends with the transaction: it must not stay on a pooled connection, or
-	// reach another client behind a connection pooler such as PgBouncer.
+	// transaction (for example, SET LOCAL on PostgreSQL, or set_config with
+	// is_local true), so that the setting ends with the transaction: it must
+	// not stay on a pooled connection, or reach another client behind a
+	// connection pooler such as PgBouncer.
 	TxStmts []string
 
-	// OrderByColumns indicates that the read must be ordered by all of the
-	// table's columns that SELECT * returns, apart from those that Unsortable
-	// reports. The columns of the table's sort order
-	// (metadata.Layout.SortOrder) come first, so that a database that keeps
-	// the rows in that order needn't sort the whole table. ClickHouse, for
-	// example, stores each part of a table sorted by its sorting key, and
-	// merges the sorted parts.
+	// StoredOrder returns the columns that give the position at which a
+	// table stores each of its rows, for a table of the given database table
+	// type, as reported in metadata.Table.DBTableType: ordered by them,
+	// ascending, the rows come back in the order the table stores them. It
+	// returns nil if such a table has no such columns. They needn't be
+	// columns that SELECT * returns: on ClickHouse, they are virtual columns
+	// of a MergeTree table. A caller puts them last in an order that leaves
+	// out a column, so that rows that tie in that order still come back in
+	// an order that repeats. It applies only when OrderByColumns is true.
+	// Nil means that no table has such columns.
+	StoredOrder func(dbTableType string) []string
+
+	// OrderByColumns indicates that the read must be ordered by the table's
+	// columns that SELECT * returns. A caller leaves out a column that
+	// Unsortable reports, and, when it reads two tables in the same order, a
+	// column that SortType says sorts differently in the two. If that leaves
+	// out a column, the columns that StoredOrder returns come last. The
+	// columns of the table's sort order (metadata.Layout.SortOrder) come
+	// first, so that a database that keeps the rows in that order needn't
+	// sort the whole table. ClickHouse, for example, stores each part of a
+	// table sorted by its sorting key, and merges the sorted parts.
 	OrderByColumns bool
 }
 

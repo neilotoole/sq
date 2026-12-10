@@ -273,7 +273,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// but that has no metadata to give the order, fails if its table has any
 	// rows (see unsortedReadErr).
 	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
-	var sorted1, sorted2 bool
+	var sorted1, sorted2, sameOrder bool
 	var txStmts1, txStmts2 []string
 	var unsortedErr1, unsortedErr2 error
 	if pkColNames == nil {
@@ -295,7 +295,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 		unsortedErr1 = unsortedReadErr(td1, sr1, md1, mdErr1)
 		unsortedErr2 = unsortedReadErr(td2, sr2, md2, mdErr2)
-		terms1, terms2 := stableOrders(md1, md2, sr1, sr2)
+		var terms1, terms2 []orderTerm
+		terms1, terms2, sameOrder = stableOrders(md1, md2, sr1, sr2)
 		if len(terms1) > 0 {
 			query1, sorted1 = orderedDataQuery(td1, terms1), true
 		}
@@ -460,7 +461,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			td1:        td1,
 			td2:        td2,
 			pkColNames: pkColNames,
-			sorted:     sorted1 && sorted2,
+			sorted:     sameOrder,
 			cancelFn:   cancelFn,
 			recMetaFn: func() (meta1, meta2 record.Meta) {
 				return rs1.recMeta, rs2.recMeta
@@ -889,9 +890,10 @@ type recordDiffer struct {
 	// to positional (ordinal) alignment because no usable integer PK was found.
 	pkColNames []string
 
-	// sorted is true if both tables were read sorted by their columns (see
-	// stableOrders), so that two tables that store the same rows in a different
-	// order line up. It picks the positional note.
+	// sorted is true if both tables were read sorted by every column the diff
+	// compares, each sorted the same way in both (see stableOrders), so that
+	// two tables that store the same rows in a different order line up. It
+	// picks the positional note.
 	sorted bool
 
 	// hadDiffs is set to true by exec the first time a differing hunk is
@@ -1162,10 +1164,11 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 
 	// If there were differences and no usable primary key was found, note that
 	// rows were aligned by position: an inserted or deleted row puts the rows
-	// after it out of step, and, unless both tables were sorted, the same rows
-	// in a different order don't line up. If one side has no rows, as when its
-	// table doesn't exist, every row is one-sided and nothing can be out of
-	// step, so the note is omitted.
+	// after it out of step, and, unless both tables were sorted by every
+	// column the diff compares (rd.sorted), the same rows in a different order
+	// don't line up. If one side has no rows, as when its table doesn't exist,
+	// every row is one-sided and nothing can be out of step, so the note is
+	// omitted.
 	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 && rd.rows2 {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
 			note := positionalNote
@@ -1337,10 +1340,13 @@ const positionalNote = "… (no usable primary key; rows aligned by position, " 
 	"so an insert, a delete, or the same rows in a different order show as changes)\n"
 
 // positionalNoteSorted is positionalNote for a diff whose tables were both
-// read sorted by their columns, such as two ClickHouse tables: the same rows
-// in a different order line up, but an insert or a delete still shifts the
-// rows after it, and so does a changed value that moves its row to another
-// place in the sort.
+// read sorted by every column the diff compares, each sorted the same way in
+// both, such as two ClickHouse tables with the same column types: the same
+// rows in a different order line up, but an insert or a delete still shifts
+// the rows after it, and so does a changed value that moves its row to
+// another place in the sort. If a column was left out of the sort, rows that
+// differ only in that column can still come out in a different order, so the
+// diff ends with positionalNote instead.
 const positionalNoteSorted = "… (no usable primary key; rows sorted, then aligned by position, " +
 	"so an insert, a delete, or a changed value that moves a row shows as changes)\n"
 

@@ -1007,121 +1007,240 @@ func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 	require.ErrorContains(t, err, "in sorted order")
 }
 
-// TestDiff_Data_StableRead_ClickHouse_Note verifies that a diff of two keyless
-// ClickHouse tables that differ ends with the positional note that leaves out
-// the same rows in a different order, because both tables are sorted, and those
-// rows line up (sq#1598).
+// TestDiff_Data_StableRead_ClickHouse_Note verifies the positional note that
+// ends a diff of two keyless ClickHouse tables that differ (sq#1598). If both
+// tables are sorted by every column, the same rows in a different order line
+// up, and the note leaves them out. If a column is left out of the sort, as v
+// is when its type differs between the tables, rows that differ only in that
+// column can come out in a different order, so the note includes them.
 func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
-	th := testh.New(t)
-	src := th.Source(sakila.CH)
-	left := stringz.UniqTableName("sq1598_left")
-	right := stringz.UniqTableName("sq1598_right")
-	for _, tbl := range []string{left, right} {
-		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
-		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-	}
-	// The same rows, in a different order, each insert its own part, and the
-	// right table has one more row.
-	for _, row := range []string{"(3,'c')", "(1,'a')", "(2,'b')"} {
-		th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
-	}
-	for _, row := range []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"} {
-		th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+row)
+	const (
+		noteSorted = "rows sorted, then aligned by position, " +
+			"so an insert, a delete, or a changed value that moves a row shows as changes"
+		noteUnsorted = "rows aligned by position, " +
+			"so an insert, a delete, or the same rows in a different order show as changes"
+	)
+
+	testCases := []struct {
+		name string
+		// rightCols are the column definitions of the right table. The left
+		// table's are "id UInt32, v String".
+		rightCols        string
+		want, wantAbsent string
+	}{
+		{name: "sorted_by_every_column", rightCols: "id UInt32, v String", want: noteSorted, wantAbsent: noteUnsorted},
+		{
+			name:       "column_left_out",
+			rightCols:  "id UInt32, v Enum8('d' = 1, 'c' = 2, 'b' = 3, 'a' = 4)",
+			want:       noteUnsorted,
+			wantAbsent: noteSorted,
+		},
 	}
 
-	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
-	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
-	got := tr.Out.String()
-	t.Log("diff output:\n" + got)
-	require.Error(t, err)
-	require.Equal(t, 1, errz.ExitCode(err))
-	require.Contains(t, got, "+4  d")
-	require.Contains(t, got, "rows sorted, then aligned by position, "+
-		"so an insert, a delete, or a changed value that moves a row shows as changes")
-	require.NotContains(t, got, "different order")
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, cols := range map[string]string{left: "id UInt32, v String", right: tc.rightCols} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = MergeTree ORDER BY tuple()")
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			}
+			// The same rows, in a different order, each insert its own part,
+			// and the right table has one more row.
+			for _, row := range []string{"(3,'c')", "(1,'a')", "(2,'b')"} {
+				th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
+			}
+			for _, row := range []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"} {
+				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+row)
+			}
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
+			got := tr.Out.String()
+			t.Log("diff output:\n" + got)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err))
+			require.Contains(t, got, "+4  d")
+			require.Contains(t, got, tc.want)
+			require.NotContains(t, got, tc.wantAbsent)
+		})
+	}
 }
 
 // TestDiff_Data_StableRead_ClickHouse_TypesDiffer verifies that a data diff of
 // two keyless ClickHouse tables that hold the same rows reports no differences
-// when a column has a different type in each table (sq#1598).
+// when a column has a different type, or a different name, in each table
+// (sq#1598).
 //
 // In the enum cases, ClickHouse sorts the Enum8 column by its numbers, but
 // sorts the String column by its text, so the diff leaves the column out of
-// both orders, and orders by the other column. In enum_ties, the rows tie on
-// that other column, and both tables store them in the same order: ordered by
-// the Enum8 column too, each pair of tied rows would come out in the opposite
-// order in the two tables.
+// both orders. It orders by the other column, and then by each table's stored
+// order:
+//
+//   - In enum_ties and tied_rows, rows tie on that other column, and both
+//     tables store them in the same order. Ordered by the Enum8 column too,
+//     tied rows would come out in a different order in the two tables. Left
+//     to ClickHouse's sort, they also would: its sort of a String column
+//     doesn't keep tied rows in order, but its sort of a LowCardinality
+//     column does.
+//   - In enum_only_column, there's no other column, so both tables are read
+//     in their stored order alone. The left table stores each row in its own
+//     part, and the name of its tenth part sorts as text before that of its
+//     second.
+//   - In renamed_and_retyped, the column also has a different name in each
+//     table.
 //
 // In the nullable, low_cardinality and int_widths cases, both types sort the
 // same values in the same order, so the diff still orders by the column: the
 // rows tie on the other column, and would otherwise come out in any order.
 //
 // In fixed_string_only_column, the diff doesn't know that the types sort
-// alike, but it has no other column to order by, so it orders by the column.
+// alike. A Log table has no stored order to read it in, and the diff has no
+// other column to order by, so it orders by the column.
+//
+// In swapped_names and the hidden_column cases, the columns to compare have
+// different names, and a column of one table has the name of a column of the
+// other that it isn't compared with. The diff compares the columns by
+// position, so it orders by them by position too.
 func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
+	const (
+		// reversedParts inserts each row on its own, as its own part, into
+		// the left table in the order of rows, and into the right table in
+		// the reverse order.
+		reversedParts = iota
+		// onePart inserts the rows into each table in one INSERT, so that
+		// both tables store them in the order of rows, in one part.
+		onePart
+		// partsAndOnePart inserts each row on its own, as its own part, into
+		// the left table, and all the rows in one INSERT into the right
+		// table, so that both tables store them in the order of rows.
+		partsAndOnePart
+	)
+
+	// tiedRows are 100 rows of a level and a status. Many rows share a level,
+	// and the statuses of those rows are in no particular order.
+	tiedRows := make([]string, 100)
+	for i := range tiedRows {
+		level := []string{"info", "warn", "error"}[(i*7+i/5)%3]
+		status := []string{"a", "b", "c"}[(i*i+i/3)%3]
+		tiedRows[i] = fmt.Sprintf("('%s', '%s')", level, status)
+	}
+
 	testCases := []struct {
 		name string
 		// left and right are the column definitions of the two tables.
 		left, right string
-		// orderBy is the ORDER BY clause of both tables.
-		orderBy string
-		// rows are the rows of both tables. Each row is inserted on its own,
-		// as its own part, into the left table in this order, and into the
-		// right table in the reverse order.
+		// engine is the ENGINE clause of both tables.
+		engine string
+		// rows are the rows of both tables.
 		rows []string
-		// onePart inserts the rows into each table in one INSERT instead, so
-		// that both tables store them in this order, in one part.
-		onePart bool
+		// insert is how the rows are inserted: reversedParts, onePart or
+		// partsAndOnePart.
+		insert int
 	}{
 		{
-			name:    "enum_no_sorting_key",
-			left:    "v Enum8('b' = 1, 'a' = 2), id UInt32",
-			right:   "v String, id UInt32",
-			orderBy: "tuple()",
-			rows:    []string{"('a', 1)", "('b', 2)"},
+			name:   "enum_no_sorting_key",
+			left:   "v Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:  "v String, id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 2)"},
 		},
 		{
-			name:    "enum_in_sorting_key",
-			left:    "v Enum8('b' = 1, 'a' = 2), id UInt32",
-			right:   "v String, id UInt32",
-			orderBy: "(v, id)",
-			rows:    []string{"('a', 1)", "('b', 2)"},
+			name:   "enum_in_sorting_key",
+			left:   "v Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:  "v String, id UInt32",
+			engine: "MergeTree ORDER BY (v, id)",
+			rows:   []string{"('a', 1)", "('b', 2)"},
 		},
 		{
-			name:    "enum_ties",
-			left:    "id UInt32, v Enum8('b' = 1, 'a' = 2)",
-			right:   "id UInt32, v String",
-			orderBy: "tuple()",
-			rows:    []string{"(1, 'a')", "(1, 'b')", "(2, 'a')", "(2, 'b')"},
-			onePart: true,
+			name:   "enum_ties",
+			left:   "id UInt32, v Enum8('b' = 1, 'a' = 2)",
+			right:  "id UInt32, v String",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"(1, 'a')", "(1, 'b')", "(2, 'a')", "(2, 'b')"},
+			insert: onePart,
 		},
 		{
-			name:    "nullable",
-			left:    "v String, id UInt32",
-			right:   "v Nullable(String), id UInt32",
-			orderBy: "tuple()",
-			rows:    []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+			name:   "tied_rows",
+			left:   "level LowCardinality(String), status Enum8('b' = 1, 'a' = 2, 'c' = 3)",
+			right:  "level Nullable(String), status Nullable(String)",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   tiedRows,
+			insert: onePart,
 		},
 		{
-			name:    "low_cardinality",
-			left:    "v String, id UInt32",
-			right:   "v LowCardinality(String), id UInt32",
-			orderBy: "tuple()",
-			rows:    []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+			name:   "enum_only_column",
+			left:   "v Enum8('b' = 1, 'a' = 2, 'c' = 3)",
+			right:  "v String",
+			engine: "MergeTree ORDER BY tuple()",
+			rows: []string{
+				"('a')", "('b')", "('c')", "('c')", "('b')", "('a')",
+				"('b')", "('a')", "('c')", "('a')", "('c')", "('b')",
+			},
+			insert: partsAndOnePart,
 		},
 		{
-			name:    "fixed_string_only_column",
-			left:    "v String",
-			right:   "v FixedString(1)",
-			orderBy: "tuple()",
-			rows:    []string{"('a')", "('b')", "('c')", "('d')", "('e')"},
+			name:   "renamed_and_retyped",
+			left:   "status Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:  "state String, id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 1)", "('a', 2)", "('b', 2)"},
+			insert: onePart,
 		},
 		{
-			name:    "int_widths_in_sorting_key",
-			left:    "v String, id UInt32",
-			right:   "v String, id UInt64",
-			orderBy: "id",
-			rows:    []string{"('x', 1)", "('x', 2)", "('x', 3)"},
+			name:   "nullable",
+			left:   "v String, id UInt32",
+			right:  "v Nullable(String), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+		},
+		{
+			name:   "low_cardinality",
+			left:   "v String, id UInt32",
+			right:  "v LowCardinality(String), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+		},
+		{
+			name:   "int_widths_in_sorting_key",
+			left:   "v String, id UInt32",
+			right:  "v String, id UInt64",
+			engine: "MergeTree ORDER BY id",
+			rows:   []string{"('x', 1)", "('x', 2)", "('x', 3)"},
+		},
+		{
+			name:   "fixed_string_only_column",
+			left:   "v String",
+			right:  "v FixedString(1)",
+			engine: "Log",
+			rows:   []string{"('a')", "('b')", "('c')", "('d')", "('e')"},
+		},
+		{
+			name:   "swapped_names",
+			left:   "a String, b UInt8",
+			right:  "b String, a UInt8",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('x', 2)", "('y', 1)"},
+		},
+		{
+			// SELECT * returns neither ALIAS column.
+			name:   "hidden_column_shares_name",
+			left:   "a UInt8, id UInt8, b String ALIAS 'unused'",
+			right:  "b UInt8, id UInt8, a UInt16 ALIAS 0",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"(2, 1)", "(1, 2)"},
+		},
+		{
+			// The right table's hidden a is of a type that can't be ordered
+			// by.
+			name:   "hidden_unsortable_column_shares_name",
+			left:   "a String",
+			right:  "b String, a Variant(String, UInt8) ALIAS b",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('e')", "('d')", "('c')", "('b')", "('a')"},
 		},
 	}
 
@@ -1133,14 +1252,21 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 			left := stringz.UniqTableName("sq1598_left")
 			right := stringz.UniqTableName("sq1598_right")
 			for tbl, cols := range map[string]string{left: tc.left, right: tc.right} {
-				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = MergeTree ORDER BY "+tc.orderBy)
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = "+tc.engine)
 				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 			}
-			if tc.onePart {
-				for _, tbl := range []string{left, right} {
-					th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES "+strings.Join(tc.rows, ", "))
+
+			allRows := strings.Join(tc.rows, ", ")
+			switch tc.insert {
+			case onePart:
+				th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+allRows)
+				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+allRows)
+			case partsAndOnePart:
+				for _, row := range tc.rows {
+					th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
 				}
-			} else {
+				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+allRows)
+			default:
 				for i, row := range tc.rows {
 					th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
 					th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+tc.rows[len(tc.rows)-1-i])

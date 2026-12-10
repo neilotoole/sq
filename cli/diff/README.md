@@ -133,22 +133,29 @@ differences between identical tables
 So each side reads its table as its dialect's `dialect.StableRead` describes (`stableRead` and
 `stableOrders` in `stableread.go`):
 
-- **PostgreSQL** runs the query in a transaction, rolled back afterwards, after
-  `SET LOCAL synchronize_seqscans = off` and `SET LOCAL max_parallel_workers_per_gather = 0`
-  (`StableRead.TxStmts`, run by the query pipeline from `libsq.QueryContext.TxStmts`). The
-  settings end with the transaction, so they can't stay on a pooled connection or reach another
-  client behind a pooler such as PgBouncer. A pooler in statement mode rejects the transaction:
-  through PgBouncer with `pool_mode = statement`, the diff fails with `transaction blocks not
-  allowed in statement pooling mode`. The rollback also undoes a write the query makes, such as
-  an audit row inserted by a function that a view calls, which a read outside a transaction
-  keeps. It doesn't undo everything: a sequence that `nextval` advanced stays advanced. The
-  settings cover the scan of a table, not every query. A view can still return its rows in a
-  different order each time: a `UNION ALL` over `postgres_fdw` foreign tables with
-  `async_capable` set returns each table's rows as they arrive, and a diff of such a view against
-  itself, with 20,000 rows in each table, reported differences in 8 of 8 runs, with or without
-  the settings. The settings cost nothing measurable. Ordering the query instead would cost a full
-  sort of the table before the first row arrives: on 5M rows, an early `--stop` took 1.4 s with an
-  integer first column and about 9 s with a text first column, against 0.2 to 0.5 s unordered.
+- **PostgreSQL** runs the query in a transaction, rolled back afterwards, after turning off
+  `synchronize_seqscans` and setting `max_parallel_workers_per_gather` to 0 for the transaction
+  (`StableRead.TxStmts`, run by the query pipeline from `libsq.QueryContext.TxStmts`). Each
+  statement sets its setting with `set_config`, from the setting's row in `pg_settings`
+  (`stableReadSetting`), so on a server that doesn't have the setting it does nothing. `SET LOCAL`
+  fails there: PostgreSQL 9.5 has no `max_parallel_workers_per_gather`, and with `SET LOCAL` a diff
+  of keyless tables failed on it with `unrecognized configuration parameter`. The settings end with
+  the transaction, so they can't stay on a pooled connection or reach another client behind a pooler
+  such as PgBouncer. A pooler in statement mode rejects the transaction: through PgBouncer with
+  `pool_mode = statement`, the diff fails with `transaction blocks not allowed in statement pooling
+  mode`. The rollback also undoes a write the query makes, such as an audit row inserted by a
+  function that a view calls, which a read outside a transaction keeps. It doesn't undo everything:
+  a sequence that `nextval` advanced stays advanced. The settings cover a sequential scan of a
+  table, not every query. They don't choose the plan: if the planner reads the table another way,
+  the rows come back in that plan's order. With `enable_seqscan` off, for example, a table that has
+  an index on all its columns is read by an index-only scan, in the index's order. A view can still
+  return its rows in a different order each time: a `UNION ALL` over `postgres_fdw` foreign tables
+  on different foreign servers, with `async_capable` set, returns each table's rows as they arrive,
+  and a diff of such a view against itself, with 20,000 rows in each table, reported differences in
+  8 of 8 runs, with or without the settings. The two statements took 0.8 ms together on PostgreSQL
+  18.7, once for each read. Ordering the query instead would cost a full sort of the table before
+  the first row arrives: on 5M rows, an early `--stop` took 1.4 s with an integer first column and
+  about 9 s with a text first column, against 0.2 to 0.5 s unordered.
 - **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except
   those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit`
   and `Geometry`, alone or nested). The columns of the table's sorting key come first, as
@@ -177,33 +184,59 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     EPHEMERAL column, which has no value, and computes an ALIAS column, or a MATERIALIZED column
     that `ALTER TABLE` added after a part was written, for every row, which fails if its expression
     does, as `toDate(s)` does on a string that isn't a date.
-  - Both tables must be read in the same order for their rows to line up, so if both are
-    ClickHouse tables, both use only the sorting key columns that the two keys share at their
-    start, in the same direction. Two copies of a table with the same sorting key share all of
-    it.
-  - If both are ClickHouse tables, a column whose type sorts differently in the two tables is
-    left out of both orders, and the shared sorting key ends before it (`sortMismatches`); the key
-    columns after it are ordered with the other columns. ClickHouse sorts each table by its own
-    type, and two types can read as the same values but sort them differently:
-    `Enum8('b' = 1, 'a' = 2)` sorts by the numbers, so `b` comes before `a`, but `String` sorts
-    `a` first, and `UUID` sorts by its two 64-bit halves rather than as text. Ordered by such a
-    column, rows that tie on every other column come out in a different order in the two tables
-    wherever the two types order their values differently, and do so every time. Left unordered,
-    they often come out in the same order, such as the order in which a table and a copy of it
-    store them. If leaving such columns out leaves either read with no column to order by, such
-    as when every column's type differs, both reads are ordered by them after all, so that each
-    read still repeats. `StableRead.SortType` says which types sort alike: on ClickHouse, a type
-    sorts like the type it wraps in `Nullable` or `LowCardinality`, every integer type sorts like
-    every other, and so does every floating-point type. Any other two types that differ are taken
-    to sort differently.
+  - Both tables must be read in the same order for their rows to line up. The diff compares the two
+    tables' columns by position: the first column that `SELECT *` returns from one table with the
+    first from the other, whatever their names. So if both are ClickHouse tables, the two orders are
+    built by position too (`pairedOrders`). Each table is ordered by its own column at each
+    position, and both use only the sorting key positions that the two keys share at their start, in
+    the same direction. Two copies of a table with the same sorting key share all of it. A column
+    that's renamed in one table is still ordered with its counterpart, and a column isn't ordered
+    with a column of the other table that only shares its name, such as a hidden ALIAS column.
+  - If both are ClickHouse tables, a column whose type sorts differently in the two tables is left
+    out of both orders, and the shared sorting key ends before it; the key columns after it are
+    ordered with the other columns. ClickHouse sorts each table by its own type, and two types can
+    read as the same values but sort them differently: `Enum8('b' = 1, 'a' = 2)` sorts by the
+    numbers, so `b` comes before `a`, but `String` sorts `a` first, and `UUID` sorts by its two
+    64-bit halves rather than as text. Ordered by such a column, rows that tie on every other column
+    come out in a different order in the two tables wherever the two types order their values
+    differently, and do so every time. `StableRead.SortType` says which types sort alike: on
+    ClickHouse, a type sorts like the type it wraps in `Nullable` or `LowCardinality`, every integer
+    type sorts like every other, and so does every floating-point type. Any other two types that
+    differ are taken to sort differently.
+  - If an order leaves out a column that the diff compares, because of its type, the table's stored
+    order comes last (`StableRead.StoredOrder`, `storedOrder`). On a table of the MergeTree family,
+    that's the virtual columns `_part_index` and `_part_offset`: the row's part, and its place in
+    the part. Rows that tie on the ordered columns, but differ in a column left out, then come back
+    in the order the table stores them, which is the order a read on one thread returns them in, so
+    a table and a copy that store those rows in the same order line up. Without the stored order,
+    ClickHouse's sort decides the order of such rows, and can decide differently for each table: its
+    sort of a `String` column doesn't keep tied rows in order, but its sort of a
+    `LowCardinality(String)` column does. A 100-row table of a `LowCardinality(String)` column and
+    an `Enum8` column, diffed against its `sq --insert` copy, whose columns are both
+    `Nullable(String)`, then showed 126 changed lines in each of 3 runs. The order doesn't use
+    `_part`, the part's name: it sorts as text, so `all_10_10_0` comes before `all_2_2_0`, and the
+    order of tied rows would change when parts are merged. If no compared column is left out, the
+    stored order isn't added: rows that tie on every compared column look the same to the diff.
+    Sorting by the two columns costs memory. On a 20M-row table of four narrow columns, a full read
+    ordered from the sorting key took 3.3 to 3.6 s and 335 MiB of server memory without them, and
+    3.5 to 5.4 s and 490 MiB with them. Sorted in full, it took 4.5 s and 345 MiB without them, and
+    4.8 s and 680 MiB with them.
+  - If that leaves no column that both tables can be ordered by, such as when every column's type
+    differs, both tables are read in their stored order alone. If either table has none, as a view
+    or a `Log` table doesn't, both reads are ordered by the columns whose types differ after all, so
+    that each read still repeats, and two types that differ but do sort alike still line up.
+  - A table with no column to order by, and no stored order, is read as it is: for example, a view
+    whose only column is a `Variant`. The diff doesn't fail for want of an order. sq can't read a
+    `Variant` value yet, though, so the diff of such a view fails at its first row with a scan
+    error, as any read of it does.
   - A table with no sorting key, or none that it shares with the other table, is sorted in full.
     Diffing two keyless 50M-row tables used 1.2 GiB of server memory, and took 1.4 to 6.9 s to
     stop early.
   - A descending `Nullable` key column is also sorted in full: the table stores its NULLs first,
     but `ORDER BY col DESC` puts them last, and SLQ's `order_by` can't say `NULLS FIRST`.
-  - If the other table isn't a ClickHouse table, only the ClickHouse side is ordered. The rows
-    line up only if the other table is stored in the same order, such as a table loaded in order
-    of its first column.
+  - If the other table isn't a ClickHouse table, only the ClickHouse side is ordered (`sideOrder`),
+    by its whole sorting key and then its other columns. The rows line up only if the other table is
+    stored in the same order, such as a table loaded in order of its first column.
 
   Ordering also makes the result independent of the part layout: `max_threads = 1` would make a
   read repeatable, but two copies of a table with different part layouts, which background merges
@@ -225,15 +258,18 @@ writes a parallel `SELECT ... INTO` copy in a different order. The fallback note
 keyless tables on the whole row, instead of by position, would fix that (see
 [Prior art](#prior-art)).
 
-ClickHouse sorts the rows, so two ClickHouse tables with the same columns in the same order and
-the same rows line up, except for rows that tie in the sort but that the diff tells apart: rows
-that differ only in a column left out of the sort, such as one whose type sorts differently in
-the two tables, or in values that ClickHouse sorts as equal but sq reads as different, such as
-`[-0]` and `[0]` in an `Array(Float64)` column. A ClickHouse table and a
-table from another driver line up only if the other table is stored in the same order. When both
-tables were read sorted, the note leaves out the same rows in a different order, and adds a
-changed value that moves a row: the row's new place in the sort puts the rows between its old and
-new places out of step.
+ClickHouse sorts the rows, so two ClickHouse tables whose columns sort alike, position by position,
+line up when they hold the same rows, whatever order they store them in. The exception is rows that
+tie in the sort but that the diff tells apart. Rows that differ only in a column left out of the
+sort come back in each table's stored order, so they line up only if both tables store them in the
+same order. Rows that differ only in values that ClickHouse sorts as equal but sq reads as
+different, such as `[-0]` and `[0]` in an `Array(Float64)` column, come back in whatever order the
+sort leaves them. A ClickHouse table and a table from another driver line up only if the other table
+is stored in the same order. When both tables were read sorted by every column the diff compares,
+each sorted the same way in both (`sameOrder` from `stableOrders`), the note leaves out the same
+rows in a different order, and adds a changed value that moves a row: the row's new place in the
+sort puts the rows between its old and new places out of step. If either sort left out a column, the
+note is the same as on any other driver.
 
 A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
 has no order to read its table in. Its read runs unsorted, and is stopped at its first row
@@ -398,9 +434,9 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 - Key column names must match exactly, so Oracle (which reports upper-case names) falls back
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
-- Positional matching pairs rows in each table's stored order, so two tables that hold the same
-  rows in a different order show as different, except two ClickHouse tables with the same
-  columns, which are sorted first (see [Stable reads](#stable-reads)).
+- Positional matching pairs rows in each table's stored order, so two tables that hold the same rows
+  in a different order show as different, except two ClickHouse tables whose columns sort alike,
+  which are sorted first (see [Stable reads](#stable-reads)).
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.

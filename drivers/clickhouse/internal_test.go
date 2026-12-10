@@ -728,3 +728,32 @@ func TestSortType(t *testing.T) {
 	require.NotEqual(t, sortType("UUID"), sortType("String"))
 	require.NotEqual(t, sortType("Int64"), sortType("Float64"))
 }
+
+// TestStoredOrder verifies that storedOrder returns the columns that give a
+// row's stored position for the engines of the MergeTree family, and for no
+// other engine. TestStableRead_StoredOrder checks the columns against
+// ClickHouse.
+func TestStoredOrder(t *testing.T) {
+	want := []string{"_part_index", "_part_offset"}
+	for _, engine := range []string{
+		"MergeTree", "ReplacingMergeTree", "SummingMergeTree", "AggregatingMergeTree",
+		"CollapsingMergeTree", "VersionedCollapsingMergeTree", "GraphiteMergeTree",
+		"CoalescingMergeTree", "ReplicatedMergeTree", "ReplicatedReplacingMergeTree",
+		"SharedMergeTree", "SharedReplacingMergeTree",
+	} {
+		require.Equal(t, want, storedOrder(engine), engine)
+	}
+
+	// A Merge table reads from other tables, and a view or a Distributed
+	// table over a MergeTree table isn't one itself.
+	for _, engine := range []string{
+		"", "Merge", "Memory", "Log", "TinyLog", "StripeLog", "View", "MaterializedView",
+		"Distributed", "Buffer", "Dictionary",
+	} {
+		require.Nil(t, storedOrder(engine), engine)
+	}
+
+	sr := (&driveri{}).Dialect().StableRead
+	require.NotNil(t, sr.StoredOrder)
+	require.Equal(t, want, sr.StoredOrder("MergeTree"))
+}
