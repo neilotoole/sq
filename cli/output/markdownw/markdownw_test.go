@@ -76,3 +76,69 @@ func TestRecordWriter_EscapeColumnName(t *testing.T) {
 	require.NoError(t, w.Close(ctx))
 	require.Equal(t, want, buf.String())
 }
+
+// TestRecordWriter_EscapeCarriageReturn verifies that a lone carriage return
+// in a column name or cell value doesn't split the table row. CommonMark
+// treats a lone "\r" as a line ending, the same as "\n" and "\r\n".
+func TestRecordWriter_EscapeCarriageReturn(t *testing.T) {
+	const want = `| a<br/>b<br/>c<br/>d |
+| --- |
+| v1<br/>v2<br/>v3<br/>v4 |
+`
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "a\rb\r\nc\nd", Kind: kind.Text}, ""),
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{"v1\rv2\r\nv3\nv4"}}))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, want, buf.String())
+}
+
+// TestRecordWriter_EscapeInlineSyntax verifies that link, image and code span
+// syntax in a column name or value is escaped, so the data can't render as a
+// link, load an image, or swallow the <br/> written for a line ending. A
+// backslash is escaped too, so it can't cancel an escape, or the "<" of a
+// <br/>.
+func TestRecordWriter_EscapeInlineSyntax(t *testing.T) {
+	testCases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "image", in: "![p](https://example.invalid/t.png)", want: `!\[p\](https://example.invalid/t.png)`},
+		{name: "link", in: "[c](javascript:alert(1))", want: `\[c\](javascript:alert(1))`},
+		{name: "ref_link", in: "[a][b]", want: `\[a\]\[b\]`},
+		{name: "code_span", in: "`a\nb`", want: "\\`a<br/>b\\`"},
+		{name: "backslash_before_newline", in: "a\\\nb", want: `a\\<br/>b`},
+		{name: "backslash_before_cr", in: "a\\\rb", want: `a\\<br/>b`},
+		{name: "escaped_bracket", in: `\[x]`, want: `\\\[x\]`},
+		{name: "backslash_before_pipe", in: `a\|b`, want: `a\\&vert;b`},
+		{name: "backslash_before_amp", in: `a\&b`, want: `a\\&amp;b`},
+		{name: "entity_text", in: "&vert;<br/>", want: "&amp;vert;&lt;br/&gt;"},
+		{name: "snake_case_unchanged", in: "first_name", want: "first_name"},
+		{name: "arithmetic_unchanged", in: "a*b", want: "a*b"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			recMeta := record.Meta{
+				record.NewFieldMeta(&record.ColumnTypeData{Name: tc.in, Kind: kind.Text}, ""),
+			}
+
+			buf := &bytes.Buffer{}
+			w := markdownw.NewRecordWriter(buf, output.NewPrinting())
+			require.NoError(t, w.Open(ctx, recMeta))
+			require.NoError(t, w.WriteRecords(ctx, []record.Record{{tc.in}}))
+			require.NoError(t, w.Close(ctx))
+
+			want := "| " + tc.want + " |\n| --- |\n| " + tc.want + " |\n"
+			require.Equal(t, want, buf.String())
+		})
+	}
+}
