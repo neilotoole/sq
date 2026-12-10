@@ -37,11 +37,11 @@ sides are tables of the same source. Raise it to diff many tables faster, if the
 databases can serve that many queries at once, or lower it to reduce the load
 on them.
 
-A SQL database source's conn.max-open can lower this limit for "sq diff --data".
-Each table compared holds a connection on each side until it's done, so the diff
-compares at most conn.max-open tables at once, or half that when both sides are
-tables of the same source. Comparing tables of one source fails if its
-conn.max-open is 1.`,
+A SQL database source that sets conn.max-open can lower this limit for
+"sq diff --data". Each table compared holds a connection on each side until it's
+done, so the diff compares at most conn.max-open tables at once, or half that
+when both sides are tables of the same source. Comparing tables of one such
+source fails if its conn.max-open is 1.`,
 	options.TagTuning,
 )
 

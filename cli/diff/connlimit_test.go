@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -137,7 +138,14 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 			ctx = options.NewContext(ctx, baseOpts)
 
 			ru := th.Run()
+			// Without Files, FinishRunInit creates one whose ingest cache is
+			// in the user's cache dir, so give it test dirs instead.
+			var err error
+			ru.Files, err = files.New(ctx, ru.OptionsRegistry, testh.TempLockFunc(t),
+				tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+			require.NoError(t, err)
 			require.NoError(t, cli.FinishRunInit(ctx, ru))
+			t.Cleanup(func() { require.NoError(t, ru.Cleanup.Run()) })
 			require.NoError(t, ru.Config.Collection.Add(left))
 			if right != left {
 				require.NoError(t, ru.Config.Collection.Add(right))

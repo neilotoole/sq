@@ -35,7 +35,7 @@ func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src
 	var n int
 	if src1.Handle == src2.Handle {
 		if max1 == 1 {
-			return 0, errz.Errorf("diff: comparing two tables of %s needs two connections, but its %s is 1",
+			return 0, errz.Errorf("diff: comparing tables of %s needs two connections, but its %s is 1",
 				src1.Handle, driver.OptConnMaxOpen.Key())
 		}
 		n = max1 / 2
