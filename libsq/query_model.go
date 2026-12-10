@@ -720,11 +720,14 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	if qm.Joins, err = insp.FindJoins(); err != nil {
 		return nil, err
 	}
+	// A query that reads from a subquery has no table of its own: its leftmost
+	// table is the one that the innermost subquery reads from.
+	leftTbl := qm.sourceTable()
 	for _, join := range qm.Joins {
-		if qm.Table != nil && join.Table().Handle() == "" {
+		if leftTbl != nil && join.Table().Handle() == "" {
 			// A join table without a handle belongs to the leftmost
 			// table's source, not the active source.
-			join.Table().SetHandle(qm.Table.Handle())
+			join.Table().SetHandle(leftTbl.Handle())
 		}
 		if err = specifyTableFully(qc, join.Table()); err != nil {
 			return nil, err
