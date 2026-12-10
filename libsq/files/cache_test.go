@@ -352,11 +352,13 @@ func TestFiles_CacheClearSourceAll_Canceled(t *testing.T) {
 	// CacheClearSourceAll holds no lock while it waits for a leaf's lock,
 	// so the test can't tell when it is waiting: it cancels after a delay.
 	// The cancellation must be reported once whether or not the clear had
-	// started waiting.
-	timer := time.AfterFunc(100*time.Millisecond, cancel)
+	// started waiting, and the clear must not wait out the lock timeout.
+	timer := time.AfterFunc(300*time.Millisecond, cancel)
 	t.Cleanup(func() { timer.Stop() })
 
+	start := time.Now()
 	err := fs.CacheClearSourceAll(ctx, src, []string{src.Handle})
+	require.Less(t, time.Since(start), 30*time.Second, "the clear must return promptly when canceled")
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, strings.Count(err.Error(), context.Canceled.Error()),
 		"the cancellation must be reported once: %v", err)
@@ -430,4 +432,62 @@ func TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf(t *testing.T) {
 	}
 	require.False(t, ioz.FileAccessible(before), "a leaf before the locked ones must be cleared")
 	require.False(t, ioz.FileAccessible(after), "a leaf after the locked ones must be cleared")
+}
+
+// TestFiles_CacheClearAll_CanceledWhileWaitingForMu verifies that a clear
+// canceled while it waits for another clear in the same process to finish
+// does nothing once it gets its turn.
+func TestFiles_CacheClearAll_CanceledWhileWaitingForMu(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+
+	leafDir := filepath.Join(fs.CacheDir(), "sources", "prod", "1234abcd")
+	populateLeaf(t, leafDir)
+	release := lockfiletest.Hold(t, filepath.Join(leafDir, "pid.lock"))
+
+	ctx = options.NewContext(ctx, options.Options{
+		files.OptCacheLockTimeout.Key(): "1m",
+	})
+
+	// The first clear waits for the leaf's lock, holding the Files' mutex.
+	firstErr := make(chan error, 1)
+	go func() { firstErr <- fs.CacheClearAll(ctx) }()
+	require.Eventually(t, func() bool {
+		return lockfiletest.Held(t, filepath.Join(filepath.Dir(leafDir), "pid.lock"))
+	}, 30*time.Second, 10*time.Millisecond, "the first clear must reach the locked leaf")
+
+	// The first clear has already removed any stray dirs left by older sq
+	// versions. A new one must survive the second clear.
+	stray := filepath.Join(filepath.Dir(fs.CacheDir()), "sq_dead_cache_stale")
+	require.NoError(t, os.MkdirAll(stray, 0o700))
+
+	// The second clear waits for the mutex, and is canceled meanwhile.
+	ctx2, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	secondErr := make(chan error, 1)
+	go func() { secondErr <- fs.CacheClearAll(ctx2) }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+
+	release()
+	require.NoError(t, <-firstErr)
+	require.ErrorIs(t, <-secondErr, context.Canceled)
+	require.True(t, ioz.DirExists(stray), "a canceled clear must not remove anything")
+}
+
+// TestFiles_New_RelativeCacheDir verifies that a relative cache dir is made
+// absolute, so that the cache can be locked and cleared.
+func TestFiles_New_RelativeCacheDir(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	work := tu.TempDir(t)
+	t.Chdir(work)
+
+	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+	fs, err := files.New(ctx, nil, noopLock, filepath.Join(work, "tmp"), "cache")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	require.True(t, filepath.IsAbs(fs.CacheDir()), fs.CacheDir())
+
+	db := populateLeaf(t, filepath.Join(fs.CacheDir(), "sources", "prod", "1234abcd"))
+	require.NoError(t, fs.CacheClearAll(ctx))
+	require.False(t, ioz.FileAccessible(db))
 }

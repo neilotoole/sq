@@ -268,6 +268,10 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 
 	var entries []os.DirEntry
 	if entries, err = os.ReadDir(dir); err != nil {
+		if !isRoot && errors.Is(err, os.ErrNotExist) {
+			// Another process removed dir after its parent was read.
+			return 0, true, nil
+		}
 		return 0, false, errz.Err(err)
 	}
 

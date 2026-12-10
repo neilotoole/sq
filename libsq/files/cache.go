@@ -414,6 +414,11 @@ func (fs *Files) CacheClearAll(ctx context.Context) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
+	// The context may have been canceled while waiting for fs.mu.
+	if cause := context.Cause(ctx); cause != nil {
+		return errz.Err(cause)
+	}
+
 	return fs.doCacheClearAll(ctx)
 }
 
@@ -424,7 +429,8 @@ func (fs *Files) CacheClearAll(ctx context.Context) error {
 // if cacheDir is not a dir below the cache dir.
 func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, clearDownloads bool) error {
 	rel, err := filepath.Rel(fs.cacheDir, cacheDir)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == "" || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return errz.Errorf("%s: clear cache: not a dir below the cache dir: %s", handle, cacheDir)
 	}
 
@@ -475,6 +481,11 @@ func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, co
 
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
+
+	// The context may have been canceled while waiting for fs.mu.
+	if cause := context.Cause(ctx); cause != nil {
+		return errz.Err(cause)
+	}
 
 	log := lg.FromContext(ctx)
 

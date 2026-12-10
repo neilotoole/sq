@@ -346,6 +346,32 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		require.False(t, ioz.DirExists(parent))
 	})
 
+	// A dir that another process removes after its parent was read, but
+	// before the walk reads it, is gone: it isn't counted, and doesn't stop
+	// the walk.
+	t.Run("dir_removed_before_read", func(t *testing.T) {
+		root := tu.TempDir(t)
+		parent := filepath.Join(root, "a", "b")
+		first := filepath.Join(parent, "c")
+		second := filepath.Join(parent, "d")
+		require.NoError(t, os.MkdirAll(first, 0o700))
+		require.NoError(t, os.MkdirAll(second, 0o700))
+
+		// The walk reads parent, then prunes c, then reads d. Pruning c
+		// removes d too, before the walk reads it.
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			if dir == first {
+				require.NoError(t, os.Remove(second))
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 3, count, "c, b and a are counted, d isn't")
+		require.False(t, ioz.DirExists(filepath.Join(root, "a")))
+	})
+
 	t.Run("empty_root_not_removed", func(t *testing.T) {
 		root := tu.TempDir(t)
 		count, err := ioz.PruneEmptyDirTree(context.Background(), root)

@@ -590,6 +590,7 @@ func TestFiles_CacheClearDir_OutsideCache(t *testing.T) {
 	for _, dir := range []string{
 		outside,
 		fs.CacheDir(),
+		fs.CacheDir() + string(filepath.Separator),
 		filepath.Dir(fs.CacheDir()),
 		filepath.Join(fs.CacheDir(), "..", filepath.Base(outside)),
 	} {
