@@ -641,7 +641,7 @@ func queryPairs(ctx context.Context, db sqlz.DB, query string) ([][2]string, err
 		return nil, errw(err)
 	}
 	if len(cols) < 2 {
-		return nil, errz.Errorf("databricks: %s: expected at least 2 result columns, got %d", query, len(cols))
+		return nil, errz.Errorf("databricks: %s: expected at least 2 result columns, got %d", statementKind(query), len(cols))
 	}
 
 	vals := make([]sql.NullString, len(cols))
@@ -676,7 +676,7 @@ func queryShowNames(ctx context.Context, db sqlz.DB, query, nameCol string) ([]s
 	}
 	nameIdx, tempIdx := slices.Index(cols, nameCol), slices.Index(cols, "isTemporary")
 	if nameIdx < 0 {
-		return nil, errz.Errorf("databricks: %s: no result column {%s}", query, nameCol)
+		return nil, errz.Errorf("databricks: %s: no result column {%s}", statementKind(query), nameCol)
 	}
 
 	vals := make([]sql.NullString, len(cols))
@@ -831,5 +831,21 @@ func getNewRecordFunc(recMeta record.Meta) driver.NewRecordFunc {
 				i, recMeta[i].Name(), rec[i], recMeta[i].Kind())
 		}
 		return rec, nil
+	}
+}
+
+// statementKind returns the kind of the statement query, for an error
+// message that mustn't echo the whole statement: the first two words of a
+// SHOW statement, such as "SHOW TABLES", or else the first word, in upper
+// case.
+func statementKind(query string) string {
+	words := strings.Fields(strings.ToUpper(query))
+	switch {
+	case len(words) == 0:
+		return ""
+	case words[0] == "SHOW" && len(words) > 1:
+		return words[0] + " " + words[1]
+	default:
+		return words[0]
 	}
 }

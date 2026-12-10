@@ -366,28 +366,47 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 		return nil, err
 	}
 	if !tables {
-		return viewNames, nil
+		return mergeTableNames(nil, viewNames, false, true), nil
 	}
 
-	// SHOW TABLES lists views too.
 	all, err := queryShowNames(ctx, db, "SHOW TABLES"+in, "tableName")
 	if err != nil {
 		return nil, err
 	}
-	if views {
-		for _, name := range viewNames {
-			if _, found := slices.BinarySearch(all, name); !found {
-				all = append(all, name)
-			}
-		}
-		slices.Sort(all)
-		return all, nil
+	return mergeTableNames(all, viewNames, tables, views), nil
+}
+
+// mergeTableNames returns the names of SHOW TABLES, all, which lists views
+// too, and of SHOW VIEWS, viewNames, as ListTableNames does: the tables if
+// tables is true, and the views if views is true. The result is sorted and
+// has no duplicates. SHOW TABLES may not list every view that SHOW VIEWS
+// does, so with both true, the result is the union.
+func mergeTableNames(all, viewNames []string, tables, views bool) []string {
+	isView := make(map[string]bool, len(viewNames))
+	for _, name := range viewNames {
+		isView[name] = true
 	}
 
-	return slices.DeleteFunc(all, func(name string) bool {
-		_, found := slices.BinarySearch(viewNames, name)
-		return found
-	}), nil
+	set := map[string]struct{}{}
+	if tables {
+		for _, name := range all {
+			if views || !isView[name] {
+				set[name] = struct{}{}
+			}
+		}
+	}
+	if views {
+		for _, name := range viewNames {
+			set[name] = struct{}{}
+		}
+	}
+
+	names := make([]string, 0, len(set))
+	for name := range set {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // TableColumnTypes implements driver.SQLDriver.

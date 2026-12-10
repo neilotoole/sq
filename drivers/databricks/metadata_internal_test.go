@@ -200,3 +200,64 @@ func TestFilterDBProperties(t *testing.T) {
 		"query_tags":        "team:x",
 	}, got)
 }
+
+func TestMergeTableNames(t *testing.T) {
+	testCases := []struct {
+		name           string
+		all, views     []string
+		tables, wantVs bool
+		want           []string
+	}{
+		{
+			name: "views_not_in_tables", all: []string{"rental", "staff_list"},
+			views: []string{"mv_a", "mv_b", "staff_list"}, tables: true, wantVs: true,
+			want: []string{"mv_a", "mv_b", "rental", "staff_list"},
+		},
+		{
+			name: "no_overlap", all: []string{"actor", "film"}, views: []string{"b_view", "z_view"},
+			tables: true, wantVs: true, want: []string{"actor", "b_view", "film", "z_view"},
+		},
+		{
+			name: "full_overlap", all: []string{"actor", "film_list", "staff_list"},
+			views: []string{"film_list", "staff_list"}, tables: true, wantVs: true,
+			want: []string{"actor", "film_list", "staff_list"},
+		},
+		{
+			name: "tables_only", all: []string{"actor", "film_list", "rental", "staff_list"},
+			views: []string{"film_list", "mv_a", "staff_list"}, tables: true,
+			want: []string{"actor", "rental"},
+		},
+		{
+			name: "views_only", all: []string{"actor", "film_list"},
+			views: []string{"mv_a", "film_list"}, wantVs: true,
+			want: []string{"film_list", "mv_a"},
+		},
+		{
+			name: "duplicates_in_input", all: []string{"b", "a", "b"}, views: []string{"c", "a", "c"},
+			tables: true, wantVs: true, want: []string{"a", "b", "c"},
+		},
+		{name: "none", all: []string{"actor"}, views: []string{"v"}, want: []string{}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mergeTableNames(tc.all, tc.views, tc.tables, tc.wantVs)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestStatementKind(t *testing.T) {
+	testCases := map[string]string{
+		"SHOW TABLES IN `secret_schema`":     "SHOW TABLES",
+		"SHOW TBLPROPERTIES `tbl`":           "SHOW TBLPROPERTIES",
+		"SHOW SCHEMAS":                       "SHOW SCHEMAS",
+		"SET -v":                             "SET",
+		"  show views in x":                  "SHOW VIEWS",
+		"SELECT * FROM t WHERE x = 'secret'": "SELECT",
+		"":                                   "",
+	}
+	for query, want := range testCases {
+		require.Equal(t, want, statementKind(query), query)
+	}
+}
