@@ -127,10 +127,10 @@ comma-separated text values. For example, `["Action", "Drama"]` becomes
 cannot be reconstructed from the text representation.
 See [#545](https://github.com/neilotoole/sq/issues/545).
 
-Only arrays of strings, enums, integers, floats and bools can be read. When `sq`
-reads a row with an array of any other element type, such as
-`Array(Nullable(String))`, `Array(Date)` or `Array(UUID)`, the query fails with an
-error that names the column and its type:
+Arrays of string, enum, integer, float and bool types, among others, can be read.
+Arrays of many other element types, such as `Array(Nullable(String))`,
+`Array(Date)` or `Array(UUID)`, can't be read yet. When `sq` reads a row with such
+an array, the query fails with an error that names the column and its type:
 
 ```shell
 $ sq sql "SELECT CAST(['2026-01-02'] AS Array(Date)) AS release_dates"

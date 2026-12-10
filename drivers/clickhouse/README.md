@@ -59,7 +59,11 @@ original array cannot be reconstructed. Serialization happens early because
 multi-source joins copy ClickHouse data into a scratch SQLite database. See
 [#545](https://github.com/neilotoole/sq/issues/545).
 
-Only string, enum, integer (including the 128- and 256-bit types), float and bool
-element types are converted. For any other element type, such as `Nullable(String)`,
-`Date` or `UUID`, `getNewRecordFunc()` fails the query with an error that names the
-column and its type ([#1684](https://github.com/neilotoole/sq/issues/1684)).
+`convertArrayToString()` handles the Go slice types the driver returns for string,
+integer (including the 128- and 256-bit types), float and bool elements. Enums, and
+some other types such as `IntervalDay`, also come back as `[]string`. For any other
+slice type, such as `[]*string` for `Nullable(String)`, `[]time.Time` for `Date`, or
+`[]uuid.UUID` for `UUID`, `getNewRecordFunc()` fails the query with an error that names
+the column and its type ([#1684](https://github.com/neilotoole/sq/issues/1684)). It also
+rejects any element type that involves `Nullable`, by column type, because a nullable
+wide integer scans as `[]*big.Int` like a non-nullable one.

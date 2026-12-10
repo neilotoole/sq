@@ -1005,19 +1005,29 @@ func resolveQualifiedColNames(names []string) []string {
 // function converts those slice values to comma-separated string representation
 // before passing them to NewRecordFromScanRow.
 func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
-	// nullableElem[i] is true if column i is an Array whose element type is
-	// Nullable, such as Array(Nullable(Int128)). Nullable element types aren't
-	// supported (gh545). Most of them scan as a slice of pointers, which
-	// convertArrayToString rejects, but a wide integer scans as []*big.Int
-	// whether or not it's Nullable, so the column type decides. Deciding by
-	// type means such a column fails on every row, not just on a row that
-	// happens to hold a NULL.
+	// nullableElem[i] is true if column i is an Array whose element type
+	// involves Nullable, such as Array(Nullable(Int128)) or
+	// Array(SimpleAggregateFunction(any, Nullable(Int128))). Nullable element
+	// types aren't supported (gh545). Most of them scan as a slice of
+	// pointers, which convertArrayToString rejects, but a wide integer scans
+	// as []*big.Int whether or not it's Nullable, so the column type decides.
+	// Deciding by type means such a column fails on every row, not just on a
+	// row that happens to hold a NULL. Matching Nullable anywhere in the
+	// element type rejects nothing that could otherwise be read: every other
+	// element type that involves Nullable scans as an unsupported slice type.
 	nullableElem := make([]bool, len(rowMeta))
 	for i, fm := range rowMeta {
 		typ := fm.DatabaseTypeName()
-		if strings.HasPrefix(typ, "Array(") && strings.HasSuffix(typ, ")") {
-			nullableElem[i] = isNullableTypeUnwrapped(typ[len("Array(") : len(typ)-1])
+		if strings.HasPrefix(typ, "Array(") {
+			nullableElem[i] = strings.Contains(typ, "Nullable(")
 		}
+	}
+
+	unsupported := func(i int, val any) error {
+		// The driver can't read this element type yet (gh545). Comparing the
+		// unconverted slice to the original value used to panic (gh1684).
+		return errz.Errorf("column %q: unsupported type %s (scanned as %T)",
+			rowMeta[i].Name(), rowMeta[i].DatabaseTypeName(), val)
 	}
 
 	return func(row []any) (record.Record, error) {
@@ -1025,21 +1035,18 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 		// columns scan into *any (see recordMetaFromColumnTypes), so a value held
 		// in *any is always an array.
 		for i, val := range row {
-			ptr, ok := val.(*any)
-			if !ok || ptr == nil || *ptr == nil {
+			ptr, isAny := val.(*any)
+			if !isAny || ptr == nil || *ptr == nil {
 				continue
 			}
 
-			var s string
-			if !nullableElem[i] {
-				s, ok = convertArrayToString(*ptr)
+			if nullableElem[i] {
+				return nil, unsupported(i, *ptr)
 			}
-			if nullableElem[i] || !ok {
-				// The driver can't read this element type yet (gh545). Comparing
-				// the unconverted slice to the original value used to panic
-				// (gh1684).
-				return nil, errz.Errorf("column %q: unsupported type %s (scanned as %T)",
-					rowMeta[i].Name(), rowMeta[i].DatabaseTypeName(), *ptr)
+
+			s, ok := convertArrayToString(*ptr)
+			if !ok {
+				return nil, unsupported(i, *ptr)
 			}
 			*ptr = s
 		}

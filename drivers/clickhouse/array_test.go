@@ -27,44 +27,51 @@ func TestArrayElementTypes(t *testing.T) {
 	testCases := []struct {
 		colType string
 		expr    string
-		// want is the expected value. If empty, the driver can't read the
-		// element type, and the query must fail.
+		// want is the expected value, if wantErr is false.
 		want string
+		// wantErr is true if the driver can't read the element type, and
+		// the query must fail.
+		wantErr bool
 	}{
-		{"Array(String)", "['a', 'b']", "a,b"},
-		{"Array(LowCardinality(String))", "['a', 'b']", "a,b"},
-		{"Array(Int32)", "[1, 2]", "1,2"},
-		{"Array(Float32)", "[1.5, 2]", "1.5,2"},
+		{"Array(String)", "['a', 'b']", "a,b", false},
+		{"Array(LowCardinality(String))", "['a', 'b']", "a,b", false},
+		{"Array(Int32)", "[1, 2]", "1,2", false},
+		{"Array(Float32)", "[1.5, 2]", "1.5,2", false},
+		{"Array(Enum8('a' = 1, 'b' = 2))", "['a', 'b']", "a,b", false},
 		// String literals, because ClickHouse parses a bare number literal
 		// this large as Float64, and loses precision.
 		{
 			"Array(Int128)", "['-1', '170141183460469231731687303715884105727']",
-			"-1,170141183460469231731687303715884105727",
+			"-1,170141183460469231731687303715884105727", false,
 		},
 		{
 			"Array(UInt256)",
 			"['0', '115792089237316195423570985008687907853269984665640564039457584007913129639935']",
-			"0,115792089237316195423570985008687907853269984665640564039457584007913129639935",
+			"0,115792089237316195423570985008687907853269984665640564039457584007913129639935", false,
 		},
+		{"Array(Int128)", "[]", "", false},
+
 		// A nullable wide integer scans as []*big.Int, the same as a
 		// non-nullable one. The column type decides, so it fails whether or
-		// not the array holds a NULL.
-		{"Array(Nullable(Int128))", "[1, NULL]", ""},
-		{"Array(Nullable(Int128))", "[1]", ""},
-		{"Array(Nullable(Int128))", "[]", ""},
-		{"Array(Enum8('a' = 1, 'b' = 2))", "['a', 'b']", "a,b"},
-		{"Array(Array(UInt8))", "[[1, 2]]", ""},
-		{"Array(Tuple(UInt8, String))", "[(1, 'a')]", ""},
-		{"Array(Map(String, UInt8))", "[map('a', 1)]", ""},
-		{"Array(Nullable(String))", "['a', NULL]", ""},
-		{"Array(Nullable(Int32))", "[1, NULL]", ""},
-		{"Array(Dynamic)", "['a']", ""},
-		{"Array(Variant(Int64, String))", "['a']", ""},
-		{"Array(Decimal(10, 2))", "[1.5]", ""},
-		{"Array(Date)", "['2026-01-02']", ""},
-		{"Array(DateTime)", "['2026-01-02 03:04:05']", ""},
-		{"Array(UUID)", "['8c1dc9d0-3e2c-4c4f-9c0a-2f1d0c6d7a10']", ""},
-		{"Array(IPv4)", "['127.0.0.1']", ""},
+		// not the array holds a NULL, and also when Nullable is wrapped.
+		{"Array(Nullable(Int128))", "[1, NULL]", "", true},
+		{"Array(Nullable(Int128))", "[1]", "", true},
+		{"Array(Nullable(Int128))", "[]", "", true},
+		{"Array(SimpleAggregateFunction(any, Nullable(Int128)))", "[1]", "", true},
+
+		{"Array(Nothing)", "[]", "", true},
+		{"Array(Array(UInt8))", "[[1, 2]]", "", true},
+		{"Array(Tuple(UInt8, String))", "[(1, 'a')]", "", true},
+		{"Array(Map(String, UInt8))", "[map('a', 1)]", "", true},
+		{"Array(Nullable(String))", "['a', NULL]", "", true},
+		{"Array(Nullable(Int32))", "[1, NULL]", "", true},
+		{"Array(Dynamic)", "['a']", "", true},
+		{"Array(Variant(Int64, String))", "['a']", "", true},
+		{"Array(Decimal(10, 2))", "[1.5]", "", true},
+		{"Array(Date)", "['2026-01-02']", "", true},
+		{"Array(DateTime)", "['2026-01-02 03:04:05']", "", true},
+		{"Array(UUID)", "['8c1dc9d0-3e2c-4c4f-9c0a-2f1d0c6d7a10']", "", true},
+		{"Array(IPv4)", "['127.0.0.1']", "", true},
 	}
 
 	th := testh.New(t)
@@ -75,7 +82,7 @@ func TestArrayElementTypes(t *testing.T) {
 			query := "SELECT CAST(" + tc.expr + " AS " + tc.colType + ") AS a"
 
 			sink, err := th.QuerySQL(src, nil, query)
-			if tc.want == "" {
+			if tc.wantErr {
 				// The error must come from the driver, not from libsq
 				// recovering a panic in the driver, which would start
 				// "query against".

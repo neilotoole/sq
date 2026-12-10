@@ -447,9 +447,11 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 			}
 
 			// The recovered value is nil for panic(nil) under
-			// GODEBUG=panicnil=1, or for runtime.Goexit. The conversion
-			// didn't finish all the same, so it's still an error: a nil
-			// record with a nil error would read as the end of the results.
+			// GODEBUG=panicnil=1. The conversion didn't finish all the same,
+			// so it's still an error: a nil record with a nil error would
+			// read as the end of the results. The value is also nil for
+			// runtime.Goexit, but then the goroutine exits after this func
+			// anyway, and only the log line has an effect.
 			r := recover()
 			rec = nil
 
