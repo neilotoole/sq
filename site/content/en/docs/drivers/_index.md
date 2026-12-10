@@ -27,7 +27,7 @@ This page compares the database drivers. Each driver's own page covers its detai
 | Driver                                 | Database        | Versions tested in CI           |
 | -------------------------------------- | --------------- | ------------------------------- |
 | [Postgres](/docs/drivers/postgres)     | PostgreSQL      | `18` - `10`, `9.6`              |
-| [MySQL](/docs/drivers/mysql)           | MySQL           | `9`, `8.4`, `5.7`, `5.6`        |
+| [MySQL](/docs/drivers/mysql)           | MySQL           | `9.7`, `8.4`, `5.7`, `5.6`      |
 | [MySQL](/docs/drivers/mysql)           | MariaDB         | `12`, `11.8`, `10.11`           |
 | [SQL Server](/docs/drivers/sqlserver)  | SQL Server      | `2022`, `2019`, `2017`          |
 | [ClickHouse](/docs/drivers/clickhouse) | ClickHouse      | `26.11`, `26.8`, `26.3`, `25.8` |
@@ -38,11 +38,11 @@ This page compares the database drivers. Each driver's own page covers its detai
 
 CI runs each driver's test suite against these versions, using the
 [`sakiladb`](https://github.com/sakiladb) images. Other versions may work, but aren't tested. A
-version given as a major release only, such as MySQL 9, is tested at the newest release in that
-series when its test image was built.
+version given as a major release only, such as PostgreSQL 18, is tested at the newest release in
+that series when its test image was built.
 
 SQLite and DuckDB are embedded: the engine is built into `sq`, so its version is the one that ships
-with your `sq` release. [`sq inspect`](/docs/inspect) reports it as `db_version`.
+with your `sq` release. [`sq inspect --json`](/docs/inspect) reports it as `db_version`.
 
 ## Schema and catalog
 

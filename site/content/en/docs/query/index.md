@@ -1347,7 +1347,7 @@ postgres   information_schema
 
 However, not every driver can switch catalog this way. See the
 [driver comparison](/docs/drivers#schema-and-catalog) for which ones can. Some drivers also report a
-fixed catalog:
+placeholder catalog:
 
 - MySQL treats catalog and schema as somewhat
   [interchangeable](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html).
