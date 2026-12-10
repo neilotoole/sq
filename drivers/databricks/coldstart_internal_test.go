@@ -1,0 +1,218 @@
+package databricks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+)
+
+// coldStartPAT is a fake PAT for the cold-start tests.
+const coldStartPAT = "dapiCOLDSTART0123"
+
+// newStateServer returns a TLS server that answers the warehouse state
+// endpoint for warehouse "abc" with handler, and a dsnParts pointing at it
+// with the given HTTP path. The returned counter counts requests.
+func newStateServer(t *testing.T, httpPath string, handler http.HandlerFunc) (dsnParts, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/api/2.0/sql/warehouses/abc" ||
+			r.Header.Get("Authorization") != "Bearer "+coldStartPAT {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	p := dsnParts{
+		host:     strings.TrimPrefix(srv.URL, "https://"),
+		token:    coldStartPAT,
+		httpPath: httpPath,
+		hc:       srv.Client(),
+		timeout:  200 * time.Millisecond,
+	}
+	return p, &calls
+}
+
+// stateHandler returns a handler that reports state.
+func stateHandler(state string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"abc","name":"wh","state":%q}`, state)
+	}
+}
+
+func TestDiagnoseColdStart(t *testing.T) {
+	const warehousePath = "/sql/1.0/warehouses/abc"
+	origErr := errz.Wrap(context.DeadlineExceeded, "open ping @dbx")
+
+	testCases := []struct {
+		name     string
+		httpPath string
+		handler  http.HandlerFunc
+		wantMsg  string // Empty means err is returned unchanged.
+		wantCall bool
+	}{
+		{
+			name:     "starting",
+			httpPath: warehousePath,
+			handler:  stateHandler("STARTING"),
+			wantMsg:  "databricks: warehouse abc is starting: open ping @dbx: context deadline exceeded",
+			wantCall: true,
+		},
+		{
+			name:     "stopped",
+			httpPath: warehousePath,
+			handler:  stateHandler("STOPPED"),
+			wantMsg:  "databricks: warehouse abc is stopped: open ping @dbx: context deadline exceeded",
+			wantCall: true,
+		},
+		{
+			name:     "endpoints_path_starting",
+			httpPath: "/sql/1.0/endpoints/abc",
+			handler:  stateHandler("STARTING"),
+			wantMsg:  "databricks: warehouse abc is starting: open ping @dbx: context deadline exceeded",
+			wantCall: true,
+		},
+		{
+			name:     "running",
+			httpPath: warehousePath,
+			handler:  stateHandler("RUNNING"),
+			wantCall: true,
+		},
+		{
+			name:     "stopping",
+			httpPath: warehousePath,
+			handler:  stateHandler("STOPPING"),
+			wantCall: true,
+		},
+		{
+			name:     "http_500",
+			httpPath: warehousePath,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprintf(w, `{"error_code":"INTERNAL_ERROR","message":"token %s"}`, coldStartPAT)
+			},
+			wantCall: true,
+		},
+		{
+			name:     "malformed_json",
+			httpPath: warehousePath,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"state":`))
+			},
+			wantCall: true,
+		},
+		{
+			name:     "timeout",
+			httpPath: warehousePath,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
+				stateHandler("STARTING")(w, r)
+			},
+			wantCall: true,
+		},
+		{
+			name:     "cluster_path",
+			httpPath: "/sql/protocolv1/o/1/2",
+			handler:  stateHandler("STARTING"),
+		},
+		{
+			name:     "no_path",
+			httpPath: "",
+			handler:  stateHandler("STARTING"),
+		},
+		{
+			name:     "extra_segment",
+			httpPath: "/sql/1.0/warehouses/abc/x",
+			handler:  stateHandler("STARTING"),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, calls := newStateServer(t, tc.httpPath, tc.handler)
+
+			got := diagnoseColdStart(context.Background(), p, origErr)
+			require.Error(t, got)
+			require.True(t, errors.Is(got, context.DeadlineExceeded))
+			require.NotContains(t, got.Error(), coldStartPAT)
+			require.NotContains(t, fmt.Sprintf("%+v", got), coldStartPAT)
+			if tc.wantCall {
+				require.Equal(t, int32(1), calls.Load())
+			} else {
+				require.Equal(t, int32(0), calls.Load())
+			}
+
+			if tc.wantMsg == "" {
+				require.Same(t, origErr, got)
+				return
+			}
+			require.Equal(t, tc.wantMsg, got.Error())
+		})
+	}
+}
+
+// TestDiagnoseColdStart_ctx verifies that an expired caller context, as
+// after a ping timeout, doesn't stop the lookup, and that a canceled one
+// skips it.
+func TestDiagnoseColdStart_ctx(t *testing.T) {
+	origErr := errz.Wrap(context.DeadlineExceeded, "ping @dbx")
+
+	p, calls := newStateServer(t, "/sql/1.0/warehouses/abc", stateHandler("STARTING"))
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	got := diagnoseColdStart(expired, p, origErr)
+	require.Equal(t, "databricks: warehouse abc is starting: ping @dbx: context deadline exceeded", got.Error())
+	require.Equal(t, int32(1), calls.Load())
+
+	p, calls = newStateServer(t, "/sql/1.0/warehouses/abc", stateHandler("STARTING"))
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	got = diagnoseColdStart(canceled, p, origErr)
+	require.Same(t, origErr, got)
+	require.Equal(t, int32(0), calls.Load())
+
+	require.Nil(t, diagnoseColdStart(context.Background(), p, nil))
+	require.Equal(t, int32(0), calls.Load())
+}
+
+func TestWarehouseState(t *testing.T) {
+	p, _ := newStateServer(t, "", stateHandler("RUNNING"))
+	state, err := warehouseState(context.Background(), p.host, coldStartPAT, "abc", p.hc)
+	require.NoError(t, err)
+	require.Equal(t, "RUNNING", state)
+
+	p, _ = newStateServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprintf(w, `{"message":"bad token %s"}`, coldStartPAT)
+	})
+	_, err = warehouseState(context.Background(), p.host, coldStartPAT, "abc", p.hc)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "403")
+	require.NotContains(t, err.Error(), coldStartPAT)
+}
+
+func TestDSNPartsOf(t *testing.T) {
+	p := dsnPartsOf("databricks://token:" + coldStartPAT + "@host.example:443/sql/1.0/warehouses/abc?catalog=c")
+	require.Equal(t, "host.example:443", p.host)
+	require.Equal(t, coldStartPAT, p.token)
+	require.Equal(t, "/sql/1.0/warehouses/abc", p.httpPath)
+
+	require.Equal(t, dsnParts{}, dsnPartsOf("not a location"))
+}

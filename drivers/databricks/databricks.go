@@ -143,7 +143,9 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 	return recMeta, getNewRecordFunc(recMeta), nil
 }
 
-// Open implements driver.Driver.
+// Open implements driver.Driver. If the opening ping fails while the SQL
+// warehouse is starting or stopped, the error says so (see
+// diagnoseColdStart).
 func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
 
@@ -154,7 +156,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 
 	ver, err := driver.OpeningPing(ctx, src, db, d.DBSemver)
 	if err != nil {
-		return nil, err
+		return nil, diagnoseColdStart(ctx, dsnPartsOf(src.Location), err)
 	}
 
 	g := &grip{log: d.log, db: db, src: src, drvr: d}
@@ -194,7 +196,8 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	return src, nil
 }
 
-// Ping implements driver.Driver.
+// Ping implements driver.Driver. If the ping fails while the SQL warehouse
+// is starting or stopped, the error says so (see diagnoseColdStart).
 func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessMode) error {
 	db, err := d.doOpen(ctx, src)
 	if err != nil {
@@ -202,7 +205,10 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	}
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
-	return errz.Wrapf(db.PingContext(ctx), "ping %s", src.Handle)
+	if err = db.PingContext(ctx); err != nil {
+		return diagnoseColdStart(ctx, dsnPartsOf(src.Location), errz.Wrapf(err, "ping %s", src.Handle))
+	}
+	return nil
 }
 
 // DBProperties implements driver.SQLDriver. It returns the documented
