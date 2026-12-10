@@ -446,20 +446,25 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 				return
 			}
 
-			// The recovered value is nil only for panic(nil) under
-			// GODEBUG=panicnil=1. The conversion didn't finish all the same,
-			// so it's still an error: a nil record with a nil error would
-			// read as the end of the results.
+			// The recovered value is nil for panic(nil) under
+			// GODEBUG=panicnil=1, or for runtime.Goexit. The conversion
+			// didn't finish all the same, so it's still an error: a nil
+			// record with a nil error would read as the end of the results.
 			r := recover()
 			rec = nil
-			// The error's stack trace includes the frames that panicked,
-			// because this deferred func runs on top of them.
-			const msg = "query against %s: convert row: panic"
-			if e, ok := r.(error); ok {
-				err = errz.Wrapf(e, msg, grip.Source().Handle)
-			} else {
-				err = errz.Errorf(msg+": %v", grip.Source().Handle, r)
+
+			// The panic value is formatted, not wrapped. A wrapped value can
+			// mislead: a panic with context.Canceled would read as a
+			// canceled query. The error's stack trace still includes the
+			// frames that panicked, because this deferred func runs on top
+			// of them.
+			handle := grip.Source().Handle
+			if r == nil {
+				err = errz.Errorf("query against %s: convert row: did not finish", handle)
+				log.Error("Row conversion did not finish", lga.Err, err)
+				return
 			}
+			err = errz.Errorf("query against %s: convert row: panic: %v", handle, r)
 			log.Error("Recovered from panic converting row", lga.Err, err)
 		}()
 

@@ -56,8 +56,6 @@ func (d panicDriver) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType,
 	}, nil
 }
 
-var errConversionBug = errors.New("conversion bug")
-
 // TestQuerySQL_RecordFuncPanic verifies that a panic in a driver's
 // NewRecordFunc fails the query with an error, and doesn't crash sq (gh1684).
 func TestQuerySQL_RecordFuncPanic(t *testing.T) {
@@ -65,11 +63,15 @@ func TestQuerySQL_RecordFuncPanic(t *testing.T) {
 		name     string
 		panicRow int
 		val      any
+		wantMsg  string
 	}{
-		{"row1/string", 1, "conversion bug"},
-		{"row2/string", 2, "conversion bug"},
-		{"row1/error", 1, errConversionBug},
-		{"row2/error", 2, errConversionBug},
+		{"row1/string", 1, "conversion bug", "conversion bug"},
+		{"row2/string", 2, "conversion bug", "conversion bug"},
+		{"row1/error", 1, errors.New("conversion bug"), "conversion bug"},
+		{"row2/error", 2, errors.New("conversion bug"), "conversion bug"},
+		// The panic value is formatted, not wrapped, so a panic with
+		// context.Canceled doesn't read as a canceled query.
+		{"row2/canceled", 2, context.Canceled, "context canceled"},
 	}
 
 	for _, tc := range testCases {
@@ -82,18 +84,16 @@ func TestQuerySQL_RecordFuncPanic(t *testing.T) {
 			recw := output.NewRecordWriterAdapter(th.Context, sink)
 			err := libsq.QuerySQL(th.Context, grip, nil, recw, nil, "SELECT * FROM actor ORDER BY actor_id")
 			require.Error(t, err)
-			require.Contains(t, err.Error(), "query against "+sakila.Duck+": convert row: panic: conversion bug")
-			if _, ok := tc.val.(error); ok {
-				require.ErrorIs(t, err, errConversionBug)
-			}
+			require.Contains(t, err.Error(), "query against "+sakila.Duck+": convert row: panic: "+tc.wantMsg)
+			require.False(t, errors.Is(err, context.Canceled))
 		})
 	}
 }
 
 // TestQuerySQL_RecordFuncPanicNil verifies that panic(nil) in a driver's
 // NewRecordFunc also fails the query. With GODEBUG=panicnil=1, recover returns
-// nil for panic(nil), and the query must not treat the nil record it gets as
-// the end of the results (gh1684).
+// nil for panic(nil), and the query must not treat the unfinished conversion
+// as success (gh1684).
 func TestQuerySQL_RecordFuncPanicNil(t *testing.T) {
 	t.Setenv("GODEBUG", "panicnil=1")
 
@@ -105,5 +105,5 @@ func TestQuerySQL_RecordFuncPanicNil(t *testing.T) {
 	recw := output.NewRecordWriterAdapter(th.Context, sink)
 	err := libsq.QuerySQL(th.Context, grip, nil, recw, nil, "SELECT * FROM actor ORDER BY actor_id")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "query against "+sakila.Duck+": convert row: panic: <nil>")
+	require.Contains(t, err.Error(), "query against "+sakila.Duck+": convert row: did not finish")
 }

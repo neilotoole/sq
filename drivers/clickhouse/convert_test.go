@@ -9,9 +9,10 @@ import (
 	"github.com/neilotoole/sq/drivers/clickhouse"
 )
 
-// TestConvertArrayToString tests that all slice types returned by ClickHouse
-// Array columns are correctly converted to comma-separated strings, and that
-// other values are reported as not converted.
+// TestConvertArrayToString tests that the supported slice types returned by
+// ClickHouse Array columns are converted to comma-separated strings, and that
+// other values, including slices of unsupported element types, are reported
+// as not converted.
 func TestConvertArrayToString(t *testing.T) {
 	maxInt128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1))
 

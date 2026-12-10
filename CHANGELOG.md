@@ -358,8 +358,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   column and its type, such as
   `column "a": unsupported type Array(Nullable(String)) (scanned as []*string)`. Reading these
   element types is tracked in [#545]. Arrays of 128- and 256-bit integers, such as `Array(Int128)`,
-  are now read as text like other arrays. A failure converting a row from any database now fails
-  the query with an error, instead of crashing `sq`.
+  are now read as text like other arrays. A crash while converting a row from any database now
+  fails the query with an error instead.
 
 ## [v0.56.0] - 2026-12-02
 

@@ -35,9 +35,23 @@ func TestArrayElementTypes(t *testing.T) {
 		{"Array(LowCardinality(String))", "['a', 'b']", "a,b"},
 		{"Array(Int32)", "[1, 2]", "1,2"},
 		{"Array(Float32)", "[1.5, 2]", "1.5,2"},
-		{"Array(Int128)", "[-1, 170141183460469231731687303715884105727]", "-1,170141183460469231731687303715884105727"},
-		{"Array(UInt256)", "[0, 2]", "0,2"},
+		// String literals, because ClickHouse parses a bare number literal
+		// this large as Float64, and loses precision.
+		{
+			"Array(Int128)", "['-1', '170141183460469231731687303715884105727']",
+			"-1,170141183460469231731687303715884105727",
+		},
+		{
+			"Array(UInt256)",
+			"['0', '115792089237316195423570985008687907853269984665640564039457584007913129639935']",
+			"0,115792089237316195423570985008687907853269984665640564039457584007913129639935",
+		},
+		// A nullable wide integer scans as []*big.Int, the same as a
+		// non-nullable one. The column type decides, so it fails whether or
+		// not the array holds a NULL.
 		{"Array(Nullable(Int128))", "[1, NULL]", ""},
+		{"Array(Nullable(Int128))", "[1]", ""},
+		{"Array(Nullable(Int128))", "[]", ""},
 		{"Array(Enum8('a' = 1, 'b' = 2))", "['a', 'b']", "a,b"},
 		{"Array(Array(UInt8))", "[[1, 2]]", ""},
 		{"Array(Tuple(UInt8, String))", "[(1, 'a')]", ""},

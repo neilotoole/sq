@@ -1005,6 +1005,21 @@ func resolveQualifiedColNames(names []string) []string {
 // function converts those slice values to comma-separated string representation
 // before passing them to NewRecordFromScanRow.
 func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
+	// nullableElem[i] is true if column i is an Array whose element type is
+	// Nullable, such as Array(Nullable(Int128)). Nullable element types aren't
+	// supported (gh545). Most of them scan as a slice of pointers, which
+	// convertArrayToString rejects, but a wide integer scans as []*big.Int
+	// whether or not it's Nullable, so the column type decides. Deciding by
+	// type means such a column fails on every row, not just on a row that
+	// happens to hold a NULL.
+	nullableElem := make([]bool, len(rowMeta))
+	for i, fm := range rowMeta {
+		typ := fm.DatabaseTypeName()
+		if strings.HasPrefix(typ, "Array(") && strings.HasSuffix(typ, ")") {
+			nullableElem[i] = isNullableTypeUnwrapped(typ[len("Array(") : len(typ)-1])
+		}
+	}
+
 	return func(row []any) (record.Record, error) {
 		// Convert slice values (from Array columns) to strings. Only Array
 		// columns scan into *any (see recordMetaFromColumnTypes), so a value held
@@ -1015,8 +1030,11 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 				continue
 			}
 
-			s, ok := convertArrayToString(*ptr)
-			if !ok {
+			var s string
+			if !nullableElem[i] {
+				s, ok = convertArrayToString(*ptr)
+			}
+			if nullableElem[i] || !ok {
 				// The driver can't read this element type yet (gh545). Comparing
 				// the unconverted slice to the original value used to panic
 				// (gh1684).
@@ -1122,7 +1140,8 @@ func convertArrayToString(val any) (string, bool) {
 	case []*big.Int:
 		// Int128, Int256, UInt128 and UInt256 elements. The driver also
 		// scans Array(Nullable(Int128)) and the like as []*big.Int, with nil
-		// for NULL. Nullable element types aren't supported (gh545).
+		// for NULL. getNewRecordFunc rejects those columns by type; the nil
+		// check is a fallback.
 		parts := make([]string, len(v))
 		for i, n := range v {
 			if n == nil {
