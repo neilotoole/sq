@@ -229,7 +229,7 @@ func writeTableHeading(buf *bytes.Buffer, tbl *metadata.Table, level int) {
 	if typ == "" {
 		typ = "table"
 	}
-	summary := fmt.Sprintf("%s · %s rows", typ, strconv.FormatInt(tbl.RowCount, 10))
+	summary := fmt.Sprintf("%s · %s rows", escapeMarkdown(typ), strconv.FormatInt(tbl.RowCount, 10))
 	if tbl.Size != nil {
 		summary += " · " + stringz.ByteSized(*tbl.Size, 1, "")
 	}
@@ -341,7 +341,7 @@ func (w *metadataWriter) writeForeignKeys(buf *bytes.Buffer, tbl *metadata.Table
 			arrow = "←"
 		}
 		rel := mdCodeCell(r.Local) + " " + arrow + " " + mdCodeCell(r.Remote)
-		writeTableRow(buf, rel, mdCodeCell(r.Constraint), r.OnUpdate, r.OnDelete)
+		writeTableRow(buf, rel, mdCodeCell(r.Constraint), escapeMarkdown(r.OnUpdate), escapeMarkdown(r.OnDelete))
 	}
 }
 
@@ -375,7 +375,7 @@ func (w *metadataWriter) writeIndexes(buf *bytes.Buffer, tbl *metadata.Table) {
 			mdCodeCell(r.Columns),
 			checkMark(r.Unique),
 			checkMark(r.Primary),
-			r.Type,
+			escapeMarkdown(r.Type),
 		)
 	}
 }

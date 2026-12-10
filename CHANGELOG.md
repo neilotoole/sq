@@ -372,10 +372,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   exits.
 - [#1699]: In [`sq inspect --markdown`](https://sq.io/docs/inspect), a view definition with a line
   starting with three backticks, such as one inside a SQL comment, closed the `sql` code block
-  early, and the rest of the definition was output as Markdown, including any HTML in it. The code
-  block's fence is now longer than any run of backticks in the definition.
+  early, and the rest of the definition was output as Markdown, including any HTML in it. The whole
+  definition now stays inside the code block. Likewise, a line ending in a table or view name ended
+  its heading early. The name is now shown on one line.
 - [#1699]: In [`--markdown`](https://sq.io/docs/output#markdown) output, a carriage return in a
   column name or value split the table row. It's now written as `<br/>`, as a newline already was.
+  In `sq inspect --markdown`, a carriage return in a name, or a `|` or line ending in an index
+  type or foreign-key action, no longer splits its table row.
 
 ## [v0.56.1] - 2026-12-10
 

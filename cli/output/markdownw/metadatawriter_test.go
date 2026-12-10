@@ -608,6 +608,26 @@ func TestMetadataWriter_viewDefinitionFence(t *testing.T) {
 			def:  "SELECT 1 /*\n`````\n*/",
 			want: "``````sql\nSELECT 1 /*\n`````\n*/\n``````\n",
 		},
+		{
+			name: "mid_line_run",
+			def:  "select `a```b` from `t`",
+			want: "````sql\nselect `a```b` from `t`\n````\n",
+		},
+		{
+			name: "lone_cr_line_endings",
+			def:  "SELECT 1 /*\r```\r<img>\r*/",
+			want: "````sql\nSELECT 1 /*\r```\r<img>\r*/\n````\n",
+		},
+		{
+			name: "crlf_line_endings",
+			def:  "SELECT 1 /*\r\n```\r\n<img>\r\n*/\r\n",
+			want: "````sql\nSELECT 1 /*\r\n```\r\n<img>\r\n*/\r\n````\n",
+		},
+		{
+			name: "trailing_newline",
+			def:  "SELECT id FROM t\n",
+			want: "```sql\nSELECT id FROM t\n```\n",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -646,4 +666,73 @@ func TestMetadataWriter_codeCellCarriageReturn(t *testing.T) {
 
 	require.Contains(t, out, "| `ck a b c` | a &gt; 0 |\n")
 	require.NotContains(t, out, "\r")
+}
+
+// TestMetadataWriter_nameLineEndings verifies that a line ending in a table
+// name doesn't end its heading or TOC link early. A heading is a single line,
+// so text after the line ending would otherwise be output as Markdown,
+// including raw HTML.
+func TestMetadataWriter_nameLineEndings(t *testing.T) {
+	const name = "x\n<img src=x>\r\ny\r\n\nz"
+	tbl := &metadata.Table{
+		Name: name, TableType: "table",
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+	}
+
+	t.Run("table", func(t *testing.T) {
+		buf := &bytes.Buffer{}
+		w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+		require.NoError(t, w.TableMetadata(tbl))
+		out := buf.String()
+
+		require.Contains(t, out, "# `x <img src=x> y  z`\n")
+		require.NotContains(t, out, "\n<img")
+		require.NotContains(t, out, "\r")
+	})
+
+	t.Run("source", func(t *testing.T) {
+		src := &metadata.Source{
+			Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+			Schema: "main", TableCount: 1, Tables: []*metadata.Table{tbl},
+		}
+		buf := &bytes.Buffer{}
+		w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+		require.NoError(t, w.SourceMetadata(src, true))
+		out := buf.String()
+
+		require.Contains(t, out, "[`x <img src=x> y  z`](#x-img-srcx-y--z)")
+		require.Contains(t, out, "### `x <img src=x> y  z`\n")
+		require.NotContains(t, out, "\n<img")
+		require.NotContains(t, out, "\r")
+	})
+}
+
+// TestMetadataWriter_rawCellsEscaped verifies that the table type, foreign-key
+// actions and index type, which come from the database, are escaped like the
+// other cells.
+func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
+	const bad = "a|<b>\nc"
+	const want = "a&vert;&lt;b&gt;<br/>c"
+
+	fk := &metadata.ForeignKey{
+		Name: "fk_t", Table: "t", Columns: []string{"a"},
+		RefTable: "u", RefColumns: []string{"id"},
+		OnUpdate: bad, OnDelete: bad,
+	}
+	tbl := &metadata.Table{
+		Name: "t", TableType: bad,
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+		FK:      &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{fk}},
+		Indexes: []*metadata.Index{{Name: "idx_t", Table: "t", Columns: []string{"a"}, Type: bad}},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	out := buf.String()
+
+	require.Contains(t, out, "\n"+want+" · 0 rows\n", "table type")
+	require.Contains(t, out, "| `fk_t` | "+want+" | "+want+" |\n", "FK actions")
+	require.Contains(t, out, "| `idx_t` | `a` |  |  | "+want+" |\n", "index type")
+	require.NotContains(t, out, "<b>")
 }

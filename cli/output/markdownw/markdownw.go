@@ -161,7 +161,7 @@ func escapeMarkdown(s string) string {
 func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 	links := make([]string, len(tables))
 	for i, tbl := range tables {
-		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(tbl.Name))
+		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(oneLine(tbl.Name)))
 		if commonw.IsView(tbl) {
 			// Markdown can't tint the link like HTML; italicize views instead.
 			link = "*" + link + "*"
@@ -172,7 +172,8 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 }
 
 // mdAnchor returns the heading anchor a Markdown renderer generates for a
-// table heading (`### `+"`name`"): lower-cased, with characters outside
+// table heading (`### `+"`name`"), given the name as the heading shows it
+// (see oneLine): lower-cased, with characters outside
 // [a-z0-9_-] dropped and spaces turned into hyphens. For ordinary snake_case
 // identifiers this is just the name.
 func mdAnchor(name string) string {
@@ -199,12 +200,14 @@ func checkMark(b bool) string {
 
 // mdCode renders s as a Markdown inline-code span (backtick-quoted), used
 // for identifiers such as table and column names so they read as code
-// rather than prose. An empty string yields an empty span (no backticks).
+// rather than prose. Line endings in s are replaced with spaces (see
+// oneLine), so s can't end a heading early. An empty string yields an empty
+// span (no backticks).
 func mdCode(s string) string {
 	if s == "" {
 		return ""
 	}
-	return mdCodeSpan(s)
+	return mdCodeSpan(oneLine(s))
 }
 
 // mdCodeCell renders s as a Markdown inline-code span for use inside a
@@ -215,11 +218,16 @@ func mdCodeCell(s string) string {
 	if s == "" {
 		return ""
 	}
+	s = strings.ReplaceAll(oneLine(s), "|", `\|`)
+	return mdCodeSpan(s)
+}
+
+// oneLine replaces each line ending in s ("\r\n", "\n", or a lone "\r", all
+// of which CommonMark treats as line endings) with a space.
+func oneLine(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return mdCodeSpan(s)
+	return strings.ReplaceAll(s, "\r", " ")
 }
 
 // mdCodeSpan wraps non-empty s in a backtick-delimited inline-code span. The
