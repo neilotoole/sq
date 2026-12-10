@@ -3,7 +3,9 @@ package typetest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strconv"
 	"strings"
@@ -213,13 +215,13 @@ type underlyingFields struct {
 
 // decodeExact decodes the JSON object raw into v, a pointer to a struct,
 // reading each field only under its exact key. json.Unmarshal alone matches
-// keys regardless of case: it would read a field the output spells
-// "TYPE_SCHEMA" as type_schema, and let a later "UNSIGNED": false override
-// "unsigned": true, where a client reading .type_schema or
-// .type_params.unsigned sees neither. So raw is first decoded into maps,
-// whose keys match exactly, and only the keys v's fields name, at every
-// depth, are kept for json.Unmarshal: a key in another case reads as
-// absent, as it does for a client.
+// keys regardless of case: it would read "TYPE_SCHEMA": "dbo" as a
+// type_schema of dbo, where a client reading .type_schema gets null, and it
+// would let a later "UNSIGNED": false override "unsigned": true, where a
+// client reading .type_params.unsigned gets true. So raw is first decoded
+// into maps, whose keys match exactly, and only the keys v's fields name,
+// at every depth, are kept for json.Unmarshal: a key in another case reads
+// as absent, as it does for a client. Data after the object is an error.
 func decodeExact(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	// Numbers stay json.Number, so that re-encoding them doesn't round
@@ -229,39 +231,41 @@ func decodeExact(raw []byte, v any) error {
 	if err := dec.Decode(&m); err != nil {
 		return errz.Wrap(err, "decode inspect JSON")
 	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errz.New("decode inspect JSON: data after the column object")
+	}
 	b, err := json.Marshal(keepExactKeys(m, reflect.TypeOf(v)))
 	if err != nil {
-		return errz.Wrap(err, "decode inspect JSON")
+		return errz.Wrap(err, "encode filtered inspect JSON")
 	}
 	if err = json.Unmarshal(b, v); err != nil {
-		return errz.Wrap(err, "decode inspect JSON")
+		return errz.Wrap(err, "decode inspect JSON fields")
 	}
 	return nil
 }
 
 // keepExactKeys returns v, a value decoded from JSON, keeping only the
 // object keys that name a field of t (a struct type, or a pointer to one)
-// exactly, each value filtered by its field's type in turn. Fields of an
-// embedded struct count as t's own, as they do for encoding/json. A v that
-// isn't an object, or a t that isn't a struct, is returned as is.
+// exactly, each value filtered by its field's type in turn. As in
+// encoding/json, the fields of an untagged embedded struct count as t's
+// own, and an embedded struct with a JSON name is a field under that name.
+// A v that isn't an object, or a t that isn't a struct, is returned as is.
 func keepExactKeys(v any, t reflect.Type) any {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = derefType(t)
 	obj, ok := v.(map[string]any)
 	if !ok || t.Kind() != reflect.Struct {
 		return v
 	}
 	out := map[string]any{}
 	for _, f := range reflect.VisibleFields(t) {
-		if !f.IsExported() || f.Anonymous {
-			continue
-		}
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		switch name {
-		case "-":
+		switch {
+		case !f.IsExported() || name == "-" || inNamedEmbed(t, f.Index):
 			continue
-		case "":
+		case f.Anonymous && name == "" && derefType(f.Type).Kind() == reflect.Struct:
+			// Its fields are promoted, and visited in turn.
+			continue
+		case name == "":
 			name = f.Name
 		}
 		if val, ok := obj[name]; ok {
@@ -269,6 +273,26 @@ func keepExactKeys(v any, t reflect.Type) any {
 		}
 	}
 	return out
+}
+
+// derefType returns t with any pointers followed.
+func derefType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
+// inNamedEmbed reports whether the field of t at index is promoted through
+// an embedded struct with a JSON name, which encoding/json reads as a
+// nested object rather than promoting its fields.
+func inNamedEmbed(t reflect.Type, index []int) bool {
+	for i := 1; i < len(index); i++ {
+		if name, _, _ := strings.Cut(t.FieldByIndex(index[:i]).Tag.Get("json"), ","); name != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // callRebuild returns rebuild(f), or an error if rebuild panics, so that a
@@ -336,11 +360,15 @@ func fmtJSON(v any) string {
 			return "none"
 		}
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
+	// Not HTML-escaped, so that a type such as ARRAY<STRING> shows as
+	// written.
+	buf := &bytes.Buffer{}
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
 		return fmt.Sprintf("%+v (marshal: %v)", v, err)
 	}
-	return string(b)
+	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 // fmtVal formats v for a failure message: strings quoted, so that an empty

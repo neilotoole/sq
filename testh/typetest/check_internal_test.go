@@ -2,6 +2,7 @@ package typetest
 
 import (
 	"encoding/json"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -272,6 +273,48 @@ func Test_tableColumnJSON(t *testing.T) {
 
 	_, err = tableColumnJSON([]byte(`{"columns":[{"name":"c"},{"name":"d"}]}`))
 	require.ErrorContains(t, err, "want 1 column, got 2")
+
+	_, err = tableColumnJSON([]byte(`{"columns":{}}`))
+	require.ErrorContains(t, err, "decode inspect JSON columns")
+}
+
+func Test_keepExactKeys_embedded(t *testing.T) {
+	type Inner struct {
+		Length int `json:"length"`
+	}
+	type MyInt int
+	type tagged struct {
+		Inner `json:"inner"`
+	}
+	type outer struct {
+		Inner
+		Named  Inner  `json:"named"`
+		Tagged tagged `json:"tagged"`
+		MyInt
+		Skip  int `json:"-"`
+		Plain int
+	}
+	in := map[string]any{
+		"length": 1, "LENGTH": 2, "named": map[string]any{"length": 3, "Length": 4},
+		"tagged": map[string]any{"length": 5, "inner": map[string]any{"length": 6, "LENGTH": 7}},
+		"MyInt":  8, "Skip": 9, "-": 10, "Plain": 11, "plain": 12,
+	}
+	got := keepExactKeys(in, reflect.TypeFor[*outer]())
+	require.Equal(t, map[string]any{
+		// Inner's field is promoted; Tagged's embedded Inner is the nested
+		// object "inner", not promoted into "tagged".
+		"length": 1, "named": map[string]any{"length": 3},
+		"tagged": map[string]any{"inner": map[string]any{"length": 6}},
+		// An embedded non-struct, and an untagged field, go by the Go name.
+		"MyInt": 8, "Plain": 11,
+	}, got)
+}
+
+func Test_fmtJSON(t *testing.T) {
+	require.Equal(t, "none", fmtJSON(&sqlz.TypeParams{}))
+	require.Equal(t, "none", fmtJSON((*sqlz.TypeInfo)(nil)))
+	// Not HTML-escaped.
+	require.Equal(t, `{"base_type":"ARRAY<STRING>"}`, fmtJSON(map[string]string{"base_type": "ARRAY<STRING>"}))
 }
 
 // Test_diffRebuild_errors checks that a failure to get the inspect JSON, or
@@ -299,6 +342,22 @@ func Test_diffRebuild_errors(t *testing.T) {
 			name: "decode_error", rule: rule,
 			colJSON: func(*metadata.Column) ([]byte, error) { return []byte("{"), nil },
 			wantMsg: "decode inspect JSON",
+		},
+		{
+			// Valid JSON, but a field of the wrong type: the error is in
+			// the decode after the keys are filtered.
+			name: "field_decode_error", rule: rule,
+			colJSON: func(*metadata.Column) ([]byte, error) {
+				return []byte(`{"base_type":"varchar","type_params":{"length":"16"}}`), nil
+			},
+			wantMsg: "decode inspect JSON fields",
+		},
+		{
+			name: "trailing_data", rule: rule,
+			colJSON: func(*metadata.Column) ([]byte, error) {
+				return []byte(`{"base_type":"varchar"} {}`), nil
+			},
+			wantMsg: "decode inspect JSON: data after the column object",
 		},
 		{
 			name: "rule_panics", colJSON: inspectColumnJSON,
