@@ -1034,6 +1034,80 @@ func TestIngest_Kind_UUID_StaleCache(t *testing.T) {
 	require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", data[1][0])
 }
 
+// TestIngest_Headerless_Numeric verifies that headerless CSV and TSV data
+// whose first row has whole numbers over decimal values (or vice versa)
+// keeps all data rows with generated column names A, B, ... and still
+// detects each column's actual kind. See #1760.
+func TestIngest_Headerless_Numeric(t *testing.T) {
+	ctx := context.Background()
+
+	wantCSV := [][]string{
+		{"A", "B"},
+		{"3", "1"},
+		{"4", "1.5"},
+		{"5", "2.25"},
+	}
+
+	t.Run("csv_file", func(t *testing.T) {
+		const handle = "@nums_csv"
+		fp := filepath.Join(tu.TempDir(t), "nums.csv")
+		require.NoError(t, os.WriteFile(fp, []byte("3,1\n4,1.5\n5,2.25\n"), 0o600))
+
+		tr := testrun.New(ctx, t, nil).Hush()
+		require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+
+		require.Equal(t, kind.Int, inspectColKind(t, tr, handle, "A"))
+		require.Equal(t, kind.Decimal, inspectColKind(t, tr, handle, "B"))
+
+		tr = testrun.New(ctx, t, tr).Hush()
+		require.NoError(t, tr.Exec("--csv", handle+".data"))
+		require.Equal(t, wantCSV, tr.BindCSV())
+	})
+
+	t.Run("csv_stdin", func(t *testing.T) {
+		tr := testrun.New(ctx, t, nil).Hush().PipeStdin("3,1\n4,1.5\n5,2.25\n")
+		require.NoError(t, tr.Exec("--ingest.driver", "csv", "--csv", ".data"))
+		require.Equal(t, wantCSV, tr.BindCSV())
+	})
+
+	t.Run("tsv_file", func(t *testing.T) {
+		const handle = "@nums_tsv"
+		fp := filepath.Join(tu.TempDir(t), "nums.tsv")
+		require.NoError(t, os.WriteFile(fp, []byte("3\t1\n4\t1.5\n5\t2.25\n"), 0o600))
+
+		tr := testrun.New(ctx, t, nil).Hush()
+		require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+
+		require.Equal(t, kind.Int, inspectColKind(t, tr, handle, "A"))
+		require.Equal(t, kind.Decimal, inspectColKind(t, tr, handle, "B"))
+
+		tr = testrun.New(ctx, t, tr).Hush()
+		require.NoError(t, tr.Exec("--csv", handle+".data"))
+		require.Equal(t, wantCSV, tr.BindCSV())
+	})
+
+	t.Run("decimal_then_int", func(t *testing.T) {
+		const handle = "@nums_dec_int"
+		fp := filepath.Join(tu.TempDir(t), "nums_dec_int.csv")
+		require.NoError(t, os.WriteFile(fp, []byte("3,1.5\n4,1\n5,2\n"), 0o600))
+
+		tr := testrun.New(ctx, t, nil).Hush()
+		require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+
+		require.Equal(t, kind.Int, inspectColKind(t, tr, handle, "A"))
+		require.Equal(t, kind.Decimal, inspectColKind(t, tr, handle, "B"))
+
+		tr = testrun.New(ctx, t, tr).Hush()
+		require.NoError(t, tr.Exec("--csv", handle+".data"))
+		require.Equal(t, [][]string{
+			{"A", "B"},
+			{"3", "1.5"},
+			{"4", "1"},
+			{"5", "2"},
+		}, tr.BindCSV())
+	})
+}
+
 // TestGenerateTimestampVals is a utility test that prints out a bunch
 // of timestamp values in various time formats and locations.
 // It was used to generate values for use in testdata/test_timestamp.tsv.

@@ -61,6 +61,11 @@ func detectHeaderRow(recs [][]string) (hasHeader bool, err error) {
 // has a UUID (or a blank) in a column where later rows have free text (or
 // UUIDs) would look like it has a header, and the first data row would be
 // lost.
+//
+// It also counts numeric kinds (kind.Int, kind.Float, kind.Decimal) as the
+// same kind, so a headerless file whose first row has a whole number in a
+// column whose later values have decimals or scientific notation (or vice
+// versa) isn't taken for a header.
 func calcKindHash(recs [][]string) (string, error) {
 	if len(recs) == 0 || len(recs[0]) == 0 {
 		return "", errz.New("no records")
@@ -85,11 +90,23 @@ func calcKindHash(recs [][]string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if k == kind.UUID {
-			k = kind.Text
-		}
-		kinds[i] = k.String()
+		kinds[i] = headerDetectKind(k).String()
 	}
 
 	return strings.Join(kinds, "|"), nil
+}
+
+// headerDetectKind normalizes column kinds for header detection.
+// It maps kind.UUID to kind.Text and numeric kinds (kind.Int, kind.Decimal)
+// to kind.Float so variations among text-like or numeric values don't cause
+// a first data row to be mistaken for a header.
+func headerDetectKind(k kind.Kind) kind.Kind {
+	switch k { //nolint:exhaustive
+	case kind.UUID:
+		return kind.Text
+	case kind.Int, kind.Decimal:
+		return kind.Float
+	default:
+		return k
+	}
 }
