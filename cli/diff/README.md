@@ -184,6 +184,14 @@ Changes to this package must preserve these:
   waiting for the collation to read up to it. (A command that writes more than one diff, for several
   tables, or for another mode such as `--schema` with `--data`, still returns only once any write of
   an earlier diff to its output has returned.)
+- **Data diffs stay within the sources' connection limits.** Each table data diff holds one
+  connection on each side until it finishes, so table diffs that each hold one connection, and
+  wait for another, can use up a source's `conn.max-open` and wait forever
+  ([#1610](https://github.com/neilotoole/sq/issues/1610)). So `ExecSourceDiff` and `ExecTableDiff`
+  pass `diffdoc.Execute` the concurrency from `dataConcurrency`, which caps it at the lowest
+  `conn.max-open` of the SQL database sources, or half that when both sides are the same source. A
+  new path that runs data differs must do the same, and a table data diff mustn't take a second
+  connection on either side.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,
@@ -218,6 +226,9 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   edge cases, using synthetic record streams.
 - `tabledata_test.go` and `listing_test.go`: runs of a single table's diff against SQLite
   files, for query errors, stops, failed table listings and a failed or blocked hunk writer.
+- `connlimit_test.go` and `connlimit_internal_test.go`: diffs of SQLite and CSV sources with a
+  low `conn.max-open`, which must finish or fail at once rather than hang, and the limit that
+  `dataConcurrency` computes.
 - `diff_test.go`: end-to-end runs of `sq diff` against SQLite files, plus
   `TestDiff_Data_PKAlignAllDrivers` and `TestDiff_Data_StopCancelsQueryAllDrivers`, which run
   against every SQL driver's test database.
