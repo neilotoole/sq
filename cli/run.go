@@ -123,6 +123,8 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 	// Set default log, which also sets the stdlib pkg "log" default, just
 	// in case any poorly-behaved libs try to use those default loggers.
 	slog.SetDefault(log)
+	// Forward databricks-sql-go's warn-and-above log lines to the log.
+	databricks.SetLogger(log)
 
 	if ru.Config == nil {
 		ru.Config = config.New()

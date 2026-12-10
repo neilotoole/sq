@@ -3,13 +3,11 @@ package databricks
 import (
 	"context"
 	"database/sql"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
 
 	_ "github.com/databricks/databricks-sql-go" // Databricks driver
-	dbxlogger "github.com/databricks/databricks-sql-go/logger"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -39,13 +37,6 @@ const (
 	// defaultPort is the default port of a Databricks SQL warehouse (HTTPS).
 	defaultPort = 443
 )
-
-func init() { //nolint:gochecknoinits
-	// databricks-sql-go logs zerolog JSON to stderr by default. sq doesn't
-	// want that on its own stderr, so turn it off.
-	_ = dbxlogger.SetLogLevel("disabled")
-	dbxlogger.SetLogOutput(io.Discard)
-}
 
 // Provider is the Databricks implementation of driver.Provider.
 type Provider struct {
