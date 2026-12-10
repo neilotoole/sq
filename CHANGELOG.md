@@ -374,7 +374,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   process was ingesting a source into it, and another `sq` process could then ingest the same
   source at the same time. It now waits for an ingest in progress, up to
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout). If an ingest doesn't finish
-  in time, the rest of the cache is still cleared, and the command fails.
+  in time, the rest of the cache is still cleared, and the command fails. `sq cache clear @handle`
+  does the same: it previously stopped at the first cache it couldn't lock, and waited the full
+  timeout for each one.
 
 ## [v0.56.1] - 2026-12-10
 
