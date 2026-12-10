@@ -776,3 +776,26 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 		})
 	}
 }
+
+// TestQuery_join_unqualified_inherits_leftmost_schema verifies that a join
+// table without a handle gets the schema override of the leftmost table's
+// source, not that of the active source. Only the SQL is rendered, so the
+// schema doesn't need to exist.
+func TestQuery_join_unqualified_inherits_leftmost_schema(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.Duck, sakila.CSVActor)
+	src, err := coll.Get(sakila.Duck)
+	require.NoError(t, err)
+	src.Schema = "chosen"
+	_, err = coll.SetActive(sakila.CSVActor, false)
+	require.NoError(t, err)
+
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	q := sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`
+	res, err := libsq.SLQ2SQL(th.Context, qc, q)
+	require.NoError(t, err)
+	require.Contains(t, res.SQL, `"chosen"."actor"`)
+	require.Contains(t, res.SQL, `"chosen"."film_actor"`)
+}
