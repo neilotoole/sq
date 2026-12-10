@@ -257,9 +257,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   The diff needs two connections to that source, so comparing tables of one SQL database source
   whose `conn.max-open` is 1, including a source with itself (`sq diff @s @s --data`), now fails at
   once with an error, and exits 2, whatever the size of the tables. Diffing two whole sources, such
-  as `sq diff @a @b --data`, could also hang when a source's `conn.max-open` was lower than the
-  number of tables compared at once. The diff now compares at most `conn.max-open` tables at once,
-  or half that when both sides are the same source.
+  as `sq diff @a @b --data`, could also hang when a SQL database source's `conn.max-open` was
+  lower than the number of tables compared at once. The diff now compares at most `conn.max-open`
+  tables at once, or half that when both sides are the same source.
 - [#1534]: A SQLite or rqlite table or view whose name starts with `sqlite`, in any case, followed
   by more characters, such as `SQLiteInfo` or `sqlite1data`, was left out of the source's table
   list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell

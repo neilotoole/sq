@@ -47,7 +47,8 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		maxOpen int
 		// baseMaxOpen is conn.max-open in base config. Zero leaves it unset.
 		// Drivers apply only a source's own conn.max-open to its pool, so a
-		// base config value doesn't limit the diff.
+		// base config value doesn't limit the diff. When #1687 is fixed, the
+		// base config value will count, and this case will expect an error.
 		baseMaxOpen int
 		// sameSrc diffs the source @left against itself, rather than against
 		// @right.
@@ -89,13 +90,14 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 			// @left's. In @left, t2 differs from t1, so that diffing them
 			// reports differences.
 			const rows = 200
+			tables := []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"}
 			newSrc := func(handle string, shift int) *source.Source {
 				src := &source.Source{
 					Handle:   handle,
 					Type:     drivertype.SQLite,
 					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
 				}
-				for i, tbl := range []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"} {
+				for i, tbl := range tables {
 					th.ExecSQL(src, "CREATE TABLE "+tbl+" (v INTEGER)")
 					th.ExecSQL(src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
 INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
@@ -150,7 +152,8 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 			if right != left {
 				require.NoError(t, ru.Config.Collection.Add(right))
 			}
-			ru.Out = &bytes.Buffer{}
+			out := &bytes.Buffer{}
+			ru.Out = out
 
 			pr := output.NewPrinting()
 			cfg := &diff.Config{
@@ -201,6 +204,15 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 			// itself.
 			selfDiff := tc.sameSrc && (tc.tables == nil || tc.tables[0] == tc.tables[1])
 			require.Equal(t, !selfDiff, r.hasDiffs)
+
+			// Every table of @right differs from @left's, so a diff of the
+			// whole sources reports each table: a limit on how many tables are
+			// compared at once mustn't skip any.
+			if !tc.sameSrc && tc.tables == nil {
+				for _, tbl := range tables {
+					require.Contains(t, out.String(), "@left."+tbl+" @right."+tbl)
+				}
+			}
 		})
 	}
 }
