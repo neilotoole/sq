@@ -66,9 +66,9 @@ jobs:
     # Larger than the sum of the step timeouts, so that a slow step cannot
     # pre-empt the teardown step.
     #
-    # Provisional: about twice the local run of the shared suites (roughly
-    # 12 minutes), pending a measurement of the first CI run.
-    timeout-minutes: 50
+    # The first CI run (2026-12-10) took about 6 minutes for the whole job,
+    # 5 of them in the test step.
+    timeout-minutes: 40
     env:
       CATALOG: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
     steps:
@@ -127,18 +127,18 @@ jobs:
           fi
 
       - name: Test
-        timeout-minutes: 27
+        timeout-minutes: 15
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}?catalog=${{ env.CATALOG }}
           BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
         run: |
           # The shared suites run against the workspace too. test.json holds
           # test output, so it is never printed or uploaded: only test names
-          # and actions are. The -timeout value is provisional, about twice
-          # the local run, pending a measurement of the first CI run. The
-          # step timeout must cover the catalog build time plus the test timeout.
+          # and actions are. The -timeout is about twice the first CI run's
+          # test time (about 5 minutes, build included). The step timeout
+          # covers the compile and catalog build plus the test timeout.
           set +e
-          go test -json -count=1 -timeout 25m -tags "$BUILD_TAGS" \
+          go test -json -count=1 -timeout 12m -tags "$BUILD_TAGS" \
             ./drivers/databricks/... ./libsq/... ./cli/... > test.json
           rc=$?
           set -e

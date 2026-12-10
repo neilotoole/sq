@@ -405,10 +405,9 @@ against a real workspace instead, using the fixture in
   `check-env --ci` (fails on an empty, malformed or query-bearing secret, or one whose token is
   not exactly the masked text), sweep, test, drop.
   A failed sweep, like a failed drop, is a warning, so it never blocks the tests. Each step has its
-  own timeout, and the job's (50 minutes) exceeds their sum, so a slow step
-  cannot pre-empt the drop. The test step's `go test -timeout` (25 minutes) and the job timeout
-  are provisional: about twice the local run of the shared suites, pending a measurement of the
-  first CI run.
+  own timeout, and the job's (40 minutes) exceeds their sum, so a slow step
+  cannot pre-empt the drop. The test step's `go test -timeout` (12 minutes) is about twice the
+  first CI run's test time; the step's own timeout (15 minutes) also covers compiling.
 - **Coverage:** `go test -json` runs `./drivers/databricks/...`, `./libsq/...` and `./cli/...`,
   so the shared Sakila suites exercise `@sakila_dbx` like every other engine. Every other
   `SQ_TEST_SRC__*` source is unset in this job. A parent test passes when all of its children
