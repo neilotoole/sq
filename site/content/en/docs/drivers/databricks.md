@@ -237,9 +237,11 @@ table or schema fails: `sq inspect` reads Unity Catalog's `information_schema`, 
 | `TIMESTAMP`, `TIMESTAMP_NTZ`                       | `datetime` |
 | `BINARY`                                           | `bytes`    |
 | `ARRAY`, `MAP`, `STRUCT`, `VARIANT` (as JSON text) | `text`     |
-| `INTERVAL`                                         | `text`     |
+| `INTERVAL`, `VOID`                                 | `text`     |
 
-A type not in the table is read as kind `unknown`, and `sq` logs a warning.
+The table lists each type by its usual name; `sq` also recognizes the aliases Databricks accepts,
+such as `INTEGER`, `LONG` and `NUMERIC`. A type `sq` doesn't recognize is read as kind
+`unknown`, and `sq` logs a warning.
 
 ```shell
 $ sq sql --src @sakila_dbx --json "SELECT CAST(1.50 AS DECIMAL(10,2)) AS d, X'CAFE' AS b, array(1, 2) AS arr, map('k', 1) AS m, named_struct('x', 1, 'y', 'a') AS s, INTERVAL '1' DAY AS i"
@@ -339,9 +341,10 @@ $ sq inspect --json @sakila_dbx.film_list | jq '{name, table_type, row_count}'
 }
 ```
 
-[`sq diff`](/docs/diff) fetches each table's metadata separately, so diffing a source with many
-tables runs one count statement per Delta table. When one side's row count is unknown, the diff
-leaves out the row count on both sides.
+[`sq diff`](/docs/diff) loads each table's metadata separately, which takes a few statements per
+table, including a count for a Delta table. So diffing two sources with many tables runs many
+more statements than inspecting them. When one side's row count is unknown, the diff leaves out
+the row count on both sides.
 
 ### Constraints
 
@@ -351,7 +354,7 @@ enforce them. `sq inspect` reports them as declared. `CHECK` constraints are rep
 you inspect a single table, such as `sq inspect @sakila_dbx.payment`, since reading them costs a
 statement per table. Column defaults aren't reported.
 
-A materialized view is reported as a view.
+A materialized view is reported with type `materialized_view`, and counts as a view.
 
 ### Source-level fields
 
@@ -413,8 +416,8 @@ doesn't recognize, it prints one line to stderr:
 
 ```shell
 $ DATABRICKS_LOG_LEVEL=debug sq ping @sakila_dbx
-{"level":"info","time":"2026-12-10T08:11:26-07:00","message":"setting log level to debug"}
-@sakila_dbx     382ms  pong
+8:31AM INF setting log level to debug
+@sakila_dbx     448ms  pong
 ```
 
 Unset the envar, or set it to `warn` or a less verbose level, to avoid the line.

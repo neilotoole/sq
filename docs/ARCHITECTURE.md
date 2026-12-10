@@ -643,7 +643,7 @@ authoritative cross-driver comparison.
 
 #### Dialect outliers
 
-Three fields are set by exactly one driver each. They are easy to miss when adding a driver:
+A few fields are set by only one or two drivers. They are easy to miss when adding a driver:
 
 - **`SingleWriter`** is true only for **SQLite**. Its rollback journal serializes writers, so
   concurrent table copies (such as those populating a cross-source join DB) otherwise contend on
@@ -656,6 +656,10 @@ Three fields are set by exactly one driver each. They are easy to miss when addi
   backslash escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_
   uppercases, because Oracle stores quoted identifiers case-sensitively while folding unquoted ones
   to uppercase.
+- **`ExecModeFor`** is `dialect.DefaultExecModeFor` for every driver except **Databricks**, whose
+  `execModeFor` (`drivers/databricks/exec.go`) sends statements that return rows on Databricks,
+  such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode. It classifies a statement
+  after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its literal statement.
 
 ---
 
