@@ -396,3 +396,13 @@ func TestNullabilityFromJSON(t *testing.T) {
 	_, err = nullabilityFromJSON("not json")
 	require.Error(t, err)
 }
+
+// TestBatchDriver checks the contract of the SQLDriver that a batch insert
+// uses: it keeps the driver's dialect and exec error classifier.
+func TestBatchDriver(t *testing.T) {
+	var _ driver.ExecErrClassifierProvider = (*batchDriver)(nil)
+
+	d := (&batchDriver{driveri: &driveri{}}).Dialect()
+	require.Equal(t, dialect.TxNone, d.TxSupport)
+	require.Equal(t, 10000, d.MaxBatchValues)
+}

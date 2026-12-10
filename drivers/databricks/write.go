@@ -543,7 +543,8 @@ func resolveCols(all []destCol, colNames []string) ([]destCol, bindPlan, error) 
 type batchDriver struct {
 	*driveri
 
-	// all holds the columns of the destination table, once loaded.
+	// all holds the columns of the destination table, once loaded. It is set
+	// only on success.
 	all []destCol
 }
 
