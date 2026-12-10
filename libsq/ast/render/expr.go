@@ -65,11 +65,13 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 			val = "(" + val + ")"
 		}
 
-		if i == 2 && isMultiplicativeOperator(op) && startsWithSign(val) {
-			// The right operand of *, / or % starts with a sign, as in
-			// .a % -100 * 10. SQL Server binds a sign looser than *, / and %,
-			// so it reads a % -100*10 as a % -(100*10). Parenthesize the
-			// operand: a % (-100)*10.
+		if i != 1 && isMultiplicativeOperator(op) && startsWithSign(val) {
+			// An operand of *, / or % starts with a sign, as in
+			// .a % -100 * 10 or -.a * 2. SQL Server binds a sign looser than
+			// *, / and %, so it reads a % -100*10 as a % -(100*10), which
+			// returns a different value, and -a*2 as -(a*2), which can
+			// overflow where (-a)*2 doesn't. Parenthesize the operand:
+			// a % (-100)*10 and (-a)*2.
 			val = "(" + val + ")"
 		}
 

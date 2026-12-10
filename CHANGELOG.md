@@ -162,10 +162,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   than `&`, and SQL Server puts `<<`, `>>` and `&` at the level of `+` and `-`, so they returned
   different rows from SQLite. The inner expression now renders in parentheses:
   `("actor_id" & 6) << 1` and `"actor_id" & (1+2)`.
-- [#1685]: An SLQ `*`, `/` or `%` whose right operand starts with a sign, such as
-  `.actor_id % -100 * 10`, returned different rows on SQL Server, which read the flat
-  `"actor_id" % -100*10` as `"actor_id" % -(100*10)`. The operand now renders in parentheses:
-  `"actor_id" % (-100)*10`.
+- [#1685]: An SLQ `*`, `/` or `%` with an operand that starts with a sign misbehaved on SQL
+  Server, which binds a sign looser than `*`, `/` and `%`. `.actor_id % -100 * 10` returned
+  different rows, because SQL Server read the flat `"actor_id" % -100*10` as
+  `"actor_id" % -(100*10)`. `-.actor_id * 1073741824` failed with an arithmetic overflow where
+  other databases returned `-2147483648`, because SQL Server read it as `-("actor_id"*1073741824)`.
+  The operand now renders in parentheses: `"actor_id" % (-100)*10` and
+  `(-"actor_id")*1073741824`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.

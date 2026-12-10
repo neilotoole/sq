@@ -423,9 +423,10 @@ the grouping is in question, the renderer parenthesizes the operand:
   renders as `("a" & 4) = 4`. The databases that have the bitwise operators
   agree on this one, but C binds `==` tighter than `&`, so it's a common trap
   and gets parentheses too.
-- A right operand of `*`, `/` or `%` that starts with a sign:
-  `.a % -100 * 10` renders as `"a" % (-100)*10`. SQL Server reads the flat
-  `"a" % -100*10` as `"a" % -(100*10)`.
+- An operand of `*`, `/` or `%` that starts with a sign: `.a % -100 * 10`
+  renders as `"a" % (-100)*10`, and `-.a * 2` as `(-"a")*2`. SQL Server reads
+  the flat `"a" % -100*10` as `"a" % -(100*10)`, a different value, and
+  `-"a"*2` as `-("a"*2)`, which can overflow where `(-"a")*2` doesn't.
 
 Operands the user parenthesized keep their parentheses and get no more. When a
 new operator or pairing could group differently in some database, add

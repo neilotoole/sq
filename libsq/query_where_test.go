@@ -280,6 +280,19 @@ func TestQuery_where(t *testing.T) {
 			wantRecCount: 2,
 		},
 		{
+			// Rendered flat, as -"actor_id"*1073741824, SQL Server bound the
+			// sign looser than *, computed 2*1073741824 as an int first, and
+			// failed with an arithmetic overflow.
+			name:    "where_signed_left_operand",
+			in:      `@sakila | .actor | where(.actor_id == 2 && -.actor_id * 1073741824 == -2147483648)`,
+			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" = 2 AND (-"actor_id")*1073741824 = -2147483648`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` = 2 AND (-`actor_id`)*1073741824 = -2147483648",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` = 2 AND (-`actor_id`)*1073741824 = -2147483648",
+			},
+			wantRecCount: 1,
+		},
+		{
 			name:    "where_using_col_alias",
 			in:      `@sakila | .actor | .first_name:given_name | where(.given_name == "TOM")`,
 			wantSQL: `SELECT "first_name" AS "given_name" FROM "actor" WHERE "given_name" = 'TOM'`,
