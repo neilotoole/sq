@@ -570,7 +570,8 @@ func runRecordDifferPairs(t *testing.T, pkColNames []string, sorted bool,
 }
 
 // TestPositionalFallbackNote verifies that execAndSeal appends the fallback note
-// exactly when pkColNames is nil AND the tables actually differ.
+// exactly when pkColNames is nil AND the tables actually differ, and both have
+// rows (see TestPositionalFallbackNote_OneSided).
 func TestPositionalFallbackNote(t *testing.T) {
 	const noteText = "no usable primary key"
 	const notePosition = "by position"
@@ -619,8 +620,18 @@ func TestPositionalFallbackNote_OneSided(t *testing.T) {
 		}
 	}
 
+	// The left side's row comes after a differing pair, while exec gathers
+	// the pairs that follow it into the hunk.
+	late := []record.Pair{
+		record.NewPair(0, recs[0], nil),
+		record.NewPair(1, nil, recs[1]),
+	}
+
 	for _, sorted := range []bool{false, true} {
-		out := runRecordDifferPairs(t, nil, sorted, 1, 5000, leftOnly)
+		out := runRecordDifferPairs(t, nil, sorted, 1, 5000, late)
+		require.Contains(t, out, noteText)
+
+		out = runRecordDifferPairs(t, nil, sorted, 1, 5000, leftOnly)
 		require.Contains(t, out, "@@", "the rows must differ")
 		require.NotContains(t, out, noteText)
 

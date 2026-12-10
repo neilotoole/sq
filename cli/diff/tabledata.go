@@ -904,6 +904,12 @@ type recordDiffer struct {
 	rows1, rows2 bool
 }
 
+// sawRecords sets rd.rows1 and rd.rows2 for the records of rp.
+func (rd *recordDiffer) sawRecords(rp record.Pair) {
+	rd.rows1 = rd.rows1 || rp.Rec1() != nil
+	rd.rows2 = rd.rows2 || rp.Rec2() != nil
+}
+
 // exec compares the record pairs from recPairsCh, writing the diff results to
 // doc. This function does not invoke [HunkDoc.Seal], so the caller must do so,
 // probably passing the returned err (if non-nil) to [HunkDoc.Seal].
@@ -950,8 +956,7 @@ LOOP:
 
 		// We've got a record pair. We add it to the tailbuf.
 		tb.Write(rp)
-		rd.rows1 = rd.rows1 || rp.Rec1() != nil
-		rd.rows2 = rd.rows2 || rp.Rec2() != nil
+		rd.sawRecords(rp)
 
 		if rp.Equal() {
 			// The record pair is equal, so we loop until we find a differing pair.
@@ -1026,6 +1031,7 @@ LOOP:
 
 			row++
 			tb.Write(rp)
+			rd.sawRecords(rp)
 			hunkPairs = append(hunkPairs, rp)
 			if rp.Equal() {
 				// Yay, we've found another matching record pair for our sequence.
