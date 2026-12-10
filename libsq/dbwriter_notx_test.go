@@ -958,7 +958,7 @@ func TestDBWriter_NoTx_OversizeRow(t *testing.T) {
 	written, err := writeNoTx(t, grip, 300)
 	require.Error(t, err)
 	require.Equal(t,
-		"insert into notx: 100 rows written: insert into notx: row 151 exceeds the server's parameter size limit",
+		"insert into notx: 100 rows written: row 151 exceeds the server's parameter size limit",
 		err.Error())
 	require.NotContains(t, err.Error(), "val_150")
 	require.Equal(t, int64(100), written)

@@ -24,11 +24,25 @@ import (
 
 // evLog records, in order, the statement events of a recConn: "prepare n",
 // "exec n" and "close n", where n is the statement's row count. It also
-// keeps each Exec's args.
+// keeps each Exec's args. If failExecAt is positive, the Exec with that
+// 1-based number fails with errExecFailed.
 type evLog struct {
-	evs      []string
-	execArgs [][]any
-	mu       sync.Mutex
+	evs        []string
+	execArgs   [][]any
+	execs      int
+	failExecAt int
+	mu         sync.Mutex
+}
+
+// errExecFailed is the error of the Exec that evLog.failExecAt names.
+var errExecFailed = errors.New("exec failed")
+
+// execFails counts an Exec, and reports whether it fails.
+func (l *evLog) execFails() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.execs++
+	return l.execs == l.failExecAt
 }
 
 func (l *evLog) add(ev string, args []sqldriver.Value) {
@@ -93,6 +107,9 @@ func (s *recStmt) NumInput() int { return -1 }
 
 func (s *recStmt) Exec(args []sqldriver.Value) (sqldriver.Result, error) {
 	s.log.add("exec "+s.query, args)
+	if s.log.execFails() {
+		return nil, errExecFailed
+	}
 	var n int
 	_, _ = fmt.Sscan(s.query, &n)
 	return sqldriver.RowsAffected(n), nil
@@ -174,7 +191,13 @@ func (d *limitedSQLDriver) ParamSize(_ int, v any) int64 {
 // inserter is done.
 func runBatchInsert(t *testing.T, drvr driver.SQLDriver, recs [][]any) (*driver.BatchInsert, *evLog, error) {
 	t.Helper()
-	log := &evLog{}
+	return runBatchInsertLog(t, drvr, recs, &evLog{})
+}
+
+// runBatchInsertLog is runBatchInsert, recording the events in log.
+func runBatchInsertLog(t *testing.T, drvr driver.SQLDriver, recs [][]any, log *evLog,
+) (*driver.BatchInsert, *evLog, error) {
+	t.Helper()
 	db := sql.OpenDB(&recConnector{log: log})
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	conn, err := db.Conn(t.Context())
@@ -254,8 +277,9 @@ func TestDefaultNewBatchInsert_NoLimiterUnchanged(t *testing.T) {
 
 // TestDefaultNewBatchInsert_ByteLimit checks that with a BatchByteLimiter,
 // the pending rows are flushed as a batch before a row that would push them
-// over the byte budget, that a statement is prepared once per row count and
-// reused, and that every statement is closed.
+// over the byte budget, that the inserter keeps the full-size statement and
+// at most one short one (reused for the same row count, closed before a
+// different count is prepared), and that every statement is closed.
 func TestDefaultNewBatchInsert_ByteLimit(t *testing.T) {
 	drvr := &limitedSQLDriver{recSQLDriver: newRecSQLDriver(t, 20), maxBytes: 100} // 10 rows per batch.
 
@@ -268,9 +292,9 @@ func TestDefaultNewBatchInsert_ByteLimit(t *testing.T) {
 	require.Equal(t, []string{
 		"prepare 10",
 		"prepare 3", "exec 3",
-		"prepare 2", "exec 2",
+		"close 3", "prepare 2", "exec 2",
 		"exec 2",
-		"close 10", "close 3", "close 2",
+		"close 10", "close 2",
 	}, log.events())
 	require.Equal(t, int64(len(recs)), bi.Written())
 	require.Equal(t, int64(len(recs)), bi.Acknowledged())
@@ -323,7 +347,7 @@ func TestDefaultNewBatchInsert_OversizeRow(t *testing.T) {
 
 	bi, log, err := runBatchInsert(t, drvr, recs)
 	require.Error(t, err)
-	require.Equal(t, "insert into tbl: row 4 exceeds the server's parameter size limit", err.Error())
+	require.Equal(t, "row 4 exceeds the server's parameter size limit", err.Error())
 	require.NotContains(t, err.Error(), secret)
 	require.Equal(t, int64(2), bi.Written())
 	require.Equal(t, int64(2), bi.Acknowledged())
@@ -343,8 +367,33 @@ func TestDefaultNewBatchInsert_OversizeFirstRow(t *testing.T) {
 	drvr := &limitedSQLDriver{recSQLDriver: newRecSQLDriver(t, 20), maxBytes: 100}
 	bi, log, err := runBatchInsert(t, drvr, sizedRows(101))
 	require.Error(t, err)
-	require.Equal(t, "insert into tbl: row 1 exceeds the server's parameter size limit", err.Error())
+	require.Equal(t, "row 1 exceeds the server's parameter size limit", err.Error())
 	require.Zero(t, bi.Written())
 	require.Zero(t, bi.Unconfirmed())
 	require.Equal(t, []string{"prepare 10", "close 10"}, log.events())
+}
+
+// TestDefaultNewBatchInsert_ByteFlushExecFails checks that when the Exec of
+// a batch flushed by the byte budget fails, the batch's rows are
+// unconfirmed (per the driver's classifier), and the rows of the earlier
+// batch stay acknowledged.
+func TestDefaultNewBatchInsert_ByteFlushExecFails(t *testing.T) {
+	drvr := &limitedSQLDriver{recSQLDriver: newRecSQLDriver(t, 20), maxBytes: 100}
+	// Batches of 3 rows and then 2 rows, flushed by the budget (see
+	// TestDefaultNewBatchInsert_ByteLimit); the second fails.
+	recs := sizedRows(30, 30, 30, 30, 60, 50, 10)
+	bi, log, err := runBatchInsertLog(t, drvr, recs, &evLog{failExecAt: 2})
+	require.Error(t, err)
+	require.ErrorIs(t, err, errExecFailed)
+	require.Len(t, drvr.classified, 1)
+	require.Equal(t, int64(3), bi.Acknowledged())
+	require.Equal(t, int64(3), bi.Written())
+	require.Equal(t, int64(2), bi.Unconfirmed())
+	require.False(t, bi.InFlight())
+	require.Equal(t, []string{
+		"prepare 10",
+		"prepare 3", "exec 3",
+		"close 3", "prepare 2", "exec 2",
+		"close 10", "close 2",
+	}, log.events())
 }

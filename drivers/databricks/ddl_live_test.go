@@ -367,7 +367,7 @@ func TestLive_BatchParamBytesOversizeRow(t *testing.T) {
 
 	err = <-bi.ErrCh
 	require.Error(t, err)
-	require.Equal(t, "insert into pbo: row 1 exceeds the server's parameter size limit", err.Error())
+	require.Equal(t, "row 1 exceeds the server's parameter size limit", err.Error())
 	require.NotContains(t, err.Error(), marker)
 	require.Zero(t, bi.Written())
 	require.Zero(t, bi.Unconfirmed())

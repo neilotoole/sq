@@ -437,6 +437,7 @@ func TestBatchDriver_ParamSize(t *testing.T) {
 	tokyo := time.FixedZone("Asia/Tokyo", 9*60*60)
 	tm := time.Date(2026, 12, 10, 1, 2, 3, 123456789, tokyo)
 	str := "héllo" // 6 bytes.
+	binVal := []byte{1, 2, 3}
 	const (
 		bin = iota
 		ntz
@@ -474,6 +475,9 @@ func TestBatchDriver_ParamSize(t *testing.T) {
 		{name: "string", col: s, v: str, want: 6},
 		{name: "string_bytes", col: s, v: []byte("abc"), want: 3},
 		{name: "string_ptr", col: s, v: &str, want: 6},
+		{name: "ntz_time_ptr", col: ntz, v: &tm, want: len("2026-12-10T01:02:03.123456789+09:00")},
+		{name: "binary_bytes_ptr", col: bin, v: &binVal, want: 3},
+		{name: "float32_widened", col: f, v: float32(0.1), want: len("0.10000000149011612")},
 		{name: "string_nil_ptr", col: s, v: (*string)(nil), want: 0},
 		{name: "other_string", col: other, v: "INTERVAL 1 DAY", want: 14},
 		{name: "beyond_plan", col: len(plan), v: "abc", want: 3},

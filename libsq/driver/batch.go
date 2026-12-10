@@ -197,13 +197,17 @@ func (b *paramBudget) reset() {
 }
 
 // insertStmts holds the insert statements of a DefaultNewBatchInsert, by
-// row count, prepared on demand.
+// row count, prepared on demand: the statement for the full batch size, and
+// at most one other, the most recent.
 type insertStmts struct {
 	byRows  map[int]*StmtExecer
 	prepare func(numRows int) (*StmtExecer, error)
 
 	// order holds the row counts of byRows, in the order prepared.
 	order []int
+
+	// fullRows is the full batch size.
+	fullRows int
 }
 
 // has reports whether s holds the statement for numRows rows.
@@ -213,10 +217,25 @@ func (s *insertStmts) has(numRows int) bool {
 }
 
 // get returns the statement for numRows rows, preparing it if s doesn't
-// hold it.
+// hold it. Before it prepares a statement for other than the full batch
+// size, it closes the one other statement that s holds, if any.
 func (s *insertStmts) get(numRows int) (*StmtExecer, error) {
 	if x, ok := s.byRows[numRows]; ok {
 		return x, nil
+	}
+	if numRows != s.fullRows {
+		for i, n := range s.order {
+			if n == s.fullRows {
+				continue
+			}
+			closeErr := errz.Err(s.byRows[n].Close())
+			delete(s.byRows, n)
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			break
+		}
 	}
 	x, err := s.prepare(numRows)
 	if err != nil {
@@ -262,7 +281,8 @@ func (s *insertStmts) closeAll(log *slog.Logger) error {
 // implements BatchByteLimiter, a batch is also kept within its
 // MaxBatchParamBytes: the pending rows are executed as a batch before a row
 // that would push them over it, with a statement prepared for that row
-// count (each row count's statement is prepared once per insert). A row
+// count (the inserter keeps the full-size statement and the most recent
+// other one, so consecutive batches of one row count share it). A row
 // that alone exceeds the budget fails the insert before submission, without
 // executing the pending rows.
 //
@@ -325,8 +345,9 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 	}
 
 	stmts := &insertStmts{
-		byRows: map[int]*StmtExecer{batchSize: inserter},
-		order:  []int{batchSize},
+		byRows:   map[int]*StmtExecer{batchSize: inserter},
+		order:    []int{batchSize},
+		fullRows: batchSize,
 		prepare: func(numRows int) (*StmtExecer, error) {
 			return drvr.PrepareInsertStmt(ctx, db, destTbl, destColNames, numRows)
 		},
@@ -425,8 +446,7 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 				if budget != nil {
 					flush, oversize := budget.add(rec)
 					if oversize {
-						err = errz.Errorf("insert into %s: row %d exceeds the server's parameter size limit",
-							destTbl, rowNum)
+						err = errz.Errorf("row %d exceeds the server's parameter size limit", rowNum)
 						return
 					}
 					if flush {

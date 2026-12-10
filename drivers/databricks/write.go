@@ -487,7 +487,8 @@ func wireLen(v any) int64 {
 	case float64:
 		return int64(len(strconv.AppendFloat(buf[:0], v, 'f', -1, 64)))
 	case float32:
-		return int64(len(strconv.AppendFloat(buf[:0], float64(v), 'f', -1, 32)))
+		// It arrives at databricks-sql-go widened to float64.
+		return int64(len(strconv.AppendFloat(buf[:0], float64(v), 'f', -1, 64)))
 	case time.Time:
 		return int64(len(v.AppendFormat(buf[:0], time.RFC3339Nano)))
 	case decimal.Decimal:
@@ -654,17 +655,17 @@ func (b *batchDriver) MaxBatchParamBytes() int64 {
 
 // ParamSize implements driver.BatchByteLimiter. It is the length of v as
 // sent for column colIdx, after the bind plan's conversion (wireLen for a
-// column beyond the plan), plus paramTypeOverhead. A nil v, or a nil
-// pointer, counts paramTypeOverhead only.
+// column beyond the plan), plus paramTypeOverhead. The plan's conversions
+// pass a pointer through as is (BINARY's refuses it), and databricks-sql-go
+// sends the value it points to, so a pointer counts wireLen of that value
+// (0 for a nil pointer), plus paramTypeOverhead. A nil v counts
+// paramTypeOverhead only.
 func (b *batchDriver) ParamSize(colIdx int, v any) int64 {
 	if v == nil {
 		return paramTypeOverhead
 	}
-	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer {
-		if rv.IsNil() {
-			return paramTypeOverhead
-		}
-		v = rv.Elem().Interface()
+	if reflect.ValueOf(v).Kind() == reflect.Pointer {
+		return wireLen(v) + paramTypeOverhead
 	}
 
 	size := wireLen
