@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -241,6 +242,10 @@ type colBind struct {
 	// is bound as is.
 	conv func(any) (any, error)
 
+	// size returns the length of a non-nil value as sent, after conv. If
+	// nil, it is wireLen.
+	size func(any) int64
+
 	// placeholder is the column's placeholder, such as "?" or
 	// "CAST(? AS DATE)".
 	placeholder string
@@ -332,13 +337,13 @@ func bindFor(col destCol) (colBind, error) {
 	base := baseTypeName(col.FullType)
 	switch base {
 	case "BINARY":
-		return colBind{placeholder: "unhex(?)", conv: binaryConv(col.Name, base)}, nil
+		return colBind{placeholder: "unhex(?)", conv: binaryConv(col.Name, base), size: binarySize}, nil
 	case "TIMESTAMP_NTZ":
-		return colBind{placeholder: "CAST(? AS TIMESTAMP_NTZ)", conv: ntzConv}, nil
+		return colBind{placeholder: "CAST(? AS TIMESTAMP_NTZ)", conv: ntzConv, size: ntzSize}, nil
 	case "TIMESTAMP", "TIMESTAMP_LTZ":
-		return colBind{placeholder: "?", conv: timestampConv}, nil
+		return colBind{placeholder: "?", conv: timestampConv, size: timestampSize}, nil
 	case "DATE":
-		return colBind{placeholder: "CAST(? AS DATE)", conv: dateConv}, nil
+		return colBind{placeholder: "CAST(? AS DATE)", conv: dateConv, size: dateSize}, nil
 	case "DECIMAL", "DEC", "NUMERIC":
 		typ := fmt.Sprintf("DECIMAL(%d,%d)", col.Precision, col.Scale)
 		return colBind{
@@ -462,6 +467,82 @@ func decimalFits(d decimal.Decimal, precision, scale int) bool {
 	return digits <= precision-scale
 }
 
+// wireLen returns the length of non-nil v as databricks-sql-go sends a
+// parameter's value: a string or []byte as is, a time.Time in RFC 3339 with
+// nanoseconds, a number in decimal without an exponent, and anything else
+// as fmt formats it. A pointer counts as the value it points to.
+func wireLen(v any) int64 {
+	var buf [64]byte
+	switch v := v.(type) {
+	case string:
+		return int64(len(v))
+	case []byte:
+		return int64(len(v))
+	case bool:
+		return int64(len(strconv.AppendBool(buf[:0], v)))
+	case int64:
+		return int64(len(strconv.AppendInt(buf[:0], v, 10)))
+	case int:
+		return int64(len(strconv.AppendInt(buf[:0], int64(v), 10)))
+	case float64:
+		return int64(len(strconv.AppendFloat(buf[:0], v, 'f', -1, 64)))
+	case float32:
+		return int64(len(strconv.AppendFloat(buf[:0], float64(v), 'f', -1, 32)))
+	case time.Time:
+		return int64(len(v.AppendFormat(buf[:0], time.RFC3339Nano)))
+	case decimal.Decimal:
+		return int64(len(v.String()))
+	}
+
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return 0
+		}
+		return wireLen(rv.Elem().Interface())
+	}
+	return int64(len(fmt.Sprintf("%v", v)))
+}
+
+// binarySize is the size of a value for a BINARY column: twice the length
+// of a []byte or string, sent as hex.
+func binarySize(v any) int64 {
+	switch v := v.(type) {
+	case []byte:
+		return 2 * int64(len(v))
+	case string:
+		return 2 * int64(len(v))
+	default:
+		return wireLen(v)
+	}
+}
+
+// ntzSize is the size of a value for a TIMESTAMP_NTZ column. See ntzConv.
+func ntzSize(v any) int64 {
+	if t, ok := v.(time.Time); ok {
+		var buf [64]byte
+		return int64(len(t.AppendFormat(buf[:0], ntzLayout)))
+	}
+	return wireLen(v)
+}
+
+// timestampSize is the size of a value for a TIMESTAMP column. See
+// timestampConv.
+func timestampSize(v any) int64 {
+	if t, ok := v.(time.Time); ok {
+		return wireLen(t.UTC())
+	}
+	return wireLen(v)
+}
+
+// dateSize is the size of a value for a DATE column. See dateConv.
+func dateSize(v any) int64 {
+	if t, ok := v.(time.Time); ok {
+		var buf [32]byte
+		return int64(len(t.AppendFormat(buf[:0], time.DateOnly)))
+	}
+	return wireLen(v)
+}
+
 // placeholderRow returns the parenthesized placeholders of plan, such as
 // "(CAST(? AS INT), ?)".
 func placeholderRow(plan bindPlan) string {
@@ -535,17 +616,62 @@ func resolveCols(all []destCol, colNames []string) ([]destCol, bindPlan, error) 
 	return cols, plan, nil
 }
 
+// maxBatchParamBytes is the budget for the parameters of one statement,
+// with headroom under the server's cap on their combined size, 1,048,576
+// characters.
+const maxBatchParamBytes = 1_000_000
+
+// paramTypeOverhead is the size counted for each parameter on top of its
+// value's length. The server counts the parameter's type name too, such as
+// "STRING", or "VOID" for NULL. It covers the longest name that
+// databricks-sql-go sends, "INTERVAL MONTH".
+const paramTypeOverhead = 16
+
 // batchDriver is the driver.SQLDriver that one batch insert into a single
-// table uses. The batch inserter prepares two statements (the full batch and
-// the final, shorter batch), and batchDriver describes the table once for
-// both, instead of once per statement. It lives for a single insert, never
-// longer: the table can change between commands.
+// table uses. The batch inserter prepares a statement per batch row count
+// (the full batch, and shorter batches split by parameter size or left
+// over), and batchDriver describes the table once for all of them, instead
+// of once per statement. It lives for a single insert, never longer: the
+// table can change between commands. It implements driver.BatchByteLimiter.
 type batchDriver struct {
 	*driveri
 
 	// all holds the columns of the destination table, once loaded. It is set
 	// only on success.
 	all []destCol
+
+	// plan is the bind plan of the insert's columns, from the first
+	// successful resolution in PrepareInsertStmt. The batch inserter's
+	// first PrepareInsertStmt call returns before its goroutine starts, and
+	// later calls don't set plan, so ParamSize reads it without a lock.
+	plan bindPlan
+}
+
+// MaxBatchParamBytes implements driver.BatchByteLimiter.
+func (b *batchDriver) MaxBatchParamBytes() int64 {
+	return maxBatchParamBytes
+}
+
+// ParamSize implements driver.BatchByteLimiter. It is the length of v as
+// sent for column colIdx, after the bind plan's conversion (wireLen for a
+// column beyond the plan), plus paramTypeOverhead. A nil v, or a nil
+// pointer, counts paramTypeOverhead only.
+func (b *batchDriver) ParamSize(colIdx int, v any) int64 {
+	if v == nil {
+		return paramTypeOverhead
+	}
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return paramTypeOverhead
+		}
+		v = rv.Elem().Interface()
+	}
+
+	size := wireLen
+	if colIdx >= 0 && colIdx < len(b.plan) && b.plan[colIdx].size != nil {
+		size = b.plan[colIdx].size
+	}
+	return size(v) + paramTypeOverhead
 }
 
 // PrepareInsertStmt implements driver.SQLDriver. It describes destTbl on its
@@ -569,6 +695,9 @@ func (b *batchDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl
 	cols, plan, err := resolveCols(b.all, destColNames)
 	if err != nil {
 		return nil, err
+	}
+	if b.plan == nil {
+		b.plan = plan
 	}
 	return b.prepareInsert(ctx, db, destTbl, cols, plan, numRows)
 }

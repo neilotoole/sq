@@ -2,6 +2,8 @@ package databricks
 
 import (
 	"context"
+	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"testing"
 	"time"
@@ -406,3 +408,107 @@ func TestBatchDriver(t *testing.T) {
 	require.Equal(t, dialect.TxNone, d.TxSupport)
 	require.Equal(t, 10000, d.MaxBatchValues)
 }
+
+// TestBatchDriver_ParamSize checks the size that the batch driver counts
+// for a value bound to each kind of column: the length of the value as sent,
+// after the bind plan's conversion, plus paramTypeOverhead for the
+// parameter's type name, which the server also counts (nil binds as VOID).
+func TestBatchDriver_ParamSize(t *testing.T) {
+	var _ driver.BatchByteLimiter = (*batchDriver)(nil)
+
+	ctx := context.Background()
+	cols := []destCol{
+		newDestCol(ctx, "bin", "binary"),
+		newDestCol(ctx, "ntz", "timestamp_ntz"),
+		newDestCol(ctx, "ts", "timestamp"),
+		newDestCol(ctx, "d", "date"),
+		newDestCol(ctx, "dec", "decimal(10,2)"),
+		newDestCol(ctx, "i", "bigint"),
+		newDestCol(ctx, "f", "double"),
+		newDestCol(ctx, "b", "boolean"),
+		newDestCol(ctx, "s", "string"),
+		newDestCol(ctx, "other", "interval day"),
+	}
+	plan, err := planFor(cols)
+	require.NoError(t, err)
+	b := &batchDriver{driveri: &driveri{}, plan: plan}
+	require.Equal(t, int64(1_000_000), b.MaxBatchParamBytes())
+
+	tokyo := time.FixedZone("Asia/Tokyo", 9*60*60)
+	tm := time.Date(2026, 12, 10, 1, 2, 3, 123456789, tokyo)
+	str := "héllo" // 6 bytes.
+	const (
+		bin = iota
+		ntz
+		ts
+		d
+		dec
+		i
+		f
+		bo
+		s
+		other
+	)
+	testCases := []struct {
+		v    any
+		name string
+		col  int
+		want int
+	}{
+		{name: "nil", col: s, v: nil, want: 0},
+		{name: "binary_bytes", col: bin, v: []byte{1, 2, 3}, want: 6},
+		{name: "binary_string", col: bin, v: "ab", want: 4},
+		{name: "ntz_time", col: ntz, v: tm, want: len("2026-12-10 01:02:03.123456")},
+		{name: "ntz_time_whole", col: ntz, v: tm.Truncate(time.Second), want: len("2026-12-10 01:02:03")},
+		{name: "ntz_string", col: ntz, v: "2026-12-10", want: 10},
+		{name: "timestamp_time", col: ts, v: tm, want: len("2026-12-09T16:02:03.123456789Z")},
+		{name: "date_time", col: d, v: tm, want: len("2026-12-10")},
+		{name: "decimal_decimal", col: dec, v: decimal.RequireFromString("-123.45"), want: 7},
+		{name: "decimal_int", col: dec, v: int64(12345), want: 5},
+		{name: "decimal_float", col: dec, v: 1.5, want: 3},
+		{name: "decimal_string", col: dec, v: " 1.50", want: 5},
+		{name: "int", col: i, v: int64(-42), want: 3},
+		{name: "double", col: f, v: 1e21, want: len("1000000000000000000000")},
+		{name: "bool_true", col: bo, v: true, want: 4},
+		{name: "bool_false", col: bo, v: false, want: 5},
+		{name: "string", col: s, v: str, want: 6},
+		{name: "string_bytes", col: s, v: []byte("abc"), want: 3},
+		{name: "string_ptr", col: s, v: &str, want: 6},
+		{name: "string_nil_ptr", col: s, v: (*string)(nil), want: 0},
+		{name: "other_string", col: other, v: "INTERVAL 1 DAY", want: 14},
+		{name: "beyond_plan", col: len(plan), v: "abc", want: 3},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, int64(tc.want+paramTypeOverhead), b.ParamSize(tc.col, tc.v))
+		})
+	}
+}
+
+// TestBatchDriver_KeepsPlan checks that the batch driver keeps the bind plan
+// of the columns that its first PrepareInsertStmt resolves, which ParamSize
+// uses.
+func TestBatchDriver_KeepsPlan(t *testing.T) {
+	ctx := context.Background()
+	b := &batchDriver{driveri: &driveri{}, all: []destCol{
+		newDestCol(ctx, "a", "string"),
+		newDestCol(ctx, "b", "binary"),
+	}}
+	// The statement can't be prepared: the DB can't connect.
+	db := sql.OpenDB(failConnector{})
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err := b.PrepareInsertStmt(ctx, db, "t", []string{"B", "a"}, 1)
+	require.Error(t, err)
+	require.Len(t, b.plan, 2)
+	require.Equal(t, int64(2*3+paramTypeOverhead), b.ParamSize(0, "abc"), "column 0 is b, BINARY")
+	require.Equal(t, int64(3+paramTypeOverhead), b.ParamSize(1, "abc"), "column 1 is a, STRING")
+}
+
+// failConnector is a database/sql Connector whose Connect fails.
+type failConnector struct{}
+
+func (failConnector) Connect(context.Context) (sqldriver.Conn, error) {
+	return nil, errors.New("no connection")
+}
+
+func (failConnector) Driver() sqldriver.Driver { return nil }

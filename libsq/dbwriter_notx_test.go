@@ -917,3 +917,52 @@ func TestDBWriter_NoTx_CreateHookFails(t *testing.T) {
 	require.ErrorIs(t, waitErr, openErr, "Wait must return the error that Open returned")
 	require.Zero(t, grip.db.Stats().InUse, "conn still in use after Wait returned")
 }
+
+// limitedFakeSQLDriver is a fakeSQLDriver that implements
+// driver.BatchByteLimiter: the value oversize counts 1000, and any other
+// value 1, against a budget of 500.
+type limitedFakeSQLDriver struct {
+	*fakeSQLDriver
+	oversize any
+}
+
+// MaxBatchParamBytes implements driver.BatchByteLimiter.
+func (d *limitedFakeSQLDriver) MaxBatchParamBytes() int64 { return 500 }
+
+// ParamSize implements driver.BatchByteLimiter.
+func (d *limitedFakeSQLDriver) ParamSize(_ int, v any) int64 {
+	if v == d.oversize {
+		return 1000
+	}
+	return 1
+}
+
+func (d *limitedFakeSQLDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+	_ *source.Source, destTbl string, destColNames []string,
+) (*driver.BatchInsert, error) {
+	bi, err := driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
+	d.bi = bi
+	return bi, err
+}
+
+// TestDBWriter_NoTx_OversizeRow verifies that a row over the driver's
+// parameter size budget ends the write before submission: the rows of the
+// earlier batch stay written, nothing is unconfirmed, and the error names
+// the row without its values.
+func TestDBWriter_NoTx_OversizeRow(t *testing.T) {
+	grip, fake, _ := newNoTxGrip(t, 200) // Batches of 100 rows.
+	drvr := &limitedFakeSQLDriver{fakeSQLDriver: fake, oversize: noTxRecord(150)[1]}
+	grip.sqlDriver = drvr
+	createNoTxTable(t, grip.db)
+
+	written, err := writeNoTx(t, grip, 300)
+	require.Error(t, err)
+	require.Equal(t,
+		"insert into notx: 100 rows written: insert into notx: row 151 exceeds the server's parameter size limit",
+		err.Error())
+	require.NotContains(t, err.Error(), "val_150")
+	require.Equal(t, int64(100), written)
+	require.Equal(t, int64(100), drvr.bi.Acknowledged())
+	require.Zero(t, drvr.bi.Unconfirmed())
+	require.Equal(t, int64(100), rowCount(t, grip.db))
+}

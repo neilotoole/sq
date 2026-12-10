@@ -314,3 +314,62 @@ func TestLive_BatchSize(t *testing.T) {
 	require.Equal(t, int64(numRows), bi.Written())
 	require.Equal(t, int64(numRows), countRows(t, th.Context, db, "bs"))
 }
+
+// TestLive_BatchParamBytes checks that an insert whose values exceed the
+// server's cap on a statement's combined parameter size, if sent as one
+// count-based batch (10,000 rows of 1 KB), is split by size and writes
+// every row.
+func TestLive_BatchParamBytes(t *testing.T) {
+	th, grip, db := scratchGrip(t)
+	drvr := grip.SQLDriver()
+
+	execAll(t, th.Context, db, "CREATE TABLE pb (s STRING)")
+	conn, err := db.(*sql.DB).Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	const numRows = 10000
+	val := strings.Repeat("x", 1024)
+	bi, err := drvr.NewBatchInsert(th.Context, "param bytes", conn, grip.Source(), "pb", []string{"s"})
+	require.NoError(t, dbxfixture.Redact(err))
+	for range numRows {
+		rec := []any{val}
+		require.NoError(t, bi.Munge(rec))
+		bi.RecordCh <- rec
+	}
+	close(bi.RecordCh)
+	require.NoError(t, dbxfixture.Redact(<-bi.ErrCh))
+	require.Equal(t, int64(numRows), bi.Written())
+	require.Equal(t, int64(numRows), countRows(t, th.Context, db, "pb"))
+}
+
+// TestLive_BatchParamBytesOversizeRow checks that a row whose own value
+// exceeds the server's cap on a statement's parameter size fails before
+// submission, with an error that doesn't hold the value, and writes
+// nothing.
+func TestLive_BatchParamBytesOversizeRow(t *testing.T) {
+	th, grip, db := scratchGrip(t)
+	drvr := grip.SQLDriver()
+
+	execAll(t, th.Context, db, "CREATE TABLE pbo (s STRING)")
+	conn, err := db.(*sql.DB).Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	const marker = "OVERSIZE_MARKER"
+	val := marker + strings.Repeat("x", 2<<20)
+	bi, err := drvr.NewBatchInsert(th.Context, "oversize", conn, grip.Source(), "pbo", []string{"s"})
+	require.NoError(t, dbxfixture.Redact(err))
+	rec := []any{val}
+	require.NoError(t, bi.Munge(rec))
+	bi.RecordCh <- rec
+	close(bi.RecordCh)
+
+	err = <-bi.ErrCh
+	require.Error(t, err)
+	require.Equal(t, "insert into pbo: row 1 exceeds the server's parameter size limit", err.Error())
+	require.NotContains(t, err.Error(), marker)
+	require.Zero(t, bi.Written())
+	require.Zero(t, bi.Unconfirmed())
+	require.Zero(t, countRows(t, th.Context, db, "pbo"))
+}
