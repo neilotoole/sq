@@ -503,11 +503,15 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 		return &cleanOnCloseGrip{Grip: impl, clnup: cleanup.New().AddE(unlock)}, nil
 	}
 
-	// On success, readLockOnClose releases the exclusive hold, which
+	// The exclusive hold is released when this func returns, unless
+	// readLockOnClose has taken it over: it releases the hold, which
 	// downgrades the lock to the shared hold that the returned grip keeps.
-	// Otherwise the exclusive hold is released when this func returns.
-	unlock = sync.OnceValue(unlock)
-	defer func() { lg.WarnIfFuncError(log, "Release cache lock", unlock) }()
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			lg.WarnIfFuncError(log, "Release cache lock", unlock)
+		}
+	}()
 
 	// Check the cache again: another process may have ingested src while
 	// this one waited for the lock, and a remote source is checked against
@@ -521,6 +525,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 			"Ingest cache HIT: found cached ingest DB",
 			lga.Src, src, "cached", impl.Source(),
 		)
+		handedOff = true
 		return gs.readLockOnClose(ctx, impl, cacheDir, src.Handle, unlock)
 	}
 
@@ -553,6 +558,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 		return nil, err
 	}
 
+	handedOff = true
 	return gs.readLockOnClose(ctx, impl, cacheDir, src.Handle, unlock)
 }
 
@@ -561,9 +567,13 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 // it's closed. The caller holds the lock exclusive, so the shared lock is
 // acquired at once. Then readLockOnClose releases the caller's exclusive hold
 // by calling unlockExcl, which downgrades the lock to shared, with no other
-// process able to take it in between. If the shared lock can't be acquired,
-// or the downgrade fails, which can lose the lock (see lockfile.Lockfile.Unlock),
+// process able to take it in between. readLockOnClose always calls
+// unlockExcl, once. If the shared lock can't be acquired, or the downgrade
+// fails, which can lose the lock on Unix (see lockfile.Lockfile.Unlock),
 // grip is closed, and an error is returned: the grip would be unprotected.
+// On Windows, a failed downgrade leaves the lock exclusive, which would still
+// protect the grip, but the open fails all the same: the failure is
+// unexpected there, and failing is safe.
 func (gs *Grips) readLockOnClose(ctx context.Context, grip Grip, cacheDir, handle string,
 	unlockExcl func() error,
 ) (Grip, error) {
@@ -571,6 +581,7 @@ func (gs *Grips) readLockOnClose(ctx context.Context, grip Grip, cacheDir, handl
 	runlock, err := gs.files.CacheRLockAcquireDir(ctx, cacheDir, handle)
 	if err != nil {
 		lg.WarnIfCloseError(log, lgm.CloseDB, grip)
+		lg.WarnIfFuncError(log, "Release cache lock", unlockExcl)
 		return nil, err
 	}
 	if err = unlockExcl(); err != nil {

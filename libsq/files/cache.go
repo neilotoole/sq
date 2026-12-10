@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neilotoole/streamcache"
+
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
@@ -209,6 +211,18 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 	}
 }
 
+// streamCompleted reports whether stream's download has completed: its
+// source was read to the end, and so the download is on disk (the downloader
+// puts it in place before the stream sees io.EOF).
+func streamCompleted(stream *streamcache.Stream) bool {
+	select {
+	case <-stream.Filled():
+		return errors.Is(stream.Err(), io.EOF)
+	default:
+		return false
+	}
+}
+
 // onDiskCheckHook, if non-nil, is called by CachedBackingSourceOnDisk after
 // it finds a remote source's download on disk, and before it checks the
 // cache against it. Tests use it to force a race; it is always nil
@@ -220,8 +234,11 @@ var onDiskCheckHook func()
 func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Source) (*source.Source, bool, error) {
 	if _, dlFileExists := fs.downloadedFiles[src.Handle]; !dlFileExists {
 		// It's NOT the case that the file has just been downloaded.
-		// So, we check if there's an active download happening...
-		if _, dlStreamExists := fs.streams[src.Handle]; dlStreamExists {
+		// So, we check if there's an active download happening. A
+		// download's stream stays registered after the download completes;
+		// once it has, the download is on disk, and is checked below like
+		// any other.
+		if dlStream, ok := fs.streams[src.Handle]; ok && !streamCompleted(dlStream) {
 			lg.FromContext(ctx).Debug("Source has download stream, so backing cache DB not valid", lga.Src, src)
 			return nil, false, nil
 		}

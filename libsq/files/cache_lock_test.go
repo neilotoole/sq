@@ -345,12 +345,11 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
 	require.Equal(t, int32(1), requests.Load())
 
-	// In fs, the download's stream lingers, so the download counts as in
-	// progress. Another process, with the same cache dir, finds the cache
-	// valid.
+	// The download's stream lingers in fs, but it's complete, so fs finds
+	// the cache valid. So does another process, with the same cache dir.
 	_, ok, err = fs.CachedBackingSourceOnDisk(ctx, src)
 	require.NoError(t, err)
-	require.False(t, ok)
+	require.True(t, ok)
 
 	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
 	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
@@ -359,6 +358,50 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 	require.True(t, ok)
 	require.NotNil(t, got)
 	require.Equal(t, int32(1), requests.Load(), "the server isn't contacted")
+}
+
+// TestFiles_CachedBackingSourceOnDisk_failedDownload verifies that a
+// download that failed in this process makes a remote source's cache count
+// as not valid, as a download in progress does, although the previous
+// download, which the cache matches, is still on disk.
+func TestFiles_CachedBackingSourceOnDisk_failedDownload(t *testing.T) {
+	const body = "a,b,c\n1,2,3\n"
+	var fail atomic.Bool
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		if fail.Load() {
+			// Promise more than is sent, so that the download fails.
+			w.Header().Set("Content-Length", "1000")
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srvr.Close)
+
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = readAllAndClose(t, r)
+	require.NoError(t, err)
+	leafDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
+	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
+
+	// Another process downloads the source again, and the download fails.
+	fail.Store(true)
+	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
+	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
+	r, err = fs2.NewReader(ctx2, src, false)
+	require.NoError(t, err)
+	_, err = readAllAndClose(t, r)
+	require.Error(t, err)
+
+	_, ok, err := fs2.CachedBackingSourceOnDisk(ctx2, src)
+	require.NoError(t, err)
+	require.False(t, ok)
 }
 
 // TestFiles_CacheLockAcquireIngest verifies that CacheLockAcquireIngest

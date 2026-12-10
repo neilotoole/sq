@@ -246,7 +246,15 @@ func (l Lockfile) unlock(shared bool) error {
 		// closed, but the lock file is left in place, as it may be the
 		// other process's, and the remaining holds hold nothing (see
 		// held.f).
-		if err := downgradeFn(h.f); err != nil {
+		err := downgradeFn(h.f)
+		if err == nil && oslock.RemoveWhileHeld && !isFileAt(h.f, l.key()) {
+			// The conversion may have let another process take the lock in
+			// between (see oslock.Downgrade), and remove the lock file
+			// before releasing it. Then f's shared lock is on the removed
+			// file, and excludes no one.
+			err = errz.Wrap(oslock.ErrLost, "lock file removed during downgrade")
+		}
+		if err != nil {
 			if errors.Is(err, oslock.ErrLost) {
 				_ = h.f.Close()
 				h.f, h.excl = nil, false
@@ -615,6 +623,16 @@ func isPIDContent(b []byte) bool {
 		}
 	}
 	return true
+}
+
+// isFileAt reports whether path names the file that f has open.
+func isFileAt(f *os.File, path string) bool {
+	fiLocked, err := fileStatFn(f)
+	if err != nil {
+		return false
+	}
+	fiPath, err := pathStatFn(path)
+	return err == nil && os.SameFile(fiLocked, fiPath)
 }
 
 // release releases the OS lock held via f, exclusive if excl is true and

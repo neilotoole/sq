@@ -1197,6 +1197,35 @@ func TestLockfile_downgrade_lost(t *testing.T) {
 	require.NoError(t, lf.Unlock())
 }
 
+// TestLockfile_downgrade_fileRemoved verifies that if the lock file is
+// removed and replaced while the lock is downgraded, as when another process
+// takes the lock in the middle of a non-atomic conversion (see
+// oslock.Downgrade), the lock counts as lost, even though the conversion
+// succeeded: the shared lock is on the removed file, and excludes no one.
+func TestLockfile_downgrade_fileRemoved(t *testing.T) {
+	if !oslock.RemoveWhileHeld {
+		t.Skip("the lock file can't be removed while it's held")
+	}
+	lf, fp := newLockfile(t)
+	t.Cleanup(lockfile.SetDowngradeFn(func(f *os.File) error {
+		require.NoError(t, os.Remove(fp))
+		require.NoError(t, os.WriteFile(fp, nil, 0o600))
+		return oslock.Downgrade(f)
+	}))
+
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.NoError(t, lf.RLock(context.Background(), 0))
+	require.ErrorIs(t, lf.Unlock(), oslock.ErrLost)
+
+	err := lf.RLock(context.Background(), 0)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "lock lost")
+	require.NoError(t, lf.RUnlock())
+	require.True(t, fileExists(fp), "the new lock file is left in place")
+	require.NoError(t, lf.Lock(context.Background(), 0))
+	require.NoError(t, lf.Unlock())
+}
+
 // TestLockfile_ErrBusy verifies that the error from Lock or RLock matches
 // ErrBusy when the lock is busy, and not otherwise.
 func TestLockfile_ErrBusy(t *testing.T) {

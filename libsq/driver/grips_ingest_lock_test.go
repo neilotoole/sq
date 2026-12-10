@@ -413,6 +413,36 @@ func TestGrips_OpenIngest_remoteTwoProcesses(t *testing.T) {
 	require.NoError(t, g.Close())
 }
 
+// TestGrips_OpenIngest_remoteTwiceInProcess verifies that a second open of a
+// remote source in the same process, while the first grip is open, reads the
+// cache DB that the first open ingested. It must not try to ingest the source
+// again, which would need the lock exclusive, which the first grip holds
+// shared.
+func TestGrips_OpenIngest_remoteTwiceInProcess(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("a,b\n1,2\n"))
+	}))
+	t.Cleanup(srvr.Close)
+
+	it := newIngestTester(t)
+	src := remoteSource(srvr.URL)
+	ingest := readingIngestFn(it.fs, src)
+	var ingests int
+	countingIngest := func(ctx context.Context, dest driver.Grip) error {
+		ingests++
+		return ingest(ctx, dest)
+	}
+
+	g1, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
+	require.NoError(t, err)
+	g2, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
+	require.NoError(t, err)
+	require.Equal(t, 1, ingests)
+	require.NoError(t, g2.Close())
+	require.NoError(t, g1.Close())
+}
+
 // TestGrips_OpenIngest_noCacheRemoteHoldsSourceLock verifies that an ingest
 // of a remote source with the cache disabled holds the lock of the source's
 // cache dir shared while it reads the source's download, which is in that

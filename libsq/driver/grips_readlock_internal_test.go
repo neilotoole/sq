@@ -55,3 +55,27 @@ func TestGrips_readLockOnClose_downgradeFails(t *testing.T) {
 	require.Equal(t, 1, grip.closed)
 	require.False(t, lockfiletest.Held(t, filepath.Join(dir, "pid.lock")))
 }
+
+// TestGrips_readLockOnClose_sharedLockFails verifies that if readLockOnClose
+// can't acquire the shared lock, it still releases the caller's exclusive
+// hold, and closes the grip.
+func TestGrips_readLockOnClose_sharedLockFails(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+	fs, err := files.New(ctx, nil, noopLock, tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	gs := &Grips{files: fs}
+
+	var unlocks int
+	grip := &closeCountGrip{}
+	// A relative cache dir is an error for the lock.
+	got, err := gs.readLockOnClose(ctx, grip, "relative/dir", "@x", func() error {
+		unlocks++
+		return nil
+	})
+	require.Error(t, err)
+	require.Nil(t, got)
+	require.Equal(t, 1, grip.closed)
+	require.Equal(t, 1, unlocks, "the exclusive hold is released")
+}
