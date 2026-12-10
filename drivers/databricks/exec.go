@@ -1,7 +1,9 @@
 package databricks
 
 import (
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
@@ -41,13 +43,17 @@ const maxExecDepth = 8
 
 func classify(sql string, depth int) (dialect.ExecMode, error) {
 	sc := &scanner{s: sql}
+	sc.skip()
+	// The statement without its leading comments, which go to
+	// dialect.DefaultExecModeFor, whose comment handling doesn't nest.
+	stmt := sc.rest()
 	tok := sc.next()
 	if tok.kind == tokOpen {
 		// A parenthesized query, such as (SELECT 1) UNION (SELECT 2).
 		return dialect.ExecModeQuery, nil
 	}
 	if tok.kind != tokWord {
-		return dialect.DefaultExecModeFor(sql)
+		return dialect.DefaultExecModeFor(stmt)
 	}
 
 	verb := strings.ToUpper(tok.text)
@@ -65,12 +71,12 @@ func classify(sql string, depth int) (dialect.ExecMode, error) {
 		if next := sc.next(); next.kind == tokWord && strings.EqualFold(next.text, "IMMEDIATE") {
 			return classifyImmediate(sc, depth)
 		}
-		return dialect.DefaultExecModeFor(sql)
+		return dialect.DefaultExecModeFor(stmt)
 	case "COPY":
 		if next := sc.next(); next.kind == tokWord && strings.EqualFold(next.text, "INTO") {
 			return dialect.ExecModeQuery, nil
 		}
-		return dialect.DefaultExecModeFor(sql)
+		return dialect.DefaultExecModeFor(stmt)
 	case "FSCK":
 		// FSCK REPAIR TABLE t DRY RUN returns the files that would be removed.
 		var words []string
@@ -89,7 +95,7 @@ func classify(sql string, depth int) (dialect.ExecMode, error) {
 	if queryVerbs[verb] {
 		return dialect.ExecModeQuery, nil
 	}
-	return dialect.DefaultExecModeFor(sql)
+	return dialect.DefaultExecModeFor(stmt)
 }
 
 // classifyImmediate classifies the operand of EXECUTE IMMEDIATE, with sc
@@ -129,7 +135,7 @@ type token struct {
 }
 
 // scanner tokenizes just enough SQL to find statement keywords. It skips
-// whitespace, "--" and "/* */" comments.
+// whitespace, "--" comments and nested "/* */" comments.
 type scanner struct {
 	s   string
 	pos int
@@ -138,7 +144,17 @@ type scanner struct {
 // rest returns the unscanned remainder of the input.
 func (sc *scanner) rest() string { return sc.s[sc.pos:] }
 
+// next skips whitespace and comments, and scans the token that follows.
 func (sc *scanner) next() token {
+	sc.skip()
+	if sc.pos >= len(sc.s) {
+		return token{kind: tokEOF}
+	}
+	return sc.token()
+}
+
+// skip advances past whitespace and comments.
+func (sc *scanner) skip() {
 	s := sc.s
 	for sc.pos < len(s) {
 		c := s[sc.pos]
@@ -152,16 +168,34 @@ func (sc *scanner) next() token {
 				sc.pos = len(s)
 			}
 		case c == '/' && strings.HasPrefix(s[sc.pos:], "/*"):
-			if i := strings.Index(s[sc.pos+2:], "*/"); i >= 0 {
-				sc.pos += 2 + i + 2
-			} else {
-				sc.pos = len(s)
-			}
+			sc.skipBlockComment()
 		default:
-			return sc.token()
+			return
 		}
 	}
-	return token{kind: tokEOF}
+}
+
+// skipBlockComment advances past the block comment that starts at sc.pos.
+// Databricks block comments nest, so each "/*" inside the comment needs its
+// own "*/". An unterminated comment runs to the end of the input.
+func (sc *scanner) skipBlockComment() {
+	s := sc.s
+	depth := 0
+	for sc.pos < len(s) {
+		switch {
+		case strings.HasPrefix(s[sc.pos:], "/*"):
+			depth++
+			sc.pos += 2
+		case strings.HasPrefix(s[sc.pos:], "*/"):
+			depth--
+			sc.pos += 2
+			if depth == 0 {
+				return
+			}
+		default:
+			sc.pos++
+		}
+	}
 }
 
 // token scans the token at sc.pos, which is not whitespace or a comment.
@@ -198,7 +232,8 @@ func isWordByte(c byte) bool {
 }
 
 // quoted scans a string or quoted identifier delimited by q. A doubled q
-// and a backslash escape the delimiter. The token text is the unescaped
+// escapes the delimiter, and in a string a backslash escape is decoded as
+// Databricks decodes it (see unescape). The token text is the unescaped
 // content, and an identifier (backtick) is a word.
 func (sc *scanner) quoted(q byte) token {
 	s := sc.s
@@ -208,8 +243,7 @@ func (sc *scanner) quoted(q byte) token {
 		c := s[sc.pos]
 		switch {
 		case c == '\\' && q != '`' && sc.pos+1 < len(s):
-			b.WriteByte(s[sc.pos+1])
-			sc.pos += 2
+			sc.pos += unescape(&b, s[sc.pos:])
 		case c == q && sc.pos+1 < len(s) && s[sc.pos+1] == q:
 			b.WriteByte(q)
 			sc.pos += 2
@@ -286,4 +320,52 @@ func (sc *scanner) skipParens() bool {
 		}
 	}
 	return true
+}
+
+// unescape decodes the backslash escape at the start of s, which has at
+// least two bytes, into b, and returns the number of bytes of s it used. It
+// follows the Databricks rules for string literals: \uXXXX and \UXXXXXXXX
+// are Unicode code points, \ooo (the first digit 0 or 1) is an octal byte,
+// \0, \b, \n, \r, \t and \Z are control characters, \% and \_ keep
+// their backslash, and any other escaped character stands for itself.
+func unescape(b *strings.Builder, s string) int {
+	c := s[1]
+	if n := map[byte]int{'u': 4, 'U': 8}[c]; n > 0 && len(s) >= 2+n {
+		if v, err := strconv.ParseUint(s[2:2+n], 16, 32); err == nil && v <= unicode.MaxRune {
+			b.WriteRune(rune(v))
+			return 2 + n
+		}
+	}
+	if isOctalEscape(s) {
+		v, _ := strconv.ParseUint(s[1:4], 8, 8)
+		b.WriteByte(byte(v))
+		return 4
+	}
+	switch c {
+	case '0':
+		b.WriteByte(0)
+	case 'b':
+		b.WriteByte('\b')
+	case 'n':
+		b.WriteByte('\n')
+	case 'r':
+		b.WriteByte('\r')
+	case 't':
+		b.WriteByte('\t')
+	case 'Z':
+		b.WriteByte(0x1A)
+	case '%', '_':
+		b.WriteByte('\\')
+		b.WriteByte(c)
+	default:
+		b.WriteByte(c)
+	}
+	return 2
+}
+
+// isOctalEscape reports whether s, which starts with a backslash, continues
+// with an octal escape: a 0 or 1, then two digits from 0 to 7.
+func isOctalEscape(s string) bool {
+	return len(s) >= 4 && (s[1] == '0' || s[1] == '1') &&
+		s[2] >= '0' && s[2] <= '7' && s[3] >= '0' && s[3] <= '7'
 }

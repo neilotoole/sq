@@ -45,6 +45,21 @@ func TestExecModeFor(t *testing.T) {
 		{"EXECUTE IMMEDIATE 'SELECT 1'", q},
 		{"EXECUTE IMMEDIATE v", q},
 		{"EXECUTE IMMEDIATE 'SELECT 1' || ' + 1'", q},
+		// Block comments nest.
+		{"/* outer /* inner */ text */ SHOW TABLES", q},
+		{"/* a /* b */ INSERT INTO t VALUES (1) */ SELECT 1", q},
+		{"/* a /* b /* c */ */ INSERT INTO t VALUES (1) */ SELECT 1", q},
+		{"WITH a AS (SELECT 1 /* ( /* ) */ ( */) SELECT * FROM a", q},
+		// Backslash escapes in an EXECUTE IMMEDIATE literal are decoded.
+		{`EXECUTE IMMEDIATE '\nSELECT 1'`, q},
+		{`EXECUTE IMMEDIATE '\tSHOW TABLES'`, q},
+		{`EXECUTE IMMEDIATE '\r\nSELECT 1'`, q},
+		{`EXECUTE IMMEDIATE ' SELECT 1'`, q},
+		{`EXECUTE IMMEDIATE '\U00000009SELECT 1'`, q},
+		{`EXECUTE IMMEDIATE '\012SELECT 1'`, q},
+		{`EXECUTE IMMEDIATE "\nSELECT 1"`, q},
+		{`EXECUTE IMMEDIATE 'SELECT \'x\''`, q},
+		{`EXECUTE IMMEDIATE '/* a /* b */ INSERT INTO t VALUES (1) */ SELECT 1'`, q},
 
 		{"INSERT INTO t VALUES (1)", e},
 		{"insert into t values (1)", e},
@@ -59,6 +74,10 @@ func TestExecModeFor(t *testing.T) {
 		{"FSCK REPAIR TABLE t", e},
 		{"EXECUTE IMMEDIATE 'INSERT INTO t VALUES (1)'", e},
 		{"EXECUTE IMMEDIATE 'EXECUTE IMMEDIATE ''INSERT INTO t VALUES (1)'''", e},
+		{"/* outer /* inner */ text */ INSERT INTO t VALUES (1)", e},
+		{"/* a /* b */ SELECT 1 */ INSERT INTO t VALUES (1)", e},
+		{`EXECUTE IMMEDIATE '\nINSERT INTO t VALUES (1)'`, e},
+		{`EXECUTE IMMEDIATE '\nEXECUTE IMMEDIATE \'\nINSERT INTO t VALUES (1)\''`, e},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.sql, func(t *testing.T) {
