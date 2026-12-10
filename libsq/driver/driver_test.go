@@ -1195,8 +1195,10 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		// doesn't surface PK-backing indexes via duckdb_indexes().
 		{handle: sakila.Duck, wantUser: false, wantSize: true, wantProps: false, wantFKs: true, wantPKIndex: false},
 		// Databricks has no indexes: its PK and FK are informational
-		// constraints.
-		{handle: sakila.DBX, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: false},
+		// constraints. It reports no size: information_schema has none, and
+		// a DESCRIBE DETAIL per table would add a statement per table to
+		// inspect.
+		{handle: sakila.DBX, wantUser: true, wantSize: false, wantProps: true, wantFKs: true, wantPKIndex: false},
 	}
 
 	for _, tc := range testCases {
