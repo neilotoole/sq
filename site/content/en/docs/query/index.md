@@ -1162,8 +1162,7 @@ Per-driver implementation:
   collation configurations.
 - **SQL Server:** `LIKE` with `COLLATE Latin1_General_CI_AS`.
 - **SQLite:** `LIKE ... ESCAPE '|'` (SQLite's default LIKE is ASCII
-  case-insensitive; non-ASCII characters are not case-folded unless
-  the ICU extension is loaded).
+  case-insensitive; non-ASCII characters are not case-folded).
 - **ClickHouse:** native `positionCaseInsensitive()`.
 
 An empty pattern matches every non-NULL row, consistent across
@@ -1258,8 +1257,8 @@ need portable literal-substring matching.
 so on SQLite `like` behaves the same as [`ilike`](#ilike) for ASCII
 input. This matches SQLite's standard semantics rather than
 overriding them globally via `PRAGMA case_sensitive_like`.
-Non-ASCII characters are not case-folded unless the ICU extension is
-loaded — same caveat as [`icontains`](#icontains).
+Non-ASCII characters are not case-folded, the same caveat as
+[`icontains`](#icontains).
 
 No `ESCAPE '|'` clause is emitted on any driver, so `|` is a literal
 character in the pattern. Other engine-default escape semantics remain
@@ -1346,7 +1345,9 @@ catalog()  schema()
 postgres   information_schema
 ```
 
-However, not every driver supports the catalog mechanism fully.
+However, not every driver can switch catalog this way. See the
+[driver comparison](/docs/drivers#schema-and-catalog) for which ones can. Some drivers also report a
+placeholder catalog:
 
 - MySQL treats catalog and schema as somewhat
   [interchangeable](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html).
@@ -1354,8 +1355,8 @@ However, not every driver supports the catalog mechanism fully.
   `def` (for `default`). Thus, with a MySQL source, `catalog()` returns the value of
   `CATALOG_NAME`, i.e. `def`.
 - SQLite doesn't support catalogs at all. Nor does it implement `INFORMATION_SCHEMA`. Rather
-  than return `NULL` or an empty string, `sq`'s SQLite driver chooses to implement `catalog()`
-  by returning the string `default`.
+  than return `NULL` or an empty string, `sq`'s SQLite and rqlite drivers choose to implement
+  `catalog()` by returning the string `default`.
 
 #### `schema`
 

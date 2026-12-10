@@ -192,8 +192,8 @@ catalog()  schema()
 projects   apollo
 ```
 
-Note that not every database implements catalog support (this includes MySQL
-and SQLite). See the driver support [matrix](/docs/concepts#catalog-schema-support).
+Not every driver can switch catalog this way. See the
+[driver comparison](/docs/drivers#schema-and-catalog) for which ones can.
 
 ## Reference
 
