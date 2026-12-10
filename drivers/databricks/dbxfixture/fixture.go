@@ -496,13 +496,11 @@ func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ..
 
 	var errs []error
 	for _, info := range infos {
-		// A build's age is measured from its marker, as Ensure measures it,
-		// not from created_at: the server's clock may differ from this one.
 		m := parseMarker(info.Comment)
 		if !strings.HasPrefix(info.Name, runCatalogPref) || slices.Contains(exclude, info.Name) ||
 			ValidateCatalogName(info.Name) != nil || m.state == markerNone ||
 			info.CreatedAt.IsZero() || f.now().Sub(info.CreatedAt) < olderThan ||
-			(m.state == markerBuilding && f.now().Sub(m.since) < f.abandonAfter) {
+			(m.state == markerBuilding && !f.buildAbandoned(info.CreatedAt, m.since)) {
 			continue
 		}
 
@@ -521,6 +519,24 @@ func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ..
 		deleted = append(deleted, info.Name)
 	}
 	return deleted, errors.Join(errs...)
+}
+
+// buildAbandoned reports whether a build that created its catalog at
+// created (by the server's clock) and wrote its marker at since (by its own
+// host's clock) is old enough to be abandoned, judged by this host's clock.
+// It must be old by both times, so that a clock that runs slow on either
+// the server or the builder cannot make a live build look abandoned. A
+// since further in the future than the threshold comes from a clock that
+// is plainly wrong, and only created counts: otherwise the catalog would
+// never look abandoned. A skew of this host's own clock still shifts both.
+func (f *Fixture) buildAbandoned(created, since time.Time) bool {
+	now := f.now()
+	byCreated := now.Sub(created) >= f.abandonAfter
+	sinceAge := now.Sub(since)
+	if sinceAge < -f.abandonAfter {
+		return byCreated
+	}
+	return byCreated && sinceAge >= f.abandonAfter
 }
 
 // Drop deletes the named fixture catalog. A catalog that does not exist is

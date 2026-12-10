@@ -104,13 +104,18 @@ func run(ctx context.Context, out string, batch int) error {
 }
 
 // mysqlDSN converts a mysql:// location to a go-sql-driver DSN that reads
-// timestamps as stored: in UTC, with parseTime.
+// timestamps as stored: in UTC, with parseTime. The location's query
+// parameters, such as tls, are kept; the settings above override them.
 func mysqlDSN(loc string) (string, error) {
 	u, err := url.Parse(loc)
 	if err != nil || u.Scheme != "mysql" {
 		return "", errz.Errorf("envar {%s} must be a mysql:// location", envMySQL)
 	}
-	cfg := mysql.NewConfig()
+	cfg, err := mysql.ParseDSN("/?" + u.RawQuery)
+	if err != nil {
+		// Not err itself: it could echo part of the location.
+		return "", errz.Errorf("envar {%s} has an invalid query string", envMySQL)
+	}
 	cfg.User = u.User.Username()
 	cfg.Passwd, _ = u.User.Password()
 	cfg.Net = "tcp"
@@ -118,7 +123,10 @@ func mysqlDSN(loc string) (string, error) {
 	cfg.DBName = strings.TrimPrefix(u.Path, "/")
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
-	cfg.Params = map[string]string{"time_zone": "'+00:00'"}
+	if cfg.Params == nil {
+		cfg.Params = map[string]string{}
+	}
+	cfg.Params["time_zone"] = "'+00:00'"
 	return cfg.FormatDSN(), nil
 }
 
@@ -160,7 +168,7 @@ func writeTable(ctx context.Context, db *sql.DB, w *strings.Builder, tbl string,
 	q := "SELECT " + strings.Join(names, ", ") + " FROM `" + tbl + "` ORDER BY `" + //nolint:gosec // See above.
 		strings.Join(pk, "`, `") + "`"
 
-	rows, err := db.QueryContext(ctx, q)
+	rows, err := db.QueryContext(ctx, q) //nolint:gosec // Names are not input; see above.
 	if err != nil {
 		return 0, errz.Wrapf(err, "query {%s}", tbl)
 	}

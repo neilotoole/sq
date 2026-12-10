@@ -76,13 +76,20 @@ func newParity(t *testing.T) *parity {
 		// Not err itself: it would echo the location, password included.
 		t.Fatalf("envar {%s} must be a mysql:// location", envMySQL)
 	}
-	mc := mysql.NewConfig()
+	// Keep the location's query parameters, such as tls.
+	mc, err := mysql.ParseDSN("/?" + u.RawQuery)
+	if err != nil {
+		t.Fatalf("envar {%s} has an invalid query string", envMySQL)
+	}
 	mc.User = u.User.Username()
 	mc.Passwd, _ = u.User.Password()
 	mc.Net = "tcp"
 	mc.Addr = u.Host
 	mc.DBName = strings.TrimPrefix(u.Path, "/")
-	mc.Params = map[string]string{"time_zone": "'+00:00'"}
+	if mc.Params == nil {
+		mc.Params = map[string]string{}
+	}
+	mc.Params["time_zone"] = "'+00:00'"
 	my, err := sql.Open("mysql", mc.FormatDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = my.Close() })

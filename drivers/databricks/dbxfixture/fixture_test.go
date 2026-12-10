@@ -624,16 +624,26 @@ func TestSweep(t *testing.T) {
 	be.catalogs["sq_test_run_aaaa_9"] = &catalogInfo{
 		Name: "sq_test_run_aaaa_9", Comment: buildingComment(stale), CreatedAt: stale,
 	}
-	// The build's age is its marker's, as for Ensure: a created_at that
-	// looks old (a skewed clock) does not make a young build abandoned.
+	// A build must look abandoned by both its created_at and its marker:
+	// either can come from a clock that runs slow.
 	be.catalogs["sq_test_run_aaaa_10"] = &catalogInfo{
 		Name: "sq_test_run_aaaa_10", Comment: buildingComment(young), CreatedAt: stale,
+	}
+	be.catalogs["sq_test_run_aaaa_11"] = &catalogInfo{
+		Name: "sq_test_run_aaaa_11", Comment: buildingComment(stale), CreatedAt: young,
+	}
+	// A marker from a clock hours fast is ignored, or the catalog would
+	// never look abandoned.
+	be.catalogs["sq_test_run_aaaa_12"] = &catalogInfo{
+		Name: "sq_test_run_aaaa_12", Comment: buildingComment(now.Add(3 * time.Hour)), CreatedAt: stale,
 	}
 	deleted, err = f.Sweep(context.Background(), time.Second)
 	require.NoError(t, err)
 	require.NotContains(t, deleted, "sq_test_run_aaaa_8")
 	require.Contains(t, deleted, "sq_test_run_aaaa_9")
 	require.NotContains(t, deleted, "sq_test_run_aaaa_10")
+	require.NotContains(t, deleted, "sq_test_run_aaaa_11")
+	require.Contains(t, deleted, "sq_test_run_aaaa_12")
 }
 
 func TestDrop(t *testing.T) {

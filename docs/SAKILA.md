@@ -173,7 +173,8 @@ uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it i
 
 - **Opt-in:** set `SQ_TEST_SRC__SAKILA_DBX` to sq's Databricks location, for example
   `databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`. Unset or blank, the Databricks
-  tests skip; set but malformed, they fail, without printing the token.
+  tests skip; set but malformed, they fail, without printing the token. Run them with
+  `go test -count=1 ./drivers/databricks/...`: a cached result never contacts the workspace.
 - **One copy per `go test` invocation:** the first test process that needs Sakila builds catalog
   `sq_test_run_<host>_<runid>`, schema `sakila`; the invocation's other processes reuse it. A build
   takes about 15 to 40 seconds. A run catalog whose build fails stays marked as building, so the

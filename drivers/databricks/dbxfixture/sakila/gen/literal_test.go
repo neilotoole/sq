@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,4 +53,23 @@ func TestLiteral(t *testing.T) {
 		_, err := literal(bad.typ, bad.v)
 		require.Error(t, err, "%s %v", bad.typ, bad.v)
 	}
+}
+
+// TestMySQLDSN checks that the location's query parameters, such as tls,
+// reach the DSN, and that the generator's own settings override them.
+func TestMySQLDSN(t *testing.T) {
+	dsn, err := mysqlDSN("mysql://sakila:p_ssW0rd@localhost:3306/sakila?tls=true&parseTime=false&time_zone=x")
+	require.NoError(t, err)
+	cfg, err := mysql.ParseDSN(dsn)
+	require.NoError(t, err)
+	require.Equal(t, "true", cfg.TLSConfig)
+	require.True(t, cfg.ParseTime)
+	require.Equal(t, time.UTC, cfg.Loc)
+	require.Equal(t, "'+00:00'", cfg.Params["time_zone"])
+	require.Equal(t, "localhost:3306", cfg.Addr)
+	require.Equal(t, "sakila", cfg.DBName)
+
+	_, err = mysqlDSN("mysql://sakila:p_ssW0rd@localhost:3306/sakila?tls=bogus")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "p_ssW0rd")
 }

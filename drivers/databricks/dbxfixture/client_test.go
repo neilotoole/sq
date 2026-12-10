@@ -502,6 +502,38 @@ func TestGetNoBackoffAfterLastAttempt(t *testing.T) {
 	require.Equal(t, int32(1), n.Load())
 }
 
+// TestExecPollErrorKeptOnCancel checks that a poll that fails as the
+// context ends reports the API error along with the context's. The poll's
+// response is injected at the transport, so that it arrives deterministically
+// together with the cancellation.
+func TestExecPollErrorKeptOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	api := &fakeAPI{
+		onSubmit: func(w http.ResponseWriter, _ *http.Request, _ string) {
+			writeJSON(w, http.StatusOK, stmtJSON("s7", statePending, nil))
+		},
+		onPoll: func(string, int) map[string]any { return stmtJSON("s7", stateCanceled, nil) },
+	}
+	c := newTestClient(t, api)
+	orig := c.hc.Transport
+	var polled atomic.Bool
+	c.hc.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet && polled.CompareAndSwap(false, true) {
+			cancel() // The context ends as the first poll fails.
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(strings.NewReader(`{"error_code":"PERMISSION_DENIED"}`)),
+			}, nil
+		}
+		return orig.RoundTrip(r)
+	})
+
+	_, err := c.exec(ctx, "", "", "SELECT 1", nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "PERMISSION_DENIED")
+}
+
 // roundTripFunc is an http.RoundTripper.
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
