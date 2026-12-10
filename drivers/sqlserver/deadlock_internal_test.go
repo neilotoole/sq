@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -25,9 +26,10 @@ import (
 func TestCatalogListings_RetryDeadlock(t *testing.T) {
 	d := &driveri{}
 	listings := []struct {
-		name string
-		list func(ctx context.Context, db sqlz.DB) (any, error)
-		want any
+		list   func(ctx context.Context, db sqlz.DB) (any, error)
+		want   any
+		name   string
+		failOn string
 	}{
 		{
 			name: "ListTableNames",
@@ -49,7 +51,14 @@ func TestCatalogListings_RetryDeadlock(t *testing.T) {
 		{
 			name: "ListCatalogs",
 			list: func(ctx context.Context, db sqlz.DB) (any, error) { return d.ListCatalogs(ctx, db) },
-			want: []string{"sakila", "master"},
+			want: []string{"sakila", "master", "model"},
+		},
+		{
+			// The deadlocks hit the second query, not SELECT DB_NAME().
+			name:   "ListCatalogs_databases",
+			list:   func(ctx context.Context, db sqlz.DB) (any, error) { return d.ListCatalogs(ctx, db) },
+			want:   []string{"sakila", "master", "model"},
+			failOn: "FROM sys.databases",
 		},
 		{
 			// getSourceMetadata lists its tables with getAllTablesRetry.
@@ -69,7 +78,10 @@ func TestCatalogListings_RetryDeadlock(t *testing.T) {
 				name = l.name + "/at_rows"
 			}
 			t.Run(name, func(t *testing.T) {
-				fake := &fakeCatalogDB{fails: 2, atNext: atNext, failErr: mssql.Error{Number: errCodeDeadlockVictim}}
+				fake := &fakeCatalogDB{
+					fails: 2, atNext: atNext, failOn: l.failOn,
+					failErr: mssql.Error{Number: errCodeDeadlockVictim},
+				}
 				got, err := l.list(context.Background(), fake.open(t))
 				require.NoError(t, err)
 				require.Equal(t, l.want, got)
@@ -78,27 +90,60 @@ func TestCatalogListings_RetryDeadlock(t *testing.T) {
 		}
 
 		t.Run(l.name+"/other_error", func(t *testing.T) {
-			fake := &fakeCatalogDB{fails: 2, failErr: mssql.Error{Number: errCodeBadObject}}
+			fake := &fakeCatalogDB{fails: 2, failOn: l.failOn, failErr: mssql.Error{Number: errCodeBadObject}}
 			_, err := l.list(context.Background(), fake.open(t))
 			require.Error(t, err)
 			require.False(t, isErrDeadlockVictim(err))
-			require.Equal(t, 1, fake.queries, "an error other than 1205 isn't retried")
+			require.Equal(t, fake.failedAt, fake.queries, "an error other than 1205 isn't retried")
 		})
 	}
 }
 
-// fakeCatalogDB is a database/sql connector for
-// TestCatalogListings_RetryDeadlock. Its first fails queries fail with
-// failErr, when they run or, if atNext is true, when their first row is read.
-// After that, each query returns the rows of the first entry in
-// fakeCatalogRows whose key is in the query text.
-type fakeCatalogDB struct {
-	failErr error
-	mu      sync.Mutex
-	fails   int
-	queries int
-	atNext  bool
+// TestGripTableMetadata_RetryDeadlock checks that grip.TableMetadata retries
+// its table lookup when the lookup is chosen as a deadlock victim (error
+// 1205). The fake has no rows for the per-table queries that follow, so
+// TableMetadata fails at sp_spaceused, after the lookup succeeds.
+func TestGripTableMetadata_RetryDeadlock(t *testing.T) {
+	for _, atNext := range []bool{false, true} {
+		name := "at_query"
+		if atNext {
+			name = "at_rows"
+		}
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeCatalogDB{
+				fails: 2, atNext: atNext, failOn: fakeLookupKey,
+				failErr: mssql.Error{Number: errCodeDeadlockVictim},
+			}
+			g := &grip{db: fake.open(t), src: &source.Source{Handle: "@ms"}, drvr: &driveri{}}
+			_, err := g.TableMetadata(context.Background(), "actor")
+			require.Error(t, err)
+			require.False(t, isErrDeadlockVictim(err))
+			require.ErrorContains(t, err, "sp_spaceused")
+			require.Zero(t, fake.fails, "both deadlocks were retried")
+			require.Equal(t, 4, fake.queries, "three lookups, then sp_spaceused")
+		})
+	}
 }
+
+// fakeCatalogDB is a database/sql connector for the deadlock retry tests.
+// failedAt is the number of queries run when the last failure was injected.
+// Its first fails queries whose text contains failOn (any query, if failOn is
+// empty) fail with failErr, when they run or, if atNext is true, while their
+// rows are read: after the first row, or at the first row of a single-row
+// result. Each query that doesn't fail when it runs returns the rows of the
+// first entry in fakeCatalogRows whose key is in the query text.
+type fakeCatalogDB struct {
+	failErr  error
+	failOn   string
+	mu       sync.Mutex
+	fails    int
+	queries  int
+	failedAt int
+	atNext   bool
+}
+
+// fakeLookupKey identifies grip.TableMetadata's table lookup.
+const fakeLookupKey = "SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_TYPE"
 
 // fakeCatalogRows holds each catalog query's result, keyed by text that
 // identifies the query, most specific first.
@@ -106,7 +151,8 @@ var fakeCatalogRows = []struct {
 	key  string
 	rows [][]driver.Value
 }{
-	{"FROM sys.databases", [][]driver.Value{{"master"}}},
+	{fakeLookupKey, [][]driver.Value{{"sakila", "dbo", "BASE TABLE"}}},
+	{"FROM sys.databases", [][]driver.Value{{"master"}, {"model"}}},
 	{"SELECT DB_NAME()", [][]driver.Value{{"sakila"}}},
 	{"FROM sys.schemas", [][]driver.Value{{"dbo"}, {"sales"}}},
 	{"information_schema.schemata", [][]driver.Value{{"dbo", "sakila", "dbo"}}},
@@ -161,8 +207,9 @@ func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, _ []driv
 
 	f.queries++
 	var failErr error
-	if f.fails > 0 {
+	if f.fails > 0 && strings.Contains(query, f.failOn) {
 		f.fails--
+		f.failedAt = f.queries
 		failErr = f.failErr
 		if !f.atNext {
 			return nil, failErr
@@ -177,8 +224,10 @@ func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, _ []driv
 	return nil, errors.New("fakeCatalogConn: no rows for query: " + query)
 }
 
-// fakeCatalogResult implements driver.Rows over rows, failing with failErr on
-// the first Next if it's set.
+// fakeCatalogResult implements driver.Rows over rows. If failErr is set,
+// Next fails with it after the first row, or at the first row of a
+// single-row result. A Next after the first row isn't called by
+// QueryRow.Scan, which would hide the failure.
 type fakeCatalogResult struct {
 	failErr error
 	rows    [][]driver.Value
@@ -195,7 +244,7 @@ func (r *fakeCatalogResult) Close() error { return nil }
 
 // Next implements driver.Rows.
 func (r *fakeCatalogResult) Next(dest []driver.Value) error {
-	if r.failErr != nil {
+	if r.failErr != nil && r.i == min(1, len(r.rows)-1) {
 		return r.failErr
 	}
 	if r.i >= len(r.rows) {
