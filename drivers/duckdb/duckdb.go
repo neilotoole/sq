@@ -815,7 +815,9 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	if err != nil {
 		return nil, err
 	}
-	md, err := getTableMetadata(ctx, g.db, catalog, schemaName, tblName)
+	countName := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}.
+		Render(g.drvr.Dialect().Enquote)
+	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, countName)
 	// The lookup searches only the catalog's tables and views, not internal
 	// views.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
