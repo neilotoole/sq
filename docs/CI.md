@@ -205,11 +205,14 @@ it against a release tag; against a branch it starts and skips every job.
   Output goes through `tparse` for a sorted summary. The `macos-15` leg also checks the minimum
   macOS version pin (see [Minimum macOS version](#minimum-macos-version)).
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP test fixtures are otherwise served from
-    a local test server (`testh/fixtsrv`), so the suite makes no external fixture fetches. The one
-    test that deliberately uses a real remote host, `TestDownloader_liveNetwork`, skips via
+    a local test server (`testh/fixtsrv`), so the suite makes no external fixture fetches. The
+    tests that deliberately use a real remote host, `TestDownloader_liveNetwork` and the parquet
+    driver's `TestPing_NonHTTPRemoteVerifiesReachability` (Amazon S3), skip via
     `tu.SkipNoNetwork` unless that envar is true. It is deliberately narrower than `FULL_RUN`:
     release tags run the full suite, and a flaky external fetch must not be able to block a
-    release.
+    release. DuckDB extension downloads are not gated this way: tests that use a non-static
+    extension, such as `httpfs` for remote parquet reads, download it on a cold cache, and the
+    test jobs cache `~/.duckdb/extensions` to keep that rare.
 - `test-race`: the Go suite under the race detector (`go test -race`), on `ubuntu-24.04` only.
   A racy test usually passes, so without this job races such as #1510 and #1514 went unreported
   until someone ran `-race` by hand. It runs on master merges, the nightly, tags and dispatch,

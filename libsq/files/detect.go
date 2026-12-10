@@ -53,6 +53,18 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 		return fields.DriverType, nil
 	}
 
+	if location.IsObjectStore(loc) {
+		// Of the drivers detected here, only parquet can read an object-store
+		// URL (DuckDB reads it directly). The byte detectors can't read one
+		// either, so the extension is the only signal: anything other than a
+		// parquet extension is undetermined, rather than a driver such as csv
+		// that would treat the URL as a local file path.
+		if typ, ok := driverFromFileExt(fields.Ext); ok && typ == drivertype.Parquet {
+			return typ, nil
+		}
+		return drivertype.None, errz.Errorf("unable to determine driver type: %s", loc)
+	}
+
 	if fields.Ext != "" {
 		// Check sq's own file extensions before falling through to the MIME
 		// lookup, which depends on the OS MIME table.
@@ -270,8 +282,8 @@ func DetectMagicNumber(ctx context.Context, newRdrFn NewReaderFunc,
 // driverFromFileExt returns the driver type for the extensions of file
 // formats that sq reads. This doesn't rely on the OS MIME table, which
 // mime.TypeByExtension consults: on Windows that's the registry, which may
-// have no entry for .tsv, and DuckDB's .duckdb and .ddb have no registered
-// MIME type anywhere. Content sniffing can't stand in for a missing entry,
+// have no entry for .tsv, and DuckDB's .duckdb and .ddb, and Parquet's .parquet
+// and .pq, have no registered MIME type anywhere. Content sniffing can't stand in for a missing entry,
 // because it can't identify a small CSV or TSV file.
 func driverFromFileExt(ext string) (typ drivertype.Type, ok bool) {
 	switch strings.ToLower(ext) {
@@ -283,6 +295,8 @@ func driverFromFileExt(ext string) (typ drivertype.Type, ok bool) {
 		return drivertype.XLSX, true
 	case ".duckdb", ".ddb":
 		return drivertype.DuckDB, true
+	case ".parquet", ".pq":
+		return drivertype.Parquet, true
 	}
 	return drivertype.None, false
 }

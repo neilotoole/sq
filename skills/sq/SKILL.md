@@ -4,8 +4,8 @@ description: >-
   Use when the user mentions sq, SLQ, an @handle data source, or wants to
   query, inspect, convert, diff or copy data in SQL databases (Postgres,
   MySQL, SQL Server, SQLite, DuckDB, ClickHouse, Oracle, rqlite) or files
-  (CSV, TSV, JSON, Excel) from the command line, including joins across
-  sources and writing query results to another database.
+  (CSV, TSV, JSON, Excel, Parquet) from the command line, including joins
+  across sources and writing query results to another database.
 license: MIT
 compatibility: Requires the sq CLI on PATH; install from https://sq.io/docs/install/
 metadata:
@@ -154,6 +154,7 @@ caveats), open its reference file:
 | `jsona`                 | [references/jsona.md](references/jsona.md)           |
 | `jsonl`                 | [references/jsonl.md](references/jsonl.md)           |
 | `xlsx`                  | [references/xlsx.md](references/xlsx.md)             |
+| `parquet`               | [references/parquet.md](references/parquet.md)       |
 
 More: [Drivers](https://sq.io/docs/drivers/), [Tutorial](https://sq.io/docs/tutorial/),
 [Cookbook](https://sq.io/docs/cookbook/), [Concepts](https://sq.io/docs/concepts/).

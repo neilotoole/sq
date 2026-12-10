@@ -15,6 +15,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Added
 
+- [#718]: [Parquet driver](https://sq.io/docs/drivers/parquet): add Apache Parquet as a document
+  source. Reads go through DuckDB, so column and predicate pushdown apply for local and remote
+  files. Supports [`sq add`](https://sq.io/docs/cmd/add),
+  [`sq inspect`](https://sq.io/docs/inspect), [`sq diff`](https://sq.io/docs/diff), SLQ queries,
+  and stdin piping (`cat actor.parquet | sq '.data'`) on `.parquet` and `.pq` files. Remote files
+  are read by DuckDB extensions, such as `httpfs` for HTTPS and S3 URLs, which DuckDB downloads
+  the first time they're used, so the first remote read needs network access.
 - [#1497]: SLQ supports unary minus and plus on any expression, such as `-.amount`, `-(1 + 2)` or
   `-sum(.amount)`. Previously only a number, such as `-1`, could be negated; other uses failed with
   `unknown node type`. The `~` and `!` unary operators are not supported, and now fail with
@@ -2180,6 +2187,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#699]: https://github.com/neilotoole/sq/issues/699
 [#716]: https://github.com/neilotoole/sq/issues/716
 [#717]: https://github.com/neilotoole/sq/issues/717
+[#718]: https://github.com/neilotoole/sq/issues/718
 [#714]: https://github.com/neilotoole/sq/issues/714
 [#720]: https://github.com/neilotoole/sq/issues/720
 [#728]: https://github.com/neilotoole/sq/issues/728

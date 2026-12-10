@@ -4,7 +4,8 @@ This document describes how `sq` is put together, with particular attention to S
 the type system, which are the primary extension points for adding new database support.
 
 `sq` supports eight SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle`) and six document types (`csv`, `tsv`, `json`, `jsona`, `jsonl`, `xlsx`).
+`clickhouse`, `oracle`) and seven document types (`csv`, `tsv`, `json`, `jsona`, `jsonl`, `xlsx`,
+`parquet`).
 The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
@@ -523,6 +524,7 @@ sq/
 │   ├── csv/                      # CSV/TSV driver (document)
 │   ├── json/                     # JSON/JSONA/JSONL driver (document)
 │   ├── xlsx/                     # Excel driver (document)
+│   ├── parquet/                  # Parquet driver (document, read via DuckDB)
 │   └── userdriver/               # User-defined driver framework
 │       └── xmlud/                # XML user driver implementation
 │
@@ -921,6 +923,8 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 	dr.AddProvider(drivertype.XLSX, &xlsx.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files})
 	ru.Files.AddDriverDetectors(xlsx.DetectXLSX)
+	dr.AddProvider(drivertype.Parquet, &parquet.Provider{Log: log, Registry: dr, Files: ru.Files})
+	ru.Files.AddDriverDetectors(parquet.DetectParquet)
 
 	// User-defined drivers, from config.
 	for _, udd := range cfg.Ext.UserDrivers {
