@@ -31,7 +31,9 @@ func TestExecRowsAffected(t *testing.T) {
 	require.NoError(t, err)
 
 	// The server is shared by every test run on the machine, so the tables
-	// get unique names. The statements name them tbl_a and tbl_b.
+	// get unique names. The statements name them tbl_a and tbl_b. The steps
+	// leave nothing behind once the tables are dropped, so there is no
+	// ANALYZE step: it would create sqlite_stat1, which outlives them.
 	tblA := stringz.UniqTableName("rows_affected_a")
 	tblB := stringz.UniqTableName("rows_affected_b")
 	t.Cleanup(func() {
@@ -47,7 +49,6 @@ func TestExecRowsAffected(t *testing.T) {
 		{"CREATE TABLE tbl_a (n INTEGER)", 0},
 		{"INSERT INTO tbl_a VALUES (1), (2), (3), (4), (5), (6)", 6},
 		{"CREATE INDEX tbl_a_n ON tbl_a (n)", 0},
-		{"ANALYZE tbl_a", 0},
 		{"REINDEX tbl_a", 0},
 		{"CREATE TABLE tbl_b (n INTEGER); INSERT INTO tbl_b VALUES (1), (2), (3)", 3},
 		{"UPDATE tbl_a SET n = n + 10 WHERE n <= 2", 2},
