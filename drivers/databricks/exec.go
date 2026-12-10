@@ -19,6 +19,9 @@ var queryVerbs = map[string]bool{
 	"VACUUM":   true,
 	"RESTORE":  true,
 	"VALUES":   true,
+	"FROM":     true,
+	"TABLE":    true,
+	"CALL":     true,
 }
 
 // execModeFor implements dialect.Dialect.ExecModeFor for Databricks. It
@@ -39,6 +42,10 @@ const maxExecDepth = 8
 func classify(sql string, depth int) (dialect.ExecMode, error) {
 	sc := &scanner{s: sql}
 	tok := sc.next()
+	if tok.kind == tokOpen {
+		// A parenthesized query, such as (SELECT 1) UNION (SELECT 2).
+		return dialect.ExecModeQuery, nil
+	}
 	if tok.kind != tokWord {
 		return dialect.DefaultExecModeFor(sql)
 	}
@@ -171,9 +178,7 @@ func (sc *scanner) token() token {
 	case c == ',':
 		sc.pos++
 		return token{text: ",", kind: tokComma}
-	case c == '\'' || c == '"':
-		return sc.quoted(c)
-	case c == '`':
+	case c == '\'' || c == '"' || c == '`':
 		return sc.quoted(c)
 	case isWordByte(c):
 		start := sc.pos
