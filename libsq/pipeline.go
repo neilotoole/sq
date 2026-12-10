@@ -136,11 +136,15 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 			return errw(err)
 		}
 
-		// The transaction isn't read-only, even for a read-only command such
-		// as sq diff: a query that runs outside a transaction can lock rows,
-		// as a view defined with SELECT ... FOR SHARE does, or call a
-		// function that writes, such as nextval, and a read-only transaction
-		// would reject that. It's rolled back, so nothing is kept.
+		// sq doesn't make the transaction read-only, even for a read-only
+		// command such as sq diff: a query that runs outside a transaction
+		// can lock rows, as a view defined with SELECT ... FOR SHARE does,
+		// or call a function that writes, such as nextval, and a read-only
+		// transaction would reject that. The rollback undoes what a
+		// transaction can undo, but not everything: a sequence that nextval
+		// advanced stays advanced, as it would outside a transaction. A
+		// server default, such as Postgres's default_transaction_read_only,
+		// can still make the transaction read-only.
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return errw(err)

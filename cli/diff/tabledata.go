@@ -372,7 +372,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	query := func(td source.Table, q string, sorted bool, txStmts []string, unsortedErr error,
 		rs *dbResults, side *sideListing,
 	) {
-		err := probeUnsorted(dbCtx, newQC(nil), td, unsortedErr)
+		err := probeUnsorted(dbCtx, newQC(txStmts), q, unsortedErr)
 		if err == nil {
 			err = execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
 		}
@@ -1207,35 +1207,41 @@ func unsortedReadErr(td source.Table, sr dialect.StableRead, md *metadata.Table,
 }
 
 // probeUnsorted returns unsortedErr (see unsortedReadErr) if it isn't nil and
-// td has a row. It reads at most one row of td, before the side's read of
-// td starts, so that the error is reported as the side's query error: at
-// once, and without a full read of td that the diff would only cancel. It
+// td has a row. It runs query, the side's read of td, with qc, and stops it at
+// the first row, before the side's read starts, so that the error is reported
+// as the side's query error: at once, and without a full read of td that the
+// diff would only cancel. The probe runs the read itself, rather than a query
+// for one row, so that it finds a row exactly when the read would: a source
+// setting, such as a ClickHouse query setting, applies to both alike. It
 // returns nil if unsortedErr is nil, or td has no rows, or doesn't exist: the
 // side's read then reports td as not found, as it would without the probe.
-func probeUnsorted(ctx context.Context, qc *libsq.QueryContext, td source.Table, unsortedErr error) error {
+func probeUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, unsortedErr error) error {
 	if unsortedErr == nil {
 		return nil
 	}
 
-	probe := newRowProbe()
-	err := libsq.ExecSLQ(ctx, qc, orderedDataQuery(td, nil)+" | .[0:1]", probe)
-	switch {
-	case err == nil:
-	case errz.Has[*driver.NotExistError](err):
-		return nil
-	default:
-		return err
-	}
+	probeCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	probe := newRowProbe(stop)
+	err := libsq.ExecSLQ(probeCtx, qc, query, probe)
+	// The query engine closes the record channel when ExecSLQ returns, so
+	// hasRow doesn't block, and the error of a query that the probe stopped
+	// doesn't matter.
 	if probe.hasRow() {
 		return unsortedErr
+	}
+	if err != nil && !errz.Has[*driver.NotExistError](err) {
+		return err
 	}
 	return nil
 }
 
 // rowProbe is a libsq.RecordWriter that reports whether its query returned a
-// record (see probeUnsorted). It reads every record it's sent, so that the
-// query never blocks on it.
+// record (see probeUnsorted). It stops the query, with errz.ErrStop, at the
+// first record, and reads every record it's sent until the query returns,
+// so that the query never blocks on it.
 type rowProbe struct {
+	stop  context.CancelCauseFunc
 	recCh chan record.Record
 	errCh chan error
 	done  chan struct{}
@@ -1247,8 +1253,9 @@ type rowProbe struct {
 	opened atomic.Bool
 }
 
-func newRowProbe() *rowProbe {
+func newRowProbe(stop context.CancelCauseFunc) *rowProbe {
 	return &rowProbe{
+		stop:  stop,
 		recCh: make(chan record.Record, 1),
 		errCh: make(chan error),
 		done:  make(chan struct{}),
@@ -1262,7 +1269,9 @@ func (p *rowProbe) Open(_ context.Context, _ context.CancelFunc, _ record.Meta,
 		go func() {
 			defer close(p.done)
 			for range p.recCh {
-				p.n++
+				if p.n++; p.n == 1 {
+					p.stop(errz.ErrStop)
+				}
 			}
 		}()
 	}
@@ -1275,8 +1284,8 @@ func (p *rowProbe) Wait() (written int64, err error) {
 }
 
 // hasRow reports whether the query returned a record. It must be called only
-// after the query returned without error, by which time the query engine has
-// closed the record channel.
+// after the query returned, by which time the query engine has closed the
+// record channel.
 func (p *rowProbe) hasRow() bool {
 	if !p.opened.Load() {
 		return false

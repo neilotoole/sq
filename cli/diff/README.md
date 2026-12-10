@@ -209,10 +209,11 @@ order, and adds a changed value that moves a row: the row's new place in the sor
 between its old and new places out of step.
 
 A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
-has no order to read its table in. Before its read starts, its query reads at most one row of the
-table (`probeUnsorted`), and fails if it gets one, as when the sort itself fails: the error is
-reported as that side's query error, at once. A table that doesn't exist, or has no rows, needs no
-order, so its diff goes on. That covers a missing ClickHouse table, whose metadata fetch fails with
+has no order to read its table in. Before its read starts, its query runs the unsorted read and
+stops it at the first row (`probeUnsorted`), and fails if it gets one, as when the sort itself
+fails: the error is reported as that side's query error, at once. The probe runs the read itself,
+not a query for one row, so that a source setting such as ClickHouse's `offset` applies to both
+alike. A table that doesn't exist, or has no rows, needs no order, so its diff goes on. That covers a missing ClickHouse table, whose metadata fetch fails with
 `sql: no rows in result set` ([#1752](https://github.com/neilotoole/sq/issues/1752)). When the
 fetch of the pair fails, the metadata of each sorted side is fetched on its own, so that the error
 names the side that failed, and the other side is still sorted.

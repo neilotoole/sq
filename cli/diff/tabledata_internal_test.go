@@ -590,7 +590,8 @@ func TestPositionalFallbackNote_Sorted(t *testing.T) {
 // TestRowProbe verifies that rowProbe reports whether its query sent a
 // record, including when the query sends more records than the probe's
 // buffer holds, and when it never opens the probe, as for a table that
-// doesn't exist (sq#1598).
+// doesn't exist; and that it stops the query, with errz.ErrStop, at the
+// first record, and only then (sq#1598).
 func TestRowProbe(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
 
@@ -608,9 +609,11 @@ func TestRowProbe(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newRowProbe()
+			ctx, stop := context.WithCancelCause(context.Background())
+			defer stop(nil)
+			p := newRowProbe(stop)
 			if tc.open {
-				recCh, _, err := p.Open(context.Background(), nil, rm)
+				recCh, _, err := p.Open(ctx, nil, rm)
 				require.NoError(t, err)
 				for i := range tc.records {
 					recCh <- record.Record{int64(i), "a"}
@@ -618,6 +621,11 @@ func TestRowProbe(t *testing.T) {
 				close(recCh)
 			}
 			require.Equal(t, tc.want, p.hasRow())
+			if tc.want {
+				require.ErrorIs(t, context.Cause(ctx), errz.ErrStop)
+			} else {
+				require.NoError(t, ctx.Err())
+			}
 		})
 	}
 }

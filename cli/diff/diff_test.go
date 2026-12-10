@@ -1047,7 +1047,8 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 // table unordered, which could pair unrelated rows (sq#1598). The limited
 // source's max_query_size rejects the metadata query, but not a plain read. A
 // table with no rows, or one that doesn't exist, needs no order, so its diff
-// goes on.
+// goes on. Each case runs with the default --stop, and with --stop 0, which
+// reads all the data.
 func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.CH)
@@ -1075,6 +1076,13 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	}
 	limited.Location += sep + "max_query_size=100"
 
+	// The skipping source also skips the first row of every query's result,
+	// so that a table with one row reads as having none, if the side's
+	// check for rows doesn't run the side's read itself.
+	skipping := limited.Clone()
+	skipping.Handle = "@sq1598_offset"
+	skipping.Location += "&offset=1"
+
 	testCases := []struct {
 		name        string
 		left, right string
@@ -1101,6 +1109,13 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 			wantErr: "read " + limited.Handle + "." + right + " in sorted order: fetch table metadata",
 		},
 		{
+			// The plain read of each table returns three of its four rows.
+			name:    "offset_setting",
+			left:    skipping.Handle + "." + left,
+			right:   skipping.Handle + "." + right,
+			wantErr: " in sorted order: fetch table metadata",
+		},
+		{
 			name:  "no_rows",
 			left:  limited.Handle + "." + empty1,
 			right: limited.Handle + "." + empty2,
@@ -1108,35 +1123,43 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 		{
 			// The metadata of a missing ClickHouse table fails to fetch, but
 			// the table needs no order, and the other side is still sorted:
-			// its rows are stored in descending order, one part each.
+			// its rows are stored in descending order, one part each. The
+			// default --stop shows only the first three.
 			name:     "missing_table",
 			left:     src.Handle + "." + right,
 			right:    src.Handle + "." + missing,
 			wantExit: 1,
-			wantOut:  "-1  a\n-2  b\n-3  c\n-4  d\n",
+			wantOut:  "-1  a\n-2  b\n-3  c\n",
 		},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			tr := testrun.New(th.Context, t, nil).Hush().Add(*src, *limited)
-			err := tr.Exec("diff", "--data", "--stop", "0", tc.left, tc.right)
-			got := tr.Out.String()
-			t.Log("diff output:\n" + got)
-
-			switch {
-			case tc.wantErr != "":
-				require.Error(t, err)
-				require.Equal(t, 2, errz.ExitCode(err))
-				require.ErrorContains(t, err, tc.wantErr)
-			case tc.wantExit == 0:
-				require.NoError(t, err)
-			default:
-				require.Error(t, err)
-				require.Equal(t, tc.wantExit, errz.ExitCode(err))
+		for _, stopArgs := range [][]string{nil, {"--stop", "0"}} {
+			name := tc.name + "/stop_default"
+			if stopArgs != nil {
+				name = tc.name + "/stop_0"
 			}
-			require.Contains(t, got, tc.wantOut)
-		})
+			t.Run(name, func(t *testing.T) {
+				tr := testrun.New(th.Context, t, nil).Hush().Add(*src, *limited, *skipping)
+				args := append(append([]string{"diff", "--data"}, stopArgs...), tc.left, tc.right)
+				err := tr.Exec(args...)
+				got := tr.Out.String()
+				t.Log("diff output:\n" + got)
+
+				switch {
+				case tc.wantErr != "":
+					require.Error(t, err)
+					require.Equal(t, 2, errz.ExitCode(err))
+					require.ErrorContains(t, err, tc.wantErr)
+				case tc.wantExit == 0:
+					require.NoError(t, err)
+				default:
+					require.Error(t, err)
+					require.Equal(t, tc.wantExit, errz.ExitCode(err))
+				}
+				require.Contains(t, got, tc.wantOut)
+			})
+		}
 	}
 }
 
