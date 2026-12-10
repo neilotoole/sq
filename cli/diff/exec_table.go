@@ -3,6 +3,7 @@ package diff
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -97,8 +98,8 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 // [listingUnknown], with the error from the fetch, and the other side is still
 // determined from its source's table names.
 //
-// A name is matched the way the source's engine resolves it: see
-// [foldsTableNameCase].
+// A name is matched the way a query against the source resolves it: see
+// [tableNameListed].
 func tableListingPair(cfg *Config, src1 *source.Source, table1 string,
 	src2 *source.Source, table2 string,
 ) tableListing {
@@ -127,14 +128,27 @@ func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table 
 			lga.Src, src.Handle, lga.Table, table, lga.Err, err)
 		return listingUnknown, err
 	}
-	if foldsTableNameCase(src.Type) {
-		if containsFoldASCII(names, table) {
-			return listingPresent, nil
-		}
-	} else if slices.Contains(names, table) {
+	if tableNameListed(src.Type, names, table) {
 		return listingPresent, nil
 	}
 	return listingAbsent, nil
+}
+
+// tableNameListed reports whether names, the table names of a source of driver
+// type typ, include table, matched the way a query against the source
+// resolves it. On SQLite, rqlite and DuckDB, the match ignores ASCII case (see
+// [foldsTableNameCase]). sq's Oracle driver uppercases a table name in a
+// query, so "actor" queries ACTOR, and the match is against the uppercased
+// name. Elsewhere, the name must match exactly.
+func tableNameListed(typ drivertype.Type, names []string, table string) bool {
+	switch {
+	case foldsTableNameCase(typ):
+		return containsFoldASCII(names, table)
+	case typ == drivertype.Oracle:
+		return slices.Contains(names, strings.ToUpper(table))
+	default:
+		return slices.Contains(names, table)
+	}
 }
 
 // foldsTableNameCase reports whether the engine of driver type typ resolves a
@@ -147,7 +161,8 @@ func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table 
 // or depend on server configuration (MySQL, SQL Server), so the name must
 // match a listed name exactly. Otherwise, on Postgres, "ACTOR" would match a
 // listed "actor", although no table "ACTOR" exists, and diffing it would be
-// reported as an error rather than as a missing table.
+// reported as an error rather than as a missing table. On Oracle, the name
+// matched is the uppercased name that sq queries: see [tableNameListed].
 func foldsTableNameCase(typ drivertype.Type) bool {
 	switch typ { //nolint:exhaustive
 	case drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB:
