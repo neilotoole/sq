@@ -498,9 +498,10 @@ func TestLockfile_Lock_fileRemovedBeforeLocked(t *testing.T) {
 	require.True(t, lockfiletest.Held(t, fp))
 }
 
-// TestLockfile_Unlock_fileReplaced covers sq cache clear moving the cache
-// dir aside while a lock in it is held: another process then creates and
-// locks a new lock file at the same path. The first holder's Unlock must not
+// TestLockfile_Unlock_fileReplaced covers the lock file's dir being moved
+// aside while a lock in it is held, as an older sq version's sq cache clear
+// did: another process then creates and locks a new lock file at the same
+// path. The first holder's Unlock must not
 // remove the new file, or a third process could lock yet another new file
 // while the second still holds its lock.
 func TestLockfile_Unlock_fileReplaced(t *testing.T) {
@@ -620,6 +621,44 @@ func TestLockfile_Lock_restartsExhausted(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "locked by other process")
 	require.Equal(t, lockfile.MaxAcquireRestarts, opens)
+}
+
+// TestLockfile_Lock_dirRemovedWhileCreated verifies that Lock starts over
+// when creating the lock file's dir fails with ENOENT, which happens when a
+// parent dir is removed while the dirs below it are being created, as sq
+// cache clear and the cache sweep do to an empty dir.
+func TestLockfile_Lock_dirRemovedWhileCreated(t *testing.T) {
+	t.Run("recovers", func(t *testing.T) {
+		var calls int
+		t.Cleanup(lockfile.SetRequireDirFn(func(dir string) error {
+			calls++
+			if calls <= 2 {
+				return &fs.PathError{Op: "mkdir", Path: dir, Err: fs.ErrNotExist}
+			}
+			return os.MkdirAll(dir, 0o700)
+		}))
+
+		fp := filepath.Join(tu.TempDir(t), "a", "b", "pid.lock")
+		lf := lockfile.Lockfile(fp)
+		require.NoError(t, lf.Lock(context.Background(), 0))
+		t.Cleanup(func() { _ = lf.Unlock() })
+		require.Equal(t, 3, calls)
+		require.True(t, lockfiletest.Held(t, fp))
+	})
+
+	t.Run("persistent", func(t *testing.T) {
+		var calls int
+		t.Cleanup(lockfile.SetRequireDirFn(func(dir string) error {
+			calls++
+			return &fs.PathError{Op: "mkdir", Path: dir, Err: fs.ErrNotExist}
+		}))
+
+		lf := lockfile.Lockfile(filepath.Join(tu.TempDir(t), "a", "pid.lock"))
+		err := lf.Lock(context.Background(), time.Minute)
+		require.Error(t, err)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		require.Equal(t, lockfile.MaxAcquireRestarts, calls)
+	})
 }
 
 // TestLockfile_Lock_otherErrorNotRetried verifies that an error that
