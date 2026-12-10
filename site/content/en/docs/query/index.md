@@ -148,6 +148,17 @@ alice  90
 bob    85
 ```
 
+`sq` detects a header row only when a column's data isn't text, such as `score` above. If every
+column is text, `sq` reads the header row as data and names the columns `A`, `B`, and so on. Add
+`--ingest.header` to use the first row as the header:
+
+```shell
+$ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'
+name   city
+alice  Paris
+bob    Oslo
+```
+
 ## Filter results (`where`)
 
 Use the `where()` mechanism to filter results.
@@ -814,7 +825,7 @@ Given a two-source join:
 2. `sq` copies the full contents of the right table to the join DB.
 3. `sq` executes the query against the join DB.
 
-Given that this naive implementation perform a full copy of both tables, cross-source joins
+Given that this naive implementation performs a full copy of both tables, cross-source joins
 are only suitable for smaller datasets.
 {{< /alert >}}
 
