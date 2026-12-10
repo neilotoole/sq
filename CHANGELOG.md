@@ -159,6 +159,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
+  Oracle when a table existed in only one source, both for a table diff, such as
+  `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
+  now treated as empty, as on the other databases. For a table the user has no privileges on,
+  `sq diff` and `sq inspect` now report the permission error on SQL Server and ClickHouse. On
+  Oracle, such a table fails as a missing table does, so `sq diff` treats it as empty. See
+  [tables you can't read](https://sq.io/docs/diff#row-matching). On DuckDB and ClickHouse, with a
+  schema override, `sq inspect @source.table` and a table diff now read a table in the override
+  schema, as queries do, rather than a table of the same name in the default schema.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
@@ -185,6 +194,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   grouping too, but its result still depends on the database: Oracle 23ai and later treat any
   non-zero number as true and return every row, and Postgres and SQL Server reject it. Oracle before
   23ai has no boolean values in SQL.
+- [#1685]: SLQ bitwise operators mixed with each other or with arithmetic, such as
+  `.actor_id & 6 << 1` or `.actor_id & 1 + 2`, rendered flat. MySQL and MariaDB bind `<<` tighter
+  than `&`, and SQL Server puts `<<`, `>>` and `&` at the level of `+` and `-`, so they returned
+  different rows from SQLite. The inner expression now renders in parentheses:
+  `("actor_id" & 6) << 1` and `"actor_id" & (1+2)`.
+- [#1685]: An SLQ `*`, `/` or `%` with an operand that starts with a sign misbehaved on SQL
+  Server, which binds a sign looser than `*`, `/` and `%`. `.actor_id % -100 * 10` returned
+  different rows, because SQL Server read the flat `"actor_id" % -100*10` as
+  `"actor_id" % -(100*10)`. For `actor_id` 2, `-.actor_id * 1073741824` failed with an arithmetic
+  overflow where other databases returned `-2147483648`, because SQL Server read it as
+  `-("actor_id"*1073741824)`. The operand now renders in parentheses: `"actor_id" % (-100)*10` and
+  `(-"actor_id")*1073741824`.
 - [#1748]: When a source's config had a `catalog`, SLQ added it to every table name, even on MySQL,
   MariaDB, ClickHouse, Oracle, SQLite and rqlite, whose SQL can't qualify a table name with a
   catalog. The query failed, as in `` `def`.`actor` `` on MySQL, or on Oracle could read a table
@@ -2328,6 +2349,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1560]: https://github.com/neilotoole/sq/issues/1560
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
+[#1568]: https://github.com/neilotoole/sq/issues/1568
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
@@ -2343,6 +2365,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1659]: https://github.com/neilotoole/sq/issues/1659
 [#1661]: https://github.com/neilotoole/sq/issues/1661
 [#1684]: https://github.com/neilotoole/sq/issues/1684
+[#1685]: https://github.com/neilotoole/sq/pull/1685
 [#1686]: https://github.com/neilotoole/sq/issues/1686
 [#1691]: https://github.com/neilotoole/sq/issues/1691
 [#1699]: https://github.com/neilotoole/sq/issues/1699
