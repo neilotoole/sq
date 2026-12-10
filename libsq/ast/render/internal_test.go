@@ -255,6 +255,8 @@ func TestRenderSignedOperand(t *testing.T) {
 		{in: `-.a % 3 == 1`, want: `WHERE (-"a") % 3 = 1`},
 		{in: `-.a * 2 * 3 == 6`, want: `WHERE (-"a")*2*3 = 6`},
 		{in: `(-.a) * 2 == 4`, want: `WHERE (-"a")*2 = 4`},
+		{in: `-_abs(.a) * 2 == 4`, want: `WHERE (-abs("a"))*2 = 4`},
+		{in: `- -.a * 2 == 4`, want: `WHERE (-(-"a"))*2 = 4`},
 		{in: `.a - -1 == 2`, want: `WHERE "a"- -1 = 2`},
 		{in: `.a + -1 * 2 == 0`, want: `WHERE "a"+(-1)*2 = 0`},
 		{in: `-.a + 1 == 0`, want: `WHERE -"a"+1 = 0`},

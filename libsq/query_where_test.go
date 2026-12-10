@@ -280,17 +280,20 @@ func TestQuery_where(t *testing.T) {
 			wantRecCount: 2,
 		},
 		{
-			// Rendered flat, as -"actor_id"*1073741824, SQL Server bound the
-			// sign looser than *, computed 2*1073741824 as an int first, and
-			// failed with an arithmetic overflow.
+			// The left operand of * is -2 on every row, and the product is
+			// the int minimum. Rendered flat, SQL Server bound the sign looser
+			// than *, computed 2*1073741824 as an int first, and failed with
+			// an arithmetic overflow. The operand is computed from the column,
+			// not filtered by it, because SQL doesn't promise to evaluate a
+			// filter such as "actor_id" = 2 before the product.
 			name:    "where_signed_left_operand",
-			in:      `@sakila | .actor | where(.actor_id == 2 && -.actor_id * 1073741824 == -2147483648)`,
-			wantSQL: `SELECT * FROM "actor" WHERE "actor_id" = 2 AND (-"actor_id")*1073741824 = -2147483648`,
+			in:      `@sakila | .actor | where(-(.actor_id - .actor_id + 2) * 1073741824 == -2147483648)`,
+			wantSQL: `SELECT * FROM "actor" WHERE (-("actor_id"-"actor_id"+2))*1073741824 = -2147483648`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `actor_id` = 2 AND (-`actor_id`)*1073741824 = -2147483648",
-				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE `actor_id` = 2 AND (-`actor_id`)*1073741824 = -2147483648",
+				drivertype.MySQL:      "SELECT * FROM `actor` WHERE (-(`actor_id`-`actor_id`+2))*1073741824 = -2147483648",
+				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE (-(`actor_id`-`actor_id`+2))*1073741824 = -2147483648",
 			},
-			wantRecCount: 1,
+			wantRecCount: 200,
 		},
 		{
 			name:    "where_using_col_alias",

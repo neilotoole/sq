@@ -165,8 +165,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1685]: An SLQ `*`, `/` or `%` with an operand that starts with a sign misbehaved on SQL
   Server, which binds a sign looser than `*`, `/` and `%`. `.actor_id % -100 * 10` returned
   different rows, because SQL Server read the flat `"actor_id" % -100*10` as
-  `"actor_id" % -(100*10)`. `-.actor_id * 1073741824` failed with an arithmetic overflow where
-  other databases returned `-2147483648`, because SQL Server read it as `-("actor_id"*1073741824)`.
+  `"actor_id" % -(100*10)`. For `actor_id` 2, `-.actor_id * 1073741824` failed with an arithmetic
+  overflow where other databases returned `-2147483648`, because SQL Server read it as
+  `-("actor_id"*1073741824)`.
   The operand now renders in parentheses: `"actor_id" % (-100)*10` and
   `(-"actor_id")*1073741824`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts

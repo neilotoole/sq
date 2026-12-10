@@ -2296,6 +2296,10 @@
     "result": "{where} requires at least one argument"
   },
   {
+    "query": "@sakila | .actor | where(-(.actor_id - .actor_id + 2) * 1073741824 == -2147483648)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | where(.actor_id != 100)",
     "result": "ok"
   },
