@@ -38,7 +38,7 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 
 	concurrency := cfg.Concurrency
 	if elems.Data {
-		if concurrency, err = dataConcurrency(concurrency, src1, src2); err != nil {
+		if concurrency, err = dataConcurrency(concurrency, cfg.Run.Grips.IsSQLSource, src1, src2); err != nil {
 			return false, err
 		}
 	}

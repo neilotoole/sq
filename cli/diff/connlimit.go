@@ -25,8 +25,10 @@ import (
 //
 // If src1 and src2 are the same source, and its conn.max-open is 1, a table
 // data diff can never get its two connections, and an error is returned.
-func dataConcurrency(concurrency int, src1, src2 *source.Source) (int, error) {
-	max1, max2 := connMaxOpen(src1), connMaxOpen(src2)
+//
+// isSQL reports whether a source's driver is a SQL driver: see connMaxOpen.
+func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src2 *source.Source) (int, error) {
+	max1, max2 := connMaxOpen(isSQL, src1), connMaxOpen(isSQL, src2)
 
 	// n is the number of table data diffs that the sources' connections can
 	// serve at once. Zero means no limit.
@@ -54,11 +56,18 @@ func dataConcurrency(concurrency int, src1, src2 *source.Source) (int, error) {
 	}
 }
 
-// connMaxOpen returns the conn.max-open limit of the pool of src's grip.
-// Each driver passes src.Options to [driver.ConfigureDB], which applies the
-// limit, so a conn.max-open set only in base config doesn't limit the pool,
-// and isn't counted here either: see #1687, whose fix must update this too.
-// Zero means no limit.
-func connMaxOpen(src *source.Source) int {
+// connMaxOpen returns the conn.max-open limit of the pool that queries of src
+// use. Zero means no limit.
+//
+// Each SQL driver passes src.Options to [driver.ConfigureDB], which applies
+// the limit, so a conn.max-open set only in base config doesn't limit the
+// pool, and isn't counted here either: see #1687, whose fix must update this
+// too. A document source, such as CSV, is queried through a separate cache
+// database, which src's conn.max-open doesn't limit, so it isn't counted
+// either.
+func connMaxOpen(isSQL func(*source.Source) bool, src *source.Source) int {
+	if !isSQL(src) {
+		return 0
+	}
 	return max(driver.OptConnMaxOpen.Get(src.Options), 0)
 }

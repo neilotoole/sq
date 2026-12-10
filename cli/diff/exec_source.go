@@ -16,7 +16,7 @@ func ExecSourceDiff(ctx context.Context, cfg *Config, src1, src2 *source.Source)
 
 	concurrency := cfg.Concurrency
 	if modes.Data {
-		if concurrency, err = dataConcurrency(concurrency, src1, src2); err != nil {
+		if concurrency, err = dataConcurrency(concurrency, cfg.Run.Grips.IsSQLSource, src1, src2); err != nil {
 			return false, err
 		}
 	}

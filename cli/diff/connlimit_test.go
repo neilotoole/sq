@@ -3,7 +3,9 @@ package diff_test
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +51,10 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		// sameSrc diffs the source @left against itself, rather than against
 		// @right.
 		sameSrc bool
+		// csv makes @left a CSV source, whose single table is "data". A
+		// CSV source is queried through a separate cache database, which
+		// its conn.max-open doesn't limit, so the limit doesn't apply.
+		csv bool
 		// tables diffs these tables of @left against those of the other
 		// source, by name: each is the left table name, then the right. If
 		// tables is nil, the whole sources are diffed.
@@ -69,7 +75,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		{name: "same_source_all_tables_max_open_2", maxOpen: 2, sameSrc: true},
 		{name: "same_source_all_tables_max_open_3", maxOpen: 3, sameSrc: true},
 		{name: "two_sources_all_tables_max_open_1", maxOpen: 1},
-		{name: "two_sources_all_tables_max_open_2", maxOpen: 2},
+		{name: "csv_same_source_max_open_1", maxOpen: 1, sameSrc: true, csv: true, tables: []string{"data", "data"}},
 	}
 
 	for _, tc := range testCases {
@@ -77,10 +83,11 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 			dir := tu.TempDir(t)
 			th := testh.New(t)
 
-			// Each source has eight tables of 5,000 rows, which is more than
-			// the record buffer holds. In @right, every value differs from
+			// Each table has more rows than the record buffer holds. A SQLite
+			// source has eight tables. In @right, every value differs from
 			// @left's. In @left, t2 differs from t1, so that diffing them
 			// reports differences.
+			const rows = 200
 			newSrc := func(handle string, shift int) *source.Source {
 				src := &source.Source{
 					Handle:   handle,
@@ -89,23 +96,41 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 				}
 				for i, tbl := range []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"} {
 					th.ExecSQL(src, "CREATE TABLE "+tbl+" (v INTEGER)")
-					th.ExecSQL(src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 5000)
-INSERT INTO `+tbl+` SELECT i + ? FROM seq`, shift+min(i, 1))
-				}
-				if tc.maxOpen > 0 {
-					src.Options = options.Options{driver.OptConnMaxOpen.Key(): tc.maxOpen}
+					th.ExecSQL(src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
+INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 				}
 				return src
 			}
-			left := newSrc("@left", 0)
+			newCSVSrc := func(handle string) *source.Source {
+				var sb strings.Builder
+				sb.WriteString("v\n")
+				for i := range rows {
+					sb.WriteString(strconv.Itoa(i) + "\n")
+				}
+				loc := filepath.Join(dir, strings.TrimPrefix(handle, "@")+".csv")
+				require.NoError(t, os.WriteFile(loc, []byte(sb.String()), 0o600))
+				return &source.Source{Handle: handle, Type: drivertype.CSV, Location: loc}
+			}
+
+			var left *source.Source
+			if tc.csv {
+				left = newCSVSrc("@left")
+			} else {
+				left = newSrc("@left", 0)
+			}
 			right := left
 			if !tc.sameSrc {
 				right = newSrc("@right", 10)
 			}
+			for _, src := range []*source.Source{left, right} {
+				if tc.maxOpen > 0 {
+					src.Options = options.Options{driver.OptConnMaxOpen.Key(): tc.maxOpen}
+				}
+			}
 
 			ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
 			defer cancel()
-			baseOpts := options.Options{tuning.OptRecBufSize.Key(): 1024}
+			baseOpts := options.Options{tuning.OptRecBufSize.Key(): 16}
 			if tc.baseMaxOpen > 0 {
 				baseOpts[driver.OptConnMaxOpen.Key()] = tc.baseMaxOpen
 			}
@@ -124,15 +149,16 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, shift+min(i, 1))
 				Run:         ru,
 				Modes:       &diff.Modes{Data: true},
 				Lines:       3,
+				HunkMaxSize: cli.OptDiffHunkMaxSize.Default(),
 				Printing:    pr,
 				Colors:      diffdoc.NewColors(),
 				Concurrency: tuning.OptErrgroupLimit.Default(),
 			}
 			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
 
-			// The hang ignores ctx, so the diff runs on a goroutine: the test
-			// fails at the deadline, rather than blocking until the test
-			// binary times out.
+			// A query waiting for a connection gives up at ctx's deadline, so
+			// a hang fails the test at the deadline. The diff runs on a
+			// goroutine as a backstop, in case a wait doesn't honor ctx.
 			type result struct {
 				hasDiffs bool
 				err      error
@@ -163,8 +189,9 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, shift+min(i, 1))
 			}
 			require.NoError(t, r.err)
 			// A source diffed against itself compares each table with itself,
-			// so it has no differences.
-			selfDiff := tc.sameSrc && tc.tables == nil
+			// so it has no differences, and so does a table diffed against
+			// itself.
+			selfDiff := tc.sameSrc && (tc.tables == nil || tc.tables[0] == tc.tables[1])
 			require.Equal(t, !selfDiff, r.hasDiffs)
 		})
 	}
