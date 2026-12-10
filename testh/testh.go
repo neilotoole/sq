@@ -236,7 +236,7 @@ func (h *Helper) init() {
 		csvp := &csv.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.CSV, csvp)
 		h.registry.AddProvider(drivertype.TSV, csvp)
-		h.files.AddDriverDetectors(csv.DetectCSV, csv.DetectTSV)
+		h.files.AddDriverDetectors(csv.DetectCSVOrTSV)
 
 		jsonp := &json.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.JSON, jsonp)
@@ -1647,8 +1647,7 @@ func DriverDetectors() []files.TypeDetectFunc {
 	return []files.TypeDetectFunc{
 		files.DetectMagicNumber,
 		xlsx.DetectXLSX,
-		csv.DetectCSV,
-		csv.DetectTSV,
+		csv.DetectCSVOrTSV,
 		json.DetectJSON(1000),
 		json.DetectJSONA(1000),
 		json.DetectJSONL(1000),
