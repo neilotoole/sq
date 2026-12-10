@@ -233,7 +233,7 @@ func Test_isObjectVanishedErr(t *testing.T) {
 		{name: "view_binding_4413_wrapped", err: errw(mssql.Error{Number: errCodeViewBindingErr}), want: true},
 		{
 			name: "not_exist_error",
-			err:  driver.NewNotExistError(errors.New("table {t} not found")),
+			err:  driver.NewNotExistError(errors.New("table {t} not found"), "t"),
 			want: true,
 		},
 		{name: "identity_insert_544", err: mssql.Error{Number: errCodeIdentityInsert}, want: false},

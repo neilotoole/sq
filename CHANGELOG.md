@@ -159,6 +159,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
+  Oracle when a table existed in only one source, both for a table diff, such as
+  `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
+  now treated as empty, as on the other databases. For a table the user has no privileges on,
+  `sq diff` and `sq inspect` now report the permission error on SQL Server and ClickHouse. On
+  Oracle, such a table fails as a missing table does, so `sq diff` treats it as empty. See
+  [tables you can't read](https://sq.io/docs/diff#row-matching). On DuckDB and ClickHouse, with a
+  schema override, `sq inspect @source.table` and a table diff now read a table in the override
+  schema, as queries do, rather than a table of the same name in the default schema.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
@@ -2344,6 +2353,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1560]: https://github.com/neilotoole/sq/issues/1560
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
+[#1568]: https://github.com/neilotoole/sq/issues/1568
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
