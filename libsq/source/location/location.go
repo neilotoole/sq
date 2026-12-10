@@ -33,6 +33,7 @@ var dbSchemes = []string{
 	"duckdb",
 	"clickhouse",
 	"oracle",
+	"databricks",
 }
 
 // fileDBSchemes is the set of file-based DB driver schemes whose bare
@@ -191,7 +192,7 @@ func short(loc string, sentinels []string) string {
 	// fallback would echo inline credentials. Handle it via
 	// url.ParseRequestURI here, mirroring the user@host[:port] shape
 	// used for the other DSN drivers below.
-	if strings.HasPrefix(loc, "rqlite://") {
+	if strings.HasPrefix(loc, "rqlite://") || strings.HasPrefix(loc, "databricks://") {
 		ru, err := url.ParseRequestURI(loc)
 		if err != nil {
 			// Couldn't parse; fall back to best-effort credential masking
@@ -396,6 +397,11 @@ func Parse(loc string) (*Fields, error) {
 		return parseRqlite(loc, fields)
 	}
 
+	// Likewise, xo/dburl doesn't know the databricks scheme.
+	if strings.HasPrefix(loc, "databricks://") {
+		return parseDatabricks(loc, fields)
+	}
+
 	if after, ok := strings.CutPrefix(loc, duckdbPrefix); ok {
 		fpath := after
 
@@ -519,6 +525,24 @@ func parseRqlite(loc string, fields *Fields) (*Fields, error) {
 		}
 	}
 	fields.Name = strings.TrimPrefix(u.Path, "/")
+	return fields, nil
+}
+
+// parseDatabricks parses a databricks:// location into fields. Like rqlite,
+// xo/dburl doesn't recognize the scheme. The location's "catalog" query
+// param, if any, is the source's Name.
+func parseDatabricks(loc string, fields *Fields) (*Fields, error) {
+	if _, err := parseRqlite(loc, fields); err != nil {
+		return nil, err
+	}
+
+	u, err := url.ParseRequestURI(loc)
+	if err != nil {
+		return nil, errz.Errorf("parse location: %s", redactBestEffort(loc))
+	}
+
+	fields.DriverType = drivertype.Databricks
+	fields.Name = u.Query().Get("catalog")
 	return fields, nil
 }
 
@@ -794,8 +818,8 @@ func redactRaw(loc string, sentinels []string) string {
 			break
 		}
 		redacted = u.Redacted()
-	case strings.HasPrefix(loc, "rqlite://"):
-		// rqlite is a network SQL driver unknown to dburl; redact its
+	case strings.HasPrefix(loc, "rqlite://"), strings.HasPrefix(loc, "databricks://"):
+		// rqlite and databricks are network SQL drivers unknown to dburl; redact their
 		// userinfo explicitly rather than relying on the best-effort
 		// regex fallback below.
 		u, err := url.ParseRequestURI(loc)
