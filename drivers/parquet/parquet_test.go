@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,6 +60,40 @@ func TestValidateSource_AcceptsParquet(t *testing.T) {
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
 	require.Same(t, src, got)
+}
+
+// TestValidateSource_RejectsWildcard verifies that sq add rejects a location
+// that DuckDB would expand as a glob pattern, which would read files other
+// than the one named.
+func TestValidateSource_RejectsWildcard(t *testing.T) {
+	d, err := (&parquet.Provider{Log: nopLogger()}).DriverFor(drivertype.Parquet)
+	require.NoError(t, err)
+	src := &source.Source{Type: drivertype.Parquet, Handle: "@p", Location: "/tmp/a*b.parquet"}
+	_, err = d.ValidateSource(src)
+	require.ErrorContains(t, err, `'*' is a wildcard character`)
+}
+
+// TestOpen_RejectsWildcard verifies that Open refuses a file whose name
+// contains a glob character, rather than letting DuckDB union in a sibling
+// file that the pattern also matches. '[' is used because, unlike '*' and
+// '?', it's legal in a Windows filename.
+func TestOpen_RejectsWildcard(t *testing.T) {
+	ctx := context.Background()
+	body, err := os.ReadFile("testdata/actor.parquet")
+	require.NoError(t, err)
+	dir := tu.TempDir(t)
+	named := filepath.Join(dir, "a[1].parquet")
+	require.NoError(t, os.WriteFile(named, body, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a1.parquet"), body, 0o600))
+
+	drvr, err := newParquetProviderForTest(t).DriverFor(drivertype.Parquet)
+	require.NoError(t, err)
+	src := &source.Source{Type: drivertype.Parquet, Handle: "@glob", Location: named}
+	g, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+	if g != nil {
+		t.Cleanup(func() { _ = g.Close() })
+	}
+	require.ErrorContains(t, err, `'[' is a wildcard character`)
 }
 
 // newParquetProviderForTest builds a parquet.Provider whose Registry knows
@@ -456,9 +491,10 @@ func TestSakilaParquetMatchesCSV(t *testing.T) {
 	}
 }
 
+// TestOpen_HTTPS reads a parquet file from a local HTTP server. Like the
+// remote CLI tests, it runs under -short: the server is local, but DuckDB
+// downloads its httpfs extension if it isn't already cached.
 func TestOpen_HTTPS(t *testing.T) {
-	tu.SkipShort(t, true)
-
 	body, err := os.ReadFile("testdata/actor.parquet")
 	require.NoError(t, err)
 
@@ -490,8 +526,6 @@ func TestOpen_HTTPS(t *testing.T) {
 }
 
 func TestOpen_HTTPS_404(t *testing.T) {
-	tu.SkipShort(t, true)
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))
@@ -510,4 +544,35 @@ func TestOpen_HTTPS_404(t *testing.T) {
 		"error should reference the requested path")
 	require.Contains(t, err.Error(), "404",
 		"error should surface the HTTP status")
+}
+
+// TestOpen_HTTPS_404_RedactsCredentials verifies that an error from reading
+// a remote location doesn't print the location's password or secret query
+// values. DuckDB quotes the URL in its error text, in full and in an excerpt
+// of the failed statement.
+func TestOpen_HTTPS_404_RedactsCredentials(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	u, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	u.User = url.UserPassword("alice", "mockpass")
+	u.Path = "/missing.parquet"
+	u.RawQuery = "token=mocktoken"
+
+	th := testh.New(t)
+	src := &source.Source{
+		Type:     drivertype.Parquet,
+		Handle:   "@remote_creds",
+		Location: u.String(),
+	}
+	drvr := th.DriverFor(src)
+	_, err = drvr.Open(th.Context, src, driver.ModeReadWrite)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "404")
+	require.Contains(t, err.Error(), "missing.parquet")
+	require.NotContains(t, err.Error(), "mockpass")
+	require.NotContains(t, err.Error(), "mocktoken")
 }

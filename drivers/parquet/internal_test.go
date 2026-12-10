@@ -142,13 +142,44 @@ func TestRemoteFileName(t *testing.T) {
 		{"s3://bucket/k.parquet?region=us-east-1", "k.parquet"},
 		{"gs://bucket/k.parquet", "k.parquet"},
 		{"abfss://container@account/k.parquet", "k.parquet"},
-		{"s3://bucket", "s3://bucket"},
+		{"s3://bucket", "bucket"},
+		{"https://alice:hunter2@example.com/?token=sekrit", "example.com"},
+		{"https://alice:hunter2@example.com/dir/k.parquet?token=sekrit", "k.parquet"},
+		{"https://alice:hunter2@example.com", "example.com"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.loc, func(t *testing.T) {
 			require.Equal(t, tc.want, remoteFileName(tc.loc))
 		})
 	}
+}
+
+func TestScrubErr(t *testing.T) {
+	const loc = "https://alice:hunter2@example.com/missing.parquet?token=sekrit&page=2"
+	duckErr := errors.New("HTTP Error: HTTP HEAD error on '" + loc + "' (HTTP 404 Not Found)\n\n" +
+		"LINE 1: CREATE VIEW \"data\" AS SELECT * FROM read_parquet('https://alice:hunt...\n" +
+		"                                            ^^^^^^^^^^")
+
+	got := scrubErr(duckErr, loc)
+	require.Error(t, got)
+	msg := got.Error()
+	require.NotContains(t, msg, "hunter2")
+	require.NotContains(t, msg, "hunt")
+	require.NotContains(t, msg, "sekrit")
+	require.NotContains(t, msg, "LINE 1")
+	require.Contains(t, msg, "HTTP 404 Not Found")
+	require.Contains(t, msg, "example.com/missing.parquet")
+	require.Contains(t, msg, "page=2")
+
+	// A local path's error is returned unchanged.
+	localErr := errors.New("IO Error: No files found" + "\n\nLINE 1: x") // DuckDB's format.
+	require.Same(t, localErr, scrubErr(localErr, "/data/x.parquet"))
+
+	// So is a remote error with nothing to remove.
+	plainErr := errors.New("HTTP Error: timeout")
+	require.Same(t, plainErr, scrubErr(plainErr, "https://example.com/x.parquet"))
+
+	require.NoError(t, scrubErr(nil, loc))
 }
 
 // TestParseLocation_LiteralPathWithQuestionMark verifies that a local file
@@ -166,6 +197,54 @@ func TestParseLocation_LiteralPathWithQuestionMark(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, fpath, gotPath)
 	require.Empty(t, gotDSN)
+
+	// DuckDB would read '?' as a wildcard, so the source is then rejected,
+	// with an error that names the character.
+	err = checkNoWildcard(gotPath)
+	require.ErrorContains(t, err, `'?' is a wildcard character`)
+}
+
+func TestCheckNoWildcard(t *testing.T) {
+	testCases := []struct {
+		loc     string
+		wantErr string
+	}{
+		{loc: "/data/actor.parquet"},
+		{loc: "actor.parquet"},
+		{loc: `C:\data\actor.parquet`},
+		{loc: "/data/a*b.parquet", wantErr: `'*'`},
+		{loc: "/data/a?b.parquet", wantErr: `'?'`},
+		{loc: "/data/a[1].parquet", wantErr: `'['`},
+		{loc: "/data/**/x.parquet", wantErr: `'*'`},
+		{loc: "s3://bucket/key.parquet"},
+		{loc: "s3://bucket/key.parquet?X-Amz-Signature=abc"},
+		{loc: "s3://bucket/*.parquet", wantErr: `'*'`},
+		{loc: "gs://bucket/a[1].parquet", wantErr: `'['`},
+		{loc: "https://example.com/a.parquet?token=x"},
+		{loc: "https://example.com/a[1].parquet"},
+		{loc: "https://example.com/a*.parquet", wantErr: `'*'`},
+		{loc: "https://example.com/a.parquet?q=*"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			err := checkNoWildcard(tc.loc)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr+" is a wildcard character")
+		})
+	}
+}
+
+// TestCheckNoWildcard_RedactsLocation verifies that the error doesn't print
+// credentials from the location.
+func TestCheckNoWildcard_RedactsLocation(t *testing.T) {
+	err := checkNoWildcard("https://alice:hunter2@example.com/a*.parquet?token=sekrit")
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "hunter2")
+	require.NotContains(t, err.Error(), "sekrit")
 }
 
 func TestEscapeSingleQuotes(t *testing.T) {

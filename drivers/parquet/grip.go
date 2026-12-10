@@ -90,12 +90,16 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 }
 
 // remoteFileName returns the final path segment of a remote URL location,
-// stripping any query string. It falls back to loc itself if the URL does
-// not parse or has no path.
+// stripping any query string. If the URL has no path, it returns the host.
+// If the URL doesn't parse, it returns the redacted location. It never
+// returns credentials from the URL's userinfo or query string.
 func remoteFileName(loc string) string {
 	u, err := url.Parse(loc)
-	if err != nil || u.Path == "" || u.Path == "/" {
-		return loc
+	if err != nil {
+		return location.RedactLiteral(loc)
+	}
+	if u.Path == "" || u.Path == "/" {
+		return u.Host
 	}
 	return path.Base(u.Path)
 }
