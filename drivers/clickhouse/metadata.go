@@ -1006,15 +1006,15 @@ func resolveQualifiedColNames(names []string) []string {
 // before passing them to NewRecordFromScanRow.
 func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 	// nullableElem[i] is true if column i is an Array whose element type
-	// involves Nullable, such as Array(Nullable(Int128)) or
+	// mentions Nullable, such as Array(Nullable(Int128)) or
 	// Array(SimpleAggregateFunction(any, Nullable(Int128))). Nullable element
 	// types aren't supported (gh545). Most of them scan as a slice of
 	// pointers, which convertArrayToString rejects, but a wide integer scans
-	// as []*big.Int whether or not it's Nullable, so the column type decides.
-	// Deciding by type means such a column fails on every row, not just on a
-	// row that happens to hold a NULL. Matching Nullable anywhere in the
-	// element type rejects nothing that could otherwise be read: every other
-	// element type that involves Nullable scans as an unsupported slice type.
+	// as []*big.Int whether or not it's Nullable, so for []*big.Int the column
+	// type decides. That way such a column fails on every row, not just on a
+	// row that happens to hold a NULL. The match is a plain substring test, so
+	// it can also hit a quoted enum label; that's why it applies only to
+	// []*big.Int, which no enum scans as.
 	nullableElem := make([]bool, len(rowMeta))
 	for i, fm := range rowMeta {
 		typ := fm.DatabaseTypeName()
@@ -1040,7 +1040,7 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 				continue
 			}
 
-			if nullableElem[i] {
+			if _, wide := (*ptr).([]*big.Int); wide && nullableElem[i] {
 				return nil, unsupported(i, *ptr)
 			}
 

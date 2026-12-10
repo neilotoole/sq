@@ -32,46 +32,53 @@ func TestArrayElementTypes(t *testing.T) {
 		// wantErr is true if the driver can't read the element type, and
 		// the query must fail.
 		wantErr bool
+		// wantScan, if set, is the Go type the error must report. It shows
+		// which check rejected the value.
+		wantScan string
 	}{
-		{"Array(String)", "['a', 'b']", "a,b", false},
-		{"Array(LowCardinality(String))", "['a', 'b']", "a,b", false},
-		{"Array(Int32)", "[1, 2]", "1,2", false},
-		{"Array(Float32)", "[1.5, 2]", "1.5,2", false},
-		{"Array(Enum8('a' = 1, 'b' = 2))", "['a', 'b']", "a,b", false},
+		{"Array(String)", "['a', 'b']", "a,b", false, ""},
+		{"Array(LowCardinality(String))", "['a', 'b']", "a,b", false, ""},
+		{"Array(Int32)", "[1, 2]", "1,2", false, ""},
+		{"Array(Float32)", "[1.5, 2]", "1.5,2", false, ""},
+		{"Array(Enum8('a' = 1, 'b' = 2))", "['a', 'b']", "a,b", false, ""},
+		// An enum label that looks like a Nullable type doesn't make the
+		// element type nullable.
+		{"Array(Enum8('x' = 1, 'Nullable(y)' = 2))", "['x']", "x", false, ""},
+		{"Array(SimpleAggregateFunction(any, Enum8('x' = 1, 'Nullable(y)' = 2)))", "['x']", "x", false, ""},
 		// String literals, because ClickHouse parses a bare number literal
 		// this large as Float64, and loses precision.
 		{
 			"Array(Int128)", "['-1', '170141183460469231731687303715884105727']",
-			"-1,170141183460469231731687303715884105727", false,
+			"-1,170141183460469231731687303715884105727", false, "",
 		},
 		{
 			"Array(UInt256)",
 			"['0', '115792089237316195423570985008687907853269984665640564039457584007913129639935']",
-			"0,115792089237316195423570985008687907853269984665640564039457584007913129639935", false,
+			"0,115792089237316195423570985008687907853269984665640564039457584007913129639935", false, "",
 		},
-		{"Array(Int128)", "[]", "", false},
+		{"Array(Int128)", "[]", "", false, ""},
 
 		// A nullable wide integer scans as []*big.Int, the same as a
 		// non-nullable one. The column type decides, so it fails whether or
 		// not the array holds a NULL, and also when Nullable is wrapped.
-		{"Array(Nullable(Int128))", "[1, NULL]", "", true},
-		{"Array(Nullable(Int128))", "[1]", "", true},
-		{"Array(Nullable(Int128))", "[]", "", true},
-		{"Array(SimpleAggregateFunction(any, Nullable(Int128)))", "[1]", "", true},
+		{"Array(Nullable(Int128))", "[1, NULL]", "", true, "[]*big.Int"},
+		{"Array(Nullable(Int128))", "[1]", "", true, "[]*big.Int"},
+		{"Array(Nullable(Int128))", "[]", "", true, "[]*big.Int"},
+		{"Array(SimpleAggregateFunction(any, Nullable(Int128)))", "[1]", "", true, "[]*big.Int"},
 
-		{"Array(Nothing)", "[]", "", true},
-		{"Array(Array(UInt8))", "[[1, 2]]", "", true},
-		{"Array(Tuple(UInt8, String))", "[(1, 'a')]", "", true},
-		{"Array(Map(String, UInt8))", "[map('a', 1)]", "", true},
-		{"Array(Nullable(String))", "['a', NULL]", "", true},
-		{"Array(Nullable(Int32))", "[1, NULL]", "", true},
-		{"Array(Dynamic)", "['a']", "", true},
-		{"Array(Variant(Int64, String))", "['a']", "", true},
-		{"Array(Decimal(10, 2))", "[1.5]", "", true},
-		{"Array(Date)", "['2026-01-02']", "", true},
-		{"Array(DateTime)", "['2026-01-02 03:04:05']", "", true},
-		{"Array(UUID)", "['8c1dc9d0-3e2c-4c4f-9c0a-2f1d0c6d7a10']", "", true},
-		{"Array(IPv4)", "['127.0.0.1']", "", true},
+		{"Array(Nothing)", "[]", "", true, ""},
+		{"Array(Array(UInt8))", "[[1, 2]]", "", true, ""},
+		{"Array(Tuple(UInt8, String))", "[(1, 'a')]", "", true, ""},
+		{"Array(Map(String, UInt8))", "[map('a', 1)]", "", true, ""},
+		{"Array(Nullable(String))", "['a', NULL]", "", true, ""},
+		{"Array(Nullable(Int32))", "[1, NULL]", "", true, ""},
+		{"Array(Dynamic)", "['a']", "", true, ""},
+		{"Array(Variant(Int64, String))", "['a']", "", true, ""},
+		{"Array(Decimal(10, 2))", "[1.5]", "", true, ""},
+		{"Array(Date)", "['2026-01-02']", "", true, "[]time.Time"},
+		{"Array(DateTime)", "['2026-01-02 03:04:05']", "", true, ""},
+		{"Array(UUID)", "['8c1dc9d0-3e2c-4c4f-9c0a-2f1d0c6d7a10']", "", true, ""},
+		{"Array(IPv4)", "['127.0.0.1']", "", true, ""},
 	}
 
 	th := testh.New(t)
@@ -89,6 +96,10 @@ func TestArrayElementTypes(t *testing.T) {
 				require.Error(t, err)
 				require.True(t, strings.HasPrefix(err.Error(), `column "a": unsupported type `+tc.colType+" ("),
 					"unexpected error: %v", err)
+				if tc.wantScan != "" {
+					require.True(t, strings.HasSuffix(err.Error(), "(scanned as "+tc.wantScan+")"),
+						"unexpected error: %v", err)
+				}
 				return
 			}
 

@@ -65,5 +65,5 @@ some other types such as `IntervalDay`, also come back as `[]string`. For any ot
 slice type, such as `[]*string` for `Nullable(String)`, `[]time.Time` for `Date`, or
 `[]uuid.UUID` for `UUID`, `getNewRecordFunc()` fails the query with an error that names
 the column and its type ([#1684](https://github.com/neilotoole/sq/issues/1684)). It also
-rejects any element type that involves `Nullable`, by column type, because a nullable
-wide integer scans as `[]*big.Int` like a non-nullable one.
+rejects a nullable wide integer element, such as `Nullable(Int128)`, by column type,
+because it scans as `[]*big.Int` like a non-nullable one.
