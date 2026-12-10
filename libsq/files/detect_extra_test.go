@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -196,4 +198,49 @@ func TestFiles_DetectStdinType_DetectorError(t *testing.T) {
 
 	_, err = fs.DetectStdinType(ctx)
 	require.Error(t, err, "erroring detector -> error from DetectStdinType")
+}
+
+// TestFiles_DetectStdinType_TieBreak verifies that when detectors tie on
+// score, the one registered first wins, regardless of which finishes first.
+func TestFiles_DetectStdinType_TieBreak(t *testing.T) {
+	lower := func(_ context.Context, _ files.NewReaderFunc) (drivertype.Type, float32, error) {
+		return drivertype.JSON, 0.8, nil
+	}
+
+	for i := range 10 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			ctx, fs := newTestFiles(t)
+			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+
+			// The first detector waits until the second has finished, so
+			// that it completes last. Before the fix, the detector that
+			// finished first won the tie. The wait is bounded by ctx and a
+			// timeout, so the test cannot hang if the second detector never
+			// runs.
+			secondDone := make(chan struct{})
+			firstFn := func(ctx context.Context, _ files.NewReaderFunc) (drivertype.Type, float32, error) {
+				select {
+				case <-secondDone:
+				case <-ctx.Done():
+				case <-time.After(5 * time.Second):
+				}
+				// Give the second result time to be delivered ahead of ours.
+				time.Sleep(2 * time.Millisecond)
+				return drivertype.CSV, 0.9, nil
+			}
+			secondFn := func(_ context.Context, _ files.NewReaderFunc) (drivertype.Type, float32, error) {
+				close(secondDone)
+				return drivertype.TSV, 0.9, nil
+			}
+			fs.AddDriverDetectors(firstFn, secondFn, lower)
+
+			f, err := os.Open(proj.Abs("drivers/csv/testdata/person_csv"))
+			require.NoError(t, err)
+			require.NoError(t, fs.AddStdin(ctx, f)) // AddStdin closes f
+
+			typ, err := fs.DetectStdinType(ctx)
+			require.NoError(t, err)
+			require.Equal(t, drivertype.CSV, typ)
+		})
+	}
 }
