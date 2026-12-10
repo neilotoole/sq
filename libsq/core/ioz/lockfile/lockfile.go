@@ -83,7 +83,10 @@ func New(fp string) (Lockfile, error) {
 }
 
 // Lock attempts to acquire the lock, retrying if necessary, until the timeout
-// expires. If timeout is zero, retry will not occur. On success, nil is
+// expires. If timeout is zero, Lock makes one attempt, without backoff: if
+// another process holds the lock, Lock fails at once. An attempt can still
+// start over a bounded number of times, such as after an open that failed
+// while another process was removing the lock file. On success, nil is
 // returned. An error is returned if the lock cannot be acquired for any reason.
 func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 	log := lg.FromContext(ctx).With(lga.Lock, l, lga.Timeout, timeout)
