@@ -210,6 +210,14 @@ func TestContainsDML(t *testing.T) {
 		{"no-break space in with clause", "WITH c AS (SELECT 1) INSERT\u00a0INTO t SELECT random() FROM c", true},
 		{"no-break space after semicolon", "REINDEX t;\u00a0INSERT INTO t VALUES (1)", true},
 		{"newline and ideographic space after semicolon", "VACUUM;\n\u3000DELETE FROM t", true},
+		// go-sqlite3 trims the no-break space, and SQLite skips the byte order
+		// mark at the start of the statement.
+		{"no-break space and byte order mark after semicolon", "REINDEX;\u00a0\uFEFFINSERT INTO t VALUES (1)", true},
+		{
+			"no-break space and byte order mark before create trigger",
+			"REINDEX;\u00a0\uFEFFCREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT 1; INSERT INTO u VALUES (1); END",
+			false,
+		},
 		// Valid in SQLite: the table name is t, a no-break space, and $p. The
 		// whitespace mustn't change where SQLite's tokens start and end.
 		{
@@ -280,6 +288,7 @@ func TestSQLTokens(t *testing.T) {
 		{"dollar after unicode whitespace in word", "t\u00a0$p(x)", []string{"T", "$P", "(", "X", ")"}},
 		{"dollar after unicode whitespace at start", "\u00a0$p(x)", []string{"$P", "(", "X", ")"}},
 		{"unicode whitespace only", "\u00a0\u3000", nil},
+		{"byte order mark after unicode whitespace", "a\u00a0\uFEFFb\u00a0\uFEFF", []string{"A", "B"}},
 		{"stops at nul", "a\x00b", []string{"A"}},
 	}
 

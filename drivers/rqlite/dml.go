@@ -130,17 +130,20 @@ func isDMLKeyword(word string) bool {
 // An unterminated comment, string literal or quoted identifier runs to the
 // end of the text.
 //
-// Its tokens start and end where SQLite's do, with one difference: it splits
-// a run of word characters into words at Unicode whitespace, such as a
-// no-break space, which SQLite reads as part of the word. Two things in
+// Its tokens start and end where SQLite's do, apart from numbers and blob
+// literals, which can't affect the result, and one deliberate difference:
+// it splits a run of word characters into words at Unicode whitespace, such
+// as a no-break space, which SQLite reads as part of the word. Two things in
 // front of SQLite treat it as whitespace. rqlite's SQLite driver
 // (go-sqlite3) trims it from the start of each statement after the first,
-// and when rqlite rewrites SQL (as it does for SQL that calls random()), its
-// parser treats it as whitespace at the start of a token, and before rqlite
-// v10.6.0 also inside a word, so that "INSERT\u00a0INTO" runs as an INSERT.
-// Where SQLite reads the run as one word, the split doesn't change the
-// result: a word containing Unicode whitespace can't be valid where the scan
-// looks for a keyword, so the statement fails.
+// after which SQLite skips a byte order mark there, so the scan drops one
+// from the start of a word after a split too. And when rqlite rewrites SQL
+// (as it does for SQL that calls random()), its parser treats it as
+// whitespace at the start of a token, and before rqlite v10.6.0 also inside
+// a word, so that "INSERT\u00a0INTO" runs as an INSERT. Where SQLite reads
+// the run as one word, the split doesn't change the result: a word
+// containing Unicode whitespace can't be valid where the scan looks for a
+// keyword, so the statement fails.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]
@@ -176,12 +179,17 @@ func sqlTokens(sql string) iter.Seq[string] {
 				i += len(byteOrderMark)
 			case isWordByte(c):
 				// SQLite's token is the whole run of word bytes. The scan
-				// splits it into words at Unicode whitespace.
+				// splits it into words at Unicode whitespace. A word after a
+				// split can start a statement once go-sqlite3 trims the
+				// whitespace, and SQLite then skips a byte order mark there.
 				j := i + 1
 				for j < len(sql) && isWordByte(sql[j]) {
 					j++
 				}
 				for _, word := range strings.FieldsFunc(sql[i:j], unicode.IsSpace) {
+					if word = strings.TrimLeft(word, byteOrderMark); word == "" {
+						continue
+					}
 					if !yield(strings.ToUpper(word)) {
 						return
 					}
@@ -259,10 +267,12 @@ type noRowsResult struct {
 	driver.Result
 }
 
-// RowsAffected implements driver.Result. SQL text with no DML doesn't update
-// SQLite's changes() value (even CREATE TABLE ... AS SELECT, which fills a
-// table), so before rqlite v10.9.1 the server's count for it is left over
-// from an earlier INSERT, UPDATE or DELETE (gh1592). It is reported as zero.
+// RowsAffected implements driver.Result. SQL text with no DML has no row
+// count of its own. SQLite's changes() value after it is left over from an
+// earlier INSERT, UPDATE or DELETE (CREATE TABLE ... AS SELECT fills a table
+// without updating it), or comes from a virtual table's internal writes, as
+// with CREATE VIRTUAL TABLE ... USING fts5. rqlite before v10.9.1 reports
+// that value (gh1592), so it is reported as zero.
 func (noRowsResult) RowsAffected() (int64, error) {
 	return 0, nil
 }
