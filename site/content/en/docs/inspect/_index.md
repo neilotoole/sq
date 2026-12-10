@@ -44,6 +44,9 @@ repeatedly inspect the same `stdin` data, you should probably just [`sq add`](#a
 This output includes the source
 metadata, and the schema structure (tables, columns, etc.).
 
+For what each field in the `--json` and `--yaml` output means, see the
+[source output reference](/docs/inspect/source).
+
 ## Output formats
 
 <a id="--text-default"></a>

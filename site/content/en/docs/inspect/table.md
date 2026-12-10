@@ -18,7 +18,8 @@ release before this merges.
 -->
 
 [`sq inspect @source.table`](/docs/cmd/inspect) reports a table's metadata: its columns, keys,
-constraints, indexes and more. This page describes each field of that output.
+constraints, indexes and more. This page describes each field of that output. For the
+fields of a whole source, see [Source](/docs/inspect/source).
 
 The examples use the `--yaml` format. The `--json` format has the same fields, with the same names.
 The `text`, `markdown` and `html` formats show a subset of them, laid out for reading.

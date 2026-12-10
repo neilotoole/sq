@@ -1,0 +1,270 @@
+---
+title: Source
+description: The fields of sq inspect output for a source
+lead: ""
+draft: false
+images: []
+weight: 1038
+toc: true
+url: /docs/inspect/source
+---
+
+<!--
+TODO(#1575): DRAFT. The sample output comes from master before the #1491 phase A release. The
+source-level fields don't change in phase A, but the table entries under `tables` do. Rerun every
+sample against the phase A release before this merges.
+-->
+
+[`sq inspect @source`](/docs/cmd/inspect) reports a source's metadata: what database it is, where
+it is, and its tables and views. This page describes each field of that output. The fields of each
+table are described in [Table](/docs/inspect/table).
+
+The examples use the `--yaml` format. The `--json` format has the same fields, with the same names.
+
+A field with no value, such as `user` for a SQLite file, is usually left out of the output, rather
+than shown empty. The descriptions below note which fields are always present.
+
+## Example
+
+Here's the Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md)
+database. Most of the tables are cut, marked by `# ...`.
+
+```shell
+$ sq inspect @sakila_pg --yaml
+```
+
+`sq` produces output similar to this, but without the comments:
+
+<!-- dprint-ignore -->
+```yaml
+# Source handle.
+handle: "@sakila_pg"
+# Source location, with the password redacted.
+location: postgres://sakila:xxxxx@localhost:5432/sakila
+# Base name of the source: the database name, or the file name.
+name: sakila
+# Fully qualified name: catalog.schema.
+name_fq: sakila.public
+# Active schema.
+schema: public
+# Active catalog.
+catalog: sakila
+# sq driver type.
+driver: postgres
+# Driver type of the database sq queries. The same as driver for a SQL source.
+db_driver: postgres
+# The database's product string.
+db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+# The database's version.
+db_version: "18.7"
+# The database's version, in semver form.
+db_semver: v18.7.0
+# The database user sq connects as.
+user: sakila
+# Size on disk, in bytes.
+size: 17675967
+# Number of tables, not counting views.
+table_count: 16
+# Number of views.
+view_count: 7
+# The tables and views. Each has the fields of sq inspect @source.table.
+tables:
+  - name: actor
+    name_fq: sakila.public.actor
+    table_type: table
+    table_type_db: BASE TABLE
+    row_count: 200
+    size: 73728
+    columns:
+      # ...
+  # ...
+```
+
+## Source
+
+#### `handle` {#source-handle}
+
+The source's [handle](/docs/concepts#handle), such as `@sakila_pg`. Always present.
+
+#### `location` {#source-location}
+
+The source's [location](/docs/concepts#location): a connection string for a database, or a path or
+URL for a file. Always present.
+
+`sq` [redacts](/docs/secrets#redaction) the password, as `xxxxx`. Use `--reveal` to show it:
+
+```shell
+$ sq inspect @sakila_pg --yaml --overview --reveal
+```
+
+```yaml
+handle: "@sakila_pg"
+location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
+# ...
+```
+
+A location that holds a [placeholder](/docs/secrets#placeholders), such as `${keyring:...}`, shows
+the placeholder. Use `--expand` to show its value instead. See
+[Reveal vs expand](/docs/secrets#reveal-vs-expand).
+
+#### `name` {#source-name}
+
+The source's base name: the database name, such as `sakila`, or for a file source, the file name,
+such as `actor.csv`. Always present.
+
+#### `name_fq` {#source-name_fq}
+
+The source's fully qualified name. For a SQL source, it's the active catalog and schema:
+`sakila.public` on Postgres, or `sakila.dbo` on SQL Server. Always present.
+
+#### `schema` {#source-schema}
+
+The active [schema](/docs/concepts#schema--catalog), such as `public` on Postgres. It's the schema
+`sq` reads tables from. Use [`--src.schema`](/docs/source#source-override) to inspect a different
+one.
+
+#### `catalog` {#source-catalog}
+
+The active [catalog](/docs/concepts#schema--catalog), which on most databases is the database
+itself.
+
+Databases differ in what they call a catalog and a schema. On MySQL, a database is a schema, and
+the catalog is always `def`:
+
+```shell
+$ sq inspect @sakila_my --yaml --overview
+```
+
+```yaml
+handle: "@sakila_my"
+location: mysql://sakila:xxxxx@localhost:3306/sakila
+name: sakila
+name_fq: def.sakila
+schema: sakila
+catalog: def
+# ...
+```
+
+#### `driver` {#source-driver}
+
+The source's [driver type](/docs/concepts#driver-type), such as `postgres` or `csv`. Always
+present.
+
+#### `db_driver` {#source-db_driver}
+
+The driver type of the database that `sq` queries for this source. For a SQL source, it's the same
+as [`driver`](#source-driver). For a [document source](/docs/concepts#document-source), such as
+CSV or Excel, it's the database `sq` ingests the data into. Always present.
+
+```shell
+$ sq inspect @actor --yaml
+```
+
+```yaml
+handle: "@actor"
+# ...
+name: actor.csv
+name_fq: actor.csv
+schema: main
+catalog: default
+driver: csv
+db_driver: sqlite3
+db_product: SQLite3 v3.54.1
+db_version: 3.54.1
+db_semver: v3.54.1
+size: 7641
+table_count: 1
+view_count: 0
+tables:
+  - name: data
+  # ...
+```
+
+For a document source, `schema`, `catalog`, and the `db_` fields describe that database, not the
+file.
+
+#### `db_product` {#source-db_product}
+
+The database's product string, as the database reports it, such as
+`PostgreSQL 18.7 on aarch64-unknown-linux-musl, ...`. Always present.
+
+#### `db_version` {#source-db_version}
+
+The database's version, as the database reports it, such as `18.7`. Always present.
+
+#### `db_semver` {#source-db_semver}
+
+The database's version in [semver](https://semver.org) form, such as `v18.7.0`, for comparing
+versions. Not present when `sq` can't derive a semver from [`db_version`](#source-db_version).
+
+#### `user` {#source-user}
+
+The database user that `sq` connects as, as the database reports it: `sakila` on Postgres, or
+`sakila@%` on MySQL. Not present for a database that has no users, such as SQLite.
+
+#### `size` {#source-size}
+
+The source's size on disk, in bytes. Not present when the driver doesn't report it.
+
+#### `table_count` {#source-table_count}
+
+The number of tables in the source, including virtual tables, and not counting views. Always
+present, except with [`--overview`](#overview).
+
+#### `view_count` {#source-view_count}
+
+The number of views in the source, including materialized views. Always present, except with
+[`--overview`](#overview).
+
+#### `tables` {#source-tables}
+
+The source's tables and views. Each entry has the same fields as the output of
+`sq inspect @source.table`: see [Table](/docs/inspect/table). Always present, except with
+[`--overview`](#overview).
+
+#### `db_properties` {#source-db_properties}
+
+Properties of the database, as name-value pairs. Present only with `--verbose`, and only Oracle
+reports them here so far:
+
+```shell
+$ sq inspect @sakila_or --yaml --overview --verbose
+```
+
+```yaml
+# ...
+size: 59703296
+db_properties:
+  current_schema: SAKILA
+  db_name: SAKILA
+  version: "Oracle AI Database 26ai Free Release 23.26.4.0.0 - Develop, Learn, and Run for Free"
+```
+
+To see a database's properties on any driver, use
+[`--dbprops`](/docs/inspect#database-properties).
+
+## Overview
+
+With `--overview` (`-O`), `sq` leaves out the schema: there's no `tables`, `table_count` or
+`view_count`. The other fields are the same. Because `sq` doesn't read the schema, `--overview` is
+much faster on a large database.
+
+```shell
+$ sq inspect @sakila_pg --yaml --overview
+```
+
+```yaml
+handle: "@sakila_pg"
+location: postgres://sakila:xxxxx@localhost:5432/sakila
+name: sakila
+name_fq: sakila.public
+schema: public
+catalog: sakila
+driver: postgres
+db_driver: postgres
+db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+db_version: "18.7"
+db_semver: v18.7.0
+user: sakila
+size: 17675967
+```
