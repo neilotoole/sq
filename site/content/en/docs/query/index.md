@@ -132,8 +132,8 @@ so you can leave off the handle:
 $ cat actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
 ```
 
-Refer to the piped data as `@stdin.data` if you set a different active source with
-[`--src`](/docs/source#source-override), or if it isn't the leftmost table in a
+Use the `@stdin` handle, as in `@stdin.data`, if you set a different active source with
+[`--src`](/docs/source#source-override), or if the piped data isn't the leftmost table in a
 [join](#cross-source-joins).
 
 `sq` detects the format of the piped data. If it can't, specify the driver with

@@ -880,6 +880,7 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, err.Error(), "--driver")
 				return
 			}
 

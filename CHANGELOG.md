@@ -45,7 +45,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
   source instead, so the query failed with `no such table`, or read a table of the same name from
   the wrong source. A query that relied on the old behavior needs the handle written out. For
-  example, piped data that isn't the leftmost table in a join must be named as `@stdin.data`.
+  example, piped data that isn't the leftmost table in a join needs the `@stdin` handle, as in
+  `@stdin.data`.
 - [#1636]: When an SLQ query has more than one syntax error, the text error format shows only the
   first (by default, with the line of the query it starts on and a caret), instead of each one in
   turn. Later errors were often consequences of the first. The JSON error format still lists every
@@ -380,7 +381,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
 - [#1701]: When `sq` can't detect the format of data piped on stdin, the error no longer says to use
-  `--driver`, a flag that doesn't exist.
+  `--driver`, a flag those commands don't have.
 
 ## [v0.56.1] - 2026-12-10
 
