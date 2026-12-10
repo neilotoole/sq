@@ -109,7 +109,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Type:           Type,
 		Placeholders:   placeholders,
 		Enquote:        stringz.BacktickQuote,
-		ExecModeFor:    dialect.DefaultExecModeFor,
+		ExecModeFor:    execModeFor,
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
 		Joins:          jointype.All(),

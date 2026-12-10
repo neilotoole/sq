@@ -1,0 +1,284 @@
+package databricks
+
+import (
+	"strings"
+
+	"github.com/neilotoole/sq/libsq/driver/dialect"
+)
+
+// queryVerbs are the statement verbs for which Databricks returns rows, in
+// addition to those that dialect.DefaultExecModeFor already classifies as
+// queries. Each verb is upper case.
+var queryVerbs = map[string]bool{
+	"SET":      true,
+	"SHOW":     true,
+	"DESCRIBE": true,
+	"DESC":     true,
+	"EXPLAIN":  true,
+	"OPTIMIZE": true,
+	"VACUUM":   true,
+	"RESTORE":  true,
+	"VALUES":   true,
+}
+
+// execModeFor implements dialect.Dialect.ExecModeFor for Databricks. It
+// classifies by the statement's first keyword, ignoring case, leading
+// whitespace and comments, and otherwise defers to
+// dialect.DefaultExecModeFor.
+//
+// After a WITH clause, the outer verb decides. EXECUTE IMMEDIATE is
+// classified by its statement when that is a string literal, and is a query
+// otherwise. This is a keyword scan, not a SQL parser.
+func execModeFor(sql string) (dialect.ExecMode, error) {
+	return classify(sql, 0)
+}
+
+// maxExecDepth limits nested EXECUTE IMMEDIATE literals.
+const maxExecDepth = 8
+
+func classify(sql string, depth int) (dialect.ExecMode, error) {
+	sc := &scanner{s: sql}
+	tok := sc.next()
+	if tok.kind != tokWord {
+		return dialect.DefaultExecModeFor(sql)
+	}
+
+	verb := strings.ToUpper(tok.text)
+	if verb == "WITH" {
+		rest, ok := sc.skipCTEs()
+		if !ok {
+			// Malformed or unrecognized: the default for WITH is a query.
+			return dialect.ExecModeQuery, nil
+		}
+		return classify(rest, depth)
+	}
+
+	switch verb {
+	case "EXECUTE":
+		if next := sc.next(); next.kind == tokWord && strings.EqualFold(next.text, "IMMEDIATE") {
+			return classifyImmediate(sc, depth)
+		}
+		return dialect.DefaultExecModeFor(sql)
+	case "COPY":
+		if next := sc.next(); next.kind == tokWord && strings.EqualFold(next.text, "INTO") {
+			return dialect.ExecModeQuery, nil
+		}
+		return dialect.DefaultExecModeFor(sql)
+	case "FSCK":
+		// FSCK REPAIR TABLE t DRY RUN returns the files that would be removed.
+		var words []string
+		for t := sc.next(); t.kind != tokEOF; t = sc.next() {
+			if t.kind == tokWord {
+				words = append(words, strings.ToUpper(t.text))
+			}
+		}
+		n := len(words)
+		if n >= 2 && words[n-2] == "DRY" && words[n-1] == "RUN" {
+			return dialect.ExecModeQuery, nil
+		}
+		return dialect.ExecModeExec, nil
+	}
+
+	if queryVerbs[verb] {
+		return dialect.ExecModeQuery, nil
+	}
+	return dialect.DefaultExecModeFor(sql)
+}
+
+// classifyImmediate classifies the operand of EXECUTE IMMEDIATE, with sc
+// positioned just after IMMEDIATE.
+func classifyImmediate(sc *scanner, depth int) (dialect.ExecMode, error) {
+	tok := sc.next()
+	if tok.kind != tokString || depth >= maxExecDepth {
+		return dialect.ExecModeQuery, nil
+	}
+	// A literal followed by || is a concatenation, not a literal.
+	if next := sc.next(); next.kind == tokOther && next.text == "|" {
+		return dialect.ExecModeQuery, nil
+	}
+	mode, err := classify(tok.text, depth+1)
+	if err != nil {
+		// An empty or unparseable literal is left to the server to reject.
+		return dialect.ExecModeQuery, nil //nolint:nilerr
+	}
+	return mode, nil
+}
+
+type tokKind int
+
+const (
+	tokEOF tokKind = iota
+	tokWord
+	tokString
+	tokOpen
+	tokClose
+	tokComma
+	tokOther
+)
+
+type token struct {
+	text string
+	kind tokKind
+}
+
+// scanner tokenizes just enough SQL to find statement keywords. It skips
+// whitespace, "--" and "/* */" comments.
+type scanner struct {
+	s   string
+	pos int
+}
+
+// rest returns the unscanned remainder of the input.
+func (sc *scanner) rest() string { return sc.s[sc.pos:] }
+
+func (sc *scanner) next() token {
+	s := sc.s
+	for sc.pos < len(s) {
+		c := s[sc.pos]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v':
+			sc.pos++
+		case c == '-' && strings.HasPrefix(s[sc.pos:], "--"):
+			if i := strings.IndexByte(s[sc.pos:], '\n'); i >= 0 {
+				sc.pos += i + 1
+			} else {
+				sc.pos = len(s)
+			}
+		case c == '/' && strings.HasPrefix(s[sc.pos:], "/*"):
+			if i := strings.Index(s[sc.pos+2:], "*/"); i >= 0 {
+				sc.pos += 2 + i + 2
+			} else {
+				sc.pos = len(s)
+			}
+		default:
+			return sc.token()
+		}
+	}
+	return token{kind: tokEOF}
+}
+
+// token scans the token at sc.pos, which is not whitespace or a comment.
+func (sc *scanner) token() token {
+	s := sc.s
+	c := s[sc.pos]
+	switch {
+	case c == '(':
+		sc.pos++
+		return token{text: "(", kind: tokOpen}
+	case c == ')':
+		sc.pos++
+		return token{text: ")", kind: tokClose}
+	case c == ',':
+		sc.pos++
+		return token{text: ",", kind: tokComma}
+	case c == '\'' || c == '"':
+		return sc.quoted(c)
+	case c == '`':
+		return sc.quoted(c)
+	case isWordByte(c):
+		start := sc.pos
+		for sc.pos < len(s) && isWordByte(s[sc.pos]) {
+			sc.pos++
+		}
+		return token{text: s[start:sc.pos], kind: tokWord}
+	default:
+		sc.pos++
+		return token{text: string(c), kind: tokOther}
+	}
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+		(c >= 'A' && c <= 'Z') || c >= 0x80
+}
+
+// quoted scans a string or quoted identifier delimited by q. A doubled q
+// and a backslash escape the delimiter. The token text is the unescaped
+// content, and an identifier (backtick) is a word.
+func (sc *scanner) quoted(q byte) token {
+	s := sc.s
+	sc.pos++
+	var b strings.Builder
+	for sc.pos < len(s) {
+		c := s[sc.pos]
+		switch {
+		case c == '\\' && q != '`' && sc.pos+1 < len(s):
+			b.WriteByte(s[sc.pos+1])
+			sc.pos += 2
+		case c == q && sc.pos+1 < len(s) && s[sc.pos+1] == q:
+			b.WriteByte(q)
+			sc.pos += 2
+		case c == q:
+			sc.pos++
+			kind := tokString
+			if q == '`' {
+				kind = tokWord
+			}
+			return token{text: b.String(), kind: kind}
+		default:
+			b.WriteByte(c)
+			sc.pos++
+		}
+	}
+	return token{text: b.String(), kind: tokString}
+}
+
+// skipCTEs advances past the CTE definitions of a WITH clause, which the
+// scanner has already consumed the WITH keyword of, and returns the
+// statement text that follows them. It returns false if the clause is
+// malformed.
+func (sc *scanner) skipCTEs() (rest string, ok bool) {
+	for {
+		// Scan to the opening paren of the CTE body (past the name, an
+		// optional column list, AS, and an optional [NOT] MATERIALIZED).
+		sawAS := false
+		for {
+			t := sc.next()
+			switch {
+			case t.kind == tokEOF:
+				return "", false
+			case t.kind == tokWord && strings.EqualFold(t.text, "AS"):
+				sawAS = true
+			case t.kind == tokOpen && sawAS:
+				if !sc.skipParens() {
+					return "", false
+				}
+				goto afterBody
+			case t.kind == tokOpen:
+				// A column list: name (a, b) AS (...).
+				if !sc.skipParens() {
+					return "", false
+				}
+			}
+		}
+	afterBody:
+		save := sc.pos
+		t := sc.next()
+		switch t.kind { //nolint:exhaustive // Any other token starts the outer statement.
+		case tokComma:
+			continue
+		case tokEOF:
+			return "", false
+		default:
+			sc.pos = save
+			return sc.rest(), true
+		}
+	}
+}
+
+// skipParens advances past the matching close paren, the open paren having
+// been consumed. It returns false if there is none.
+func (sc *scanner) skipParens() bool {
+	depth := 1
+	for depth > 0 {
+		switch t := sc.next(); t.kind { //nolint:exhaustive // Only parens and EOF matter.
+		case tokEOF:
+			return false
+		case tokOpen:
+			depth++
+		case tokClose:
+			depth--
+		}
+	}
+	return true
+}

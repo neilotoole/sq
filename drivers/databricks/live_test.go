@@ -20,10 +20,12 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -279,4 +281,38 @@ func TestLive_DateTimezones(t *testing.T) {
 			require.Equal(t, "2010-04-30", rows[0]["d2"])
 		})
 	}
+}
+
+// TestLive_SQLSet checks that a SET statement, which returns a result set
+// of its own, runs through sq sql without error.
+func TestLive_SQLSet(t *testing.T) {
+	tr := newLiveRun(t)
+	testh.New(t).DBXWritable()
+	require.NoError(t, dbxfixture.Redact(tr.Exec("sql", "--src", sakila.DBX, "SET ansi_mode = true")))
+}
+
+// TestLive_SQLValues checks that a VALUES statement returns its rows.
+func TestLive_SQLValues(t *testing.T) {
+	tr := newLiveRun(t)
+	testh.New(t).DBXWritable()
+	rows := execJSON(t, tr, "sql", "--src", sakila.DBX, "VALUES (1), (2)")
+	require.Len(t, rows, 2)
+}
+
+// TestLive_SQLCTEInsert checks that an INSERT after a CTE runs in exec
+// mode, and reports the affected row count.
+func TestLive_SQLCTEInsert(t *testing.T) {
+	th, grip, db := scratchGrip(t)
+	tbl := stringz.UniqTableName("cte_ins")
+	_, err := db.ExecContext(th.Context, "CREATE TABLE "+stringz.BacktickQuote(tbl)+" (x INT)")
+	require.NoError(t, dbxfixture.Redact(err))
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(th.Context, "DROP TABLE IF EXISTS "+stringz.BacktickQuote(tbl))
+	})
+
+	src := grip.Source()
+	tr := testrun.New(th.Context, t, nil).Add(*src)
+	stmt := "WITH a AS (SELECT 1 AS x) INSERT INTO " + stringz.BacktickQuote(tbl) + " SELECT x FROM a"
+	require.NoError(t, dbxfixture.Redact(tr.Exec("sql", "--src", src.Handle, stmt)))
+	require.Equal(t, "1 row affected\n", tr.Out.String())
 }
