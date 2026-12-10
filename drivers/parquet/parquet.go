@@ -204,38 +204,41 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	return src, nil
 }
 
-// wildcardChars are the characters that DuckDB's read_parquet expands as a
-// glob pattern in a file path: '*' (and "**"), '?', and '[' opening a
-// character class.
-const wildcardChars = "*?["
-
 // checkNoWildcard returns an error if parquetPath, the path or URL handed to
 // read_parquet, contains a character that DuckDB would expand as a glob
-// pattern. DuckDB has no way to escape these, so a source whose filename
+// pattern. DuckDB has no way to escape these, so a source whose name
 // contains one would also read every other file that the pattern matches.
 // A parquet source is a single file, so such a location is rejected.
 //
-// For a remote URL, only the URL path is checked: the query string isn't
-// part of the file's name. Object stores (s3://, gs://, etc.) are globbed
-// like local paths. Over http(s), DuckDB reads '[' literally and rejects
-// '*' with an error about a setting that sq doesn't expose, so only '*' is
-// checked there.
+// Which characters DuckDB expands depends on the kind of location:
+//
+//   - Local path: '*' (and "**"), '?', and '[' opening a character class.
+//   - Object store (s3://, gs://, etc.): '*' and '[' anywhere after the
+//     bucket. DuckDB treats the query string and fragment as part of the
+//     object key, so they're checked too. '?' is matched literally.
+//   - http(s): DuckDB refuses a '*' anywhere in the URL, with an error about a
+//     setting that sq doesn't expose, and reads '[' and '?' literally. The
+//     raw URL is checked, so an encoded "%2A", which DuckDB sends as is,
+//     passes.
 func checkNoWildcard(parquetPath string) error {
-	p, chars := parquetPath, wildcardChars
-	if isRemote(p) {
-		if isHTTP(p) {
-			chars = "*"
-		}
-		if u, err := url.Parse(p); err == nil {
-			p = u.Path
-		} else if i := strings.IndexByte(p, '?'); i >= 0 {
-			p = p[:i]
+	p, chars := parquetPath, "*?["
+	switch {
+	case isHTTP(p):
+		chars = "*"
+	case isRemote(p):
+		chars = "*["
+		// Skip the scheme and the bucket (and any userinfo before it).
+		p = p[strings.Index(p, "://")+3:]
+		if i := strings.IndexByte(p, '/'); i >= 0 {
+			p = p[i:]
+		} else {
+			p = ""
 		}
 	}
 
 	if i := strings.IndexAny(p, chars); i >= 0 {
 		return errz.Errorf("parquet: location %s: %q is a wildcard character for DuckDB, "+
-			"so a source can't name a file that contains it",
+			"so a location can't contain it",
 			location.RedactLiteral(parquetPath), p[i])
 	}
 	return nil

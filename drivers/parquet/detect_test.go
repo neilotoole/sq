@@ -138,15 +138,24 @@ func TestDetectParquet_TailReadErrorPropagates(t *testing.T) {
 	require.Zero(t, score)
 }
 
-// seekErrReader is a seekable io.ReadCloser whose seeks succeed but whose
-// reads fail with err. It's returned as is, not via io.NopCloser, which
-// would hide Seek.
+// seekErrReader is a seekable io.ReadCloser whose seeks succeed, whose first
+// read fails with err, and whose later reads return io.EOF. It's returned as
+// is, not via io.NopCloser, which would hide Seek. Failing only once means
+// that code which drops the error and reads on sees an empty stream, rather
+// than hitting err again.
 type seekErrReader struct {
 	err    error
 	seeked bool
+	failed bool
 }
 
-func (r *seekErrReader) Read([]byte) (int, error) { return 0, r.err }
+func (r *seekErrReader) Read([]byte) (int, error) {
+	if r.failed {
+		return 0, io.EOF
+	}
+	r.failed = true
+	return 0, r.err
+}
 
 func (r *seekErrReader) Seek(int64, int) (int64, error) {
 	r.seeked = true

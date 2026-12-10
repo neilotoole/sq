@@ -62,7 +62,8 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 		if typ, ok := driverFromFileExt(fields.Ext); ok && typ == drivertype.Parquet {
 			return typ, nil
 		}
-		return drivertype.None, errz.Errorf("unable to determine driver type: %s", loc)
+		return drivertype.None, errz.Errorf("unable to determine driver type: %s",
+			location.RedactLiteral(loc))
 	}
 
 	if fields.Ext != "" {

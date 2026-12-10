@@ -117,6 +117,9 @@ Explicit per-source S3 options are planned for a future release.
   with DuckDB's glob syntax (see the
   [DuckDB Parquet docs](https://duckdb.org/docs/data/parquet/overview.html)), for example
   `read_parquet('events/*.parquet')` for a single directory.
-- A location can't contain `*`, `?` or `[` (for an HTTPS URL, `*` in its path). DuckDB treats
-  these as wildcards and has no way to escape them, so a source with one in its filename
-  would also read every other file the pattern matches. `sq` rejects such a location.
+- DuckDB treats some characters in a location as wildcards and has no way to escape them, so a
+  source with one in its name would also read every other file the pattern matches. `sq`
+  rejects such a location:
+  - A local file path can't contain `*`, `?` or `[`.
+  - An object-store URL, such as `s3://`, can't contain `*` or `[` after the bucket name.
+  - An HTTPS URL can't contain `*`. Encode it as `%2A` instead.

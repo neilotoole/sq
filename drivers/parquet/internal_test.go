@@ -146,6 +146,9 @@ func TestRemoteFileName(t *testing.T) {
 		{"https://alice:hunter2@example.com/?token=sekrit", "example.com"},
 		{"https://alice:hunter2@example.com/dir/k.parquet?token=sekrit", "k.parquet"},
 		{"https://alice:hunter2@example.com", "example.com"},
+		{"https://example.com/dir/a%2Fb.parquet", "a/b.parquet"},
+		{"https://example.com/dir/a%20b.parquet", "a b.parquet"},
+		{"https://example.com/dir/k.parquet/", "k.parquet"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.loc, func(t *testing.T) {
@@ -220,10 +223,20 @@ func TestCheckNoWildcard(t *testing.T) {
 		{loc: "s3://bucket/key.parquet?X-Amz-Signature=abc"},
 		{loc: "s3://bucket/*.parquet", wantErr: `'*'`},
 		{loc: "gs://bucket/a[1].parquet", wantErr: `'['`},
+		{loc: "s3://bucket/a?b.parquet"},
+		{loc: "s3://bucket/a.parquet?x=*", wantErr: `'*'`},
+		{loc: "s3://bucket/a.parquet?x=[1]", wantErr: `'['`},
+		{loc: "s3://bucket/a.parquet#x*", wantErr: `'*'`},
+		{loc: "s3://bucket"},
+		{loc: "s3://al*ce:p[w@bucket/a.parquet"},
 		{loc: "https://example.com/a.parquet?token=x"},
 		{loc: "https://example.com/a[1].parquet"},
+		{loc: "https://example.com/a?b.parquet"},
+		{loc: "https://example.com/a%2A.parquet"},
 		{loc: "https://example.com/a*.parquet", wantErr: `'*'`},
-		{loc: "https://example.com/a.parquet?q=*"},
+		{loc: "https://example.com/a.parquet?q=*", wantErr: `'*'`},
+		{loc: "https://example.com/a.parquet#x*", wantErr: `'*'`},
+		{loc: "HTTPS://example.com/a*.parquet", wantErr: `'*'`},
 	}
 
 	for _, tc := range testCases {
