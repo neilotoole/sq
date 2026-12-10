@@ -79,11 +79,17 @@ func IsSymlinkOpen(error) bool {
 // Win32 reports as ERROR_ACCESS_DENIED. That window is short, but processes
 // contending for one lock hit it, even on a local NTFS volume (#1739).
 //
-// A real permission error, such as a read-only lock file, is also
-// ERROR_ACCESS_DENIED, and Lock must report it rather than retry until the
-// timeout. So, for ERROR_ACCESS_DENIED, IsBusyOpen opens path again with
-// NtCreateFile, which reports the NTSTATUS. By then the removal has usually
-// finished.
+// A real permission error, such as a read-only lock file or a dir the user
+// can't create files in, is also ERROR_ACCESS_DENIED, and Lock must report
+// it rather than retry until the timeout. So, for ERROR_ACCESS_DENIED,
+// IsBusyOpen repeats the open with NtCreateFile, which reports the NTSTATUS.
+// By then the removal has usually finished.
+//
+// Where deletion isn't immediate, such as on FAT or some SMB shares, another
+// program that has the file open, such as a virus scanner, can keep it
+// pending deletion for longer. Lock then waits, up to its timeout, rather
+// than failing at once: the condition is transient, and the wait is the
+// cost of not mistaking it for a permission error.
 func IsBusyOpen(path string, err error) bool {
 	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 		return true
@@ -96,15 +102,14 @@ func IsBusyOpen(path string, err error) bool {
 
 // isRemovalStatus reports whether st, the result of probeOpen on a lock file
 // whose open failed with ERROR_ACCESS_DENIED, shows that the failure was the
-// file being removed: it's still pending deletion, it's gone, or it was
-// replaced by a file that opens. Any other status, such as
+// file being removed: it's still pending deletion or being deleted, its dir
+// was removed too, or the open now succeeds. Any other status, such as
 // STATUS_ACCESS_DENIED, means the failure was real.
 func isRemovalStatus(st error) bool {
 	switch {
 	case st == nil,
 		errors.Is(st, windows.STATUS_DELETE_PENDING),
 		errors.Is(st, windows.STATUS_SHARING_VIOLATION),
-		errors.Is(st, windows.STATUS_OBJECT_NAME_NOT_FOUND),
 		errors.Is(st, windows.STATUS_OBJECT_PATH_NOT_FOUND):
 		return true
 	default:
@@ -112,10 +117,12 @@ func isRemovalStatus(st error) bool {
 	}
 }
 
-// probeOpen opens the existing file at path as os.OpenFile opens a lock file
-// for reading and writing, closes it, and returns the NTSTATUS, or nil on
-// success. It opens only a non-directory file, so a dir at path fails with
-// STATUS_FILE_IS_A_DIRECTORY.
+// probeOpen repeats the open of the lock file at path, as os.OpenFile opens
+// it for reading and writing, creating it if needed (O_RDWR|O_CREATE),
+// closes it, and returns the NTSTATUS, or nil on success. Like os.OpenFile,
+// it opens only a non-directory file, so a dir at path fails with
+// STATUS_FILE_IS_A_DIRECTORY. If the file doesn't exist and can be created,
+// probeOpen creates it, as the open that Lock is about to retry would.
 func probeOpen(path string) error {
 	nt, err := ntPath(path)
 	if err != nil {
@@ -133,27 +140,31 @@ func probeOpen(path string) error {
 	)
 	err = windows.NtCreateFile(&h,
 		windows.GENERIC_READ|windows.GENERIC_WRITE|windows.SYNCHRONIZE,
-		oa, &iosb, nil, 0,
+		oa, &iosb, nil, windows.FILE_ATTRIBUTE_NORMAL,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
-		windows.FILE_OPEN,
+		windows.FILE_OPEN_IF,
 		windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_NON_DIRECTORY_FILE,
 		0, 0)
-	if err != nil {
-		return err
+	// An informational or warning status can come with a handle.
+	if h != 0 {
+		_ = windows.CloseHandle(h)
 	}
-	_ = windows.CloseHandle(h)
-	return nil
+	return err
 }
 
 // ntPath returns the NT path of path, which NtCreateFile takes: \??\C:\x
-// for C:\x, and \??\UNC\server\share\x for \\server\share\x.
+// for C:\x, and \??\UNC\server\share\x for \\server\share\x. A path in the
+// \\?\ or \\.\ namespace maps to \??\ as is, without the normalization
+// that filepath.Abs applies, which could name a different file.
 func ntPath(path string) (string, error) {
+	for _, prefix := range []string{`\\?\`, `\\.\`} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			return `\??\` + rest, nil
+		}
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
-	}
-	if rest, ok := strings.CutPrefix(abs, `\\?\`); ok {
-		return `\??\` + rest, nil
 	}
 	if rest, ok := strings.CutPrefix(abs, `\\`); ok {
 		return `\??\UNC\` + rest, nil

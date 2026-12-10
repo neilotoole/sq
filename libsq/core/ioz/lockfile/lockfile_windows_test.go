@@ -5,6 +5,7 @@ package lockfile_test
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 )
 
 // TestLockfile_Lock_sharingViolation covers a contender opening the lock
@@ -60,4 +62,21 @@ func TestLockfile_Lock_sharingViolation(t *testing.T) {
 	// hold the file after the handle is closed, costing Lock another retry.
 	require.GreaterOrEqual(t, opens, 2, "the first open must have failed and been retried")
 	require.NoError(t, lf.Unlock())
+}
+
+// TestLockfile_Lock_denyCreate verifies that Lock, when the user can't create
+// the lock file in its dir, fails at once with the permission error, rather
+// than waiting out its timeout and reporting the lock as held (#1739).
+func TestLockfile_Lock_denyCreate(t *testing.T) {
+	lf, fp := newLockfile(t)
+	lockfiletest.DenyCreate(t, filepath.Dir(fp))
+
+	const timeout = 10 * time.Second
+	start := time.Now()
+	err := lf.Lock(context.Background(), timeout)
+	elapsed := time.Since(start)
+	require.Error(t, err)
+	require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED)
+	require.NotContains(t, err.Error(), "locked by other process")
+	require.Less(t, elapsed, timeout/2, "Lock should fail without waiting out its timeout")
 }

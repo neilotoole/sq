@@ -5,12 +5,14 @@ package oslock_test
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/internal/oslock"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -57,9 +59,29 @@ func TestIsBusyOpen_deletePending(t *testing.T) {
 
 // TestIsBusyOpen_removed verifies that an ERROR_ACCESS_DENIED for a lock file
 // that is gone by the time IsBusyOpen looks is busy: the removal finished.
+// IsBusyOpen repeats the open, which creates the file, as the retried open
+// would.
 func TestIsBusyOpen_removed(t *testing.T) {
 	path := filepath.Join(tu.TempDir(t), "pid.lock")
 	require.True(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
+	require.FileExists(t, path)
+}
+
+// TestIsBusyOpen_denyCreate verifies that a missing lock file in a dir the
+// user can't create files in is a real error, not busy, so Lock reports it
+// at once rather than waiting out its timeout.
+func TestIsBusyOpen_denyCreate(t *testing.T) {
+	dir := tu.TempDir(t)
+	path := filepath.Join(dir, "pid.lock")
+	lockfiletest.DenyCreate(t, dir)
+
+	f, err := openLockFile(path)
+	if err == nil {
+		_ = f.Close()
+	}
+	require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED)
+	require.False(t, oslock.IsBusyOpen(path, err))
+	require.NoFileExists(t, path)
 }
 
 // TestIsBusyOpen_readOnly verifies that a lock file that can't be opened for
@@ -87,10 +109,12 @@ func TestIsBusyOpen_dir(t *testing.T) {
 	if err == nil {
 		_ = f.Close()
 	}
-	require.Error(t, err)
+	// Go reports opening a dir for writing as EISDIR, not
+	// ERROR_ACCESS_DENIED, so this needs no probe.
+	require.ErrorIs(t, err, syscall.EISDIR)
 	require.False(t, oslock.IsBusyOpen(path, err))
-	// The probe itself must not mistake the dir for a file: whatever error
-	// the open returned, an ERROR_ACCESS_DENIED for this path is real.
+	// The probe itself must not mistake the dir for a file: an
+	// ERROR_ACCESS_DENIED for this path is real.
 	require.False(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
 }
 
