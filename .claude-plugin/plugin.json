@@ -1,6 +1,6 @@
 {
   "name": "sq",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Agent skill for the sq CLI: SLQ and native SQL, sources and handles, output formats, inspect/diff/tbl, and per-driver notes for databases and file formats.",
   "author": {
     "name": "Todd Papaioannou",
