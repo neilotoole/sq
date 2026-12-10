@@ -148,9 +148,10 @@ alice  90
 bob    85
 ```
 
-`sq` detects a header row only when a column's data isn't text, such as `score` above. If every
-column is text, `sq` reads the header row as data and names the columns `A`, `B`, and so on. Add
-`--ingest.header` to use the first row as the header:
+`sq` detects a header row when the types of the first row's values differ from the rows below it,
+such as the text `score` above a column of numbers. If every column is text, `sq` reads the header
+row as data and names the columns `A`, `B`, and so on. Add `--ingest.header` to use the first row
+as the header:
 
 ```shell
 $ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'
