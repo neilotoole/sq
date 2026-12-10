@@ -137,7 +137,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   databases. For a table the user has no privileges on, `sq diff` and `sq inspect` now report the
   permission error on SQL Server and ClickHouse. On Oracle, such a table fails as a missing table
   does, so `sq diff` treats it as empty. See
-  [tables you can't read](https://sq.io/docs/diff#row-matching).
+  [tables you can't read](https://sq.io/docs/diff#row-matching). On DuckDB and ClickHouse, with a
+  schema override, `sq diff` and `sq inspect` now read a table in the override schema, as queries
+  do, rather than a table of the same name in the default schema.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
