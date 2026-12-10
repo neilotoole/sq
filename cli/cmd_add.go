@@ -806,8 +806,8 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 
 	// The stored location is the bare keyring placeholder, which
 	// ValidateSource can't see into, so validate a Databricks location
-	// completed by the prompt here, before it is stored.
-	if typ == drivertype.Databricks && len(passwd) > 0 {
+	// here, before it is stored.
+	if typ == drivertype.Databricks {
 		var drvr driver.Driver
 		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
 			return loc, "", err

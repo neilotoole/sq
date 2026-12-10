@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,6 +56,6 @@ func TestStderr_NoLibraryLines(t *testing.T) {
 	require.NotZero(t, exitErr.ExitCode())
 
 	require.NotEmpty(t, stderr.String(), "sq's own error should be on stderr")
-	require.NotContains(t, stderr.String(), `"level":`)
-	require.NotContains(t, stderr.String(), "dapi")
+	require.False(t, strings.Contains(stderr.String(), `"level":`), "stderr contains a log record")
+	require.False(t, strings.Contains(stderr.String(), "dapi"), "stderr contains a token")
 }

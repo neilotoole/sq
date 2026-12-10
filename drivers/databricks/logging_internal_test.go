@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"testing"
 
 	dbxlogger "github.com/databricks/databricks-sql-go/logger"
@@ -21,8 +22,8 @@ func TestForwarder_Allowlist(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("\n")))
-	require.NotContains(t, buf.String(), "dapi")
-	require.NotContains(t, buf.String(), "SELECT")
+	require.False(t, strings.Contains(buf.String(), "dapi"), "log contains a token")
+	require.False(t, strings.Contains(buf.String(), "SELECT"), "log contains the statement")
 
 	var rec map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec))
@@ -66,7 +67,7 @@ func TestForwarder_ThroughDriverLogger(t *testing.T) {
 	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("\n")))
 	require.Contains(t, buf.String(), `"connId":"conn-1"`)
 	require.Contains(t, buf.String(), `"queryId":"query-1"`)
-	require.NotContains(t, buf.String(), "dapi")
+	require.False(t, strings.Contains(buf.String(), "dapi"), "log contains a token")
 }
 
 func TestLoggerLevel(t *testing.T) {

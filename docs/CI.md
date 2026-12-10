@@ -394,6 +394,8 @@ against a real workspace instead, using the fixture in
   once. Fork PRs and Dependabot PRs get no Actions secrets, so the job's `if` skips them
   (Dependabot by the PR's author, so a maintainer re-running one still skips). A new workflow can
   only be dispatched once it is on the default branch.
+- **Concurrency:** one run per ref (group `db-databricks-<ref>`). A newer push to a PR cancels the
+  running PR run, whose drop step still runs; other events wait for the running one.
 - **Per-run catalog:** each run builds a private Sakila copy, catalog
   `sq_test_run_gh<run_id>_<run_attempt>` with schema `sakila`, then drops it in a step that
   runs whatever happened before it, once the secret check has passed (a rejected secret is never

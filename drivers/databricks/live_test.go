@@ -274,8 +274,11 @@ func TestLive_ErrorNoSecret(t *testing.T) {
 	err := tr.Exec("sql", "--src", sakila.DBX, "SELECT * FROM sq_no_such_table")
 	require.Error(t, err)
 	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", dbxfixture.Redact(err))
-	for _, s := range []string{err.Error(), fmt.Sprintf("%+v", err), tr.ErrOut.String(), logBuf.String()} {
-		require.NotContains(t, s, "dapi")
+	for name, s := range map[string]string{
+		"error": err.Error(), "error with stack": fmt.Sprintf("%+v", err),
+		"stderr": tr.ErrOut.String(), "log": logBuf.String(),
+	} {
+		require.False(t, strings.Contains(s, "dapi"), "%s contains a token", name)
 	}
 	require.NotEmpty(t, logBuf.String())
 }

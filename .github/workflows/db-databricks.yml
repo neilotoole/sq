@@ -43,6 +43,15 @@ on:
 permissions:
   contents: read
 
+# One run per ref at a time. A newer push to a PR cancels the running PR
+# run; its teardown step (if: always()) still runs on cancel, so the run's
+# catalog is dropped. Other events wait their turn instead. The group name
+# differs from every caller's group, so a called run never waits on the
+# group of the run that called it.
+concurrency:
+  group: db-databricks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Databricks

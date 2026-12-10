@@ -277,6 +277,22 @@ func TestCmdAdd_DatabricksPasswordPrompt(t *testing.T) {
 		require.False(t, tr.Run.Config.Collection.IsExistingSource("@dbx"))
 	})
 
+	t.Run("validated_keyring_no_prompt", func(t *testing.T) {
+		// The token is in the location, so there's no prompt, and
+		// applyKeyring still validates before storing.
+		gokeyring.MockInit()
+		const in = "databricks://token:" + dbxTestPAT + "@" + dbxTestHost + ":443" + dbxTestWH +
+			"?notAllowed=SENTINEL"
+		tr := testrun.New(context.Background(), t, nil)
+		err := tr.Exec("add", in, "--handle", "@dbx", "--store", "keyring", "--skip-verify")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "unknown parameter")
+		require.False(t, strings.Contains(err.Error(), dbxTestPAT), "error contains the token")
+		require.False(t, strings.Contains(err.Error(), "SENTINEL"), "error contains the parameter value")
+		requireNoDBXSecret(t, tr)
+		require.False(t, tr.Run.Config.Collection.IsExistingSource("@dbx"))
+	})
+
 	t.Run("keyring", func(t *testing.T) {
 		gokeyring.MockInit()
 		tr := testrun.New(context.Background(), t, nil)
