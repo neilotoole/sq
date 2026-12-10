@@ -1355,8 +1355,8 @@ fixed catalog:
   `def` (for `default`). Thus, with a MySQL source, `catalog()` returns the value of
   `CATALOG_NAME`, i.e. `def`.
 - SQLite doesn't support catalogs at all. Nor does it implement `INFORMATION_SCHEMA`. Rather
-  than return `NULL` or an empty string, `sq`'s SQLite driver chooses to implement `catalog()`
-  by returning the string `default`.
+  than return `NULL` or an empty string, `sq`'s SQLite and rqlite drivers choose to implement
+  `catalog()` by returning the string `default`.
 
 #### `schema`
 

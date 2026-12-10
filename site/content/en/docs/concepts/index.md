@@ -171,15 +171,15 @@ Here's what the hierarchy looks like for Postgres ([credit](https://stackoverflo
 
 ![Hierarchy](db-hierarchy.png)
 
-Oracle doesn't map cleanly onto this hierarchy: in a multitenant Oracle database, the server runs a
-container database, which holds the pluggable databases that act as catalogs. See the
-[Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
-
 <a name="catalog-schema-support"></a>
 
 Each of the `sq` DB driver implementations supports the concept of a schema in some way, but some
 drivers don't support the catalog mechanism. See the
 [driver comparison](/docs/drivers#schema-and-catalog) for each driver's default schema and catalog.
+
+Oracle doesn't map cleanly onto this hierarchy: in a multitenant Oracle database, the server runs a
+container database, which holds the pluggable databases that act as catalogs. See the
+[Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
 the schema and catalog of the source the query runs against. See the docs for details of how each
