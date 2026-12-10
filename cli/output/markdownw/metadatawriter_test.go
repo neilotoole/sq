@@ -68,9 +68,10 @@ func newTestSource() *metadata.Source {
 }
 
 func TestMetadataWriter_SourceMetadata(t *testing.T) {
-	// The heading is prepended in the assertion, not in this constant:
-	// concatenating anything in front of the constant's first line crashes the
-	// dprint gofumpt plugin.
+	// The heading is prepended in the assertion, not in this constant. The
+	// constant is already a long chain of + operands, and one more overflows
+	// the stack of the dprint gofumpt plugin (v0.0.19). Plugin v0.0.20 fixes
+	// that.
 	const wantBody = `
 | Property | Value |
 | --- | --- |

@@ -193,7 +193,7 @@ func (w *metadataWriter) Schemata(currentSchema string, schemas []*metadata.Sche
 // showSchema is true; in overview mode they aren't populated (matching
 // the text and YAML writers, which also omit them there). The handle is a
 // code span, as table names are, which also keeps GitHub from rendering it
-// as an @-mention of the user with that name.
+// as an @-mention of a user or team with that name.
 func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Source, showSchema bool) {
 	fmt.Fprintf(buf, "# %s\n\n", mdCode(md.Handle))
 	w.writeProvenance(buf)
