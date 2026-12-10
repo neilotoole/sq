@@ -195,10 +195,13 @@ func (it *ingestTester) leafLock(t *testing.T) string {
 }
 
 // makeStale changes the source file, so that its cache DB is no longer
-// valid.
+// valid. The new content has a different length: a cache DB is checked
+// against the source file's size and modification time, not its content,
+// and two writes in quick succession can leave the modification time
+// unchanged, on a filesystem with coarse timestamps.
 func (it *ingestTester) makeStale(t *testing.T) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(it.src.Location, []byte("a,b\n3,4\n"), 0o600))
+	require.NoError(t, os.WriteFile(it.src.Location, []byte("a,b\n3,4\n5,6\n"), 0o600))
 }
 
 // TestGrips_OpenIngest_holdsReadLock verifies that a grip on the ingest

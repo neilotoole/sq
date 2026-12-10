@@ -357,7 +357,70 @@ func TestFiles_CachedBackingSourceOnDisk(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.NotNil(t, got)
+
+	// The other process hasn't downloaded the source, but it can still get
+	// the size of the download that its cache was checked against, as
+	// sq inspect does.
+	size, err := fs2.Filesize(ctx2, src)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(body)), size)
 	require.Equal(t, int32(1), requests.Load(), "the server isn't contacted")
+}
+
+// TestFiles_CachedBackingSourceFor_streamOfOtherSource verifies that a
+// completed download counts for a remote source's cache check only if it's
+// that source's download. Streams are registered by handle, but the download
+// of a source with the same handle and location, and no type, as format
+// detection uses, is written to another file: the typed source's download on
+// disk, which its cache matches, is then an earlier one.
+func TestFiles_CachedBackingSourceFor_streamOfOtherSource(t *testing.T) {
+	const body1, body2 = "a,b,c\n1,2,3\n", "a,b,c\n4,5,6\n7,8,9\n"
+	var second atomic.Bool
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		if second.Load() {
+			_, _ = w.Write([]byte(body2))
+			return
+		}
+		_, _ = w.Write([]byte(body1))
+	}))
+	t.Cleanup(srvr.Close)
+
+	// Ingest the first version of the typed source, as far as the cache is
+	// concerned.
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = readAllAndClose(t, r)
+	require.NoError(t, err)
+	leafDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
+	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
+
+	// Another process reads the second version to the end, through a source
+	// with the same handle and no type, as format detection does.
+	second.Store(true)
+	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
+	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
+	untyped := &source.Source{Handle: src.Handle, Location: src.Location}
+	r, err = fs2.NewReader(ctx2, untyped, false)
+	require.NoError(t, err)
+	got, err := readAllAndClose(t, r)
+	require.NoError(t, err)
+	require.Equal(t, body2, string(got))
+
+	// The typed source's download on disk is still the first version, and
+	// so is its cache: the completed download doesn't make it valid.
+	_, ok, err := fs2.CachedBackingSourceFor(ctx2, src)
+	require.NoError(t, err)
+	require.False(t, ok)
+	_, ok, err = fs2.CachedBackingSourceOnDisk(ctx2, src)
+	require.NoError(t, err)
+	require.False(t, ok)
 }
 
 // TestFiles_CachedBackingSourceOnDisk_failedDownload verifies that a

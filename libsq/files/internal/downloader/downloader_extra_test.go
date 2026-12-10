@@ -342,11 +342,11 @@ func TestGet_noStoreNotCached(t *testing.T) {
 	require.Equal(t, downloader.Uncached, dl.State(ctx))
 }
 
-// TestCachesToDisk verifies that CachesToDisk reports whether the stream
-// returned by Get writes the download to the cache: it does for a cacheable
-// response, but not for a response that may not be stored, or with caching
-// disabled.
-func TestCachesToDisk(t *testing.T) {
+// TestCacheFileOf verifies that CacheFileOf reports the cache file that the
+// stream returned by Get writes the download to: there is one for a
+// cacheable response, but not for a response that may not be stored, or with
+// caching disabled.
+func TestCacheFileOf(t *testing.T) {
 	testCases := []struct {
 		name         string
 		cacheControl string
@@ -373,26 +373,30 @@ func TestCachesToDisk(t *testing.T) {
 			}))
 			t.Cleanup(srvr.Close)
 
-			dl, err := downloader.New("caches_to_disk", httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
+			dl, err := downloader.New("cache_file_of", httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
 			require.NoError(t, err)
 
 			gotFile, gotStream, err := dl.Get(ctx)
 			require.NoError(t, err)
 			require.Empty(t, gotFile)
 			require.NotNil(t, gotStream)
-			require.Equal(t, tc.want, downloader.CachesToDisk(gotStream))
+			streamFile, ok := downloader.CacheFileOf(gotStream)
+			require.Equal(t, tc.want, ok)
 
 			r := gotStream.NewReader(ctx)
 			gotStream.Seal()
 			_, err = ioz.DrainClose(r)
 			require.NoError(t, err)
 
-			// The download is in the cache only if the stream wrote it there.
-			_, err = dl.CacheFile(ctx)
+			// The download is in the cache only if the stream wrote it
+			// there, and then it's in the file that CacheFileOf named.
+			cacheFile, err := dl.CacheFile(ctx)
 			if tc.want {
 				require.NoError(t, err)
+				require.Equal(t, cacheFile, streamFile)
 			} else {
 				require.Error(t, err)
+				require.Empty(t, streamFile)
 			}
 		})
 	}

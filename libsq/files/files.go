@@ -198,7 +198,14 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 			return int64(total), nil
 		}
 
-		// Finally, we turn to the downloader.
+		// Finally, we turn to the download on disk. This process has neither
+		// downloaded src, nor started a download of it: it may be reading
+		// src's ingest cache, which another process wrote, having checked it
+		// against that process's download (see CachedBackingSourceOnDisk).
+		// The downloader can't be asked for the file: it only knows of its
+		// cache once it has been asked for the download. Hold the download
+		// lock, so that a download in another process doesn't replace the
+		// file just as it's examined.
 		defer fs.mu.Unlock()
 		var unlock func()
 		if unlock, err = fs.downloadLockAcquire(ctx, src); err != nil {
@@ -206,12 +213,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		}
 		defer unlock()
 
-		var dl *downloader.Downloader
-		if dl, err = fs.downloaderFor(ctx, src); err != nil {
-			return 0, err
-		}
-
-		if dlFile, err = dl.CacheFile(ctx); err != nil {
+		if _, dlFile, err = fs.downloadPaths(src); err != nil {
 			return 0, err
 		}
 
