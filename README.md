@@ -57,6 +57,7 @@ json        JSON
 jsona       JSON Array: LF-delimited JSON arrays
 jsonl       JSON Lines: LF-delimited JSON objects
 xlsx        Microsoft Excel XLSX
+parquet     Apache Parquet
 ```
 
 ## Install

@@ -237,8 +237,8 @@ Main Pipeline dispatch only proves failures in Main Pipeline. Two others need a 
   gh workflow run db-integration.yml --ref <your-branch> -f oracle=latest
   ```
 - **The live-network tests.** `SQ_TEST_NETWORK` is set on the nightly schedule only, not on
-  dispatch, so no run you can start will exercise them. A fix for it cannot be proven before merge.
-  File an issue with the proposed fix rather than opening a PR.
+  dispatch, so no run you can start will exercise them. A fix for them cannot be proven before
+  merge. File an issue with the proposed fix rather than opening a PR.
 
 Dispatch needs `actions: write`. If your token does not have it, or the workflow refuses, the fix is
 unproven: say so in your report, and prefer an issue with a proposed fix over a PR whose only
