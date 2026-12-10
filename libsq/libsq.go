@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -606,14 +605,17 @@ func (e *RowsLeakedError) Unwrap() error {
 	return e.err
 }
 
-// Format implements fmt.Formatter. It formats the underlying error, so that
-// %+v prints its stack trace, which includes the frames that panicked.
+// Format implements fmt.Formatter. For %+v, it formats the underlying error,
+// so that the output includes its stack trace, with the frames that panicked.
+// Other verbs format the message, as for any error.
 func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
-	if f, ok := e.err.(fmt.Formatter); ok {
-		f.Format(s, verb)
-		return
+	if verb == 'v' && s.Flag('+') {
+		if f, ok := e.err.(fmt.Formatter); ok {
+			f.Format(s, verb)
+			return
+		}
 	}
-	_, _ = io.WriteString(s, e.Error())
+	_, _ = fmt.Fprintf(s, fmt.FormatString(s, verb), e.Error())
 }
 
 // guardQueryStep runs step, which calls into the database driver: rows.Next,

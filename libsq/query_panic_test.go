@@ -300,6 +300,13 @@ func TestQuerySQL_RowsScanPanic(t *testing.T) {
 			require.Equal(t, 1, inUse)
 			// The stack trace includes the frames that panicked.
 			require.Contains(t, fmt.Sprintf("%+v", err), "(*panicScanRows).ScanColumn")
+
+			// Other verbs format the message.
+			leaked, ok := errz.As[*libsq.RowsLeakedError](err)
+			require.True(t, ok)
+			require.Equal(t, leaked.Error(), fmt.Sprintf("%v", leaked))
+			require.Equal(t, leaked.Error(), fmt.Sprintf("%s", leaked))
+			require.Equal(t, strconv.Quote(leaked.Error()), fmt.Sprintf("%q", leaked))
 		})
 	}
 }
