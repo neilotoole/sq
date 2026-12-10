@@ -188,12 +188,14 @@ func (w *metadataWriter) Schemata(currentSchema string, schemas []*metadata.Sche
 	return err
 }
 
-// writeSourceOverview writes the source's "# @handle" heading followed
+// writeSourceOverview writes the source's "# `@handle`" heading followed
 // by a property table. Table/view counts are only emitted when
 // showSchema is true; in overview mode they aren't populated (matching
-// the text and YAML writers, which also omit them there).
+// the text and YAML writers, which also omit them there). The handle is a
+// code span, as table names are, which also keeps GitHub from rendering it
+// as an @-mention of the user with that name.
 func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Source, showSchema bool) {
-	fmt.Fprintf(buf, "# %s\n\n", md.Handle)
+	fmt.Fprintf(buf, "# %s\n\n", mdCode(md.Handle))
 	w.writeProvenance(buf)
 
 	loc := md.Location

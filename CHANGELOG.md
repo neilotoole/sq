@@ -391,6 +391,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   action, no longer splits its table row.
 - [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
   line break as the text `<br/>`.
+- [#1703]: In `sq inspect --markdown` output, the source handle in the first heading, such as
+  `@sakila`, is now written as inline code. On GitHub, it was shown as a mention of the GitHub user
+  with that name, who was notified when the output was pasted into an issue or comment.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2287,6 +2290,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1686]: https://github.com/neilotoole/sq/issues/1686
 [#1699]: https://github.com/neilotoole/sq/issues/1699
+[#1703]: https://github.com/neilotoole/sq/issues/1703
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
