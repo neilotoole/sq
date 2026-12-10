@@ -172,10 +172,13 @@ In this release, `sq`'s own write operations on a Databricks source fail with an
 
 ```shell
 $ sq '@sakila_dbx.actor | .[0:3]' --insert @sakila_dbx.actor_copy
-sq: insert @sakila_dbx.actor_copy failed: @sakila_dbx: driver {databricks} is read-only: unsupported operation
+sq: @sakila_dbx: driver {databricks} is read-only: unsupported operation
 
 $ sq tbl copy @sakila_dbx.actor @sakila_dbx.actor_copy
-sq: failed tbl copy @sakila_dbx.actor --> @sakila_dbx.actor_copy: databricks: copy table: unsupported operation
+sq: @sakila_dbx: driver {databricks} is read-only: unsupported operation
+
+$ sq tbl drop @sakila_dbx.actor_copy
+sq: @sakila_dbx: driver {databricks} is read-only: unsupported operation
 ```
 
 What does work:
