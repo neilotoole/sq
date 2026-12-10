@@ -15,10 +15,9 @@ them. It uses [`databricks-sql-go`](https://github.com/databricks/databricks-sql
 Go driver, which talks to the warehouse over HTTPS.
 
 {{< alert icon="🐥" >}}
-The Databricks driver is in beta, and is read-only in this release: `sq` can query, inspect, diff
-and export Databricks data, and [`sq sql`](/docs/cmd/sql) runs any statement you give it, but `sq`'s
-own writes to a Databricks source fail. See [Read-only](#read-only). If you find a bug, please
-open an [issue](https://github.com/neilotoole/sq/issues/new/choose).
+The Databricks driver is in beta. Databricks has no transactions for `sq` to use, so a write that
+fails part-way isn't rolled back: see [Writes](#writes). If you find a bug, please open an
+[issue](https://github.com/neilotoole/sq/issues/new/choose).
 {{< /alert >}}
 
 ## Add source
@@ -162,35 +161,175 @@ sq: databricks: parameter ansi_mode has an invalid value
 The driver's kernel parameters (`useKernel`, `warehouseId`, `tokenCache` and
 `enableGeoSpatialSupport`) are refused too.
 
-## Read-only
+## Writes
 
-In this release, `sq`'s own write operations on a Databricks source fail with an
-`unsupported operation` error, and write nothing. That covers
-[`--insert`](/docs/output#insert) into a Databricks table, and
+`sq` writes to Databricks with [`--insert`](/docs/output#insert),
 [`sq tbl copy`](/docs/cmd/tbl-copy), [`sq tbl truncate`](/docs/cmd/tbl-truncate) and
-[`sq tbl drop`](/docs/cmd/tbl-drop):
+[`sq tbl drop`](/docs/cmd/tbl-drop). [`sq sql`](/docs/cmd/sql) sends your statement to the
+warehouse as is, DDL and DML included.
 
 ```shell
 $ sq '@sakila_dbx.actor | .[0:3]' --insert @sakila_dbx.actor_copy
-sq: @sakila_dbx: driver {databricks} is read-only: unsupported operation
+3 rows inserted into @sakila_dbx.actor_copy
 
-$ sq tbl copy @sakila_dbx.actor @sakila_dbx.actor_copy
-sq: @sakila_dbx: driver {databricks} is read-only: unsupported operation
+$ sq tbl copy @sakila_dbx.actor @sakila_dbx.actor_copy2
+Copied table: @sakila_dbx.actor --> @sakila_dbx.actor_copy2 (200 rows copied)
 
-$ sq tbl drop @sakila_dbx.actor_copy
-sq: @sakila_dbx: driver {databricks} is read-only: unsupported operation
+$ sq tbl truncate @sakila_dbx.actor_copy2
+Truncated @sakila_dbx.actor_copy2
+
+$ sq tbl drop @sakila_dbx.actor_copy2
+Dropped table @sakila_dbx.actor_copy2
 ```
 
-What does work:
+Databricks doesn't report how many rows `TRUNCATE TABLE` removes, so `sq tbl truncate` prints no
+count.
 
-- Queries, joins, [`sq inspect`](/docs/inspect), [`sq diff`](/docs/diff) and every output format.
-- Reading Databricks data into another source, for example
-  `sq '@sakila_dbx.actor' --insert @sakila_pg.actor_copy`.
-- [`sq sql`](/docs/cmd/sql), which sends your statement to the warehouse as is, DDL and DML
-  included.
+### No transactions
 
-[`sq driver ls`](/docs/cmd/driver-ls) shows `true` in the `READ-ONLY` column for `databricks`, and
-`"read_only": true` in its JSON output.
+`sq` writes an `--insert` to Databricks in batches, without a transaction. If a batch fails, the
+batches before it stay in the table, and the error says how many rows were written:
+
+```shell
+$ sq sql --src @sakila_dbx 'CREATE TABLE returned (rental_id INT, inventory_id INT, return_date TIMESTAMP NOT NULL)'
+0 rows affected
+
+$ sq '@sakila_dbx.rental | order_by(.rental_id) | .rental_id, .inventory_id, .return_date' --insert @sakila_dbx.returned
+sq: insert @sakila_dbx.returned failed: insert into returned: 9999 rows written: databricks: execution error: failed to execute query: unexpected operation state ERROR_STATE: [DELTA_NOT_NULL_CONSTRAINT_VIOLATED] NOT NULL constraint violated for column: return_date.
+
+$ sq '@sakila_dbx.returned | count'
+count
+9999
+```
+
+The error can say two more things:
+
+- `N rows in an unconfirmed batch`: `sq` sent a batch, but didn't learn whether the warehouse
+  wrote it, for example because the connection failed. Those rows may or may not be in the table.
+- `the table may have been created by this command`: `--insert` created the destination table,
+  which stays, with whatever rows were written.
+
+`sq` deletes nothing after a failed write. To start over, delete the rows yourself, or drop the
+table.
+
+### Batch size
+
+A batch holds up to 10,000 values (rows times columns), and fewer when the values are large: the
+warehouse limits the combined size of a statement's parameters to 1,048,576 characters. A single
+row over that limit fails before `sq` sends it:
+
+```shell
+$ sq sql --src @sakila_dbx --insert @sakila_dbx.big "SELECT 1 AS id, repeat('x', 1100000) AS s"
+sq: insert @sakila_dbx.big failed: insert into big: 0 rows written; the table may have been created by this command: row 1 exceeds the server's parameter size limit
+```
+
+### Tables that `sq` creates
+
+When `--insert` creates the destination table, it types each column by its
+[kind](/docs/detect#kinds):
+
+| Kind       | Databricks type |
+| ---------- | --------------- |
+| `text`     | `STRING`        |
+| `int`      | `BIGINT`        |
+| `float`    | `DOUBLE`        |
+| `decimal`  | `DECIMAL(38,9)` |
+| `bool`     | `BOOLEAN`       |
+| `datetime` | `TIMESTAMP_NTZ` |
+| `date`     | `DATE`          |
+| `time`     | `STRING`        |
+| `bytes`    | `BINARY`        |
+| `uuid`     | `STRING`        |
+| `null`     | `STRING`        |
+| `unknown`  | `STRING`        |
+
+So a table that `--insert` creates doesn't keep the source's own types, even from Databricks: an
+`INT` becomes `BIGINT`, and a `TIMESTAMP` becomes `TIMESTAMP_NTZ`. To keep them, create the table
+before the `--insert`, for example with `sq tbl copy --data=false`.
+
+```shell
+$ sq inspect -v @sakila_dbx.actor_copy
+NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE CONSTRAINTS
+actor_copy  table  3     4     actor_id     bigint
+                               first_name   string
+                               last_name    string
+                               last_update  timestamp_ntz
+```
+
+The table has no constraints, column defaults or table properties. In particular, it has no
+[column mapping](https://docs.databricks.com/aws/en/delta/column-mapping), which Databricks
+needs to rename a column:
+
+```shell
+$ sq sql --src @sakila_dbx 'ALTER TABLE actor_copy RENAME COLUMN first_name TO given_name'
+sq: SQL stmt against @sakila_dbx failed: ALTER TABLE actor_copy RENAME COLUMN first_name TO given_name: databricks: execution error: failed to execute query: unexpected operation state ERROR_STATE: [DELTA_UNSUPPORTED_RENAME_COLUMN.ENABLE_COLUMN_MAPPING] Column rename is not supported for your Delta table. Enable Column Mapping on your Delta table with mapping mode 'name' by running:
+ALTER TABLE table_name SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name').
+If your table is not on the required protocol version it will be upgraded. Column mapping requires at least protocol (2, 5).
+```
+
+`sq` doesn't enable column mapping, or any other table feature. Likewise, a table needs the
+`timestampNtz` feature to hold a `TIMESTAMP_NTZ` column. A table created with such a column has
+the feature, but adding a `TIMESTAMP_NTZ` column to a table without the feature fails.
+
+### Values
+
+`sq` converts each value it writes for its column's type:
+
+- **`ARRAY`, `MAP`, `STRUCT` and `VARIANT`** columns are refused, before anything is written.
+  `sq` reads these types as JSON text, and can write that text to a `STRING` column.
+- **`DECIMAL`**: Databricks rounds a number half up to the column's scale. If the rounded number
+  doesn't fit the column, `sq` refuses it before it sends the batch.
+- **`BINARY`** takes bytes, or text, written as its bytes. A value of any other type is refused.
+- **`TIMESTAMP`** gets the value's instant, **`TIMESTAMP_NTZ`** its wall-clock time, without an
+  offset, and **`DATE`** its date. Text goes to the warehouse to parse, and text it can't parse
+  is an error.
+- **`STRING`**: a date-time value is written as text in the session's
+  [time zone](#time-zone), without an offset.
+- **NULL** is written as NULL. `sq` never replaces it with a zero value, so a NULL in a `NOT NULL`
+  column fails with the warehouse's error, which names the column. An empty string is written as
+  NULL to a column that isn't text.
+
+A write into an `ARRAY` column is refused:
+
+```shell
+$ sq sql --src @sakila_dbx 'CREATE TABLE tagged (id INT, tags ARRAY<STRING>)'
+0 rows affected
+
+$ sq sql --src @sakila_dbx --insert @sakila_dbx.tagged "SELECT 1 AS id, '[\"a\"]' AS tags"
+sq: insert to {@sakila_dbx.tagged} failed: insert into tagged: 0 rows written: databricks: column {tags} of type {ARRAY}: writing to ARRAY, MAP, STRUCT and VARIANT columns isn't supported
+```
+
+`9.994` rounds to `9.99`, which fits `DECIMAL(3,2)`, but `9.996` rounds to `10.00`, which doesn't:
+
+```shell
+$ sq sql --src @sakila_dbx 'CREATE TABLE amounts (amount DECIMAL(3,2))'
+0 rows affected
+
+$ sq sql --src @sakila_dbx --insert @sakila_dbx.amounts 'SELECT 9.994 AS amount'
+1 row inserted into @sakila_dbx.amounts
+
+$ sq sql --src @sakila_dbx --insert @sakila_dbx.amounts 'SELECT 9.996 AS amount'
+sq: insert @sakila_dbx.amounts failed: insert into amounts: 0 rows written: databricks: column {amount} of type {DECIMAL(3,2)}: value doesn't fit
+
+$ sq '@sakila_dbx.amounts'
+amount
+9.99
+```
+
+`sq` sets [`ansi_mode`](https://docs.databricks.com/aws/en/sql/language-manual/parameters/ansi_mode)
+to `true` for every session, so a value the warehouse can't cast to its column's type is an
+error, never a silent NULL.
+
+### `sq tbl copy`
+
+`sq tbl copy` creates the copy with `CREATE TABLE ... LIKE`, so the copy has what that statement
+carries from the source table: column types, `NOT NULL`, comments, constraints, column defaults,
+table properties and column mapping. It then copies the rows with `INSERT ... SELECT`, unless you
+pass `--data=false`. If the `INSERT` fails, `sq` drops the copy.
+
+An identity column comes with its counter. Copying the rows of a table with a
+`GENERATED ALWAYS AS IDENTITY` column fails, since the warehouse won't take explicit values for
+it, and `sq` drops the copy; with `--data=false`, the copy succeeds. A view can't be copied.
 
 ## Catalogs and schemas
 
@@ -235,7 +374,7 @@ table or schema fails: `sq inspect` reads Unity Catalog's `information_schema`, 
 | `TINYINT`, `SMALLINT`, `INT`, `BIGINT`             | `int`      |
 | `FLOAT`, `DOUBLE`                                  | `float`    |
 | `DECIMAL`                                          | `decimal`  |
-| `STRING`, `VARCHAR`, `CHAR`                        | `text`     |
+| `STRING` (with any collation), `VARCHAR`, `CHAR`   | `text`     |
 | `BOOLEAN`                                          | `bool`     |
 | `DATE`                                             | `date`     |
 | `TIMESTAMP`, `TIMESTAMP_NTZ`                       | `datetime` |
@@ -287,6 +426,25 @@ d           ts
 $ sq sql --src @dbx_la "SELECT DATE'2006-02-15' AS d, TIMESTAMP'2006-02-15 04:34:33' AS ts"
 d           ts
 2006-02-15  2006-02-15T04:34:33-08:00
+```
+
+When `sq` writes a date-time value to a `STRING` column, the warehouse writes it as text in the
+session time zone. Here `@dbx_tokyo` is `@sakila_dbx` with `timezone=Asia/Tokyo`:
+
+```shell
+$ sq sql --src @sakila_dbx 'CREATE TABLE rented (rental_id INT, rental_date STRING)'
+0 rows affected
+
+$ sq '@sakila_dbx.rental | order_by(.rental_id) | .[0:1] | .rental_id, .rental_date'
+rental_id  rental_date
+1          2005-05-24T22:53:30Z
+
+$ sq '@sakila_dbx.rental | order_by(.rental_id) | .[0:1] | .rental_id, .rental_date' --insert @dbx_tokyo.rented
+1 row inserted into @dbx_tokyo.rented
+
+$ sq '@sakila_dbx.rented'
+rental_id  rental_date
+1          2005-05-25 07:53:30
 ```
 
 The warehouse normally returns results in Arrow format, and the guarantee for `DATE` values is

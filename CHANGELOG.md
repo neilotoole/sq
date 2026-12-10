@@ -39,17 +39,26 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   command and [`sq sql`](https://sq.io/docs/cmd/sql) already had this flag.
 - 🐥 [#698]: New [driver](https://sq.io/docs/drivers/databricks) for
   [Databricks SQL](https://www.databricks.com/product/databricks-sql) warehouses. The driver is in
-  beta, and is read-only in this release: you can query, join, inspect, diff and export Databricks
-  data, and [`sq sql`](https://sq.io/docs/cmd/sql) runs any statement, but `--insert` into a
-  Databricks table, and [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy), `truncate` and `drop` on
-  one, fail. It connects with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) also
-  accepts a warehouse's connection details as Databricks shows them: the Go driver's DSN, or a
-  JDBC URL.
+  beta. You can query, join, inspect, diff and export Databricks data,
+  [`--insert`](https://sq.io/docs/output#insert) into a Databricks table, and use
+  [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy), `truncate` and `drop` on one, and
+  [`sq sql`](https://sq.io/docs/cmd/sql) runs any statement. Databricks has no transactions for
+  `sq` to use, so a failed `--insert` keeps the rows written before the failure, and the error says
+  how many. Writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns aren't supported. It
+  connects with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) also accepts a
+  warehouse's connection details as Databricks shows them: the Go driver's DSN, or a JDBC URL.
 - [#698]: [`sq driver ls`](https://sq.io/docs/cmd/driver-ls) shows whether each driver is
   read-only, in a new `READ-ONLY` column, and a `read_only` field in JSON and YAML.
 
 ### Changed
 
+- [#698]: A failed `--insert` into ClickHouse or rqlite, which have no real transactions, now says
+  how many rows were written before the failure, as
+  `insert into <table>: N rows written: <cause>`. Neither database rolls those rows back, and the
+  error didn't mention them before. On rqlite, the rows of the failed batch are reported as
+  `in an unconfirmed batch`, since `sq` can't tell whether the server wrote them. When the
+  `--insert` created the destination table, the error also says that the table may have been
+  created by this command.
 - ☢️ [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
   `@sakila_pg.actor | join(.film_actor, .actor_id)`, now comes from the source of the leftmost
   table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
@@ -169,6 +178,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#698]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed on a source whose
+  location holds a [secret](https://sq.io/docs/secrets) placeholder, such as
+  `postgres://alice:${env:PGPASS}@localhost/sakila`, or a password stored with `--store keyring`:
+  it connected with the placeholder instead of the secret. It now resolves the placeholder first,
+  as the other commands do.
 - [#698]: When [`sq add`](https://sq.io/docs/cmd/add) couldn't determine the driver type of an
   `http://` or `https://` location with a password in it, the error showed the password. It's now
   masked, as are such passwords in the log.

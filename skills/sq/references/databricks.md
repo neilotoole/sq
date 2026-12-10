@@ -8,16 +8,38 @@ data). Driver type in `sq driver ls`: **`databricks`**.
 Tested in CI against a serverless SQL warehouse on AWS (Databricks SQL 2026.48), with
 `databricks-sql-go` v1.19.0. Real-Time warehouses aren't supported.
 
-## Beta, and read-only
+## Beta
 
-The Databricks driver is **beta** and **read-only** in this release. `sq driver ls` shows `true` in
-its `READ-ONLY` column (`"read_only": true` in JSON).
+The Databricks driver is **beta**. Queries, joins, `sq inspect`, `sq diff`, every output format,
+`--insert` into a Databricks table, and `sq tbl copy`, `truncate` and `drop` all work. `sq sql`
+sends the statement to the warehouse as is, DDL and DML included.
 
-- **Works:** queries, joins, `sq inspect`, `sq diff`, every output format, and reading Databricks
-  into another source (`sq '@dbx.actor' --insert @pg.actor_copy`).
-- **`sq sql`** sends the statement to the warehouse as is, DDL and DML included.
-- **Fails** with `unsupported operation`, writing nothing: `--insert` into a Databricks table, and
-  `sq tbl copy`, `truncate` and `drop` on one.
+## Writes
+
+- **No transactions.** `--insert` writes in batches; a failed batch leaves the earlier batches in
+  the table. The error says what was written:
+  `insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been created by this command]: <cause>`.
+  An unconfirmed batch may or may not be in the table. `sq` deletes nothing after a failure.
+- **Batches:** up to 10,000 values (rows times columns), split further to stay under the
+  warehouse's 1,048,576-character limit on a statement's parameters. One row over the limit fails
+  with `row <n> exceeds the server's parameter size limit`.
+- **Tables `--insert` creates** are typed by kind: `text`, `time`, `uuid`, `null` and `unknown` as
+  `STRING`; `int` `BIGINT`; `float` `DOUBLE`; `decimal` `DECIMAL(38,9)`; `bool` `BOOLEAN`;
+  `datetime` `TIMESTAMP_NTZ`; `date` `DATE`; `bytes` `BINARY`. No constraints, defaults, table
+  properties or column mapping, so the warehouse won't rename their columns. To keep native types,
+  create the table first (e.g. `sq tbl copy --data=false`).
+- **Values:** writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns are refused (write JSON
+  text to a `STRING` column instead). A `DECIMAL` that doesn't fit after rounding half up to the
+  column's scale is refused. `BINARY` takes bytes or text. NULL stays NULL (never a zero value), so
+  a NULL in a `NOT NULL` column is the warehouse's error. A date-time into a `STRING` column is
+  written in the session `timezone`. `ansi_mode=true` is always set, so a failed cast is an error.
+- **`sq tbl copy`** uses `CREATE TABLE ... LIKE` (types, `NOT NULL`, comments, constraints,
+  defaults, table properties, column mapping, identity columns with their counter), then
+  `INSERT ... SELECT`; if the `INSERT` fails, it drops the copy. Copying rows into a
+  `GENERATED ALWAYS AS IDENTITY` column fails. Views can't be copied.
+- **`sq tbl truncate`** prints no count: Databricks doesn't report one.
+- `sq` never enables table features: adding a `TIMESTAMP_NTZ` column needs the table to have the
+  `timestampNtz` feature already.
 
 ## Add a source
 
@@ -63,8 +85,8 @@ connects to verify the source (starting a stopped warehouse); `--skip-verify` sk
   `--src.schema catalog.schema` overrides for one command. `sq inspect --catalogs` and
   `--schemata` list them. Table names are stored lowercase.
 - **`hive_metastore`:** listing and queries work; inspecting a table or schema fails.
-- **Types:** `ARRAY`, `MAP`, `STRUCT` and `VARIANT` read as JSON text; `INTERVAL` as text;
-  `DECIMAL` as `decimal`; `TIMESTAMP` and `TIMESTAMP_NTZ` as `datetime`.
+- **Types:** `ARRAY`, `MAP`, `STRUCT` and `VARIANT` read as JSON text; `INTERVAL` and collated
+  `STRING` as text; `DECIMAL` as `decimal`; `TIMESTAMP` and `TIMESTAMP_NTZ` as `datetime`.
 - **`timezone`** (default UTC) sets how `TIMESTAMP` values are returned. `DATE` and
   `TIMESTAMP_NTZ` read back as stored.
 - **Row counts:** Delta tables only. Views and other tables show an empty `ROWS` cell (`-1` in JSON

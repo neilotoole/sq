@@ -7,7 +7,7 @@ sqlserver   Microsoft SQL Server                   false         false      http
 mysql       MySQL                                  false         false      https://github.com/go-sql-driver/mysql
 clickhouse  ClickHouse                             false         false      https://github.com/ClickHouse/clickhouse-go
 oracle      Oracle                                 false         false      https://github.com/sijms/go-ora
-databricks  Databricks SQL                         false         true       https://github.com/databricks/databricks-sql-go
+databricks  Databricks SQL                         false         false      https://github.com/databricks/databricks-sql-go
 csv         Comma-Separated Values                 false         false      https://en.wikipedia.org/wiki/Comma-separated_values
 tsv         Tab-Separated Values                   false         false      https://en.wikipedia.org/wiki/Tab-separated_values
 json        JSON                                   false         false      https://en.wikipedia.org/wiki/JSON

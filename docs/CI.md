@@ -415,8 +415,9 @@ against a real workspace instead, using the fixture in
   [`scripts/assert-go-test-leaves.sh`](../scripts/assert-go-test-leaves.sh) reads the JSON and
   fails unless named leaf tests report `pass`: `drivers/databricks:TestDriverSmoke`, a live SLQ
   join with `@sakila_dbx` as origin and destination (`cli`),
-  `libsq/driver:TestGrip_SourceMetadata/@sakila_dbx` and `cli:TestCmdTblCopy/@sakila_dbx`. It
-  prints only test names and actions, never test output, since that can contain secrets.
+  `libsq/driver:TestGrip_SourceMetadata/@sakila_dbx`, `cli:TestCmdTblCopy/@sakila_dbx`, and an
+  `--insert` from `@sakila_dbx` into `@sakila_dbx` (`cli`). It prints only test names and
+  actions, never test output, since that can contain secrets.
 - **Release gate:** `db-release-databricks` in `main.yml` runs on a `v*` tag and joins `db-release`
   in the `needs` of `publish` and `docker-publish`, so a broken Databricks driver holds a release.
 - **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, sq's `databricks://` location

@@ -150,7 +150,8 @@ jobs:
             drivers/databricks:TestDriverSmoke \
             'cli:TestCmdSLQ_Join_cross_source/origin_@sakila_dbx/dest_@sakila_dbx' \
             'libsq/driver:TestGrip_SourceMetadata/@sakila_dbx' \
-            'cli:TestCmdTblCopy/@sakila_dbx' || arc=$?
+            'cli:TestCmdTblCopy/@sakila_dbx' \
+            'cli:TestCmdSLQ_Insert/origin_@sakila_dbx/dest_@sakila_dbx' || arc=$?
           if [ "$rc" -ne 0 ]; then echo "::error::go test exited $rc"; fi
           if [ "$arc" -ne 0 ]; then echo "::error::a named leaf test did not pass"; fi
           [ "$rc" -eq 0 ] && [ "$arc" -eq 0 ]

@@ -418,18 +418,18 @@ func TestRoundTrip_TblCommands(t *testing.T) {
 	require.Equal(t, "Copied table: "+rtHandle+".tc --> "+rtHandle+".tc2 (3 rows copied)\n", tr.Out.String())
 	rows, err := db.QueryContext(ctx, "SELECT id, name FROM tc2 ORDER BY id")
 	require.NoError(t, dbxfixture.Redact(err))
+	defer func() { _ = rows.Close() }()
 	var got []string
 	for rows.Next() {
 		var id int32
 		var name sql.NullString
-		require.NoError(t, rows.Scan(&id, &name))
+		require.NoError(t, dbxfixture.Redact(rows.Scan(&id, &name)))
 		if !name.Valid {
 			name.String = "NULL"
 		}
 		got = append(got, fmt.Sprintf("%d:%s", id, name.String))
 	}
 	require.NoError(t, dbxfixture.Redact(rows.Err()))
-	require.NoError(t, rows.Close())
 	require.Equal(t, []string{"1:a", "2:b", "3:NULL"}, got)
 
 	tr = testrun.New(ctx, t, tr)
