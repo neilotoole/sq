@@ -1043,18 +1043,69 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 
 // TestDiff_Data_StableRead_ClickHouse_TypesDiffer verifies that a data diff of
 // two keyless ClickHouse tables that hold the same rows reports no differences
-// when a column has a different type in each table, one that reads the same
-// values but sorts them differently (sq#1598). ClickHouse sorts the Enum8
-// column by its numbers, so "b" comes before "a", but sorts the String column
-// "a" first. The diff leaves the column out of both orders, and orders by id.
+// when a column has a different type in each table (sq#1598). Each row is its
+// own part, inserted in the opposite order in the right table.
+//
+// In the enum cases, ClickHouse sorts the Enum8 column by its numbers, so "b"
+// comes before "a", but sorts the String column "a" first, so the diff orders
+// by v last, after id. In the other cases, both types sort the same values in
+// the same order, so the diff still orders by the column: the rows tie on the
+// other column, and would otherwise come out in any order.
 func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 	testCases := []struct {
 		name string
+		// left and right are the column definitions of the two tables.
+		left, right string
 		// orderBy is the ORDER BY clause of both tables.
 		orderBy string
+		// rows are inserted into the left table in this order, and into the
+		// right table in the reverse order.
+		rows []string
 	}{
-		{name: "no_sorting_key", orderBy: "tuple()"},
-		{name: "in_sorting_key", orderBy: "(v, id)"},
+		{
+			name:    "enum_no_sorting_key",
+			left:    "v Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:   "v String, id UInt32",
+			orderBy: "tuple()",
+			rows:    []string{"('a', 1)", "('b', 2)"},
+		},
+		{
+			name:    "enum_in_sorting_key",
+			left:    "v Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:   "v String, id UInt32",
+			orderBy: "(v, id)",
+			rows:    []string{"('a', 1)", "('b', 2)"},
+		},
+		{
+			name:    "nullable",
+			left:    "v String, id UInt32",
+			right:   "v Nullable(String), id UInt32",
+			orderBy: "tuple()",
+			rows:    []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+		},
+		{
+			name:    "low_cardinality",
+			left:    "v String, id UInt32",
+			right:   "v LowCardinality(String), id UInt32",
+			orderBy: "tuple()",
+			rows:    []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+		},
+		{
+			// sq reads both as the same text, but the types don't share a
+			// SortType, so the diff orders by v last, which here is first.
+			name:    "fixed_string_only_column",
+			left:    "v String",
+			right:   "v FixedString(1)",
+			orderBy: "tuple()",
+			rows:    []string{"('a')", "('b')", "('c')", "('d')", "('e')"},
+		},
+		{
+			name:    "int_widths_in_sorting_key",
+			left:    "v String, id UInt32",
+			right:   "v String, id UInt64",
+			orderBy: "id",
+			rows:    []string{"('x', 1)", "('x', 2)", "('x', 3)"},
+		},
 	}
 
 	th := testh.New(t)
@@ -1064,14 +1115,13 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			left := stringz.UniqTableName("sq1598_left")
 			right := stringz.UniqTableName("sq1598_right")
-			for tbl, vType := range map[string]string{left: "Enum8('b' = 1, 'a' = 2)", right: "String"} {
-				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (v "+vType+", id UInt32) ENGINE = MergeTree ORDER BY "+
-					tc.orderBy)
+			for tbl, cols := range map[string]string{left: tc.left, right: tc.right} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = MergeTree ORDER BY "+tc.orderBy)
 				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
-				// Each insert is its own part.
-				for _, row := range []string{"('a', 1)", "('b', 2)"} {
-					th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES "+row)
-				}
+			}
+			for i, row := range tc.rows {
+				th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
+				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+tc.rows[len(tc.rows)-1-i])
 			}
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)

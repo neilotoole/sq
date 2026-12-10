@@ -340,7 +340,7 @@ SQL drivers must return a properly configured `dialect.Dialect` from the
   pairs the rows of keyless tables by position, so it needs a repeatable order.
   PostgreSQL sets `TxStmts` (`SET LOCAL synchronize_seqscans = off` and
   `SET LOCAL max_parallel_workers_per_gather = 0`), and
-  ClickHouse sets `OrderByColumns` and `Unsortable`. See
+  ClickHouse sets `OrderByColumns`, `Unsortable` and `SortType`. See
   [#1598](https://github.com/neilotoole/sq/issues/1598).
 
 See the

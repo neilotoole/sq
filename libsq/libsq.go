@@ -66,8 +66,9 @@ type QueryContext struct {
 	// transaction before the query, which then runs in the same transaction.
 	// sq doesn't make the transaction read-only, so that the query can do
 	// what it could do outside a transaction, and rolls it back after the
-	// query. Unlike PreExecStmts, which come from rendering the query,
-	// TxStmts are set by the caller. For example, sq diff sets them from
+	// query, which also undoes any write the query made. Unlike
+	// PreExecStmts, which come from rendering the query, TxStmts are set by
+	// the caller. For example, sq diff sets them from
 	// dialect.StableRead.TxStmts.
 	TxStmts []string
 

@@ -127,6 +127,17 @@ type StableRead struct {
 	// can be ordered.
 	Unsortable func(colType string) bool
 
+	// SortType returns the type that a column of the given database type, as
+	// reported in metadata.Column.ColumnType, sorts like: two columns whose
+	// types give the same SortType sort the same values in the same order.
+	// For example, ClickHouse sorts a Nullable(String) column's values as it
+	// does a String column's. A caller that reads two tables in the same
+	// order uses it to tell whether a column whose type differs between the
+	// two still sorts the same way in both. It applies only when
+	// OrderByColumns is true. Nil means that each type sorts only like
+	// itself.
+	SortType func(colType string) string
+
 	// TxStmts are statements to execute in a transaction before the query,
 	// which then runs in the same transaction. They must be scoped to the
 	// transaction (for example, SET LOCAL on PostgreSQL), so that the setting

@@ -238,6 +238,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		StableRead: dialect.StableRead{
 			OrderByColumns: true,
 			Unsortable:     unsortableType,
+			SortType:       sortType,
 		},
 	}
 }
@@ -284,9 +285,7 @@ func unsortableType(colType string) bool {
 			continue
 		}
 
-		isIdent := c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-			(c >= '0' && c <= '9')
-		if isIdent {
+		if isIdentByte(c) {
 			if start < 0 {
 				start = i
 			}
@@ -305,6 +304,96 @@ func unsortableType(colType string) bool {
 		}
 	}
 	return false
+}
+
+// sortWrappers are the ClickHouse type wrappers that don't change how the
+// wrapped type sorts its values: Nullable adds NULL, which sorts after every
+// value, and LowCardinality changes only how the values are stored.
+var sortWrappers = map[string]struct{}{
+	"LowCardinality": {},
+	"Nullable":       {},
+}
+
+// sortTypeClasses maps a ClickHouse type name to the name of the types that
+// sort its values in the same order. Every integer type sorts by numeric
+// value, and so does every floating-point type.
+var sortTypeClasses = map[string]string{
+	"Int8": "Int", "Int16": "Int", "Int32": "Int", "Int64": "Int", "Int128": "Int", "Int256": "Int",
+	"UInt8": "Int", "UInt16": "Int", "UInt32": "Int", "UInt64": "Int", "UInt128": "Int", "UInt256": "Int",
+	"BFloat16": "Float", "Float32": "Float", "Float64": "Float",
+}
+
+// sortType returns the type that a column of ClickHouse type colType, as in
+// system.columns.type, sorts like, so that two types that sort the same
+// values in the same order give the same result. It drops the sortWrappers,
+// at any depth, and renames each type in sortTypeClasses to its class, so
+// "Array(Nullable(UInt32))" gives "Array(Int)". Quoted literals, such as Enum
+// labels, are kept as they are. It implements dialect.StableRead.SortType.
+//
+// Any other two types that differ are taken to sort differently. Some do:
+// ClickHouse sorts an Enum by its numbers rather than its labels, and a UUID
+// by its two 64-bit halves, so neither sorts like a String holding the same
+// text, which is how sq reads them.
+func sortType(colType string) string {
+	var sb strings.Builder
+	// drops records, for each open parenthesis, whether its closing
+	// parenthesis is dropped too, because it closes a wrapper.
+	var drops []bool
+	for i := 0; i < len(colType); {
+		c := colType[i]
+		switch {
+		case c == '\'':
+			// Copy the quoted literal as it is.
+			j := i + 1
+			for j < len(colType) && colType[j] != '\'' {
+				if colType[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			j = min(j+1, len(colType))
+			sb.WriteString(colType[i:j])
+			i = j
+		case isIdentByte(c):
+			j := i
+			for j < len(colType) && isIdentByte(colType[j]) {
+				j++
+			}
+			name := colType[i:j]
+			if _, ok := sortWrappers[name]; ok && j < len(colType) && colType[j] == '(' {
+				drops = append(drops, true)
+				i = j + 1
+				continue
+			}
+			if class, ok := sortTypeClasses[name]; ok {
+				name = class
+			}
+			sb.WriteString(name)
+			i = j
+		case c == '(':
+			drops = append(drops, false)
+			sb.WriteByte(c)
+			i++
+		case c == ')':
+			var drop bool
+			if n := len(drops); n > 0 {
+				drop, drops = drops[n-1], drops[:n-1]
+			}
+			if !drop {
+				sb.WriteByte(c)
+			}
+			i++
+		default:
+			sb.WriteByte(c)
+			i++
+		}
+	}
+	return sb.String()
+}
+
+// isIdentByte reports whether c can appear in a ClickHouse type identifier.
+func isIdentByte(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 // placeholders generates SQL placeholder strings for parameterized queries.

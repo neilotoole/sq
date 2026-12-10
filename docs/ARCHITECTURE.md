@@ -640,8 +640,9 @@ authoritative cross-driver comparison.
 read a table without a usable key in an order that repeats from one read to the next, because it
 pairs such rows by position ([#1598](https://github.com/neilotoole/sq/issues/1598)). PostgreSQL
 sets `TxStmts` to turn off `synchronize_seqscans` and parallel scans for the read, and ClickHouse
-sets `OrderByColumns` and `Unsortable`, because it reads a table's parts in parallel. A new driver
-whose plain table read can come back in a different order (parallel or shared scans) must set it.
+sets `OrderByColumns`, `Unsortable` and `SortType`, because it reads a table's parts in parallel.
+A new driver whose plain table read can come back in a different order (parallel or shared scans)
+must set it.
 See the [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
 Three fields are set by exactly one driver each. They are easy to miss when adding a driver:

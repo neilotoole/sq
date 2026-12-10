@@ -65,20 +65,21 @@ func ascTerms(cols []string) []orderTerm {
 // the two sort orders share at their start. Two tables with different sort
 // orders share none, and are ordered by all their columns, in column order.
 //
-// If both sides are ordered, a column that the two tables give different types
-// is left out of both orders (see typeMismatches), and so is any later
-// position of the shared sort order.
+// If both sides are ordered, a column whose type sorts differently in the two
+// tables is moved to the end of both orders, and the shared sort order ends
+// before it (see sortMismatches).
 func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1, terms2 []orderTerm) {
 	ordered1 := sr1.OrderByColumns && md1 != nil
 	ordered2 := sr2.OrderByColumns && md2 != nil
 
 	var prefix1, prefix2 []orderTerm
-	var skip map[string]bool
+	var mismatched map[string]bool
+	var late []orderTerm
 	switch {
 	case ordered1 && ordered2:
-		skip = typeMismatches(md1, md2)
+		mismatched, late = sortMismatches(md1, md2, sr1, sr2)
 		prefix1 = commonPrefix(sortPrefix(md1), sortPrefix(md2))
-		if i := slices.IndexFunc(prefix1, func(t orderTerm) bool { return skip[t.col] }); i >= 0 {
+		if i := slices.IndexFunc(prefix1, func(t orderTerm) bool { return mismatched[t.col] }); i >= 0 {
 			prefix1 = prefix1[:i:i]
 		}
 		if len(prefix1) == 0 {
@@ -91,34 +92,57 @@ func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1
 		prefix2 = sortPrefix(md2)
 	}
 
-	return stableOrderTerms(md1, sr1, prefix1, skip), stableOrderTerms(md2, sr2, prefix2, skip)
+	return stableOrderTerms(md1, sr1, prefix1, mismatched, late),
+		stableOrderTerms(md2, sr2, prefix2, mismatched, late)
 }
 
-// typeMismatches returns the names of the columns that md1 and md2 both have,
-// but with a different metadata.Column.ColumnType. The database sorts each
-// side by its own type, but the diff compares the values as sq reads them,
-// and two types can read the same values but sort them differently. For
-// example, ClickHouse sorts an Enum8('b' = 1, 'a' = 2) column by its numbers,
-// so "b" comes before "a", but a String column holding the same labels sorts
-// "a" first, and the same rows wouldn't line up. Such a column is left out of
-// the order on both sides: rows that tie on every other column then come out
-// in any order, which loses no more than a column that can't be sorted at all.
-func typeMismatches(md1, md2 *metadata.Table) map[string]bool {
-	var skip map[string]bool
+// sortMismatches returns the names of the columns that md1 and md2 both have,
+// but whose types sort differently, per sr1.SortType and sr2.SortType (see
+// sortTypeOf). It also returns an ascending term for each of those columns,
+// in md1's column order, that both sides can order by.
+//
+// The database sorts each side by its own type, but the diff compares the
+// values as sq reads them, and two types can read as the same values but sort
+// them differently. For example, ClickHouse sorts an Enum8('b' = 1, 'a' = 2)
+// column by its numbers, so "b" comes before "a", but a String column holding
+// the same labels sorts "a" first. Such a column comes last in both orders, so
+// that it decides the order only of rows that tie on every other column. It
+// still decides theirs, so that each read stays repeatable, even if every
+// column's type differs.
+func sortMismatches(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (mismatched map[string]bool,
+	late []orderTerm,
+) {
 	for _, col1 := range md1.Columns {
 		if col1 == nil {
 			continue
 		}
 		col2 := md2.Column(col1.Name)
-		if col2 == nil || col2.ColumnType == col1.ColumnType {
+		if col2 == nil || sortTypeOf(sr1, col1.ColumnType) == sortTypeOf(sr2, col2.ColumnType) {
 			continue
 		}
-		if skip == nil {
-			skip = map[string]bool{}
+		if mismatched == nil {
+			mismatched = map[string]bool{}
 		}
-		skip[col1.Name] = true
+		mismatched[col1.Name] = true
+		if col1.Name != "" && !col1.Invisible && !col2.Invisible &&
+			!unsortable(sr1, col1.ColumnType) && !unsortable(sr2, col2.ColumnType) {
+			late = append(late, orderTerm{col: col1.Name})
+		}
 	}
-	return skip
+	return mismatched, late
+}
+
+// sortTypeOf returns sr.SortType(colType), or colType if sr.SortType is nil.
+func sortTypeOf(sr dialect.StableRead, colType string) string {
+	if sr.SortType == nil {
+		return colType
+	}
+	return sr.SortType(colType)
+}
+
+// unsortable returns sr.Unsortable(colType), or false if sr.Unsortable is nil.
+func unsortable(sr dialect.StableRead, colType string) bool {
+	return sr.Unsortable != nil && sr.Unsortable(colType)
 }
 
 // sortPrefix returns the leading positions of md's sort order (its
@@ -161,8 +185,8 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 
 // stableOrderTerms returns the order_by terms of a stable read of md, per sr:
 // nil if sr.OrderByColumns is false or md is nil, otherwise prefix, followed
-// by every other column of md, ascending, except those sr.Unsortable reports,
-// and those named in skip.
+// by every other column of md, ascending, except those sr.Unsortable reports
+// and those in mismatched, followed by late.
 //
 // A column that SELECT * doesn't return (metadata.Column.Invisible), such as a
 // ClickHouse EPHEMERAL column, or a MATERIALIZED or ALIAS column by default,
@@ -176,7 +200,7 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 // which SQLite permits, is skipped too, because the SLQ parser rejects the
 // empty selector `.""`.
 func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm,
-	skip map[string]bool,
+	mismatched map[string]bool, late []orderTerm,
 ) []orderTerm {
 	if !sr.OrderByColumns || md == nil {
 		return nil
@@ -184,16 +208,16 @@ func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderT
 
 	terms := slices.Clone(prefix)
 	for _, col := range md.Columns {
-		if col == nil || col.Name == "" || col.Invisible || skip[col.Name] {
+		if col == nil || col.Name == "" || col.Invisible || mismatched[col.Name] {
 			continue
 		}
 		if slices.ContainsFunc(prefix, func(t orderTerm) bool { return t.col == col.Name }) {
 			continue
 		}
-		if sr.Unsortable != nil && sr.Unsortable(col.ColumnType) {
+		if unsortable(sr, col.ColumnType) {
 			continue
 		}
 		terms = append(terms, orderTerm{col: col.Name})
 	}
-	return terms
+	return append(terms, late...)
 }

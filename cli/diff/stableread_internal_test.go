@@ -51,8 +51,10 @@ func TestStableOrderTerms(t *testing.T) {
 		md     *metadata.Table
 		sr     dialect.StableRead
 		prefix []orderTerm
-		skip   map[string]bool
-		want   []orderTerm
+		// mismatched and late are passed through to stableOrderTerms.
+		mismatched map[string]bool
+		late       []orderTerm
+		want       []orderTerm
 	}{
 		{name: "zero_value", md: md, sr: dialect.StableRead{}, want: nil},
 		{
@@ -87,11 +89,12 @@ func TestStableOrderTerms(t *testing.T) {
 			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "pa"}},
 		},
 		{
-			name: "skip_named",
-			md:   md,
-			sr:   dialect.StableRead{OrderByColumns: true},
-			skip: map[string]bool{"name": true, "nope": true},
-			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "pa"}},
+			name:       "mismatched_last",
+			md:         md,
+			sr:         dialect.StableRead{OrderByColumns: true},
+			mismatched: map[string]bool{"id": true, "name": true, "nope": true},
+			late:       []orderTerm{{col: "id"}},
+			want:       []orderTerm{{col: "v"}, {col: "pa"}, {col: "id"}},
 		},
 		{
 			name:   "prefix_unused_without_order_by_columns",
@@ -104,7 +107,7 @@ func TestStableOrderTerms(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, stableOrderTerms(tc.md, tc.sr, tc.prefix, tc.skip))
+			require.Equal(t, tc.want, stableOrderTerms(tc.md, tc.sr, tc.prefix, tc.mismatched, tc.late))
 		})
 	}
 }
@@ -178,6 +181,16 @@ func TestStableOrders(t *testing.T) {
 	}
 	ch := dialect.StableRead{OrderByColumns: true}
 	pg := dialect.StableRead{TxStmts: []string{"SET LOCAL x = 1"}}
+	// chSortType sorts a Nullable type like the type it wraps.
+	chSortType := dialect.StableRead{OrderByColumns: true, SortType: func(colType string) string {
+		if inner, ok := strings.CutPrefix(colType, "Nullable("); ok {
+			return strings.TrimSuffix(inner, ")")
+		}
+		return colType
+	}}
+	chUnsortable := dialect.StableRead{OrderByColumns: true, Unsortable: func(colType string) bool {
+		return strings.HasPrefix(colType, "Variant(")
+	}}
 
 	testCases := []struct {
 		name         string
@@ -243,22 +256,49 @@ func TestStableOrders(t *testing.T) {
 		},
 		{
 			name: "type_differs",
-			md1:  table(nil), md2: retyped(nil, "c", "Enum8('b' = 1, 'a' = 2)"),
+			md1:  table(nil), md2: retyped(nil, "a", "Enum8('b' = 1, 'a' = 2)"),
 			sr1: ch, sr2: ch,
-			want1: []orderTerm{{col: "a"}, {col: "b"}},
-			want2: []orderTerm{{col: "a"}, {col: "b"}},
+			want1: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
+			want2: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
 		},
 		{
 			name: "type_differs_in_key",
 			md1:  table(sortOrder("a", "b", "c")), md2: retyped(sortOrder("a", "b", "c"), "b", "UInt64"),
 			sr1: ch, sr2: ch,
-			want1: []orderTerm{{col: "a"}, {col: "c"}},
-			want2: []orderTerm{{col: "a"}, {col: "c"}},
+			want1: []orderTerm{{col: "a"}, {col: "c"}, {col: "b"}},
+			want2: []orderTerm{{col: "a"}, {col: "c"}, {col: "b"}},
 		},
 		{
 			name: "type_differs_first_in_key",
 			md1:  retyped(sortOrder("a", "b"), "a", "String"), md2: table(sortOrder("a", "b")),
 			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
+			want2: []orderTerm{{col: "b"}, {col: "c"}, {col: "a"}},
+		},
+		{
+			name: "every_type_differs",
+			md1:  table(sortOrder("a")),
+			md2: &metadata.Table{Layout: sortOrder("a"), Columns: []*metadata.Column{
+				{Name: "a", ColumnType: "Int8"},
+				{Name: "b", ColumnType: "Int8"},
+				{Name: "c", ColumnType: "UUID"},
+			}},
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+		},
+		{
+			name: "same_sort_type",
+			md1:  table(sortOrder("a")), md2: retyped(sortOrder("a"), "a", "Nullable(UInt32)"),
+			sr1: chSortType, sr2: chSortType,
+			want1: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "a"}, {col: "b"}, {col: "c"}},
+		},
+		{
+			// A column that one side can't order by is left out of both.
+			name: "type_differs_unsortable",
+			md1:  retyped(nil, "a", "Variant(String, UInt8)"), md2: table(nil),
+			sr1: chUnsortable, sr2: chUnsortable,
 			want1: []orderTerm{{col: "b"}, {col: "c"}},
 			want2: []orderTerm{{col: "b"}, {col: "c"}},
 		},

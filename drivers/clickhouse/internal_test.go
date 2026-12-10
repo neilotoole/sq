@@ -627,6 +627,46 @@ func TestParenListBreak(t *testing.T) {
 // Each case was checked against ClickHouse 26.11 with "SELECT 1 FROM t ORDER BY
 // col": the unsortable types fail with code 44 (ILLEGAL_COLUMN), including when
 // they're nested in another type, and the others succeed.
+func TestSortType(t *testing.T) {
+	testCases := []struct {
+		colType string
+		want    string
+	}{
+		{colType: "String", want: "String"},
+		{colType: "Nullable(String)", want: "String"},
+		{colType: "LowCardinality(String)", want: "String"},
+		{colType: "LowCardinality(Nullable(String))", want: "String"},
+		{colType: "UInt32", want: "Int"},
+		{colType: "Nullable(Int8)", want: "Int"},
+		{colType: "Float32", want: "Float"},
+		{colType: "Array(Nullable(UInt64))", want: "Array(Int)"},
+		{colType: "Map(LowCardinality(String), Nullable(Float64))", want: "Map(String, Float)"},
+		{colType: "Tuple(a Nullable(Int16), b String)", want: "Tuple(a Int, b String)"},
+		{colType: "Decimal(10, 2)", want: "Decimal(10, 2)"},
+		{colType: "DateTime64(3, 'UTC')", want: "DateTime64(3, 'UTC')"},
+		{colType: "UUID", want: "UUID"},
+		// Labels stay as they are, even one that names a wrapper or a type.
+		{colType: "Enum8('b' = 1, 'a' = 2)", want: "Enum8('b' = 1, 'a' = 2)"},
+		{colType: "Enum8('Nullable(' = 1, 'UInt8' = 2)", want: "Enum8('Nullable(' = 1, 'UInt8' = 2)"},
+		{colType: `Enum8('it\'s Nullable(' = 1)`, want: `Enum8('it\'s Nullable(' = 1)`},
+		{colType: "Nullable(Enum8('a' = 1))", want: "Enum8('a' = 1)"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.colType, func(t *testing.T) {
+			require.Equal(t, tc.want, sortType(tc.colType))
+		})
+	}
+
+	sr := (&driveri{}).Dialect().StableRead
+	require.NotNil(t, sr.SortType)
+	require.Equal(t, "String", sr.SortType("Nullable(String)"))
+
+	require.NotEqual(t, sortType("Enum8('b' = 1, 'a' = 2)"), sortType("String"))
+	require.NotEqual(t, sortType("UUID"), sortType("String"))
+	require.NotEqual(t, sortType("Int64"), sortType("Float64"))
+}
+
 func TestUnsortableType(t *testing.T) {
 	testCases := []struct {
 		colType string
