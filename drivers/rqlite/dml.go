@@ -12,9 +12,10 @@ import (
 // WITH clause.
 //
 // This exists because rqlite before v10.9.1 reports rows_affected as
-// SQLite's changes() value, which only INSERT, UPDATE and DELETE update. For
-// SQL text with no DML, the server's count is the row count of the most
-// recent INSERT, UPDATE or DELETE on the server's connection, which may
+// SQLite's changes() value, which INSERT, UPDATE and DELETE set, and other
+// statements leave alone (apart from a virtual table's internal writes). For
+// SQL text with no DML, the server's count is usually the row count of the
+// most recent INSERT, UPDATE or DELETE on the server's connection, which may
 // belong to another client (gh1592, gh1661, rqlite/rqlite#3127). For text
 // with DML, the server's count belongs to the text's last DML statement,
 // which is what SQLite reports.
@@ -136,7 +137,7 @@ func isDMLKeyword(word string) bool {
 // as a no-break space, which SQLite reads as part of the word. Two things in
 // front of SQLite treat it as whitespace. rqlite's SQLite driver
 // (go-sqlite3) trims it from the start of each statement after the first,
-// after which SQLite skips a byte order mark there, so the scan drops one
+// after which SQLite skips byte order marks there, so the scan drops them
 // from the start of a word after a split too. And when rqlite rewrites SQL
 // (as it does for SQL that calls random()), its parser treats it as
 // whitespace at the start of a token, and before rqlite v10.6.0 also inside
@@ -181,7 +182,7 @@ func sqlTokens(sql string) iter.Seq[string] {
 				// SQLite's token is the whole run of word bytes. The scan
 				// splits it into words at Unicode whitespace. A word after a
 				// split can start a statement once go-sqlite3 trims the
-				// whitespace, and SQLite then skips a byte order mark there.
+				// whitespace, and SQLite then skips byte order marks there.
 				j := i + 1
 				for j < len(sql) && isWordByte(sql[j]) {
 					j++

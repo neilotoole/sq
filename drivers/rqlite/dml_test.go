@@ -214,6 +214,11 @@ func TestContainsDML(t *testing.T) {
 		// mark at the start of the statement.
 		{"no-break space and byte order mark after semicolon", "REINDEX;\u00a0\uFEFFINSERT INTO t VALUES (1)", true},
 		{
+			"no-break space and two byte order marks after semicolon",
+			"REINDEX;\u00a0\uFEFF\uFEFFINSERT INTO t VALUES (1)",
+			true,
+		},
+		{
 			"no-break space and byte order mark before create trigger",
 			"REINDEX;\u00a0\uFEFFCREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT 1; INSERT INTO u VALUES (1); END",
 			false,
@@ -289,6 +294,7 @@ func TestSQLTokens(t *testing.T) {
 		{"dollar after unicode whitespace at start", "\u00a0$p(x)", []string{"$P", "(", "X", ")"}},
 		{"unicode whitespace only", "\u00a0\u3000", nil},
 		{"byte order mark after unicode whitespace", "a\u00a0\uFEFFb\u00a0\uFEFF", []string{"A", "B"}},
+		{"byte order marks after unicode whitespace", "a\u00a0\uFEFF\uFEFFb", []string{"A", "B"}},
 		{"stops at nul", "a\x00b", []string{"A"}},
 	}
 

@@ -45,8 +45,8 @@ var _ gorqliteWriter = (*gorqlite.Connection)(nil)
 // Returns the raw []WriteResult so callers can extract the
 // per-statement RowsAffected / LastInsertID they actually trust.
 // Be aware that rqlite before v10.9.1 reports rows_affected as the
-// underlying SQLite changes() value, which is the row count of the most
-// recent INSERT, UPDATE or DELETE, and is therefore stale for any other
+// underlying SQLite changes() value, which is usually the row count of the
+// most recent INSERT, UPDATE or DELETE, and is therefore stale for any other
 // statement in a batch (gh1661). Pick the index of the statement whose
 // count is meaningful (typically the last DML).
 //
