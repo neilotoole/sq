@@ -118,7 +118,7 @@ Detection fails on a CSV or TSV with only one or two columns; name the driver wi
 `--ingest.driver`:
 
 ```shell
-cat people.csv | sq --ingest.driver=csv '.data | .name, .email'
+cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'
 cat data.xlsx | sq '.sheet1 | .[0:10]'
 ```
 

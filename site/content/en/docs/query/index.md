@@ -115,7 +115,8 @@ $ sq --src @sakila_pg --src.schema inventory.public '.products'
 
 Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
 [`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON, JSONA or JSONL
-document has a single table, `.data`. An Excel workbook has one table per sheet that has data.
+document has a single table, `.data`. An Excel workbook has one table per sheet that has data, and a
+SQLite or DuckDB database file keeps its own tables.
 
 ```shell
 $ cat actor.csv | sq '@stdin.data | .first_name, .last_name | .[0:3]'
@@ -796,7 +797,7 @@ $ sq '.actor
 joined with a table in `@sakila/pg12`:
 
 ```shell
-$ cat actor.csv | sq '@stdin.data | join(@sakila/pg12.film_actor, .actor_id) | .first_name, .last_name, .film_id | .[0:3]'
+$ cat actor.csv | sq '@stdin.data | join(@sakila/pg12.film_actor, .actor_id) | order_by(.data.actor_id, .film_id) | .first_name, .last_name, .film_id | .[0:3]'
 first_name  last_name  film_id
 PENELOPE    GUINESS    1
 PENELOPE    GUINESS    23
