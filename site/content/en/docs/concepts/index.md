@@ -171,8 +171,11 @@ Here's what the hierarchy looks like for Postgres ([credit](https://stackoverflo
 
 ![Hierarchy](db-hierarchy.png)
 
-Oracle doesn't map cleanly onto this hierarchy: it has an extra level between the cluster and the
-catalog. See the [Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
+Oracle doesn't map cleanly onto this hierarchy: the server runs a container database, which holds
+the pluggable databases that act as catalogs. See the
+[Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
+
+<a name="catalog-schema-support"></a>
 
 Each of the `sq` DB driver implementations supports the concept of a schema in some way, but some
 drivers don't support the catalog mechanism. See the

@@ -55,7 +55,7 @@ names.
 | -------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | [Postgres](/docs/drivers/postgres)     | `public`             | Database                                                                                                                      | Yes             |
 | [SQL Server](/docs/drivers/sqlserver)  | `dbo`                | Database                                                                                                                      | Yes             |
-| [DuckDB](/docs/drivers/duckdb)         | `main`               | Database file                                                                                                                 | No              |
+| [DuckDB](/docs/drivers/duckdb)         | `main`               | Database (the file, or `memory`)                                                                                              | No              |
 | [Oracle](/docs/drivers/oracle)         | Connected user       | Pluggable database ([details](/docs/drivers/oracle#schema-and-catalog))                                                       | No              |
 | [ClickHouse](/docs/drivers/clickhouse) | `default`            | Same as schema: a database                                                                                                    | N/A             |
 | [MySQL](/docs/drivers/mysql)           | Connection-dependent | [None](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html): always `def` | N/A             |

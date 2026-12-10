@@ -74,19 +74,19 @@ Oracle URL location for `sq add`.
 ### Schema and catalog
 
 Oracle doesn't map cleanly onto the [catalog and schema](/docs/concepts#schema--catalog)
-hierarchy. Oracle 12c and later adds a level between the database server and the catalog: a
-_container database_ (CDB) holds one or more _pluggable databases_ (PDBs), and each PDB has its own
-users, schemas and tables. In `sq`:
+hierarchy. In Oracle 12c and later, the database server runs a _container database_ (CDB), which
+holds one or more _pluggable databases_ (PDBs). Each PDB has its own users, schemas and tables. In
+`sq`:
 
 - **Catalog**: the PDB that the source connects to. `catalog()` returns its name,
   `SYS_CONTEXT('USERENV', 'DB_NAME')`. `sq inspect --catalogs` lists it as the only catalog, and
-  `sq inspect --schemata` reports it as the catalog of each schema. The CDB is at the level of the
-  database server, which `sq` doesn't concern itself with. In a non-CDB database (supported up to
+  `sq inspect --schemata` reports it as the catalog of each schema. The CDB is part of the database
+  server, which `sq` doesn't concern itself with. In a non-CDB database (supported up to
   19c), the catalog is the database itself.
 - **Schema**: an Oracle user. Each user owns one schema, with the same name. In `sq`, `schema()`
   returns the current Oracle schema (the connected user). `sq` can list schemas from `ALL_USERS`,
-  but `CREATE SCHEMA` and `DROP SCHEMA` are not Oracle operations; create or drop Oracle users
-  instead.
+  but can't create or drop them: in Oracle, a schema is created with `CREATE USER` and dropped with
+  `DROP USER`.
 
 Oracle SQL can't qualify a table name with a catalog, and an ordinary user can't switch PDB within a
 session. To work with another PDB, add a source whose URL names that PDB's service. The service name
