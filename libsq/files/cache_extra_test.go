@@ -64,21 +64,13 @@ func TestFiles_CacheDirFor(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, dir)
 
-	// The stdin cache dir is the same on every call to one Files, because
-	// ingest locks the dir and then writes the cache DB into it, but is
-	// unique to that Files.
+	// Stdin handle gets a unique suffix each time.
 	stdinSrc := &source.Source{Handle: source.StdinHandle, Type: drivertype.CSV, Location: source.StdinHandle}
 	d1, err := fs.CacheDirFor(stdinSrc)
 	require.NoError(t, err)
 	d2, err := fs.CacheDirFor(stdinSrc)
 	require.NoError(t, err)
-	require.Equal(t, d1, d2, "stdin cache dir must be stable for one Files")
-
-	_, fs2 := newTestFiles(t)
-	d3, err := fs2.CacheDirFor(stdinSrc)
-	require.NoError(t, err)
-	require.NotEqual(t, filepath.Base(filepath.Dir(d1)), filepath.Base(filepath.Dir(d3)),
-		"stdin cache dir must be unique to each Files")
+	require.NotEqual(t, d1, d2, "stdin cache dir must be unique each call")
 
 	// Invalid handle returns an error.
 	badSrc := &source.Source{Handle: "not-a-handle", Type: drivertype.CSV, Location: "/tmp/a.csv"}

@@ -216,10 +216,33 @@ func PruneEmptyDirTree(ctx context.Context, dir string) (count int, err error) {
 	return count, err
 }
 
-// pruneBeforeRemoveHook, if non-nil, is called by doPruneEmptyDirTree just
-// before it removes a dir. Tests use it to force a race; it is always nil
-// otherwise.
-var pruneBeforeRemoveHook func(dir string)
+// pruneDir removes dir, which was empty when it was read. It returns n=1 if
+// it removed dir, and gone=true if dir no longer exists, whether or not
+// pruneDir removed it.
+//
+// It uses os.Remove, not os.RemoveAll: something may have been created in dir
+// since it was read, such as a lock file that another process now holds.
+// os.Remove fails on a non-empty dir, and that failure is fine: the dir is
+// simply not pruned. If dir is empty again by the time the failure is
+// checked, the remove is tried once more.
+func pruneDir(dir string) (n int, gone bool, err error) {
+	for range 2 {
+		if err = pruneRemoveFn(dir); err == nil {
+			return 1, true, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, true, nil
+		}
+		if entries, errRead := os.ReadDir(dir); errRead == nil && len(entries) > 0 {
+			return 0, false, nil
+		}
+	}
+	return 0, false, errz.Err(err)
+}
+
+// pruneRemoveFn removes a dir for doPruneEmptyDirTree. Tests replace it to
+// force a race.
+var pruneRemoveFn = os.Remove
 
 // doPruneEmptyDirTree implements [PruneEmptyDirTree] via a single post-order
 // pass. It returns the number of dirs removed in the subtree rooted at dir, and
@@ -278,24 +301,12 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 	// dir is now empty iff every child removed itself (or it had no children).
 	// Prune it too, unless it's the root, which is never removed.
 	if !isRoot && allChildrenRemoved {
-		if pruneBeforeRemoveHook != nil {
-			pruneBeforeRemoveHook(dir)
-		}
-
-		// os.Remove, not os.RemoveAll: dir was empty when it was read, but
-		// something may have been created in it since, such as a lock file
-		// that another process now holds. os.Remove fails on a non-empty
-		// dir, and that failure is fine: the dir is simply not pruned.
-		if err = os.Remove(dir); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return count, true, nil
-			}
-			if entries, errRead := os.ReadDir(dir); errRead == nil && len(entries) > 0 {
-				return count, false, nil
-			}
-			return count, false, errz.Err(err)
-		}
-		return count + 1, true, nil
+		var (
+			n    int
+			gone bool
+		)
+		n, gone, err = pruneDir(dir)
+		return count + n, gone, err
 	}
 
 	return count, false, nil

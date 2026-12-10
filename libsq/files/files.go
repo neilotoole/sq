@@ -73,11 +73,6 @@ type Files struct {
 	cacheDir string
 	tempDir  string
 
-	// stdinCacheSuffix is appended to the stdin handle to make the cache
-	// dir for stdin (see CacheDirFor). It is chosen once per Files, so that
-	// the cache lock and the cache DB of a stdin ingest are in the same dir.
-	stdinCacheSuffix string
-
 	// detectFns is the set of functions that can detect
 	// the type of a file.
 	detectFns []TypeDetectFunc
@@ -107,16 +102,15 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 	}
 
 	fs := &Files{
-		log:              lg.FromContext(ctx),
-		optRegistry:      optReg,
-		cacheDir:         cacheDir,
-		tempDir:          tmpDir,
-		stdinCacheSuffix: stringz.UniqN(32),
-		cfgLockFn:        cfgLock,
-		clnup:            cleanup.New(),
-		downloaders:      map[string]*downloader.Downloader{},
-		downloadedFiles:  map[string]string{},
-		streams:          map[string]*streamcache.Stream{},
+		log:             lg.FromContext(ctx),
+		optRegistry:     optReg,
+		cacheDir:        cacheDir,
+		tempDir:         tmpDir,
+		cfgLockFn:       cfgLock,
+		clnup:           cleanup.New(),
+		downloaders:     map[string]*downloader.Downloader{},
+		downloadedFiles: map[string]string{},
+		streams:         map[string]*streamcache.Stream{},
 	}
 
 	var err error

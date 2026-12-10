@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,7 +172,7 @@ func TestFiles_CacheClearAll_BlockedByLockHolder(t *testing.T) {
 func TestFiles_CacheClearAll_TimeoutIsOverall(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 
-	const n = 4
+	const n = 8
 	const timeout = 300 * time.Millisecond
 	for i := range n {
 		leafDir := filepath.Join(fs.CacheDir(), "sources", "h"+strconv.Itoa(i), "1234abcd")
@@ -207,25 +207,37 @@ func TestFiles_CacheClearAll_WaitsForLockHolder(t *testing.T) {
 	require.NoError(t, err)
 	populateLeaf(t, leafDir)
 
-	// The holder checks, just before releasing the lock, that the leaf's
-	// cache is still there: the clear must not have deleted it while the
-	// lock was held.
 	release := lockfiletest.Hold(t, filepath.Join(leafDir, "pid.lock"))
-	var released, intactAtRelease atomic.Bool
-	timer := time.AfterFunc(200*time.Millisecond, func() {
-		intactAtRelease.Store(ioz.FileAccessible(cacheDB))
-		released.Store(true)
-		release()
-	})
-	t.Cleanup(func() { timer.Stop() })
 
 	ctx = options.NewContext(ctx, options.Options{
 		files.OptCacheLockTimeout.Key(): "1m",
 	})
 
-	require.NoError(t, fs.CacheClearAll(ctx))
-	require.True(t, released.Load(), "the clear must not return before the lock is released")
-	require.True(t, intactAtRelease.Load(), "the leaf's cache must be intact while its lock is held")
+	errCh := make(chan error, 1)
+	go func() { errCh <- fs.CacheClearAll(ctx) }()
+
+	// The clear holds the lock of each of a dir's ancestors while it clears
+	// the dir. Once it holds the lock of the leaf's parent, it is waiting
+	// for the leaf's lock, which only this test can release.
+	parentLock := filepath.Join(filepath.Dir(leafDir), "pid.lock")
+	require.Eventually(t, func() bool { return lockfiletest.Held(t, parentLock) },
+		30*time.Second, 10*time.Millisecond, "the clear must reach the locked leaf")
+	require.True(t, ioz.FileAccessible(cacheDB),
+		"the leaf's cache must be intact while its lock is held")
+	select {
+	case err = <-errCh:
+		require.Fail(t, "the clear must not return while a leaf's lock is held", "err: %v", err)
+	default:
+	}
+
+	release()
+	select {
+	case err = <-errCh:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		require.Fail(t, "the clear did not return after the lock was released")
+	}
+
 	require.False(t, ioz.FileAccessible(cacheDB))
 	entries, err := os.ReadDir(fs.CacheDir())
 	require.NoError(t, err)
@@ -283,4 +295,75 @@ func TestFiles_CacheClearAll_SymlinkNotFollowed(t *testing.T) {
 	entries, err := os.ReadDir(fs.CacheDir())
 	require.NoError(t, err)
 	require.Empty(t, entries, "cache dir empty after clear")
+}
+
+// TestFiles_CacheClearAll_Canceled verifies that a clear waiting for a lock
+// returns promptly when its context is canceled, reporting the cancellation
+// once, however deep the dir it was waiting on.
+func TestFiles_CacheClearAll_Canceled(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+
+	leafDir := filepath.Join(fs.CacheDir(), "sources", "a", "b", "c", "1234abcd")
+	populateLeaf(t, leafDir)
+	populateLeaf(t, filepath.Join(fs.CacheDir(), "sources", "z", "1234abcd"))
+	lockfiletest.Hold(t, filepath.Join(leafDir, "pid.lock"))
+
+	ctx = options.NewContext(ctx, options.Options{
+		files.OptCacheLockTimeout.Key(): "1m",
+	})
+	ctx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(100*time.Millisecond, cancel)
+	t.Cleanup(func() { timer.Stop(); cancel() })
+
+	start := time.Now()
+	err := fs.CacheClearAll(ctx)
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Less(t, time.Since(start), 30*time.Second)
+	require.Equal(t, 1, strings.Count(err.Error(), context.Canceled.Error()),
+		"the cancellation must be reported once: %v", err)
+
+	// A clear whose context is already canceled does nothing.
+	other := populateLeaf(t, filepath.Join(fs.CacheDir(), "sources", "y", "1234abcd"))
+	err = fs.CacheClearAll(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, ioz.FileAccessible(other))
+}
+
+// TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf verifies that
+// clearing a source's cache still clears its other leaves when one leaf's
+// lock is held, and waits the lock timeout once, not once per locked leaf.
+func TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+
+	src := &source.Source{Handle: "@prod", Type: drivertype.CSV, Location: "/tmp/a.csv"}
+	handleDir := filepath.Join(fs.CacheDir(), "sources", "prod")
+
+	const n = 8
+	const timeout = 300 * time.Millisecond
+	var lockedDBs []string
+	for i := range n {
+		leafDir := filepath.Join(handleDir, "b"+strconv.Itoa(i))
+		lockedDBs = append(lockedDBs, populateLeaf(t, leafDir))
+		lockfiletest.Hold(t, filepath.Join(leafDir, "pid.lock"))
+	}
+	before := populateLeaf(t, filepath.Join(handleDir, "a0000000"))
+	after := populateLeaf(t, filepath.Join(handleDir, "c0000000"))
+
+	ctx = options.NewContext(ctx, options.Options{
+		files.OptCacheLockTimeout.Key(): timeout.String(),
+	})
+
+	start := time.Now()
+	err := fs.CacheClearSourceAll(ctx, src, []string{src.Handle})
+	elapsed := time.Since(start)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "locked by other process")
+	require.Less(t, elapsed, timeout*n/2,
+		"the clear must not wait the lock timeout once per locked leaf")
+	for _, db := range lockedDBs {
+		require.True(t, ioz.FileAccessible(db), "a locked leaf must be untouched")
+	}
+	require.False(t, ioz.FileAccessible(before), "a leaf before the locked ones must be cleared")
+	require.False(t, ioz.FileAccessible(after), "a leaf after the locked ones must be cleared")
 }

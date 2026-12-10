@@ -1,8 +1,10 @@
 package ioz
 
-// SetPruneBeforeRemoveHook sets a func that PruneEmptyDirTree calls just
-// before it removes a dir, and returns a func that clears it.
-func SetPruneBeforeRemoveHook(fn func(dir string)) (restore func()) {
-	pruneBeforeRemoveHook = fn
-	return func() { pruneBeforeRemoveHook = nil }
+import "os"
+
+// SetPruneRemoveFn sets the func that PruneEmptyDirTree uses to remove a dir,
+// and returns a func that restores the default.
+func SetPruneRemoveFn(fn func(dir string) error) (restore func()) {
+	pruneRemoveFn = fn
+	return func() { pruneRemoveFn = os.Remove }
 }

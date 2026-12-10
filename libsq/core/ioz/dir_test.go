@@ -2,6 +2,7 @@ package ioz_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -265,16 +266,61 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		require.NoError(t, os.MkdirAll(leaf, 0o700))
 		lockFile := filepath.Join(leaf, "pid.lock")
 
-		t.Cleanup(ioz.SetPruneBeforeRemoveHook(func(dir string) {
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
 			if dir == leaf {
 				require.NoError(t, os.WriteFile(lockFile, nil, 0o600))
 			}
+			return os.Remove(dir)
 		}))
 
 		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
 		require.NoError(t, err)
 		require.Equal(t, 0, count)
 		require.True(t, ioz.FileAccessible(lockFile), "a file created after the read must survive")
+	})
+
+	// A dir that another process removes after it was read is gone, so
+	// its parent is pruned, but it isn't counted.
+	t.Run("dir_removed_after_read", func(t *testing.T) {
+		root := tu.TempDir(t)
+		parent := filepath.Join(root, "a")
+		leaf := filepath.Join(parent, "b")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			if dir == leaf {
+				require.NoError(t, os.Remove(dir))
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 1, count, "only the parent is counted")
+		require.False(t, ioz.DirExists(parent))
+	})
+
+	// A remove that fails because a file was in the dir, which is gone again
+	// by the time the failure is checked, is tried once more.
+	t.Run("transient_file", func(t *testing.T) {
+		root := tu.TempDir(t)
+		leaf := filepath.Join(root, "a")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+
+		var calls int
+		t.Cleanup(ioz.SetPruneRemoveFn(func(dir string) error {
+			calls++
+			if calls == 1 {
+				return &os.PathError{Op: "remove", Path: dir, Err: errors.New("directory not empty")}
+			}
+			return os.Remove(dir)
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+		require.Equal(t, 2, calls)
+		require.False(t, ioz.DirExists(leaf))
 	})
 
 	t.Run("empty_root_not_removed", func(t *testing.T) {
