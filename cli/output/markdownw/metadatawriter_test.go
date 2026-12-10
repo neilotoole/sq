@@ -68,8 +68,7 @@ func newTestSource() *metadata.Source {
 }
 
 func TestMetadataWriter_SourceMetadata(t *testing.T) {
-	const want = `# @test
-
+	const want = "# `@test`\n" + `
 | Property | Value |
 | --- | --- |
 | Name | ` + "`testdb`" + ` |
@@ -164,8 +163,7 @@ erDiagram
 func TestMetadataWriter_SourceMetadata_overview(t *testing.T) {
 	// Overview (showSchema=false): no ERD, no Tables, and table/view
 	// counts are omitted since they aren't populated in overview mode.
-	const want = `# @test
-
+	const want = "# `@test`\n" + `
 | Property | Value |
 | --- | --- |
 | Name | ` + "`testdb`" + ` |

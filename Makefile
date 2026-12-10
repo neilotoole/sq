@@ -44,16 +44,15 @@ ifneq ($(BUILD_VERSION),)
 LDFLAGS         += -X $(VERSION_PKG).Version=$(BUILD_VERSION)
 endif
 
-# CGO build tags enabling the SQLite features sq depends on (vtable, FTS5, JSON,
-# math functions, etc.). The same SQLite tags are in the BUILD_TAGS envar of
-# the CI workflows, the build tags of the four per-platform goreleaser configs
-# (.goreleaser-darwin.yml, -linux-amd64, -linux-arm64, -windows), and the go
-# install line in README.md and site/content/en/docs/install.md, so that SQLite
-# behaves the same in local builds, CI, release builds and go install. Keep all
-# of them in sync.
-# sqlite_icu is left out on purpose: it adds a runtime dependency on ICU. See
-# #1518.
-BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions
+# CGO build tags for the SQLite features sq turns on (vtable, FTS5, stat4, math
+# functions). JSON and the introspection pragmas are built into SQLite and need
+# no tag. The same SQLite tags are in the CI workflows' BUILD_TAGS envar, the
+# per-platform goreleaser configs and the go install lines in README.md and
+# site/content/en/docs/install.md, so that SQLite behaves the same in local
+# builds, CI and release builds. To change this list, update every tag list that
+# `git grep sqlite_fts5` finds. sqlite_icu is left out on purpose: it adds a
+# runtime dependency on ICU. See #1518.
+BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions
 
 # On macOS (Xcode 15+), CGO/SQLite pass -lm to the linker more than once, which
 # prints a harmless but noisy "ld: warning: ignoring duplicate libraries: '-lm'".

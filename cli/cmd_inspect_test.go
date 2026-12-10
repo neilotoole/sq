@@ -447,7 +447,7 @@ func TestCmdInspect_markdown(t *testing.T) { //nolint:tparallel
 	require.NoError(t, tr.Exec("inspect", "--"+format.Markdown.String()))
 
 	out := tr.Out.String()
-	require.Contains(t, out, "# "+src.Handle)
+	require.Contains(t, out, "# `"+src.Handle+"`\n")
 	// A "`sq inspect` @ `<timestamp>`" provenance line is rendered under the
 	// title (the CLI stamps Printing with a timestamp; see run.go).
 	require.Contains(t, out, "[`sq inspect`](https://sq.io/docs/inspect) @ `")
@@ -486,7 +486,7 @@ func TestCmdInspect_markdown(t *testing.T) { //nolint:tparallel
 			"inspect", sakila.SL3, "--"+flag.InspectOverview, "--"+format.Markdown.String(),
 		))
 		out := tr2.Out.String()
-		require.Contains(t, out, "# "+src.Handle)
+		require.Contains(t, out, "# `"+src.Handle+"`\n")
 		require.NotContains(t, out, "```mermaid")
 		require.NotContains(t, out, "## Tables")
 	})
@@ -685,7 +685,7 @@ func TestCmdInspect_formatFlag(t *testing.T) { //nolint:tparallel
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 			require.NoError(t, tr.Exec(args...))
 			out := tr.Out.String()
-			require.Contains(t, out, "# "+src.Handle)
+			require.Contains(t, out, "# `"+src.Handle+"`\n")
 			require.Contains(t, out, "```mermaid")
 			require.Contains(t, out, "## Tables")
 		})
@@ -736,7 +736,7 @@ func TestCmdInspect_OutputFlag(t *testing.T) {
 	got, err := os.ReadFile(outputFile.Name())
 	require.NoError(t, err)
 	out := string(got)
-	require.Contains(t, out, "# "+src.Handle)
+	require.Contains(t, out, "# `"+src.Handle+"`\n")
 	require.Contains(t, out, "```mermaid")
 	require.Contains(t, out, "## Tables")
 }
@@ -843,6 +843,88 @@ func TestCmdInspect_stdin(t *testing.T) {
 			require.True(t, strings.HasPrefix(md.Location, tc.wantLocPrefix),
 				"expected Location to start with %q, got %q", tc.wantLocPrefix, md.Location)
 			require.Contains(t, md.TableNames(), tc.wantTblContains)
+		})
+	}
+}
+
+// TestCmdInspect_stdin_ingestDriver verifies that --ingest.driver sets the
+// driver inspect uses for piped data. A CSV with only two columns isn't
+// detected, and the flag makes it readable. Comma-separated values in a
+// single TSV column are detected as CSV, and the flag overrides that.
+func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
+	t.Parallel()
+
+	const (
+		twoColCSV = "name,score\nalice,90\nbob,85\n"
+		commaTSV  = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
+	)
+
+	testCases := []struct {
+		name     string
+		data     string
+		args     []string
+		wantErr  string
+		wantType drivertype.Type
+		wantCols int
+	}{
+		{
+			name:    "undetected",
+			data:    twoColCSV,
+			args:    []string{"inspect", "--json"},
+			wantErr: "unable to detect type of stdin",
+		},
+		{
+			name:     "undetected-flag",
+			data:     twoColCSV,
+			args:     []string{"inspect", "--json", "--ingest.driver", "csv"},
+			wantType: drivertype.CSV,
+			wantCols: 2,
+		},
+		{
+			name:     "misdetected",
+			data:     commaTSV,
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.CSV,
+			wantCols: 3,
+		},
+		{
+			name:     "misdetected-flag",
+			data:     commaTSV,
+			args:     []string{"inspect", "--json", "--ingest.driver", "tsv"},
+			wantType: drivertype.TSV,
+			wantCols: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
+			require.NoError(t, os.WriteFile(fpath, []byte(tc.data), 0o600))
+
+			ctx := context.Background()
+			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
+			require.NoError(t, err)
+
+			tr := testrun.New(ctx, t, nil)
+			tr.Run.Stdin = f
+
+			err = tr.Exec(tc.args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, err.Error(), "--driver")
+				return
+			}
+
+			require.NoError(t, err)
+			md := &metadata.Source{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+			require.Equal(t, tc.wantType, md.Driver)
+			require.Equal(t, source.StdinHandle, md.Handle)
+			require.Equal(t, []string{source.MonotableName}, md.TableNames())
+			require.Len(t, md.Tables[0].Columns, tc.wantCols)
 		})
 	}
 }

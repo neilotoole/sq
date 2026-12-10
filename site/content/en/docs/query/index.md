@@ -111,6 +111,55 @@ $ sq --src @sakila_pg --src.schema inventory.public '.products'
 
 {{< /alert >}}
 
+## Stdin
+
+Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
+[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON, JSONA or JSONL
+document has a single table, `.data`. An Excel workbook has one table per sheet that has data, and a
+SQLite or DuckDB database file keeps its own tables.
+
+```shell
+$ cat actor.csv | sq '@stdin.data | .first_name, .last_name | .[0:3]'
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
+ED          CHASE
+```
+
+While data is piped in, `@stdin` is the [active source](/docs/source#active-source),
+so you can leave off the handle:
+
+```shell
+$ cat actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
+```
+
+Use the `@stdin` handle, as in `@stdin.data`, if you set a different active source with
+[`--src`](/docs/source#source-override), or if the leftmost table in a [join](#cross-source-joins)
+comes from another source.
+
+`sq` detects the format of the piped data. If it can't, or it detects the wrong format, specify
+the driver with `--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only
+one or two columns.
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
+name   score
+alice  90
+bob    85
+```
+
+For CSV and TSV, `sq` detects a header row when the types of the first row's values differ from the
+rows below it, such as the text `score` above a column of numbers. If the types match, as when every
+value is text (UUIDs count as text), `sq` reads the first row as data and names the columns `A`,
+`B`, and so on. Add `--ingest.header` to use the first row as the header:
+
+```shell
+$ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'
+name   city
+alice  Paris
+bob    Oslo
+```
+
 ## Filter results (`where`)
 
 Use the `where()` mechanism to filter results.
@@ -756,6 +805,17 @@ $ sq '.actor
 | .first_name, .last_name, .title'
 ```
 
+[Piped data](#stdin) can take part in a join too. Here a CSV file on stdin is
+joined with a table in `@sakila/pg12`:
+
+```shell
+$ cat actor.csv | sq '@stdin.data | join(@sakila/pg12.film_actor, .actor_id) | order_by(.data.actor_id, .film_id) | .first_name, .last_name, .film_id | .[0:3]'
+first_name  last_name  film_id
+PENELOPE    GUINESS    1
+PENELOPE    GUINESS    23
+PENELOPE    GUINESS    25
+```
+
 {{< alert icon="👉" >}}
 How do cross-source joins work?
 
@@ -766,7 +826,7 @@ Given a two-source join:
 2. `sq` copies the full contents of the right table to the join DB.
 3. `sq` executes the query against the join DB.
 
-Given that this naive implementation perform a full copy of both tables, cross-source joins
+Given that this naive implementation performs a full copy of both tables, cross-source joins
 are only suitable for smaller datasets.
 {{< /alert >}}
 
