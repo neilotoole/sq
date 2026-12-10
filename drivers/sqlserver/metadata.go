@@ -3,7 +3,6 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -435,13 +434,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		cols[i] = &metadata.Column{
 			Name:         dbCols[i].ColumnName,
 			Position:     dbCols[i].OrdinalPosition,
-			BaseType:     dbCols[i].DataType,
 			Kind:         kindFromDBTypeName(lg.FromContext(ctx), dbCols[i].ColumnName, dbCols[i].DataType),
 			Nullable:     dbCols[i].Nullable.Bool,
 			DefaultValue: dbCols[i].ColumnDefault.String,
 		}
 
-		cols[i].ColumnType = formatColumnType(dbCols[i])
+		setTypeFields(cols[i], dbCols[i])
 
 		cols[i].Identity = dbCols[i].IsIdentity
 		cols[i].Generated = dbCols[i].IsComputed
@@ -521,38 +519,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	}
 
 	return tblMeta, nil
-}
-
-// formatColumnType formats SQL Server's INFORMATION_SCHEMA type details as a
-// declared type. The metadata columns are populated for many types even when
-// those values are fixed implementation details rather than type parameters.
-func formatColumnType(c columnMeta) string {
-	dataType := c.DataType
-	switch strings.ToLower(dataType) {
-	case "char", "varchar", "nchar", "nvarchar", "binary", "varbinary":
-		if !c.CharMaxLength.Valid {
-			break
-		}
-		isVariableLength := strings.EqualFold(dataType, "varchar") ||
-			strings.EqualFold(dataType, "nvarchar") || strings.EqualFold(dataType, "varbinary")
-		if c.CharMaxLength.Int64 == -1 && isVariableLength {
-			return dataType + "(max)"
-		}
-		return fmt.Sprintf("%s(%d)", dataType, c.CharMaxLength.Int64)
-	case "decimal", "numeric":
-		if c.NumericPrecision.Valid && c.NumericScale.Valid {
-			return fmt.Sprintf("%s(%d,%d)", dataType, c.NumericPrecision.Int64, c.NumericScale.Int64)
-		}
-	case "datetime2", "time", "datetimeoffset":
-		if c.DateTimePrecision.Valid {
-			return fmt.Sprintf("%s(%d)", dataType, c.DateTimePrecision.Int64)
-		}
-	case "float":
-		if c.NumericPrecision.Valid {
-			return fmt.Sprintf("%s(%d)", dataType, c.NumericPrecision.Int64)
-		}
-	}
-	return dataType
 }
 
 // getMSSQLUniqueConstraints returns the UNIQUE constraints declared on
