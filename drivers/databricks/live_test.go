@@ -1,8 +1,12 @@
 package databricks_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strings"
@@ -12,8 +16,11 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -37,6 +44,13 @@ func newLiveRun(t *testing.T) *testrun.TestRun {
 // newLiveRunCatalog is newLiveRun, also returning the catalog.
 func newLiveRunCatalog(t *testing.T) (*testrun.TestRun, string) {
 	t.Helper()
+	return newLiveRunCtx(t, testContext(t))
+}
+
+// newLiveRunCtx is newLiveRunCatalog, with the run's context ctx, whose
+// logger the run uses.
+func newLiveRunCtx(t *testing.T, ctx context.Context) (*testrun.TestRun, string) {
+	t.Helper()
 	tu.SkipShort(t, true)
 	_, skip, err := dbxfixture.LoadConfig()
 	require.NoError(t, err)
@@ -44,7 +58,6 @@ func newLiveRunCatalog(t *testing.T) (*testrun.TestRun, string) {
 		t.Skip(skip)
 	}
 
-	ctx := testContext(t)
 	catalog, schema, err := dbxfixture.Ensure(ctx)
 	require.NoError(t, dbxfixture.Redact(err))
 
@@ -191,4 +204,35 @@ func TestLive_InsertIntoReadOnly(t *testing.T) {
 	err := tr.Exec(sakila.DBX+".actor", "--insert", sakila.DBX+".actor_copy")
 	require.Error(t, err)
 	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", dbxfixture.Redact(err))
+}
+
+// TestLive_EmptyAndDrained checks that an empty result set, and a result set
+// read to its end, return no error: the driver's io.EOF reaches database/sql
+// unwrapped.
+func TestLive_EmptyAndDrained(t *testing.T) {
+	tr := newLiveRun(t)
+	rows := execJSON(t, tr, "sql", "--src", sakila.DBX, "SELECT * FROM actor WHERE 1=0")
+	require.Empty(t, rows)
+
+	tr = newLiveRun(t)
+	rows = execJSON(t, tr, sakila.DBX+".actor | .[0:200]")
+	require.Len(t, rows, 200)
+}
+
+// TestLive_ErrorNoSecret checks that a failing query's error, and the log
+// output of the run, don't contain the access token. The query names a
+// missing table, which maps to driver.NotExistError.
+func TestLive_ErrorNoSecret(t *testing.T) {
+	logBuf := &bytes.Buffer{}
+	log := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := lg.NewContext(testContext(t), log)
+	tr, _ := newLiveRunCtx(t, ctx)
+
+	err := tr.Exec("sql", "--src", sakila.DBX, "SELECT * FROM sq_no_such_table")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", dbxfixture.Redact(err))
+	for _, s := range []string{err.Error(), fmt.Sprintf("%+v", err), tr.ErrOut.String(), logBuf.String()} {
+		require.NotContains(t, s, "dapi")
+	}
+	require.NotEmpty(t, logBuf.String())
 }

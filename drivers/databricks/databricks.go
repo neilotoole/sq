@@ -174,8 +174,9 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	return g, nil
 }
 
-// doOpen returns a sql.DB for src. The returned error never includes the
-// location's credentials.
+// doOpen returns a sql.DB for src, whose driver errors are scrubbed of the
+// location's access token and of URL queries and userinfo. The returned error
+// never includes the location's credentials.
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -184,10 +185,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 
-	db, err := sql.Open("databricks", dsn)
+	connector, err := newConnector(dsn, locationSecrets(src.Location))
 	if err != nil {
-		return nil, errz.Errorf("databricks: open %s", src.Handle)
+		return nil, errz.Wrapf(err, "databricks: open %s", src.Handle)
 	}
+	db := sql.OpenDB(connector)
 
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil

@@ -35,6 +35,13 @@ func validDuration(v string) bool {
 
 func validAny(string) bool { return true }
 
+// validTimezone accepts a time zone that time.LoadLocation, which the driver
+// uses, accepts.
+func validTimezone(v string) bool {
+	_, err := time.LoadLocation(v)
+	return err == nil
+}
+
 // validTrue accepts only a true boolean. With ansi_mode false, a failed CAST
 // would silently yield NULL.
 func validTrue(v string) bool {
@@ -60,7 +67,7 @@ var allowedParams = map[string]paramValidator{
 	"enableMetricViewMetadata": validBool,
 
 	// Session settings.
-	"timezone":          validAny,
+	"timezone":          validTimezone,
 	"ansi_mode":         validTrue,
 	"statement_timeout": validNonNegInt,
 	"use_cached_result": validBool,
@@ -116,9 +123,9 @@ func buildDSN(loc, catalog, schema string) (string, error) {
 	return strings.TrimPrefix(u.String(), locPrefix), nil
 }
 
-// validateLocation checks the structure of loc, its query parameters against
-// the allowlist, and its auth form (a PAT in userinfo). The returned error
-// never includes any part of the location.
+// validateLocation checks the structure of loc (including a numeric port),
+// its query parameters against the allowlist, and its auth form (a PAT in
+// userinfo). The returned error never includes any part of the location.
 func validateLocation(loc string) error {
 	_, _, err := parseLocation(loc)
 	return err
@@ -137,6 +144,12 @@ func parseLocation(loc string) (*url.URL, url.Values, error) {
 	}
 	if u.Host == "" || u.Fragment != "" || u.Opaque != "" {
 		return nil, nil, errz.New("databricks: invalid location")
+	}
+	if u.Port() == "" {
+		return nil, nil, errz.New("databricks: location has no port")
+	}
+	if _, err = strconv.Atoi(u.Port()); err != nil {
+		return nil, nil, errz.New("databricks: location has an invalid port")
 	}
 
 	q, err := parseQuery(u.RawQuery)
