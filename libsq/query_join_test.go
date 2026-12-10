@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -731,3 +732,70 @@ var (
 		"last_update_1",
 	}
 )
+
+// TestQuery_join_unqualified_uses_leftmost_source verifies that a join
+// table without a handle belongs to the source of the leftmost table, not
+// to the active source or to the source of the preceding join table. The
+// active source here is a CSV source that has no film_actor table. In the
+// cross-source case the preceding join table is also from that CSV source,
+// so film_actor resolves only against the leftmost source.
+func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "single-source",
+			in:   sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`,
+		},
+		{
+			name: "cross-source",
+			in: fmt.Sprintf(`%s.actor | join(%s.data, .actor_id) | join(.film_actor, .actor_id) | .film_id`,
+				sakila.Duck, sakila.CSVActor),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			coll := th.NewCollection(sakila.Duck, sakila.CSVActor)
+			_, err := coll.SetActive(sakila.CSVActor, false)
+			require.NoError(t, err)
+
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			sink := &testh.RecordSink{}
+			recw := output.NewRecordWriterAdapter(th.Context, sink)
+			require.NoError(t, libsq.ExecSLQ(th.Context, qc, tc.in, recw))
+			_, err = recw.Wait()
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, sakila.TblFilmActorCount)
+		})
+	}
+}
+
+// TestQuery_join_unqualified_inherits_leftmost_schema verifies that a join
+// table without a handle gets the schema override of the leftmost table's
+// source, not that of the active source. Only the SQL is rendered, so the
+// schema doesn't need to exist.
+func TestQuery_join_unqualified_inherits_leftmost_schema(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.Duck, sakila.CSVActor)
+	src, err := coll.Get(sakila.Duck)
+	require.NoError(t, err)
+	src.Schema = "chosen"
+	_, err = coll.SetActive(sakila.CSVActor, false)
+	require.NoError(t, err)
+
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	q := sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`
+	res, err := libsq.SLQ2SQL(th.Context, qc, q)
+	require.NoError(t, err)
+	require.Contains(t, res.SQL, `"chosen"."actor"`)
+	require.Contains(t, res.SQL, `"chosen"."film_actor"`)
+}

@@ -16,13 +16,13 @@ const sqlStateTableNotFound = "42P01"
 // errw wraps an error returned by the database or by databricks-sql-go, so
 // that the stack trace anchors at the sq call site. A table or view that
 // doesn't exist is returned as a driver.NotExistError. The mapping reads only
-// the error's typed SQLSTATE, never its text.
+// the error's typed SQLSTATE, never its text, so the error's Name is empty.
 func errw(err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case hasSQLState(err, sqlStateTableNotFound):
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	default:
 		return errz.Err(err)
 	}

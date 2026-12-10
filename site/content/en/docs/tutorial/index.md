@@ -201,7 +201,7 @@ $ cat film.csv | sq inspect -v
 SOURCE  DRIVER  NAME    FQ NAME  SIZE     TABLES  VIEWS  LOCATION
 @stdin  csv     @stdin  @stdin   189.6KB  1       0      @stdin
 
-NAME  TYPE   ROWS  COLS  NAME                  TYPE      PK
+NAME  TYPE   ROWS  COLS  NAME                  TYPE      PK  AUTO  FK  INDEXES  UNIQUE CONSTRAINTS
 data  table  1000  13    film_id               INTEGER
                          title                 TEXT
                          description           TEXT
@@ -221,7 +221,11 @@ data  table  1000  13    film_id               INTEGER
 > its data is represented as a single table
 > named `data`.
 
-We can pipe that CSV file to `sq` and performs the usual actions on it:
+The `@stdin` in that output is the handle `sq` gives to piped data. You can use it in a query
+like any other handle (see [Stdin](/docs/query#stdin)), and you can
+[insert piped data](/docs/output#insert-from-stdin) into a database table.
+
+We can pipe that CSV file to `sq` and perform the usual actions on it:
 
 ```shell
 $ cat film.csv | sq '.data | .title, .release_year | .[2:5]'
@@ -443,7 +447,7 @@ against `@sakila_pg`. For this example, we'll just do `500` rows.
 
 ```shell
 $ sq '@sakila_pg.film_category | .[0:500]' --insert @sakila_my.film_category
-Inserted 500 rows into @sakila_my.film_category
+500 rows inserted into @sakila_my.film_category
 
 $ sq '@sakila_my.film_category | count'
 count

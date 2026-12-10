@@ -72,6 +72,11 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 // schema. The name is matched in lower case, the case in which Databricks
 // stores table names. Unlike source inspect, it loads the table's CHECK
 // constraints, and its incoming foreign keys.
+//
+// If the table isn't found, the NotExistError's Name is empty: the lookup
+// reads Unity Catalog's information_schema, which can miss a relation that a
+// query finds, such as a temporary view, so not found isn't authoritative for
+// the name.
 func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
@@ -84,7 +89,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		return nil, err
 	}
 	if len(tbls) == 0 {
-		return nil, driver.NewNotExistError(errz.Errorf("table {%s} doesn't exist", tblName))
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} doesn't exist", tblName), "")
 	}
 	return tbls[0], nil
 }

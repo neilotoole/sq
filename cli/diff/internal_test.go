@@ -8,6 +8,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func Test_renderTableMeta2YAML(t *testing.T) {
@@ -135,6 +136,35 @@ func TestSourceTableListings(t *testing.T) {
 	tblNames, listings = sourceTableListings(nil, nil)
 	require.Empty(t, tblNames)
 	require.Empty(t, listings)
+}
+
+// TestTableNameListed verifies that a table diff matches the name the user
+// gave against a source's table names as a query against the source resolves
+// it. sq's Oracle driver uppercases a table name in a query, so "actor"
+// queries ACTOR.
+func TestTableNameListed(t *testing.T) {
+	testCases := []struct {
+		typ   drivertype.Type
+		names []string
+		table string
+		want  bool
+	}{
+		{drivertype.Pg, []string{"actor"}, "actor", true},
+		{drivertype.Pg, []string{"actor"}, "ACTOR", false},
+		{drivertype.DuckDB, []string{"Broken"}, "broken", true},
+		{drivertype.SQLite, []string{"actor"}, "ACTOR", true},
+		{drivertype.Oracle, []string{"ACTOR"}, "actor", true},
+		{drivertype.Oracle, []string{"ACTOR"}, "Actor", true},
+		{drivertype.Oracle, []string{"ACTOR"}, "ACTOR", true},
+		{drivertype.Oracle, []string{"actor"}, "actor", false},
+		{drivertype.Oracle, []string{"ACTOR"}, "film", false},
+		{drivertype.MSSQL, []string{"actor"}, "ACTOR", false},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.typ, tc.table), func(t *testing.T) {
+			require.Equal(t, tc.want, tableNameListed(tc.typ, tc.names, tc.table))
+		})
+	}
 }
 
 func TestFoldsTableNameCase(t *testing.T) {

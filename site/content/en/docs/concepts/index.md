@@ -57,6 +57,7 @@ invoking [`sq add`](/docs/cmd/add).
 The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`.
 The handle must begin with `@`. You specify the handle when adding a source with [`sq add`](/docs/cmd/add).
 The handle can also be used to specify a source [group](/docs/source#groups), e.g. `@prod/sales`, `@dev/sales`.
+Data piped into a query or `sq inspect` gets the reserved handle [`@stdin`](/docs/query#stdin).
 
 ## Active source
 
@@ -171,24 +172,19 @@ Here's what the hierarchy looks like for Postgres ([credit](https://stackoverflo
 
 ![Hierarchy](db-hierarchy.png)
 
-Each of the `sq` DB driver implementations supports the concept of a schema in some way,
-but some drivers don't support the catalog mechanism. Here's a summary:
-
 <a name="catalog-schema-support"></a>
 
-| Driver                                 | Default schema       | Catalog support?                                                                                                        |
-| -------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [Postgres](/docs/drivers/postgres)     | `public`             | Yes                                                                                                                     |
-| [SQLite](/docs/drivers/sqlite)         | `main`               | No                                                                                                                      |
-| [MySQL](/docs/drivers/mysql)           | Connection-dependent | [No](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html)           |
-| [SQL server](/docs/drivers/sqlserver)  | `dbo`                | Yes                                                                                                                     |
-| [ClickHouse](/docs/drivers/clickhouse) | `default`            | Yes                                                                                                                     |
-| [Oracle](/docs/drivers/oracle)         | Connected user       | Read-only (`catalog()` returns the PDB / `DB_NAME`; not switchable at runtime — reconnect via a different service name) |
-| [Databricks](/docs/drivers/databricks) | `default`            | Yes                                                                                                                     |
+Each of the `sq` DB driver implementations supports the concept of a schema in some way, but some
+drivers don't support the catalog mechanism. See the
+[driver comparison](/docs/drivers#schema-and-catalog) for each driver's default schema and catalog.
+
+Oracle doesn't map cleanly onto this hierarchy: in a multitenant Oracle database, the server runs a
+container database, which holds the pluggable databases that act as catalogs. See the
+[Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
-the schema and catalog of the active source. See the docs for details of how each driver implements
-these functions.
+the schema and catalog of the source the query runs against. See the docs for details of how each
+driver implements these functions.
 
 {{< alert icon="👉" >}}
 You can override the active schema (and catalog) using the `--src.schema` flag

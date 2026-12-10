@@ -121,7 +121,7 @@ jobs:
         timeout-minutes: 27
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}?catalog=${{ env.CATALOG }}
-          BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
+          BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
         run: |
           # The shared suites run against the workspace too. test.json holds
           # test output, so it is never printed or uploaded: only test names

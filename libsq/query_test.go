@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -244,6 +245,12 @@ type queryTestCase struct {
 	// Unlike override, a SQLite entry doesn't apply to rqlite: see runsFor.
 	onlyFor []drivertype.Type
 
+	// minDBVersion maps a driver type to the oldest server version, as a
+	// canonical semver such as "v16.0.0", that can execute the query. On an
+	// older server the rendered SQL is still checked, but the query isn't
+	// executed. MariaDB runs as drivertype.MySQL and reports its own version.
+	minDBVersion map[drivertype.Type]string
+
 	// skipExec indicates that the resulting query should not be executed.
 	// Some SLQ inputs we wantSQL to test don't actually have corresponding
 	// data in the Sakila datasets.
@@ -269,6 +276,16 @@ type queryTestCase struct {
 	//
 	// Thus the field must be empty, or have at least two elements.
 	repeatReplace []string
+}
+
+// skipExecBelowMinDBVersion skips the rest of the test if src's server is
+// older than tc.minDBVersion requires for src's type.
+func skipExecBelowMinDBVersion(t *testing.T, th *testh.Helper, tc queryTestCase, src *source.Source) {
+	t.Helper()
+	minVer, ok := tc.minDBVersion[src.Type]
+	if ok && !th.DBSemverAtLeast(src.Handle, minVer) {
+		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
+	}
 }
 
 // SinkTestFunc is a function that tests a sink.
@@ -409,6 +426,8 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			if tc.skipExec {
 				return
 			}
+
+			skipExecBelowMinDBVersion(t, th, tc, src)
 
 			sink, err := th.QuerySLQ(in, tc.args)
 			require.NoError(t, err)

@@ -69,6 +69,13 @@ func IsBusyOpen(error) bool {
 	return false
 }
 
+// IsRemovedOpen reports whether err, from opening the lock file at path,
+// means that the open failed because another process was removing the file.
+// On Unix, no open error means that.
+func IsRemovedOpen(string, error) bool {
+	return false
+}
+
 // Unlock releases the lock on f taken by TryLock.
 func Unlock(f *os.File) error {
 	return errz.Err(control(f, func(fd int) error {

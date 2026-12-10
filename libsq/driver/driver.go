@@ -413,15 +413,71 @@ func NewEmptyDataError(format string, args ...any) error {
 // as a table, does not exist.
 type NotExistError struct {
 	error
+
+	// Name is the name of the table or view that wasn't found. It's empty if
+	// the driver doesn't know the name, or the missing object isn't known to
+	// be a table or view. Callers compare it with the name of the table they
+	// queried, so a driver must set it only when not-found is authoritative
+	// for that name.
+	Name string
 }
 
 // Unwrap satisfies the stdlib errors.Unwrap function.
 func (e *NotExistError) Unwrap() error { return e.error }
 
-// NewNotExistError returns a NotExistError, or nil.
-func NewNotExistError(err error) error {
+// NewNotExistError returns a NotExistError wrapping err, or nil if err is
+// nil. The name arg is the name of the missing table or view, or empty if it
+// isn't known: see [NotExistError.Name].
+func NewNotExistError(err error, name string) error {
 	if err == nil {
 		return nil
 	}
-	return errz.Err(&NotExistError{error: err})
+	return errz.Err(&NotExistError{error: err, Name: name}, errz.Skip(1))
+}
+
+// ConfirmNotExist is for a driver whose table metadata lookup can miss a table
+// that a query finds: the lookup may search only the catalog's tables and
+// views, missing a synonym, or ignore the source's schema and catalog
+// overrides, which a query applies. If lookupErr, the error of the lookup of
+// table tblName in src, is a NotExistError, ConfirmNotExist queries the table
+// as a query against src would, with the overrides, and reads no rows:
+//
+//   - If the query fails as not found, the table doesn't exist, and lookupErr
+//     is returned.
+//   - If the query works, the table exists, though the lookup didn't find it,
+//     and a plain error is returned.
+//   - If the query fails otherwise, its error is returned.
+//
+// Otherwise lookupErr is returned unchanged. The query fails as not found if
+// its error, wrapped by drvr's ErrWrapFunc, is a NotExistError.
+//
+// The query can't tell a missing table from a view whose table is missing,
+// which also fails as not found. So the driver's lookup should search where
+// a query does, and find such a view.
+func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *source.Source,
+	tblName string, lookupErr error,
+) error {
+	if !errz.Has[*NotExistError](lookupErr) {
+		return lookupErr
+	}
+	// Name the table as a query against src does: with a catalog override
+	// and no schema override, that's catalog.table.
+	tbl := tablefq.T{Catalog: src.Catalog, Schema: src.Schema, Table: tblName}
+	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
+	rows, err := db.QueryContext(ctx, query)
+	if err == nil {
+		err = rows.Err()
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
+		}
+	}
+
+	switch err = drvr.ErrWrapFunc()(err); {
+	case err == nil:
+		return errz.Errorf("metadata of {%s} not found, but it can be queried", tblName)
+	case errz.Has[*NotExistError](err):
+		return lookupErr
+	default:
+		return err
+	}
 }

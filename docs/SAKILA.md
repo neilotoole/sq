@@ -101,6 +101,10 @@ scripts, so they never drift.
 | oracle     | `SQ_TEST_SRC__SAKILA_OR`    | 1521 | latest, 23, 21                                |
 | rqlite     | `SQ_TEST_SRC__SAKILA_RQ`    | 4001 | latest, 10                                    |
 
+When you change the tags, update the supported-versions table on the sq.io
+[drivers page](../site/content/en/docs/drivers/_index.md) to match. That table gives the database
+version behind each tag (for example, `postgres:9` is 9.6 and `mysql:8` is 8.4), not the tag.
+
 Databricks (`SQ_TEST_SRC__SAKILA_DBX`) is not in the manifest: it is hosted, not a container. See
 [Databricks](#databricks).
 
