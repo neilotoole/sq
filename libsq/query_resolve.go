@@ -160,17 +160,26 @@ func (r *resolver) bareCol(sel *ast.ColSelectorNode) (inputCol, bool) {
 		}
 	}
 
-	if r.sc == nil && qm.Table == nil {
-		return inputCol{}, false
-	}
-
 	// The query reads one table's columns, which aren't known: the name is a
 	// column of it, unless it could be the name of a result column alone.
-	col := inputCol{name: name}
-	if r.sc == nil {
-		col.tbl = qm.Table.TblAliasOrName().Table
+	col, ok := r.loneInputCol(name)
+	return col, ok && (readColNames(qm.Cols)[name] || !r.takesName(name))
+}
+
+// loneInputCol returns the column name of the one table that the query
+// reads, or of the subquery that it reads from, if the query has such a
+// column: it joins no table, and the columns that it reads aren't known. A
+// subquery whose columns are known has the column only if it's one of them:
+// see bareCol.
+func (r *resolver) loneInputCol(name string) (inputCol, bool) {
+	switch {
+	case len(r.qm.Joins) > 0, r.sc != nil && r.sc.Cols != nil, r.sc == nil && r.qm.Table == nil:
+		return inputCol{}, false
+	case r.sc == nil:
+		return inputCol{tbl: r.qm.Table.TblAliasOrName().Table, name: name}, true
+	default:
+		return inputCol{name: name}, true
 	}
-	return col, readColNames(qm.Cols)[name] || !r.takesName(name)
 }
 
 // inputsKnown returns true if every column that the query reads is known: it
@@ -256,38 +265,44 @@ func (r *resolver) resultOfInput(col inputCol) int {
 
 // groupKeyInput returns the column that the group key names, among the
 // columns that the query reads, or false if that isn't known, or if the key
-// isn't a column. A key can also name the alias of a result column that
-// selects a column, as in "group_by(.id) | .actor_id:id, count".
+// isn't a column. A key without its table is what the GROUP BY renders it as:
+// see groupRef. A key that the GROUP BY leaves to the database can also name
+// the alias of a result column that selects a column, as in
+// "group_by(.id) | .actor_id:id, count".
 func (r *resolver) groupKeyInput(key ast.Node) (inputCol, bool) {
 	sel, isBare := key.(*ast.ColSelectorNode)
-	if isBare && r.sc != nil && !r.qm.groupBeforeProj {
-		// A group_by that follows the projection names a result column
-		// first: see groupRef.
-		if i := r.resultNamed(sel.ColName()); i >= 0 {
-			return r.inputOfResult(i)
+	if !isBare {
+		return r.inputColOf(key)
+	}
+
+	switch ref := r.groupRef(sel, r.qm.groupBeforeProj, false); ref.kind {
+	case refInput:
+		return ref.input, true
+	case refResult:
+		return r.inputOfResult(ref.result)
+	case refUnknown, refName:
+	}
+
+	for i, col := range r.qm.Cols {
+		if col.Alias() != sel.ColName() {
+			continue
 		}
-	}
-
-	if col, ok := r.inputColOf(key); ok {
-		return col, true
-	}
-
-	if isBare {
-		for i, col := range r.qm.Cols {
-			if col.Alias() != sel.ColName() {
-				continue
-			}
-			if in, ok := r.inputOfResult(i); ok {
-				return in, true
-			}
+		if in, ok := r.inputOfResult(i); ok {
+			return in, true
 		}
 	}
 	return inputCol{}, false
 }
 
-// groupKey returns the column that the query groups by, and whose name is
-// name, whatever its table, or false if there's no such column, or more than
-// one.
+// groupKey returns the column that the query groups by, and that its
+// group_by names as name, with whatever table, or false if there's no such
+// column, or more than one. The key is matched by its name as it's written:
+// a subquery can hold the column under another name, as it does the second
+// customer_id of
+//
+//	.payment.customer_id, .customer.customer_id | unique | group_by(.customer.customer_id)
+//
+// which is its column customer_id_1.
 func (r *resolver) groupKey(name string) (inputCol, bool) {
 	if r.qm.GroupBy == nil {
 		return inputCol{}, false
@@ -295,7 +310,10 @@ func (r *resolver) groupKey(name string) (inputCol, bool) {
 
 	var keys []inputCol
 	for _, key := range r.qm.GroupBy.Children() {
-		if col, ok := r.groupKeyInput(key); ok && col.name == name && !slices.Contains(keys, col) {
+		if selectorColName(key) != name {
+			continue
+		}
+		if col, ok := r.groupKeyInput(key); ok && !slices.Contains(keys, col) {
 			keys = append(keys, col)
 		}
 	}
@@ -428,12 +446,22 @@ func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
 // written before the query's projection: the name is a column that the
 // projection reads, if that's known. Otherwise it's a result column first.
 //
+// A query can't group by an aggregate. So a group_by name that's the alias of
+// one, as customer_id is in
+//
+//	.payment | max(.staff_id):customer_id, count | group_by(.customer_id)
+//
+// is a column that the query reads, wherever the group_by is written.
+//
 // A query that reads from tables renders the name as it always has: the
 // database binds it, to a table's column first. A column that's known is
 // still named in full, so that every database binds it alike. So is a result
-// column whose name another result column has in another case: databases
-// such as SQLite match names case-insensitively, and would bind the name to
-// either.
+// column that a clause after the projection names, and whose name another
+// result column has in another case: databases such as SQLite match names
+// case-insensitively, and would bind the name to either. So is such a result
+// column that a having names, wherever it's written. A group_by that precedes
+// the projection groups the columns that the projection reads, so its name
+// is left for the database, though a result column takes it.
 //
 // If the name could be either, as the alias k is in
 //
@@ -446,19 +474,27 @@ func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
 // is a group key: see havingKeyRef. Any other name that could be either is a
 // result column's, such as an aggregate's alias.
 func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) colRef {
+	name := sel.ColName()
 	col, known := r.inputColOf(sel)
-	result := r.resultNamed(sel.ColName())
+	result := r.resultNamed(name)
 
 	if having && (beforeProj || result < 0) {
-		if ref, isKey := r.havingKeyRef(sel.ColName()); isKey {
+		if ref, isKey := r.havingKeyRef(name); isKey {
 			return ref
+		}
+	}
+
+	if !having && result >= 0 && aggregates(r.qm.Cols[result]) {
+		result = -1
+		if !known {
+			col, known = r.loneInputCol(name)
 		}
 	}
 
 	switch {
 	case r.sc == nil && known:
 		return colRef{kind: refInput, input: col}
-	case r.sc == nil && result >= 0 && r.collides(result):
+	case r.sc == nil && result >= 0 && (having || !beforeProj) && r.collides(result):
 		return colRef{kind: refResult, result: result}
 	case r.sc == nil:
 		return colRef{}
@@ -473,6 +509,12 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	default:
 		return colRef{}
 	}
+}
+
+// aggregates returns true if the result column col holds an aggregate
+// function.
+func aggregates(col ast.ResultColumn) bool {
+	return ast.HasFunc(col, (*ast.FuncNode).IsAggregate)
 }
 
 // havingKeyRef returns what name, a name without a table in the query's

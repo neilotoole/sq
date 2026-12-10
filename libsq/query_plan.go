@@ -103,6 +103,9 @@ type planChunk struct {
 	// projSelf.
 	inputSelf map[string]bool
 
+	// projSeg is the segment of the chunk's most recent projection, or nil.
+	projSeg *ast.SegmentNode
+
 	segs []*ast.SegmentNode
 
 	// rangeOffset is the offset of the chunk's row range, if any.
@@ -158,6 +161,7 @@ func newPlanChunk(prev []*planChunk) *planChunk {
 func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	switch kind {
 	case segProject:
+		c.projSeg = seg
 		c.projPlain = isPlainProjection(seg)
 		c.projAliases = map[string][]string{}
 		c.projNames = map[string]bool{}
@@ -363,9 +367,11 @@ func (c *planChunk) keeps(seg *ast.SegmentNode) bool {
 // would apply before them starts a new chunk. Otherwise, segments are
 // combined into one SELECT, as they always were.
 func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
-	if kind == segProject && (c.narrowed() || c.readsSubquery) && c.shadowsOrderKey(seg) {
+	if kind == segProject && (c.narrowed() || c.readsSubquery) &&
+		(c.shadowsOrderKey(seg) || c.rebindsOrderKey(seg)) {
 		// The chunk's order_by, which precedes the projection, sorts on a
-		// column that the projection's alias would shadow in ORDER BY.
+		// column that the projection's alias would shadow in ORDER BY, or
+		// that the projection would have it take from another table.
 		return false
 	}
 
@@ -457,6 +463,16 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 // BY names it in full (see resolver.inputColOf), so the projection shares
 // the order_by's SELECT. On its own, that SELECT would select every column
 // of the join.
+//
+// Nor does a column of a subquery whose columns are known count, if the
+// order_by also sorts on an alias that only the projection defines, as z is
+// in
+//
+//	order_by(.x, .z) | .x:x, .y:z
+//
+// The order_by can't do without the projection, so the two share a SELECT,
+// whose ORDER BY names the column x in full, as it does for a column of a
+// table.
 func (c *planChunk) shadowsOrderKey(seg *ast.SegmentNode) bool {
 	for _, child := range seg.Children() {
 		col, ok := child.(ast.ResultColumn)
@@ -473,7 +489,54 @@ func (c *planChunk) shadowsOrderKey(seg *ast.SegmentNode) bool {
 				// known. Databases such as SQLite match names
 				// case-insensitively.
 				return true
-			case name == alias && c.inputExact[name]:
+			case name == alias && c.inputExact[name] && !c.orderNeeds(seg):
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// orderNeeds returns true if c's order_by sorts on an alias that only the
+// projection seg defines: the name of no column that the chunk reads, which
+// are known. See shadowsOrderKey.
+func (c *planChunk) orderNeeds(seg *ast.SegmentNode) bool {
+	for _, child := range seg.Children() {
+		col, ok := child.(ast.ResultColumn)
+		if !ok || col.Alias() == "" || c.inputExact[col.Alias()] {
+			continue
+		}
+		if slices.Contains(c.orderKeys[strings.ToLower(col.Alias())], col.Alias()) {
+			return true
+		}
+	}
+	return false
+}
+
+// rebindsOrderKey returns true if the projection seg would change the table
+// whose column c's order_by sorts on. In a chunk that joins tables, a name
+// that the order_by doesn't qualify with a table is the column of the table
+// that the chunk's projection qualifies it with. In
+//
+//	join(.customer, .customer_id) | .customer.store_id, .payment.payment_id
+//	  | order_by(.store_id) | .[0:3] | .staff.store_id
+//
+// the order_by sorts on customer's store_id. A projection that qualifies the
+// name with another table, or with none, would replace the chunk's
+// projection, and so have the ORDER BY name another column: it reads the
+// chunk as a subquery instead. So does any projection, if the chunk's
+// projection qualifies the name with more than one table.
+func (c *planChunk) rebindsOrderKey(seg *ast.SegmentNode) bool {
+	if !c.has[segJoin] || c.projSeg == nil {
+		return false
+	}
+
+	for _, names := range c.orderKeys {
+		for _, name := range names {
+			tbls := tablesNaming(c.projSeg, name)
+			switch {
+			case len(tbls) == 0:
+			case len(tbls) > 1, !slices.Equal(tbls, tablesNaming(seg, name)):
 				return true
 			}
 		}

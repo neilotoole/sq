@@ -443,6 +443,80 @@ func TestPlanQuery(t *testing.T) {
 				`rownum():rn,.customer_id`,
 			},
 		},
+		{
+			// The order_by sorts on customer's customer_id, the first result
+			// column of that name. The projection after the row range names
+			// payment's: in the order_by's SELECT, it would have the ORDER BY
+			// name that column.
+			name: "join-order-by-range-projection-other-table",
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .payment.customer_id, .payment.payment_id`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id) | .[0:2]`,
+				`.payment.customer_id,.payment.payment_id`,
+			},
+		},
+		{
+			// As above, where the projection names the table that the order_by
+			// sorts on: it shares the order_by's SELECT.
+			name: "join-order-by-range-projection-same-table",
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .customer.customer_id, .payment.payment_id`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id) | .[0:2] | .customer.customer_id,.payment.payment_id`,
+			},
+		},
+		{
+			// As above, where the projection names the sort column with no
+			// table: the ORDER BY couldn't tell whose column it is.
+			name: "join-order-by-range-projection-no-table",
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-) | .[0:2] | .payment_id`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.payment_id | order_by(.customer_id-) | .[0:2]`,
+				`.payment_id`,
+			},
+		},
+		{
+			// The projection before the order_by names the sort column with no
+			// table, so the projection after the row range doesn't change whose
+			// column it is.
+			name: "join-order-by-range-projection-key-without-table",
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .payment_id, .amount | order_by(.payment_id) | .[0:2] | .payment.payment_id`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .payment_id,.amount | order_by(.payment_id) | .[0:2] | .payment.payment_id`,
+			},
+		},
+		{
+			// The order_by sorts on x, a column that the projection after it
+			// gives another result column's name to, and on z, an alias that
+			// only that projection defines: the two share a SELECT.
+			name: "unique-order-by-column-and-later-alias",
+			in:   `@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .z-) | .x:x, .y:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .first_name:x,.actor_id:y | unique`,
+				`.x,.y | order_by(.x,.z-) | .x:x,.y:z | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the order_by sorts only on the subquery's
+			// columns: the projection reads its SELECT as a subquery.
+			name: "unique-order-by-columns-shadowing-alias",
+			in:   `@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .y-) | .x:x, .y:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .first_name:x,.actor_id:y | unique`,
+				`.x,.y | order_by(.x,.y-)`,
+				`.x:x,.y:z | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the projection swaps the names of the two sort
+			// columns: neither alias is one that only the projection defines.
+			name: "unique-order-by-columns-swapped-names",
+			in:   `@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .y-) | .y:x, .x:y | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .first_name:x,.actor_id:y | unique`,
+				`.x,.y | order_by(.x,.y-)`,
+				`.y:x,.x:y | .[0:3]`,
+			},
+		},
 	}
 
 	for _, tc := range testCases {

@@ -1122,7 +1122,20 @@ also names the table of a joined table's column that the projection selects with
 in `.payment.customer_id`: SQLite takes the name alone to be ambiguous. A result
 column that's a constant, such as `1:g`, is the exception: an integer in `ORDER BY` or `GROUP BY`
 is a result column's position. Sorting on a constant doesn't order the rows, so an `ORDER BY` or a
-window leaves that term out, and a `GROUP BY` names the alias.
+window leaves that term out. Nor does grouping by a constant split the rows, so the `GROUP BY` of
+a projection that aggregates leaves it out too. A projection that doesn't aggregate only groups
+its rows if it has a `GROUP BY`, which then names the constant's alias.
+
+A query can't group by an aggregate, so a `group_by` name that's an aggregate's alias, as in
+`count:customer_id | group_by(.customer_id)`, is a column that the query reads
+(`resolver.groupRef`). And in a query that reads from tables, a `group_by` that precedes the
+projection leaves its name to the database, which binds it to a table's column first, though a
+result column takes that name.
+
+MySQL can bind a column that a clause names in full, such as `` `actor`.`actor_id` ``, to a result
+column of that name, once it has merged the subquery that the query reads from. Where a result
+column's name shadows such a column, the MySQL renderer adds a `NO_MERGE` optimizer hint
+(`pipeline.noMergeHint`, `render.Renderer.NoMergeHint`).
 
 sq doesn't look up a table's columns, so a name isn't always known to be a column
 (`resolver.inputColOf`). It is known if a subquery whose columns are known selects it; if, in a
@@ -1139,7 +1152,12 @@ applies the same knowledge (`planChunk.shadowsOrderKey`): in a `SELECT` that rea
 whose columns are known, a name that isn't one of them, by its exact case, is a result column's,
 and the projection joins the `order_by`'s `SELECT`. So does a projection that names a join's sort
 column with its table. A projection whose alias would shadow any other sort column reads the
-`order_by`'s `SELECT` as a subquery instead.
+`order_by`'s `SELECT` as a subquery instead, unless the `order_by` also sorts on an alias that
+only that projection defines, as in `order_by(.x, .z) | .x:x, .y:z`: the two then share a
+`SELECT`, whose `ORDER BY` names the subquery's column in full. In a join, a name that the
+`order_by` doesn't qualify is the column of the table that the projection qualifies it with. So a
+projection after a row range that would qualify it otherwise, and replace the projection that the
+`order_by` sorted, reads the range's `SELECT` as a subquery (`planChunk.rebindsOrderKey`).
 
 An `order_by` that the plan moves after an aggregate projection, because it's written between that
 projection and its `group_by`, is still one that precedes the projection (`queryModel.orderMoved`).
@@ -1161,7 +1179,7 @@ subquery renders its `ORDER BY` for its own row range only.
 ([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the
 planner against reference SQL that applies each segment in pipeline order, for generated
 pipelines that hold `unique` or a row range, or an `order_by` before a projection that swaps two
-columns' names. `TestQuery_groupedJoinNames`
+columns' names, or that defines an alias that the `order_by` sorts on. `TestQuery_groupedJoinNames`
 ([`libsq/query_group_join_test.go`](../libsq/query_group_join_test.go)) does the same for the
 names of a `group_by`, a `having` and an `order_by` in a query that groups the rows of a join
 whose tables share a column name.

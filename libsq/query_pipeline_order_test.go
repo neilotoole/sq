@@ -61,6 +61,12 @@ import (
 // another column: the order_by sorts on the column that the projection
 // reads.
 //
+// An order_by may also sort on an alias that the projection after it
+// defines, and then on a column whose name that projection gives to a result
+// column: that column itself, an expression over it, or another column. The
+// two share a SELECT, whose ORDER BY sorts on the column that the projection
+// reads. Such a pipeline ends there, or with a row range.
+//
 // Shapes whose meaning is still open (#1616) aren't generated: a projection
 // after a projection with aliases or functions, before any unique or row
 // range; a where after a projection whose alias shadows a column, before any
@@ -79,7 +85,7 @@ func TestQuery_pipelineOrder(t *testing.T) {
 	rng := rand.New(rand.NewPCG(seed, 1604))
 	seen := map[string]bool{}
 	var failures []string
-	var checked, parseErrs, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, wantErrs int
+	var checked, parseErrs, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, forward, wantErrs int
 
 	for attempts := 0; checked < pipelines && attempts < pipelines*50; attempts++ {
 		p := genPipeline(rng)
@@ -113,6 +119,9 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		if p.aggAsKey {
 			aggAsKey++
 		}
+		if p.forward {
+			forward++
+		}
 
 		gotSink, err := th.QuerySLQ(slq, nil)
 		if p.wantErr != "" {
@@ -144,9 +153,10 @@ func TestQuery_pipelineOrder(t *testing.T) {
 	t.Logf("checked %d pipelines, of which %d swap column names after an order_by, %d swap the names "+
 		"of a group key and its aggregate, %d give the key's name to an expression, %d filter the groups "+
 		"on their key, %d group by a joined table's column, %d give the key's name to the aggregate, "+
-		"and %d are errors (%d more weren't valid SLQ), %d mismatches",
-		checked, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, wantErrs, parseErrs,
-		len(failures))
+		"%d sort on a later alias and a column that it shadows, and %d are errors (%d more weren't valid "+
+		"SLQ), %d mismatches",
+		checked, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, forward, wantErrs,
+		parseErrs, len(failures))
 	for i, f := range failures {
 		if i == 30 {
 			t.Errorf("... and %d more", len(failures)-i)
@@ -246,6 +256,12 @@ type orderPipeline struct {
 	// and another column.
 	swapped bool
 
+	// forward is true if an order_by sorts on an alias that the projection
+	// after it defines, and on a column whose name that projection gives to
+	// a result column: see stepOrderForward. The pipeline has no further
+	// segments.
+	forward bool
+
 	// sortCol is the name of the result column that holds the values that
 	// the pipeline's order_by segment sorted on, if sortSet is true. It's
 	// empty if a projection since dropped that column.
@@ -344,7 +360,7 @@ func genPipeline(rng *rand.Rand) *orderPipeline {
 		}
 	}
 
-	if (!p.narrowed && !p.swapped) || p.mustProject {
+	if (!p.narrowed && !p.swapped && !p.forward) || p.mustProject {
 		// Other pipelines without a unique or a row range render as one
 		// SELECT, as they always have: out of scope here.
 		return nil
@@ -363,7 +379,7 @@ func (p *orderPipeline) unknownInput() bool {
 // step adds a random segment to p, and returns false if the chosen kind
 // doesn't apply in p's state.
 func (p *orderPipeline) step(rng *rand.Rand) bool {
-	if p.wantErr != "" {
+	if p.wantErr != "" || p.forward {
 		return false
 	}
 	omitted, n := p.sortKeyOmitted, len(p.segs)
@@ -406,9 +422,12 @@ func (p *orderPipeline) stepKind(rng *rand.Rand) bool {
 		return true
 	}
 
-	switch rng.IntN(8) {
+	switch rng.IntN(9) {
 	case 0:
 		return p.stepWhere(rng)
+	case 8:
+		// Such a pipeline ends there, so it's generated less often.
+		return rng.IntN(4) == 0 && p.stepOrderForward(rng)
 	case 1:
 		return p.stepOrderBy(rng)
 	case 2:
@@ -533,6 +552,85 @@ func (p *orderPipeline) stepOrderBy(rng *rand.Rand) bool {
 		p.colList(), p.unique, desc))
 	p.hasOrder, p.ordered = true, true
 	p.sortCol, p.sortSet = p.unique, true
+	return true
+}
+
+// stepOrderForward adds an order_by, and the projection that it's written
+// before. The order_by sorts on fwd, an alias that the projection defines,
+// and then on the pipeline's unique column, whose name the projection gives
+// to a result column: the unique column itself, an expression over it, or
+// another column. A row range may follow.
+//
+// The order_by precedes the projection, so it sorts on the unique column
+// that the projection reads, whatever the result columns are named. It also
+// needs the projection, for fwd, so the two share a SELECT. That takes the
+// names of the columns that the SELECT reads to be known: after a unique or
+// a row range, a projection precedes them.
+func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
+	if p.hasOrder || p.unique == "" || p.joined || p.agg || p.projNonPlain || p.mustProject ||
+		(p.narrowed && !p.knownInput) {
+		return false
+	}
+
+	u, _ := p.find(p.unique)
+	var others []pipeCol
+	for _, c := range p.cols {
+		if c.name != u.name && c.name != "customer_id" && c.name != "last_update" {
+			others = append(others, c)
+		}
+	}
+	if len(others) == 0 {
+		return false
+	}
+	v := others[rng.IntN(len(others))]
+
+	dir, desc := "", ""
+	if rng.IntN(2) == 0 {
+		dir, desc = "-", " DESC"
+	}
+	p.segs = append(p.segs, fmt.Sprintf("order_by(.fwd%s, .%s)", dir, u.name))
+	p.wrap(fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s%s, %s) AS __ord FROM ({R})",
+		p.colList(), v.name, desc, u.name))
+
+	us, vs := p.sel(rng, u), p.sel(rng, v)
+	fwd := pipeCol{name: "fwd", table: v.table, base: v.base}
+	var slq, ref string
+	numeric := map[string]bool{"fwd": p.numeric[v.name]}
+	switch variant := rng.IntN(3); {
+	case variant == 0 && p.numeric[u.name]:
+		// An expression over the unique column takes its name.
+		slq = fmt.Sprintf("1000000-%s:%s, %s:fwd", us, u.name, vs)
+		ref = fmt.Sprintf("1000000-%s AS %s, %s AS fwd", u.name, u.name, v.name)
+		p.cols = []pipeCol{{name: u.name}, fwd}
+		numeric[u.name] = true
+	case variant == 1:
+		// Another column takes the unique column's name.
+		slq = fmt.Sprintf("%s:uk, %s:fwd, %s:%s", us, vs, vs, u.name)
+		ref = fmt.Sprintf("%s AS uk, %s AS fwd, %s AS %s", u.name, v.name, v.name, u.name)
+		p.cols = []pipeCol{
+			{name: "uk", table: u.table, base: u.base},
+			fwd,
+			{name: u.name, table: v.table, base: v.base},
+		}
+		numeric["uk"], numeric[u.name] = p.numeric[u.name], p.numeric[v.name]
+		p.unique = "uk"
+	default:
+		// The unique column keeps its name, as an alias.
+		slq = fmt.Sprintf("%s:%s, %s:fwd", us, u.name, vs)
+		ref = fmt.Sprintf("%s AS %s, %s AS fwd", u.name, u.name, v.name)
+		p.cols = []pipeCol{{name: u.name, table: u.table, base: u.base}, fwd}
+		numeric[u.name] = p.numeric[u.name]
+	}
+	p.segs = append(p.segs, slq)
+	p.wrap(fmt.Sprintf("SELECT %s, __ord FROM ({R})", ref))
+	p.numeric = numeric
+	p.hasOrder, p.ordered, p.projected, p.projNonPlain, p.forward = true, true, true, true, true
+
+	if rng.IntN(2) == 0 {
+		p.segs = append(p.segs, ".[0:5]")
+		p.wrap("SELECT * FROM ({R}) ORDER BY __ord LIMIT 5 OFFSET 0")
+		p.hasRange, p.narrowed = true, true
+	}
 	return true
 }
 

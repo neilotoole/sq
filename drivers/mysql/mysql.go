@@ -174,6 +174,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	// LIKE BINARY pattern below for the i* family or ilike, or
 	// case-insensitivity will break on case-sensitive collations.
 	r.FunctionOverrides[ast.FuncNameLike] = renderFuncLikeBinary
+	r.NoMergeHint = renderNoMergeHint
 	return r
 }
 

@@ -7,29 +7,31 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
+// doGroupBy renders the GROUP BY clause of gb. A term whose reference in
+// rc.ColRefs is empty is left out: the result is empty if no term remains.
 func doGroupBy(rc *Context, gb *ast.GroupByNode) (string, error) {
 	if gb == nil {
 		return "", nil
 	}
 
 	var (
-		term string
-		err  error
-		sb   strings.Builder
+		term  string
+		err   error
+		terms = make([]string, 0, len(gb.Children()))
 	)
 
-	sb.WriteString("GROUP BY ")
-	for i, child := range gb.Children() {
-		if i > 0 {
-			sb.WriteString(", ")
-		}
-
+	for _, child := range gb.Children() {
 		switch child := child.(type) {
 		case *ast.FuncNode:
 			if term, err = rc.Renderer.Function(rc, child); err != nil {
 				return "", err
 			}
 		case ast.Selector:
+			if col, ok := child.(*ast.ColSelectorNode); ok {
+				if ref, isRef := rc.ColRefs[col.ColName()]; isRef && ref == "" {
+					continue
+				}
+			}
 			if term, err = renderSelectorNode(rc, child); err != nil {
 				return "", err
 			}
@@ -38,10 +40,13 @@ func doGroupBy(rc *Context, gb *ast.GroupByNode) (string, error) {
 			return "", errz.Errorf("invalid child type: %T: %s", child, child)
 		}
 
-		sb.WriteString(term)
+		terms = append(terms, term)
 	}
 
-	return sb.String(), nil
+	if len(terms) == 0 {
+		return "", nil
+	}
+	return "GROUP BY " + strings.Join(terms, ", "), nil
 }
 
 func doHaving(rc *Context, hn *ast.HavingNode) (string, error) {

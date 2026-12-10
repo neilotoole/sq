@@ -53,9 +53,10 @@ type Context struct {
 	// the names whose meaning is known: SQL binds a name differently in each
 	// of those clauses, and in each database.
 	//
-	// An empty reference leaves the term of that name out of an ORDER BY: it
-	// sorts on a constant, which doesn't order the rows, and which can't be
-	// rendered there, where an integer is a result column's position.
+	// An empty reference leaves the term of that name out of an ORDER BY or
+	// a GROUP BY: the term is a constant, which doesn't order the rows, or
+	// split them into groups, and which can't be rendered there, where an
+	// integer is a result column's position.
 	ColRefs map[string]string
 
 	// RowNumRefs, if non-nil, is the ColRefs for the window of rownum(),
@@ -357,6 +358,13 @@ type Renderer struct {
 	// Render renders f into a SQL query.
 	Render func(rc *Context, f *Fragments) (string, error)
 
+	// NoMergeHint, if non-nil, returns an optimizer hint that keeps the
+	// database from merging the subquery alias into the query that reads from
+	// it: see Fragments.Hint. It's nil by default. MySQL needs it: once it
+	// has merged a subquery, it can bind a column that the query names in
+	// full, such as `actor`.`actor_id`, to a result column of that name.
+	NoMergeHint func(rc *Context, alias string) string
+
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
@@ -400,6 +408,10 @@ func NewDefaultRenderer() *Renderer {
 // Fragments holds the fragments of a SQL query.
 // It is passed to Renderer.PreRender and Renderer.Render.
 type Fragments struct {
+	// Hint is an optimizer hint, which follows the SELECT keyword. It's
+	// usually empty: see Renderer.NoMergeHint.
+	Hint string
+
 	Distinct string
 	Columns  string
 	From     string
@@ -426,6 +438,11 @@ func doRender(_ *Context, f *Fragments) (string, error) {
 	sb := strings.Builder{}
 
 	sb.WriteString("SELECT")
+
+	if f.Hint != "" {
+		sb.WriteRune(sp)
+		sb.WriteString(f.Hint)
+	}
 
 	if f.Distinct != "" {
 		sb.WriteRune(sp)

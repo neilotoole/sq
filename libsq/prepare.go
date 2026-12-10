@@ -2,6 +2,7 @@ package libsq
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -135,6 +136,8 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		}
 	}
 
+	frags.Hint = p.noMergeHint(qm, isInner, frags)
+
 	for _, fn := range rndr.PreRender {
 		if err = fn(p.rc, frags); err != nil {
 			return "", err
@@ -150,6 +153,52 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
 
 	return sql, nil
+}
+
+// noMergeHint returns the optimizer hint that keeps the database from merging
+// the subquery that qm reads from into qm, if the database needs one (see
+// render.Renderer.NoMergeHint), or empty. frags holds qm's rendered clauses.
+//
+// MySQL needs the hint where a clause names a column of the subquery in
+// full, and a result column has that column's name, as in
+//
+//	SELECT `first_name` AS `actor_id` FROM (...) `actor` ORDER BY `actor`.`actor_id`
+//
+// Once MySQL has merged the subquery, it binds `actor`.`actor_id` to the
+// result column in ORDER BY, GROUP BY and HAVING, if a subquery inside the
+// merged one has the same alias, as sq's subqueries do. A result column that
+// selects the column under its own name is that column either way.
+func (p *pipeline) noMergeHint(qm *queryModel, isInner bool, frags *render.Fragments) string {
+	rndr, sc := p.rc.Renderer, p.rc.SubqueryCols
+	if rndr.NoMergeHint == nil || sc == nil {
+		return ""
+	}
+
+	// MySQL matches the names of columns case-insensitively.
+	clauses := strings.ToLower(frags.OrderBy + " " + frags.GroupBy + " " + frags.Having)
+
+	var renamed map[int]string
+	if isInner {
+		renamed = qm.renamedResultCols()
+	}
+	r := p.resolver(qm)
+	enquote := p.rc.Dialect.Enquote
+	for i, col := range qm.Cols {
+		alias := col.Alias()
+		if name, ok := renamed[i]; ok {
+			alias = name
+		}
+		if alias == "" {
+			continue
+		}
+		if in, ok := r.inputOfResult(i); ok && in.tbl == "" && strings.EqualFold(in.name, alias) {
+			continue
+		}
+		if strings.Contains(clauses, strings.ToLower(enquote(sc.Alias)+"."+enquote(alias))) {
+			return rndr.NoMergeHint(p.rc, sc.Alias)
+		}
+	}
+	return ""
 }
 
 // scopeSubqueryCols sets p.rc.SubqueryCols for the clauses after qm's
@@ -274,8 +323,12 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // A result column that's a constant, such as "1:g", is never rendered as its
 // expression in ORDER BY or GROUP BY, where an integer is a result column's
 // position. Sorting on a constant doesn't order the rows, so the ORDER BY
-// leaves the term out. The GROUP BY names the column by its alias, as it
-// always has.
+// leaves the term out. Nor does grouping by a constant split the rows into
+// groups, so the GROUP BY of a projection that aggregates leaves the term
+// out too: its alias could be bound to a column that the query reads, which
+// GROUP BY binds a name to first. A projection that doesn't aggregate only
+// groups its rows if it has a GROUP BY, which then names the column by its
+// alias, as it always has.
 func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name string, ref colRef,
 ) (rendered string, ok bool, err error) {
 	enquote := p.rc.Dialect.Enquote
@@ -316,6 +369,9 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			case clauseOrderBy, clauseWindow:
 				return "", true, nil
 			case clauseGroupBy:
+				if slices.ContainsFunc(r.qm.Cols, aggregates) {
+					return "", true, nil
+				}
 				return enquote(alias), true, nil
 			case clauseHaving:
 			}

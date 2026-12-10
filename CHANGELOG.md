@@ -191,10 +191,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
   SQLite, and failed on Postgres, SQL Server and Oracle. The rows are now numbered in the order of
   `k`.
-- [#1606]: An SLQ `order_by` or `having` on a result column whose name differs from another result
-  column's only in case used the other column on some databases, and failed on others. For
-  example, `.actor | .actor_id:x, 1000-.actor_id:X | order_by(.X)` sorted on `x` on SQLite, and
-  failed on SQL Server and Oracle. Both now use the column that they name.
+- [#1606]: An SLQ `order_by` or `having`, or a `group_by` that follows its projection, on a result
+  column whose name differs from another result column's only in case used the other column on
+  some databases, and failed on others. For example,
+  `.actor | .actor_id:x, 1000-.actor_id:X | order_by(.X)` sorted on `x` on SQLite, and failed on
+  SQL Server and Oracle. Each now uses the column that it names.
 - [#1606]: An SLQ `order_by` on a name that two result columns share, as in
   `.actor | .actor_id, count_unique(.first_name):actor_id | group_by(.actor_id) | order_by(.actor_id-)`,
   failed as ambiguous on Postgres, SQL Server, ClickHouse and Oracle. It now sorts on the first of
@@ -208,6 +209,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   the projection gave that column the key's name, as in
   `.payment | group_by(.customer_id) | having(.customer_id > 590) | 1000-.customer_id:customer_id, count:n`.
   It now filters on the key, as on the other databases.
+- [#1606]: On ClickHouse, an SLQ `group_by` on a column whose name the projection gives to an
+  aggregate failed, as in `.payment | count:customer_id | group_by(.customer_id)`. It now groups by
+  the table's column, as on the other databases.
+- [#1606]: An SLQ `group_by` on a constant result column, after `unique` or a row range, failed on
+  SQL Server, as in `.actor | .actor_id | unique | count:n, 1:g | group_by(.g)`. If a column had
+  the constant's name, as in
+  `.actor | .actor_id | unique | count:n, 1:actor_id | group_by(.actor_id)`, the query grouped by
+  that column on every database but ClickHouse. A constant doesn't split the rows into groups, so
+  both now return one row, with a count of 200.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
