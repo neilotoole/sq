@@ -113,6 +113,7 @@ minimum, the following drivers are bundled:
   mysql      MySQL
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
+  databricks Databricks SQL (beta, read-only)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -126,6 +127,11 @@ The clickhouse driver will automatically apply a default port if not
 specified: 9000 for non-secure, or 9440 for secure (when "secure=true"
 is in the connection string). This differs from the underlying clickhouse-go
 library, which does not apply a default port.
+
+The databricks driver also accepts a Databricks Go driver DSN, with or
+without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
+with AuthMech=3. sq add stores each in "databricks://" form. With flag -p,
+sq prompts for the personal access token.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can
@@ -154,6 +160,9 @@ More examples:
 
   # Add an Oracle source (experimental)
   $ sq add 'oracle://user:pass@localhost:1521/ORCLPDB1'
+
+  # Add a Databricks SQL warehouse (beta, read-only), prompting for the token
+  $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
 
   # Add a SQLite DB, and immediately make it the active source
   $ sq add ./testdata/sqlite1.db --active

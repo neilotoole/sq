@@ -3,8 +3,9 @@
 This document describes how `sq` is put together, with particular attention to SQL dialects and
 the type system, which are the primary extension points for adding new database support.
 
-`sq` supports eight SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle`) and six document types (`csv`, `tsv`, `json`, `jsona`, `jsonl`, `xlsx`).
+`sq` supports nine SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
+`clickhouse`, `oracle`, `databricks`) and six document types (`csv`, `tsv`, `json`, `jsona`,
+`jsonl`, `xlsx`).
 The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
@@ -177,6 +178,9 @@ classDiagram
             <<SQLDriver>>
         }
         class `oracle.driveri` {
+            <<SQLDriver>>
+        }
+        class `databricks.driveri` {
             <<SQLDriver>>
         }
         class `csv.driveri` {
@@ -394,6 +398,7 @@ classDiagram
     `mysql.driveri` ..|> `driver.SQLDriver` : implements
     `clickhouse.driveri` ..|> `driver.SQLDriver` : implements
     `oracle.driveri` ..|> `driver.SQLDriver` : implements
+    `databricks.driveri` ..|> `driver.SQLDriver` : implements
     `csv.driveri` ..|> `driver.Driver` : implements
     `json.driveri` ..|> `driver.Driver` : implements
     `xlsx.Driver` ..|> `driver.Driver` : implements
@@ -520,6 +525,12 @@ sq/
 │   │   ├── render.go             # Both type mappings & SQL rendering
 │   │   └── metadata.go           # Schema extraction (data dictionary queries)
 │   │
+│   ├── databricks/               # Databricks driver (hosted; read-only)
+│   │   ├── databricks.go         # Provider, driver & Dialect
+│   │   ├── dsn.go                # Location parameter allowlist, DSN
+│   │   ├── connector.go          # Error-scrubbing connector
+│   │   └── metadata.go           # DBType→Kind (kindFromDBTypeName), information_schema
+│   │
 │   ├── csv/                      # CSV/TSV driver (document)
 │   ├── json/                     # JSON/JSONA/JSONL driver (document)
 │   ├── xlsx/                     # Excel driver (document)
@@ -531,8 +542,9 @@ sq/
 
 > [!NOTE]
 > SQLite and DuckDB are the two embedded SQL drivers: they read a local file and need no server.
-> rqlite executes SQLite SQL but is a network service, so it is a client/server driver. See
-> [DRIVERS.md](./DRIVERS.md).
+> rqlite executes SQLite SQL but is a network service, so it is a client/server driver.
+> Databricks is a hosted service: there is no container to test it against, and it is read-only
+> (its `driver.Metadata.ReadOnly` is true). See [DRIVERS.md](./DRIVERS.md).
 
 ---
 
@@ -612,7 +624,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 }
 ```
 
-The other seven follow the same shape; read them in `drivers/{driver}/`. The table below is the
+The other eight follow the same shape; read them in `drivers/{driver}/`. The table below is the
 authoritative cross-driver comparison.
 
 ### Dialect Comparison Table
@@ -627,6 +639,7 @@ authoritative cross-driver comparison.
 | MySQL      | `drivers/mysql/`      | `drivertype.MySQL`      | `?`           | `` ` `` | 250       | Yes     | No      | No              |
 | ClickHouse | `drivers/clickhouse/` | `drivertype.ClickHouse` | `?`           | `` ` `` | 10000     | No      | No      | Yes             |
 | Oracle     | `drivers/oracle/`     | `drivertype.Oracle`     | `:1, :2...`   | `"`     | 1000      | Yes     | No      | Yes             |
+| Databricks | `drivers/databricks/` | `drivertype.Databricks` | `?`           | `` ` `` | 1000      | No      | Yes     | Yes             |
 
 #### Dialect outliers
 
@@ -638,10 +651,11 @@ Three fields are set by exactly one driver each. They are easy to miss when addi
 - **`IsRowsAffectedUnsupported`** is true only for **ClickHouse**, which always returns 0 from
   `sql.Result.RowsAffected()` for INSERT, UPDATE and DELETE because of protocol-level limits.
   Callers must read a 0 from `ExecSQL` as "unknown", not "zero rows".
-- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL (backtick),
-  **ClickHouse**, which backtick-quotes and also doubles backslashes because it reads backslash
-  escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_ uppercases, because
-  Oracle stores quoted identifiers case-sensitively while folding unquoted ones to uppercase.
+- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL and Databricks
+  (backtick), **ClickHouse**, which backtick-quotes and also doubles backslashes because it reads
+  backslash escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_
+  uppercases, because Oracle stores quoted identifiers case-sensitively while folding unquoted ones
+  to uppercase.
 
 ---
 
@@ -744,7 +758,8 @@ for `kind.Date`; Oracle cannot use `EMPTY_BLOB()` as a default at all).
 
 #### Kind → native type, all drivers
 
-This is what `dbTypeNameFromKind` (or `DBTypeForKind`) returns for each `Kind`:
+This is what `dbTypeNameFromKind` (or `DBTypeForKind`) returns for each `Kind`. Databricks is
+read-only, so it has no such mapping yet:
 
 | Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           |
 | ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- |
@@ -899,6 +914,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log})
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
+	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
 
 	// Document drivers. Note that one provider can serve several types,
 	// and that each registers a detector so that `sq add` can infer the
@@ -1399,9 +1415,9 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 ```
 
 Repeat for every SQL driver: `sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse` and `oracle`. A new `Kind` is only as good as its least-complete driver, so an engine
-with no native equivalent still needs a deliberate substitution (as Oracle does for `kind.Bool`)
-rather than being skipped.
+`clickhouse` and `oracle` (`databricks`, which is read-only, needs only the read mapping). A new
+`Kind` is only as good as its least-complete driver, so an engine with no native equivalent still
+needs a deliberate substitution (as Oracle does for `kind.Bool`) rather than being skipped.
 
 #### Step 3: Update Value Scanning
 
@@ -1655,6 +1671,7 @@ Symbol names are given instead of line numbers, because line numbers go stale on
 | MySQL      | `drivers/mysql/mysql.go`           | `metadata.go`, `kindFromDBTypeName`     | `render.go`, `dbTypeNameFromKind` |
 | ClickHouse | `drivers/clickhouse/clickhouse.go` | `metadata.go`, `kindFromClickHouseType` | `render.go`, `dbTypeNameFromKind` |
 | Oracle     | `drivers/oracle/oracle.go`         | `render.go`, `kindFromDBTypeName`       | `render.go`, `dbTypeNameFromKind` |
+| Databricks | `drivers/databricks/databricks.go` | `metadata.go`, `kindFromDBTypeName`     | none (read-only)                  |
 
 Paths in the last two columns are relative to the driver's own package directory.
 
