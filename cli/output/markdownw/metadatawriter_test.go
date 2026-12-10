@@ -68,8 +68,9 @@ func newTestSource() *metadata.Source {
 }
 
 func TestMetadataWriter_SourceMetadata(t *testing.T) {
-	// The heading is prepended in the assertion: starting this constant with
-	// anything but a raw string crashes the dprint gofumpt plugin.
+	// The heading is prepended in the assertion, not in this constant:
+	// concatenating anything in front of the constant's first line crashes the
+	// dprint gofumpt plugin.
 	const wantBody = `
 | Property | Value |
 | --- | --- |
@@ -165,9 +166,7 @@ erDiagram
 func TestMetadataWriter_SourceMetadata_overview(t *testing.T) {
 	// Overview (showSchema=false): no ERD, no Tables, and table/view
 	// counts are omitted since they aren't populated in overview mode.
-	// The heading is prepended in the assertion: starting this constant with
-	// anything but a raw string crashes the dprint gofumpt plugin.
-	const wantBody = `
+	const want = "# `@test`\n" + `
 | Property | Value |
 | --- | --- |
 | Name | ` + "`testdb`" + ` |
@@ -179,7 +178,7 @@ func TestMetadataWriter_SourceMetadata_overview(t *testing.T) {
 	buf := &bytes.Buffer{}
 	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
 	require.NoError(t, w.SourceMetadata(newTestSource(), false))
-	require.Equal(t, "# `@test`\n"+wantBody, buf.String())
+	require.Equal(t, want, buf.String())
 }
 
 // TestMetadataWriter_SourceMetadata_nilSize verifies that a source whose

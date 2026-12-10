@@ -392,8 +392,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
   line break as the text `<br/>`.
 - [#1703]: In `sq inspect --markdown` output, the source handle in the first heading, such as
-  `@sakila`, is now written as inline code. On GitHub, it was shown as a mention of the GitHub user
-  with that name, who was notified when the output was pasted into an issue or comment.
+  `@sakila`, is now written as inline code. When the output was pasted into a GitHub issue, pull
+  request or comment, the handle could mention, and notify, a GitHub user or team with that name.
 
 ## [v0.56.1] - 2026-12-10
 
