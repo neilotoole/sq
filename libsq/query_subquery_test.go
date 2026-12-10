@@ -2572,7 +2572,7 @@ func TestQuery_subquery(t *testing.T) {
 			in:      `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .payment.customer_id, .payment.payment_id`,
 			wantSQL: `SELECT "payment"."customer_id_1" AS "customer_id", "payment"."payment_id" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" LIMIT 2 OFFSET 0) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT `payment`.`customer_id_1` AS `customer_id`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
+				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ `payment`.`customer_id_1` AS `customer_id`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
 				drivertype.ClickHouse: "SELECT `payment`.`customer_id_1` AS `customer_id`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
 				drivertype.MSSQL:      `SELECT "payment"."customer_id_1" AS "customer_id", "payment"."payment_id" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
 				drivertype.Oracle:     `SELECT "PAYMENT"."CUSTOMER_ID_1" AS "CUSTOMER_ID", "PAYMENT"."PAYMENT_ID" FROM (SELECT "CUSTOMER"."CUSTOMER_ID" AS "CUSTOMER_ID", "PAYMENT"."CUSTOMER_ID" AS "CUSTOMER_ID_1", "PAYMENT"."PAYMENT_ID" AS "PAYMENT_ID" FROM "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID" ORDER BY "CUSTOMER_ID" DESC, "PAYMENT_ID" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC, "PAYMENT"."PAYMENT_ID"`,
@@ -2726,6 +2726,79 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 2,
 		},
 		{
+			// As above, where only the HAVING names the column in full: d is
+			// inside an aggregate's arguments, so it's the subquery's column,
+			// not the count that takes its name. MySQL gets its hint.
+			name:    "range-having-aggregate-of-shadowed-column",
+			in:      `@sakila | .payment | order_by(.payment_id) | .[0:100] | .customer_id:c, .staff_id | where(.c > 2) | .c:d, .staff_id | where(.d > 2) | group_by(.staff_id) | having(max(.d) > 3) | .staff_id, count:d`,
+			wantSQL: `SELECT "staff_id", count(*) AS "d" FROM (SELECT "c" AS "d", "staff_id" FROM (SELECT "customer_id" AS "c", "staff_id" FROM "payment" ORDER BY "payment_id" LIMIT 100 OFFSET 0) "payment" WHERE "payment"."c" > 2) "payment" WHERE "payment"."d" > 2 GROUP BY "payment"."staff_id" HAVING max("payment"."d") > 3`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ `staff_id`, count(*) AS `d` FROM (SELECT `c` AS `d`, `staff_id` FROM (SELECT `customer_id` AS `c`, `staff_id` FROM `payment` ORDER BY `payment_id` LIMIT 100 OFFSET 0) `payment` WHERE `payment`.`c` > 2) `payment` WHERE `payment`.`d` > 2 GROUP BY `payment`.`staff_id` HAVING max(`payment`.`d`) > 3",
+				drivertype.ClickHouse: "SELECT `staff_id`, count(*) AS `d` FROM (SELECT `c` AS `d`, `staff_id` FROM (SELECT `customer_id` AS `c`, `staff_id` FROM `payment` ORDER BY `payment_id` LIMIT 100 OFFSET 0) `payment` WHERE `payment`.`c` > 2) `payment` WHERE `payment`.`d` > 2 GROUP BY `payment`.`staff_id` HAVING max(`payment`.`d`) > 3",
+				drivertype.MSSQL:      `SELECT "staff_id", count(*) AS "d" FROM (SELECT "c" AS "d", "staff_id" FROM (SELECT "customer_id" AS "c", "staff_id" FROM "payment" ORDER BY "payment_id" OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY) "payment" WHERE "payment"."c" > 2) "payment" WHERE "payment"."d" > 2 GROUP BY "payment"."staff_id" HAVING max("payment"."d") > 3`,
+				drivertype.Oracle:     `SELECT "STAFF_ID", count(*) AS "D" FROM (SELECT "C" AS "D", "STAFF_ID" FROM (SELECT "CUSTOMER_ID" AS "C", "STAFF_ID" FROM "PAYMENT" ORDER BY "PAYMENT_ID" OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."C" > 2) "PAYMENT" WHERE "PAYMENT"."D" > 2 GROUP BY "PAYMENT"."STAFF_ID" HAVING max("PAYMENT"."D") > 3`,
+			},
+			wantRecCount: 2,
+		},
+		{
+			// MySQL matches the names of columns case-insensitively, so the
+			// result column actor_id shadows the ACTOR_ID that the ORDER BY
+			// names in full there too. Postgres and ClickHouse have no column
+			// ACTOR_ID.
+			name:    "range-order-by-shadowed-column-other-case",
+			in:      `@sakila | .actor | where(.actor_id <= 10) | .[0:20] | order_by(.ACTOR_ID-) | .first_name:actor_id`,
+			wantSQL: `SELECT "first_name" AS "actor_id" FROM (SELECT * FROM (SELECT * FROM "actor" WHERE "actor_id" <= 10 LIMIT 20 OFFSET 0) "actor") "actor" ORDER BY "actor"."ACTOR_ID" DESC`,
+			override: driverMap{
+				drivertype.MySQL:  "SELECT /*+ NO_MERGE(`actor`) */ `first_name` AS `actor_id` FROM (SELECT * FROM (SELECT * FROM `actor` WHERE `actor_id` <= 10 LIMIT 20 OFFSET 0) `actor`) `actor` ORDER BY `actor`.`ACTOR_ID` DESC",
+				drivertype.MSSQL:  `SELECT "first_name" AS "actor_id" FROM (SELECT * FROM (SELECT * FROM "actor" WHERE "actor_id" <= 10 ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY) "actor") "actor" ORDER BY "actor"."ACTOR_ID" DESC`,
+				drivertype.Oracle: `SELECT "FIRST_NAME" AS "ACTOR_ID" FROM (SELECT * FROM (SELECT * FROM "ACTOR" WHERE "ACTOR_ID" <= 10 ORDER BY (SELECT 0 FROM DUAL) OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY) "ACTOR") "ACTOR" ORDER BY "ACTOR"."ACTOR_ID" DESC`,
+			},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle, drivertype.DuckDB},
+			wantRecCount: 10,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "CHRISTIAN"), assertSinkCellString(1, 0, "JOE"),
+				assertSinkCellString(2, 0, "MATTHEW"), assertSinkCellString(9, 0, "PENELOPE"),
+			},
+		},
+		{
+			// The order_by sorts on customer's customer_id, the first result
+			// column of that name. The projection after it selects payment's,
+			// which the subquery holds as customer_id_1, and which takes the
+			// name customer_id, though it has no alias. So the ORDER BY names
+			// the subquery's customer_id in full, and MySQL gets its hint.
+			name:    "unique-join-order-by-projection-other-table",
+			in:      `@sakila | .payment | where(.payment_id <= 20) | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .payment.customer_id, .payment.payment_id`,
+			wantSQL: `SELECT "payment"."customer_id_1" AS "customer_id", "payment"."payment_id" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment" WHERE "payment_id" <= 20) "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id") "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ `payment`.`customer_id_1` AS `customer_id`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
+				drivertype.ClickHouse: "SELECT `payment`.`customer_id_1` AS `customer_id`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
+			},
+			wantRecCount: 20,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 1, "4"), assertSinkCellString(1, 1, "5"),
+				assertSinkCellString(2, 1, "8"), assertSinkCellString(19, 1, "18"),
+			},
+		},
+		{
+			// The projection after the order_by has two columns named
+			// customer_id, and the min reads its SELECT as a subquery, which
+			// holds the second of them as customer_id_1. That's the name of
+			// the column that the order_by sorts on, customer's customer_id.
+			// So MySQL gets its hint here too: the three payments are 20, 19
+			// and 17, not 20, 19 and 18.
+			name:    "unique-join-order-by-projection-renamed-column",
+			in:      `@sakila | .payment | where(.payment_id <= 20) | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .payment.customer_id, .customer.customer_id, .payment.payment_id:pid | where(.pid > 0) | order_by(.customer_id_1-, .pid-) | .pid:customer_id, .customer_id | .[0:3] | min(.customer_id)`,
+			wantSQL: `SELECT min("customer_id") AS "min(.customer_id)" FROM (SELECT "pid" AS "customer_id", "customer_id" AS "customer_id_1" FROM (SELECT "payment"."customer_id" AS "customer_id", "customer"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "pid" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment" WHERE "payment_id" <= 20) "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id") "payment" WHERE "payment"."pid" > 0 ORDER BY "payment"."customer_id_1" DESC, "payment"."pid" DESC LIMIT 3 OFFSET 0) "payment"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT min(`customer_id`) AS `min(.customer_id)` FROM (SELECT /*+ NO_MERGE(`payment`) */ `pid` AS `customer_id`, `customer_id` AS `customer_id_1` FROM (SELECT `payment`.`customer_id` AS `customer_id`, `customer`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `pid` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` WHERE `payment`.`pid` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`pid` DESC LIMIT 3 OFFSET 0) `payment`",
+				drivertype.ClickHouse: "SELECT min(`customer_id`) AS `min(.customer_id)` FROM (SELECT `pid` AS `customer_id`, `customer_id` AS `customer_id_1` FROM (SELECT `payment`.`customer_id` AS `customer_id`, `customer`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `pid` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` WHERE `payment`.`pid` > 0 ORDER BY `payment`.`customer_id_1` DESC, `payment`.`pid` DESC LIMIT 3 OFFSET 0) `payment`",
+				drivertype.MSSQL:      `SELECT min("customer_id") AS "min(.customer_id)" FROM (SELECT "pid" AS "customer_id", "customer_id" AS "customer_id_1" FROM (SELECT "payment"."customer_id" AS "customer_id", "customer"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "pid" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment" WHERE "payment_id" <= 20) "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id") "payment" WHERE "payment"."pid" > 0 ORDER BY "payment"."customer_id_1" DESC, "payment"."pid" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "payment"`,
+				drivertype.Oracle:     `SELECT min("CUSTOMER_ID") AS "MIN(.CUSTOMER_ID)" FROM (SELECT "PID" AS "CUSTOMER_ID", "CUSTOMER_ID" AS "CUSTOMER_ID_1" FROM (SELECT "PAYMENT"."CUSTOMER_ID" AS "CUSTOMER_ID", "CUSTOMER"."CUSTOMER_ID" AS "CUSTOMER_ID_1", "PAYMENT"."PAYMENT_ID" AS "PID" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID", "STAFF_ID" FROM "PAYMENT" WHERE "PAYMENT_ID" <= 20) "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID") "PAYMENT" WHERE "PAYMENT"."PID" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID_1" DESC, "PAYMENT"."PID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT"`,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "17")},
+		},
+		{
 			// The projection before the order_by selects customer_id from both
 			// tables, so the order_by sorts on the first of the two result
 			// columns, customer's. The projection after the row range gives
@@ -2733,18 +2806,18 @@ func TestQuery_subquery(t *testing.T) {
 			// left a name that both tables have. So it reads the row range's
 			// SELECT as a subquery.
 			name:    "join-order-by-range-projection-both-tables",
-			in:      `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .customer.customer_id:a, .payment.customer_id:b`,
-			wantSQL: `SELECT "payment"."customer_id" AS "a", "payment"."customer_id_1" AS "b" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" LIMIT 2 OFFSET 0) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
+			in:      `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .customer.customer_id:a, .payment.customer_id:b, .payment.payment_id`,
+			wantSQL: `SELECT "payment"."customer_id" AS "a", "payment"."customer_id_1" AS "b", "payment"."payment_id" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" LIMIT 2 OFFSET 0) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT `payment`.`customer_id` AS `a`, `payment`.`customer_id_1` AS `b` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
-				drivertype.ClickHouse: "SELECT `payment`.`customer_id` AS `a`, `payment`.`customer_id_1` AS `b` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
-				drivertype.MSSQL:      `SELECT "payment"."customer_id" AS "a", "payment"."customer_id_1" AS "b" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
-				drivertype.Oracle:     `SELECT "PAYMENT"."CUSTOMER_ID" AS "A", "PAYMENT"."CUSTOMER_ID_1" AS "B" FROM (SELECT "CUSTOMER"."CUSTOMER_ID" AS "CUSTOMER_ID", "PAYMENT"."CUSTOMER_ID" AS "CUSTOMER_ID_1", "PAYMENT"."PAYMENT_ID" AS "PAYMENT_ID" FROM "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID" ORDER BY "CUSTOMER_ID" DESC, "PAYMENT_ID" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC, "PAYMENT"."PAYMENT_ID"`,
+				drivertype.MySQL:      "SELECT `payment`.`customer_id` AS `a`, `payment`.`customer_id_1` AS `b`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
+				drivertype.ClickHouse: "SELECT `payment`.`customer_id` AS `a`, `payment`.`customer_id_1` AS `b`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
+				drivertype.MSSQL:      `SELECT "payment"."customer_id" AS "a", "payment"."customer_id_1" AS "b", "payment"."payment_id" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
+				drivertype.Oracle:     `SELECT "PAYMENT"."CUSTOMER_ID" AS "A", "PAYMENT"."CUSTOMER_ID_1" AS "B", "PAYMENT"."PAYMENT_ID" FROM (SELECT "CUSTOMER"."CUSTOMER_ID" AS "CUSTOMER_ID", "PAYMENT"."CUSTOMER_ID" AS "CUSTOMER_ID_1", "PAYMENT"."PAYMENT_ID" AS "PAYMENT_ID" FROM "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID" ORDER BY "CUSTOMER_ID" DESC, "PAYMENT_ID" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC, "PAYMENT"."PAYMENT_ID"`,
 			},
 			wantRecCount: 2,
 			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "1"),
-				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "1"),
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "1"), assertSinkCellString(0, 2, "4"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "1"), assertSinkCellString(1, 2, "5"),
 			},
 		},
 		{

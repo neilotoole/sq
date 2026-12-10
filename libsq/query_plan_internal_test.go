@@ -488,12 +488,13 @@ func TestPlanQuery(t *testing.T) {
 			// The projection before the order_by names the sort column with
 			// both tables, so the order_by sorts on the first of the two
 			// result columns. Any projection after the row range would replace
-			// them, and so reads a subquery.
+			// them, and so reads a subquery, though it names each sort column
+			// with the same tables.
 			name: "join-order-by-range-projection-both-tables",
-			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .customer.customer_id:a, .payment.customer_id:b`,
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .customer.customer_id:a, .payment.customer_id:b, .payment.payment_id`,
 			want: []string{
 				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id) | .[0:2]`,
-				`.customer.customer_id:a,.payment.customer_id:b`,
+				`.customer.customer_id:a,.payment.customer_id:b,.payment.payment_id`,
 			},
 		},
 		{

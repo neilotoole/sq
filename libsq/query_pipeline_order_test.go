@@ -565,7 +565,8 @@ func (p *orderPipeline) stepOrderBy(rng *rand.Rand) bool {
 // that the projection reads, whatever the result columns are named. It also
 // needs the projection, for fwd, so the two share a SELECT. That takes the
 // names of the columns that the SELECT reads to be known: after a unique or
-// a row range, a projection precedes them.
+// a row range, a projection precedes them. Half of the pipelines that read
+// the table get such a projection and a unique first: see narrowKnown.
 func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
 	if p.hasOrder || p.unique == "" || p.joined || p.agg || p.projNonPlain || p.mustProject ||
 		(p.narrowed && !p.knownInput) {
@@ -583,6 +584,10 @@ func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
 		return false
 	}
 	v := others[rng.IntN(len(others))]
+
+	if !p.narrowed && rng.IntN(2) == 0 {
+		p.narrowKnown(rng, u, v)
+	}
 
 	dir, desc := "", ""
 	if rng.IntN(2) == 0 {
@@ -632,6 +637,19 @@ func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
 		p.hasRange, p.narrowed = true, true
 	}
 	return true
+}
+
+// narrowKnown adds a projection of the columns u and v, and a unique. The
+// SELECT of a segment that follows them reads a subquery whose columns are
+// known. u is the pipeline's unique column, so the unique keeps every row.
+func (p *orderPipeline) narrowKnown(rng *rand.Rand, u, v pipeCol) {
+	p.segs = append(p.segs, p.sel(rng, u)+", "+p.sel(rng, v), "unique")
+	p.wrap(fmt.Sprintf("SELECT %s, %s, __ord FROM ({R})", u.name, v.name))
+	p.numeric = map[string]bool{u.name: p.numeric[u.name], v.name: p.numeric[v.name]}
+	p.cols = []pipeCol{u, v}
+	p.wrap(fmt.Sprintf("SELECT %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", p.colList(), p.colList()))
+	p.projected, p.knownInput, p.projSinceNarrow = true, true, false
+	p.narrowed, p.narrowedSinceAgg = true, true
 }
 
 func (p *orderPipeline) stepRange(rng *rand.Rand) bool {

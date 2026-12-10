@@ -167,7 +167,14 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 // Once MySQL has merged the subquery, it binds `actor`.`actor_id` to the
 // result column in ORDER BY, GROUP BY and HAVING, if a subquery inside the
 // merged one has the same alias, as sq's subqueries do. A result column that
-// selects the column under its own name is that column either way.
+// selects the column under its own name is that column either way. A joined
+// table's column of that name isn't, so it gets the hint too, though MySQL
+// was only seen to go wrong for a column of the subquery itself.
+//
+// A result column has a name without an alias too: a selector's column name,
+// as in ".payment.customer_id", which can select the subquery's column
+// customer_id_1. And a subquery renames a result column whose name another
+// has: see queryModel.resultNames.
 func (p *pipeline) noMergeHint(qm *queryModel, isInner bool, frags *render.Fragments) string {
 	rndr, sc := p.rc.Renderer, p.rc.SubqueryCols
 	if rndr.NoMergeHint == nil || sc == nil {
@@ -177,24 +184,20 @@ func (p *pipeline) noMergeHint(qm *queryModel, isInner bool, frags *render.Fragm
 	// MySQL matches the names of columns case-insensitively.
 	clauses := strings.ToLower(frags.OrderBy + " " + frags.GroupBy + " " + frags.Having)
 
-	var renamed map[int]string
-	if isInner {
-		renamed = qm.renamedResultCols()
-	}
 	r := p.resolver(qm)
 	enquote := p.rc.Dialect.Enquote
 	for i, col := range qm.Cols {
-		alias := col.Alias()
-		if name, ok := renamed[i]; ok {
-			alias = name
+		name := naturalName(col)
+		if isInner {
+			name = r.names[i]
 		}
-		if alias == "" {
+		if name == "" {
 			continue
 		}
-		if in, ok := r.inputOfResult(i); ok && in.tbl == "" && strings.EqualFold(in.name, alias) {
+		if in, ok := r.inputOfResult(i); ok && in.tbl == "" && strings.EqualFold(in.name, name) {
 			continue
 		}
-		if strings.Contains(clauses, strings.ToLower(enquote(sc.Alias)+"."+enquote(alias))) {
+		if strings.Contains(clauses, strings.ToLower(enquote(sc.Alias)+"."+enquote(name))) {
 			return rndr.NoMergeHint(p.rc, sc.Alias)
 		}
 	}
