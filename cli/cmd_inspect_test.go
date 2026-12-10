@@ -847,6 +847,52 @@ func TestCmdInspect_stdin(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_stdin_ingestDriver verifies that --ingest.driver lets
+// inspect read piped data whose type can't be detected. A two-row CSV is
+// too short for type detection.
+func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
+	t.Parallel()
+
+	fpath := filepath.Join(t.TempDir(), "scores.csv")
+	require.NoError(t, os.WriteFile(fpath, []byte("name,score\nalice,90\nbob,85\n"), 0o600))
+
+	testCases := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "detect", args: []string{"inspect", "--json"}, wantErr: "unable to detect type of stdin"},
+		{name: "flag", args: []string{"inspect", "--json", "--ingest.driver", "csv"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
+			require.NoError(t, err)
+
+			tr := testrun.New(ctx, t, nil)
+			tr.Run.Stdin = f
+
+			err = tr.Exec(tc.args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+			md := &metadata.Source{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+			require.Equal(t, drivertype.CSV, md.Driver)
+			require.Equal(t, source.StdinHandle, md.Handle)
+			require.Equal(t, []string{source.MonotableName}, md.TableNames())
+		})
+	}
+}
+
 func TestCmdInspect_mode_schemata(t *testing.T) {
 	active := new(true)
 

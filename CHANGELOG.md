@@ -34,6 +34,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   are arranged, in a new `layout` field of the JSON and YAML output. `layout.sort_order` lists the
   columns and expressions of the table's sorting key, with the direction of each, and
   `layout.partitioning` lists those of its partition key.
+- [#1701]: [`sq inspect`](https://sq.io/docs/inspect) accepts `--ingest.driver`, which sets the
+  format of data piped on stdin when `sq` can't detect it. The query command already had this flag.
 
 ### Changed
 
@@ -370,6 +372,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
+- [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
+  `@sakila_pg.actor | join(.film_actor, .actor_id)`, now comes from the source of the leftmost
+  table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
+  source instead, so the query failed with `no such table`, or read a table of the same name from
+  the wrong source.
+- [#1701]: When `sq` can't detect the format of data piped on stdin, the error no longer says to use
+  `--driver`, a flag that doesn't exist.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2265,6 +2274,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1686]: https://github.com/neilotoole/sq/issues/1686
+[#1701]: https://github.com/neilotoole/sq/issues/1701
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

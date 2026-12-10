@@ -35,6 +35,17 @@ You can also use `sq inspect` with `stdin`, e.g.:
 $ cat actor.csv | sq inspect
 ```
 
+If `sq` can't detect the format of the piped data, specify the driver with `--ingest.driver`:
+
+```shell
+$ cat scores.csv | sq inspect --ingest.driver csv
+SOURCE  DRIVER  NAME    FQ NAME  SIZE   TABLES  VIEWS  LOCATION
+@stdin  csv     @stdin  @stdin   27.0B  1       0      @stdin
+
+NAME  TYPE   ROWS  COLS
+data  table  2     name, score
+```
+
 However, note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
 repeatedly inspect the same `stdin` data, you should probably just [`sq add`](#add) it.

@@ -111,6 +111,41 @@ $ sq --src @sakila_pg --src.schema inventory.public '.products'
 
 {{< /alert >}}
 
+## Stdin
+
+Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
+[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON or JSONL
+document has a single table, `.data`. An Excel workbook has one table per sheet.
+
+```shell
+$ cat actor.csv | sq '@stdin.data | .first_name, .last_name | .[0:3]'
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
+ED          CHASE
+```
+
+While data is piped in, `@stdin` is the [active source](/docs/source#active-source),
+so you can leave off the handle:
+
+```shell
+$ cat actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
+```
+
+Refer to the piped data as `@stdin.data` if you set a different active source with
+[`--src`](/docs/source#source-override), or if it isn't the leftmost table in a
+[join](#cross-source-joins).
+
+`sq` detects the format of the piped data. If it can't, specify the driver with
+`--ingest.driver`. Very short input is more likely to need this.
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
+name   score
+alice  90
+bob    85
+```
+
 ## Filter results (`where`)
 
 Use the `where()` mechanism to filter results.
@@ -754,6 +789,17 @@ $ sq '.actor
 | join(@sakila/my8.film_actor, .actor_id)
 | join(.film, .film_id)
 | .first_name, .last_name, .title'
+```
+
+[Piped data](#stdin) can take part in a join too. Here a CSV file on stdin is
+joined with a table in a Postgres source:
+
+```shell
+$ cat actor.csv | sq '@stdin.data | join(@sakila_pg.film_actor, .actor_id) | .first_name, .last_name, .film_id | .[0:3]'
+first_name  last_name  film_id
+PENELOPE    GUINESS    1
+PENELOPE    GUINESS    23
+PENELOPE    GUINESS    25
 ```
 
 {{< alert icon="👉" >}}

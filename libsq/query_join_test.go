@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -731,3 +732,45 @@ var (
 		"last_update_1",
 	}
 )
+
+// TestQuery_join_unqualified_uses_leftmost_source verifies that a join
+// table without a handle belongs to the source of the leftmost table, not
+// to the active source. The active source here is a CSV source that has
+// neither film_actor nor film, so resolving either table against it fails.
+func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "single-source",
+			in:   fmt.Sprintf(`%s.actor | join(.film_actor, .actor_id) | .first_name`, sakila.Duck),
+		},
+		{
+			name: "cross-source",
+			in: fmt.Sprintf(`%s.actor | join(%s.film_actor, .actor_id) | join(.film, .film_id) | .title`,
+				sakila.Duck, sakila.SL3),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			coll := th.NewCollection(sakila.Duck, sakila.SL3, sakila.CSVActor)
+			_, err := coll.SetActive(sakila.CSVActor, false)
+			require.NoError(t, err)
+
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			sink := &testh.RecordSink{}
+			recw := output.NewRecordWriterAdapter(th.Context, sink)
+			require.NoError(t, libsq.ExecSLQ(th.Context, qc, tc.in, recw))
+			_, err = recw.Wait()
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, sakila.TblFilmActorCount)
+		})
+	}
+}
