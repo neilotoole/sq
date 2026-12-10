@@ -153,12 +153,13 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	if err != nil {
 		return []string{fmt.Sprintf("%s: %v", prefix, err)}
 	}
-	var fields struct {
-		UnderlyingType *underlyingFields `json:"underlying_type,omitempty"`
-		TypeFields
-	}
+	var fields columnFields
 	if err = decodeExact(b, &fields); err != nil {
 		return []string{fmt.Sprintf("%s: %v", prefix, err)}
+	}
+	tf := TypeFields{
+		TypeParams: fields.TypeParams, BaseType: fields.BaseType,
+		TypeSchema: fields.TypeSchema, Nullable: fields.Nullable,
 	}
 
 	wantRebuilt := want.RebuiltColumnType
@@ -168,8 +169,8 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	var msgs []string
 	// The fields are formatted before the rule is called, so that a rule
 	// that changes them can't change what the message shows.
-	shown := fmtJSON(fields.TypeFields)
-	rebuilt, err := callRebuild(rebuild, fields.TypeFields)
+	shown := fmtJSON(tf)
+	rebuilt, err := callRebuild(rebuild, tf)
 	switch {
 	case err != nil:
 		msgs = append(msgs, fmt.Sprintf("%s: rebuild from %s: %v", prefix, shown, err))
@@ -206,6 +207,17 @@ func diffRebuild(path, serverVer string, rebuild RebuildFunc, got *metadata.Colu
 	return msgs
 }
 
+// columnFields holds the fields DiffRebuild reads from a column in sq
+// inspect's JSON output. It's decoded by decodeExact, so it must stay a
+// flat struct (see checkFlat).
+type columnFields struct {
+	TypeParams     *sqlz.TypeParams  `json:"type_params"`
+	UnderlyingType *underlyingFields `json:"underlying_type"`
+	BaseType       string            `json:"base_type"`
+	TypeSchema     string            `json:"type_schema"`
+	Nullable       bool              `json:"nullable"`
+}
+
 // underlyingFields holds the fields an underlying_type is rebuilt from, as
 // they appear in sq inspect's JSON output.
 type underlyingFields struct {
@@ -213,16 +225,19 @@ type underlyingFields struct {
 	BaseType   string           `json:"base_type"`
 }
 
-// decodeExact decodes the JSON object raw into v, a pointer to a struct,
-// reading each field only under its exact key. json.Unmarshal alone matches
-// keys regardless of case: it would read "TYPE_SCHEMA": "dbo" as a
-// type_schema of dbo, where a client reading .type_schema gets null, and it
-// would let a later "UNSIGNED": false override "unsigned": true, where a
-// client reading .type_params.unsigned gets true. So raw is first decoded
-// into maps, whose keys match exactly, and only the keys v's fields name,
-// at every depth, are kept for json.Unmarshal: a key in another case reads
-// as absent, as it does for a client. Data after the object is an error.
+// decodeExact decodes the JSON object raw into v, a pointer to a flat struct
+// (see checkFlat), reading each field only under its exact key.
+// json.Unmarshal alone matches keys regardless of case: it would read
+// "TYPE_SCHEMA": "dbo" as a type_schema of dbo, where a client reading
+// .type_schema gets null, and it would let a later "UNSIGNED": false
+// override "unsigned": true, where a client reading .type_params.unsigned
+// gets true. So raw is first decoded into maps, whose keys match exactly,
+// and only the keys v's fields name, in v and in each struct it holds, are
+// kept for json.Unmarshal: a key in another case reads as absent, as it does
+// for a client. Data after the object is an error.
 func decodeExact(raw []byte, v any) error {
+	t := reflect.TypeOf(v)
+	checkFlat(t)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	// Numbers stay json.Number, so that re-encoding them doesn't round
 	// those beyond float64's precision.
@@ -234,7 +249,7 @@ func decodeExact(raw []byte, v any) error {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errz.New("decode inspect JSON: data after the column object")
 	}
-	b, err := json.Marshal(keepExactKeys(m, reflect.TypeOf(v)))
+	b, err := json.Marshal(keepExactKeys(m, t))
 	if err != nil {
 		return errz.Wrap(err, "encode filtered inspect JSON")
 	}
@@ -244,12 +259,50 @@ func decodeExact(raw []byte, v any) error {
 	return nil
 }
 
+// checkFlat panics unless t is a flat struct type, or a pointer to one: each
+// field is exported, not embedded, and named by its json tag, no two fields
+// have the same name, and each field is a bool, string or number, a flat
+// struct, or a pointer to one of those. keepExactKeys filters only such a
+// type correctly: with embedded fields, untagged names or slices, matching
+// what encoding/json would decode needs more than it does. The types
+// DiffRebuild decodes are flat, and a change that makes one not flat panics
+// on the first rebuild check, rather than filtering it wrongly.
+func checkFlat(t reflect.Type) {
+	t = derefType(t)
+	if t.Kind() != reflect.Struct {
+		panic(fmt.Sprintf("typetest: %s is not a struct", t))
+	}
+	names := map[string]bool{}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name := jsonName(f)
+		switch {
+		case !f.IsExported() || f.Anonymous:
+			panic(fmt.Sprintf("typetest: %s.%s: field is unexported or embedded", t, f.Name))
+		case name == "" || name == "-":
+			panic(fmt.Sprintf("typetest: %s.%s: field has no json name", t, f.Name))
+		case names[name]:
+			panic(fmt.Sprintf("typetest: %s.%s: json name %q is used twice", t, f.Name, name))
+		}
+		names[name] = true
+		switch ft := derefType(f.Type); ft.Kind() { //nolint:exhaustive // default rejects the rest
+		case reflect.Bool, reflect.String,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+			reflect.Float32, reflect.Float64:
+		case reflect.Struct:
+			checkFlat(ft)
+		default:
+			panic(fmt.Sprintf("typetest: %s.%s: field of type %s is not supported", t, f.Name, f.Type))
+		}
+	}
+}
+
 // keepExactKeys returns v, a value decoded from JSON, keeping only the
-// object keys that name a field of t (a struct type, or a pointer to one)
-// exactly, each value filtered by its field's type in turn. As in
-// encoding/json, the fields of an untagged embedded struct count as t's
-// own, and an embedded struct with a JSON name is a field under that name.
-// A v that isn't an object, or a t that isn't a struct, is returned as is.
+// object keys that name a field of t exactly, each value filtered by its
+// field's type in turn. t is a flat struct type, or a pointer to one (see
+// checkFlat). A v that isn't an object, or a t that isn't a struct, is
+// returned as is.
 func keepExactKeys(v any, t reflect.Type) any {
 	t = derefType(t)
 	obj, ok := v.(map[string]any)
@@ -257,22 +310,20 @@ func keepExactKeys(v any, t reflect.Type) any {
 		return v
 	}
 	out := map[string]any{}
-	for _, f := range reflect.VisibleFields(t) {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		switch {
-		case !f.IsExported() || name == "-" || inNamedEmbed(t, f.Index):
-			continue
-		case f.Anonymous && name == "" && derefType(f.Type).Kind() == reflect.Struct:
-			// Its fields are promoted, and visited in turn.
-			continue
-		case name == "":
-			name = f.Name
-		}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name := jsonName(f)
 		if val, ok := obj[name]; ok {
 			out[name] = keepExactKeys(val, f.Type)
 		}
 	}
 	return out
+}
+
+// jsonName returns the name in f's json tag.
+func jsonName(f reflect.StructField) string {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	return name
 }
 
 // derefType returns t with any pointers followed.
@@ -281,18 +332,6 @@ func derefType(t reflect.Type) reflect.Type {
 		t = t.Elem()
 	}
 	return t
-}
-
-// inNamedEmbed reports whether the field of t at index is promoted through
-// an embedded struct with a JSON name, which encoding/json reads as a
-// nested object rather than promoting its fields.
-func inNamedEmbed(t reflect.Type, index []int) bool {
-	for i := 1; i < len(index); i++ {
-		if name, _, _ := strings.Cut(t.FieldByIndex(index[:i]).Tag.Get("json"), ","); name != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // callRebuild returns rebuild(f), or an error if rebuild panics, so that a

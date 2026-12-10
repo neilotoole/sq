@@ -278,36 +278,101 @@ func Test_tableColumnJSON(t *testing.T) {
 	require.ErrorContains(t, err, "decode inspect JSON columns")
 }
 
-func Test_keepExactKeys_embedded(t *testing.T) {
-	type Inner struct {
-		Length int `json:"length"`
+// flatInner and the flat* types below are for Test_checkFlat.
+type flatInner struct {
+	Length *int64 `json:"length"`
+}
+
+type flatOK struct {
+	P     *flatInner `json:"p"`
+	S     string     `json:"s"`
+	F     float64    `json:"f,omitempty"`
+	Inner flatInner  `json:"inner"`
+	U     uint8      `json:"u"`
+	B     bool       `json:"b"`
+}
+
+type flatEmbedded struct {
+	flatInner
+}
+
+// FlatExported is exported, so that embedding it is caught as an embed,
+// not as an unexported field.
+type FlatExported struct {
+	S string `json:"s"`
+}
+
+type flatExportedEmbed struct {
+	*FlatExported `json:"e"`
+}
+
+type flatUnexported struct {
+	s string
+}
+
+type flatUntagged struct {
+	S string
+}
+
+type flatDash struct {
+	S string `json:"-"`
+}
+
+type flatTwice struct {
+	A string `json:"x"`
+	B string `json:"x,omitempty"` //nolint:revive // the repeated name is the case tested
+}
+
+type flatSlice struct {
+	S []string `json:"s"`
+}
+
+type flatMap struct {
+	M map[string]int `json:"m"`
+}
+
+type flatAny struct {
+	A any `json:"a"`
+}
+
+type flatNestedBad struct {
+	P *flatSlice `json:"p"`
+}
+
+func Test_checkFlat(t *testing.T) {
+	// The types DiffRebuild decodes are flat.
+	require.NotPanics(t, func() { checkFlat(reflect.TypeFor[*columnFields]()) })
+	require.NotPanics(t, func() { checkFlat(reflect.TypeFor[flatOK]()) })
+
+	_ = flatUnexported{s: ""} // Keep the field from being reported as unused.
+	for _, tc := range []struct {
+		typ  reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[string](), "is not a struct"},
+		{reflect.TypeFor[flatEmbedded](), "flatInner: field is unexported or embedded"},
+		{reflect.TypeFor[flatExportedEmbed](), "flatExportedEmbed.FlatExported: field is unexported or embedded"},
+		{reflect.TypeFor[flatUnexported](), "flatUnexported.s: field is unexported or embedded"},
+		{reflect.TypeFor[flatUntagged](), "flatUntagged.S: field has no json name"},
+		{reflect.TypeFor[flatDash](), "flatDash.S: field has no json name"},
+		{reflect.TypeFor[flatTwice](), `flatTwice.B: json name "x" is used twice`},
+		{reflect.TypeFor[flatSlice](), "flatSlice.S: field of type []string is not supported"},
+		{reflect.TypeFor[flatMap](), "flatMap.M: field of type map[string]int is not supported"},
+		{reflect.TypeFor[flatAny](), "flatAny.A: field of type interface {} is not supported"},
+		{reflect.TypeFor[flatNestedBad](), "flatSlice.S: field of type []string is not supported"},
+	} {
+		t.Run(tc.typ.String(), func(t *testing.T) {
+			defer func() {
+				r := recover()
+				require.NotNil(t, r)
+				require.Contains(t, r, tc.want)
+			}()
+			checkFlat(tc.typ)
+		})
 	}
-	type MyInt int
-	type tagged struct {
-		Inner `json:"inner"`
-	}
-	type outer struct {
-		Inner
-		Named  Inner  `json:"named"`
-		Tagged tagged `json:"tagged"`
-		MyInt
-		Skip  int `json:"-"`
-		Plain int
-	}
-	in := map[string]any{
-		"length": 1, "LENGTH": 2, "named": map[string]any{"length": 3, "Length": 4},
-		"tagged": map[string]any{"length": 5, "inner": map[string]any{"length": 6, "LENGTH": 7}},
-		"MyInt":  8, "Skip": 9, "-": 10, "Plain": 11, "plain": 12,
-	}
-	got := keepExactKeys(in, reflect.TypeFor[*outer]())
-	require.Equal(t, map[string]any{
-		// Inner's field is promoted; Tagged's embedded Inner is the nested
-		// object "inner", not promoted into "tagged".
-		"length": 1, "named": map[string]any{"length": 3},
-		"tagged": map[string]any{"inner": map[string]any{"length": 6}},
-		// An embedded non-struct, and an untagged field, go by the Go name.
-		"MyInt": 8, "Plain": 11,
-	}, got)
+
+	// decodeExact checks v before decoding anything.
+	require.Panics(t, func() { _ = decodeExact([]byte(`{}`), &flatSlice{}) })
 }
 
 func Test_fmtJSON(t *testing.T) {

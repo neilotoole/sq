@@ -914,3 +914,18 @@ func TestResolve_OverrideRestoresColumnNameCheck(t *testing.T) {
 	require.Error(t, typetest.MatchQueryErr(unnamedErr, older, typetest.SelectColumn("t1", older)),
 		"an override set with Is requires the column name again")
 }
+
+func TestResolve_RebuiltColumnTypePerVariant(t *testing.T) {
+	// The rebuild defaults to each variant's own column_type, as with a
+	// ClickHouse column that's LowCardinality(Nullable(String)) only when
+	// nullable.
+	c := intCase("lc")
+	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{ColumnType: typetest.Is("Nullable(int)")}}
+	cols := mustResolve(t, c)
+	require.Len(t, cols, 2)
+	require.Equal(t, typetest.NotNull, cols[0].Variant)
+	require.Equal(t, "int", cols[0].RebuiltColumnType)
+	require.Equal(t, typetest.Nullable, cols[1].Variant)
+	require.Equal(t, "Nullable(int)", cols[1].ColumnType)
+	require.Equal(t, "Nullable(int)", cols[1].RebuiltColumnType)
+}
