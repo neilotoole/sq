@@ -201,8 +201,8 @@ func mdAnchor(name string) string {
 	return b.String()
 }
 
-// checkMark returns "✓" when b is true, else "" — for centered boolean
-// table cells such as an index's Unique / Primary columns.
+// checkMark returns "✓" when b is true, else "". It's used for centered
+// boolean table cells such as an index's Unique / Primary columns.
 func checkMark(b bool) string {
 	if b {
 		return "✓"

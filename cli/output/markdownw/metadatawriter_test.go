@@ -2,6 +2,7 @@ package markdownw_test
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 	"time"
 
@@ -738,24 +739,31 @@ func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
 }
 
 // TestMetadataWriter_tocAnchorTrimmedName verifies that the TOC anchor for a
-// name that starts and ends with a line ending matches the heading. The line
-// endings become spaces, and CommonMark strips one space from each end of a
-// code span that starts and ends with a space, so the heading text is "lead".
+// name with spaces or line endings at either end matches the anchor a
+// renderer generates for the table heading. Line endings become spaces, and
+// CommonMark strips one space from each end of a code span whose text starts
+// and ends with a space and isn't all spaces. mdCodeSpan pads a name that
+// starts or ends with a backtick with a space on each side, which CommonMark
+// strips again, so the heading shows such a name unchanged.
 func TestMetadataWriter_tocAnchorTrimmedName(t *testing.T) {
 	testCases := []struct {
-		name string
-		want string
+		name   string
+		span   string // The code span written in the TOC link and the heading.
+		anchor string
 	}{
-		{name: "\nlead\n", want: "[` lead `](#lead)"},
-		{name: " lead ", want: "[` lead `](#lead)"},
-		{name: "  lead  ", want: "[`  lead  `](#-lead-)"},
-		{name: " lead", want: "[` lead`](#-lead)"},
-		{name: "lead\n", want: "[`lead `](#lead-)"},
-		{name: " ", want: "[` `](#-)"},
+		{name: "\nlead\n", span: "` lead `", anchor: "lead"},
+		{name: " lead ", span: "` lead `", anchor: "lead"},
+		{name: "  lead  ", span: "`  lead  `", anchor: "-lead-"},
+		{name: " lead", span: "` lead`", anchor: "-lead"},
+		{name: "lead\n", span: "`lead `", anchor: "lead-"},
+		{name: " ", span: "` `", anchor: "-"},
+		{name: "  ", span: "`  `", anchor: "--"},
+		{name: " lead`", span: "``  lead` ``", anchor: "-lead"},
+		{name: "` x `", span: "`` ` x ` ``", anchor: "-x-"},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.want, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%q", tc.name), func(t *testing.T) {
 			src := &metadata.Source{
 				Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
 				Schema: "main", TableCount: 1,
@@ -767,7 +775,10 @@ func TestMetadataWriter_tocAnchorTrimmedName(t *testing.T) {
 			buf := &bytes.Buffer{}
 			w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
 			require.NoError(t, w.SourceMetadata(src, true))
-			require.Contains(t, buf.String(), "\n"+tc.want+"\n")
+			out := buf.String()
+
+			require.Contains(t, out, "\n["+tc.span+"](#"+tc.anchor+")\n", "TOC link")
+			require.Contains(t, out, "\n### "+tc.span+"\n", "heading")
 		})
 	}
 }
