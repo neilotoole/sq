@@ -353,11 +353,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
   signing key.
 - [#1684]: Querying a ClickHouse `Array(T)` column crashed `sq` with a panic when `T` was anything
-  other than a string, integer, float, bool or enum type, such as `Nullable(String)`, `Date`,
-  `UUID` or `Decimal`. The query now fails with an error that names the column and its type, such
-  as `column "a": unsupported type Array(Nullable(String)) (scanned as []*string)`. Reading these
-  element types is tracked in [#545]. A failure converting a row from any database now fails the
-  query with an error, instead of crashing `sq`.
+  other than a string, enum, integer of up to 64 bits, float or bool type, such as
+  `Nullable(String)`, `Date`, `UUID` or `Decimal`. The query now fails with an error that names the
+  column and its type, such as
+  `column "a": unsupported type Array(Nullable(String)) (scanned as []*string)`. Reading these
+  element types is tracked in [#545]. Arrays of 128- and 256-bit integers, such as `Array(Int128)`,
+  are now read as text like other arrays. A failure converting a row from any database now fails
+  the query with an error, instead of crashing `sq`.
 
 ## [v0.56.0] - 2026-12-02
 

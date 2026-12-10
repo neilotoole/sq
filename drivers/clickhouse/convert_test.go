@@ -1,6 +1,7 @@
 package clickhouse_test
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,8 @@ import (
 // Array columns are correctly converted to comma-separated strings, and that
 // other values are reported as not converted.
 func TestConvertArrayToString(t *testing.T) {
+	maxInt128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1))
+
 	testCases := []struct {
 		name  string
 		input any
@@ -48,6 +51,10 @@ func TestConvertArrayToString(t *testing.T) {
 
 		// Bool slices.
 		{"[]bool", []bool{true, false, true}, "true,false,true", true},
+
+		// Int128, Int256, UInt128 and UInt256 slices.
+		{"[]*big.Int", []*big.Int{big.NewInt(-1), big.NewInt(0), maxInt128}, "-1,0," + maxInt128.String(), true},
+		{"[]*big.Int/nil", []*big.Int{big.NewInt(1), nil}, "", false},
 
 		// Non-slice values are not converted.
 		{"string", "hello", "", false},

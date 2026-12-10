@@ -1,6 +1,7 @@
 package clickhouse_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,8 +13,9 @@ import (
 
 // TestArrayElementTypes reads an Array(T) column for a range of element types.
 // The driver converts some element types to a comma-separated string, and
-// cannot read the others yet (gh545). For those, the query must fail with an
-// error that names the column and its type, and must never panic (gh1684).
+// cannot read the others yet (gh545). For those, the driver must fail the
+// query with an error that names the column and its type. It used to panic
+// (gh1684).
 //
 // Each case selects a literal cast to the array type, so the test needs no
 // table.
@@ -33,6 +35,9 @@ func TestArrayElementTypes(t *testing.T) {
 		{"Array(LowCardinality(String))", "['a', 'b']", "a,b"},
 		{"Array(Int32)", "[1, 2]", "1,2"},
 		{"Array(Float32)", "[1.5, 2]", "1.5,2"},
+		{"Array(Int128)", "[-1, 170141183460469231731687303715884105727]", "-1,170141183460469231731687303715884105727"},
+		{"Array(UInt256)", "[0, 2]", "0,2"},
+		{"Array(Nullable(Int128))", "[1, NULL]", ""},
 		{"Array(Enum8('a' = 1, 'b' = 2))", "['a', 'b']", "a,b"},
 		{"Array(Array(UInt8))", "[[1, 2]]", ""},
 		{"Array(Tuple(UInt8, String))", "[(1, 'a')]", ""},
@@ -55,13 +60,14 @@ func TestArrayElementTypes(t *testing.T) {
 		t.Run(tc.colType, func(t *testing.T) {
 			query := "SELECT CAST(" + tc.expr + " AS " + tc.colType + ") AS a"
 
-			// A panic in the driver would crash the test binary here, so
-			// reaching the assertions is itself part of the test.
 			sink, err := th.QuerySQL(src, nil, query)
 			if tc.want == "" {
+				// The error must come from the driver, not from libsq
+				// recovering a panic in the driver, which would start
+				// "query against".
 				require.Error(t, err)
-				require.Contains(t, err.Error(), `column "a"`)
-				require.Contains(t, err.Error(), tc.colType)
+				require.True(t, strings.HasPrefix(err.Error(), `column "a": unsupported type `+tc.colType+" ("),
+					"unexpected error: %v", err)
 				return
 			}
 

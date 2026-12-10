@@ -12,7 +12,6 @@ package libsq
 import (
 	"context"
 	"errors"
-	"runtime/debug"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -417,21 +416,8 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		return nil
 	}
 
-	// toRecord returns the row in scanRow as a Record.
-	toRecord := func() (rec record.Record, err error) {
-		// Every driver's row conversion runs here, so a conversion bug in any
-		// driver, such as an unhandled value type, fails the query instead
-		// of crashing sq (gh1684). The recovered error's stack trace includes
-		// the frames that panicked, because the deferred func runs on top of
-		// them.
-		defer func() {
-			if r := recover(); r != nil {
-				rec = nil
-				err = errz.Errorf("query against %s: convert row: panic: %v", grip.Source().Handle, r)
-				log.Error("Recovered from panic converting row", lga.Err, err, lga.Stack, string(debug.Stack()))
-			}
-		}()
-
+	// convertRow returns the row in scanRow as a Record.
+	convertRow := func() (record.Record, error) {
 		// recFromScanRowFn returns a new Record with appropriate
 		// copies of scanRow's data, thus freeing up scanRow
 		// for reuse on the next call to rows.Scan.
@@ -448,6 +434,38 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 
 		return rec, nil
+	}
+
+	// toRecord returns the row in scanRow as a Record. Every driver's row
+	// conversion runs here, so a conversion bug in any driver, such as an
+	// unhandled value type, fails the query instead of crashing sq (gh1684).
+	toRecord := func() (rec record.Record, err error) {
+		var finished bool
+		defer func() {
+			if finished {
+				return
+			}
+
+			// The recovered value is nil only for panic(nil) under
+			// GODEBUG=panicnil=1. The conversion didn't finish all the same,
+			// so it's still an error: a nil record with a nil error would
+			// read as the end of the results.
+			r := recover()
+			rec = nil
+			// The error's stack trace includes the frames that panicked,
+			// because this deferred func runs on top of them.
+			const msg = "query against %s: convert row: panic"
+			if e, ok := r.(error); ok {
+				err = errz.Wrapf(e, msg, grip.Source().Handle)
+			} else {
+				err = errz.Errorf(msg+": %v", grip.Source().Handle, r)
+			}
+			log.Error("Recovered from panic converting row", lga.Err, err)
+		}()
+
+		rec, err = convertRow()
+		finished = true
+		return rec, err
 	}
 
 	// The first row is scanned before recw is opened, so that a query whose

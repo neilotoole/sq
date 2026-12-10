@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1116,6 +1117,18 @@ func convertArrayToString(val any) (string, bool) {
 		parts := make([]string, len(v))
 		for i, b := range v {
 			parts[i] = strconv.FormatBool(b)
+		}
+		return strings.Join(parts, ","), true
+	case []*big.Int:
+		// Int128, Int256, UInt128 and UInt256 elements. The driver also
+		// scans Array(Nullable(Int128)) and the like as []*big.Int, with nil
+		// for NULL. Nullable element types aren't supported (gh545).
+		parts := make([]string, len(v))
+		for i, n := range v {
+			if n == nil {
+				return "", false
+			}
+			parts[i] = n.String()
 		}
 		return strings.Join(parts, ","), true
 	default:
