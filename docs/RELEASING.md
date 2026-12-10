@@ -192,13 +192,25 @@ failure, until the Hub job is rerun. Only the version tags are guaranteed to mat
 
 A patch release ships one urgent fix, usually a security fix, without shipping everything else
 that has landed on `master` since the last release. It is cut from the last release's tag, not
-from `master`, and bumps only the patch number: v0.56.1 was cut from v0.56.0 to fix
-[GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
-A patch release contains the fix, its tests, a CHANGELOG entry, and nothing else, unless
-something else is needed to build or release it (see **The tag runs its own workflows** below).
+from `master`, and bumps only the patch number, from vX.Y.Z to vX.Y.Z+1. It contains the fix, its
+tests, a CHANGELOG entry, and nothing else, unless something else is needed to build or release
+it (see **The tag runs its own workflows** below).
 
 Patch only the latest release. Older release lines are not maintained (see
 [`SECURITY.md`](../SECURITY.md#supported-versions)).
+
+In outline:
+
+- Branch from the last release's tag, locally only.
+- Cherry-pick the fix, plus any CI fix the tag's workflows need.
+- Add the patch's CHANGELOG section.
+- Test and lint the branch.
+- Push only the tag, which starts the release pipeline.
+- Bring the fix and the CHANGELOG section to `master`.
+- For a security fix, publish the advisory.
+
+The details below use v0.56.1, which was cut from v0.56.0 to fix
+[GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
 
 ### Procedure
 
