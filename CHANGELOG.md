@@ -149,6 +149,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1702](https://github.com/neilotoole/sq/issues/1702): `sq inspect --markdown` table-of-contents links now use GitHub's heading-anchor
+  rule. Links for non-ASCII table names (such as `Café` or `日本`) point at the table heading instead of a
+  truncated or empty fragment, and duplicate headings, including tables named `tables` or names that differ
+  only in case, get the `-1`, `-2` suffixes a renderer assigns.
+
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is

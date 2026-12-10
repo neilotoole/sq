@@ -42,6 +42,12 @@ func NewMetadataWriter(out io.Writer, pr *output.Printing) output.MetadataWriter
 // SourceMetadata implements output.MetadataWriter.
 func (w *metadataWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	buf := &bytes.Buffer{}
+	// anchors tracks every heading in document order so TOC links match
+	// the IDs a GitHub-style renderer generates (gh1702). The title and
+	// overview claim their slugs first; the source ERD, the Tables treks
+	// heading, and each per-table ERD heading claim theirs as written.
+	anchors := newAnchorTracker()
+	anchors.next(md.Handle)
 	w.writeSourceOverview(buf, md, showSchema)
 
 	if showSchema {
@@ -51,6 +57,9 @@ func (w *metadataWriter) SourceMetadata(md *metadata.Source, showSchema bool) er
 		tables := append([]*metadata.Table(nil), md.Tables...)
 		slices.SortFunc(tables, compareTables)
 
+		if mermaid.SourceDiagram(tables) != "" {
+			anchors.next("Entity Relationship Diagram")
+		}
 		w.writeSourceERD(buf, tables)
 
 		if len(tables) > 0 {
@@ -61,11 +70,19 @@ func (w *metadataWriter) SourceMetadata(md *metadata.Source, showSchema bool) er
 			if commonw.HasViews(tables) {
 				tablesTitle = "Tables & views"
 			}
+			anchors.next(tablesTitle)
 			fmt.Fprintf(buf, "\n## %s\n\n", tablesTitle)
-			writeTablesTOC(buf, tables)
+			tocAnchors := tableTOCAnchors(tables, anchors, func(tbl *metadata.Table) bool {
+				return mermaid.TableDiagram(tbl, byName) != ""
+			})
+			writeTablesTOC(buf, tables, tocAnchors)
 			for _, tbl := range tables {
 				buf.WriteString("\n")
+				anchors.next(codeSpanText(oneLine(tbl.Name)))
 				writeTableHeading(buf, tbl, 3)
+				if mermaid.TableDiagram(tbl, byName) != "" {
+					anchors.next("Entity Relationship Diagram")
+				}
 				w.writeTableERD(buf, tbl, 4, byName)
 				w.writeTableBody(buf, tbl)
 			}

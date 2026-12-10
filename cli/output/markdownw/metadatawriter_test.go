@@ -806,3 +806,55 @@ func TestMetadataWriter_inlineSyntaxEscaped(t *testing.T) {
 	require.Contains(t, out, "\n_!\\[i\\](u) \\`c\\` \\\\_\n", "table comment")
 	require.Contains(t, out, "| `ck` | (\\[amount\\]&gt;(0)) |\n", "check clause")
 }
+
+// TestMetadataWriter_tocAnchorsGitHubSlug verifies TOC links follow the
+// GitHub heading-anchor rule (gh1702): Unicode letters and digits are
+// kept, and duplicate slugs across every heading sq writes, in document
+// order, gain "-1", "-2", and so on. The source below exercises a
+// non-ASCII name, a name that collides with the "Tables" heading, names
+// that differ only in case, and a name that collides with the repeated
+// "Entity Relationship Diagram" heading.
+func TestMetadataWriter_tocAnchorsGitHubSlug(t *testing.T) {
+	mkTable := func(name string) *metadata.Table {
+		return &metadata.Table{
+			Name: name, TableType: "table",
+			Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+		}
+	}
+	src := &metadata.Source{
+		Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+		Schema: "main", TableCount: 7,
+		Tables: []*metadata.Table{
+			mkTable("Café"),
+			mkTable("日本"),
+			mkTable("tables"),
+			mkTable("Users"),
+			mkTable("users"),
+			mkTable("Entity Relationship Diagram"),
+			mkTable("users-1"),
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.SourceMetadata(src, true))
+	out := buf.String()
+
+	// Tables are sorted by (type, name): type is "table" for all, so byte
+	// order decides. Uppercase ASCII sorts before lowercase; non-ASCII
+	// (UTF-8 lead bytes >= 0xC3) sorts after ASCII.
+	wantLinks := []string{
+		"[`Café`](#café)",
+		"[`Entity Relationship Diagram`](#entity-relationship-diagram-2)",
+		"[`Users`](#users)",
+		"[`tables`](#tables-1)",
+		"[`users`](#users-1)",
+		"[`users-1`](#users-1-1)",
+		"[`日本`](#日本)",
+	}
+	for _, link := range wantLinks {
+		require.Contains(t, out, link)
+	}
+	require.NotContains(t, out, "](#caf)")
+	require.NotContains(t, out, "](#)")
+}

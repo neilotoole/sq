@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 
@@ -168,13 +169,14 @@ var mdInlineEscaper = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "`", 
 
 // writeTablesTOC writes a compact one-line table of contents: a middot-
 // separated list of links to each table/view section (in the given order).
-// The link targets use mdAnchor so they match the heading anchors that
-// Markdown renderers (e.g. GitHub) auto-generate from the `### `+"`name`"
-// headings.
-func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
+// anchors[i] is the link target for tables[i], assigned by an
+// anchorTracker that has seen every heading sq writes, in document order,
+// so each target matches the ID a GitHub-style renderer generates for the
+// corresponding per-table heading.
+func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table, anchors []string) {
 	links := make([]string, len(tables))
 	for i, tbl := range tables {
-		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(codeSpanText(oneLine(tbl.Name))))
+		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), anchors[i])
 		if commonw.IsView(tbl) {
 			// Markdown can't tint the link like HTML; italicize views instead.
 			link = "*" + link + "*"
@@ -184,22 +186,92 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 	buf.WriteString(strings.Join(links, " · ") + "\n")
 }
 
-// mdAnchor returns the heading anchor a Markdown renderer generates for a
-// table heading (`### `+"`name`"), given the name as the heading shows it
-// (see oneLine and codeSpanText): lower-cased, with characters outside
-// [a-z0-9_-] dropped and spaces turned into hyphens. For ordinary snake_case
-// identifiers this is just the name.
-func mdAnchor(name string) string {
+// githubSlug returns the heading anchor a GitHub-style Markdown renderer
+// generates for a heading with the given text: lower-cased (Unicode case
+// folding), with spaces turned into hyphens and every character that is
+// not a Unicode letter, mark, number, connector punctuation (which
+// includes "_"), hyphen, or space dropped. For ordinary snake_case
+// identifiers this is just the lower-cased name.
+func githubSlug(text string) string {
 	var b strings.Builder
-	for _, r := range strings.ToLower(name) {
+	b.Grow(len(text))
+	for _, r := range strings.ToLower(text) {
 		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_' || r == '-':
-			b.WriteRune(r)
 		case r == ' ':
 			b.WriteByte('-')
+		case r == '-' || unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.Pc):
+			b.WriteRune(r)
 		}
 	}
 	return b.String()
+}
+
+// anchorTracker assigns unique heading anchors the way GitHub does: the
+// first heading with a given slug keeps it, and each later heading with
+// the same slug gets "-1", "-2", and so on appended. Headings must be
+// registered with next in document order, including headings that have no
+// TOC link (the document title, the Tables heading, and the repeated
+// Entity Relationship Diagram headings), because they claim their slugs
+// ahead of the per-table headings the TOC links to.
+type anchorTracker struct {
+	seen   map[string]bool
+	counts map[string]int
+}
+
+func newAnchorTracker() *anchorTracker {
+	return &anchorTracker{
+		seen:   make(map[string]bool),
+		counts: make(map[string]int),
+	}
+}
+
+// next registers a heading with the given text and returns its unique
+// anchor.
+func (t *anchorTracker) next(heading string) string {
+	base := githubSlug(heading)
+	slug := base
+	for t.seen[slug] {
+		t.counts[base]++
+		slug = base + "-" + strconv.Itoa(t.counts[base])
+	}
+	t.seen[slug] = true
+	return slug
+}
+
+// clone returns a copy of t with independent seen and counts maps.
+func (t *anchorTracker) clone() *anchorTracker {
+	seen := make(map[string]bool, len(t.seen))
+	for slug := range t.seen {
+		seen[slug] = true
+	}
+	counts := make(map[string]int, len(t.counts))
+	for base, n := range t.counts {
+		counts[base] = n
+	}
+	return &anchorTracker{seen: seen, counts: counts}
+}
+
+// tableTOCAnchors returns the TOC link target for each table, in order.
+// anchors already holds every heading written before the TOC (the title,
+// the source ERD heading, and the Tables heading). hasERD reports whether
+// a table's section contains an "Entity Relationship Diagram" heading.
+// The TOC is written before the per-table headings, so this replays the
+// per-table heading sequence (each table heading followed by its optional
+// ERD heading) on a clone of anchors to learn which slug each heading
+// claims, without consuming the real tracker.
+func tableTOCAnchors(
+	tables []*metadata.Table, anchors *anchorTracker,
+	hasERD func(*metadata.Table) bool,
+) []string {
+	sim := anchors.clone()
+	out := make([]string, len(tables))
+	for i, tbl := range tables {
+		out[i] = sim.next(codeSpanText(oneLine(tbl.Name)))
+		if hasERD(tbl) {
+			sim.next("Entity Relationship Diagram")
+		}
+	}
+	return out
 }
 
 // checkMark returns "✓" when b is true, else "". It's used for centered
