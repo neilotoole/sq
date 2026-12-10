@@ -14,8 +14,11 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -90,6 +93,7 @@ func TestQuerySQL_RecordFuncPanic(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "query against "+sakila.Duck+": convert row: panic: "+tc.wantMsg)
 			require.False(t, errors.Is(err, context.Canceled))
+			requireConnReleased(t, th, grip, err)
 		})
 	}
 }
@@ -110,6 +114,17 @@ func TestQuerySQL_RecordFuncPanicNil(t *testing.T) {
 	err := libsq.QuerySQL(th.Context, grip, nil, recw, nil, "SELECT * FROM actor ORDER BY actor_id")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "query against "+sakila.Duck+": convert row: did not finish")
+	requireConnReleased(t, th, grip, err)
+}
+
+// requireConnReleased requires that QuerySQL, which returned err, closed its
+// rows and released the connection from grip's pool.
+func requireConnReleased(t *testing.T, th *testh.Helper, grip driver.Grip, err error) {
+	t.Helper()
+	require.False(t, errz.Has[*libsq.RowsLeakedError](err))
+	db, dbErr := grip.DB(th.Context)
+	require.NoError(t, dbErr)
+	require.Zero(t, db.Stats().InUse)
 }
 
 // panicRowsConnector is a database/sql connector whose rows panic with val
@@ -218,10 +233,18 @@ func (r *panicScanRows) ScanColumn(scanCtx sqldriver.ScanContext, _ int, dest an
 // returns the number of connections still in use, and the error.
 func queryPanicRows(t *testing.T, c panicRowsConnector) (inUse int, err error) {
 	t.Helper()
-	th := testh.New(t)
-	src := th.Source(sakila.Duck)
 	db := sql.OpenDB(c)
 	t.Cleanup(func() { _ = db.Close() })
+	err = queryPanicDB(t, db)
+	return db.Stats().InUse, err
+}
+
+// queryPanicDB runs QuerySQL against a DuckDB source's driver, on db. It
+// fails the test if QuerySQL doesn't return.
+func queryPanicDB(t *testing.T, db sqlz.DB) error {
+	t.Helper()
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
 
 	sink := &testh.RecordSink{}
 	recw := output.NewRecordWriterAdapter(th.Context, sink)
@@ -231,11 +254,12 @@ func queryPanicRows(t *testing.T, c panicRowsConnector) (inUse int, err error) {
 	}()
 
 	select {
-	case err = <-done:
+	case err := <-done:
+		return err
 	case <-time.After(10 * time.Second):
 		t.Fatal("QuerySQL didn't return")
+		return nil
 	}
-	return db.Stats().InUse, err
 }
 
 // TestQuerySQL_RowsNextPanic verifies that a panic in the database driver's
@@ -248,6 +272,7 @@ func TestQuerySQL_RowsNextPanic(t *testing.T) {
 			inUse, err := queryPanicRows(t, panicRowsConnector{panicRow: panicRow, val: "read bug"})
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "query against "+sakila.Duck+": read row: panic: read bug")
+			require.False(t, errz.Has[*libsq.RowsLeakedError](err))
 			// Rows.Next releases its locks on panic, so the rows are closed,
 			// and the connection is released.
 			require.Zero(t, inUse)
@@ -258,7 +283,7 @@ func TestQuerySQL_RowsNextPanic(t *testing.T) {
 // TestQuerySQL_RowsScanPanic verifies that a panic in the database driver
 // during Rows.Scan fails the query with an error. Rows.Scan leaves the rows
 // locked after a panic, so closing them would hang: the rows aren't closed,
-// and the connection stays in use (gh1750).
+// the connection stays in use, and the error says so (gh1750).
 func TestQuerySQL_RowsScanPanic(t *testing.T) {
 	// Row 1 is scanned before the RecordWriter is opened, and row 2 after.
 	for _, panicRow := range []int{1, 2} {
@@ -266,7 +291,55 @@ func TestQuerySQL_RowsScanPanic(t *testing.T) {
 			inUse, err := queryPanicRows(t, panicRowsConnector{panicRow: panicRow, val: "scan bug", inScan: true})
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "query against "+sakila.Duck+": scan row: panic: scan bug")
+			require.True(t, errz.Has[*libsq.RowsLeakedError](err))
 			require.Equal(t, 1, inUse)
+		})
+	}
+}
+
+// TestQuerySQL_PanicConn verifies that after a driver panic in a query on a
+// dedicated *sql.Conn, as the SLQ pipeline runs a query with pre- or
+// post-exec statements, closing the connection doesn't hang. After a panic
+// in Rows.Scan, the rows are left open, and conn.Close would block forever,
+// so the connection isn't closed (gh1750).
+func TestQuerySQL_PanicConn(t *testing.T) {
+	testCases := []struct {
+		name       string
+		inScan     bool
+		wantClosed bool
+	}{
+		{"next", false, true},
+		{"scan", true, false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := sql.OpenDB(panicRowsConnector{panicRow: 2, val: "bug", inScan: tc.inScan})
+			t.Cleanup(func() { _ = db.Close() })
+			conn, err := db.Conn(context.Background())
+			require.NoError(t, err)
+
+			err = queryPanicDB(t, conn)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "panic: bug")
+
+			done := make(chan struct{})
+			go func() {
+				libsq.CloseQueryConn(lg.Discard(), conn, err)
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("CloseQueryConn didn't return")
+			}
+
+			if !tc.wantClosed {
+				require.Equal(t, 1, db.Stats().InUse)
+				return
+			}
+			require.ErrorIs(t, conn.PingContext(context.Background()), sql.ErrConnDone)
+			require.Zero(t, db.Stats().InUse)
 		})
 	}
 }

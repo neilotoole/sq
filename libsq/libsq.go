@@ -320,7 +320,11 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 //
 // Note that QuerySQL may return before recw has finished writing, thus the
 // caller may wish to wait for recw to complete.
-// The caller is responsible for closing grip (and db, if non-nil).
+// The caller is responsible for closing grip (and db, if non-nil). The
+// exception: if the returned error contains a *RowsLeakedError, the query's
+// rows were left open, and closing a *sql.Conn, or committing or rolling back
+// a *sql.Tx, would block forever. The caller must not close db then if it's
+// a *sql.Conn or *sql.Tx. Closing a *sql.DB is fine.
 //
 // See also: ExecSQL.
 func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
@@ -455,6 +459,7 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		if !scanned {
 			// rows.Scan panicked, and left the rows locked. See rowsLocked.
 			rowsLocked = true
+			return errz.Err(&RowsLeakedError{err: scanErr})
 		}
 		return scanErr
 	}
@@ -578,6 +583,25 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	return nil
+}
+
+// RowsLeakedError is the error QuerySQL returns when the database driver
+// panicked in rows.Scan, and QuerySQL left the rows open. The rows hold their
+// connection, which is never released. Closing a *sql.Conn, or committing or
+// rolling back a *sql.Tx, waits for the rows to be released, and so blocks
+// forever. Its message is that of the underlying error.
+type RowsLeakedError struct {
+	err error
+}
+
+// Error implements error.
+func (e *RowsLeakedError) Error() string {
+	return e.err.Error()
+}
+
+// Unwrap returns the underlying error.
+func (e *RowsLeakedError) Unwrap() error {
+	return e.err
 }
 
 // guardQueryStep runs step, which calls into the database driver: rows.Next,

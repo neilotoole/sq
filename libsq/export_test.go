@@ -2,12 +2,14 @@ package libsq
 
 import (
 	"context"
+	"database/sql"
+	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// This file exports internal join-copy fan-in symbols for white-box testing
+// This file exports internal symbols for white-box testing
 // from the external libsq_test package (which can import testh; the internal
 // libsq test package cannot, as testh imports libsq).
 
@@ -38,4 +40,9 @@ func WriteCopyTable(ctx context.Context, task *JoinCopyTask, buf *CopyBuffer) er
 // ExecuteCopyTasksFanIn is exported for testing.
 func ExecuteCopyTasksFanIn(ctx context.Context, tasks []*JoinCopyTask) error {
 	return executeCopyTasksFanIn(ctx, tasks)
+}
+
+// CloseQueryConn is exported for testing.
+func CloseQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
+	closeQueryConn(log, conn, queryErr)
 }
