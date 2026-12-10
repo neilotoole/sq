@@ -47,7 +47,7 @@ func IsSymlinkOpen(error) bool {
 // IsBusyOpen reports whether err, from opening a lock file, means that
 // another process holds the file in a way that will soon end. It's always
 // false on this platform.
-func IsBusyOpen(error) bool {
+func IsBusyOpen(_ string, _ error) bool {
 	return false
 }
 

@@ -293,7 +293,7 @@ func acquire(path string) (*os.File, error) {
 					return nil, errz.Err(errSymlink)
 				}
 				return nil, errz.Err(err)
-			case oslock.IsBusyOpen(err):
+			case oslock.IsBusyOpen(path, err):
 				return nil, errz.Err(oslock.ErrBusy)
 			case errors.Is(err, os.ErrNotExist):
 				// The lock file's dir was removed after Lock created it,
