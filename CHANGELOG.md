@@ -208,7 +208,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `(-"actor_id")*1073741824`.
 - [#1748]: When a source's config had a `catalog`, SLQ added it to every table name, even on MySQL,
   MariaDB, ClickHouse, Oracle, SQLite and rqlite, whose SQL can't qualify a table name with a
-  catalog. The query failed, as in `` `def`.`actor` `` on MySQL, or on Oracle could read a table
+  catalog. The query could fail, as in `` `def`.`actor` `` on MySQL, or on Oracle could read a table
   from the schema named by the catalog. On those drivers, the catalog no longer appears in table
   names. On ClickHouse, a `catalog` that named a database other than the source's no longer selects
   that database; use `--src.schema` instead.

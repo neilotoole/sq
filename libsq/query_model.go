@@ -48,8 +48,11 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 	if qm.Joins, err = insp.FindJoins(); err != nil {
 		return nil, err
 	}
+	if len(qm.Joins) > 0 && qm.Table == nil {
+		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
+	}
 	for _, join := range qm.Joins {
-		if qm.Table != nil && join.Table().Handle() == "" {
+		if join.Table().Handle() == "" {
 			// A join table without a handle belongs to the leftmost
 			// table's source, not the active source.
 			join.Table().SetHandle(qm.Table.Handle())
@@ -57,10 +60,6 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		if err = specifyTableFully(qc, join.Table()); err != nil {
 			return nil, err
 		}
-	}
-
-	if len(qm.Joins) > 0 && qm.Table == nil {
-		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
 	}
 
 	if qm.Range, err = insp.FindRowRangeNode(); err != nil {

@@ -62,3 +62,21 @@ func TestSLQ2SQL_source_catalog(t *testing.T) {
 		})
 	}
 }
+
+// TestSLQ2SQL_join_no_table_no_grips verifies that a join with no preceding
+// table selector fails as invalid before the source's driver is looked up,
+// so a QueryContext without Grips gets the error rather than a panic.
+func TestSLQ2SQL_join_no_table_no_grips(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.SL3)
+	src, err := coll.Get(sakila.SL3)
+	require.NoError(t, err)
+	src.Catalog = "fake_catalog"
+
+	qc := &libsq.QueryContext{Collection: coll}
+	_, err = libsq.SLQ2SQL(th.Context, qc, "join("+sakila.SL3+".actor, .actor_id)")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "join doesn't have a preceding table selector")
+}
