@@ -485,6 +485,27 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// The projection before the order_by names the sort column with
+			// both tables, so the order_by sorts on the first of the two
+			// result columns. Any projection after the row range would replace
+			// them, and so reads a subquery.
+			name: "join-order-by-range-projection-both-tables",
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .customer.customer_id:a, .payment.customer_id:b`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id) | .[0:2]`,
+				`.customer.customer_id:a,.payment.customer_id:b`,
+			},
+		},
+		{
+			// Without a join, a name can only be the one table's column,
+			// whether or not a projection names it with its table.
+			name: "order-by-range-projection-without-table",
+			in:   `@sakila | .actor | .actor.actor_id, .first_name | order_by(.actor_id) | .[0:3] | .first_name`,
+			want: []string{
+				`@sakila | .actor | .actor.actor_id,.first_name | order_by(.actor_id) | .[0:3] | .first_name`,
+			},
+		},
+		{
 			// The order_by sorts on x, a column that the projection after it
 			// gives another result column's name to, and on z, an alias that
 			// only that projection defines: the two share a SELECT.
@@ -493,6 +514,18 @@ func TestPlanQuery(t *testing.T) {
 			want: []string{
 				`@sakila | .actor | .first_name:x,.actor_id:y | unique`,
 				`.x,.y | order_by(.x,.z-) | .x:x,.y:z | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the order_by writes the alias in another case: Z
+			// isn't the projection's z, so the order_by doesn't need the
+			// projection, whose alias x shadows its sort column.
+			name: "unique-order-by-column-and-later-alias-other-case",
+			in:   `@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .Z-) | .x:x, .y:z`,
+			want: []string{
+				`@sakila | .actor | .first_name:x,.actor_id:y | unique`,
+				`.x,.y | order_by(.x,.Z-)`,
+				`.x:x,.y:z`,
 			},
 		},
 		{

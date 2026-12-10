@@ -1128,9 +1128,10 @@ its rows if it has a `GROUP BY`, which then names the constant's alias.
 
 A query can't group by an aggregate, so a `group_by` name that's an aggregate's alias, as in
 `count:customer_id | group_by(.customer_id)`, is a column that the query reads
-(`resolver.groupRef`). And in a query that reads from tables, a `group_by` that precedes the
-projection leaves its name to the database, which binds it to a table's column first, though a
-result column takes that name.
+(`resolver.groupRef`). An `order_by` that precedes that projection then sorts on the key, not on
+the count. And in a query that reads from tables, a `group_by` that precedes the projection leaves
+its name to the database, which binds it to a table's column first, though a result column takes
+that name.
 
 MySQL can bind a column that a clause names in full, such as `` `actor`.`actor_id` ``, to a result
 column of that name, once it has merged the subquery that the query reads from. Where a result

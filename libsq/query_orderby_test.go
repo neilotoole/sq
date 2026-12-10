@@ -242,6 +242,34 @@ func TestQuery_orderby(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "401"), assertSinkCellString(0, 1, "19")},
 		},
 		{
+			// A query can't group by an aggregate, so the group_by's
+			// customer_id is the table's column, though the count takes its
+			// name. The order_by precedes the projection, so it sorts on that
+			// key, not on the count.
+			name:    "order_by/group-key-before-aggregate-alias",
+			in:      `@sakila | .payment | group_by(.customer_id) | order_by(.customer_id-) | count:customer_id`,
+			wantSQL: `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC",
+				drivertype.ClickHouse: "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC",
+			},
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22")},
+		},
+		{
+			// As above, with the order_by after the projection: it sorts on the
+			// count, which is the result column of that name.
+			name:    "order_by/aggregate-alias-after-group-key",
+			in:      `@sakila | .payment | group_by(.customer_id) | count:customer_id | order_by(.customer_id-)`,
+			wantSQL: `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "customer_id" DESC`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `customer_id` DESC",
+				drivertype.ClickHouse: "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `customer_id` DESC",
+			},
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "46"), assertSinkCellString(1, 0, "45")},
+		},
+		{
 			// The order_by names the count's alias alone: no column of that
 			// name is read, so it sorts on the count, as it always has.
 			name:    "order_by/alias-only-before-aggregate",

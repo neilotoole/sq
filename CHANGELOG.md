@@ -131,12 +131,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   on SQLite, MySQL, SQL Server, Oracle and DuckDB, and returned 800, 801, 802 first. It now sorts
   on the table's `actor_id` on every database, as it did on Postgres and ClickHouse, and returns
   999, 998, 997 first. To sort on the computed column, write `order_by(.ACTOR_ID)`.
-- ☢️ [#1606]: An SLQ `order_by` that's written between a `group_by` and its projection sorts on the
-  group key that it names, where the `group_by` names that key with its table and the projection
-  gives the key's name to an aggregate. For example,
-  `.payment | group_by(.payment.customer_id) | order_by(.customer_id-) | count:customer_id` sorted
-  on the count, and returned 46, 45, 42 first. It now sorts on `customer_id`, and returns 19, 22,
-  25 first. To sort on the count, write the `order_by` after the projection.
+- ☢️ [#1606]: An SLQ `order_by` that precedes a grouped projection sorts on the group key that it
+  names, where the projection gives the key's name to an aggregate. For example,
+  `.payment | group_by(.customer_id) | order_by(.customer_id-) | count:customer_id` sorted on the
+  count, and returned 46, 45, 42 first. It now sorts on `customer_id`, and returns 19, 22, 25
+  first. To sort on the count, write the `order_by` after the projection.
 - [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
   schema. It used to query every table at once, so diffing two 100-table sources ran about 200
   queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)

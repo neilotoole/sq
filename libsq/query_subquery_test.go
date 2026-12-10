@@ -2725,6 +2725,96 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .payment | order_by(.payment_id) | .[0:100] | .customer_id:c, .staff_id | where(.c > 2) | .c:d, .staff_id | where(.d > 2) | group_by(.d, .staff_id) | having(.d > 3) | .staff_id:d, count:n`,
 			wantRecCount: 2,
 		},
+		{
+			// The projection before the order_by selects customer_id from both
+			// tables, so the order_by sorts on the first of the two result
+			// columns, customer's. The projection after the row range gives
+			// them other names: in the order_by's SELECT, the ORDER BY would be
+			// left a name that both tables have. So it reads the row range's
+			// SELECT as a subquery.
+			name:    "join-order-by-range-projection-both-tables",
+			in:      `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .customer.customer_id:a, .payment.customer_id:b`,
+			wantSQL: `SELECT "payment"."customer_id" AS "a", "payment"."customer_id_1" AS "b" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" LIMIT 2 OFFSET 0) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `payment`.`customer_id` AS `a`, `payment`.`customer_id_1` AS `b` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
+				drivertype.ClickHouse: "SELECT `payment`.`customer_id` AS `a`, `payment`.`customer_id_1` AS `b` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` ORDER BY `customer_id` DESC, `payment_id` LIMIT 2 OFFSET 0) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
+				drivertype.MSSQL:      `SELECT "payment"."customer_id" AS "a", "payment"."customer_id_1" AS "b" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" ORDER BY "customer_id" DESC, "payment_id" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
+				drivertype.Oracle:     `SELECT "PAYMENT"."CUSTOMER_ID" AS "A", "PAYMENT"."CUSTOMER_ID_1" AS "B" FROM (SELECT "CUSTOMER"."CUSTOMER_ID" AS "CUSTOMER_ID", "PAYMENT"."CUSTOMER_ID" AS "CUSTOMER_ID_1", "PAYMENT"."PAYMENT_ID" AS "PAYMENT_ID" FROM "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID" ORDER BY "CUSTOMER_ID" DESC, "PAYMENT_ID" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC, "PAYMENT"."PAYMENT_ID"`,
+			},
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "1"),
+			},
+		},
+		{
+			// A query can't group by an aggregate, so the group_by's
+			// customer_id is the table's column, though the count takes its
+			// name. The order_by precedes the projection, so it sorts the
+			// groups on that key, not on the count.
+			name:    "group-by-order-by-key-aggregate-alias-range",
+			in:      `@sakila | .payment | group_by(.customer_id) | order_by(.customer_id-) | count:customer_id | .[0:3]`,
+			wantSQL: `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22"), assertSinkCellString(2, 0, "25"),
+			},
+		},
+		{
+			// As above, with the order_by before the group_by.
+			name:    "order-by-group-by-key-aggregate-alias-range",
+			in:      `@sakila | .payment | order_by(.customer_id-) | group_by(.customer_id) | count:customer_id | .[0:3]`,
+			wantSQL: `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22"), assertSinkCellString(2, 0, "25"),
+			},
+		},
+		{
+			// As above, after a subquery whose columns aren't known.
+			name:    "unique-group-by-order-by-key-aggregate-alias-range",
+			in:      `@sakila | .payment | unique | group_by(.customer_id) | order_by(.customer_id-) | count:customer_id | .[0:3]`,
+			wantSQL: `SELECT count(*) AS "customer_id" FROM (SELECT DISTINCT * FROM "payment") "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ count(*) AS `customer_id` FROM (SELECT DISTINCT * FROM `payment`) `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT count(*) AS `customer_id` FROM (SELECT DISTINCT * FROM `payment`) `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT count(*) AS "customer_id" FROM (SELECT DISTINCT * FROM "payment") "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM (SELECT DISTINCT * FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22"), assertSinkCellString(2, 0, "25"),
+			},
+		},
+		{
+			// An order_by that follows the projection sorts on the count, which
+			// is the result column of that name.
+			name:    "group-by-aggregate-alias-order-by-range",
+			in:      `@sakila | .payment | group_by(.customer_id) | count:customer_id | order_by(.customer_id-) | .[0:3]`,
+			wantSQL: `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "customer_id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT count(*) AS `customer_id` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT count(*) AS "customer_id" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "46"), assertSinkCellString(1, 0, "45"), assertSinkCellString(2, 0, "42"),
+			},
+		},
 	}
 
 	for _, tc := range testCases {
