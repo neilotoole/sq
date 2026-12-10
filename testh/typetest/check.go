@@ -263,12 +263,14 @@ func decodeExact(raw []byte, v any) error {
 
 // checkFlat panics unless t is a flat struct type, or a pointer to one: each
 // field is exported, not embedded, and named by its json tag in lowercase
-// letters, digits and underscores, no two fields have the same name, each
-// field is a bool, string or number, a flat struct, or a pointer to one of
-// those, and no type decodes itself (with UnmarshalJSON or UnmarshalText).
-// keepExactKeys filters only such a type correctly: with embedded fields,
-// untagged or unusual names, slices or custom decoding, matching what
-// encoding/json would decode needs more than it does. The types DiffRebuild
+// letters, digits and underscores, with no tag option but omitempty and
+// omitzero (which don't change decoding), no two fields have the same name,
+// each field is a bool, string or number, a flat struct, or pointers to one
+// of those, and no type decodes itself (with UnmarshalJSON or
+// UnmarshalText). keepExactKeys filters only such a type correctly: with
+// embedded fields, untagged or unusual names, slices or custom decoding,
+// matching what encoding/json would decode needs more than it does, and an
+// option such as string would decode a value a client reads differently. The types DiffRebuild
 // decodes are flat, and a change that makes one not flat panics on the first
 // rebuild check, rather than filtering it wrongly.
 func checkFlat(t reflect.Type) {
@@ -282,13 +284,16 @@ func checkFlat(t reflect.Type) {
 	names := map[string]bool{}
 	for i := range t.NumField() {
 		f := t.Field(i)
-		name := jsonName(f)
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 		switch {
 		case !f.IsExported() || f.Anonymous:
 			panic(fmt.Sprintf("typetest: %s.%s: field is unexported or embedded", t, f.Name))
 		case !flatName.MatchString(name):
 			panic(fmt.Sprintf("typetest: %s.%s: json name %q is not lowercase letters, digits and underscores",
 				t, f.Name, name))
+		case !flatOpts(opts):
+			panic(fmt.Sprintf("typetest: %s.%s: json tag options %q are not only omitempty and omitzero",
+				t, f.Name, opts))
 		case names[name]:
 			panic(fmt.Sprintf("typetest: %s.%s: json name %q is used twice", t, f.Name, name))
 		}
@@ -313,11 +318,26 @@ func checkFlat(t reflect.Type) {
 // flatName matches the json names checkFlat accepts.
 var flatName = regexp.MustCompile(`^[a-z0-9_]+$`)
 
+// flatOpts reports whether opts, the options in a json tag, are only
+// omitempty and omitzero.
+func flatOpts(opts string) bool {
+	if opts == "" {
+		return true
+	}
+	for o := range strings.SplitSeq(opts, ",") {
+		if o != "omitempty" && o != "omitzero" {
+			return false
+		}
+	}
+	return true
+}
+
 // decodesItself reports whether t, or a pointer to t, implements
-// json.Unmarshaler or encoding.TextUnmarshaler.
+// json.Unmarshaler or encoding.TextUnmarshaler. A pointer's methods include
+// its element's, so checking the pointer covers both.
 func decodesItself(t reflect.Type) bool {
 	for _, i := range []reflect.Type{reflect.TypeFor[json.Unmarshaler](), reflect.TypeFor[encoding.TextUnmarshaler]()} {
-		if t.Implements(i) || reflect.PointerTo(t).Implements(i) {
+		if reflect.PointerTo(t).Implements(i) {
 			return true
 		}
 	}

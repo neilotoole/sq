@@ -346,6 +346,23 @@ type flatNestedSelf struct {
 	N flatSelf `json:"n"`
 }
 
+type flatStringOpt struct {
+	B bool `json:"b,string"`
+}
+
+type flatOptsOK struct {
+	A *int64 `json:"a,omitempty,omitzero"`
+}
+
+// flatValueSelf decodes itself with a value receiver.
+type flatValueSelf int
+
+func (flatValueSelf) UnmarshalText([]byte) error { return nil }
+
+type flatFieldValueSelf struct {
+	V flatValueSelf `json:"v"`
+}
+
 type flatTwice struct {
 	A string `json:"x"`
 	B string `json:"x,omitempty"` //nolint:revive // the repeated name is the case tested
@@ -371,6 +388,7 @@ func Test_checkFlat(t *testing.T) {
 	// The types DiffRebuild decodes are flat.
 	require.NotPanics(t, func() { checkFlat(reflect.TypeFor[*columnFields]()) })
 	require.NotPanics(t, func() { checkFlat(reflect.TypeFor[flatOK]()) })
+	require.NotPanics(t, func() { checkFlat(reflect.TypeFor[flatOptsOK]()) })
 
 	_ = flatUnexported{s: ""} // Keep the field from being reported as unused.
 	for _, tc := range []struct {
@@ -387,7 +405,9 @@ func Test_checkFlat(t *testing.T) {
 		{reflect.TypeFor[flatUpper](), `flatUpper.S: json name "S" is not lowercase`},
 		{reflect.TypeFor[flatSelf](), "typetest.flatSelf decodes itself"},
 		{reflect.TypeFor[flatFieldSelf](), "flatFieldSelf.T: field of type *typetest.flatText decodes itself"},
-		{reflect.TypeFor[flatNestedSelf](), "typetest.flatSelf decodes itself"},
+		{reflect.TypeFor[flatNestedSelf](), "flatNestedSelf.N: field of type typetest.flatSelf decodes itself"},
+		{reflect.TypeFor[flatFieldValueSelf](), "flatFieldValueSelf.V: field of type typetest.flatValueSelf decodes itself"},
+		{reflect.TypeFor[flatStringOpt](), `flatStringOpt.B: json tag options "string" are not only`},
 		{reflect.TypeFor[flatTwice](), `flatTwice.B: json name "x" is used twice`},
 		{reflect.TypeFor[flatSlice](), "flatSlice.S: field of type []string is not supported"},
 		{reflect.TypeFor[flatMap](), "flatMap.M: field of type map[string]int is not supported"},

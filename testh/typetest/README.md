@@ -146,8 +146,9 @@ same `coltype_test.go`, named `TestColumnTypes_<TYPE>`:
   `CREATE TABLE` rejects.
 - If the type breaks the harness's model (at most one such column per table,
   values the database generates), the test is written by hand and reuses
-  `typetest.DiffMeta` for its inspect checks. SQL Server's
-  `TestColumnTypes_ROWVERSION` does this.
+  `typetest.DiffMeta` for its inspect checks, and `typetest.DiffRebuild` with
+  the driver's rule once it has one. SQL Server's `TestColumnTypes_ROWVERSION`
+  does this.
 
 An expected `default_value` that contains the generated table name (a Postgres
 serial column's `nextval('<table>_col_serial_seq'::regclass)`, for example)

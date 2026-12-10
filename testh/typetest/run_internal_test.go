@@ -111,4 +111,18 @@ func Test_diffColumns(t *testing.T) {
 	require.Len(t, msgs, 1)
 	require.Len(t, msgs[0], 1)
 	require.Contains(t, msgs[0][0], "kind: want text, got int")
+
+	// Each column's messages go to that column: here the first column
+	// fails and the second passes.
+	c2 := c
+	c2.Name = "y"
+	cols, err = Resolve([]Case{c, c2}, "v9.1.0")
+	require.NoError(t, err)
+	tbl.Columns = append(tbl.Columns,
+		&metadata.Column{Name: "col_y", BaseType: "varchar", ColumnType: "varchar(16)", Kind: kind.Text})
+	msgs = diffColumns("TableMetadata", Config{}, "v9.1.0", tbl, cols)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[0], 1)
+	require.Contains(t, msgs[0][0], "column col_x")
+	require.Empty(t, msgs[1])
 }

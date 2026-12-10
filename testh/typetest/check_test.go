@@ -492,6 +492,20 @@ func TestDiffRebuild(t *testing.T) {
 		require.Contains(t, msgs[0], `want "varchar(16)", got "varchar"`)
 	})
 
+	t.Run("empty_column_type", func(t *testing.T) {
+		// An empty expected column_type, as for an undeclared SQLite
+		// column, is still checked: a rule must rebuild it as empty.
+		want := typetest.Column{
+			Case: &typetest.Case{Name: "x", Decl: ""}, Name: "col_x", Kind: kind.Text,
+		}
+		got := col("", "", nil)
+		require.Empty(t, typetest.DiffRebuild("TableMetadata", "v9.1.0", testRebuild, got, want))
+		msgs := typetest.DiffRebuild("TableMetadata", "v9.1.0",
+			func(typetest.TypeFields) string { return "TEXT" }, got, want)
+		require.Len(t, msgs, 1)
+		require.Contains(t, msgs[0], `want "", got "TEXT"`)
+	})
+
 	t.Run("underlying_missing", func(t *testing.T) {
 		// A column with no underlying_type where one is expected is
 		// DiffMeta's to report, not DiffRebuild's.
