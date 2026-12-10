@@ -735,8 +735,10 @@ var (
 
 // TestQuery_join_unqualified_uses_leftmost_source verifies that a join
 // table without a handle belongs to the source of the leftmost table, not
-// to the active source. The active source here is a CSV source that has
-// neither film_actor nor film, so resolving either table against it fails.
+// to the active source or to the source of the preceding join table. The
+// active source here is a CSV source that has no film_actor table. In the
+// cross-source case the preceding join table is also from that CSV source,
+// so film_actor resolves only against the leftmost source.
 func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 	t.Parallel()
 
@@ -750,8 +752,8 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 		},
 		{
 			name: "cross-source",
-			in: fmt.Sprintf(`%s.actor | join(%s.film_actor, .actor_id) | join(.film, .film_id) | .title`,
-				sakila.Duck, sakila.SL3),
+			in: fmt.Sprintf(`%s.actor | join(%s.data, .actor_id) | join(.film_actor, .actor_id) | .film_id`,
+				sakila.Duck, sakila.CSVActor),
 		},
 	}
 
@@ -760,7 +762,7 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
-			coll := th.NewCollection(sakila.Duck, sakila.SL3, sakila.CSVActor)
+			coll := th.NewCollection(sakila.Duck, sakila.CSVActor)
 			_, err := coll.SetActive(sakila.CSVActor, false)
 			require.NoError(t, err)
 

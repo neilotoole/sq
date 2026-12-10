@@ -115,7 +115,7 @@ $ sq --src @sakila_pg --src.schema inventory.public '.products'
 
 Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
 [`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON or JSONL
-document has a single table, `.data`. An Excel workbook has one table per sheet.
+document has a single table, `.data`. An Excel workbook has one table per sheet that has data.
 
 ```shell
 $ cat actor.csv | sq '@stdin.data | .first_name, .last_name | .[0:3]'

@@ -35,10 +35,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   columns and expressions of the table's sorting key, with the direction of each, and
   `layout.partitioning` lists those of its partition key.
 - [#1701]: [`sq inspect`](https://sq.io/docs/inspect) accepts `--ingest.driver`, which sets the
-  format of data piped on stdin when `sq` can't detect it. The query command already had this flag.
+  format of data piped on stdin when `sq` can't detect it. The query command and
+  [`sq sql`](https://sq.io/docs/cmd/sql) already had this flag.
 
 ### Changed
 
+- ☢️ [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
+  `@sakila_pg.actor | join(.film_actor, .actor_id)`, now comes from the source of the leftmost
+  table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
+  source instead, so the query failed with `no such table`, or read a table of the same name from
+  the wrong source. A query that relied on the old behavior needs the handle written out. For
+  example, piped data that isn't the leftmost table in a join must be named as `@stdin.data`.
 - [#1636]: When an SLQ query has more than one syntax error, the text error format shows only the
   first (by default, with the line of the query it starts on and a caret), instead of each one in
   turn. Later errors were often consequences of the first. The JSON error format still lists every
@@ -372,11 +379,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
-- [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
-  `@sakila_pg.actor | join(.film_actor, .actor_id)`, now comes from the source of the leftmost
-  table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
-  source instead, so the query failed with `no such table`, or read a table of the same name from
-  the wrong source.
 - [#1701]: When `sq` can't detect the format of data piped on stdin, the error no longer says to use
   `--driver`, a flag that doesn't exist.
 
