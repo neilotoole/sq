@@ -135,5 +135,11 @@ func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) 
 		rc.ColRefs = rc.RowNumRefs
 		defer func() { rc.ColRefs = refs }()
 	}
-	return rc.Renderer.OrderBy(rc, obNode)
+
+	clause, err := rc.Renderer.OrderBy(rc, obNode)
+	if err != nil || clause != "" {
+		return clause, err
+	}
+	// The order_by sorts on constants alone.
+	return fallback, nil
 }

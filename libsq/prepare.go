@@ -240,11 +240,11 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 			ref = r.groupRef(sel, qm.havingBeforeProj, true)
 		}
 
-		rendered, err := p.renderRef(r, isInner, clause, name, ref)
+		rendered, ok, err := p.renderRef(r, isInner, clause, name, ref)
 		if err != nil {
 			return nil, err
 		}
-		if rendered != "" {
+		if ok {
 			refs[name] = rendered
 		}
 	}
@@ -252,61 +252,113 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 }
 
 // renderRef renders ref, what the name names in a clause of the query that r
-// resolves. It returns empty if the name renders as any other selector does.
+// resolves. It returns false if the name renders as any other selector does.
+// The reference is empty for a term that's left out of an ORDER BY: see
+// render.Context.ColRefs.
 //
 // A column that the query reads is named in full, with its table or with the
 // subquery's alias, so that no result column's name shadows it. A query that
-// reads from tables only does so where a result column takes the name: its
-// SQL is otherwise as it always was.
+// reads from one table only does so where a result column takes the name: its
+// SQL is otherwise as it always was. A query that joins tables names the
+// column's table: another of its tables could have a column of that name.
 //
 // A result column is named by its alias in ORDER BY, which is the one clause
 // that every database lets name it. If another result column has that name
 // in another case, the name is ambiguous on databases such as SQLite, and
-// the ORDER BY sorts on the column's expression. The other clauses render
-// its expression.
-func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name string, ref colRef) (string, error) {
+// the ORDER BY sorts on the column's expression. It does so too for a joined
+// table's column that's selected without an alias, whose name another of the
+// tables could have. The other clauses render its expression, which the
+// database evaluates again there: the window of rownum() doesn't sort on the
+// values of a column that isn't deterministic, such as "_random():k" (#1756).
+//
+// A result column that's a constant, such as "1:g", is never rendered as its
+// expression in ORDER BY or GROUP BY, where an integer is a result column's
+// position. Sorting on a constant doesn't order the rows, so the ORDER BY
+// leaves the term out. The GROUP BY names the column by its alias, as it
+// always has.
+func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name string, ref colRef,
+) (rendered string, ok bool, err error) {
 	enquote := p.rc.Dialect.Enquote
 	switch ref.kind {
 	case refInput:
-		if r.sc == nil && !r.shadows(name) {
-			return "", nil
+		if r.sc == nil && len(r.qm.Joins) == 0 && !r.shadows(name) {
+			return "", false, nil
 		}
-		return p.inputRef(ref.input), nil
+		return p.inputRef(ref.input), true, nil
 	case refName:
-		return enquote(name), nil
+		return enquote(name), true, nil
 	case refResult:
 		col := r.qm.Cols[ref.result]
+		alias := naturalName(col)
+		if isInner {
+			// A subquery's result columns have distinct names.
+			alias = r.names[ref.result]
+		}
 		if clause == clauseOrderBy {
+			_, isTblCol := col.(*ast.TblColSelectorNode)
 			switch {
 			case isInner:
-				// A subquery's result columns have distinct names.
-				return enquote(r.names[ref.result]), nil
+				return enquote(alias), true, nil
+			case isTblCol && col.Alias() == "" && len(r.qm.Joins) > 0:
+				// The column of a joined table, selected without an alias,
+				// as in ".payment.customer_id": another of the tables could
+				// have a column of that name, and SQLite then takes the
+				// name to be ambiguous. The ORDER BY names the table.
 			case !r.collides(ref.result) && r.sc == nil:
-				return "", nil
+				return "", false, nil
 			case !r.collides(ref.result):
-				return enquote(naturalName(col)), nil
+				return enquote(alias), true, nil
+			}
+		}
+
+		if isConstant(col) {
+			switch clause {
+			case clauseOrderBy, clauseWindow:
+				return "", true, nil
+			case clauseGroupBy:
+				return enquote(alias), true, nil
+			case clauseHaving:
 			}
 		}
 
 		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
 			// The rows can't be numbered in the order of their numbers.
-			return "", nil
+			return "", false, nil
 		}
-		if in, ok := r.inputOfResult(ref.result); ok {
+		if in, isInput := r.inputOfResult(ref.result); isInput {
 			if _, isBare := col.(*ast.ColSelectorNode); isBare && r.sc == nil && !r.shadows(in.name) {
-				return enquote(in.name), nil
+				return enquote(in.name), true, nil
 			}
-			return p.inputRef(in), nil
+			return p.inputRef(in), true, nil
 		}
 		expr, err := p.colExpr(col)
 		if err != nil || selectorColName(col) != "" {
 			// A selector of a column that isn't known, as it's written.
-			return expr, err
+			return expr, err == nil, err
 		}
-		return "(" + expr + ")", nil
+		return "(" + expr + ")", true, nil
 	case refUnknown:
 	}
-	return "", nil
+	return "", false, nil
+}
+
+// isConstant returns true if the result column col is a constant: its
+// expression reads no column and calls no function, as in "1:g".
+func isConstant(col ast.ResultColumn) bool {
+	constant := true
+	var walk func(n ast.Node)
+	walk = func(n ast.Node) {
+		switch n.(type) {
+		case *ast.ColSelectorNode, *ast.TblColSelectorNode, *ast.TblSelectorNode, *ast.FuncNode:
+			constant = false
+			return
+		}
+		for _, child := range n.Children() {
+			walk(child)
+		}
+	}
+	walk(col)
+	return constant
 }
 
 // inputRef renders a reference to col, a column that the query reads: a

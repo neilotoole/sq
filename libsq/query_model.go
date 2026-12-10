@@ -664,10 +664,10 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 			}
 		}
 
-		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && inner.Range == nil &&
-			outer.OrderBy != inner.OrderBy {
-			// The subquery doesn't render its ORDER BY, and the ordering
-			// didn't move out of it.
+		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && outer.OrderBy != inner.OrderBy {
+			// The ordering didn't move out of the subquery, whose rows have
+			// no order of their own: a subquery only renders its ORDER BY
+			// for its row range, which takes the rows in that order.
 			lostOrder = inner.OrderBy
 		}
 		switch {

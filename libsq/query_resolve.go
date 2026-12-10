@@ -285,10 +285,10 @@ func (r *resolver) groupKeyInput(key ast.Node) (inputCol, bool) {
 	return inputCol{}, false
 }
 
-// groupKeyNamed returns the column that the query groups by, and whose name
-// is name, or false if there's no such column, or more than one, or if the
-// query's ORDER BY can't sort on it.
-func (r *resolver) groupKeyNamed(name string) (inputCol, bool) {
+// groupKey returns the column that the query groups by, and whose name is
+// name, whatever its table, or false if there's no such column, or more than
+// one.
+func (r *resolver) groupKey(name string) (inputCol, bool) {
 	if r.qm.GroupBy == nil {
 		return inputCol{}, false
 	}
@@ -299,10 +299,35 @@ func (r *resolver) groupKeyNamed(name string) (inputCol, bool) {
 			keys = append(keys, col)
 		}
 	}
-	if len(keys) != 1 || !r.canSortOn(keys[0]) {
+	if len(keys) != 1 {
 		return inputCol{}, false
 	}
 	return keys[0], true
+}
+
+// groupKeyNamed returns the column that the query groups by, and whose name
+// is name, or false if there's no such column, or more than one, or if the
+// query's ORDER BY can't sort on it.
+func (r *resolver) groupKeyNamed(name string) (inputCol, bool) {
+	key, ok := r.groupKey(name)
+	if !ok || !r.canSortOn(key) {
+		return inputCol{}, false
+	}
+	return key, true
+}
+
+// groupKeySelector returns the selector of the query's group_by that names a
+// key as name, without its table, or nil.
+func (r *resolver) groupKeySelector(name string) *ast.ColSelectorNode {
+	if r.qm.GroupBy == nil {
+		return nil
+	}
+	for _, key := range r.qm.GroupBy.Children() {
+		if sel, isBare := key.(*ast.ColSelectorNode); isBare && sel.ColName() == name {
+			return sel
+		}
+	}
+	return nil
 }
 
 // groupsBy returns true if the query groups by col, a column that it reads.
@@ -328,6 +353,10 @@ func (r *resolver) groupsBy(col inputCol) bool {
 // result column takes its name: the GROUP BY leaves the name for the
 // database, which binds it to a column that the query reads first. See
 // groupRef.
+//
+// That only holds for a key whose column isn't known. A key that's known to
+// be another column, such as a joined table's column of that name, isn't the
+// subquery's.
 func (r *resolver) groupsBySubqueryCol(name string) bool {
 	if r.groupsBy(inputCol{name: name}) {
 		return true
@@ -338,7 +367,11 @@ func (r *resolver) groupsBySubqueryCol(name string) bool {
 
 	return slices.ContainsFunc(r.qm.GroupBy.Children(), func(key ast.Node) bool {
 		sel, isBare := key.(*ast.ColSelectorNode)
-		return isBare && sel.ColName() == name
+		if !isBare || sel.ColName() != name {
+			return false
+		}
+		_, known := r.groupKeyInput(key)
+		return !known
 	})
 }
 
@@ -397,22 +430,36 @@ func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
 //
 // A query that reads from tables renders the name as it always has: the
 // database binds it, to a table's column first. A column that's known is
-// still named in full, so that every database binds it alike.
+// still named in full, so that every database binds it alike. So is a result
+// column whose name another result column has in another case: databases
+// such as SQLite match names case-insensitively, and would bind the name to
+// either.
 //
 // If the name could be either, as the alias k is in
 //
 //	.payment | unique | group_by(.k) | .customer_id:k, count
 //
 // where payment's columns aren't known, the GROUP BY leaves it to the
-// database, as a single SELECT does. A HAVING can't: it filters on the
-// result column.
+// database, as a single SELECT does.
+//
+// A having filters the groups, so a name of it that isn't a result column's
+// is a group key: see havingKeyRef. Any other name that could be either is a
+// result column's, such as an aggregate's alias.
 func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) colRef {
 	col, known := r.inputColOf(sel)
 	result := r.resultNamed(sel.ColName())
 
+	if having && (beforeProj || result < 0) {
+		if ref, isKey := r.havingKeyRef(sel.ColName()); isKey {
+			return ref
+		}
+	}
+
 	switch {
 	case r.sc == nil && known:
 		return colRef{kind: refInput, input: col}
+	case r.sc == nil && result >= 0 && r.collides(result):
+		return colRef{kind: refResult, result: result}
 	case r.sc == nil:
 		return colRef{}
 	case !beforeProj && result >= 0:
@@ -426,6 +473,26 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	default:
 		return colRef{}
 	}
+}
+
+// havingKeyRef returns what name, a name without a table in the query's
+// having, names, if it's the name of a group key, or false. A key that the
+// group_by names that way is the same thing in both clauses, so that the
+// HAVING filters on what the GROUP BY groups by: a name that the GROUP BY
+// leaves to the database is left to it in the HAVING too. Otherwise it's the
+// group key of that name, whatever the key's table, as in
+//
+//	group_by(.customer.customer_id) | having(.customer_id == 2)
+//
+// though another column that the query reads has that name.
+func (r *resolver) havingKeyRef(name string) (colRef, bool) {
+	if key := r.groupKeySelector(name); key != nil {
+		return r.groupRef(key, r.qm.groupBeforeProj, false), true
+	}
+	if key, ok := r.groupKey(name); ok {
+		return colRef{kind: refInput, input: key}, true
+	}
+	return colRef{}, false
 }
 
 // readsTable returns true if qm reads or joins a table that selectors name

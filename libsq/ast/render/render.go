@@ -52,6 +52,10 @@ type Context struct {
 	// arguments. It's set for a query's ORDER BY, GROUP BY and HAVING, for
 	// the names whose meaning is known: SQL binds a name differently in each
 	// of those clauses, and in each database.
+	//
+	// An empty reference leaves the term of that name out of an ORDER BY: it
+	// sorts on a constant, which doesn't order the rows, and which can't be
+	// rendered there, where an integer is a result column's position.
 	ColRefs map[string]string
 
 	// RowNumRefs, if non-nil, is the ColRefs for the window of rownum(),
@@ -474,7 +478,7 @@ const (
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
 	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColRefs != nil && !inFuncArgs(node) {
-		if ref, ok := rc.ColRefs[col.ColName()]; ok {
+		if ref, ok := rc.ColRefs[col.ColName()]; ok && ref != "" {
 			return ref, nil
 		}
 	}

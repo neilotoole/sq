@@ -246,6 +246,12 @@ type orderPipeline struct {
 	// and another column.
 	swapped bool
 
+	// sortCol is the name of the result column that holds the values that
+	// the pipeline's order_by segment sorted on, if sortSet is true. It's
+	// empty if a projection since dropped that column.
+	sortCol string
+	sortSet bool
+
 	narrowed, joined, hasWhere, hasOrder, hasRange, hasRowNum bool
 }
 
@@ -526,6 +532,7 @@ func (p *orderPipeline) stepOrderBy(rng *rand.Rand) bool {
 	p.wrap(fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s%s) AS __ord FROM ({R})",
 		p.colList(), p.unique, desc))
 	p.hasOrder, p.ordered = true, true
+	p.sortCol, p.sortSet = p.unique, true
 	return true
 }
 
@@ -552,6 +559,12 @@ func (p *orderPipeline) stepUnique(rng *rand.Rand) bool {
 		return false
 	}
 
+	// A row range takes the sorted rows, and a subquery's rows have no order
+	// of their own. So the rows of a unique after the range, which doesn't
+	// select the column that they were sorted on, have no order: rownum()
+	// can't number them, which is an error.
+	lost := p.sortSet && p.sortCol == "" && p.ordered && p.hasRange && !p.agg && !p.hasRowNum
+
 	p.segs = append(p.segs, "unique")
 	p.wrap(fmt.Sprintf("SELECT %s, min(__ord) AS __ord FROM ({R}) GROUP BY %s", p.colList(), p.colList()))
 	p.ordered = false
@@ -561,6 +574,10 @@ func (p *orderPipeline) stepUnique(rng *rand.Rand) bool {
 	p.narrowed, p.narrowedSinceAgg = true, true
 	p.knownInput, p.projSinceNarrow = p.projected, false
 	p.projNonPlain, p.projRowNum = false, false
+	if lost && rng.IntN(2) == 0 {
+		p.segs = append(p.segs, "rownum():rn, "+p.sel(rng, p.cols[0]))
+		p.wantErr = "can't reach {rownum()}"
+	}
 	return true
 }
 
@@ -665,9 +682,16 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 		}
 	}
 
+	sortCol := ""
+	for i, c := range picked {
+		if c.name == p.sortCol {
+			sortCol = newCols[i].name
+		}
+	}
+
 	p.segs = append(p.segs, strings.Join(slqCols, ", "))
 	p.wrap(fmt.Sprintf("SELECT %s, __ord FROM ({R})", strings.Join(refCols, ", ")))
-	p.cols, p.numeric, p.unique = newCols, numeric, unique
+	p.cols, p.numeric, p.unique, p.sortCol = newCols, numeric, unique, sortCol
 	p.projected, p.projSinceNarrow = true, true
 	p.projNonPlain = aliasIdx >= 0 || swapA >= 0
 	p.swapped = p.swapped || swapA >= 0
@@ -1226,6 +1250,15 @@ func (p *orderPipeline) stepRowNum(rng *rand.Rand) bool {
 	if p.hasRowNum || !p.hasOrder || !p.ordered || p.agg || p.projNonPlain {
 		return false
 	}
+	if p.hasRange && p.sortSet && p.sortCol == "" {
+		// The rows that the row range took no longer hold the column that
+		// they were sorted on. rownum() numbers them in their order if it
+		// shares the range's SELECT, and is an error if it reads that SELECT
+		// as a subquery, whose rows have no order. Which of the two it is
+		// depends on the plan, which the reference doesn't model: see
+		// stepUnique for a pipeline that's known to be an error.
+		return false
+	}
 
 	c := p.cols[0]
 	p.segs = append(p.segs, "rownum():rn, "+p.sel(rng, c))
@@ -1233,6 +1266,9 @@ func (p *orderPipeline) stepRowNum(rng *rand.Rand) bool {
 	p.cols = []pipeCol{{name: "rn"}, c}
 	p.numeric = map[string]bool{"rn": true, c.name: p.numeric[c.name]}
 	p.unique = "rn"
+	if c.name != p.sortCol {
+		p.sortCol = ""
+	}
 	p.hasRowNum, p.projNonPlain, p.projRowNum, p.projected, p.projSinceNarrow = true, true, true, true, true
 	return true
 }

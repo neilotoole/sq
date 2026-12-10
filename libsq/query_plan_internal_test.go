@@ -269,6 +269,17 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// The subquery's columns are x and y, by their exact names. The
+			// alias X has the name of neither, so the order_by names that
+			// result column, and shares the projection's SELECT.
+			name: "unique-order-by-later-alias-other-case",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.X-, .x) | .x:id, .y:X | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y | unique`,
+				`.x,.y | order_by(.X-,.x) | .x:id,.y:X | .[0:3]`,
+			},
+		},
+		{
 			// The projection's alias would shadow the subquery's last_name,
 			// which the order_by sorts on: the projection reads the order_by's
 			// SELECT as a subquery.

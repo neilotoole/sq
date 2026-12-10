@@ -56,10 +56,10 @@ type keptCol struct {
 type planChunk struct {
 	// orderKeys holds the column names that the chunk's order_by sorts on,
 	// and that it doesn't qualify with a table: a name, lowercased, maps to
-	// the name as it's written. A term that names its table, such as
+	// its spellings. A term that names its table, such as
 	// ".film_actor.film_id", can't be shadowed by a result column's name: see
 	// shadowsOrderKey.
-	orderKeys map[string]string
+	orderKeys map[string][]string
 
 	// projAliases holds the aliases of the chunk's most recent projection,
 	// lowercased: a name maps to its spellings.
@@ -217,12 +217,13 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		}
 	case segOrderBy:
 		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
-			c.orderKeys = map[string]string{}
+			c.orderKeys = map[string][]string{}
 			for _, term := range ob.Terms() {
 				if sel, isBare := term.Selector().(*ast.ColSelectorNode); isBare {
 					// Databases such as SQLite match names
 					// case-insensitively.
-					c.orderKeys[strings.ToLower(sel.ColName())] = sel.ColName()
+					key := strings.ToLower(sel.ColName())
+					c.orderKeys[key] = append(c.orderKeys[key], sel.ColName())
 				}
 			}
 		}
@@ -438,10 +439,17 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 // of a column that c's order_by sorts on, and names without its table: see
 // orderKeys. A name that isn't a column of the chunk's input doesn't count:
 // the order_by can only name the projection's result column, as in
-// "order_by(.n) | .customer_id, count:n".
+// "order_by(.n) | .customer_id, count:n". If the chunk reads a subquery whose
+// columns are known, they're looked up by their exact names: after
+// ".actor_id:x, .first_name:y", the alias X in
+//
+//	order_by(.X) | .x:id, .y:X
+//
+// has the name of no column, so the order_by names that result column, and
+// shares the projection's SELECT.
 //
 // Nor does a column of a join that the projection names with its table, and
-// with no other table, as in
+// with no other table, count, as in
 //
 //	join(.customer, .customer_id) | order_by(.payment_id) | .payment.payment_id:staff_id, .payment.staff_id:payment_id
 //
@@ -456,13 +464,18 @@ func (c *planChunk) shadowsOrderKey(seg *ast.SegmentNode) bool {
 			continue
 		}
 
-		key := strings.ToLower(col.Alias())
-		name, isKey := c.orderKeys[key]
-		if !isKey || (c.has[segJoin] && len(tablesNaming(seg, name)) == 1) {
-			continue
-		}
-		if c.inputNames == nil || c.has[segJoin] || c.inputNames[key] {
-			return true
+		alias := col.Alias()
+		for _, name := range c.orderKeys[strings.ToLower(alias)] {
+			switch {
+			case c.has[segJoin] && len(tablesNaming(seg, name)) == 1:
+			case c.inputNames == nil || c.has[segJoin]:
+				// The names of the columns that the chunk reads aren't
+				// known. Databases such as SQLite match names
+				// case-insensitively.
+				return true
+			case name == alias && c.inputExact[name]:
+				return true
+			}
 		}
 	}
 	return false

@@ -155,6 +155,57 @@ func TestQuery_orderby(t *testing.T) {
 			},
 		},
 		{
+			// The order_by names the result column X, a constant, which differs
+			// from x only in case. Sorting on a constant doesn't order the rows,
+			// and an integer in ORDER BY is a result column's position, so the
+			// ORDER BY leaves the term out.
+			name:    "order_by/after-case-colliding-literal",
+			in:      `@sakila | .actor | .actor_id:id, .first_name:x, 1:X | order_by(.X, .id-) | .[0:3]`,
+			wantSQL: `SELECT "actor_id" AS "id", "first_name" AS "x", 1 AS "X" FROM "actor" ORDER BY "id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor_id` AS `id`, `first_name` AS `x`, 1 AS `X` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor_id` AS `id`, `first_name` AS `x`, 1 AS `X` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor_id" AS "id", "first_name" AS "x", 1 AS "X" FROM "actor" ORDER BY "id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR_ID" AS "ID", "FIRST_NAME" AS "X", 1 AS "X" FROM "ACTOR" ORDER BY "ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "THORA"),
+				assertSinkCellString(2, 0, "198"), assertSinkCellString(2, 1, "MARY"),
+			},
+		},
+		{
+			// Both tables of the join have a customer_id column. The order_by
+			// names the group key without its table: the ORDER BY names it in
+			// full.
+			name:    "order_by/join-group-key-without-table",
+			in:      `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | group_by(.customer.customer_id) | order_by(.customer_id-) | .customer.customer_id:k, count:n | .[0:1]`,
+			wantSQL: `SELECT "customer"."customer_id" AS "k", count(*) AS "n" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" GROUP BY "customer"."customer_id" ORDER BY "customer"."customer_id" DESC LIMIT 1 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `customer`.`customer_id` AS `k`, count(*) AS `n` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` GROUP BY `customer`.`customer_id` ORDER BY `customer`.`customer_id` DESC LIMIT 1 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `customer`.`customer_id` AS `k`, count(*) AS `n` FROM `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` GROUP BY `customer`.`customer_id` ORDER BY `customer`.`customer_id` DESC LIMIT 1 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "customer"."customer_id" AS "k", count(*) AS "n" FROM "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" GROUP BY "customer"."customer_id" ORDER BY "customer"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "CUSTOMER"."CUSTOMER_ID" AS "K", count(*) AS "N" FROM "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID" GROUP BY "CUSTOMER"."CUSTOMER_ID" ORDER BY "CUSTOMER"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`,
+			},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+			},
+		},
+		{
+			// The projection selects a joined table's column without an
+			// alias, and the other table has a column of that name. The
+			// order_by names the result column: the ORDER BY names its table,
+			// since SQLite takes the name alone to be ambiguous.
+			name:         "order_by/after-join-col-without-alias",
+			in:           `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2]`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "16031"),
+				assertSinkCellString(1, 0, "599"), assertSinkCellString(1, 1, "16032"),
+			},
+		},
+		{
 			// The projection reads the sort column under another name, and
 			// gives its name to another column. ClickHouse binds aid's
 			// actor_id to the alias: see #1635.

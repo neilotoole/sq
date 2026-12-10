@@ -7,6 +7,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
+// doOrderBy renders the ORDER BY clause of ob. A term whose reference in
+// rc.ColRefs is empty is left out: the result is empty if no term remains.
 func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 	if ob == nil {
 		return "", nil
@@ -17,11 +19,12 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 		return "", errz.Errorf("%T has no ordering terms: %s", ob, ob)
 	}
 
-	var sb strings.Builder
-	sb.WriteString("ORDER BY ")
+	rendered := make([]string, 0, len(terms))
 	for i := range terms {
-		if i > 0 {
-			sb.WriteString(", ")
+		if col, ok := terms[i].Selector().(*ast.ColSelectorNode); ok {
+			if ref, isRef := rc.ColRefs[col.ColName()]; isRef && ref == "" {
+				continue
+			}
 		}
 
 		sel, err := renderSelectorNode(rc, terms[i].Selector())
@@ -29,17 +32,20 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 			return "", err
 		}
 
-		sb.WriteString(sel)
 		switch terms[i].Direction() { //nolint:exhaustive
 		case ast.OrderByDirectionAsc:
-			sb.WriteString(" ASC")
+			sel += " ASC"
 		case ast.OrderByDirectionDesc:
-			sb.WriteString(" DESC")
+			sel += " DESC"
 		default:
 		}
+		rendered = append(rendered, sel)
 	}
 
-	return sb.String(), nil
+	if len(rendered) == 0 {
+		return "", nil
+	}
+	return "ORDER BY " + strings.Join(rendered, ", "), nil
 }
 
 // OrderCol is a column that a query sorts on, by its name in the subquery

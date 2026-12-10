@@ -125,6 +125,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | 1000-.actor_id:actor_id | order_by(.actor_id)`. An `order_by` on a name that only the
   projection defines, such as `order_by(.n-) | .customer_id, count:n | group_by(.customer_id)`,
   still sorts on that result column.
+- ☢️ [#1606]: An SLQ `order_by` on a column that the projection reads sorts on that column, where a
+  result column's name differs from the column's only in case. For example,
+  `.actor | 1000-.actor_id:ACTOR_ID | order_by(.actor_id)` sorted on the computed `ACTOR_ID` column
+  on SQLite, MySQL, SQL Server, Oracle and DuckDB, and returned 800, 801, 802 first. It now sorts
+  on the table's `actor_id` on every database, as it did on Postgres and ClickHouse, and returns
+  999, 998, 997 first. To sort on the computed column, write `order_by(.ACTOR_ID)`.
+- ☢️ [#1606]: An SLQ `order_by` that's written between a `group_by` and its projection sorts on the
+  group key that it names, where the `group_by` names that key with its table and the projection
+  gives the key's name to an aggregate. For example,
+  `.payment | group_by(.payment.customer_id) | order_by(.customer_id-) | count:customer_id` sorted
+  on the count, and returned 46, 45, 42 first. It now sorts on `customer_id`, and returns 19, 22,
+  25 first. To sort on the count, write the `order_by` after the projection.
 - [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
   schema. It used to query every table at once, so diffing two 100-table sources ran about 200
   queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
@@ -179,9 +191,19 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
   SQLite, and failed on Postgres, SQL Server and Oracle. The rows are now numbered in the order of
   `k`.
-- [#1606]: An SLQ `order_by` on a result column whose name differs from another result column's
-  only in case, as in `.actor | .actor_id:x, 1000-.actor_id:X | order_by(.X)`, sorted on the other
-  column on SQLite, and failed on SQL Server and Oracle. It now sorts on the column that it names.
+- [#1606]: An SLQ `order_by` or `having` on a result column whose name differs from another result
+  column's only in case used the other column on some databases, and failed on others. For
+  example, `.actor | .actor_id:x, 1000-.actor_id:X | order_by(.X)` sorted on `x` on SQLite, and
+  failed on SQL Server and Oracle. Both now use the column that they name.
+- [#1606]: An SLQ `order_by` on a name that two result columns share, as in
+  `.actor | .actor_id, count_unique(.first_name):actor_id | group_by(.actor_id) | order_by(.actor_id-)`,
+  failed as ambiguous on Postgres, SQL Server, ClickHouse and Oracle. It now sorts on the first of
+  the two.
+- [#1606]: In a join, an SLQ `order_by`, `group_by` or `having` that named a column without its
+  table failed as ambiguous, if more than one of the tables has a column of that name. Where the
+  projection or the `group_by` names that column with one table, as in
+  `.payment | join(.customer, .payment.staff_id == .customer.customer_id) | group_by(.customer.customer_id) | order_by(.customer_id-) | .customer.customer_id:k, count:n`,
+  the name now refers to that table's column.
 - [#1606]: On ClickHouse, an SLQ `having` on a group key filtered on a computed column instead, if
   the projection gave that column the key's name, as in
   `.payment | group_by(.customer_id) | having(.customer_id > 590) | 1000-.customer_id:customer_id, count:n`.

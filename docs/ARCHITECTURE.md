@@ -1111,12 +1111,18 @@ columns at all. So a `resolver` ([`libsq/query_resolve.go`](../libsq/query_resol
 once for all four clauses, whether each unqualified name is a column that the query reads or one
 of its result columns, and `pipeline.clauseRefs` renders a reference that SQL can only bind that
 way (`render.Context.ColRefs`). A column that the query reads is named in full, with its table or
-the subquery's alias, where a result column's name would shadow it. A result column is named by
-its alias in `ORDER BY`, and by its expression elsewhere.
+the subquery's alias, where a result column's name would shadow it, and in a join, where another
+table could have a column of that name. A result column is named by its alias in `ORDER BY`, and
+by its expression elsewhere.
 `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` renders `ORDER BY "actor"."actor_id"`,
 and `.actor | 1000-.actor_id:k, rownum() | order_by(.k)` numbers its rows over
-`ORDER BY (1000-"actor_id")`. If two result columns' names differ only in case, an `ORDER BY` on
-one of them sorts on its expression: SQLite, for one, would match either name.
+`ORDER BY (1000-"actor_id")`. If two result columns' names differ only in case, a clause that
+names one of them renders its expression: SQLite, for one, would match either name. An `ORDER BY`
+also names the table of a joined table's column that the projection selects without an alias, as
+in `.payment.customer_id`: SQLite takes the name alone to be ambiguous. A result
+column that's a constant, such as `1:g`, is the exception: an integer in `ORDER BY` or `GROUP BY`
+is a result column's position. Sorting on a constant doesn't order the rows, so an `ORDER BY` or a
+window leaves that term out, and a `GROUP BY` names the alias.
 
 sq doesn't look up a table's columns, so a name isn't always known to be a column
 (`resolver.inputColOf`). It is known if a subquery whose columns are known selects it; if, in a
@@ -1125,12 +1131,15 @@ the projection reads a column of that name, or no result column has the name. A 
 known to be a column is a result column's, if one has that name, so
 `order_by(.n) | .customer_id, count:n` sorts on the count. Any other name is left for the database
 to bind. A query that groups its rows can only sort on its group keys, so there an `order_by` name
-is the group key of that name, whatever the key's table (`resolver.groupKeyNamed`). The planner
+is the group key of that name, whatever the key's table (`resolver.groupKeyNamed`). Likewise, a
+`having` filters the groups: a name in it that the `group_by` also names renders as the `GROUP BY`
+renders it, so that the two can't bind to different things, and any other name that isn't a
+result column's is the group key of that name (`resolver.havingKeyRef`). The planner
 applies the same knowledge (`planChunk.shadowsOrderKey`): in a `SELECT` that reads from a subquery
-whose columns are known, a name that isn't one of them is a result column's, and the projection
-joins the `order_by`'s `SELECT`. So does a projection that names a join's sort column with its
-table. A projection whose alias would shadow any other sort column reads the `order_by`'s `SELECT`
-as a subquery instead.
+whose columns are known, a name that isn't one of them, by its exact case, is a result column's,
+and the projection joins the `order_by`'s `SELECT`. So does a projection that names a join's sort
+column with its table. A projection whose alias would shadow any other sort column reads the
+`order_by`'s `SELECT` as a subquery instead.
 
 An `order_by` that the plan moves after an aggregate projection, because it's written between that
 projection and its `group_by`, is still one that precedes the projection (`queryModel.orderMoved`).
@@ -1142,15 +1151,20 @@ The resolver's decision also tells an outer query which result column holds a su
 (`queryModel.orderResultCols`). An outer query that groups its rows keeps that ordering if it
 groups by the ordering's columns (`queryModel.keepsOrderOn`). The subquery has those columns, even
 where sq doesn't know its other columns, so a group key of that name that precedes the projection
-is that column (`resolver.groupsBySubqueryCol`). An ordering whose columns a later `SELECT` doesn't
-select can't reach a row range or a `rownum()` after it: that's an error, since either would
-otherwise take the rows in another order.
+is that column, unless it's known to be another, such as a joined table's
+(`resolver.groupsBySubqueryCol`). An ordering whose columns a later `SELECT` doesn't select can't
+reach a row range or a `rownum()` after it: that's an error, since either would otherwise take the
+rows in another order. That includes an ordering that a row range has already taken rows in: a
+subquery renders its `ORDER BY` for its own row range only.
 
 `TestQuery_pipelineOrder`
 ([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the
 planner against reference SQL that applies each segment in pipeline order, for generated
 pipelines that hold `unique` or a row range, or an `order_by` before a projection that swaps two
-columns' names.
+columns' names. `TestQuery_groupedJoinNames`
+([`libsq/query_group_join_test.go`](../libsq/query_group_join_test.go)) does the same for the
+names of a `group_by`, a `having` and an `order_by` in a query that groups the rows of a join
+whose tables share a column name.
 
 #### Custom Rendering per Driver
 

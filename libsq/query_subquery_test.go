@@ -469,21 +469,22 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 14,
 		},
 		{
-			// rownum() numbers the subquery's rows, though the subquery
-			// doesn't select the order_by column.
-			name:         "range-project-rownum",
-			in:           `@sakila | .actor | order_by(.actor_id) | .[2:5] | .first_name | rownum(), .first_name`,
+			// The subquery doesn't select the order_by column, so its rows
+			// have no order for rownum() to number them in.
+			name:            "range-project-rownum",
+			in:              `@sakila | .actor | order_by(.actor_id) | .[2:5] | .first_name | rownum(), .first_name`,
+			wantErrContains: "can't reach {rownum()}",
+		},
+		{
+			// As above, but the subquery selects the order_by column.
+			name:         "range-project-order-col-rownum",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[2:5] | .actor_id, .first_name | rownum():rn, .first_name`,
 			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
-				tb.Helper()
-				var nums, names []string
-				for _, rec := range sink.Recs {
-					nums = append(nums, fmt.Sprintf("%v", rec[0]))
-					names = append(names, fmt.Sprintf("%v", rec[1]))
-				}
-				require.ElementsMatch(tb, []string{"1", "2", "3"}, nums)
-				require.ElementsMatch(tb, []string{"ED", "JENNIFER", "JOHNNY"}, names)
-			}},
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "ED"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "JENNIFER"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "JOHNNY"),
+			},
 		},
 		{
 			// The where refers to the alias of the projection before it.
@@ -2174,6 +2175,162 @@ func TestQuery_subquery(t *testing.T) {
 			name:            "table-after-subquery",
 			in:              `.actor | .[0:5] | count | @sakila.film`,
 			wantErrContains: "can't follow a subquery",
+		},
+		{
+			// The row range takes the sorted rows, and the unique after it doesn't
+			// select the column that they're sorted on: its rows have no order
+			// for rownum() to number them in.
+			name:            "range-unique-drops-order-rownum",
+			in:              `@sakila | .payment | order_by(.payment_id-) | .[0:6] | .customer_id, .amount | unique | rownum():rn, .customer_id, .amount`,
+			wantErrContains: "can't reach {rownum()}",
+		},
+		{
+			// As above, but the unique selects the sort column, so rownum()
+			// numbers its rows in their order.
+			name:         "range-unique-keeps-order-rownum",
+			in:           `@sakila | .payment | order_by(.payment_id-) | .[0:6] | .payment_id, .customer_id, .amount | unique | rownum():rn, .customer_id, .amount`,
+			wantRecCount: 6,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "599"), assertSinkCellString(0, 2, "2.99"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "599"), assertSinkCellString(2, 2, "8.99"),
+				assertSinkCellString(5, 0, "6"), assertSinkCellString(5, 1, "599"), assertSinkCellString(5, 2, "1.99"),
+			},
+		},
+		{
+			// The order_by sorts the customer rows on their address_id, and the
+			// grouping is on the staff table's column of that name: the groups
+			// aren't sorted on it.
+			name:            "order-by-join-group-by-other-table-col-range",
+			in:              `@sakila | .customer | unique | order_by(.address_id-) | join(.staff, .store_id) | group_by(.address_id) | .staff.address_id, count:n | .[0:1]`,
+			wantErrContains: "can't reach the row range",
+		},
+		{
+			// The subquery has a customer_id column, and so does the customer
+			// table, which the grouping is on. The having names the group key
+			// without its table.
+			name:    "unique-join-having-group-key-without-table",
+			in:      `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | group_by(.customer.customer_id) | having(.customer_id == 2) | .customer.customer_id:k, count:n`,
+			wantSQL: `SELECT "customer"."customer_id" AS "k", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" GROUP BY "customer"."customer_id" HAVING "customer"."customer_id" = 2`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `customer`.`customer_id` AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` GROUP BY `customer`.`customer_id` HAVING `customer`.`customer_id` = 2",
+				drivertype.ClickHouse: "SELECT `customer`.`customer_id` AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` GROUP BY `customer`.`customer_id` HAVING `customer`.`customer_id` = 2",
+				drivertype.Oracle:     `SELECT "CUSTOMER"."CUSTOMER_ID" AS "K", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID", "STAFF_ID" FROM "PAYMENT") "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID" GROUP BY "CUSTOMER"."CUSTOMER_ID" HAVING "CUSTOMER"."CUSTOMER_ID" = 2`,
+			},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+			},
+		},
+		{
+			// The group_by names the alias of a constant. The GROUP BY names the
+			// alias: an integer there is a result column's position. SQL Server
+			// can't group by an alias.
+			name:    "unique-group-by-literal-alias",
+			in:      `@sakila | .actor | .actor_id | unique | count:n, 1:g | group_by(.g)`,
+			wantSQL: `SELECT count(*) AS "n", 1 AS "g" FROM (SELECT DISTINCT "actor_id" FROM "actor") "actor" GROUP BY "g"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `n`, 1 AS `g` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` GROUP BY `g`",
+				drivertype.ClickHouse: "SELECT count(*) AS `n`, 1 AS `g` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` GROUP BY `g`",
+				drivertype.Oracle:     `SELECT count(*) AS "N", 1 AS "G" FROM (SELECT DISTINCT "ACTOR_ID" FROM "ACTOR") "ACTOR" GROUP BY "G"`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "1"),
+			},
+		},
+		{
+			// The order_by sorts on a constant first, which the window of
+			// rownum() leaves out.
+			name:         "unique-rownum-order-by-literal-alias",
+			in:           `@sakila | .actor | .actor_id | unique | 1:g, rownum():rn, .actor_id | order_by(.g, .actor_id-) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "1"), assertSinkCellString(0, 2, "200"),
+				assertSinkCellString(2, 0, "1"), assertSinkCellString(2, 1, "3"), assertSinkCellString(2, 2, "198"),
+			},
+		},
+		{
+			// The subquery's columns are x and y. The order_by names X, which
+			// isn't one of them: it's the result column X of the projection after
+			// it, which shares its SELECT.
+			name:    "unique-order-by-later-alias-other-case",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.X-, .x) | .x:id, .y:X | .[0:3]`,
+			wantSQL: `SELECT "x" AS "id", "y" AS "X" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "X" DESC, "actor"."x" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `x` AS `id`, `y` AS `X` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `X` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `x` AS `id`, `y` AS `X` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `X` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "x" AS "id", "y" AS "X" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "X" DESC, "actor"."x" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "X" AS "ID", "Y" AS "X" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y" FROM "ACTOR") "ACTOR" ORDER BY "X" DESC, "ACTOR"."X" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "11"), assertSinkCellString(0, 1, "ZERO"),
+				assertSinkCellString(1, 0, "28"), assertSinkCellString(1, 1, "WOODY"),
+				assertSinkCellString(2, 0, "82"), assertSinkCellString(2, 1, "WOODY"),
+			},
+		},
+		{
+			// The having names two group keys. The projection gives the name of
+			// one of them, staff_id, to an expression, and payment's columns
+			// aren't known: the GROUP BY leaves that name to the database, and so
+			// does the HAVING, so that it filters on what the GROUP BY groups by.
+			// ClickHouse binds the name to the alias: see #1635.
+			name:    "unique-having-group-key-shadowed-by-alias",
+			in:      `@sakila | .payment | unique | group_by(.customer_id, .staff_id) | having(.staff_id > 1 && .customer_id < 3) | 1000-.customer_id:staff_id, .customer_id:X, count:n | order_by(.X)`,
+			wantSQL: `SELECT 1000-"customer_id" AS "staff_id", "customer_id" AS "X", count(*) AS "n" FROM (SELECT DISTINCT * FROM "payment") "payment" GROUP BY "payment"."customer_id", "staff_id" HAVING "staff_id" > 1 AND "payment"."customer_id" < 3 ORDER BY "X"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `staff_id`, `customer_id` AS `X`, count(*) AS `n` FROM (SELECT DISTINCT * FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, `staff_id` HAVING `staff_id` > 1 AND `payment`.`customer_id` < 3 ORDER BY `X`",
+				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `staff_id`, `customer_id` AS `X`, count(*) AS `n` FROM (SELECT DISTINCT * FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, `staff_id` HAVING `staff_id` > 1 AND `payment`.`customer_id` < 3 ORDER BY `X`",
+				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "STAFF_ID", "CUSTOMER_ID" AS "X", count(*) AS "N" FROM (SELECT DISTINCT * FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID", "STAFF_ID" HAVING "STAFF_ID" > 1 AND "PAYMENT"."CUSTOMER_ID" < 3 ORDER BY "X"`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "999"), assertSinkCellString(0, 1, "1"), assertSinkCellString(0, 2, "15"),
+				assertSinkCellString(1, 0, "998"), assertSinkCellString(1, 1, "2"), assertSinkCellString(1, 2, "12"),
+			},
+		},
+		{
+			// As above, where the aggregate takes the group key's name.
+			name:    "unique-having-group-key-shadowed-by-aggregate",
+			in:      `@sakila | .payment | unique | group_by(.customer_id) | having(.customer_id > 590) | count:customer_id`,
+			wantSQL: `SELECT count(*) AS "customer_id" FROM (SELECT DISTINCT * FROM "payment") "payment" GROUP BY "customer_id" HAVING "customer_id" > 590`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `customer_id` FROM (SELECT DISTINCT * FROM `payment`) `payment` GROUP BY `customer_id` HAVING `customer_id` > 590",
+				drivertype.ClickHouse: "SELECT count(*) AS `customer_id` FROM (SELECT DISTINCT * FROM `payment`) `payment` GROUP BY `customer_id` HAVING `customer_id` > 590",
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM (SELECT DISTINCT * FROM "PAYMENT") "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING "CUSTOMER_ID" > 590`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 9,
+		},
+		{
+			// The having names the result column x, the count, which differs from
+			// X only in case. The subquery renames x, to keep its column names
+			// distinct: the HAVING filters on x's expression.
+			name:    "having-case-colliding-alias-range-where",
+			in:      `@sakila | .payment | group_by(.staff_id, .customer_id) | having(.x > 16) | .staff_id, max(.payment_id):X, count:x, .customer_id | order_by(.customer_id, .staff_id) | .[0:3] | where(.staff_id > 0)`,
+			wantSQL: `SELECT * FROM (SELECT "staff_id", max("payment_id") AS "X", count(*) AS "x_1", "customer_id" FROM "payment" GROUP BY "staff_id", "customer_id" HAVING (count(*)) > 16 ORDER BY "customer_id", "staff_id" LIMIT 3 OFFSET 0) "payment" WHERE "payment"."staff_id" > 0 ORDER BY "payment"."customer_id", "payment"."staff_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM (SELECT `staff_id`, max(`payment_id`) AS `X`, count(*) AS `x_1`, `customer_id` FROM `payment` GROUP BY `staff_id`, `customer_id` HAVING (count(*)) > 16 ORDER BY `customer_id`, `staff_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`staff_id` > 0 ORDER BY `payment`.`customer_id`, `payment`.`staff_id`",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT `staff_id`, max(`payment_id`) AS `X`, count(*) AS `x_1`, `customer_id` FROM `payment` GROUP BY `staff_id`, `customer_id` HAVING (count(*)) > 16 ORDER BY `customer_id`, `staff_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`staff_id` > 0 ORDER BY `payment`.`customer_id`, `payment`.`staff_id`",
+				drivertype.MSSQL:      `SELECT * FROM (SELECT "staff_id", max("payment_id") AS "X", count(*) AS "x_1", "customer_id" FROM "payment" GROUP BY "staff_id", "customer_id" HAVING (count(*)) > 16 ORDER BY "customer_id", "staff_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "payment" WHERE "payment"."staff_id" > 0 ORDER BY "payment"."customer_id", "payment"."staff_id"`,
+				drivertype.Oracle:     `SELECT * FROM (SELECT "STAFF_ID", max("PAYMENT_ID") AS "X", count(*) AS "X_1", "CUSTOMER_ID" FROM "PAYMENT" GROUP BY "STAFF_ID", "CUSTOMER_ID" HAVING (count(*)) > 16 ORDER BY "CUSTOMER_ID", "STAFF_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."STAFF_ID" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID", "PAYMENT"."STAFF_ID"`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "32"), assertSinkCellString(0, 2, "17"), assertSinkCellString(0, 3, "1"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "145"), assertSinkCellString(2, 2, "21"), assertSinkCellString(2, 3, "5"),
+			},
 		},
 	}
 
