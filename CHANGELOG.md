@@ -381,7 +381,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
 - [#1701]: When `sq` can't detect the format of data piped on stdin, the error no longer says to use
-  `--driver`, a flag those commands don't have.
+  `--driver`. The query command, `sq sql` and `sq inspect` have no such flag.
 
 ## [v0.56.1] - 2026-12-10
 

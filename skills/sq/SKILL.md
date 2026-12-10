@@ -120,9 +120,9 @@ cat people.csv | sq --ingest.driver=csv '.data | .name, .email'
 cat data.xlsx | sq '.sheet1 | .[0:10]'
 ```
 
-Piped data is the source `@stdin`, and it is the active source for that command. In a join, a
-table without a handle comes from the leftmost table's source, so name `@stdin` when the leftmost
-table comes from another source:
+Piped data is the source `@stdin`, and it is the active source for that command unless `--src`
+names another. In a join, a table without a handle comes from the leftmost table's source, so name
+`@stdin` when the leftmost table comes from another source:
 
 ```shell
 cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'

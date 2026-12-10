@@ -38,7 +38,7 @@ $ cat actor.csv | sq inspect
 If `sq` can't detect the format of the piped data, specify the driver with `--ingest.driver`:
 
 ```shell
-$ cat scores.csv | sq inspect --ingest.driver csv
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect --ingest.driver csv
 SOURCE  DRIVER  NAME    FQ NAME  SIZE   TABLES  VIEWS  LOCATION
 @stdin  csv     @stdin  @stdin   27.0B  1       0      @stdin
 
