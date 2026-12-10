@@ -6,6 +6,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/langz"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // queryModel is a model of an SLQ query built from the AST.
@@ -136,7 +137,17 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 
 		tfq := tbl.Table()
 		if src.Catalog != "" {
-			tfq.Catalog = src.Catalog
+			// Only some drivers (e.g. Postgres) can qualify a table name
+			// with a catalog. On the others (e.g. MySQL, Oracle) the
+			// catalog would render as part of the name, and the query
+			// would fail or read the wrong table, so it's dropped.
+			drvr, err := qc.Grips.DriverFor(src.Type)
+			if err != nil {
+				return err
+			}
+			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok && sqlDrvr.Dialect().Catalog {
+				tfq.Catalog = src.Catalog
+			}
 		}
 		if src.Schema != "" {
 			tfq.Schema = src.Schema

@@ -1,0 +1,64 @@
+package libsq_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// TestSLQ2SQL_source_catalog verifies that a source's catalog qualifies
+// table names only when the source's driver supports catalogs in SQL. See
+// https://github.com/neilotoole/sq/issues/1748.
+func TestSLQ2SQL_source_catalog(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		handle  string
+		catalog string
+		schema  string
+		wantSQL string
+	}{
+		// SQLite has no catalog concept: the catalog is dropped.
+		{
+			handle:  sakila.SL3,
+			catalog: "fake_catalog",
+			wantSQL: `SELECT * FROM "actor"`,
+		},
+		{
+			handle:  sakila.SL3,
+			catalog: "fake_catalog",
+			schema:  "main",
+			wantSQL: `SELECT * FROM "main"."actor"`,
+		},
+		// DuckDB supports catalogs: the catalog is kept.
+		{
+			handle:  sakila.Duck,
+			catalog: "fake_catalog",
+			schema:  "main",
+			wantSQL: `SELECT * FROM "fake_catalog"."main"."actor"`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.handle, tc.catalog, tc.schema), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			coll := th.NewCollection(tc.handle)
+			src, err := coll.Get(tc.handle)
+			require.NoError(t, err)
+			src.Catalog = tc.catalog
+			src.Schema = tc.schema
+
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			res, err := libsq.SLQ2SQL(th.Context, qc, tc.handle+".actor")
+			require.NoError(t, err)
+			require.Equal(t, tc.wantSQL, res.SQL)
+		})
+	}
+}
