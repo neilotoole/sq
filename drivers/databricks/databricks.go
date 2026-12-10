@@ -3,14 +3,23 @@ package databricks
 import (
 	"context"
 	"database/sql"
+	"io"
 	"log/slog"
+	"slices"
 	"strings"
+
+	_ "github.com/databricks/databricks-sql-go" // Databricks driver
+	dbxlogger "github.com/databricks/databricks-sql-go/logger"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -30,6 +39,13 @@ const (
 	// defaultPort is the default port of a Databricks SQL warehouse (HTTPS).
 	defaultPort = 443
 )
+
+func init() { //nolint:gochecknoinits
+	// databricks-sql-go logs zerolog JSON to stderr by default. sq doesn't
+	// want that on its own stderr, so turn it off.
+	_ = dbxlogger.SetLogLevel("disabled")
+	dbxlogger.SetLogOutput(io.Discard)
+}
 
 // Provider is the Databricks implementation of driver.Provider.
 type Provider struct {
@@ -135,8 +151,41 @@ func (d *driveri) RecordMeta(_ context.Context, _ []*sql.ColumnType, _ map[int]k
 }
 
 // Open implements driver.Driver.
-func (d *driveri) Open(_ context.Context, _ *source.Source, _ driver.AccessMode) (driver.Grip, error) {
-	return nil, errUnsupported("open")
+func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
+	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
+
+	db, err := d.doOpen(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+
+	ver, err := driver.OpeningPing(ctx, src, db, d.DBSemver)
+	if err != nil {
+		return nil, err
+	}
+
+	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g.semver.Prime(ver)
+	return g, nil
+}
+
+// doOpen returns a sql.DB for src. The returned error never includes the
+// location's credentials.
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	ctx = options.NewContext(ctx, src.Options)
+
+	dsn, err := dsnFromLocation(src.Location)
+	if err != nil {
+		return nil, err
+	}
+
+	db, err := sql.Open("databricks", dsn)
+	if err != nil {
+		return nil, errz.Errorf("databricks: open %s", src.Handle)
+	}
+
+	driver.ConfigureDB(ctx, db, src.Options)
+	return db, nil
 }
 
 // ValidateSource implements driver.Driver.
@@ -148,53 +197,129 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 }
 
 // Ping implements driver.Driver.
-func (d *driveri) Ping(_ context.Context, _ *source.Source, _ driver.AccessMode) error {
-	return errUnsupported("ping")
+func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessMode) error {
+	db, err := d.doOpen(ctx, src)
+	if err != nil {
+		return err
+	}
+	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
+
+	return errz.Wrapf(db.PingContext(ctx), "ping %s", src.Handle)
 }
 
-// DBProperties implements driver.SQLDriver.
+// DBProperties implements driver.SQLDriver. It returns an empty map for now.
 func (d *driveri) DBProperties(_ context.Context, _ sqlz.DB) (map[string]any, error) {
-	return nil, errUnsupported("db properties")
+	return map[string]any{}, nil
 }
 
 // DBSemver implements driver.SQLDriver.
-func (d *driveri) DBSemver(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errUnsupported("db semver")
+func (d *driveri) DBSemver(ctx context.Context, db sqlz.DB) (string, error) {
+	return getDBSemver(ctx, db)
 }
 
 // TableExists implements driver.SQLDriver.
-func (d *driveri) TableExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errUnsupported("table exists")
+func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
+	const query = `SELECT count(*) FROM information_schema.tables
+WHERE table_schema = current_schema() AND table_name = ?`
+	return queryExists(ctx, db, query, tbl)
 }
 
 // CatalogExists implements driver.SQLDriver.
-func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errUnsupported("catalog exists")
+func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string) (bool, error) {
+	if catalog == "" {
+		return false, nil
+	}
+	catalogs, err := d.ListCatalogs(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(catalogs, catalog), nil
 }
 
 // SchemaExists implements driver.SQLDriver.
-func (d *driveri) SchemaExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errUnsupported("schema exists")
+func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (bool, error) {
+	if schma == "" {
+		return false, nil
+	}
+	const query = `SELECT count(*) FROM information_schema.schemata WHERE schema_name = ?`
+	return queryExists(ctx, db, query, schma)
+}
+
+// queryExists runs query, which must return a single count, and reports
+// whether the count is greater than zero.
+func queryExists(ctx context.Context, db sqlz.DB, query string, args ...any) (bool, error) {
+	var count int64
+	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return false, errw(err)
+	}
+	return count > 0, nil
+}
+
+// queryString runs query, which must return a single string value.
+func queryString(ctx context.Context, db sqlz.DB, query string) (string, error) {
+	var val sql.NullString
+	if err := db.QueryRowContext(ctx, query).Scan(&val); err != nil {
+		return "", errw(err)
+	}
+	return val.String, nil
+}
+
+// queryStrings runs query and returns the first column of each row.
+func queryStrings(ctx context.Context, db sqlz.DB, query string, args ...any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	var vals []string
+	for rows.Next() {
+		var val string
+		if err = rows.Scan(&val); err != nil {
+			return nil, errw(err)
+		}
+		vals = append(vals, val)
+	}
+	return vals, errw(rows.Err())
 }
 
 // CurrentCatalog implements driver.SQLDriver.
-func (d *driveri) CurrentCatalog(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errUnsupported("current catalog")
+func (d *driveri) CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error) {
+	return queryString(ctx, db, `SELECT current_catalog()`)
 }
 
 // CurrentSchema implements driver.SQLDriver.
-func (d *driveri) CurrentSchema(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errUnsupported("current schema")
+func (d *driveri) CurrentSchema(ctx context.Context, db sqlz.DB) (string, error) {
+	return queryString(ctx, db, `SELECT current_schema()`)
 }
 
-// ListCatalogs implements driver.SQLDriver.
-func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
-	return nil, errUnsupported("list catalogs")
+// ListCatalogs implements driver.SQLDriver. The current catalog is first,
+// followed by the others, sorted.
+func (d *driveri) ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error) {
+	current, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	all, err := queryStrings(ctx, db, `SHOW CATALOGS`)
+	if err != nil {
+		return nil, err
+	}
+
+	catalogs := []string{current}
+	for _, c := range all {
+		if c != current {
+			catalogs = append(catalogs, c)
+		}
+	}
+	slices.Sort(catalogs[1:])
+	return catalogs, nil
 }
 
-// ListSchemas implements driver.SQLDriver.
-func (d *driveri) ListSchemas(_ context.Context, _ sqlz.DB) ([]string, error) {
-	return nil, errUnsupported("list schemas")
+// ListSchemas implements driver.SQLDriver. It lists the schemas of the
+// current catalog.
+func (d *driveri) ListSchemas(ctx context.Context, db sqlz.DB) ([]string, error) {
+	return queryStrings(ctx, db, `SELECT schema_name FROM information_schema.schemata ORDER BY schema_name`)
 }
 
 // ListSchemaMetadata implements driver.SQLDriver.
@@ -203,8 +328,37 @@ func (d *driveri) ListSchemaMetadata(_ context.Context, _ sqlz.DB) ([]*metadata.
 }
 
 // ListTableNames implements driver.SQLDriver.
-func (d *driveri) ListTableNames(_ context.Context, _ sqlz.DB, _ string, _, _ bool) ([]string, error) {
-	return nil, errUnsupported("list table names")
+func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool,
+) ([]string, error) {
+	if !tables && !views {
+		return []string{}, nil
+	}
+
+	query := `SELECT table_name FROM information_schema.tables WHERE table_schema = `
+	var args []any
+	if schma == "" {
+		query += `current_schema()`
+	} else {
+		query += `?`
+		args = append(args, schma)
+	}
+
+	switch {
+	case tables && !views:
+		query += ` AND table_type NOT LIKE '%VIEW'`
+	case views && !tables:
+		query += ` AND table_type LIKE '%VIEW'`
+	}
+	query += ` ORDER BY table_name`
+
+	names, err := queryStrings(ctx, db, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	if names == nil {
+		names = []string{}
+	}
+	return names, nil
 }
 
 // TableColumnTypes implements driver.SQLDriver.
