@@ -1,0 +1,173 @@
+package databricks
+
+import (
+	"net/url"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/source"
+)
+
+const (
+	pat  = "dapiSECRET"
+	base = "databricks://token:" + pat + "@h.cloud.databricks.com:443/sql/1.0/warehouses/abc"
+)
+
+func dsnQuery(t *testing.T, dsn string) url.Values {
+	t.Helper()
+	_, rawQuery, ok := strings.Cut(dsn, "?")
+	require.True(t, ok)
+	q, err := url.ParseQuery(rawQuery)
+	require.NoError(t, err)
+	return q
+}
+
+func TestBuildDSN_Defaults(t *testing.T) {
+	dsn, err := buildDSN(base+"?catalog=c", "", "")
+	require.NoError(t, err)
+	require.False(t, strings.HasPrefix(dsn, locPrefix))
+	require.True(t, strings.HasPrefix(dsn, "token:"+pat+"@h.cloud.databricks.com:443/sql/1.0/warehouses/abc?"))
+	q := dsnQuery(t, dsn)
+	require.Equal(t, "false", q.Get("enableTelemetry"))
+	require.Equal(t, "sq", q.Get("userAgentEntry"))
+	require.Equal(t, "c", q.Get("catalog"))
+	require.Len(t, q, 3)
+
+	dsn, err = buildDSN(base+"?catalog=c&enableTelemetry=true&userAgentEntry=x", "", "")
+	require.NoError(t, err)
+	q = dsnQuery(t, dsn)
+	require.Equal(t, "true", q.Get("enableTelemetry"))
+	require.Equal(t, "x", q.Get("userAgentEntry"))
+}
+
+func TestBuildDSN_Namespace(t *testing.T) {
+	dsn, err := buildDSN(base+"?catalog=c&schema=s", "c2", "s2")
+	require.NoError(t, err)
+	q := dsnQuery(t, dsn)
+	require.Equal(t, "c2", q.Get("catalog"))
+	require.Equal(t, "s2", q.Get("schema"))
+
+	dsn, err = buildDSN(base+"?catalog=c&schema=s", "", "")
+	require.NoError(t, err)
+	q = dsnQuery(t, dsn)
+	require.Equal(t, "c", q.Get("catalog"))
+	require.Equal(t, "s", q.Get("schema"))
+}
+
+func TestBuildDSN_Timezone(t *testing.T) {
+	dsn, err := buildDSN(base+"?TimeZone=Asia/Tokyo", "", "")
+	require.NoError(t, err)
+	q := dsnQuery(t, dsn)
+	require.Equal(t, "Asia/Tokyo", q.Get("timezone"))
+	require.False(t, q.Has("TimeZone"))
+
+	_, err = buildDSN(base+"?timezone=UTC&TIMEZONE=UTC", "", "")
+	require.Error(t, err)
+}
+
+// acceptedParams is a valid value for every allowlisted key.
+var acceptedParams = []string{
+	"catalog=c", "schema=s", "timeout=30", "maxRows=1000", "userAgentEntry=x",
+	"useCloudFetch=false", "maxDownloadThreads=4", "enableTelemetry=true",
+	"telemetry_flush_interval=10s", "useArrowNativeDecimal=false",
+	"enableMetricViewMetadata=true", "ansi_mode=true", "statement_timeout=60",
+	"use_cached_result=false", "query_tags=a:b",
+}
+
+func TestBuildDSN_Accepts(t *testing.T) {
+	for _, p := range acceptedParams {
+		t.Run(p, func(t *testing.T) {
+			dsn, err := buildDSN(base+"?"+p, "", "")
+			require.NoError(t, err)
+			k, v, _ := strings.Cut(p, "=")
+			require.Equal(t, v, dsnQuery(t, dsn).Get(k))
+		})
+	}
+}
+
+var rejectedLocations = []string{
+	base + "?accessToken=SENTINEL",
+	base + "?clientSecret=SENTINEL",
+	base + "?clientId=SENTINEL",
+	base + "?clientID=SENTINEL",
+	base + "?authType=Pat",
+	base + "?useKernel=true",
+	base + "?warehouseId=SENTINEL",
+	base + "?tokenCache=SENTINEL",
+	base + "?enableGeoSpatialSupport=true",
+	base + "?o=SENTINEL",
+	base + "?Catalog=c",
+	base + "?foo=SENTINEL",
+	base + "?schema=",
+	base + "?catalog=a&catalog=b",
+	base + "?SENTINEL",
+	base + "?ansi_mode=false",
+	base + "?maxRows=SENTINEL",
+	base + "?useCloudFetch=SENTINEL",
+	base + "?telemetry_flush_interval=SENTINEL",
+	"databricks://h.cloud.databricks.com:443/sql/1.0/warehouses/abc?catalog=c",
+	"databricks://bob:" + pat + "@h.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+	"databricks://bob:@h.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+	"databricks://token:@h.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+	"databricks://token@h.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+}
+
+func TestBuildDSN_Rejects(t *testing.T) {
+	for _, loc := range rejectedLocations {
+		t.Run(loc, func(t *testing.T) {
+			_, err := buildDSN(loc, "", "")
+			require.Error(t, err)
+			require.Error(t, validateLocation(loc))
+		})
+	}
+
+	for _, k := range []string{"authType", "clientId", "clientID", "clientSecret", "accessToken"} {
+		_, err := buildDSN(base+"?"+k+"=SENTINEL", "", "")
+		require.ErrorContains(t, err, "only personal access token (PAT) authentication is supported")
+	}
+}
+
+func TestBuildDSN_NoEcho(t *testing.T) {
+	for _, loc := range rejectedLocations {
+		_, err := buildDSN(loc, "", "")
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "SENTINEL")
+		require.NotContains(t, err.Error(), pat)
+		require.NotContains(t, err.Error(), "dapi")
+	}
+}
+
+func TestBuildDSN_ForwardsOnlyAllowlisted(t *testing.T) {
+	loc := base + "?" + strings.Join(acceptedParams, "&") + "&TimeZone=UTC"
+	dsn, err := buildDSN(loc, "c2", "s2")
+	require.NoError(t, err)
+
+	var keys []string
+	for k := range dsnQuery(t, dsn) {
+		keys = append(keys, k)
+		_, ok := allowedParams[k]
+		require.True(t, ok, "key %q not in the allowlist", k)
+	}
+	sort.Strings(keys)
+	require.Contains(t, keys, "timezone")
+}
+
+func TestValidateSource_Placeholders(t *testing.T) {
+	d := &driveri{}
+	validate := func(loc string) error {
+		_, err := d.ValidateSource(&source.Source{Handle: "@x", Type: Type, Location: loc})
+		return err
+	}
+
+	require.NoError(t, validate("databricks://${env:X}"))
+	require.NoError(t, validate("${keyring:abcdefghjk}"))
+	require.NoError(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc"))
+	require.Error(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc?catalog=${env:C}"))
+	require.Error(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc?foo=x"))
+	require.Error(t, validate("databricks://token:${env:PAT@h"))
+	require.NoError(t, validate(base+"?catalog=c"))
+	require.Error(t, validate(base+"?accessToken=SENTINEL"))
+}

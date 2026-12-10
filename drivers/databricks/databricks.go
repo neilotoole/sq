@@ -178,7 +178,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	dsn, err := dsnFromLocation(src.Location)
+	dsn, err := buildDSN(src.Location, src.Catalog, src.Schema)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +196,9 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 	if src.Type != Type {
 		return nil, errz.Errorf("expected driver type {%s} but got {%s}", Type, src.Type)
+	}
+	if err := validateTemplate(src.Location); err != nil {
+		return nil, err
 	}
 	return src, nil
 }
