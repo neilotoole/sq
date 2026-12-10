@@ -112,7 +112,8 @@ This cascade was the original problem in
 [#947](https://github.com/neilotoole/sq/issues/947): two copies of a MySQL table that differed by
 5 rows produced a diff of over 31,000 lines. When the diff falls back to positional matching, it
 says so with a note at the end of the output, so a cascade is never mistaken for real
-differences.
+differences. If one table has no rows, or doesn't exist, every row is one-sided and nothing can be
+out of step, so the note is left out.
 
 #### Stable reads
 

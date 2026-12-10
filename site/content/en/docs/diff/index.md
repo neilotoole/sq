@@ -109,9 +109,8 @@ every following row out of step, and they are all reported as different. Likewis
 that hold the same rows in a different order, such as a copy of a table that was loaded in a
 different order, are reported as different. The exception is two ClickHouse tables with the same
 columns in the same order: `sq` sorts each one by its columns before comparing, so the same rows
-line up whatever order they're stored in. A column of a type ClickHouse can't sort by, such as
-`Variant`, is left out of the sort, so rows that are equal in every other column can still come out
-in a different order. When tables compared by position differ, the output ends with a note:
+line up whatever order they're stored in. A column of a type ClickHouse can't sort by is left out
+of the sort, so rows that are equal in every other column can still come out in a different order. When tables compared by position differ, the output ends with a note:
 
 ```text
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
@@ -129,8 +128,8 @@ If a ClickHouse table that has rows can't be sorted, such as when the sort excee
 or `sq` can't fetch the table's metadata, which gives the order, `sq diff` reports an error and
 exits 2, rather than compare unsorted rows.
 
-A table that exists in only one of the sources is treated as empty, so its rows are all shown as
-removed or added, with no note. If the table exists in neither source, `sq diff` reports an error
+A table that exists in only one of the sources is treated as empty. When one of the tables is
+empty, the other's rows are all shown as removed or added, with no note. If the table exists in neither source, `sq diff` reports an error
 and exits 2. It does the same if a source lists the table but can't read it, such as a SQLite
 view whose underlying table was dropped, with or without `--data`.
 

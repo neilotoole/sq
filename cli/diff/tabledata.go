@@ -898,6 +898,10 @@ type recordDiffer struct {
 	// created. execAndSeal uses it to decide whether to emit the positional
 	// fallback note.
 	hadDiffs bool
+
+	// rows1 and rows2 are set to true by exec when it gets a record of td1 or
+	// td2. execAndSeal omits the positional fallback note if either is false.
+	rows1, rows2 bool
 }
 
 // exec compares the record pairs from recPairsCh, writing the diff results to
@@ -946,6 +950,8 @@ LOOP:
 
 		// We've got a record pair. We add it to the tailbuf.
 		tb.Write(rp)
+		rd.rows1 = rd.rows1 || rp.Rec1() != nil
+		rd.rows2 = rd.rows2 || rp.Rec2() != nil
 
 		if rp.Equal() {
 			// The record pair is equal, so we loop until we find a differing pair.
@@ -1151,9 +1157,10 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	// If there were differences and no usable primary key was found, note that
 	// rows were aligned by position: an inserted or deleted row puts the rows
 	// after it out of step, and, unless both tables were sorted, the same rows
-	// in a different order don't line up. If one side's table doesn't exist,
-	// every row is one-sided and nothing can cascade, so the note is omitted.
-	if rd.pkColNames == nil && rd.hadDiffs && !notExist1 && !notExist2 {
+	// in a different order don't line up. If one side has no rows, as when its
+	// table doesn't exist, every row is one-sided and nothing can be out of
+	// step, so the note is omitted.
+	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 && rd.rows2 {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
 			note := positionalNote
 			if rd.sorted {
@@ -1232,8 +1239,10 @@ func readUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, td 
 	// returns, so hasRow doesn't block.
 	switch {
 	case probe.hasRow():
-		// An error after the stop is the stop's, but the read could have
-		// failed on its own first.
+		// An error after the stop is usually the stop's, but the read could
+		// have failed on its own first. If the server fails the read just as
+		// it's stopped, the stop's error can win, and then only unsortedErr is
+		// reported: it's the cause of the side's failure either way.
 		if err != nil && !errz.IsErrContext(err) {
 			return errz.Append(unsortedErr, errz.Wrapf(err, "read %s", td.String()))
 		}
