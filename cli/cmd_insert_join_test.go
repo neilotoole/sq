@@ -15,10 +15,11 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestCmdSLQ_InsertJoinsWriter verifies that when an --insert's source query
+// TestCmdInsert_JoinsWriter verifies that when an --insert's source query
 // fails after the writer has opened, the command waits for the writer, and
-// its error holds both the source error and the writer's outcome, each once.
-func TestCmdSLQ_InsertJoinsWriter(t *testing.T) {
+// its error holds the source error once. The writer's outcome here is only
+// the cancellation that the failed query caused, so the error omits it.
+func TestCmdInsert_JoinsWriter(t *testing.T) {
 	th := testh.New(t)
 
 	// An INTEGER column whose second row holds a text value: the first row
@@ -66,9 +67,9 @@ func TestCmdSLQ_InsertJoinsWriter(t *testing.T) {
 			msg := err.Error()
 			// The source error.
 			require.Equal(t, 1, strings.Count(msg, "bad_int"), msg)
-			// The writer's outcome: it rolled back because the query's ctx
-			// was canceled.
-			require.Equal(t, 1, strings.Count(msg, "context canceled"), msg)
+			// The writer rolled back because the failed query canceled its
+			// ctx: that self-caused cancel adds nothing to the source error.
+			require.NotContains(t, msg, "context canceled")
 		})
 	}
 }

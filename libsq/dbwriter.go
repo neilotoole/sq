@@ -398,17 +398,14 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 
 // endSuccess ends a write on the no-transaction path whose input is closed.
 // QuerySQL closes the input on failure too, after canceling ctx, so if ctx is
-// done, or an error is recorded, endSuccess ends the write with endFailure
-// instead, and never flushes the pending records. Otherwise it closes the
-// batch inserter's input, so that the inserter writes the final short batch,
-// waits for the inserter to finish, and releases the conn.
+// done, endSuccess ends the write with endFailure instead, and never flushes
+// the pending records. (Any earlier error has already ended the write with
+// endFailure, so none is recorded here.) Otherwise it closes the batch
+// inserter's input, so that the inserter writes the final short batch, waits
+// for the inserter to finish, and releases the conn.
 func (w *DBWriter) endSuccess(ctx context.Context) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		w.endFailure(ctx, ctxErr)
-		return
-	}
-	if len(w.errs) > 0 {
-		w.endFailure(ctx)
 		return
 	}
 

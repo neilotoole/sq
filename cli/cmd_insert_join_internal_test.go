@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,7 +11,7 @@ import (
 
 // TestJoinWriterErr verifies that joinWriterErr puts the source error first,
 // adds the writer's errors, and omits a writer error that the source error
-// already holds.
+// already holds, or that is only a cancellation.
 func TestJoinWriterErr(t *testing.T) {
 	srcErr := errz.New("source failed")
 	writerErr := errz.New("write failed")
@@ -30,4 +31,18 @@ func TestJoinWriterErr(t *testing.T) {
 	// The writer reported two errors, and QuerySQL returned the first.
 	got = joinWriterErr(errz.Wrap(writerErr, "query"), errz.Combine(writerErr, otherErr))
 	require.Equal(t, "query: write failed; close failed", got.Error())
+
+	// The writer stopped only because the failed read canceled its ctx.
+	got = joinWriterErr(srcErr, errz.Err(context.Canceled))
+	require.Equal(t, "source failed", got.Error())
+	got = joinWriterErr(srcErr, errz.Combine(context.Canceled, otherErr))
+	require.Equal(t, "source failed; close failed", got.Error())
+
+	// A writer error that wraps the cancellation with more is kept.
+	rollbackErr := errz.Wrap(context.Canceled, "rollback failed")
+	got = joinWriterErr(srcErr, rollbackErr)
+	require.Equal(t, "source failed; rollback failed: context canceled", got.Error())
+
+	// With no source error, a cancellation is the outcome, and is kept.
+	require.ErrorIs(t, joinWriterErr(nil, context.Canceled), context.Canceled)
 }

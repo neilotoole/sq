@@ -354,6 +354,7 @@ func TestDBWriter_NoTx_LateSourceFailure(t *testing.T) {
 
 	written, err := waitWithin(t, w, 5*time.Second)
 	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, int64(wantRows), written)
 	require.Equal(t, written, rowCount(t, grip.db))
 	require.Zero(t, begins.Load(), "BeginTx must not be called")

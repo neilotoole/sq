@@ -222,9 +222,11 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 
 // joinWriterErr returns the error of an --insert: srcErr, the error from
 // reading the source, followed by waitErr, the outcome that the writer's
-// Wait reports. The read can return an error that the writer reported, so
-// each of waitErr's errors that srcErr already holds is omitted. Either arg
-// may be nil.
+// Wait reports. Either arg may be nil. When srcErr is non-nil, two kinds of
+// writer error are omitted: one that srcErr already holds, as the read can
+// return an error that the writer reported; and a bare cancellation, which
+// is only the writer stopping because the failed read canceled its ctx.
+// Any other writer error, such as a rollback error, is kept.
 func joinWriterErr(srcErr, waitErr error) error {
 	if waitErr == nil {
 		return srcErr
@@ -235,11 +237,19 @@ func joinWriterErr(srcErr, waitErr error) error {
 
 	errs := []error{srcErr}
 	for _, err := range errz.Errors(waitErr) {
-		if !errors.Is(srcErr, err) {
+		if !errors.Is(srcErr, err) && !isBareCancel(err) {
 			errs = append(errs, err)
 		}
 	}
 	return errz.Combine(errs...)
+}
+
+// isBareCancel reports whether err is a context cancellation and nothing
+// more: errors.Is matches context.Canceled, and err adds no text to it. An
+// error that wraps the cancellation with more context, such as a failed
+// rollback, isn't bare.
+func isBareCancel(err error) bool {
+	return errors.Is(err, context.Canceled) && err.Error() == context.Canceled.Error()
 }
 
 // newInsertDestOpener returns destSrc's driver, and the func that an
