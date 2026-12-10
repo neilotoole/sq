@@ -108,8 +108,10 @@ on. That works when the tables differ only in place, but a single inserted or de
 every following row out of step, and they are all reported as different. Likewise, two tables
 that hold the same rows in a different order, such as a copy of a table that was loaded in a
 different order, are reported as different. The exception is two ClickHouse tables with the same
-columns in the same order: `sq` sorts each one before comparing, so the same rows line up whatever
-order they're stored in. When tables compared by position differ, the output ends with a note:
+columns in the same order: `sq` sorts each one by its columns before comparing, so the same rows
+line up whatever order they're stored in. A column of a type ClickHouse can't sort by, such as
+`Variant`, is left out of the sort, so rows that are equal in every other column can still come out
+in a different order. When tables compared by position differ, the output ends with a note:
 
 ```text
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)

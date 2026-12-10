@@ -1068,6 +1068,12 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 		th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+rows[len(rows)-1-i])
 	}
 
+	// Reading the failing view fails before its first row.
+	failing := stringz.UniqTableName("sq1598_failing")
+	th.ExecSQL(src, "CREATE VIEW `"+failing+"` AS SELECT id, v, "+
+		"throwIf(id > 0, 'sq1598 read fails') AS t FROM `"+left+"`")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP VIEW IF EXISTS `"+failing+"`") })
+
 	limited := src.Clone()
 	limited.Handle = "@sq1598_query_size"
 	sep := "?"
@@ -1086,9 +1092,10 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 	testCases := []struct {
 		name        string
 		left, right string
-		// wantErr is the start of the error, or empty if the diff must not
-		// fail.
+		// wantErr is in the error, or empty if the diff must not fail.
 		wantErr string
+		// wantErrToo is also in the error, if not empty.
+		wantErrToo string
 		// wantExit is the exit code if the diff doesn't fail with an error.
 		wantExit int
 		// wantOut is in the output.
@@ -1114,6 +1121,15 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 			left:    skipping.Handle + "." + left,
 			right:   skipping.Handle + "." + right,
 			wantErr: " in sorted order: fetch table metadata",
+		},
+		{
+			// The error of a read that fails before its first row comes
+			// with the metadata error, which names the side.
+			name:       "read_fails",
+			left:       limited.Handle + "." + failing,
+			right:      src.Handle + "." + right,
+			wantErr:    "read " + limited.Handle + "." + failing + " in sorted order: fetch table metadata",
+			wantErrToo: "sq1598 read fails",
 		},
 		{
 			name:  "no_rows",
@@ -1151,6 +1167,7 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 					require.Error(t, err)
 					require.Equal(t, 2, errz.ExitCode(err))
 					require.ErrorContains(t, err, tc.wantErr)
+					require.ErrorContains(t, err, tc.wantErrToo)
 				case tc.wantExit == 0:
 					require.NoError(t, err)
 				default:

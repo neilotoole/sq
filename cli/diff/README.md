@@ -209,14 +209,17 @@ order, and adds a changed value that moves a row: the row's new place in the sor
 between its old and new places out of step.
 
 A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
-has no order to read its table in. Before its read starts, its query runs the unsorted read and
-stops it at the first row (`probeUnsorted`), and fails if it gets one, as when the sort itself
-fails: the error is reported as that side's query error, at once. The probe runs the read itself,
-not a query for one row, so that a source setting such as ClickHouse's `offset` applies to both
-alike. A table that doesn't exist, or has no rows, needs no order, so its diff goes on. That covers a missing ClickHouse table, whose metadata fetch fails with
-`sql: no rows in result set` ([#1752](https://github.com/neilotoole/sq/issues/1752)). When the
-fetch of the pair fails, the metadata of each sorted side is fetched on its own, so that the error
-names the side that failed, and the other side is still sorted.
+has no order to read its table in. Its read runs unsorted, and is stopped at its first row
+(`readUnsorted`): if there is one, the side fails, as when the sort itself fails, and the error is
+reported as that side's query error, at once. If the read returns no rows, it's the side's result,
+as from any read. The read is the check for a row, run once, so that the two can't disagree, as
+they could for a view that returns rows at random, or under a source setting such as ClickHouse's
+`offset`. If the read fails before its first row, the error includes the metadata error, which
+names the table. A table that doesn't exist needs no order either, so its diff goes on. That covers
+a missing ClickHouse table, whose metadata fetch fails with `sql: no rows in result set`
+([#1752](https://github.com/neilotoole/sq/issues/1752)). When the fetch of the pair fails, the
+metadata of each sorted side is fetched on its own, so that the error names the side that failed,
+and the other side is still sorted.
 
 ### Prior art
 

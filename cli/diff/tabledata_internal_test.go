@@ -591,7 +591,7 @@ func TestPositionalFallbackNote_Sorted(t *testing.T) {
 // record, including when the query sends more records than the probe's
 // buffer holds, and when it never opens the probe, as for a table that
 // doesn't exist; and that it stops the query, with errz.ErrStop, at the
-// first record, and only then (sq#1598).
+// first record, before the query sends another, and only then (sq#1598).
 func TestRowProbe(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
 
@@ -615,8 +615,18 @@ func TestRowProbe(t *testing.T) {
 			if tc.open {
 				recCh, _, err := p.Open(ctx, nil, rm)
 				require.NoError(t, err)
+				require.Equal(t, rm, p.recMeta)
 				for i := range tc.records {
 					recCh <- record.Record{int64(i), "a"}
+					if i == 0 {
+						// The probe stops the query at the first record,
+						// not when the query returns.
+						select {
+						case <-ctx.Done():
+						case <-time.After(10 * time.Second):
+							t.Fatal("probe didn't stop the query at the first record")
+						}
+					}
 				}
 				close(recCh)
 			}

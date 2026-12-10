@@ -367,13 +367,15 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// collation is blocked handing a pair to the exec goroutine, as when the hunk
 	// writer is slow, the error would wait for it.
 	//
-	// If unsortedErr isn't nil, the query first checks whether td has a row,
-	// and fails with unsortedErr if it does: see probeUnsorted.
+	// If unsortedErr isn't nil, the read has no order, and fails with
+	// unsortedErr if td has a row: see readUnsorted.
 	query := func(td source.Table, q string, sorted bool, txStmts []string, unsortedErr error,
 		rs *dbResults, side *sideListing,
 	) {
-		err := probeUnsorted(dbCtx, newQC(txStmts), q, unsortedErr)
-		if err == nil {
+		var err error
+		if unsortedErr != nil {
+			err = readUnsorted(dbCtx, newQC(txStmts), q, td, unsortedErr, rs)
+		} else {
 			err = execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
 		}
 		switch {
@@ -1193,7 +1195,7 @@ func execDataQuery(ctx context.Context, qc *libsq.QueryContext, query string, so
 // there's no metadata md to give the order: its fetch failed with mdErr, or
 // the metadata reported that the table doesn't exist. Then td would be read
 // unordered, which could pair unrelated rows, so the side fails with the
-// error if td has a row (see probeUnsorted). A table that doesn't exist, or
+// error if td has a row (see readUnsorted). A table that doesn't exist, or
 // has no rows, needs no order, and the diff goes on. It returns nil if sr
 // doesn't sort the read, or md isn't nil.
 func unsortedReadErr(td source.Table, sr dialect.StableRead, md *metadata.Table, mdErr error) error {
@@ -1206,45 +1208,60 @@ func unsortedReadErr(td source.Table, sr dialect.StableRead, md *metadata.Table,
 	return errz.Errorf("read %s in sorted order: no table metadata", td.String())
 }
 
-// probeUnsorted returns unsortedErr (see unsortedReadErr) if it isn't nil and
-// td has a row. It runs query, the side's read of td, with qc, and stops it at
-// the first row, before the side's read starts, so that the error is reported
-// as the side's query error: at once, and without a full read of td that the
-// diff would only cancel. The probe runs the read itself, rather than a query
-// for one row, so that it finds a row exactly when the read would: a source
-// setting, such as a ClickHouse query setting, applies to both alike. It
-// returns nil if unsortedErr is nil, or td has no rows, or doesn't exist: the
-// side's read then reports td as not found, as it would without the probe.
-func probeUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, unsortedErr error) error {
-	if unsortedErr == nil {
-		return nil
-	}
-
-	probeCtx, stop := context.WithCancelCause(ctx)
+// readUnsorted is the read of td, for a side of a table-data diff whose read
+// has no order (see unsortedReadErr). The side can't be compared unordered,
+// but a table with no rows needs no order, so readUnsorted runs query, the
+// side's read of td, and stops it at the first row, with unsortedErr as the
+// side's error: it's reported at once, without a full read of td that the
+// diff would only cancel. If the read returns no rows, rs gets the empty
+// result, as from any read. The check for a row is the read itself, run once,
+// so that it finds a row exactly when the read does.
+//
+// If the read fails before its first row, other than because td doesn't
+// exist, the error includes unsortedErr: the read only ran to check for rows,
+// and its own error may not name td. A table that doesn't exist needs no
+// order either, so its error is returned as is, as from any read.
+func readUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, td source.Table,
+	unsortedErr error, rs *dbResults,
+) error {
+	readCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	probe := newRowProbe(stop)
-	err := libsq.ExecSLQ(probeCtx, qc, query, probe)
-	// The query engine closes the record channel when ExecSLQ returns, so
-	// hasRow doesn't block, and the error of a query that the probe stopped
-	// doesn't matter.
-	if probe.hasRow() {
+	err := libsq.ExecSLQ(readCtx, qc, query, probe)
+	// The query engine closes the probe's record channel before ExecSLQ
+	// returns, so hasRow doesn't block.
+	switch {
+	case probe.hasRow():
+		// An error after the stop is the stop's, but the read could have
+		// failed on its own first.
+		if err != nil && !errz.IsErrContext(err) {
+			return errz.Append(unsortedErr, errz.Wrapf(err, "read %s", td.String()))
+		}
 		return unsortedErr
-	}
-	if err != nil && !errz.Has[*driver.NotExistError](err) {
+	case err == nil:
+		recCh, _, _ := rs.Open(ctx, nil, probe.recMeta)
+		close(recCh)
+		return nil
+	case errz.Has[*driver.NotExistError](err) || errz.IsContextStop(ctx):
 		return err
+	default:
+		return errz.Append(unsortedErr, errz.Wrapf(err, "read %s", td.String()))
 	}
-	return nil
 }
 
-// rowProbe is a libsq.RecordWriter that reports whether its query returned a
-// record (see probeUnsorted). It stops the query, with errz.ErrStop, at the
-// first record, and reads every record it's sent until the query returns,
-// so that the query never blocks on it.
+// rowProbe is the libsq.RecordWriter of readUnsorted. It reports whether its
+// query returned a record, and stops the query, with errz.ErrStop, at the
+// first record. It reads every record it's sent until the query returns, so
+// that the query never blocks on it, but keeps none.
 type rowProbe struct {
 	stop  context.CancelCauseFunc
 	recCh chan record.Record
 	errCh chan error
 	done  chan struct{}
+
+	// recMeta is set by Open. Open is invoked by the goroutine that runs the
+	// query, so recMeta is safe to read once the query returns.
+	recMeta record.Meta
 
 	// n is the number of records received. It's safe to read after done is
 	// closed.
@@ -1263,9 +1280,10 @@ func newRowProbe(stop context.CancelCauseFunc) *rowProbe {
 }
 
 // Open implements libsq.RecordWriter.
-func (p *rowProbe) Open(_ context.Context, _ context.CancelFunc, _ record.Meta,
+func (p *rowProbe) Open(_ context.Context, _ context.CancelFunc, recMeta record.Meta,
 ) (recCh chan<- record.Record, errCh <-chan error, err error) {
 	if p.opened.CompareAndSwap(false, true) {
+		p.recMeta = recMeta
 		go func() {
 			defer close(p.done)
 			for range p.recCh {
