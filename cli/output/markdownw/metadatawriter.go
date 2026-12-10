@@ -193,7 +193,7 @@ func (w *metadataWriter) Schemata(currentSchema string, schemas []*metadata.Sche
 // showSchema is true; in overview mode they aren't populated (matching
 // the text and YAML writers, which also omit them there).
 func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Source, showSchema bool) {
-	fmt.Fprintf(buf, "# %s\n\n", md.Handle)
+	fmt.Fprintf(buf, "# %s\n\n", mdCode(md.Handle))
 	w.writeProvenance(buf)
 
 	loc := md.Location
