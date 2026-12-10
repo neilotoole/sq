@@ -1041,6 +1041,46 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 	require.NotContains(t, got, "different order")
 }
 
+// TestDiff_Data_StableRead_ClickHouse_TypesDiffer verifies that a data diff of
+// two keyless ClickHouse tables that hold the same rows reports no differences
+// when a column has a different type in each table, one that reads the same
+// values but sorts them differently (sq#1598). ClickHouse sorts the Enum8
+// column by its numbers, so "b" comes before "a", but sorts the String column
+// "a" first. The diff leaves the column out of both orders, and orders by id.
+func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
+	testCases := []struct {
+		name string
+		// orderBy is the ORDER BY clause of both tables.
+		orderBy string
+	}{
+		{name: "no_sorting_key", orderBy: "tuple()"},
+		{name: "in_sorting_key", orderBy: "(v, id)"},
+	}
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, vType := range map[string]string{left: "Enum8('b' = 1, 'a' = 2)", right: "String"} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (v "+vType+", id UInt32) ENGINE = MergeTree ORDER BY "+
+					tc.orderBy)
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				// Each insert is its own part.
+				for _, row := range []string{"('a', 1)", "('b', 2)"} {
+					th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES "+row)
+				}
+			}
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
+			require.NoError(t, err, "tables with the same rows must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
 // TestDiff_Data_StableRead_ClickHouse_MetadataFails verifies that a side of a
 // diff of keyless ClickHouse tables fails when its table's metadata, which
 // gives the order of its sorted read, can't be fetched, instead of reading the

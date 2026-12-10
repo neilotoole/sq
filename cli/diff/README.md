@@ -137,20 +137,22 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   `SET LOCAL synchronize_seqscans = off` and `SET LOCAL max_parallel_workers_per_gather = 0`
   (`StableRead.TxStmts`, run by the query pipeline from `libsq.QueryContext.TxStmts`). The
   settings end with the transaction, so they can't stay on a pooled connection or reach another
-  client behind a pooler such as PgBouncer. They cost nothing measurable. Ordering the query
+  client behind a pooler such as PgBouncer. A pooler in statement mode rejects the transaction:
+  through PgBouncer with `pool_mode = statement`, the diff fails with `transaction blocks not
+  allowed in statement pooling mode`. The settings cost nothing measurable. Ordering the query
   instead would cost a full sort of the table before the first row arrives: on 5M rows, an early
   `--stop` took 1.4 s with an integer first column and about 9 s with a text first column, against
   0.2 to 0.5 s unordered.
 - **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except
-  those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction` and
-  `QBit`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
-  reports it in `layout.sort_order`, and the other columns follow in column order. Each part is
-  stored sorted by the sorting key, so ClickHouse merges the sorted parts, and usually sorts only
-  the rows that share a key value. Ordered by the columns in column order instead, unless that
-  order starts with the sorting key, it sorts the whole table before it returns the first row. On
-  a 50M-row table whose sorting key is its second column, an early `--stop` read about 2.5M rows
-  of each table and used 60 MiB of server memory, against all 50M rows and 1.2 GiB ordered by the
-  columns in column order.
+  those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit`
+  and `Geometry`, alone or nested). The columns of the table's sorting key come first, as
+  `sq inspect` reports it in `layout.sort_order`, and the other columns follow in column order.
+  Each part is stored sorted by the sorting key, so ClickHouse merges the sorted parts, and usually
+  sorts only the rows that share a key value. Ordered by the columns in column order instead,
+  unless that order starts with the sorting key, it sorts the whole table before it returns the
+  first row. On a 50M-row table whose sorting key is its second column, an early `--stop` read
+  about 2.5M rows of each table and used 60 MiB of server memory, against all 50M rows and 1.2 GiB
+  ordered by the columns in column order.
   - The sorting key is used up to its first expression, such as `toDate(ts)`, because SLQ's
     `order_by` takes only columns
     ([#1671](https://github.com/neilotoole/sq/issues/1671)), or its first column that `SELECT *`
@@ -173,6 +175,11 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     ClickHouse tables, both use only the sorting key columns that the two keys share at their
     start, in the same direction. Two copies of a table with the same sorting key share all of
     it.
+  - If both are ClickHouse tables, a column that the two tables give different types is left out
+    of both orders, and so are the sorting key columns after it (`typeMismatches`). ClickHouse
+    sorts each table by its own type, and two types can read as the same values but sort them
+    differently: `Enum8('b' = 1, 'a' = 2)` sorts by the numbers, so `b` comes before `a`, but
+    `String` sorts `a` first.
   - A table with no sorting key, or none that it shares with the other table, is sorted in full.
     Diffing two keyless 50M-row tables used 1.2 GiB of server memory, and took 1.4 to 6.9 s to
     stop early.
@@ -203,7 +210,9 @@ keyless tables on the whole row, instead of by position, would fix that (see
 [Prior art](#prior-art)).
 
 ClickHouse sorts the rows, so two ClickHouse tables with the same columns in the same order and
-the same rows line up, except for rows that tie on every column ClickHouse can sort by. A
+the same rows line up, except for rows that the sort ties but the diff tells apart: rows that
+differ only in a column left out of the sort, or in values that ClickHouse sorts as equal but sq
+prints differently, such as `-0` and `0` in a `Float64` column. A
 ClickHouse table and a table from another driver line up only if the other table is stored in the
 same order. When both tables were read sorted, the note leaves out the same rows in a different
 order, and adds a changed value that moves a row: the row's new place in the sort puts the rows
@@ -373,7 +382,8 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
 - Positional matching pairs rows in each table's stored order, so two tables that hold the same
-  rows in a different order show as different (see [Stable reads](#stable-reads)).
+  rows in a different order show as different, except two ClickHouse tables, which are sorted
+  first (see [Stable reads](#stable-reads)).
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.

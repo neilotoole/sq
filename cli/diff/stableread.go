@@ -64,14 +64,26 @@ func ascTerms(cols []string) []orderTerm {
 // the same order for their rows to line up, so both use the positions that
 // the two sort orders share at their start. Two tables with different sort
 // orders share none, and are ordered by all their columns, in column order.
+//
+// If both sides are ordered, a column that the two tables give different types
+// is left out of both orders (see typeMismatches), and so is any later
+// position of the shared sort order.
 func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1, terms2 []orderTerm) {
 	ordered1 := sr1.OrderByColumns && md1 != nil
 	ordered2 := sr2.OrderByColumns && md2 != nil
 
 	var prefix1, prefix2 []orderTerm
+	var skip map[string]bool
 	switch {
 	case ordered1 && ordered2:
+		skip = typeMismatches(md1, md2)
 		prefix1 = commonPrefix(sortPrefix(md1), sortPrefix(md2))
+		if i := slices.IndexFunc(prefix1, func(t orderTerm) bool { return skip[t.col] }); i >= 0 {
+			prefix1 = prefix1[:i:i]
+		}
+		if len(prefix1) == 0 {
+			prefix1 = nil
+		}
 		prefix2 = prefix1
 	case ordered1:
 		prefix1 = sortPrefix(md1)
@@ -79,7 +91,34 @@ func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1
 		prefix2 = sortPrefix(md2)
 	}
 
-	return stableOrderTerms(md1, sr1, prefix1), stableOrderTerms(md2, sr2, prefix2)
+	return stableOrderTerms(md1, sr1, prefix1, skip), stableOrderTerms(md2, sr2, prefix2, skip)
+}
+
+// typeMismatches returns the names of the columns that md1 and md2 both have,
+// but with a different metadata.Column.ColumnType. The database sorts each
+// side by its own type, but the diff compares the values as sq reads them,
+// and two types can read the same values but sort them differently. For
+// example, ClickHouse sorts an Enum8('b' = 1, 'a' = 2) column by its numbers,
+// so "b" comes before "a", but a String column holding the same labels sorts
+// "a" first, and the same rows wouldn't line up. Such a column is left out of
+// the order on both sides: rows that tie on every other column then come out
+// in any order, which loses no more than a column that can't be sorted at all.
+func typeMismatches(md1, md2 *metadata.Table) map[string]bool {
+	var skip map[string]bool
+	for _, col1 := range md1.Columns {
+		if col1 == nil {
+			continue
+		}
+		col2 := md2.Column(col1.Name)
+		if col2 == nil || col2.ColumnType == col1.ColumnType {
+			continue
+		}
+		if skip == nil {
+			skip = map[string]bool{}
+		}
+		skip[col1.Name] = true
+	}
+	return skip
 }
 
 // sortPrefix returns the leading positions of md's sort order (its
@@ -122,7 +161,8 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 
 // stableOrderTerms returns the order_by terms of a stable read of md, per sr:
 // nil if sr.OrderByColumns is false or md is nil, otherwise prefix, followed
-// by every other column of md, ascending, except those sr.Unsortable reports.
+// by every other column of md, ascending, except those sr.Unsortable reports,
+// and those named in skip.
 //
 // A column that SELECT * doesn't return (metadata.Column.Invisible), such as a
 // ClickHouse EPHEMERAL column, or a MATERIALIZED or ALIAS column by default,
@@ -135,14 +175,16 @@ func commonPrefix(a, b []orderTerm) []orderTerm {
 // as toDate does on a string that isn't a date. A column with an empty name,
 // which SQLite permits, is skipped too, because the SLQ parser rejects the
 // empty selector `.""`.
-func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm) []orderTerm {
+func stableOrderTerms(md *metadata.Table, sr dialect.StableRead, prefix []orderTerm,
+	skip map[string]bool,
+) []orderTerm {
 	if !sr.OrderByColumns || md == nil {
 		return nil
 	}
 
 	terms := slices.Clone(prefix)
 	for _, col := range md.Columns {
-		if col == nil || col.Name == "" || col.Invisible {
+		if col == nil || col.Name == "" || col.Invisible || skip[col.Name] {
 			continue
 		}
 		if slices.ContainsFunc(prefix, func(t orderTerm) bool { return t.col == col.Name }) {

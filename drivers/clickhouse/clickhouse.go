@@ -248,8 +248,10 @@ func (d *driveri) Dialect() dialect.Dialect {
 var unsortableTypeNames = map[string]struct{}{
 	"AggregateFunction": {},
 	"Dynamic":           {},
-	"QBit":              {},
-	"Variant":           {},
+	// Geometry is a Variant of the geo types.
+	"Geometry": {},
+	"QBit":     {},
+	"Variant":  {},
 }
 
 // unsortableType reports whether a column of ClickHouse type colType, as in

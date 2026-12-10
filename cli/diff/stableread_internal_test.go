@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +51,7 @@ func TestStableOrderTerms(t *testing.T) {
 		md     *metadata.Table
 		sr     dialect.StableRead
 		prefix []orderTerm
+		skip   map[string]bool
 		want   []orderTerm
 	}{
 		{name: "zero_value", md: md, sr: dialect.StableRead{}, want: nil},
@@ -85,6 +87,13 @@ func TestStableOrderTerms(t *testing.T) {
 			want:   []orderTerm{{col: "v"}, {col: "id"}, {col: "name"}, {col: "pa"}},
 		},
 		{
+			name: "skip_named",
+			md:   md,
+			sr:   dialect.StableRead{OrderByColumns: true},
+			skip: map[string]bool{"name": true, "nope": true},
+			want: []orderTerm{{col: "id"}, {col: "v"}, {col: "pa"}},
+		},
+		{
 			name:   "prefix_unused_without_order_by_columns",
 			md:     md,
 			sr:     dialect.StableRead{},
@@ -95,7 +104,7 @@ func TestStableOrderTerms(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, stableOrderTerms(tc.md, tc.sr, tc.prefix))
+			require.Equal(t, tc.want, stableOrderTerms(tc.md, tc.sr, tc.prefix, tc.skip))
 		})
 	}
 }
@@ -154,6 +163,18 @@ func TestStableOrders(t *testing.T) {
 	}
 	table := func(layout *metadata.Layout) *metadata.Table {
 		return &metadata.Table{Columns: cols, Layout: layout}
+	}
+	// retyped returns a table like table(layout), but with column name of type
+	// colType.
+	retyped := func(layout *metadata.Layout, name, colType string) *metadata.Table {
+		md := table(layout)
+		md.Columns = slices.Clone(md.Columns)
+		for i, col := range md.Columns {
+			if col.Name == name {
+				md.Columns[i] = &metadata.Column{Name: name, ColumnType: colType}
+			}
+		}
+		return md
 	}
 	ch := dialect.StableRead{OrderByColumns: true}
 	pg := dialect.StableRead{TxStmts: []string{"SET LOCAL x = 1"}}
@@ -219,6 +240,34 @@ func TestStableOrders(t *testing.T) {
 			sr1: pg, sr2: ch,
 			want1: nil,
 			want2: []orderTerm{{col: "c"}, {col: "a"}, {col: "b"}},
+		},
+		{
+			name: "type_differs",
+			md1:  table(nil), md2: retyped(nil, "c", "Enum8('b' = 1, 'a' = 2)"),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "a"}, {col: "b"}},
+			want2: []orderTerm{{col: "a"}, {col: "b"}},
+		},
+		{
+			name: "type_differs_in_key",
+			md1:  table(sortOrder("a", "b", "c")), md2: retyped(sortOrder("a", "b", "c"), "b", "UInt64"),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "a"}, {col: "c"}},
+			want2: []orderTerm{{col: "a"}, {col: "c"}},
+		},
+		{
+			name: "type_differs_first_in_key",
+			md1:  retyped(sortOrder("a", "b"), "a", "String"), md2: table(sortOrder("a", "b")),
+			sr1: ch, sr2: ch,
+			want1: []orderTerm{{col: "b"}, {col: "c"}},
+			want2: []orderTerm{{col: "b"}, {col: "c"}},
+		},
+		{
+			name: "type_differs_other_side_unordered",
+			md1:  retyped(sortOrder("c"), "c", "Enum8('b' = 1, 'a' = 2)"), md2: table(nil),
+			sr1: ch, sr2: pg,
+			want1: []orderTerm{{col: "c"}, {col: "a"}, {col: "b"}},
+			want2: nil,
 		},
 		{
 			name: "other_side_no_metadata",

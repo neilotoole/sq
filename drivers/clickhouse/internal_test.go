@@ -651,6 +651,8 @@ func TestUnsortableType(t *testing.T) {
 		{colType: "AggregateFunction(sum, UInt64)", want: true},
 		{colType: "AggregateFunction(1, uniq, String)", want: true},
 		{colType: "QBit(Float32, 4)", want: true},
+		{colType: "Geometry", want: true},
+		{colType: "Array(Geometry)", want: true},
 		{colType: "Array(Variant(String, UInt8))", want: true},
 		{colType: "Array(Dynamic)", want: true},
 		{colType: "Tuple(UInt8, Dynamic)", want: true},
