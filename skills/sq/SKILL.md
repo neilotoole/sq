@@ -116,8 +116,8 @@ stderr as `{"error": "..."}`.
 SQLite or DuckDB file).
 Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
 values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row only when
-the first row's value types differ from the rows below (UUIDs count as text), so add
-`--ingest.header` when the file has a header row and every column is text:
+the first row's value types differ from the rows below (UUIDs count as text), so for a CSV or TSV,
+add `--ingest.header` when the file has a header row and every column is text:
 
 ```shell
 cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'
