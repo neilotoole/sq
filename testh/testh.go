@@ -1007,8 +1007,12 @@ func (h *Helper) QuerySLQ(query string, args map[string]string) (*RecordSink, er
 
 // ExecSQL is a convenience wrapper for sql.DB.Exec that returns the
 // rows affected, failing on any error. Note that ExecSQL uses the
-// same Grip instance as returned by h.Open.
+// same Grip instance as returned by h.Open. For sakila.DBX, it first calls
+// h.DBXWritable, so the statement never runs on a pinned catalog.
 func (h *Helper) ExecSQL(src *source.Source, query string, args ...any) (affected int64) {
+	if src.Handle == sakila.DBX {
+		h.DBXWritable()
+	}
 	db := h.OpenDB(src)
 
 	res, err := db.ExecContext(h.Context, query, args...)

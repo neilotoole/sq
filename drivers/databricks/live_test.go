@@ -128,23 +128,32 @@ func TestLive_InspectSource(t *testing.T) {
 	require.Equal(t, catalog, md.Catalog)
 	require.Equal(t, dbxfixture.Schema, md.Schema)
 	require.NotEmpty(t, md.User)
-	require.Equal(t, int64(16), md.TableCount)
+	// Every package in a "go test" invocation shares the run catalog, and
+	// other tests create scratch tables in it, so the table count is a lower
+	// bound, and each Sakila table must be present.
+	require.GreaterOrEqual(t, md.TableCount, int64(len(wantRowCounts)))
 	require.Equal(t, int64(7), md.ViewCount)
 
-	var gotActor bool
+	gotSakila := map[string]bool{}
 	for _, tbl := range md.Tables {
-		require.NotEmpty(t, tbl.Columns, tbl.Name)
 		if tbl.TableType == sqlz.TableTypeView {
+			require.NotEmpty(t, tbl.Columns, tbl.Name)
 			continue
 		}
+		if _, ok := wantRowCounts[tbl.Name]; !ok {
+			continue // A scratch table.
+		}
+		gotSakila[tbl.Name] = true
+		require.NotEmpty(t, tbl.Columns, tbl.Name)
 		require.Equal(t, sqlz.TableTypeTable, tbl.TableType, tbl.Name)
 		if tbl.Name == sakila.TblActor {
-			gotActor = true
 			require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
 			require.Len(t, tbl.Columns, 4)
 		}
 	}
-	require.True(t, gotActor)
+	for name := range wantRowCounts {
+		require.True(t, gotSakila[name], "table %s missing", name)
+	}
 }
 
 func TestLive_InspectActor(t *testing.T) {

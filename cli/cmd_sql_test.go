@@ -179,6 +179,9 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle) // Will skip test if source not available
+			if handle == sakila.DBX {
+				th.DBXWritable() // The statements below write with raw SQL.
+			}
 
 			// The server-backed sources are shared by every test run on the
 			// machine, so the table gets a unique name: otherwise two runs at
@@ -192,7 +195,7 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			// test case fails before the drop_table case can execute.
 			// SQLDriver.DropTable uses ifExists=true, so this is a no-op
 			// when drop_table runs successfully.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			t.Cleanup(func() { dropScratchTable(th, src, tbl) })
 
 			cfg, ok := driverCfgs[handle]
 			if !ok {
@@ -344,6 +347,11 @@ func TestCmdSQL_MultipleStatements(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle)
+			if handle == sakila.DBX {
+				// The statements below write to actor, if the engine runs
+				// them.
+				th.DBXWritable()
+			}
 			tr := testrun.New(th.Context, t, nil).Hush()
 
 			tr.Add(*src)
@@ -496,11 +504,14 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The statements below write with raw SQL.
+			}
 
 			// Register cleanup before any DDL runs, so the table is dropped
 			// even if an early require.NoError aborts the test. DropTable
 			// uses ifExists=true under the hood.
-			t.Cleanup(func() { th.DropTable(src, tablefq.From("test_edge_cases")) })
+			t.Cleanup(func() { dropScratchTable(th, src, "test_edge_cases") })
 
 			cfg, ok := driverCfgs[handle]
 			if !ok {
@@ -1291,4 +1302,16 @@ func TestCmdInsert_ServerDestOpenedBeforeQuery(t *testing.T) {
 		require.Contains(t, err.Error(), "invalid port")
 		require.NotContains(t, err.Error(), "no such table")
 	})
+}
+
+// dropScratchTable drops tbl from src if it exists. Helper.DropTable skips
+// the test on a read-only driver, and sq's own DropTable is unsupported
+// there, so on sakila.DBX the table is dropped with raw SQL. The caller has
+// already called Helper.DBXWritable for sakila.DBX.
+func dropScratchTable(th *testh.Helper, src *source.Source, tbl string) {
+	if src.Handle == sakila.DBX {
+		th.ExecSQL(src, "DROP TABLE IF EXISTS "+th.SQLDriverFor(src).Dialect().Enquote(tbl))
+		return
+	}
+	th.DropTable(src, tablefq.From(tbl))
 }

@@ -145,6 +145,10 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 		t.Skipf("source %s not configured", cfg.Handle)
 	}
 	src := th.Source(cfg.Handle)
+	if cfg.Handle == sakila.DBX {
+		// Run creates and fills its tables with raw SQL.
+		th.DBXWritable()
+	}
 
 	serverVer, err := th.Open(src).DBSemver(th.Context)
 	require.NoError(t, err)

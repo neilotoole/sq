@@ -247,6 +247,9 @@ func TestKindUUID_Insert(t *testing.T) {
 
 			th := testh.New(t)
 			originSrc, destSrc := th.Source(lg.origin), th.Source(lg.dest)
+			if lg.dest == sakila.DBX {
+				th.DBXWritable() // The --insert below writes to the dest.
+			}
 			destTbl := stringz.UniqTableName("test_uuid_insert")
 			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
 
@@ -312,6 +315,9 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 
 			th := testh.New(t)
 			destSrc := th.Source(handle)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The --insert below writes to the dest.
+			}
 			destTbl := stringz.UniqTableName("test_uuid_insert_empty")
 			th.Cleanup.Add(func() { th.DropTable(destSrc, tablefq.From(destTbl)) })
 
