@@ -339,13 +339,14 @@ func TestLive_SQLCTEInsert(t *testing.T) {
 
 // TestLive_DestColumns checks the destination metadata of a table created
 // just before: each column's full type, kind, DECIMAL precision and scale,
-// and nullability. The table name is matched case-insensitively.
+// and nullability. The table name is matched case-insensitively. A STRING
+// column with a collation is text, on the write and read sides.
 func TestLive_DestColumns(t *testing.T) {
-	th, _, db := scratchGrip(t)
+	th, grip, db := scratchGrip(t)
 	const create = "CREATE TABLE dest (c_tinyint TINYINT, c_smallint SMALLINT, c_int INT NOT NULL, " +
 		"c_bigint BIGINT, c_float FLOAT, c_double DOUBLE, c_dec DECIMAL(5,2), c_bool BOOLEAN, " +
 		"c_str STRING, c_vc VARCHAR(10), c_char CHAR(3), c_bin BINARY, c_date DATE, c_ts TIMESTAMP, " +
-		"c_ntz TIMESTAMP_NTZ) PARTITIONED BY (c_str)"
+		"c_ntz TIMESTAMP_NTZ, c_coll STRING COLLATE UTF8_LCASE) PARTITIONED BY (c_str)"
 	_, err := db.ExecContext(th.Context, create)
 	require.NoError(t, dbxfixture.Redact(err))
 
@@ -376,8 +377,17 @@ func TestLive_DestColumns(t *testing.T) {
 		col("c_date", "date", kind.Date),
 		col("c_ts", "timestamp", kind.Datetime),
 		col("c_ntz", "timestamp_ntz", kind.Datetime),
+		col("c_coll", "string collate UTF8_LCASE", kind.Text),
 	}
 	require.Equal(t, want, cols)
+
+	tbl, err := grip.TableMetadata(th.Context, "dest")
+	require.NoError(t, dbxfixture.Redact(err))
+	coll := tbl.Column("c_coll")
+	require.NotNil(t, coll)
+	require.Equal(t, kind.Text, coll.Kind)
+	require.Equal(t, "string", coll.BaseType)
+	require.Equal(t, "string collate UTF8_LCASE", coll.ColumnType)
 }
 
 // TestLive_PrepareInsertStmt checks that values written through

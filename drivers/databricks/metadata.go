@@ -315,10 +315,7 @@ WHERE table_schema = current_schema()` + where + ` ORDER BY table_name, ordinal_
 			return nil, errw(err)
 		}
 
-		baseType := fullType
-		if i := strings.IndexAny(baseType, "(<"); i >= 0 {
-			baseType = baseType[:i]
-		}
+		baseType := columnBaseType(fullType)
 
 		cols[tblName] = append(cols[tblName], &metadata.Column{
 			Name: colName,
@@ -735,8 +732,9 @@ func semverFromVersion(ver string) (string, error) {
 }
 
 // kindFromDBTypeName returns the kind for the Databricks type dbTypeName,
-// such as "varchar(45)" or "array<string>". Matching is case-insensitive,
-// and type parameters and type arguments are ignored. Any type that starts
+// such as "varchar(45)", "array<string>" or "string collate UTF8_LCASE".
+// Matching is case-insensitive, and type parameters, type arguments and
+// collation are ignored. Any type that starts
 // with "INTERVAL" is an interval: information_schema reports, for example,
 // "interval day to second", and the driver "INTERVAL_DAY_TIME" or
 // "INTERVAL_YEAR_MONTH". An unknown type logs a warning and returns
@@ -876,4 +874,29 @@ func statementKind(query string) string {
 	default:
 		return words[0]
 	}
+}
+
+// columnBaseType returns the base type of the information_schema
+// full_data_type fullType, in its own case, without type parameters, type
+// arguments or collation. For example, it returns "varchar" for
+// "varchar(45)", and "string" for "string collate UTF8_LCASE".
+func columnBaseType(fullType string) string {
+	if i := strings.IndexAny(fullType, "(<"); i >= 0 {
+		fullType = fullType[:i]
+	}
+	return stripCollation(fullType)
+}
+
+// collateClause starts the collation clause of a STRING type, such as
+// "string collate UTF8_LCASE", which DESCRIBE TABLE and
+// information_schema report for a non-default collation.
+const collateClause = " COLLATE "
+
+// stripCollation returns the Databricks type typ without its collation
+// clause, if any, matched case-insensitively.
+func stripCollation(typ string) string {
+	if i := strings.Index(strings.ToUpper(typ), collateClause); i >= 0 {
+		return strings.TrimSpace(typ[:i])
+	}
+	return typ
 }

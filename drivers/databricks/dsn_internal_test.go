@@ -229,5 +229,10 @@ func TestBuildDSN_AnsiModeDefault(t *testing.T) {
 	dsn, err = buildDSN(base+"?ansi_mode=1", "", "")
 	require.NoError(t, err)
 	q = dsnQuery(t, dsn)
-	require.Equal(t, []string{"1"}, q["ansi_mode"], "the location's own value is kept")
+	require.Equal(t, []string{"true"}, q["ansi_mode"], "a true value is normalized")
+
+	dsn, err = buildDSN(base+"?ansi_mode=TRUE", "", "")
+	require.NoError(t, err)
+	q = dsnQuery(t, dsn)
+	require.Equal(t, []string{"true"}, q["ansi_mode"], "a true value is normalized")
 }

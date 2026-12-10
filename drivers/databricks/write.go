@@ -59,14 +59,15 @@ func newDestCol(ctx context.Context, name, fullType string) destCol {
 }
 
 // baseTypeName returns the base type of the Databricks type dbTypeName, in
-// upper case and without type parameters or arguments. For example, it
-// returns "DECIMAL" for "decimal(5,2)", and "ARRAY" for "array<int>".
+// upper case and without type parameters, type arguments or collation. For
+// example, it returns "DECIMAL" for "decimal(5,2)", "ARRAY" for
+// "array<int>", and "STRING" for "string collate UTF8_LCASE".
 func baseTypeName(dbTypeName string) string {
 	base := strings.ToUpper(strings.TrimSpace(dbTypeName))
 	if i := strings.IndexAny(base, "(<"); i >= 0 {
 		base = strings.TrimSpace(base[:i])
 	}
-	return base
+	return stripCollation(base)
 }
 
 // decimalSize returns the precision and scale of the DECIMAL type

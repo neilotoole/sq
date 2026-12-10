@@ -261,3 +261,20 @@ func TestStatementKind(t *testing.T) {
 		require.Equal(t, want, statementKind(query), query)
 	}
 }
+
+// TestColumnBaseType checks the base type of an information_schema
+// full_data_type, which carries a STRING column's collation.
+func TestColumnBaseType(t *testing.T) {
+	testCases := map[string]string{
+		"string":                           "string",
+		"string collate UTF8_LCASE":        "string",
+		"STRING COLLATE UNICODE_CI":        "STRING",
+		"varchar(45)":                      "varchar",
+		"decimal(5,2)":                     "decimal",
+		"array<string collate UTF8_LCASE>": "array",
+		"interval day to second":           "interval day to second",
+	}
+	for in, want := range testCases {
+		require.Equal(t, want, columnBaseType(in), in)
+	}
+}

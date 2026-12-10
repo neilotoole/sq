@@ -38,6 +38,27 @@ func TestNewDestCol(t *testing.T) {
 	col = newDestCol(ctx, "c", "timestamp_ntz")
 	require.Equal(t, kind.Datetime, col.Kind)
 	require.False(t, col.HasNullable)
+
+	// DESCRIBE TABLE reports a collated STRING with its collation.
+	col = newDestCol(ctx, "c", "string collate UTF8_LCASE")
+	require.Equal(t, kind.Text, col.Kind)
+	require.Equal(t, "string collate UTF8_LCASE", col.FullType)
+}
+
+func TestBaseTypeName(t *testing.T) {
+	testCases := map[string]string{
+		"string":                           "STRING",
+		"string collate UTF8_LCASE":        "STRING",
+		"STRING COLLATE UNICODE_CI_AI":     "STRING",
+		"decimal(5,2)":                     "DECIMAL",
+		"array<string collate UTF8_LCASE>": "ARRAY",
+		"varchar(10)":                      "VARCHAR",
+		"interval day to second":           "INTERVAL DAY TO SECOND",
+		" int ":                            "INT",
+	}
+	for in, want := range testCases {
+		require.Equal(t, want, baseTypeName(in), in)
+	}
 }
 
 func TestPlanFor(t *testing.T) {
@@ -91,6 +112,7 @@ func TestPlanFor(t *testing.T) {
 		{"string_nil", "string", "?", nil, nil},
 		{"varchar", "varchar(10)", "?", "abc", "abc"},
 		{"char", "char(3)", "?", "abc", "abc"},
+		{"string_collated", "string collate UTF8_LCASE", "?", []byte("abc"), "abc"},
 	}
 
 	for _, tc := range testCases {
@@ -270,25 +292,27 @@ func TestMungeFunc(t *testing.T) {
 		newDestCol(ctx, "s", "string"),
 		notNullStr,
 		newDestCol(ctx, "d", "date"),
+		newDestCol(ctx, "sc", "string collate UTF8_LCASE"),
 	})
 	munge := mungeFunc("t", meta)
 
 	empty := ""
-	rec := record.Record{nil, "", "", nil, &empty}
+	rec := record.Record{nil, "", "", nil, &empty, ""}
 	require.NoError(t, munge(rec))
 	require.Nil(t, rec[0], "nil stays nil for a NOT NULL column")
 	require.Nil(t, rec[1], `"" to nil for a non-text column`)
 	require.Equal(t, "", rec[2], `"" kept for a text column`)
 	require.Nil(t, rec[3], "nil stays nil for a NOT NULL text column")
 	require.Nil(t, rec[4], `*"" to nil for a non-text column`)
+	require.Equal(t, "", rec[5], `"" kept for a collated text column`)
 
-	rec = record.Record{int64(1), "x", "y", "z", "2024-03-05"}
+	rec = record.Record{int64(1), "x", "y", "z", "2024-03-05", "w"}
 	require.NoError(t, munge(rec))
-	require.Equal(t, record.Record{int64(1), "x", "y", "z", "2024-03-05"}, rec)
+	require.Equal(t, record.Record{int64(1), "x", "y", "z", "2024-03-05", "w"}, rec)
 
 	err := munge(record.Record{int64(1)})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "t")
+	require.Contains(t, err.Error(), "insert record has 1 vals but dest table t has 6 cols")
 }
 
 // failedStateMsg is the text of an execution error for a statement that

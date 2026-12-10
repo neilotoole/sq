@@ -19,7 +19,10 @@ func TestKindFromDBTypeName(t *testing.T) {
 		{kind.Int, []string{"TINYINT", "SMALLINT", "INT", "BIGINT", "BYTE", "SHORT", "LONG", "int"}},
 		{kind.Float, []string{"FLOAT", "DOUBLE"}},
 		{kind.Decimal, []string{"DECIMAL", "decimal(5,2)"}},
-		{kind.Text, []string{"STRING", "VARCHAR", "varchar(45)", "CHAR", "char(5)"}},
+		{kind.Text, []string{
+			"STRING", "VARCHAR", "varchar(45)", "CHAR", "char(5)",
+			"string collate UTF8_LCASE", "STRING COLLATE UNICODE_CI",
+		}},
 		{kind.Bool, []string{"BOOLEAN"}},
 		{kind.Date, []string{"DATE"}},
 		{kind.Datetime, []string{"TIMESTAMP", "TIMESTAMP_NTZ", "timestamp_ntz"}},
