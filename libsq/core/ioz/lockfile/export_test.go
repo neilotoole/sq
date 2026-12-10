@@ -3,6 +3,7 @@ package lockfile
 import (
 	"os"
 
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/internal/oslock"
 )
 
@@ -45,4 +46,11 @@ var DefaultOpen = openLockFile
 func SetOpenFn(fn func(path string) (*os.File, error)) (restore func()) {
 	openFn = fn
 	return func() { openFn = openLockFile }
+}
+
+// SetRequireDirFn sets the func that Lock and acquire use to create the lock
+// file's dir, and returns a func that restores the default.
+func SetRequireDirFn(fn func(dir string) error) (restore func()) {
+	requireDirFn = fn
+	return func() { requireDirFn = ioz.RequireDir }
 }

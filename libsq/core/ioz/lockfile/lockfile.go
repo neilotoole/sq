@@ -83,13 +83,15 @@ func New(fp string) (Lockfile, error) {
 }
 
 // Lock attempts to acquire the lock, retrying if necessary, until the timeout
-// expires. If timeout is zero, retry will not occur. On success, nil is
+// expires. If timeout is zero, Lock makes one attempt, without backoff: if
+// another process holds the lock, Lock fails at once. An attempt can still
+// start over a bounded number of times, such as after an open that failed
+// while another process was removing the lock file. On success, nil is
 // returned. An error is returned if the lock cannot be acquired for any reason.
 func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 	log := lg.FromContext(ctx).With(lga.Lock, l, lga.Timeout, timeout)
 
-	dir := filepath.Dir(string(l))
-	if err := ioz.RequireDir(dir); err != nil {
+	if err := requireDir(filepath.Dir(string(l))); err != nil {
 		return errz.Wrapf(err, "failed to create parent dir of lockfile: %s", string(l))
 	}
 
@@ -209,12 +211,13 @@ func (l Lockfile) tryLock() error {
 }
 
 // maxAcquireRestarts bounds how many times acquire starts over: after
-// locking a file that another process had already removed, after finding
+// locking a file that another process had already removed, after an open
+// that failed while another process was removing the file, after finding
 // the lock file's dir removed, or after a stale NFS file handle. If any
-// pass found the lock file replaced, other processes are taking and
-// releasing the lock, so acquire reports it as busy and Lock retries; a
-// condition that persists then surfaces on a later attempt. Otherwise the
-// condition isn't going away, and acquire returns it.
+// pass found the lock file replaced or being removed, other processes are
+// taking and releasing the lock, so acquire reports it as busy and Lock
+// retries; a condition that persists then surfaces on a later attempt.
+// Otherwise the condition isn't going away, and acquire returns it.
 const maxAcquireRestarts = 10
 
 // afterOpenHook, if non-nil, is called by acquire between opening the lock
@@ -245,6 +248,24 @@ var (
 	pathStatFn = os.Lstat
 )
 
+// requireDirFn creates a dir and its parents. Tests replace it to simulate
+// filesystem behavior.
+var requireDirFn = ioz.RequireDir
+
+// requireDir creates dir and its parents if they don't exist. If a parent is
+// removed while the dirs below it are being created, as sq cache clear and
+// the cache sweep do to an empty dir, creating the dir fails with ENOENT:
+// requireDir then starts over, up to maxAcquireRestarts times.
+func requireDir(dir string) error {
+	var err error
+	for range maxAcquireRestarts {
+		if err = requireDirFn(dir); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return err
+}
+
 // errSymlink is returned by acquire when the lock path is a symlink. Lock
 // never follows one: it would write the PID into whatever the symlink points
 // to.
@@ -255,8 +276,8 @@ var errSymlink = errors.New("lock file is a symlink")
 // oslock.ErrBusy if another process holds the lock.
 func acquire(path string) (*os.File, error) {
 	// restartErr is why the last pass started over. replaced records
-	// whether any pass found the lock file replaced, meaning other processes
-	// are taking and releasing the lock.
+	// whether any pass found the lock file replaced or being removed,
+	// meaning other processes are taking and releasing the lock.
 	var (
 		restartErr error
 		replaced   bool
@@ -278,11 +299,21 @@ func acquire(path string) (*os.File, error) {
 				return nil, errz.Err(err)
 			case oslock.IsBusyOpen(err):
 				return nil, errz.Err(oslock.ErrBusy)
+			case oslock.IsRemovedOpen(path, err):
+				// A releasing holder is removing the lock file, which
+				// takes moments. Start over rather than report the lock
+				// as busy: on Windows, IsRemovedOpen may have created the
+				// file, and the next pass most likely locks it, rather
+				// than leave it behind unowned when Lock, with a zero
+				// timeout, gives up.
+				replaced = true
+				restartErr = oslock.ErrBusy
+				continue
 			case errors.Is(err, os.ErrNotExist):
 				// The lock file's dir was removed after Lock created it,
 				// as sq cache clear does to a cache leaf after releasing
 				// its lock. Recreate it and start over.
-				if errDir := ioz.RequireDir(filepath.Dir(path)); errDir != nil {
+				if errDir := requireDir(filepath.Dir(path)); errDir != nil {
 					return nil, errz.Err(errDir)
 				}
 				restartErr = err
@@ -420,9 +451,10 @@ func release(path string, f *os.File) error {
 		// acquire.
 		//
 		// Remove it only if path still names the file we locked. If our
-		// file was moved or removed while held, for example by sq cache
-		// clear moving the cache dir aside, another process may have
-		// created and locked a new file at path, which we must not remove.
+		// file was moved or removed while held, for example by an older sq
+		// version's sq cache clear moving the cache dir aside, another
+		// process may have created and locked a new file at path, which we
+		// must not remove.
 		var errRm error
 		fiLocked, errLocked := f.Stat()
 		fiPath, errPath := os.Lstat(path)
