@@ -447,7 +447,7 @@ func TestCmdInspect_markdown(t *testing.T) { //nolint:tparallel
 	require.NoError(t, tr.Exec("inspect", "--"+format.Markdown.String()))
 
 	out := tr.Out.String()
-	require.Contains(t, out, "# "+src.Handle)
+	require.Contains(t, out, "# `"+src.Handle+"`\n")
 	// A "`sq inspect` @ `<timestamp>`" provenance line is rendered under the
 	// title (the CLI stamps Printing with a timestamp; see run.go).
 	require.Contains(t, out, "[`sq inspect`](https://sq.io/docs/inspect) @ `")
@@ -486,7 +486,7 @@ func TestCmdInspect_markdown(t *testing.T) { //nolint:tparallel
 			"inspect", sakila.SL3, "--"+flag.InspectOverview, "--"+format.Markdown.String(),
 		))
 		out := tr2.Out.String()
-		require.Contains(t, out, "# "+src.Handle)
+		require.Contains(t, out, "# `"+src.Handle+"`\n")
 		require.NotContains(t, out, "```mermaid")
 		require.NotContains(t, out, "## Tables")
 	})
@@ -685,7 +685,7 @@ func TestCmdInspect_formatFlag(t *testing.T) { //nolint:tparallel
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 			require.NoError(t, tr.Exec(args...))
 			out := tr.Out.String()
-			require.Contains(t, out, "# "+src.Handle)
+			require.Contains(t, out, "# `"+src.Handle+"`\n")
 			require.Contains(t, out, "```mermaid")
 			require.Contains(t, out, "## Tables")
 		})
@@ -736,7 +736,7 @@ func TestCmdInspect_OutputFlag(t *testing.T) {
 	got, err := os.ReadFile(outputFile.Name())
 	require.NoError(t, err)
 	out := string(got)
-	require.Contains(t, out, "# "+src.Handle)
+	require.Contains(t, out, "# `"+src.Handle+"`\n")
 	require.Contains(t, out, "```mermaid")
 	require.Contains(t, out, "## Tables")
 }
@@ -920,6 +920,12 @@ func TestCmdInspect_mode_schemata(t *testing.T) {
 				{Name: "sys", Catalog: "def", Owner: ""},
 			},
 		},
+		{
+			handle: sakila.Ora,
+			wantSchemata: []schema{
+				{Name: "SAKILA", Catalog: "SAKILA", Active: active},
+			},
+		},
 	}
 
 	for _, fm := range []format.Format{format.JSON, format.YAML, format.Text} {
@@ -998,6 +1004,12 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 			handle: sakila.Maria,
 			wantCatalogs: []catalog{
 				{Catalog: "def", Active: active},
+			},
+		},
+		{
+			handle: sakila.Ora,
+			wantCatalogs: []catalog{
+				{Catalog: "SAKILA", Active: active},
 			},
 		},
 	}

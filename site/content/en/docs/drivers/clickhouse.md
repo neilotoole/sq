@@ -57,8 +57,7 @@ non-secure connections, or `9440` when `secure=true` is specified.
 
 ClickHouse "database" maps to `sq`'s [schema and catalog](/docs/concepts/#schema--catalog) concepts.
 
-When executing a `sq` query, you can use `--src.schema` to specify the active schema
-(or _catalog.schema_).
+When executing a `sq` query, you can use `--src.schema` to specify the active schema.
 
 ```shell
 sq --src.schema=system '.tables | .[0:3]'
