@@ -138,3 +138,68 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 		require.True(t, errz.Has[*driver.NotExistError](err), "override %q: %v", override, err)
 	}
 }
+
+// TestTableMetadata_OtherCatalog verifies that TableMetadata doesn't describe
+// a table in the source's file when the source's catalog names another
+// database. A query against the source reads from that catalog, which doesn't
+// exist, so the lookup fails too, and not as driver.NotExistError: sq diff
+// mustn't treat the table as absent.
+func TestTableMetadata_OtherCatalog(t *testing.T) {
+	dbPath := filepath.Join(tu.TempDir(t), "other_catalog.duckdb")
+	rawDB, err := sql.Open("duckdb", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.ExecContext(context.Background(),
+		`CREATE SCHEMA reporting; CREATE TABLE reporting.orders (id INTEGER);
+CREATE TABLE main.orders (id INTEGER)`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	th := testh.New(t)
+	for i, override := range []string{"", "reporting"} {
+		src := &source.Source{
+			Handle:   "@other_catalog_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + dbPath,
+			Catalog:  "bogus",
+			Schema:   override,
+		}
+		th.Add(src)
+
+		grip := openReadOnly(t, th, src)
+		_, err = grip.TableMetadata(th.Context, "orders")
+		require.Error(t, err, "override %q", override)
+		require.False(t, errz.Has[*driver.NotExistError](err), "override %q: %v", override, err)
+	}
+}
+
+// TestTableMetadata_CatalogOnly verifies that a missing table is reported as
+// driver.NotExistError when the source has a catalog override but no schema
+// override. DuckDB ignores case in a catalog name, so "CATALOG_ONLY" names the
+// database too.
+func TestTableMetadata_CatalogOnly(t *testing.T) {
+	dbPath := filepath.Join(tu.TempDir(t), "catalog_only.duckdb")
+	rawDB, err := sql.Open("duckdb", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.ExecContext(context.Background(), `CREATE TABLE t (id INTEGER)`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	th := testh.New(t)
+	for i, catalog := range []string{"catalog_only", "CATALOG_ONLY"} {
+		src := &source.Source{
+			Handle:   "@catalog_only_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + dbPath,
+			Catalog:  catalog,
+		}
+		th.Add(src)
+
+		grip := openReadOnly(t, th, src)
+		md, err := grip.TableMetadata(th.Context, "t")
+		require.NoError(t, err, "catalog %q", catalog)
+		require.Equal(t, "main.t", md.FQName, "catalog %q", catalog)
+
+		_, err = grip.TableMetadata(th.Context, "does_not_exist")
+		require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
+	}
+}

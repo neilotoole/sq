@@ -795,6 +795,20 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
+	if g.src.Catalog != "" {
+		// The lookup reads only the source's own database. A query against
+		// the source reads from the catalog override, so if that names
+		// another database, the lookup can't describe what the query reads.
+		exists, err := g.drvr.CatalogExists(ctx, g.db, g.src.Catalog)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, errz.Errorf("%s: catalog {%s} doesn't exist or not referenceable",
+				g.src.Handle, g.src.Catalog)
+		}
+	}
+
 	schemaName, err := g.lookupSchema(ctx)
 	if err != nil {
 		return nil, err
@@ -807,8 +821,8 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 
 // lookupSchema returns the schema that TableMetadata searches: the source's
 // schema override, as a query against the source applies it, or else the
-// current schema. A catalog override doesn't change it: a DuckDB source has
-// one database, which is the only catalog it can name.
+// current schema. A catalog override doesn't change it: TableMetadata has
+// already checked that the override names the source's database.
 func (g *grip) lookupSchema(ctx context.Context) (string, error) {
 	if g.src.Schema == "" {
 		return g.drvr.CurrentSchema(ctx, g.db)
