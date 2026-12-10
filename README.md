@@ -4,6 +4,7 @@
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/neilotoole/sq/blob/master/LICENSE)
 ![Main pipeline](https://github.com/neilotoole/sq/actions/workflows/main.yml/badge.svg)
 [![codecov](https://codecov.io/gh/neilotoole/sq/graph/badge.svg)](https://codecov.io/gh/neilotoole/sq)
+[![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
 
 `sq` is a command line tool that provides [jq](https://jqlang.org)-style access to
 structured data sources: SQL databases, or document formats like CSV or Excel.
@@ -99,6 +100,11 @@ scoop install sq
 > scoop install sq
 > ```
 
+### Other packages
+
+Other package managers carry `sq` too, maintained by others. They can lag behind the latest
+release; see [Other packages](https://sq.io/docs/install#other-packages) on the install page.
+
 ### Source
 
 Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
@@ -106,7 +112,7 @@ Prefer a package manager above, or a [release binary](https://github.com/neiloto
 `make install` from a clone with its tags for a version-stamped build.
 
 ```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \
+go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions" \
   github.com/neilotoole/sq@latest
 ```
 
@@ -430,7 +436,6 @@ See [CHANGELOG.md](./CHANGELOG.md).
 - A modified version [`dolmen-go/contextio`](https://github.com/dolmen-go/contextio) is
   incorporated into the codebase.
 - [`djherbis/buffer`](https://github.com/djherbis/buffer) is used for caching.
-- A forked version of [`nightlyone/lockfile`](https://github.com/nightlyone/lockfile) is incorporated.
 - The human-friendly `text` log format handler is a fork of [`lmittmann/tint`](https://github.com/lmittmann/tint).
 
 ## Similar, related, or noteworthy projects

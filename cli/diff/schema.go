@@ -50,8 +50,9 @@ func differsForSchema(ctx context.Context, cfg *Config, showRowCounts bool,
 // to doc, which is sealed before the function returns. A table without
 // metadata is rendered as empty, so that a table that only one source has
 // diffs as all added or all removed. That applies only to a side whose
-// metadata confirms that the table is absent (per listed): otherwise, missing
-// metadata is sealed into doc as an error. See [errTableNoMeta].
+// not-found error names the table, or whose metadata confirms that the table
+// is absent (per listed): otherwise, missing metadata is sealed into doc as an
+// error. See [errTableNoMeta].
 func diffTableSchema(ctx context.Context, cfg *Config, showRowCounts bool,
 	td1, td2 source.Table, listed tableListing, doc *diffdoc.UnifiedDoc,
 ) {
@@ -66,17 +67,18 @@ func diffTableSchema(ctx context.Context, cfg *Config, showRowCounts bool,
 
 	defer func() { doc.Seal(err) }()
 
-	md1, md2, err = cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	r1, r2, err := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
 	if err != nil {
 		return
 	}
+	md1, md2 = r1.Meta, r2.Meta
 	if md1 == nil {
-		if err = errTableNoMeta(ctx, td1, listed.left); err != nil {
+		if err = errTableNoMeta(ctx, td1, r1.NotExist, listed.left); err != nil {
 			return
 		}
 	}
 	if md2 == nil {
-		if err = errTableNoMeta(ctx, td2, listed.right); err != nil {
+		if err = errTableNoMeta(ctx, td2, r2.NotExist, listed.right); err != nil {
 			return
 		}
 	}

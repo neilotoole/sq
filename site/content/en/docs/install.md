@@ -34,10 +34,12 @@ package, which can lag behind the latest release. On Alpine, it currently instal
 | `yay`           | Arch Linux                           | `amd64`         | the AUR `sq-bin` package                          |
 | `xbps`          | Void Linux                           | `arm64` `amd64` | Void's `sq` package                               |
 | `brew`          | macOS                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
-| `brew`          | Linux                                | `arm64`         | Homebrew's `sq` formula                           |
+| `brew`          | Linux                                | `arm64` `amd64` | Homebrew's `sq` formula                           |
 | `nix`           | Linux with Nix installed             | `arm64` `amd64` | the nixpkgs `sq` package                          |
 
-You can view the source for `install.sh` on [GitHub](https://raw.githubusercontent.com/neilotoole/sq/master/install.sh).
+`sq.io/install.sh` serves the copy of `install.sh` attached to the
+[latest release](https://github.com/neilotoole/sq/releases/latest). You can view its source on
+[GitHub](https://github.com/neilotoole/sq/blob/master/install.sh).
 
 ## Shell completion
 
@@ -55,7 +57,7 @@ Requires [Go](https://go.dev/dl/). The build tags enable the SQLite features tha
 Without them, FTS5 tables cannot be read, and the SQLite math functions are missing.
 
 ```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \
+go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions" \
   github.com/neilotoole/sq@latest
 ```
 

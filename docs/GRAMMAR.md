@@ -349,7 +349,9 @@ a redesigned `alias` rule.
 Bare names are ASCII-only, so `.日本` is a syntax error, reported as one issue,
 `unexpected '日本'`. The lexer's error listener (`lexerError` in `parser.go`)
 names the character the lexer failed on when no token can begin with it
-(`canBeginToken`), and merges a run of such characters into one issue. When
+(`canBeginToken`), and merges a run of such characters into one issue. A
+combining mark is reported with the character it's drawn on, as one
+user-perceived character (`graphemeStart`). When
 the failed-on character can begin a token, as the `<` of `.<=`, the issue names
 the start of the failed token, and the lexer resumes at the failed-on
 character, so that `<=` still lexes as written (`resumeAtFailedOnChar`).
@@ -366,22 +368,70 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 
 ```text
 (expr)                     -- parens (tightest)
-selector / literal / arg
+selector / literal / arg / func(...)
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
-||                          -- SQL string concat (NOT logical-or)
 *  /  %
 +  -
 <<  >>  &                   -- bitwise
 <  <=  >  >=
 ==  !=
-&&                          -- logical-and (loosest)
-func(...)                   -- function call
+&&                          -- logical AND
+||                          -- logical OR (see note below)
 ```
 
-**Watch out:** in SLQ, `||` means SQL string concatenation (as in SQLite
-and Postgres), **not** logical-or. Boolean disjunction is currently not a
-first-class operator; users typically rewrite with multiple `where`
-clauses or use database-specific tricks via `_proprietary` functions.
+`func` is the last alternative in `SLQ.g4`, but like `selector` it's an
+operand, not an operator, so its position doesn't affect precedence.
+
+**Watch out:** in SLQ, `||` means logical OR, **not** SQL string
+concatenation. It binds loosest of the binary operators, as OR does in SQL,
+so `.a == 1 || .b == 2 && .c == 3` parses as
+`(.a == 1) || ((.b == 2) && (.c == 3))`.
+
+The renderer emits an expression flat. It keeps the parentheses the user
+wrote around expressions (except around a lone `null`), and adds none of its
+own except in a few special cases, such as `- -1`, which renders as `-(-1)`,
+and operands whose grouping databases disagree on (see below). So the target
+database's precedence decides how the SQL groups:
+`"a" = 1 OR "b" = 2 AND "c" = 3`. The AST's grouping still matters where the
+renderer reads it. `== null` renders as `IS NULL` only when one of the
+operator's operands in the AST is the `null` literal, bare or inside any number
+of parentheses. The renderer drops those parentheses wherever they appear, so
+that `== (null)` renders as `IS NULL`: most databases reject `IS (NULL)`. With
+`null` on the left, it swaps the operands, so `null == .a` renders as
+`"a" IS NULL`: most databases accept `IS NULL` only after its operand. A
+function of null, such as `_abs(null)`, doesn't count. When `||` bound tighter
+than `==`, `.a == null || .b == 1` had `null || .b` as the right operand, and
+rendered as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
+
+Keep `&&` and `||` the loosest of the binary operators, in that order, so that
+the AST groups them as SQL does. `TestParse_LogicalOperatorPrecedence` fails
+if they move.
+
+Databases disagree on how some other operators group. MySQL binds `<<` tighter
+than `&`. SQL Server puts `<<`, `>>` and `&` at the level of `+` and `-`, and
+binds a sign looser than `*`, `/` and `%`. Every engine but SQLite
+and rqlite grouped a flat comparison chain such as `"a" = 1 < 2` differently or
+rejected it ([#1659](https://github.com/neilotoole/sq/issues/1659)). So where
+the grouping is in question, the renderer parenthesizes the operand:
+
+- A comparison that is an operand of a comparison: `.a == 1 < 2` renders as
+  `"a" = (1 < 2)`.
+- An arithmetic or bitwise expression that is an operand of a bitwise operator:
+  `.a & 6 << 1` renders as `("a" & 6) << 1`, and `.a & 1 + 2` as
+  `"a" & (1+2)`.
+- A bitwise expression that is an operand of a comparison: `.a & 4 == 4`
+  renders as `("a" & 4) = 4`. The databases that have the bitwise operators
+  agree on this one, but C binds `==` tighter than `&`, so it's a common trap
+  and gets parentheses too.
+- An operand of `*`, `/` or `%` that starts with a sign: `.a % -100 * 10`
+  renders as `"a" % (-100)*10`, and `-.a * 2` as `(-"a")*2`. SQL Server reads
+  the flat `"a" % -100*10` as `"a" % -(100*10)`, a different value, and
+  `-"a"*2` as `-("a"*2)`, which can overflow where `(-"a")*2` doesn't.
+
+Operands the user parenthesized keep their parentheses and get no more. When a
+new operator or pairing could group differently in some database, add
+parentheses. ClickHouse and Oracle have no bitwise operators at all
+([#1683](https://github.com/neilotoole/sq/issues/1683)).
 
 ## Working with the grammar
 
@@ -495,7 +545,7 @@ A non-exhaustive list of things that have bitten contributors:
 - **`select` vs `where`.** Both spellings work for filtering. Don't
   confuse `select(...)` (a `WHERE`) with a SQL `SELECT` list; the
   projection in SLQ is just a comma-separated selector list.
-- **`||` is concat, not OR.** See [Operator precedence](#operator-precedence).
+- **`||` is logical OR, not concat.** See [Operator precedence](#operator-precedence).
 - **Aliasing a keyword.** Always works via the `:keyword` form thanks to
   `ALIAS_RESERVED`, but only for the keywords listed there. New
   keywords need to be added.

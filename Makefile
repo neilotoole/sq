@@ -1,8 +1,10 @@
 # Makefile for sq: a local developer convenience entry point.
 #
-# CI does NOT use this Makefile: the GitHub workflows under .github/workflows/
-# invoke go / bun / goreleaser directly. This file is for local development and
-# is primarily maintained for macOS, but should work on Linux.
+# CI mostly does not use this Makefile: the GitHub workflows under
+# .github/workflows/ invoke go / bun / goreleaser directly. The exception is
+# devcontainer.yml, which runs make gen, make lint and make test-short inside
+# the dev container. This file is for local development and is primarily
+# maintained for macOS, but should work on Linux.
 #
 # Self-documenting: every target carries a "## help text" comment, and
 # `make help` (the default target) prints them. When adding a target, append
@@ -42,10 +44,15 @@ ifneq ($(BUILD_VERSION),)
 LDFLAGS         += -X $(VERSION_PKG).Version=$(BUILD_VERSION)
 endif
 
-# CGO build tags enabling the SQLite features sq depends on (vtable, FTS5, JSON,
-# math functions, etc.). Note: the CI workflows set their own BUILD_TAGS and do
-# not currently include sqlite_icu. Keep that in mind if behavior diverges.
-BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_icu sqlite_introspect sqlite_json sqlite_math_functions
+# CGO build tags for the SQLite features sq turns on (vtable, FTS5, stat4, math
+# functions). JSON and the introspection pragmas are built into SQLite and need
+# no tag. The same SQLite tags are in the CI workflows' BUILD_TAGS envar, the
+# per-platform goreleaser configs and the go install lines in README.md and
+# site/content/en/docs/install.md, so that SQLite behaves the same in local
+# builds, CI and release builds. To change this list, update every tag list that
+# `git grep sqlite_fts5` finds. sqlite_icu is left out on purpose: it adds a
+# runtime dependency on ICU. See #1518.
+BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions
 
 # On macOS (Xcode 15+), CGO/SQLite pass -lm to the linker more than once, which
 # prints a harmless but noisy "ld: warning: ignoring duplicate libraries: '-lm'".
@@ -190,11 +197,12 @@ lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh
+	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/test-install-sh.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh scripts/repology-check.sh scripts/repology-check_test.sh
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh
 	@bash scripts/docker-publish_test.sh
+	@bash scripts/repology-check_test.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
 	@# Static analysis for site JS (replaces eslint).

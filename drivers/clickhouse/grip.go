@@ -84,7 +84,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, g.db, "", tblName)
+	// The lookup searches the source's database override, as a query against
+	// the source does, or else the current database. ClickHouse matches a
+	// database name exactly.
+	md, err := getTableMetadata(ctx, g.db, g.src.Schema, tblName)
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 }
 
 // Close implements driver.Grip. It closes the database connection, ensuring

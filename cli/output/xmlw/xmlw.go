@@ -15,6 +15,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -56,7 +57,11 @@ var _ output.NewRecordWriterFunc = NewRecordWriter
 
 // NewRecordWriter returns an output.RecordWriter instance for XML.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
-	return &recordWriter{out: out, pr: pr, elemColor: pr.Key.Add(color.Faint)}
+	elemColor := colorz.Clone(pr.Key)
+	if elemColor != nil {
+		elemColor.Add(color.Faint)
+	}
+	return &recordWriter{out: out, pr: pr, elemColor: elemColor}
 }
 
 // Open implements output.RecordWriter.

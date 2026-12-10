@@ -23,6 +23,14 @@ on:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
+# The install.sh attached to this tag's release. sq.io/install.sh redirects to
+# the latest release's copy, but the site is published by a separate workflow
+# (site-publish-release.yml) that may not have finished when these jobs run,
+# and "latest" can be a different release on a rerun. So test the tag's own
+# install.sh; the site publish smoke check covers the sq.io redirect.
+env:
+  INSTALL_SH_URL: https://github.com/neilotoole/sq/releases/download/${{ github.ref_name }}/install.sh
+
 jobs:
   docker:
     # Smoke-test the just-published image on ghcr.io, Docker Hub, or both
@@ -79,7 +87,7 @@ jobs:
   #        shell: bash
   #        run: |
   #          set -e pipefail
-  #          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+  #          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
   #          if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
   #            echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
   #            exit 1
@@ -114,7 +122,7 @@ jobs:
 
           set -e
 
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -129,7 +137,7 @@ jobs:
         run: |
           set -e pipefail
           apk add curl
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -162,7 +170,7 @@ jobs:
           # sudo -u moi
 
           # Should be installed via pacman
-          sudo -u moi /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          sudo -u moi /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -202,7 +210,7 @@ jobs:
           set -e pipefail
 
           # Should be installed via yay
-          sudo -u moi /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          sudo -u moi /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $2}')" != "${{github.ref_name}}" ]; then
             echo "Expected sq ${{github.ref_name}} but got: $(sq version)"
             exit 1
@@ -217,7 +225,7 @@ jobs:
         run: |-
           set -e
           (xbps-install -Syu || true) && xbps-install -yu xbps curl
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")"
           if [ "$(sq version | awk '{print $1}')" != "sq" ]; then
             # NOTE: The Void package release is a manual process.
             # Thus, the released version will not match this particular
@@ -239,7 +247,7 @@ jobs:
           # Actions sets HOME to /github/home in a container. The image's
           # profile, whose bin is on PATH, is root's, so restore root's HOME.
           export HOME=/root
-          /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)" < /dev/null
+          /bin/sh -c "$(curl -fsSL "$INSTALL_SH_URL")" < /dev/null
           # nixpkgs packages sq some time after a release, so the installed
           # version won't match this release. Just check that sq runs. The
           # image has no awk, so match the output with case.

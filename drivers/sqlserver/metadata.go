@@ -3,7 +3,6 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -376,7 +375,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		// "converting NULL to string" scan error). Return the canonical
 		// vanished error: the source scan skips the object
 		// (isObjectVanishedErr), and the per-table path reports not-found.
-		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName))
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
 	}
 	tblMeta.Name = spName.String
 	progress.Incr(ctx, 1)
@@ -435,30 +434,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		cols[i] = &metadata.Column{
 			Name:         dbCols[i].ColumnName,
 			Position:     dbCols[i].OrdinalPosition,
-			BaseType:     dbCols[i].DataType,
 			Kind:         kindFromDBTypeName(lg.FromContext(ctx), dbCols[i].ColumnName, dbCols[i].DataType),
 			Nullable:     dbCols[i].Nullable.Bool,
 			DefaultValue: dbCols[i].ColumnDefault.String,
 		}
 
-		// We want to output something like VARCHAR(255) for ColType
-
-		// REVISIT: This is all a bit messy and inconsistent with other drivers
-		var colLength *int64
-		switch {
-		case dbCols[i].CharMaxLength.Valid:
-			colLength = &dbCols[i].CharMaxLength.Int64
-		case dbCols[i].NumericPrecision.Valid:
-			colLength = &dbCols[i].NumericPrecision.Int64
-		case dbCols[i].DateTimePrecision.Valid:
-			colLength = &dbCols[i].DateTimePrecision.Int64
-		}
-
-		if colLength != nil {
-			cols[i].ColumnType = fmt.Sprintf("%s(%v)", dbCols[i].DataType, *colLength)
-		} else {
-			cols[i].ColumnType = dbCols[i].DataType
-		}
+		setTypeFields(cols[i], dbCols[i])
 
 		cols[i].Identity = dbCols[i].IsIdentity
 		cols[i].Generated = dbCols[i].IsComputed

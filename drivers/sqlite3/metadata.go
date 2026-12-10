@@ -355,7 +355,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		return nil, errw(err)
 	}
 	if !catalogName.Valid || !dbTableType.Valid {
-		return nil, driver.NewNotExistError(errz.Errorf("sqlite3: table {%s} not found", tblName))
+		return nil, driver.NewNotExistError(errz.Errorf("sqlite3: table {%s} not found", tblName), "")
 	}
 	tblMeta.Name = catalogName.String
 	tblMeta.DBTableType = dbTableType.String

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
@@ -1353,9 +1355,10 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		{handle: sakila.CH, catalog: "system", wantOK: true},
 		{handle: sakila.CH, catalog: "not_exist", wantOK: false},
 		{handle: sakila.CH, catalog: "", wantOK: false},
-		{handle: sakila.Ora, catalog: "sakila", wantOK: false, wantErr: true},
-		{handle: sakila.Ora, catalog: "X", wantOK: false, wantErr: true},
-		{handle: sakila.Ora, catalog: "", wantOK: false, wantErr: true},
+		{handle: sakila.Ora, catalog: "SAKILA", wantOK: true},
+		{handle: sakila.Ora, catalog: "sakila", wantOK: true},
+		{handle: sakila.Ora, catalog: "not_exist", wantOK: false},
+		{handle: sakila.Ora, catalog: "", wantOK: false},
 	}
 
 	for _, tc := range testCases {
@@ -1552,6 +1555,186 @@ func TestSQLDriver_ErrWrap_IsErrNotExist(t *testing.T) {
 	}
 }
 
+// TestSQLDriver_TableMetadata_NotExist verifies that, on every SQL driver,
+// reading the metadata of a table that doesn't exist fails with a
+// driver.NotExistError. Its Name is set only by drivers whose lookup matches
+// names at least as broadly as the engine resolves them: DuckDB's lookup is
+// exact but DuckDB ignores case, and Oracle's upper-cases the name, so those
+// leave it empty, as does MySQL, whose error isn't parsed. See #1568.
+func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
+	const tbl = "does_not_exist"
+	wantName := map[string]string{
+		sakila.SL3: tbl,
+		sakila.RQ:  tbl,
+		sakila.Pg:  tbl,
+		sakila.MS:  tbl,
+		sakila.CH:  tbl,
+	}
+
+	for _, h := range sakila.SQLAll() {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			grip := th.Open(th.Source(h))
+			_, err := grip.TableMetadata(th.Context, tbl)
+			require.Error(t, err)
+			nfe, ok := errz.As[*driver.NotExistError](err)
+			require.True(t, ok, "want driver.NotExistError, got: %v", err)
+			require.Equal(t, wantName[h], nfe.Name)
+		})
+	}
+
+	// DuckDB resolves "ACTOR" to the existing table actor, even though its
+	// catalog lookup is exact: the lookup's not-found isn't a NotExistError,
+	// because a query finds the table.
+	t.Run("duckdb_case", func(t *testing.T) {
+		th := testh.New(t)
+		grip := th.Open(th.Source(sakila.Duck))
+		_, err := grip.TableMetadata(th.Context, "ACTOR")
+		require.Error(t, err)
+		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+	})
+
+	// The metadata lookups on DuckDB and ClickHouse apply the source's schema
+	// override, and those on Oracle and SQL Server don't. Either way, a
+	// not-found lookup is confirmed by querying the table as a query against
+	// the source does, with the overrides. So with each override below, a
+	// missing table is a NotExistError: one that names the current schema, in
+	// any case, or a schema that doesn't exist, or a catalog override alone.
+	// On DuckDB, an override that makes the table's two-part name ambiguous is
+	// an exception, tested in the DuckDB driver.
+	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora, sakila.MS} {
+		t.Run(h+"_schema_override", func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+
+			// Open read-only: Windows doesn't allow a DuckDB file to be
+			// opened read-write more than once.
+			open := func(src *source.Source) driver.Grip {
+				grip, err := th.Grips().Open(th.Context, src, driver.ModeReadOnly)
+				require.NoError(t, err)
+				return grip
+			}
+
+			grip := open(src)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			current, err := grip.SQLDriver().CurrentSchema(th.Context, db)
+			require.NoError(t, err)
+
+			overrides := []string{
+				current,
+				strings.ToLower(current),
+				strings.ToUpper(current),
+				"sq_no_such_schema",
+			}
+			for i, override := range overrides {
+				src2 := src.Clone()
+				src2.Handle = src.Handle + "_override_" + strconv.Itoa(i)
+				src2.Schema = override
+				th.Add(src2)
+				_, err = open(src2).TableMetadata(th.Context, tbl)
+				require.Error(t, err)
+				require.True(t, errz.Has[*driver.NotExistError](err),
+					"override %q, current %q: %v", override, current, err)
+			}
+
+			// A catalog override without a schema override. A query names
+			// the table as catalog.table, which is a schema and table on a
+			// driver without catalogs.
+			catalog := current
+			if grip.SQLDriver().Dialect().Catalog {
+				catalog, err = grip.SQLDriver().CurrentCatalog(th.Context, db)
+				require.NoError(t, err)
+			}
+			src2 := src.Clone()
+			src2.Handle = src.Handle + "_catalog_only"
+			src2.Catalog = catalog
+			th.Add(src2)
+			_, err = open(src2).TableMetadata(th.Context, tbl)
+			require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
+		})
+	}
+}
+
+// TestSQLDriver_TableMetadata_QueryableNotInCatalog verifies that, on DuckDB,
+// SQL Server and Oracle, reading the metadata of something that a query can
+// read, but that the driver's metadata lookup doesn't find, isn't a
+// driver.NotExistError. Otherwise sq diff would treat it as an absent table.
+// Such objects include synonyms on SQL Server and Oracle, and DuckDB's
+// internal views. See #1568.
+func TestSQLDriver_TableMetadata_QueryableNotInCatalog(t *testing.T) {
+	for _, h := range []string{sakila.MS, sakila.Ora} {
+		t.Run(h+"_synonym", func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+			syn := stringz.UniqTableName("synonym")
+			th.ExecSQL(src, "CREATE SYNONYM "+syn+" FOR "+sakila.TblActor)
+			t.Cleanup(func() { th.ExecSQL(src, "DROP SYNONYM "+syn) })
+
+			sink, err := th.QuerySLQ(src.Handle+"."+syn+" | count", nil)
+			require.NoError(t, err)
+			require.EqualValues(t, sakila.TblActorCount, sink.Recs[0][0])
+
+			_, err = th.Open(src).TableMetadata(th.Context, syn)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		})
+	}
+
+	testCases := []struct {
+		handle string
+		tbl    string
+	}{
+		// DUAL is one of Oracle's public synonyms.
+		{sakila.Ora, "dual"},
+		// duckdb_tables is one of DuckDB's internal views.
+		{sakila.Duck, "duckdb_tables"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.handle+"_"+tc.tbl, func(t *testing.T) {
+			th := testh.New(t)
+			grip, err := th.Grips().Open(th.Context, th.Source(tc.handle), driver.ModeReadOnly)
+			require.NoError(t, err)
+			_, err = grip.TableMetadata(th.Context, tc.tbl)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		})
+	}
+}
+
+// TestSQLDriver_TableMetadata_NotARelation verifies that, on Oracle, a name
+// that resolves to something a query can't read as a table, such as the
+// public synonym JOB for a type, is a driver.NotExistError: there's no table
+// of that name. See #1568.
+func TestSQLDriver_TableMetadata_NotARelation(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	_, err := th.Open(src).TableMetadata(th.Context, "job")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+	// A query fails as not found too, so sq diff --data agrees.
+	_, err = th.QuerySLQ(src.Handle+".job", nil)
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}
+
+// TestSQLDriver_TableMetadata_SchemaOverrideFound verifies that, on
+// ClickHouse, TableMetadata searches the source's database override, as a
+// query against the source does. The override names the system database,
+// which every ClickHouse server has.
+func TestSQLDriver_TableMetadata_SchemaOverrideFound(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_system"
+	src.Schema = "system"
+	th.Add(src)
+
+	md, err := th.Open(src).TableMetadata(th.Context, "one")
+	require.NoError(t, err)
+	require.Equal(t, "system.one", md.FQName)
+}
+
 func TestMungeColNames(t *testing.T) {
 	testCases := []struct {
 		in   []string
@@ -1614,10 +1797,18 @@ func TestNotExistError(t *testing.T) {
 	var nee2 *driver.NotExistError
 	require.True(t, errors.As(nee1, &nee2))
 
-	err = driver.NewNotExistError(errz.New("huzzah"))
+	err = driver.NewNotExistError(errz.New("huzzah"), "")
 	require.True(t, errz.Has[*driver.NotExistError](err))
 	err = fmt.Errorf("wrap me: %w", err)
 	require.True(t, errz.Has[*driver.NotExistError](err))
+
+	// Name survives wrapping.
+	err = driver.NewNotExistError(errz.New("no such table: t"), "t")
+	err = fmt.Errorf("wrap me: %w", errz.Wrap(err, "more context"))
+	nfe, ok := errz.As[*driver.NotExistError](err)
+	require.True(t, ok)
+	require.Equal(t, "t", nfe.Name)
+	require.Nil(t, driver.NewNotExistError(nil, "t"))
 }
 
 // TestDriver_Open_PrimesDBSemver verifies that opening a SQL source primes the

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3" // For TestWriteAtomic_DBTypeCheck.
@@ -30,7 +31,17 @@ var (
 	KindFromDBTypeName = kindFromDBTypeName
 	RTypeNullTime      = rtypeNullTime
 	GetTblRowCounts    = getTblRowCounts
+	ContainsDML        = containsDML
 )
+
+// SQLTokens returns the tokens sqlTokens yields for text. Exported for
+// external_test consumers.
+func SQLTokens(text string) []string {
+	return slices.Collect(sqlTokens(text))
+}
+
+// NoRowsResult is noRowsResult, exported for external_test consumers.
+type NoRowsResult = noRowsResult
 
 // ExecNonTx executes query as a single non-transactional request via
 // writeNonTx. Exported for external_test consumers that need to toggle

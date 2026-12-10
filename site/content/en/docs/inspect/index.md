@@ -35,9 +35,21 @@ You can also use `sq inspect` with `stdin`, e.g.:
 $ cat actor.csv | sq inspect
 ```
 
-However, note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
+If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
+with `--ingest.driver`:
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect --ingest.driver csv
+SOURCE  DRIVER  NAME    FQ NAME  SIZE   TABLES  VIEWS  LOCATION
+@stdin  csv     @stdin  @stdin   27.0B  1       0      @stdin
+
+NAME  TYPE   ROWS  COLS
+data  table  2     name, score
+```
+
+Note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
-repeatedly inspect the same `stdin` data, you should probably just [`sq add`](#add) it.
+repeatedly inspect the same `stdin` data, you should probably just [`sq add`](/docs/source#add) it.
 {{< /alert >}}
 
 This output includes the source
@@ -478,6 +490,90 @@ JSON and YAML formats always emit the full `tables[].indexes` slice
 — every physical index, including PK- and UC-backing ones — so
 tooling consuming the machine-readable forms sees the complete
 picture.
+
+## Layout
+
+A table's `layout` reports how the database arranges its rows:
+
+- `layout.sort_order`: the order the database keeps the rows in, one entry per key position, in
+  key order. Each entry has a `direction`, `asc` or `desc`.
+- `layout.partitioning`: how the table is split into partitions: the partitioning `method`, and
+  the key positions in `keys`.
+
+Each key position has either `column`, for a plain column, or `expr`, for an expression, as the
+database reports it. A table with neither a sort order nor partitioning has no `layout`. The field
+appears in the JSON and YAML output only.
+
+Only ClickHouse reports `layout` so far. A MergeTree table's sorting key (its `ORDER BY`) gives
+`sort_order`, and its partition key gives `partitioning`, with the method `value`: ClickHouse
+creates one partition per distinct value of the key.
+
+If `sq` can't read the directions of a table's sorting key, which is rare, it leaves `sort_order`
+out rather than guess. So a table without `sort_order` can still have a sorting key.
+
+For example, add an `events` table, which isn't part of Sakila, to `@sakila_ch`:
+
+```sql
+CREATE TABLE events (ts DateTime, user_id UInt64, event String)
+ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (user_id, toDate(ts));
+```
+
+Its layout:
+
+```shell
+$ sq inspect -y @sakila_ch.events
+name: events
+name_fq: sakila.events
+table_type: table
+table_type_db: MergeTree
+row_count: 0
+size: 0
+columns:
+- name: ts
+  position: 1
+  primary_key: false
+  base_type: DateTime
+  column_type: DateTime
+  kind: datetime
+  nullable: false
+- name: user_id
+  position: 2
+  primary_key: false
+  base_type: UInt64
+  column_type: UInt64
+  kind: int
+  nullable: false
+- name: event
+  position: 3
+  primary_key: false
+  base_type: String
+  column_type: String
+  kind: text
+  nullable: false
+layout:
+  sort_order:
+  - column: user_id
+    direction: asc
+  - expr: toDate(ts)
+    direction: asc
+  partitioning:
+    method: value
+    keys:
+    - expr: toYYYYMM(ts)
+```
+
+With `jq`, `.column // .expr` gives a key position's column or expression:
+
+```shell
+# The sort order, one key position per line.
+$ sq inspect -j @sakila_ch.events | jq -r '.layout.sort_order[] | "\(.column // .expr) \(.direction)"'
+user_id asc
+toDate(ts) asc
+
+# The partitioned tables in a source.
+$ sq inspect -j @sakila_ch | jq -r '.tables[] | select(.layout.partitioning) | .name'
+events
+```
 
 ## Override active schema
 

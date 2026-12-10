@@ -10,6 +10,8 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/htmlw"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -43,4 +45,28 @@ func TestRecordWriter(t *testing.T) {
 			require.Equal(t, string(want), buf.String())
 		})
 	}
+}
+
+// TestRecordWriter_EscapeColumnName verifies that column names, which can
+// come from untrusted data such as a CSV header row, are HTML-escaped in the
+// table header, the same as cell values.
+func TestRecordWriter_EscapeColumnName(t *testing.T) {
+	const name = `<b id="x">a&b</b>`
+	const escaped = `&lt;b id=&#34;x&#34;&gt;a&amp;b&lt;/b&gt;`
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: kind.Text}, ""),
+	}
+
+	buf := &bytes.Buffer{}
+	w := htmlw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{name}}))
+	require.NoError(t, w.Close(ctx))
+
+	got := buf.String()
+	require.NotContains(t, got, name)
+	require.Contains(t, got, `<th scope="col">`+escaped+`</th>`)
+	require.Contains(t, got, `<td>`+escaped+`</td>`)
 }
