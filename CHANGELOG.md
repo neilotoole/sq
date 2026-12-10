@@ -128,6 +128,24 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1442]: [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the
   `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
   changes to the script ship with a release.
+- ☢️ [#1518]: `make build` and `make install` no longer build SQLite with ICU, matching the release
+  binaries. This only affects builds from the `Makefile`, such as MacPorts: SQLite's `upper()`,
+  `lower()` and `LIKE` now handle case for ASCII letters only, and `REGEXP` is not available. We
+  intend to add ICU support back once it can be made to work on all of `sq`'s release platforms.
+- ☢️ [#1686]: `sq` now locks its config and ingest cache with the operating system's file
+  locking. On a filesystem that doesn't support it, such as an NFS mount without lock support,
+  commands that take the config lock, such as [`sq add`](https://sq.io/docs/cmd/add),
+  [`sq config set`](https://sq.io/docs/cmd/config-set) and
+  [`sq cache clear`](https://sq.io/docs/cmd/cache-clear), and queries of document sources such
+  as CSV, JSON and Excel, now fail with `file locking not supported`. They previously worked.
+- [#1699]: `\`, `[`, `]` and `` ` `` are now escaped with a backslash in column names and text
+  values in [`--markdown`](https://sq.io/docs/output#markdown) output, and in
+  `sq inspect --markdown` text such as table comments, check constraint clauses and `--dbprops`
+  values. These characters now render as themselves, so text from the data can no longer render as
+  an image, as inline code, or as a link written in Markdown link syntax. Other Markdown, such as
+  `*` for emphasis, is not escaped, and a renderer such as GitHub's can still show a bare URL as a
+  link. The raw Markdown has the extra backslashes. For example, a DuckDB `--dbprops` value of
+  `[]` is now written as `\[\]`.
 
 ### Fixed
 
@@ -363,6 +381,44 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures. Rerunning
   `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
   signing key.
+- [#1686]: If an `sq` process was killed or crashed while holding the config lock or an ingest
+  cache lock, two `sq` processes started at the same moment could both take the lock, and then
+  write the config, or ingest into or clear the same cache, at the same time. And if the crashed
+  process's ID was later reused by another program, `sq` treated the lock as still held: it waited
+  for [`config.lock.timeout`](https://sq.io/docs/config#configlocktimeout) or
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
+  `locked by other process`. The operating system now releases a lock when the process holding it
+  exits.
+- [#1691]: `sq cache clear` with no handle deleted the whole ingest cache even while another `sq`
+  process was ingesting a source into it, and another `sq` process could then ingest the same
+  source at the same time. It now waits for an ingest in progress. If an ingest doesn't finish in
+  time, the rest of the cache is still cleared, and the command fails. `sq cache clear @handle` now
+  does the same: it previously waited up to the full timeout for each busy cache in turn, and
+  stopped at the first one that timed out. Both forms now wait up to
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) in total.
+- [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
+  one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
+  output as Markdown, including any HTML in it. The whole definition now stays inside the code
+  block. Likewise, a line ending in a table or view name broke its heading and its table of
+  contents link, with the same effect. The name is now shown on one line. And an index type, which
+  a Postgres superuser can define, was output without escaping, so any HTML in it was output too.
+- [#1699]: In `--markdown` output, a carriage return in a column name or value split the table
+  row. It's now written as `<br/>`, as a newline already was. In `sq inspect --markdown`, a
+  carriage return in a name, a column comment, a check clause, a column default, a trigger
+  definition or a `--dbprops` value, or a `|` or line ending in an index type or foreign-key
+  action, no longer splits its table row.
+- [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
+  line break as the text `<br/>`.
+
+## [v0.56.1] - 2026-12-10
+
+### Fixed
+
+- [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6):
+  [`sq --html`](https://sq.io/docs/output#html) and
+  [`sq --markdown`](https://sq.io/docs/output#markdown) now escape column names. Previously a column
+  name taken from the data, such as a CSV header, could carry markup into the output.
+  (🫡: [@iefken](https://github.com/iefken))
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2225,6 +2281,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1518]: https://github.com/neilotoole/sq/issues/1518
 [#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1530]: https://github.com/neilotoole/sq/issues/1530
@@ -2247,6 +2304,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
+[#1686]: https://github.com/neilotoole/sq/issues/1686
+[#1691]: https://github.com/neilotoole/sq/issues/1691
+[#1699]: https://github.com/neilotoole/sq/issues/1699
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
@@ -2323,3 +2383,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.54.1]: https://github.com/neilotoole/sq/compare/v0.54.0...v0.54.1
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
+[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1

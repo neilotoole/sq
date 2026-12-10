@@ -2,6 +2,7 @@ package markdownw_test
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 	"time"
 
@@ -573,4 +574,235 @@ func TestMetadataWriter_mermaidQuoting(t *testing.T) {
 	require.Contains(t, got, "text zip_code")
 	require.NotContains(t, got, `"id col"`)
 	require.NotContains(t, got, `"zip code"`)
+}
+
+// TestMetadataWriter_viewDefinitionFence verifies that a view definition
+// containing backtick runs can't close its code fence early. The fence is one
+// backtick longer than the longest run in the definition, minimum three. The
+// view definition comes from the database, so whoever created the view
+// controls it.
+func TestMetadataWriter_viewDefinitionFence(t *testing.T) {
+	testCases := []struct {
+		name string
+		def  string
+		want string
+	}{
+		{
+			name: "plain",
+			def:  "SELECT id FROM t",
+			want: "```sql\nSELECT id FROM t\n```\n",
+		},
+		{
+			name: "mysql_quoted_idents",
+			def:  "select `t`.`id` AS `id` from `t`",
+			want: "```sql\nselect `t`.`id` AS `id` from `t`\n```\n",
+		},
+		{
+			name: "fence_breakout",
+			def: "CREATE VIEW v AS SELECT a FROM t /*\n```\n" +
+				"<img src=x onerror=alert(document.domain)>\n\n```sql\n*/",
+			want: "````sql\nCREATE VIEW v AS SELECT a FROM t /*\n```\n" +
+				"<img src=x onerror=alert(document.domain)>\n\n```sql\n*/\n````\n",
+		},
+		{
+			name: "longer_run",
+			def:  "SELECT 1 /*\n`````\n*/",
+			want: "``````sql\nSELECT 1 /*\n`````\n*/\n``````\n",
+		},
+		{
+			name: "mid_line_run",
+			def:  "select `a```b` from `t`",
+			want: "````sql\nselect `a```b` from `t`\n````\n",
+		},
+		{
+			name: "lone_cr_line_endings",
+			def:  "SELECT 1 /*\r```\r<img>\r*/",
+			want: "````sql\nSELECT 1 /*\r```\r<img>\r*/\n````\n",
+		},
+		{
+			name: "crlf_line_endings",
+			def:  "SELECT 1 /*\r\n```\r\n<img>\r\n*/\r\n",
+			want: "````sql\nSELECT 1 /*\r\n```\r\n<img>\r\n*/\r\n````\n",
+		},
+		{
+			name: "trailing_newline",
+			def:  "SELECT id FROM t\n",
+			want: "```sql\nSELECT id FROM t\n```\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tbl := &metadata.Table{
+				Name: "v", TableType: "view", ViewDefinition: tc.def,
+				Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+			}
+
+			buf := &bytes.Buffer{}
+			w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+			require.NoError(t, w.TableMetadata(tbl))
+			out := buf.String()
+
+			require.Contains(t, out, "**View definition:**\n\n"+tc.want)
+		})
+	}
+}
+
+// TestMetadataWriter_codeCellCarriageReturn verifies that a lone carriage
+// return in an identifier rendered as an inline-code table cell doesn't split
+// the table row. CommonMark treats a lone "\r" as a line ending.
+func TestMetadataWriter_codeCellCarriageReturn(t *testing.T) {
+	tbl := &metadata.Table{
+		Name: "t", TableType: "table",
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+		CheckConstraints: []*metadata.CheckConstraint{
+			{Name: "ck\ra\r\nb\nc", Table: "t", Clause: "a > 0"},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	out := buf.String()
+
+	require.Contains(t, out, "| `ck a b c` | a &gt; 0 |\n")
+	require.NotContains(t, out, "\r")
+}
+
+// TestMetadataWriter_nameLineEndings verifies that a line ending in a table
+// name doesn't end its heading or TOC link early. A heading is a single line,
+// so text after the line ending would otherwise be output as Markdown,
+// including raw HTML.
+func TestMetadataWriter_nameLineEndings(t *testing.T) {
+	const name = "x\n<img src=x>\r\ny\r\n\nz"
+	tbl := &metadata.Table{
+		Name: name, TableType: "table",
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+	}
+
+	t.Run("table", func(t *testing.T) {
+		buf := &bytes.Buffer{}
+		w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+		require.NoError(t, w.TableMetadata(tbl))
+		out := buf.String()
+
+		require.Contains(t, out, "# `x <img src=x> y  z`\n")
+		require.NotContains(t, out, "\n<img")
+		require.NotContains(t, out, "\r")
+	})
+
+	t.Run("source", func(t *testing.T) {
+		src := &metadata.Source{
+			Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+			Schema: "main", TableCount: 1, Tables: []*metadata.Table{tbl},
+		}
+		buf := &bytes.Buffer{}
+		w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+		require.NoError(t, w.SourceMetadata(src, true))
+		out := buf.String()
+
+		require.Contains(t, out, "[`x <img src=x> y  z`](#x-img-srcx-y--z)")
+		require.Contains(t, out, "### `x <img src=x> y  z`\n")
+		require.NotContains(t, out, "\n<img")
+		require.NotContains(t, out, "\r")
+	})
+}
+
+// TestMetadataWriter_rawCellsEscaped verifies that the table type, foreign-key
+// actions and index type, which come from the database, are escaped like the
+// other cells.
+func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
+	const bad = "a|<b>\nc"
+	const want = "a&vert;&lt;b&gt;<br/>c"
+	// The foreign-key actions differ, so the test fails if the cells swap.
+	const badDel = "d|<i>\re"
+	const wantDel = "d&vert;&lt;i&gt;<br/>e"
+
+	fk := &metadata.ForeignKey{
+		Name: "fk_t", Table: "t", Columns: []string{"a"},
+		RefTable: "u", RefColumns: []string{"id"},
+		OnUpdate: bad, OnDelete: badDel,
+	}
+	tbl := &metadata.Table{
+		Name: "t", TableType: bad,
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+		FK:      &metadata.FKGroup{Outgoing: []*metadata.ForeignKey{fk}},
+		Indexes: []*metadata.Index{{Name: "idx_t", Table: "t", Columns: []string{"a"}, Type: bad}},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	out := buf.String()
+
+	require.Contains(t, out, "\n"+want+" · 0 rows\n", "table type")
+	require.Contains(t, out, "| `fk_t` | "+want+" | "+wantDel+" |\n", "FK actions")
+	require.Contains(t, out, "| `idx_t` | `a` |  |  | "+want+" |\n", "index type")
+	require.NotContains(t, out, "<b>")
+}
+
+// TestMetadataWriter_tocAnchorTrimmedName verifies that the TOC anchor for a
+// name with spaces or line endings at either end matches the anchor a
+// renderer generates for the table heading. Line endings become spaces, and
+// CommonMark strips one space from each end of a code span whose text starts
+// and ends with a space and isn't all spaces. mdCodeSpan pads a name that
+// starts or ends with a backtick with a space on each side, which CommonMark
+// strips again, so the heading shows such a name unchanged.
+func TestMetadataWriter_tocAnchorTrimmedName(t *testing.T) {
+	testCases := []struct {
+		name   string
+		span   string // The code span written in the TOC link and the heading.
+		anchor string
+	}{
+		{name: "\nlead\n", span: "` lead `", anchor: "lead"},
+		{name: " lead ", span: "` lead `", anchor: "lead"},
+		{name: "  lead  ", span: "`  lead  `", anchor: "-lead-"},
+		{name: " lead", span: "` lead`", anchor: "-lead"},
+		{name: "lead\n", span: "`lead `", anchor: "lead-"},
+		{name: " ", span: "` `", anchor: "-"},
+		{name: "  ", span: "`  `", anchor: "--"},
+		{name: " lead`", span: "``  lead` ``", anchor: "-lead"},
+		{name: "` x `", span: "`` ` x ` ``", anchor: "-x-"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%q", tc.name), func(t *testing.T) {
+			src := &metadata.Source{
+				Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+				Schema: "main", TableCount: 1,
+				Tables: []*metadata.Table{{
+					Name: tc.name, TableType: "table",
+					Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+				}},
+			}
+			buf := &bytes.Buffer{}
+			w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+			require.NoError(t, w.SourceMetadata(src, true))
+			out := buf.String()
+
+			require.Contains(t, out, "\n["+tc.span+"](#"+tc.anchor+")\n", "TOC link")
+			require.Contains(t, out, "\n### "+tc.span+"\n", "heading")
+		})
+	}
+}
+
+// TestMetadataWriter_inlineSyntaxEscaped verifies that link, image and code
+// span syntax is escaped in sq inspect text that goes through escapeMarkdown,
+// such as the table comment and a check constraint clause.
+func TestMetadataWriter_inlineSyntaxEscaped(t *testing.T) {
+	tbl := &metadata.Table{
+		Name: "t", TableType: "table", Comment: "![i](u) `c` \\",
+		Columns: []*metadata.Column{{Name: "amount", ColumnType: "INTEGER"}},
+		CheckConstraints: []*metadata.CheckConstraint{
+			{Name: "ck", Table: "t", Clause: "([amount]>(0))"},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	out := buf.String()
+
+	require.Contains(t, out, "\n_!\\[i\\](u) \\`c\\` \\\\_\n", "table comment")
+	require.Contains(t, out, "| `ck` | (\\[amount\\]&gt;(0)) |\n", "check clause")
 }
