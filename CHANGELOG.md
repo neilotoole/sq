@@ -206,6 +206,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   overflow where other databases returned `-2147483648`, because SQL Server read it as
   `-("actor_id"*1073741824)`. The operand now renders in parentheses: `"actor_id" % (-100)*10` and
   `(-"actor_id")*1073741824`.
+- [#1748]: When a source's config had a `catalog`, SLQ added it to every table name, even on MySQL,
+  MariaDB, ClickHouse, Oracle, SQLite and rqlite, whose SQL can't qualify a table name with a
+  catalog. The query could fail, as in `` `def`.`actor` `` on MySQL, or on Oracle could read a table
+  from the schema named by the catalog. On those drivers, the catalog no longer appears in table
+  names. On ClickHouse, a `catalog` that named a database other than the source's no longer selects
+  that database; use `--src.schema` instead.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2366,6 +2372,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1701]: https://github.com/neilotoole/sq/issues/1701
 [#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1736]: https://github.com/neilotoole/sq/issues/1736
+[#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
