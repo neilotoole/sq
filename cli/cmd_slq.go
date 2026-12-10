@@ -70,6 +70,12 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	ru := run.FromContext(ctx)
 	coll := ru.Config.Collection
 
+	// Refuse a read-only --insert destination before anything opens a
+	// source, including the --src.schema check in determineSources.
+	if err := checkInsertDestWritable(ru); err != nil {
+		return err
+	}
+
 	// Read-only intent is passed explicitly: the SLQ pipeline opens via
 	// QueryContext.AccessMode (see execSLQPrint / execSLQInsert), and the
 	// --src.schema validation pre-open is read-only (a pure read).
@@ -139,11 +145,6 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Refuse a read-only destination before anything opens it.
-	if err = checkWritable(ru.DriverRegistry, destSrc); err != nil {
-		return err
-	}
-
 	return execSLQInsert(ctx, ru, mArgs, destSrc, destTbl)
 }
 
@@ -189,13 +190,15 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	// Note: We don't need to worry about closing the grips because they are
 	// closed by ru.Grips.Close, which is invoked by ru.Close, and ru is
 	// closed further up the stack.
-	openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
+	destDrvr, openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
 	if err != nil {
 		return err
 	}
 
 	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
+		destSrc,
+		destDrvr,
 		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
@@ -220,9 +223,10 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }
 
-// newInsertDestOpener returns the func that an --insert writer calls to
-// open destSrc read-write (see libsq.NewLazyDBWriter). The grip lands in
-// the Grips cache under the RW key (handle + ModeReadWrite).
+// newInsertDestOpener returns destSrc's driver, and the func that an
+// --insert writer calls to open destSrc read-write (see
+// libsq.NewLazyDBWriter). The grip lands in the Grips cache under the RW key
+// (handle + ModeReadWrite).
 //
 // Opening an embedded SQL destination (SQLite, DuckDB: its driver is
 // IsEmbeddedSQL) whose file doesn't exist creates the database file, unless
@@ -236,25 +240,24 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 // before gh1599, so that a destination that can't be opened fails before a
 // query that writes to its source, such as "UPDATE ... RETURNING", has run.
 func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
-	func(ctx context.Context) (driver.Grip, error), error,
+	destDrvr driver.Driver, openDest func(ctx context.Context) (driver.Grip, error), err error,
 ) {
-	drvr, err := grips.DriverFor(destSrc.Type)
-	if err != nil {
-		return nil, err
+	if destDrvr, err = grips.DriverFor(destSrc.Type); err != nil {
+		return nil, nil, err
 	}
 
-	openDest := func(ctx context.Context) (driver.Grip, error) {
+	openDest = func(ctx context.Context) (driver.Grip, error) {
 		return grips.Open(ctx, destSrc, driver.ModeReadWrite)
 	}
-	if drvr.DriverMetadata().IsEmbeddedSQL {
-		return openDest, nil
+	if destDrvr.DriverMetadata().IsEmbeddedSQL {
+		return destDrvr, openDest, nil
 	}
 
 	destGrip, err := openDest(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
+	return destDrvr, func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
 }
 
 // execSLQPrint executes the SLQ query, and prints output to writer.

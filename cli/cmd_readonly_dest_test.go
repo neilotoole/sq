@@ -63,6 +63,22 @@ func TestCmd_ReadOnlyDestNoConnect(t *testing.T) {
 			args: []string{"sql", "--src", sakila.Duck, "SELECT * FROM actor", "--insert", dbxHandle + ".actor_copy"},
 		},
 		{name: "slq_self_insert", args: []string{dbxHandle + ".actor", "--insert", dbxHandle + ".actor_copy"}},
+		// With --src.schema, the active source's schema is checked by
+		// opening the source. Here the active source is the destination.
+		{
+			name: "slq_src_schema_self_insert",
+			args: []string{
+				"--src", dbxHandle, "--src.schema", "other", ".actor",
+				"--insert", dbxHandle + ".actor_copy",
+			},
+		},
+		{
+			name: "sql_src_schema_self_insert",
+			args: []string{
+				"sql", "--src", dbxHandle, "--src.schema", "other", "SELECT * FROM actor",
+				"--insert", dbxHandle + ".actor_copy",
+			},
+		},
 		{name: "tbl_copy", args: []string{"tbl", "copy", dbxHandle + ".actor", dbxHandle + ".actor_copy"}},
 		{name: "tbl_drop", args: []string{"tbl", "drop", dbxHandle + ".actor"}},
 		{name: "tbl_truncate", args: []string{"tbl", "truncate", dbxHandle + ".actor"}},

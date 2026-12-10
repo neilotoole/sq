@@ -57,6 +57,29 @@ func checkWritable(dp driver.Provider, src *source.Source) error {
 	return nil
 }
 
+// checkInsertDestWritable invokes checkWritable for the destination source
+// named by the --insert flag of ru.Cmd, if the flag is set. The query
+// commands call it before determineSources, which with --src.schema opens
+// the active source, so that a read-only destination is refused before any
+// source is opened. If the flag's value doesn't parse, or names an unknown
+// source, it returns nil: the caller reports that error when it handles the
+// flag.
+func checkInsertDestWritable(ru *run.Run) error {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	destHandle, _, err := source.ParseTableHandle(insertTo)
+	if err != nil {
+		return nil //nolint:nilerr // The caller reports the parse error.
+	}
+	destSrc, err := ru.Config.Collection.Get(destHandle)
+	if err != nil {
+		return nil //nolint:nilerr // The caller reports the unknown handle.
+	}
+	return checkWritable(ru.DriverRegistry, destSrc)
+}
+
 // determineSources figures out what the active source is
 // from any combination of stdin, flags or cfg. It will
 // mutate ru.Config.Collection as necessary. If requireActive

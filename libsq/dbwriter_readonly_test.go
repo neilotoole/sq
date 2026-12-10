@@ -65,3 +65,26 @@ func TestDBWriter_ReadOnlyDest(t *testing.T) {
 	require.Contains(t, err.Error(), "@dbx")
 	require.False(t, hookRan)
 }
+
+// TestLazyDBWriter_ReadOnlyDest verifies that a lazy DBWriter refuses a
+// read-only destination before it calls openDest, so nothing connects to
+// the destination.
+func TestLazyDBWriter_ReadOnlyDest(t *testing.T) {
+	var opens int
+	openDest := func(context.Context) (driver.Grip, error) {
+		opens++
+		return nil, errors.New("openDest must not be called")
+	}
+
+	destSrc := &source.Source{Handle: "@dbx", Type: drivertype.Databricks}
+	w := libsq.NewLazyDBWriter("msg", destSrc, roSQLDriver{}, openDest, "tbl", 1)
+
+	ctx, cancelFn := context.WithCancel(context.Background())
+	defer cancelFn()
+
+	_, _, err := w.Open(ctx, cancelFn, nil)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
+	require.Contains(t, err.Error(), "@dbx")
+	require.Zero(t, opens, "openDest must not be called for a read-only destination")
+}

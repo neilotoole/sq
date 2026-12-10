@@ -28,6 +28,11 @@ type DBWriter struct {
 	wg       *sync.WaitGroup
 	cancelFn context.CancelFunc
 
+	// destSrc and destDrvr are the destination's source and driver. Open
+	// checks destDrvr's metadata before it calls openDest.
+	destSrc  *source.Source
+	destDrvr driver.Driver
+
 	// openDest returns the destination grip. Open calls it, and sets
 	// destGrip from it.
 	openDest func(ctx context.Context) (driver.Grip, error)
@@ -89,7 +94,8 @@ func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int
 	preWriteHooks ...DBWriterPreWriteHook,
 ) *DBWriter {
 	openDest := func(context.Context) (driver.Grip, error) { return destGrip, nil }
-	return NewLazyDBWriter(msg, openDest, destTbl, recChSize, preWriteHooks...)
+	return NewLazyDBWriter(msg, destGrip.Source(), destGrip.SQLDriver(), openDest, destTbl, recChSize,
+		preWriteHooks...)
 }
 
 // NewLazyDBWriter is like NewDBWriter, but instead of an open destination
@@ -101,11 +107,18 @@ func NewDBWriter(msg string, destGrip driver.Grip, destTbl string, recChSize int
 // whose file doesn't exist creates the file, so this keeps most failed inserts from
 // leaving an empty database file behind (gh1599). A query that fails on a
 // later row fails after Open, so the file is still created then (gh1607).
-func NewLazyDBWriter(msg string, openDest func(ctx context.Context) (driver.Grip, error),
+//
+// destSrc is the destination source, and destDrvr its driver. If destDrvr
+// is read-only (driver.Metadata.ReadOnly), Open refuses the destination
+// before it calls openDest, so nothing connects to the destination.
+func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
+	openDest func(ctx context.Context) (driver.Grip, error),
 	destTbl string, recChSize int, preWriteHooks ...DBWriterPreWriteHook,
 ) *DBWriter {
 	return &DBWriter{
 		msg:           msg,
+		destSrc:       destSrc,
+		destDrvr:      destDrvr,
 		openDest:      openDest,
 		destTbl:       destTbl,
 		recordCh:      make(chan record.Record, recChSize),
@@ -127,18 +140,19 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 ) {
 	w.cancelFn = cancelFn
 
+	// A read-only destination must be refused before anything opens or
+	// touches the DB.
+	if md := w.destDrvr.DriverMetadata(); md.ReadOnly {
+		return nil, nil, errz.Wrapf(errors.ErrUnsupported, "%s: driver {%s} is read-only",
+			w.destSrc.Handle, md.Type)
+	}
+
 	var err error
 	if w.destGrip, err = w.openDest(ctx); err != nil {
 		return nil, nil, err
 	}
 	if w.destGrip == nil {
 		return nil, nil, errz.Errorf("%s: no destination grip for table %s", w.msg, w.destTbl)
-	}
-
-	// A read-only destination must be refused before anything touches the DB.
-	if md := w.destGrip.SQLDriver().DriverMetadata(); md.ReadOnly {
-		return nil, nil, errz.Wrapf(errors.ErrUnsupported, "%s: driver {%s} is read-only",
-			w.destGrip.Source().Handle, md.Type)
 	}
 
 	db, err := w.destGrip.DB(ctx)

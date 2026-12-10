@@ -288,7 +288,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 				return destGrip, nil
 			}
 
-			w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16,
+			w := libsq.NewLazyDBWriter("test", destGrip.Source(), destGrip.SQLDriver(), openDest, "actor_copy", 16,
 				libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
 			err = libsq.QuerySQL(ctx, tc.grip, nil, w, nil, tc.query)
 			if tc.wantErr {
@@ -310,10 +310,11 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 // rather than panicking, when openDest returns neither a grip nor an error.
 func TestLazyDBWriter_nilGrip(t *testing.T) {
 	th := testh.New(t)
-	srcGrip := th.Open(th.Source(sakila.SL3))
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
 
 	openDest := func(context.Context) (driver.Grip, error) { return nil, nil } //nolint:nilnil
-	w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16)
+	w := libsq.NewLazyDBWriter("test", src, th.SQLDriverFor(src), openDest, "actor_copy", 16)
 	err := libsq.QuerySQL(th.Context, srcGrip, nil, w, nil, "SELECT * FROM actor LIMIT 1")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no destination grip")

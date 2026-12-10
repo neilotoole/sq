@@ -114,6 +114,12 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		validationMode = driver.ModeReadOnlyExplicit
 	}
 
+	// Refuse a read-only --insert destination before anything opens a
+	// source, including the --src.schema check in determineSources.
+	if err := checkInsertDestWritable(ru); err != nil {
+		return err
+	}
+
 	err := determineSources(ctx, ru, true, validationMode)
 	if err != nil {
 		return err
@@ -153,11 +159,6 @@ func execSQL(cmd *cobra.Command, args []string) error {
 
 	destSrc, err := coll.Get(destHandle)
 	if err != nil {
-		return err
-	}
-
-	// Refuse a read-only destination before anything opens it.
-	if err = checkWritable(ru.DriverRegistry, destSrc); err != nil {
 		return err
 	}
 
@@ -234,7 +235,7 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	// Note: We don't need to worry about closing the grips because they are
 	// closed by grips.Close, which is invoked by ru.Close, and ru is closed
 	// further up the stack.
-	openDest, err := newInsertDestOpener(ctx, grips, destSrc)
+	destDrvr, openDest, err := newInsertDestOpener(ctx, grips, destSrc)
 	if err != nil {
 		return err
 	}
@@ -261,6 +262,8 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 
 	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
+		destSrc,
+		destDrvr,
 		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
