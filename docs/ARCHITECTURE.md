@@ -1435,9 +1435,10 @@ A new kind reaches further than the drivers. Check each of these:
 - **Ingest detection:** `kind.Detector` in `libsq/core/kind/detect.go`, and its munge func, if
   ingested values need to be normalized.
 - **Header row detection:** CSV and XLSX compare the kinds of the first row with those of the
-  rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
-  `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as
-  `Text` there.
+  rest (`headerDetectKind` in `drivers/csv/detect_header.go`, `normalizeHeaderKinds` in
+  `drivers/xlsx/detect.go`). A kind that differs from a compatible value kind without indicating a
+  header (such as `UUID` with `Text`, or `Int`, `Float` and `Decimal` with each other) may need to
+  be normalized there.
 - **Output writers:** the record writers under `cli/output/` that switch on kind, such as
   `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 - **Insert munging:** `DefaultInsertMungeFunc` and `mungeSetZeroValue` in

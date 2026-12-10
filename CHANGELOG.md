@@ -159,6 +159,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1760]: Header detection for CSV, TSV and Excel sources treated the first row of headerless
+  numeric data as a header when its values differed from later rows between whole numbers, decimals
+  or scientific notation (for example, `3,1` over `4,1.5`). Numeric kinds (`int`, `float`,
+  `decimal`) are now treated as equivalent when detecting whether a header row is present, so the
+  first data row is no longer lost.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
@@ -2374,6 +2379,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
+[#1760]: https://github.com/neilotoole/sq/issues/1760
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
