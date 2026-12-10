@@ -37,9 +37,9 @@ sq add 'databricks://<host>:443/sql/1.0/warehouses/<id>?catalog=main' --handle @
 `sq add` also accepts, and stores as `databricks://`:
 
 - the Go driver DSN, with or without `https://`: `token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`;
-- a JDBC URL (`jdbc:databricks://` or `jdbc:spark://`) with `AuthMech=3`, `UID=token` and
-  `PWD=<PAT>`. `ConnCatalog` becomes `catalog`; `ConnSchema` or the `/<schema>` segment becomes
-  `schema`.
+- a JDBC URL (`jdbc:databricks://` or `jdbc:spark://`) with `UID=token` and `PWD=<PAT>`, and
+  `AuthMech=3` or no `AuthMech` (any other `AuthMech` is refused). `ConnCatalog` becomes `catalog`;
+  `ConnSchema` or the `/<schema>` segment becomes `schema`.
 
 Without `--handle`, the handle comes from the catalog, else the hostname's first label. `sq add`
 connects to verify the source (starting a stopped warehouse); `--skip-verify` skips that.

@@ -84,7 +84,8 @@ $ sq add 'jdbc:databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sakila;tr
 
 For a JDBC URL:
 
-- `AuthMech=3` (personal access token) is required. Any other `AuthMech`, or none, is an error.
+- `AuthMech`, if present, must be `3` (personal access token). Any other `AuthMech` is an error.
+  With no `AuthMech`, the URL is a token login, as with `AuthMech=3`.
 - `UID=token` with `PWD=<PAT>` supplies the token. Without `PWD`, the source has no token, so pass
   `-p`.
 - `ConnCatalog` becomes the `catalog` parameter. `ConnSchema`, or the `/<schema>` segment after

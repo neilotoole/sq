@@ -130,8 +130,8 @@ library, which does not apply a default port.
 
 The databricks driver also accepts a Databricks Go driver DSN, with or
 without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
-with AuthMech=3. sq add stores each in "databricks://" form. With flag -p,
-sq prompts for the personal access token.
+with AuthMech=3 or no AuthMech. sq add stores each in "databricks://" form.
+With flag -p, sq prompts for the personal access token.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can

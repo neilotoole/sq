@@ -39,8 +39,8 @@ var (
 	dbxWorkspaceIDRe = regexp.MustCompile(`^[0-9]+$`)
 )
 
-// errDBXOnlyPAT is the message of the error for a JDBC URL whose AuthMech
-// isn't 3 (PAT).
+// errDBXOnlyPAT is the message of the error for a JDBC URL with an AuthMech
+// other than 3 (PAT).
 const errDBXOnlyPAT = "databricks: JDBC AuthMech isn't supported: " +
 	"only personal access token (PAT) authentication is supported"
 
@@ -58,9 +58,10 @@ const errDBXOnlyPAT = "databricks: JDBC AuthMech isn't supported: " +
 //     authority plus a Databricks HTTP path (/sql/1.0/warehouses/<id>, or
 //     /sql/protocolv1/o/<workspace-id>/<cluster-id>);
 //   - a JDBC URL, "jdbc:databricks://" or "jdbc:spark://", with AuthMech=3
-//     (PAT). The /<schema> segment or ConnSchema becomes the schema param,
-//     and ConnCatalog the catalog param. UID=token with PWD gives the PAT;
-//     with no PWD, or with neither, the location has no credentials.
+//     (PAT) or no AuthMech. The /<schema> segment or ConnSchema becomes the
+//     schema param, and ConnCatalog the catalog param. UID=token with PWD
+//     gives the PAT; with no PWD, or with neither, the location has no
+//     credentials.
 //
 // A missing port becomes 443. A "?o=<workspace-id>" routing key, as a query
 // parameter or inside a JDBC httpPath, moves into the HTTP path, encoded as
@@ -248,7 +249,8 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 		return "", false, errz.New("databricks: location has no host")
 	}
 
-	if props["authmech"] != "3" {
+	// With no AuthMech, the URL is a token login, as with AuthMech=3.
+	if authMech, has := props["authmech"]; has && authMech != "3" {
 		return "", false, errz.New(errDBXOnlyPAT)
 	}
 	uid, pwd := props["uid"], props["pwd"]

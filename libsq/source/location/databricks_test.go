@@ -104,6 +104,21 @@ func TestClassifyDatabricks(t *testing.T) {
 				";UID=token;PWD=${env:DBX_PAT}",
 			want: "databricks://token:${env:DBX_PAT}@" + dbxHost + ":443" + dbxWH,
 		},
+		// No AuthMech: UID=token with PWD is a token login.
+		{
+			in:   "jdbc:databricks://" + dbxHost + ":443;httpPath=" + dbxWH + ";UID=token;PWD=" + dbxPAT,
+			want: dbxCanon,
+		},
+		{
+			in: "jdbc:databricks://" + dbxHost + ":443/default;transportMode=http;ssl=1;httpPath=" + dbxWH +
+				";UID=token;PWD=" + dbxPAT,
+			want: dbxCanon + "?schema=default",
+		},
+		// No AuthMech, and no UID or PWD: no credentials.
+		{
+			in:   "jdbc:databricks://" + dbxHost + ":443/default;transportMode=http;ssl=1;httpPath=" + dbxWH,
+			want: dbxNoCreds + "?schema=default",
+		},
 	}
 
 	for i, tc := range valid {
@@ -191,8 +206,21 @@ func TestClassifyDatabricks(t *testing.T) {
 			wantErr: "only personal access token (PAT) authentication is supported",
 		},
 		{
-			in:      "jdbc:databricks://" + dbxHost + ":443;httpPath=" + dbxWH + ";UID=token;PWD=SENTINEL",
+			in:      "jdbc:databricks://" + dbxHost + ":443;AuthMech=;httpPath=" + dbxWH + ";UID=token;PWD=SENTINEL",
 			wantErr: "only personal access token (PAT) authentication is supported",
+		},
+		{
+			in:      "jdbc:databricks://" + dbxHost + ":443;AuthMech=0;httpPath=" + dbxWH + ";UID=token;PWD=SENTINEL",
+			wantErr: "only personal access token (PAT) authentication is supported",
+		},
+		{
+			// With no AuthMech, the UID and PWD rules still apply.
+			in:      "jdbc:databricks://" + dbxHost + ":443;httpPath=" + dbxWH + ";UID=bob;PWD=SENTINEL",
+			wantErr: "UID",
+		},
+		{
+			in:      "jdbc:databricks://" + dbxHost + ":443;httpPath=" + dbxWH + ";PWD=SENTINEL",
+			wantErr: "UID",
 		},
 		{
 			in:      "jdbc:databricks://" + dbxHost + ":443;AuthMech=3;httpPath=" + dbxWH + ";UID=bob;PWD=SENTINEL",
