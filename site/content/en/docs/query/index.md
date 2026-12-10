@@ -114,7 +114,7 @@ $ sq --src @sakila_pg --src.schema inventory.public '.products'
 ## Stdin
 
 Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
-[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON or JSONL
+[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON, JSONA or JSONL
 document has a single table, `.data`. An Excel workbook has one table per sheet that has data.
 
 ```shell
@@ -133,8 +133,8 @@ $ cat actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
 ```
 
 Use the `@stdin` handle, as in `@stdin.data`, if you set a different active source with
-[`--src`](/docs/source#source-override), or if the piped data isn't the leftmost table in a
-[join](#cross-source-joins).
+[`--src`](/docs/source#source-override), or if the leftmost table in a [join](#cross-source-joins)
+comes from another source.
 
 `sq` detects the format of the piped data. If it can't, specify the driver with
 `--ingest.driver`. Very short input is more likely to need this.

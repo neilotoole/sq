@@ -263,8 +263,6 @@ $ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import
 2 rows inserted into @sakila/pg12.actor_import
 ```
 
-![sq query --insert](sq_query_insert.png)
-
 ### Insert from stdin
 
 You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
