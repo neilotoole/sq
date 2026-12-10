@@ -112,7 +112,8 @@ stderr as `{"error": "..."}`.
 
 ## Piping data in
 
-`sq` reads a file from stdin and queries it as `.data` (or by sheet for Excel).
+`sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
+SQLite or DuckDB file).
 Detection can fail on short input; name the driver with `--ingest.driver`:
 
 ```shell

@@ -267,6 +267,7 @@ $ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import
 
 You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
 The piped data is the [`@stdin`](/docs/query#stdin) source, and its single table is `.data`.
+In these examples, `@sakila` is a SQLite database.
 
 ```shell
 # Insert a CSV file

@@ -792,10 +792,10 @@ $ sq '.actor
 ```
 
 [Piped data](#stdin) can take part in a join too. Here a CSV file on stdin is
-joined with a table in a Postgres source:
+joined with a table in `@sakila/pg12`:
 
 ```shell
-$ cat actor.csv | sq '@stdin.data | join(@sakila_pg.film_actor, .actor_id) | .first_name, .last_name, .film_id | .[0:3]'
+$ cat actor.csv | sq '@stdin.data | join(@sakila/pg12.film_actor, .actor_id) | .first_name, .last_name, .film_id | .[0:3]'
 first_name  last_name  film_id
 PENELOPE    GUINESS    1
 PENELOPE    GUINESS    23
