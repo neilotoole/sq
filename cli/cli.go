@@ -91,7 +91,8 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 
 	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), ru.Config.Options))
 	log := lg.FromContext(ctx)
-	log.Info("EXECUTE", "args", strings.Join(args, " "))
+	rootCmd := newCommandTree(ru)
+	log.Info("EXECUTE", "args", logArgs(rootCmd, args))
 	log.Info("Build info", "build", buildinfo.Get())
 	log.Info(
 		"Config", "config_version", ru.Config.Version,
@@ -123,8 +124,6 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	} else if pprofDone != nil {
 		defer pprofDone()
 	}
-
-	rootCmd := newCommandTree(ru)
 
 	// The following is a workaround for the fact that cobra doesn't
 	// currently (as of 2017, so yeah, "currently") support executing

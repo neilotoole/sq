@@ -1,6 +1,7 @@
 package location_test
 
 import (
+	"fmt"
 	"net/url"
 	"testing"
 
@@ -101,6 +102,24 @@ func TestWithPassword_InvalidLoc(t *testing.T) {
 	// with a space) must surface an error, not panic.
 	_, err := location.WithPassword("postgres://alice@ho st/db", "pw")
 	require.Error(t, err)
+}
+
+// TestWithPassword_InvalidLocNoLeak verifies that the error for a loc
+// that url.ParseRequestURI rejects doesn't echo the loc's secrets.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestWithPassword_InvalidLocNoLeak(t *testing.T) {
+	const secret = "s3cr3tVALUE"
+	locs := []string{
+		"postgres://alice:" + secret + "@host:badport/db",
+		"sqlserver://alice@host:badport?database=db&password=" + secret,
+	}
+	for _, loc := range locs {
+		_, err := location.WithPassword(loc, "pw")
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), secret)
+		require.NotContains(t, fmt.Sprintf("%+v", err), secret)
+	}
 }
 
 func TestWithPassword(t *testing.T) {
@@ -515,7 +534,13 @@ func TestIsSecretQueryParam(t *testing.T) {
 		{key: "sslpassword", want: true},
 		{key: "_auth_pass", want: true},
 		{key: "client_secret", want: true},
+		{key: "clientSecret", want: true},
+		{key: "accessToken", want: true},
+		{key: "OAuth2Secret", want: true},
 		// Non-secrets, including near-misses.
+		{key: "clientId", want: false},
+		{key: "clientID", want: false},
+		{key: "authType", want: false},
 		{key: "user", want: false},
 		{key: "_auth_user", want: false},
 		{key: "_auth_salt", want: false},
@@ -813,6 +838,56 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, location.Redact(tc.loc))
+		})
+	}
+}
+
+// TestOutline verifies that Outline keeps no secret from a location,
+// valid or not.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestOutline(t *testing.T) {
+	const secret = "s3cr3tVALUE"
+
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: "", want: ""},
+		{loc: "/path/to/sakila.db", want: "/path/to/sakila.db"},
+		{loc: "relative/sakila.csv", want: "relative/sakila.csv"},
+		{loc: "sqlite3:///path/to/sakila.db", want: "sqlite3:///path/to/sakila.db"},
+		{loc: "sqlite3:///path/to/sakila.db?_auth_pass=" + secret, want: "sqlite3:///path/to/sakila.db"},
+		{loc: "postgres://alice:" + secret + "@host:5432/db", want: "postgres://host:5432/db"},
+		{loc: "postgres://alice@host/db?sslpassword=" + secret, want: "postgres://host/db"},
+		{
+			// A secret under a key that IsSecretQueryParam doesn't know.
+			loc:  "databricks://host:443/sql/1.0/warehouses/w?clientSecrt=" + secret,
+			want: "databricks://host:443/sql/1.0/warehouses/w",
+		},
+		{loc: "postgres://alice:" + secret + "@ho st/db", want: "postgres://" + location.OutlineHidden},
+		{loc: "jdbc:databricks://host:443/default;UID=token;PWD=" + secret, want: "jdbc:"},
+		{loc: "token:" + secret + "@host:443/sql/1.0/warehouses/w", want: location.OutlineHidden},
+		{loc: "alice:" + secret + "@tcp(localhost:3306)/db", want: location.OutlineHidden},
+		{loc: "host=localhost user=u password=" + secret, want: location.OutlineHidden},
+		{
+			// Parses as an opaque URL with scheme "token".
+			loc:  "token:" + secret + "@host bad://x",
+			want: "token:",
+		},
+		{
+			// Doesn't parse, and the text before "://" isn't a scheme.
+			loc:  "a b:" + secret + "@host://x",
+			want: location.OutlineHidden,
+		},
+		{loc: "${env:PG_DSN}", want: "${env:PG_DSN}"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			got := location.Outline(tc.loc)
+			require.Equal(t, tc.want, got)
+			require.NotContains(t, got, secret)
 		})
 	}
 }

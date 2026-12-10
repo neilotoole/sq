@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -79,6 +80,34 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			require.Nil(t, tblMeta)
 		})
 	}
+}
+
+// TestCmdTblTruncate_Placeholder verifies that "sq tbl truncate" resolves
+// a secret placeholder in the source location before calling the driver,
+// as the other commands do.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestCmdTblTruncate_Placeholder(t *testing.T) {
+	const handle = "@sl3_ph"
+
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+	t.Setenv("SQ_TEST_SL3_LOC", src.Location)
+
+	tr := testrun.New(th.Context, t, nil)
+	tr.Add(source.Source{
+		Handle:   handle,
+		Type:     drivertype.SQLite,
+		Location: "${env:SQ_TEST_SL3_LOC}",
+	})
+
+	err := tr.Exec("tbl", "truncate", handle+"."+destTblName)
+	require.NoError(t, err)
+
+	tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), tblMeta.RowCount)
 }
 
 func TestCmdTblTruncate(t *testing.T) {
