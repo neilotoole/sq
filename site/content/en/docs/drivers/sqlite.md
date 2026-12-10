@@ -92,9 +92,8 @@ extension features.
 | `math_functions` | [Math Functions](https://www.sqlite.org/lang_mathfunc.html)                                                                                             |
 | `stat4`          | Additional statistics to assist query planning                                                                                                          |
 
-SQLite's [JSON functions](https://sqlite.org/json1.html) and its `function_list`, `module_list` and
-`pragma_list` pragmas are enabled in SQLite by default, so they need no build tag and are always
-available in `sq`.
+SQLite's [JSON functions](https://sqlite.org/json1.html) and the `function_list`, `module_list` and
+`pragma_list` pragmas are built into SQLite, so they're always available in `sq`.
 
 {{< alert icon="👉" >}}
 There is already a [feature request](https://github.com/neilotoole/sq/issues/86) to
