@@ -193,7 +193,7 @@ projects   apollo
 ```
 
 Note that not every database implements catalog support (this includes MySQL
-and SQLite). See the driver support [matrix](/docs/concepts#catalog-schema-support).
+and SQLite). See the [driver comparison](/docs/drivers#schema-and-catalog).
 
 ## Reference
 

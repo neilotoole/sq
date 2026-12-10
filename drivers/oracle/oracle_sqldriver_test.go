@@ -238,6 +238,45 @@ func TestDriver_Schemas(t *testing.T) {
 	require.True(t, found, "ListSchemaMetadata includes SAKILA")
 }
 
+// TestDriver_Catalogs verifies that the catalog (DB_NAME) is reported the same
+// way by CurrentCatalog, ListCatalogs, CatalogExists, ListSchemaMetadata and
+// SourceMetadata. See https://github.com/neilotoole/sq/issues/1736.
+func TestDriver_Catalogs(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+	th, s := requireOracle(t)
+
+	gotCatalog, err := s.drvr.CurrentCatalog(th.Context, s.db)
+	require.NoError(t, err)
+	require.Equal(t, "SAKILA", gotCatalog)
+
+	gotCatalogs, err := s.drvr.ListCatalogs(th.Context, s.db)
+	require.NoError(t, err)
+	require.Equal(t, []string{gotCatalog}, gotCatalogs)
+
+	for _, name := range []string{gotCatalog, strings.ToLower(gotCatalog)} {
+		exists, err := s.drvr.CatalogExists(th.Context, s.db, name)
+		require.NoError(t, err)
+		require.True(t, exists, "CatalogExists(%q)", name)
+	}
+	for _, name := range []string{"", "no_such_catalog_xyz"} {
+		exists, err := s.drvr.CatalogExists(th.Context, s.db, name)
+		require.NoError(t, err)
+		require.False(t, exists, "CatalogExists(%q)", name)
+	}
+
+	schemas, err := s.drvr.ListSchemaMetadata(th.Context, s.db)
+	require.NoError(t, err)
+	require.NotEmpty(t, schemas)
+	for _, md := range schemas {
+		require.Equal(t, gotCatalog, md.Catalog, "schema %s", md.Name)
+	}
+
+	srcMeta, err := th.Open(s.src).SourceMetadata(th.Context, true)
+	require.NoError(t, err)
+	require.Equal(t, gotCatalog, srcMeta.Catalog)
+}
+
 // TestDriver_DropTable_IfExists covers the ifExists=true path against a
 // nonexistent table (exercising isErrTableNotExist) and the normal drop.
 func TestDriver_DropTable_IfExists(t *testing.T) {

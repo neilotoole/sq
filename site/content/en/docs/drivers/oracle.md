@@ -23,16 +23,11 @@ and does not require
 
 ## Supported versions
 
-| Version                     | Status                                                    |
-| --------------------------- | --------------------------------------------------------- |
-| 26ai (formerly 23ai), 23.26 | Tested in CI, against Oracle AI Database 26ai Free        |
-| 21c                         | Tested in CI, against Oracle Database 21c Express Edition |
-| 19c                         | Not tested. 21c is the closest tested version.            |
+See the [driver comparison](/docs/drivers#supported-versions) for the Oracle versions tested in CI.
+CI tests 26ai against Oracle AI Database 26ai Free, and 21c against Oracle Database 21c Express
+Edition.
 
-CI runs the Oracle test suite against both tested versions using the
-[`sakiladb/oracle`](https://github.com/sakiladb/oracle) images, tagged `23` and `21`.
-
-19c is the most widely deployed Oracle release, but it has no free edition, so there's no public
+19c is not tested. It's the most widely deployed Oracle release, but it has no free edition, so there's no public
 image of it for sq's CI to test against. 21c is the closest version that has one. Like 19c, it
 lacks 26ai features such as the `VECTOR` type and SQL `BOOLEAN`. One known difference: 21c
 introduced the native `JSON` type, which 19c does not have.
@@ -78,25 +73,25 @@ Oracle URL location for `sq add`.
 
 ### Schema and catalog
 
-Oracle's catalog and schema concepts differ from other databases:
+Oracle doesn't map cleanly onto the [catalog and schema](/docs/concepts#schema--catalog)
+hierarchy. Oracle 12c and later adds a level between the database server and the catalog: a
+_container database_ (CDB) holds one or more _pluggable databases_ (PDBs), and each PDB has its own
+users, schemas and tables. In `sq`:
 
-- **Catalog**: in 12c and later, Oracle is multitenant — a Container
-  Database (CDB) hosts one or more Pluggable Databases (PDBs), and each
-  PDB is functionally an independent database with its own schemas, users,
-  and tables. The PDB is the catalog-equivalent. In a non-CDB or pre-12c
-  deployment there is just one database, which serves the same role.
-  In `sq`, `catalog()` returns `SYS_CONTEXT('USERENV', 'DB_NAME')`, which
-  yields the PDB name in multitenant deployments and the database name
-  otherwise.
-- **Schema**: Oracle schemas are users. In `sq`, `schema()` returns the
-  current Oracle schema (the connected user). `sq` can list schemas from
-  `ALL_USERS`, but `CREATE SCHEMA` and `DROP SCHEMA` are not Oracle
-  operations; create or drop Oracle users instead.
+- **Catalog**: the PDB that the source connects to. `catalog()` returns its name,
+  `SYS_CONTEXT('USERENV', 'DB_NAME')`. `sq inspect --catalogs` lists it as the only catalog, and
+  `sq inspect --schemata` reports it as the catalog of each schema. The CDB is at the level of the
+  database server, which `sq` doesn't concern itself with. In a non-CDB database (Oracle 19c and
+  earlier), the catalog is the database itself.
+- **Schema**: an Oracle user. Each user owns one schema, with the same name. In `sq`, `schema()`
+  returns the current Oracle schema (the connected user). `sq` can list schemas from `ALL_USERS`,
+  but `CREATE SCHEMA` and `DROP SCHEMA` are not Oracle operations; create or drop Oracle users
+  instead.
 
-The connection URL's _service name_ is a connection-time routing identifier
-the listener uses to pick which database/PDB to attach you to. It is not
-itself the catalog — once the session is established, `catalog()` reflects
-the database/PDB the service routed you into.
+Oracle SQL can't qualify a table name with a catalog, and an ordinary user can't switch PDB within a
+session. To work with another PDB, add a source whose URL names that PDB's service. The service name
+only tells the listener which PDB to connect to; it isn't itself the catalog. Each PDB has a default
+service with the PDB's name, but a DBA can add services with other names.
 
 Unquoted Oracle identifiers are stored uppercase. `sq` follows that convention
 when rendering quoted identifiers, so table and column names created through

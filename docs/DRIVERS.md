@@ -84,7 +84,9 @@ documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
    [Column-type tests](#column-type-tests)).
 4. **sq.io docs**: new page
    `site/content/en/docs/drivers/{driver}.md` (follow an existing driver page;
-   link from [`site/content/en/docs/drivers/_index.md`](../site/content/en/docs/drivers/_index.md)).
+   link from [`site/content/en/docs/drivers/_index.md`](../site/content/en/docs/drivers/_index.md),
+   and add the driver to that page's comparison tables: supported versions, and schema and
+   catalog. Cross-driver comparisons belong on that page, not on the individual driver pages.
 5. **End-user agent skill**: required for every new driver:
    - Add `skills/sq/references/{driver}.md` (short CLI-focused summary;
      **canonical detail stays on sq.io**). Copy
