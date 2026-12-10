@@ -130,7 +130,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   changes to the script ship with a release.
 - ☢️ [#1518]: `make build` and `make install` no longer build SQLite with ICU, matching the release
   binaries. This only affects builds from the `Makefile`, such as MacPorts: SQLite's `upper()`,
-  `lower()` and `LIKE` now handle case for ASCII letters only, and `REGEXP` is not available.
+  `lower()` and `LIKE` now handle case for ASCII letters only, and `REGEXP` is not available. We
+  intend to add ICU support back once it can be made to work on all of `sq`'s release platforms.
 
 ### Fixed
 
