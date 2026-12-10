@@ -721,6 +721,11 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 		return nil, err
 	}
 	for _, join := range qm.Joins {
+		if qm.Table != nil && join.Table().Handle() == "" {
+			// A join table without a handle belongs to the leftmost
+			// table's source, not the active source.
+			join.Table().SetHandle(qm.Table.Handle())
+		}
 		if err = specifyTableFully(qc, join.Table()); err != nil {
 			return nil, err
 		}

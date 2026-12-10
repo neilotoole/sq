@@ -58,11 +58,11 @@ AND schema_name = ?`
 	// stmtTables lists user tables and views in a given schema. DuckDB
 	// exposes tables and views in separate catalog functions (duckdb_tables
 	// and duckdb_views), so we UNION ALL them with hard-coded type labels.
-	stmtTables = `SELECT schema_name, table_name, 'TABLE' AS table_type, comment
+	stmtTables = `SELECT database_name, schema_name, table_name, 'TABLE' AS table_type, comment
 FROM duckdb_tables()
 WHERE NOT internal AND schema_name = ?
 UNION ALL
-SELECT schema_name, view_name, 'VIEW', comment
+SELECT database_name, schema_name, view_name, 'VIEW', comment
 FROM duckdb_views()
 WHERE NOT internal AND schema_name = ?
 ORDER BY table_name`
@@ -363,10 +363,13 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 	defer sqlz.CloseRows(log, rows)
 
 	var tables []*metadata.Table
+	// countNames holds the fully qualified name of each table, in the
+	// database it's listed in: a temp table is in database temp.
+	var countNames []string
 	for rows.Next() {
-		var tblSchema, tblName, tblType string
+		var tblCatalog, tblSchema, tblName, tblType string
 		var comment sql.NullString
-		if err = rows.Scan(&tblSchema, &tblName, &tblType, &comment); err != nil {
+		if err = rows.Scan(&tblCatalog, &tblSchema, &tblName, &tblType, &comment); err != nil {
 			return nil, errw(err)
 		}
 
@@ -384,6 +387,7 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		}
 
 		tables = append(tables, tbl)
+		countNames = append(countNames, qualifiedName(tblCatalog, tblSchema, tblName))
 	}
 	if err = rows.Err(); err != nil {
 		return nil, errw(err)
@@ -406,7 +410,7 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		applyGeneratedColumns(tbl.Columns, generatedCols[tbl.Name])
 	}
 
-	rowCounts, err := getTableRowCounts(ctx, db, schemaName, tables)
+	rowCounts, err := getTableRowCounts(ctx, db, tables, countNames)
 	if err != nil {
 		return nil, err
 	}
@@ -418,31 +422,53 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 }
 
 // getTableMetadata returns metadata for a single named table in db.
-func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName string) (*metadata.Table, error) {
+//
+// countName is the table's name as a query names it, by which its rows are
+// counted, so that the count fails as the query does.
+func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName, countName string,
+) (_ *metadata.Table, err error) {
 	tbl := &metadata.Table{
 		Name:   tblName,
 		FQName: schemaName + "." + tblName,
 	}
 
-	// Determine table type and comment.
+	// Determine table type and comment. Search the source's database and
+	// temp, which holds the connection's temp tables, but not an attached
+	// database, which a query names only by its catalog.
 	const q = `SELECT 'TABLE' AS table_type, comment
 FROM duckdb_tables()
-WHERE NOT internal AND schema_name = ? AND table_name = ?
+WHERE NOT internal AND database_name IN (current_database(), 'temp')
+AND schema_name = ? AND table_name = ?
 UNION ALL
 SELECT 'VIEW', comment
 FROM duckdb_views()
-WHERE NOT internal AND schema_name = ? AND view_name = ?
+WHERE NOT internal AND database_name IN (current_database(), 'temp')
+AND schema_name = ? AND view_name = ?
 LIMIT 1`
 
 	var tblType string
 	var comment sql.NullString
-	if err := db.QueryRowContext(ctx, q, schemaName, tblName, schemaName, tblName).
+	if err = db.QueryRowContext(ctx, q, schemaName, tblName, schemaName, tblName).
 		Scan(&tblType, &comment); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errz.Errorf("table not found: %s.%s", schemaName, tblName)
+			// The lookup matches the name exactly, but DuckDB resolves names
+			// ignoring case, so the name isn't recorded: the table may exist
+			// under a different case.
+			return nil, driver.NewNotExistError(
+				errz.Errorf("table not found: %s.%s", schemaName, tblName), "",
+			)
 		}
 		return nil, errw(err)
 	}
+
+	// The table exists, so a not-found error from here on is about something
+	// else, such as the table of a view whose table was dropped. Return the
+	// error it wraps.
+	defer func() {
+		if nfe, ok := errz.As[*driver.NotExistError](err); ok {
+			err = errz.Err(nfe.Unwrap())
+		}
+	}()
 
 	tbl.DBTableType = tblType
 	tbl.Comment = comment.String
@@ -453,15 +479,14 @@ LIMIT 1`
 		tbl.TableType = sqlz.TableTypeView
 	}
 
-	// Fetch row count. Schema-qualify the table reference so the count is
-	// correct even if the connection's current schema differs from schemaName.
-	if err := db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM "+stringz.DoubleQuote(schemaName)+"."+stringz.DoubleQuote(tblName)).
+	// Fetch row count by the name a query uses, so that it counts the table
+	// the query reads, such as a temp table that shadows the table in
+	// schemaName, and fails if the query does.
+	if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+countName).
 		Scan(&tbl.RowCount); err != nil {
 		return nil, errw(err)
 	}
 
-	var err error
 	tbl.Columns, err = getColumnMetadata(ctx, db, schemaName, tblName)
 	if err != nil {
 		return nil, err
@@ -958,8 +983,9 @@ func parseDuckDBIndexExpressions(s string) []string {
 	return out
 }
 
-// getTableRowCounts returns row counts for the given tables. The returned
-// slice is parallel to tables. Each table is queried individually so that a
+// getTableRowCounts returns row counts for the given tables, each queried by
+// the parallel element of countNames. The returned slice is parallel to
+// tables. Each table is queried individually so that a
 // race with concurrent DROP TABLE in another session (common during parallel
 // test runs that share a fixture file) just yields a 0 count for that table
 // rather than failing the whole metadata fetch.
@@ -970,13 +996,12 @@ func parseDuckDBIndexExpressions(s string) []string {
 // also swallowed, which is acceptable for the parallel-test scenario this
 // guards. Errors not recognized by errw (e.g. column not found, syntax
 // errors, connection failures) surface unchanged.
-func getTableRowCounts(ctx context.Context, db sqlz.DB, schemaName string,
-	tables []*metadata.Table,
+func getTableRowCounts(ctx context.Context, db sqlz.DB, tables []*metadata.Table, countNames []string,
 ) ([]int64, error) {
 	log := lg.FromContext(ctx)
 	counts := make([]int64, len(tables))
 	for i, tbl := range tables {
-		q := "SELECT COUNT(*) FROM " + stringz.DoubleQuote(schemaName) + "." + stringz.DoubleQuote(tbl.Name)
+		q := "SELECT COUNT(*) FROM " + countNames[i]
 		err := db.QueryRowContext(ctx, q).Scan(&counts[i])
 		if err == nil {
 			continue
@@ -1600,4 +1625,11 @@ func (d *driveri) DBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 		return "", errw(err)
 	}
 	return parseSemver(raw)
+}
+
+// qualifiedName returns the quoted three-part name of a table. DuckDB can't
+// resolve a two-part name whose first part names both the database and a
+// schema in it.
+func qualifiedName(catalog, schemaName, tblName string) string {
+	return stringz.DoubleQuote(catalog) + "." + stringz.DoubleQuote(schemaName) + "." + stringz.DoubleQuote(tblName)
 }
