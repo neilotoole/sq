@@ -26,11 +26,35 @@ const RemoveWhileHeld = false
 const lockOffset = 1 << 30
 
 // TryLock takes an exclusive lock on f without blocking. It returns ErrBusy
-// if another file handle holds the lock.
+// if another file handle holds the lock. It also returns ErrBusy if f itself
+// holds a shared lock: an exclusive lock can't overlap any other lock.
 func TryLock(f *os.File) error {
+	return tryLockFileEx(f, windows.LOCKFILE_EXCLUSIVE_LOCK)
+}
+
+// TryRLock takes a shared lock on f without blocking. It returns ErrBusy if
+// another file handle holds the lock exclusively.
+func TryRLock(f *os.File) error {
+	return tryLockFileEx(f, 0)
+}
+
+// Downgrade converts the exclusive lock held on f to a shared lock,
+// atomically. It takes a shared lock on the same range through f, which
+// Windows allows to overlap the exclusive lock because both are taken
+// through the same handle, and then unlocks the range once, which releases
+// the exclusive lock and leaves the shared one.
+func Downgrade(f *os.File) error {
+	if err := tryLockFileEx(f, 0); err != nil {
+		return err
+	}
+	return Unlock(f)
+}
+
+// tryLockFileEx locks the lock range of f without blocking, with flags
+// added to LOCKFILE_FAIL_IMMEDIATELY.
+func tryLockFileEx(f *os.File, flags uint32) error {
 	err := control(f, func(h windows.Handle) error {
-		return windows.LockFileEx(h,
-			windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
+		return windows.LockFileEx(h, flags|windows.LOCKFILE_FAIL_IMMEDIATELY,
 			0, 1, 0, &windows.Overlapped{Offset: lockOffset})
 	})
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
@@ -79,7 +103,7 @@ func IsBusyOpen(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
 
-// Unlock releases the lock on f taken by TryLock.
+// Unlock releases the lock on f taken by TryLock, TryRLock or Downgrade.
 func Unlock(f *os.File) error {
 	return errz.Err(control(f, func(h windows.Handle) error {
 		return windows.UnlockFileEx(h, 0, 1, 0, &windows.Overlapped{Offset: lockOffset})

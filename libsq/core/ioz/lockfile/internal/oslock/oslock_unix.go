@@ -30,9 +30,33 @@ func IsSymlinkOpen(err error) bool {
 
 // TryLock takes an exclusive lock on f without blocking. It returns ErrBusy
 // if another file handle holds the lock.
+//
+// If f already holds a shared lock, TryLock converts it, but on failure f may
+// hold no lock at all: Linux removes the shared lock before checking for
+// conflicts, and doesn't restore it.
 func TryLock(f *os.File) error {
+	return tryFlock(f, unix.LOCK_EX)
+}
+
+// TryRLock takes a shared lock on f without blocking. It returns ErrBusy if
+// another file handle holds the lock exclusively.
+func TryRLock(f *os.File) error {
+	return tryFlock(f, unix.LOCK_SH)
+}
+
+// Downgrade converts the exclusive lock held on f to a shared lock. flock
+// doesn't promise that the conversion is atomic, but no other file handle can
+// hold the lock to conflict with the shared lock, and the lockfile package
+// never blocks waiting for a lock, so no waiter can take it in between.
+func Downgrade(f *os.File) error {
+	return tryFlock(f, unix.LOCK_SH)
+}
+
+// tryFlock takes the flock of type how (LOCK_EX or LOCK_SH) on f without
+// blocking.
+func tryFlock(f *os.File, how int) error {
 	err := control(f, func(fd int) error {
-		return unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		return unix.Flock(fd, how|unix.LOCK_NB)
 	})
 	if isBusyLock(err, errors.Is(err, unix.EACCES) && isCIFS(f)) {
 		return errz.Err(ErrBusy)
@@ -69,7 +93,7 @@ func IsBusyOpen(error) bool {
 	return false
 }
 
-// Unlock releases the lock on f taken by TryLock.
+// Unlock releases the lock on f taken by TryLock or TryRLock.
 func Unlock(f *os.File) error {
 	return errz.Err(control(f, func(fd int) error {
 		return unix.Flock(fd, unix.LOCK_UN)

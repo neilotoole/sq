@@ -1,5 +1,5 @@
-// Package oslock takes and releases exclusive OS file locks: flock on Unix,
-// LockFileEx on Windows. The kernel releases a lock when its file handle is
+// Package oslock takes and releases OS file locks, exclusive or shared: flock
+// on Unix, LockFileEx on Windows. The kernel releases a lock when its file handle is
 // closed, including when the holding process exits, so a lock is never left
 // behind by a crashed holder.
 //
