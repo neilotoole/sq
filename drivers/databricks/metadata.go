@@ -239,11 +239,14 @@ func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) 
 }
 
 // getTableRows returns the rows of information_schema.tables for the current
-// schema, restricted by filter. Each table's row count is -1, unknown.
+// schema, restricted by filter, with each view's definition from
+// information_schema.views. Each table's row count is -1, unknown.
 func getTableRows(ctx context.Context, db sqlz.DB, sess *session, filter tableFilter) ([]tableRow, error) {
-	where, args := filter.where("table_name")
-	query := `SELECT table_name, table_type, data_source_format, comment FROM information_schema.tables
-WHERE table_schema = current_schema()` + where + ` ORDER BY table_name`
+	where, args := filter.where("t.table_name")
+	query := `SELECT t.table_name, t.table_type, t.data_source_format, t.comment, v.view_definition
+FROM information_schema.tables t LEFT JOIN information_schema.views v
+ON v.table_catalog = t.table_catalog AND v.table_schema = t.table_schema AND v.table_name = t.table_name
+WHERE t.table_schema = current_schema()` + where + ` ORDER BY t.table_name`
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, errw(err)
@@ -253,19 +256,20 @@ WHERE table_schema = current_schema()` + where + ` ORDER BY table_name`
 	var tblRows []tableRow
 	for rows.Next() {
 		var name, dbType string
-		var format, comment sql.NullString
-		if err = rows.Scan(&name, &dbType, &format, &comment); err != nil {
+		var format, comment, viewDef sql.NullString
+		if err = rows.Scan(&name, &dbType, &format, &comment, &viewDef); err != nil {
 			return nil, errw(err)
 		}
 		tblRows = append(tblRows, tableRow{
 			tbl: &metadata.Table{
-				Name:        name,
-				FQName:      sess.catalog + "." + sess.schema + "." + name,
-				TableType:   canonicalTableType(dbType),
-				DBTableType: dbType,
-				RowCount:    -1,
-				Comment:     comment.String,
-				Columns:     []*metadata.Column{},
+				Name:           name,
+				FQName:         sess.catalog + "." + sess.schema + "." + name,
+				TableType:      canonicalTableType(dbType),
+				DBTableType:    dbType,
+				RowCount:       -1,
+				Comment:        comment.String,
+				ViewDefinition: viewDef.String,
+				Columns:        []*metadata.Column{},
 			},
 			format: format.String,
 		})

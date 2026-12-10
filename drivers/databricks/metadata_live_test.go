@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -239,4 +242,75 @@ func TestLive_RowCountUnknown(t *testing.T) {
 	require.NoError(t, dbxfixture.Redact(err))
 	require.Equal(t, "kept", tbl.Name)
 	require.Equal(t, int64(2), tbl.RowCount)
+}
+
+// TestLive_ViewDefinition checks that a view's metadata carries its
+// definition, and that "sq diff" reports a changed view body.
+func TestLive_ViewDefinition(t *testing.T) {
+	thA, gripA, dbA := scratchGrip(t)
+	_, gripB, dbB := scratchGrip(t)
+	ctx := thA.Context
+
+	for _, db := range []sqlz.DB{dbA, dbB} {
+		for _, stmt := range []string{
+			"CREATE TABLE base (x INT, y INT)",
+			"CREATE VIEW v AS SELECT x FROM base",
+		} {
+			_, err := db.ExecContext(ctx, stmt)
+			require.NoError(t, dbxfixture.Redact(err), stmt)
+		}
+	}
+
+	tbl, err := gripA.TableMetadata(ctx, "v")
+	require.NoError(t, dbxfixture.Redact(err))
+	require.Contains(t, tbl.ViewDefinition, "SELECT x FROM base")
+
+	md, err := gripA.SourceMetadata(ctx, false)
+	require.NoError(t, dbxfixture.Redact(err))
+	require.NotNil(t, md.Table("v"))
+	require.Contains(t, md.Table("v").ViewDefinition, "SELECT x FROM base")
+	require.NotNil(t, md.Table("base"))
+	require.Empty(t, md.Table("base").ViewDefinition)
+
+	srcA, srcB := gripA.Source().Clone(), gripB.Source().Clone()
+	srcA.Handle, srcB.Handle = "@dbx_view_a", "@dbx_view_b"
+	newRun := func() *testrun.TestRun {
+		return testrun.New(ctx, t, nil).Add(*srcA, *srcB)
+	}
+
+	// The views' fully qualified names differ, so the diff always reports
+	// a difference. Before the change, the view body isn't part of it.
+	tr := newRun()
+	err = tr.Exec("diff", srcA.Handle+".v", srcB.Handle+".v")
+	require.Equal(t, 1, errz.ExitCode(err), "diff reports the name_fq difference")
+	require.False(t, diffLineContains(tr.Out.String(), "", "SELECT"), "same view body: no body difference")
+
+	_, err = dbB.ExecContext(ctx, "CREATE OR REPLACE VIEW v AS SELECT y FROM base")
+	require.NoError(t, dbxfixture.Redact(err))
+
+	tr = newRun()
+	err = tr.Exec("diff", srcA.Handle+".v", srcB.Handle+".v")
+	require.Equal(t, 1, errz.ExitCode(err), "changed view body: diff reports a difference")
+	out := tr.Out.String()
+	require.True(t, diffLineContains(out, "-", "SELECT x FROM base"), "diff shows the old view body")
+	require.True(t, diffLineContains(out, "+", "SELECT y FROM base"), "diff shows the new view body")
+}
+
+// diffLineContains reports whether a changed line of the unified diff out
+// contains str. A changed line starts with prefix, or with "-" or "+" if
+// prefix is empty. The "---" and "+++" header lines don't count.
+func diffLineContains(out, prefix, str string) bool {
+	for line := range strings.Lines(out) {
+		if strings.HasPrefix(line, "---") || strings.HasPrefix(line, "+++") {
+			continue
+		}
+		changed := strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")
+		if prefix != "" {
+			changed = strings.HasPrefix(line, prefix)
+		}
+		if changed && strings.Contains(line, str) {
+			return true
+		}
+	}
+	return false
 }
