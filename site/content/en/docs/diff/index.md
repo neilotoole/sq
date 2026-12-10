@@ -115,14 +115,16 @@ order they're stored in. When tables compared by position differ, the output end
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-Between two ClickHouse tables, the note leaves out the same rows in a different order:
+Between two ClickHouse tables, the note leaves out the same rows in a different order. It adds a
+changed value that moves a row, because the changed row sorts to a new place, which puts the rows
+between its old and new places out of step:
 
 ```text
-… (no usable primary key; rows aligned by position, so an insert or a delete shows as changes)
+… (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)
 ```
 
 A table that exists in only one of the sources is treated as empty, so its rows are all shown as
-removed or added. If the table exists in neither source, `sq diff` reports an error and exits 2.
+removed or added, with no note. If the table exists in neither source, `sq diff` reports an error and exits 2.
 It does the same if a source lists the table but can't read it, such as a SQLite view whose
 underlying table was dropped, with or without `--data`.
 

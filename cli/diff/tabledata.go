@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -250,7 +251,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 	} else {
 		// Metadata fetch failed; fall back to positional alignment rather than
-		// failing the whole diff. The bare query path is unaffected.
+		// failing the whole diff, unless a side's stable read needs the
+		// metadata: see below.
 		log.Warn("Diff: could not fetch table metadata; using positional alignment",
 			lga.Err, mdErr)
 		md1, md2 = nil, nil
@@ -265,12 +267,19 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// If the database rejects the ORDER BY of a stable read, such as when the
 	// sort exceeds a server limit, the diff fails. Reading the table unordered
 	// instead could pair unrelated rows, and report differences between
-	// identical tables.
+	// identical tables. For the same reason, the diff fails if the read would
+	// be sorted, but the tables' metadata, which gives the order, couldn't be
+	// fetched (see sortedReadMetaErr).
 	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
 	var sorted1, sorted2 bool
 	var txStmts1, txStmts2 []string
+	var preErr1, preErr2 error
 	if pkColNames == nil {
 		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
+		if mdErr != nil {
+			preErr1 = sortedReadMetaErr(ctx, mdErr, td1, sr1, listed)
+			preErr2 = sortedReadMetaErr(ctx, mdErr, td2, sr2, listed)
+		}
 		terms1, terms2 := stableOrders(md1, md2, sr1, sr2)
 		if len(terms1) > 0 {
 			query1, sorted1 = orderedDataQuery(td1, terms1), true
@@ -342,10 +351,15 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// be reported, and the query cancels the diff at once. Otherwise, while the
 	// collation is blocked handing a pair to the exec goroutine, as when the hunk
 	// writer is slow, the error would wait for it.
-	query := func(td source.Table, q string, sorted bool, txStmts []string, rs *dbResults,
-		side *sideListing,
+	//
+	// If preErr isn't nil, the query isn't executed: it fails with preErr.
+	query := func(td source.Table, q string, sorted bool, txStmts []string, preErr error,
+		rs *dbResults, side *sideListing,
 	) {
-		err := execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
+		err := preErr
+		if err == nil {
+			err = execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
+		}
 		switch {
 		case err == nil:
 		case errz.Has[*driver.NotExistError](err) && side.absent(ctx):
@@ -386,8 +400,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 	}
 
-	wg.Go(func() { query(td1, query1, sorted1, txStmts1, rs1, listed.left) })
-	wg.Go(func() { query(td2, query2, sorted2, txStmts2, rs2, listed.right) })
+	wg.Go(func() { query(td1, query1, sorted1, txStmts1, preErr1, rs1, listed.left) })
+	wg.Go(func() { query(td2, query2, sorted2, txStmts2, preErr2, rs2, listed.right) })
 
 	// At this point, both of our DB query goroutines have kicked off. This next
 	// goroutine collates the records from rs1 and rs2 into record.Pair instances,
@@ -1158,6 +1172,22 @@ func execDataQuery(ctx context.Context, qc *libsq.QueryContext, query string, so
 	return errz.Wrapf(err, "read %s in sorted order", td.String())
 }
 
+// sortedReadMetaErr returns the error of the side of a table-data diff that
+// reads td, if sr sorts the read by the table's columns (OrderByColumns), but
+// the tables' metadata, which gives the order, couldn't be fetched (mdErr):
+// reading td unordered instead could pair unrelated rows. It returns nil if sr
+// doesn't sort the read, or if either side's table is absent (per listed):
+// then every row of the other side is one-sided, and their order doesn't
+// change which rows differ.
+func sortedReadMetaErr(ctx context.Context, mdErr error, td source.Table, sr dialect.StableRead,
+	listed tableListing,
+) error {
+	if !sr.OrderByColumns || listed.left.absent(ctx) || listed.right.absent(ctx) {
+		return nil
+	}
+	return errz.Wrapf(mdErr, "read %s in sorted order", td.String())
+}
+
 // positionalNote is the trailer of a data diff whose rows were aligned by
 // position, because the tables have no usable primary key. The rows of each
 // table are read in an order that repeats from one read to the next (see
@@ -1170,9 +1200,10 @@ const positionalNote = "… (no usable primary key; rows aligned by position, " 
 // positionalNoteSorted is positionalNote for a diff whose tables were both
 // read sorted by their columns, such as two ClickHouse tables: the same rows
 // in a different order line up, but an insert or a delete still shifts the
-// rows after it.
-const positionalNoteSorted = "… (no usable primary key; rows aligned by position, " +
-	"so an insert or a delete shows as changes)\n"
+// rows after it, and so does a changed value that moves its row to another
+// place in the sort.
+const positionalNoteSorted = "… (no usable primary key; rows sorted, then aligned by position, " +
+	"so an insert, a delete, or a changed value that moves a row shows as changes)\n"
 
 // stopTrailer returns the trailer line written when the diff stopped after
 // stopAfter differences: either because a further difference was found, or,

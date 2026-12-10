@@ -836,6 +836,10 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 			fellBack := strings.Contains(got, "rows aligned by position")
 			if wantFallback[handle] {
 				require.True(t, fellBack, "expected positional fallback for %s", handle)
+				// The SQLite side isn't sorted, so the note must keep the same
+				// rows in a different order, even though a ClickHouse side is
+				// sorted (sq#1598).
+				require.Contains(t, got, "or the same rows in a different order show as changes")
 				return
 			}
 
@@ -1032,8 +1036,46 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 1, errz.ExitCode(err))
 	require.Contains(t, got, "+4  d")
-	require.Contains(t, got, "rows aligned by position, so an insert or a delete shows as changes")
+	require.Contains(t, got, "rows sorted, then aligned by position, "+
+		"so an insert, a delete, or a changed value that moves a row shows as changes")
 	require.NotContains(t, got, "different order")
+}
+
+// TestDiff_Data_StableRead_ClickHouse_MetadataFails verifies that a diff of two
+// keyless ClickHouse tables fails when the tables' metadata, which gives the
+// order of their sorted read, can't be fetched, instead of reading the tables
+// unordered, which could pair unrelated rows (sq#1598). The source's
+// max_query_size rejects the metadata query, but not a plain read.
+func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	}
+	// The same rows, each insert its own part, in the opposite order.
+	rows := []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"}
+	for i := range rows {
+		th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+rows[i])
+		th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+rows[len(rows)-1-i])
+	}
+
+	limited := src.Clone()
+	limited.Handle = "@sq1598_query_size"
+	sep := "?"
+	if strings.Contains(limited.Location, "?") {
+		sep = "&"
+	}
+	limited.Location += sep + "max_query_size=100"
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*limited)
+	err := tr.Exec("diff", "--data", limited.Handle+"."+left, limited.Handle+"."+right)
+	t.Log("diff output:\n" + tr.Out.String())
+	require.Error(t, err)
+	require.Equal(t, 2, errz.ExitCode(err))
+	require.ErrorContains(t, err, "in sorted order")
 }
 
 // TestDiff_Data_StableRead_ClickHouse_Materialized verifies that the stable
@@ -1156,6 +1198,31 @@ SELECT g AS id, repeat('x', 100) || g AS v FROM generate_series(1, 400000) g`)
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
 	require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+}
+
+// TestDiff_Data_StableRead_Postgres_Note verifies that a diff of two keyless
+// Postgres tables that differ ends with the positional note that includes the
+// same rows in a different order: a Postgres read is stable, but not sorted,
+// so those rows don't line up (sq#1598).
+func TestDiff_Data_StableRead_Postgres_Note(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	}
+	th.ExecSQL(src, `INSERT INTO "`+left+`" VALUES (1,'a'),(2,'b'),(3,'c')`)
+	th.ExecSQL(src, `INSERT INTO "`+right+`" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d')`)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
+	got := tr.Out.String()
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Contains(t, got, "+4  d")
+	require.Contains(t, got, "or the same rows in a different order show as changes")
 }
 
 // TestDiff_Data_StopTrailer verifies that the --stop trailer appears only when

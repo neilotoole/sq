@@ -205,7 +205,10 @@ ClickHouse sorts the rows, so two ClickHouse tables with the same columns in the
 the same rows line up, except for rows that tie on every column ClickHouse can sort by. A
 ClickHouse table and a table from another driver line up only if the other table is stored in the
 same order. When both tables were read sorted, the note leaves out the same rows in a different
-order.
+order, and adds a changed value that moves a row: the row's new place in the sort puts the rows
+between its old and new places out of step. If either table's metadata can't be fetched, a
+ClickHouse side can't be sorted, and the diff fails, as when the sort itself fails, unless one of
+the tables doesn't exist.
 
 ### Prior art
 
@@ -239,12 +242,13 @@ Notes:
   without id columns, and dbForge's all-columns fallback. Dolt's handling of keyless tables is
   described in [this post](https://www.dolthub.com/blog/2020-12-21-keyless-tables): with no row
   identity, every change is an add or a delete. That is a better fallback than positional matching,
-  and a candidate for future work (#1390).
-- **data-diff** was archived by Datafold on May 17, 2024. [reladiff][reladiff] is a fork by its main author
-  that keeps the same CLI. [namidiff][namidiff], a fork of reladiff, added string keys on MySQL and
-  PostgreSQL by forcing a code-point collation on the key in the `ORDER BY` (`COLLATE "C"` on
-  PostgreSQL, a binary collation on MySQL), so the database order matches an in-process
-  comparison ([NamiLinkLabs/namidiff#8](https://github.com/NamiLinkLabs/namidiff/pull/8)).
+  and a candidate for future work ([#1390](https://github.com/neilotoole/sq/issues/1390)).
+- **data-diff** was archived by Datafold on May 17, 2024. [reladiff][reladiff] is a fork by its
+  main author that keeps the same CLI. [namidiff][namidiff], a fork of reladiff, added string keys
+  on MySQL and PostgreSQL by forcing a code-point collation on the key in the `ORDER BY`
+  (`COLLATE "C"` on PostgreSQL, a binary collation on MySQL), so the database order matches an
+  in-process comparison
+  ([NamiLinkLabs/namidiff#8](https://github.com/NamiLinkLabs/namidiff/pull/8)).
 - **DataGrip** compares 500 rows by default. It's an interactive viewer, not a tool for comparing
   whole tables.
 
@@ -254,8 +258,8 @@ Several tools avoid reading both tables in full. Each database hashes ranges of 
 hashes cross the network, and the tool drills into the ranges whose hashes differ:
 
 - data-diff's `hashdiff` splits the key range into segments and bisects the segments that differ.
-- [pg_comparator][pg_comparator] (PostgreSQL, MySQL, SQLite) checksums each row, then combines the checksums
-  with XOR into a tree of summaries and explores only the branches that differ.
+- [pg_comparator][pg_comparator] (PostgreSQL, MySQL, SQLite) checksums each row, then combines
+  the checksums with XOR into a tree of summaries and explores only the branches that differ.
 - Oracle `DBMS_COMPARISON` splits the index column's range into buckets, hashes each bucket with
   `ORA_HASH` on both sides, and splits and rescans the buckets that differ.
 - [Percona `pt-table-checksum`][pt-checksum] checksums chunks of rows, chunked by primary key or
