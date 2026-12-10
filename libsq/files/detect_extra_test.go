@@ -1,10 +1,17 @@
 package files_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -196,4 +203,50 @@ func TestFiles_DetectStdinType_DetectorError(t *testing.T) {
 
 	_, err = fs.DetectStdinType(ctx)
 	require.Error(t, err, "erroring detector -> error from DetectStdinType")
+}
+
+// TestFiles_DetectType_HTTPNoTokenEcho verifies that when DetectType can't
+// classify an http(s) location that carries a password in its userinfo,
+// such as a Databricks URL mistyped with an "http://" scheme, the error
+// doesn't echo the password, and neither do the log records written along
+// the way.
+func TestFiles_DetectType_HTTPNoTokenEcho(t *testing.T) {
+	const fakePAT = "FAKEPATfake0123456789abcdef"
+
+	testCases := []struct {
+		name   string
+		status int
+	}{
+		{name: "ok_undetectable", status: http.StatusOK},
+		{name: "not_found", status: http.StatusNotFound},
+		{name: "unauthorized", status: http.StatusUnauthorized},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte("<html><body>nothing to see</body></html>"))
+			}))
+			t.Cleanup(srvr.Close)
+
+			u, err := url.Parse(srvr.URL)
+			require.NoError(t, err)
+			loc := "http://token:" + fakePAT + "@" + u.Host + "/sql/1.0/warehouses/abcdef1234567890"
+
+			logBuf := &bytes.Buffer{}
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			fs := testh.New(t).Files()
+
+			typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), loc)
+			require.False(t, strings.Contains(logBuf.String(), fakePAT), "log echoes the token")
+			require.Error(t, err)
+			require.Equal(t, drivertype.None, typ)
+			require.False(t, strings.Contains(err.Error(), fakePAT), "error echoes the token")
+			require.False(t, strings.Contains(fmt.Sprintf("%+v", err), fakePAT),
+				"error (with stack) echoes the token")
+		})
+	}
 }

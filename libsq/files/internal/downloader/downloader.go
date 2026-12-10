@@ -62,6 +62,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // OptContinueOnError controls behavior when a cache refresh fails. When true
@@ -236,7 +237,7 @@ func (dl *Downloader) Get(ctx context.Context) (dlFile string, dlStream *streamc
 	}
 
 	req := dl.mustRequest(ctx)
-	lg.FromContext(ctx).Debug("Get download", lga.URL, dl.url)
+	lg.FromContext(ctx).Debug("Get download", lga.URL, location.Redact(dl.url))
 	return dl.get(req)
 }
 
@@ -495,7 +496,7 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 func (dl *Downloader) mustRequest(ctx context.Context) *http.Request {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.url, nil)
 	if err != nil {
-		lg.FromContext(ctx).Error("Failed to create request", lga.URL, dl.url, lga.Err, err)
+		lg.FromContext(ctx).Error("Failed to create request", lga.URL, location.Redact(dl.url), lga.Err, err)
 		panic(err)
 	}
 	return req
@@ -564,12 +565,12 @@ func (dl *Downloader) CacheFile(ctx context.Context) (fp string, err error) {
 	defer dl.mu.Unlock()
 
 	if dl.cache == nil {
-		return "", errz.Errorf("cache doesn't exist for: %s", dl.url)
+		return "", errz.Errorf("cache doesn't exist for: %s", location.Redact(dl.url))
 	}
 
 	req := dl.mustRequest(ctx)
 	if !dl.cache.exists(req) {
-		return "", errz.Errorf("no cache for: %s", dl.url)
+		return "", errz.Errorf("no cache for: %s", location.Redact(dl.url))
 	}
 	_, fp, _ = dl.cache.paths(req)
 	return fp, nil

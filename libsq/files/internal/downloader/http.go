@@ -443,7 +443,7 @@ func logResp(log *slog.Logger, req *http.Request, resp *http.Response, elapsed t
 	if req != nil {
 		log = log.With("response_time", elapsed,
 			lga.Method, req.Method,
-			lga.URL, req.URL.String())
+			lga.URL, req.URL.Redacted())
 	} else {
 		log = log.With("response_time", elapsed, "no_request", true)
 	}

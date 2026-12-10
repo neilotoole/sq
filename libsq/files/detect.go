@@ -43,7 +43,7 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 // DetectType returns the driver type of loc.
 // This may result in loading files into the cache.
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
-	log := lg.FromContext(ctx).With(lga.Loc, loc)
+	log := lg.FromContext(ctx).With(lga.Loc, location.Redact(loc))
 	fields, err := location.Parse(loc)
 	if err != nil {
 		return drivertype.None, err
@@ -82,7 +82,7 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 	}
 
 	if !ok {
-		return drivertype.None, errz.Errorf("unable to determine driver type: %s", loc)
+		return drivertype.None, errz.Errorf("unable to determine driver type: %s", location.Redact(loc))
 	}
 
 	return typ, nil
@@ -119,7 +119,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	if len(fs.detectFns) == 0 {
 		return drivertype.None, false, nil
 	}
-	log := lg.FromContext(ctx).With(lga.Loc, loc)
+	log := lg.FromContext(ctx).With(lga.Loc, location.Redact(loc))
 	start := time.Now()
 
 	var newRdrFn NewReaderFunc
