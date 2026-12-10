@@ -495,8 +495,10 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ dri
 }
 
 // mungeLocationForType applies driver-specific location munging for
-// the file-based DB types (SQLite, DuckDB); other types pass through
-// unchanged. Only meaningful for non-placeholder locations: a
+// the file-based DB types (SQLite, DuckDB) and Databricks; other types
+// pass through unchanged. A Databricks location is already canonical
+// here (classifyDatabricksForAdd ran first), so it passes through too.
+// Only meaningful for non-placeholder locations: a
 // placeholder location is opaque at add time, and gets the
 // literal-mode munging at connect time via
 // driver.ResolveSourceSecrets. The template variant is used here

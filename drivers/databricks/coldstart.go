@@ -29,6 +29,10 @@ const maxStateBody = 1 << 20
 // warehouseIDRe matches a warehouse ID.
 var warehouseIDRe = regexp.MustCompile(`^[A-Za-z0-9]+$`)
 
+// routingSuffixRe matches the "?o=<workspace-id>" routing suffix that sq add
+// writes into the HTTP path, in its decoded or percent-encoded form.
+var routingSuffixRe = regexp.MustCompile(`(?:\?o=|%3[Ff]o%3[Dd])[0-9]+$`)
+
 // dsnParts holds what the warehouse state lookup needs from a location.
 type dsnParts struct {
 	// hc is the HTTP client for the lookup. If nil, a default client is
@@ -63,9 +67,11 @@ func dsnPartsOf(loc string) dsnParts {
 
 // warehouseID returns the warehouse ID of HTTP path httpPath, which must be
 // a SQL warehouse path, /sql/1.0/warehouses/<id> or the older
-// /sql/1.0/endpoints/<id>. For any other path, such as a cluster's, it
-// returns false.
+// /sql/1.0/endpoints/<id>, optionally with the "?o=<workspace-id>" routing
+// suffix, decoded or percent-encoded. For any other path, such as a
+// cluster's, it returns false.
 func warehouseID(httpPath string) (string, bool) {
+	httpPath = routingSuffixRe.ReplaceAllString(httpPath, "")
 	segs := strings.Split(strings.TrimPrefix(httpPath, "/"), "/")
 	if len(segs) != 4 || segs[0] != "sql" || segs[1] != "1.0" ||
 		(segs[2] != "warehouses" && segs[2] != "endpoints") || !warehouseIDRe.MatchString(segs[3]) {

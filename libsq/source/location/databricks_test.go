@@ -218,6 +218,9 @@ func TestClassifyDatabricks(t *testing.T) {
 		{in: "token:SENTINEL@" + dbxHost + dbxWH + "?o=SENTINEL", wantErr: "workspace ID"},
 		{in: "token:SENTINEL@" + dbxHost + dbxWH + "?o=1&o=2", wantErr: "workspace ID"},
 		{in: "token:SENTINEL@" + dbxHost + dbxWH + "%3Fo%3D1?o=2", wantErr: "workspace ID"},
+		{in: "databricks://token:SENTINEL@" + dbxHost + "?o=7474651956624955", wantErr: "HTTP path"},
+		{in: "databricks://token:SENTINEL@" + dbxHost + ":443/?o=7474651956624955", wantErr: "HTTP path"},
+		{in: "databricks://" + dbxHost + ":443?catalog=c&o=7474651956624955", wantErr: "HTTP path"},
 		{in: "token:SENTINEL@" + dbxHost + dbxWH + "#SENTINEL", wantErr: "invalid location"},
 		{in: "token:SENTINEL@" + dbxHost + ":SENTINEL" + dbxWH, wantErr: "invalid location"},
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	gokeyring "github.com/zalando/go-keyring"
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -204,14 +205,50 @@ func TestCmdAdd_DatabricksPasswordPrompt(t *testing.T) {
 		})
 	}
 
+	// The location classifies, so -p prompts, and the completed location
+	// is then rejected by the driver's ValidateSource: a parameter outside
+	// the allowlist. Nothing is stored, and nothing is echoed.
+	const rejectedLoc = "databricks://" + dbxTestHost + ":443" + dbxTestWH + "?notAllowed=SENTINEL"
+
 	t.Run("validated_after_prompt", func(t *testing.T) {
 		tr := testrun.New(context.Background(), t, nil)
 		tr.PipeStdin(dbxTestPAT + "\n")
-		err := tr.Exec("add", "databricks://bob@"+dbxTestHost+":443"+dbxTestWH,
-			"--handle", "@dbx", "-p", "--skip-verify")
+		err := tr.Exec("add", rejectedLoc, "--handle", "@dbx", "-p", "--skip-verify")
 		require.Error(t, err)
+		require.Contains(t, err.Error(), "unknown parameter")
 		require.NotContains(t, err.Error(), dbxTestPAT)
+		require.NotContains(t, err.Error(), "SENTINEL")
 		requireNoDBXSecret(t, tr)
+		require.False(t, tr.Run.Config.Collection.IsExistingSource("@dbx"))
+	})
+
+	t.Run("validated_after_prompt_keyring", func(t *testing.T) {
+		// The keyring path stores a bare placeholder, which ValidateSource
+		// can't see into, so applyKeyring validates before storing.
+		gokeyring.MockInit()
+		tr := testrun.New(context.Background(), t, nil)
+		tr.PipeStdin(dbxTestPAT + "\n")
+		err := tr.Exec("add", rejectedLoc, "--handle", "@dbx", "-p", "--store", "keyring", "--skip-verify")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "unknown parameter")
+		require.NotContains(t, err.Error(), dbxTestPAT)
+		require.NotContains(t, err.Error(), "SENTINEL")
+		requireNoDBXSecret(t, tr)
+		require.False(t, tr.Run.Config.Collection.IsExistingSource("@dbx"))
+	})
+
+	t.Run("keyring", func(t *testing.T) {
+		gokeyring.MockInit()
+		tr := testrun.New(context.Background(), t, nil)
+		tr.PipeStdin(dbxTestPAT + "\n")
+		require.NoError(t, tr.Exec("add", dbxTestNoCred, "--handle", "@dbx", "-p", "--store", "keyring",
+			"--skip-verify"))
+		requireNoDBXSecret(t, tr)
+		src, err := tr.Run.Config.Collection.Get("@dbx")
+		require.NoError(t, err)
+		got, err := gokeyring.Get("sq", extractKeyringID(t, src.Location))
+		require.NoError(t, err)
+		require.Equal(t, dbxTestCanon, got)
 	})
 }
 

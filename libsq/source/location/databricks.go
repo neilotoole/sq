@@ -386,10 +386,14 @@ func extractDBXWorkspaceID(rawQuery string) (query, wsid string, err error) {
 
 // withDBXWorkspaceID returns the escaped HTTP path with the encoded ?o=
 // suffix for workspace ID wsid appended. If wsid is empty, path is returned
-// unchanged. It is an error if path already has the suffix.
+// unchanged. It is an error if path is empty or "/", since the suffix
+// belongs to an HTTP path, or if path already has the suffix.
 func withDBXWorkspaceID(path, wsid string) (string, error) {
 	if wsid == "" {
 		return path, nil
+	}
+	if path == "" || path == "/" {
+		return "", errz.New("databricks: workspace ID given without an HTTP path")
 	}
 	if strings.Contains(strings.ToUpper(path), strings.ToUpper(dbxOSuffix)) {
 		return "", errz.New("databricks: workspace ID is duplicated")

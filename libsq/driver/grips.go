@@ -205,13 +205,14 @@ func ResolveSourceSecrets(ctx context.Context, reg *secret.Registry,
 		}
 	}
 
-	// At add time, a literal file-DB location gets driver-specific
-	// munging (e.g. /data/sakila.db -> sqlite3:///data/sakila.db), but
-	// a placeholder location is opaque then, so it's stored unmunged.
-	// Apply the same munging to the resolved value here, on the clone
-	// only: the stored template must remain untouched. MungeForDriver
-	// is idempotent and a passthrough for non-file driver types, so an
-	// already-canonical location is unaffected. Munging is gated on
+	// At add time, a literal file-DB or Databricks location gets
+	// driver-specific munging (e.g. /data/sakila.db ->
+	// sqlite3:///data/sakila.db, or a Databricks JDBC URL -> its
+	// databricks:// form), but a placeholder location is opaque then, so
+	// it's stored unmunged. Apply the same munging to the resolved value
+	// here, on the clone only: the stored template must remain untouched.
+	// MungeForDriver is idempotent and a passthrough for the other driver
+	// types, so an already-canonical location is unaffected. Munging is gated on
 	// resolution actually changing the bytes: if expansion is a no-op
 	// (a secret value byte-identical to its own placeholder), the
 	// still-placeholder-shaped string must not be reinterpreted as a

@@ -87,6 +87,20 @@ func TestDiagnoseColdStart(t *testing.T) {
 			wantCall: true,
 		},
 		{
+			name:     "routed_path_decoded_starting",
+			httpPath: "/sql/1.0/warehouses/abc?o=7474651956624955",
+			handler:  stateHandler("STARTING"),
+			wantMsg:  "databricks: warehouse abc is starting: open ping @dbx: context deadline exceeded",
+			wantCall: true,
+		},
+		{
+			name:     "routed_path_encoded_starting",
+			httpPath: "/sql/1.0/warehouses/abc%3Fo%3D7474651956624955",
+			handler:  stateHandler("STARTING"),
+			wantMsg:  "databricks: warehouse abc is starting: open ping @dbx: context deadline exceeded",
+			wantCall: true,
+		},
+		{
 			name:     "running",
 			httpPath: warehousePath,
 			handler:  stateHandler("RUNNING"),
@@ -130,6 +144,16 @@ func TestDiagnoseColdStart(t *testing.T) {
 		{
 			name:     "cluster_path",
 			httpPath: "/sql/protocolv1/o/1/2",
+			handler:  stateHandler("STARTING"),
+		},
+		{
+			name:     "routed_cluster_path",
+			httpPath: "/sql/protocolv1/o/1/2?o=1",
+			handler:  stateHandler("STARTING"),
+		},
+		{
+			name:     "routed_suffix_not_digits",
+			httpPath: "/sql/1.0/warehouses/abc?o=x",
 			handler:  stateHandler("STARTING"),
 		},
 		{
@@ -215,4 +239,13 @@ func TestDSNPartsOf(t *testing.T) {
 	require.Equal(t, "/sql/1.0/warehouses/abc", p.httpPath)
 
 	require.Equal(t, dsnParts{}, dsnPartsOf("not a location"))
+}
+
+// TestDsnPartsOf_Routed verifies that the HTTP path of a location carrying
+// the encoded ?o= routing suffix yields the bare warehouse ID.
+func TestDsnPartsOf_Routed(t *testing.T) {
+	p := dsnPartsOf(base + "%3Fo%3D7474651956624955?catalog=c")
+	id, ok := warehouseID(p.httpPath)
+	require.True(t, ok)
+	require.Equal(t, "abc", id)
 }

@@ -84,7 +84,7 @@ func MungeForDriver(typ drivertype.Type, loc string) (string, error) {
 // Pass-through driver types stay pass-through and are not inspected.
 // As elsewhere in this file, the error does not echo the location.
 func MungeTemplateForDriver(typ drivertype.Type, loc string) (string, error) {
-	switch typ { //nolint:exhaustive // only the file-DB types munge; others pass through
+	switch typ { //nolint:exhaustive // only the file-DB types enforce the ref-free contract
 	case drivertype.SQLite, drivertype.DuckDB:
 		// Enforce the ref-free contract before any path bytes are
 		// touched: munging a placeholder-bearing template would
