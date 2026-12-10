@@ -398,6 +398,22 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   action, no longer splits its table row.
 - [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
   line break as the text `<br/>`.
+- [#1561]: With [logging](https://sq.io/docs/config#logging) enabled, `sq` wrote each command
+  line to the log file, including a password in a source location, such as in
+  `sq add postgres://alice:pw@db/sakila`, and the secret value given to `sq config keyring create`
+  or `sq config keyring update`. The log now records the command and its flag names only. A query
+  given to `sq` is still logged, with any password masked.
+- [#1561]: With logging enabled, `sq add` and shell completion could write a secret from a
+  location to the log file when the secret was in a query parameter that `sq` doesn't recognize as
+  secret. They now log only the location's scheme, host and path. The query parameters
+  `clientSecret`, `accessToken` and `OAuth2Secret` are now masked like a password wherever `sq`
+  shows a location.
+- [#1561]: `sq add -p` could show the source location in its error message, including a password
+  in a query parameter, when the location wasn't a valid URL. The location is now shown with its
+  passwords masked.
+- [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
+  location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
+  resolves the reference first, as the other commands do.
 
 ## [v0.56.1] - 2026-12-10
 
