@@ -26,6 +26,11 @@ func DenyCreate(tb testing.TB, dir string) {
 
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	require.NoError(tb, err)
+	// The trustee holds the SID's address, which TrusteeValueFromSID
+	// requires to be pinned while it's in use.
+	var pinner runtime.Pinner
+	pinner.Pin(user.User.Sid)
+	defer pinner.Unpin()
 	deny := windows.EXPLICIT_ACCESS{
 		AccessPermissions: fileAddFile,
 		AccessMode:        windows.DENY_ACCESS,
@@ -37,9 +42,6 @@ func DenyCreate(tb testing.TB, dir string) {
 		},
 	}
 	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{deny}, orig)
-	// The trustee holds the SID as a uintptr, which doesn't keep user, the
-	// SID's owner, alive.
-	runtime.KeepAlive(user)
 	require.NoError(tb, err)
 	require.NoError(tb, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION, nil, nil, acl, nil))

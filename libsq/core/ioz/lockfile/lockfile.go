@@ -298,8 +298,9 @@ func acquire(path string) (*os.File, error) {
 				// A releasing holder is removing the lock file, which
 				// takes moments. Start over rather than report the lock
 				// as busy: on Windows, IsBusyOpen may have created the
-				// file, which a Lock that gives up here, with a zero
-				// timeout, would leave behind unowned.
+				// file, and the next pass most likely locks it, rather
+				// than leave it behind unowned when Lock, with a zero
+				// timeout, gives up.
 				replaced = true
 				restartErr = oslock.ErrBusy
 				continue

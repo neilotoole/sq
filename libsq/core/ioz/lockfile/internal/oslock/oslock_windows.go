@@ -87,9 +87,12 @@ func IsSymlinkOpen(error) bool {
 //
 // Where deletion isn't immediate, such as on FAT or some SMB shares, another
 // program that has the file open, such as a virus scanner, can keep it
-// pending deletion for longer. Lock then waits, up to its timeout, rather
-// than failing at once: the condition is transient, and the wait is the
-// cost of not mistaking it for a permission error.
+// pending deletion for longer. The same goes for the lock file's dir, when
+// it's removed, as sq cache clear does, while a program such as Explorer
+// has it open: creating a file in it fails as the file does. Lock then
+// waits, up to its timeout, rather than failing at once: the condition is
+// transient, and the wait is the cost of not mistaking it for a permission
+// error.
 func IsBusyOpen(path string, err error) bool {
 	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 		return true
@@ -102,13 +105,14 @@ func IsBusyOpen(path string, err error) bool {
 
 // isRemovalStatus reports whether st, the result of probeOpen on a lock file
 // whose open failed with ERROR_ACCESS_DENIED, shows that the failure was the
-// file being removed: it's still pending deletion or being deleted, its dir
-// was removed too, or the open now succeeds. Any other status, such as
-// STATUS_ACCESS_DENIED, means the failure was real.
+// file being removed: it's still pending deletion, being deleted or
+// deleted, its dir was removed too, or the open now succeeds. Any other
+// status, such as STATUS_ACCESS_DENIED, means the failure was real.
 func isRemovalStatus(st error) bool {
 	switch {
 	case st == nil,
 		errors.Is(st, windows.STATUS_DELETE_PENDING),
+		errors.Is(st, windows.STATUS_FILE_DELETED),
 		errors.Is(st, windows.STATUS_SHARING_VIOLATION),
 		errors.Is(st, windows.STATUS_OBJECT_PATH_NOT_FOUND):
 		return true
@@ -160,13 +164,17 @@ func probeOpen(path string) error {
 
 // ntPath returns the NT path of path, which NtCreateFile takes: \??\C:\x
 // for C:\x, \??\UNC\server\share\x for \\server\share\x, and \??\C:\x for
-// \\.\C:\x. A path in the \\?\ namespace maps to \??\ as is: Win32 passes it
-// through without normalization, so normalizing it could name a different
-// file. Any other path is normalized as Win32 normalizes it, by
-// filepath.Abs, which also resolves a relative path.
+// \\.\C:\x. A path in the \\?\ namespace maps to \??\ as is, and a path
+// already in \??\ is kept: Win32 passes both through without normalization,
+// so normalizing them could name a different file. Any other path is
+// normalized as Win32 normalizes it, by filepath.Abs, which also resolves a
+// relative path.
 func ntPath(path string) (string, error) {
 	if rest, ok := strings.CutPrefix(path, `\\?\`); ok {
 		return `\??\` + rest, nil
+	}
+	if strings.HasPrefix(path, `\??\`) {
+		return path, nil
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {

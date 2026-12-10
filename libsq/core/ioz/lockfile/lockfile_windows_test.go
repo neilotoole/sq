@@ -92,7 +92,9 @@ func TestLockfile_Lock_removalZeroTimeout(t *testing.T) {
 
 // TestLockfile_Lock_denyCreate verifies that Lock, when the user can't create
 // the lock file in its dir, fails at once with the permission error, rather
-// than retrying until its timeout and reporting the lock as held (#1739).
+// than retrying until its timeout and reporting the lock as held. The probe
+// that tells a removal from a permission error must not mistake one for the
+// other.
 func TestLockfile_Lock_denyCreate(t *testing.T) {
 	lf, fp := newLockfile(t)
 	lockfiletest.DenyCreate(t, filepath.Dir(fp))
@@ -109,4 +111,33 @@ func TestLockfile_Lock_denyCreate(t *testing.T) {
 	require.NotContains(t, err.Error(), "locked by other process")
 	require.Equal(t, 1, opens, "the permission error must not be retried")
 	require.NoFileExists(t, fp)
+}
+
+// TestLockfile_Lock_symlinkAfterRemoval verifies that a symlink that replaces
+// the lock file while it's being removed is caught when Lock starts over,
+// and its target is never created or written.
+func TestLockfile_Lock_symlinkAfterRemoval(t *testing.T) {
+	lf, fp := newLockfile(t)
+	target := filepath.Join(filepath.Dir(fp), "target")
+
+	var opens int
+	t.Cleanup(lockfile.SetOpenFn(func(path string) (*os.File, error) {
+		opens++
+		if opens == 1 {
+			// The open fails as it does while the file is pending
+			// deletion, and by the time Lock looks, a symlink is there.
+			symlinkOrSkip(t, target, path)
+			return nil, &os.PathError{Op: "open", Path: path, Err: windows.ERROR_ACCESS_DENIED}
+		}
+		return lockfile.DefaultOpen(path)
+	}))
+
+	err := lf.Lock(context.Background(), 0)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "lock file is a symlink")
+	require.Equal(t, 1, opens, "the restart must find the symlink before opening")
+	require.NoFileExists(t, target)
+	fi, err := os.Lstat(fp)
+	require.NoError(t, err)
+	require.NotZero(t, fi.Mode()&os.ModeSymlink, "the symlink must be left in place")
 }
