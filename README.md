@@ -42,22 +42,22 @@ implementation. To view the installed/supported drivers:
 
 ```shell
 $ sq driver ls
-DRIVER      DESCRIPTION                            USER-DEFINED  READ-ONLY  DOC
-sqlite3     SQLite                                 false         false      https://github.com/mattn/go-sqlite3
-rqlite      rqlite                                 false         false      https://rqlite.io
-duckdb      DuckDB                                 false         false      https://duckdb.org
-postgres    PostgreSQL                             false         false      https://github.com/jackc/pgx
-sqlserver   Microsoft SQL Server                   false         false      https://github.com/microsoft/go-mssqldb
-mysql       MySQL                                  false         false      https://github.com/go-sql-driver/mysql
-clickhouse  ClickHouse                             false         false      https://github.com/ClickHouse/clickhouse-go
-oracle      Oracle                                 false         false      https://github.com/sijms/go-ora
-databricks  Databricks SQL                         false         false      https://github.com/databricks/databricks-sql-go
-csv         Comma-Separated Values                 false         false      https://en.wikipedia.org/wiki/Comma-separated_values
-tsv         Tab-Separated Values                   false         false      https://en.wikipedia.org/wiki/Tab-separated_values
-json        JSON                                   false         false      https://en.wikipedia.org/wiki/JSON
-jsona       JSON Array: LF-delimited JSON arrays   false         false      https://en.wikipedia.org/wiki/JSON
-jsonl       JSON Lines: LF-delimited JSON objects  false         false      https://en.wikipedia.org/wiki/JSON_streaming#Line-delimited_JSON
-xlsx        Microsoft Excel XLSX                   false         false      https://en.wikipedia.org/wiki/Microsoft_Excel
+DRIVER      DESCRIPTION                            USER-DEFINED  DOC
+sqlite3     SQLite                                 false         https://github.com/mattn/go-sqlite3
+rqlite      rqlite                                 false         https://rqlite.io
+duckdb      DuckDB                                 false         https://duckdb.org
+postgres    PostgreSQL                             false         https://github.com/jackc/pgx
+sqlserver   Microsoft SQL Server                   false         https://github.com/microsoft/go-mssqldb
+mysql       MySQL                                  false         https://github.com/go-sql-driver/mysql
+clickhouse  ClickHouse                             false         https://github.com/ClickHouse/clickhouse-go
+oracle      Oracle                                 false         https://github.com/sijms/go-ora
+databricks  Databricks SQL                         false         https://github.com/databricks/databricks-sql-go
+csv         Comma-Separated Values                 false         https://en.wikipedia.org/wiki/Comma-separated_values
+tsv         Tab-Separated Values                   false         https://en.wikipedia.org/wiki/Tab-separated_values
+json        JSON                                   false         https://en.wikipedia.org/wiki/JSON
+jsona       JSON Array: LF-delimited JSON arrays   false         https://en.wikipedia.org/wiki/JSON
+jsonl       JSON Lines: LF-delimited JSON objects  false         https://en.wikipedia.org/wiki/JSON_streaming#Line-delimited_JSON
+xlsx        Microsoft Excel XLSX                   false         https://en.wikipedia.org/wiki/Microsoft_Excel
 ```
 
 ## Install

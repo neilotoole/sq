@@ -301,10 +301,9 @@ func (w *metadataWriter) DriverMetadata(drvrs []driver.Metadata) error {
 				htmlCode(string(md.Type)),
 				html.EscapeString(md.Description),
 				yesNo(md.UserDefined),
-				yesNo(md.ReadOnly),
 			})
 		}
-		writeTableEl(b, "", "", []string{"Driver", "Description", "User-defined", "Read-only"}, rows)
+		writeTableEl(b, "", "", []string{"Driver", "Description", "User-defined"}, rows)
 	})
 	if err != nil {
 		return err

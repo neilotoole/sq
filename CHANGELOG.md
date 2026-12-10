@@ -41,14 +41,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [Databricks SQL](https://www.databricks.com/product/databricks-sql) warehouses. The driver is in
   beta. You can query, join, inspect, diff and export Databricks data,
   [`--insert`](https://sq.io/docs/output#insert) into a Databricks table, and use
-  [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy), `truncate` and `drop` on one, and
+  [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy), `truncate` and `drop` on one.
   [`sq sql`](https://sq.io/docs/cmd/sql) runs any statement. Databricks has no transactions for
   `sq` to use, so a failed `--insert` keeps the rows written before the failure, and the error says
   how many. Writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns aren't supported. It
   connects with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) also accepts a
   warehouse's connection details as Databricks shows them: the Go driver's DSN, or a JDBC URL.
-- [#698]: [`sq driver ls`](https://sq.io/docs/cmd/driver-ls) shows whether each driver is
-  read-only, in a new `READ-ONLY` column, and a `read_only` field in JSON and YAML.
 
 ### Changed
 
