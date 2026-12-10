@@ -60,6 +60,9 @@ func containsDML(sql string) bool {
 			}
 			continue
 		case ",":
+			// A comma is a token so that in WITH a AS (...), replace AS (...),
+			// the word after the closing parenthesis is the comma, and
+			// REPLACE isn't taken for the statement after the WITH clause.
 			continue
 		case ";":
 			if depth > 0 || (trigger && !bodyEnded) {
@@ -70,6 +73,9 @@ func containsDML(sql string) bool {
 			if dml {
 				return true
 			}
+			// The statement wasn't DML, so dml is already false. No check
+			// reads prev at a statement's first word, so resetting last is
+			// only for tidiness.
 			first, last, words = "", "", 0
 			explain, trigger, bodyEnded, withDecided = false, false, false, false
 			continue
@@ -263,9 +269,10 @@ type noRowsResult struct {
 	driver.Result
 }
 
-// RowsAffected implements driver.Result. SQL text with no DML changes no
-// rows, and the server's count for it is left over from an earlier write
-// (gh1592), so it is reported as zero.
+// RowsAffected implements driver.Result. SQL text with no DML doesn't update
+// SQLite's changes() value (even CREATE TABLE ... AS SELECT, which fills a
+// table), so the server's count for it is left over from an earlier write
+// (gh1592), and is reported as zero.
 func (noRowsResult) RowsAffected() (int64, error) {
 	return 0, nil
 }

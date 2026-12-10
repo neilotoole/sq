@@ -19,10 +19,11 @@ import (
 // count. The driver reports zero for SQL text containing no DML, and passes
 // the server's count through for text that does (gh1592, gh1661).
 //
-// The 6-row insert leaves changes() at 6 on the server, so without the
-// driver's handling, the statements after it that aren't DML would report 6.
-// Another client's write between the statements can change that value, but
-// never to one that makes a correct driver fail.
+// Each step that isn't DML follows a write that leaves changes() nonzero on
+// the server (the 6-row insert leaves it at 6), so without the driver's
+// handling, those steps would report that count. Another client's write
+// between the statements can change that value, but never to one that makes
+// a correct driver fail.
 func TestExecRowsAffected(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.RQ)

@@ -92,17 +92,7 @@ func TestContainsDML(t *testing.T) {
 			`EXPLAIN QUERY PLAN CREATE TRIGGER trg AFTER INSERT ON a BEGIN SELECT 1; DELETE FROM c; END`,
 			false,
 		},
-		{
-			"explain create temp trigger then insert",
-			`EXPLAIN CREATE TEMP TRIGGER trg AFTER INSERT ON a BEGIN SELECT 1; DELETE FROM c; END; INSERT INTO a VALUES (1)`,
-			true,
-		},
 		{"semicolon in virtual table arguments", `CREATE VIRTUAL TABLE b USING rtree(id, lo; INSERT, hi)`, false},
-		{
-			"semicolon in virtual table arguments then delete",
-			`CREATE VIRTUAL TABLE b USING rtree(id, lo; INSERT, hi); DELETE FROM b`,
-			true,
-		},
 		{"identifier starting with a dml keyword", `CREATE TABLE insert_log (n INTEGER)`, false},
 		{"dml keyword followed by digit", `CREATE TABLE delete1 (n INTEGER)`, false},
 
@@ -181,6 +171,16 @@ func TestContainsDML(t *testing.T) {
 		},
 
 		// Several statements.
+		{
+			"explain create temp trigger then insert",
+			`EXPLAIN CREATE TEMP TRIGGER trg AFTER INSERT ON a BEGIN SELECT 1; DELETE FROM c; END; INSERT INTO a VALUES (1)`,
+			true,
+		},
+		{
+			"semicolon in virtual table arguments then delete",
+			`CREATE VIRTUAL TABLE b USING rtree(id, lo; INSERT, hi); DELETE FROM b`,
+			true,
+		},
 		{"create then insert", `CREATE TABLE b (n INTEGER); INSERT INTO b VALUES (1), (2), (3)`, true},
 		{"drop then delete", `DROP TABLE b; DELETE FROM a WHERE n > 4`, true},
 		{"pragma then delete", `PRAGMA foreign_keys = OFF; DELETE FROM t`, true},
