@@ -53,6 +53,18 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 		return fields.DriverType, nil
 	}
 
+	if location.IsObjectStore(loc) {
+		// Of the drivers detected here, only parquet can read an object-store
+		// URL (DuckDB reads it directly). The byte detectors can't read one
+		// either, so the extension is the only signal: anything other than a
+		// parquet extension is undetermined, rather than a driver such as csv
+		// that would treat the URL as a local file path.
+		if typ, ok := driverFromFileExt(fields.Ext); ok && typ == drivertype.Parquet {
+			return typ, nil
+		}
+		return drivertype.None, errz.Errorf("unable to determine driver type: %s", loc)
+	}
+
 	if fields.Ext != "" {
 		// Check sq's own file extensions before falling through to the MIME
 		// lookup, which depends on the OS MIME table.
@@ -69,12 +81,6 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 			}
 			log.Debug("unknown driver type for media type", lga.Type, mtype)
 		}
-	}
-
-	if location.IsObjectStore(loc) {
-		// The byte detectors can't read an object-store URL (only DuckDB
-		// can), so there's nothing left to try.
-		return drivertype.None, errz.Errorf("unable to determine driver type: %s", loc)
 	}
 
 	// REVISIT: We really should try to be smarter here, esp with sqlite files.
