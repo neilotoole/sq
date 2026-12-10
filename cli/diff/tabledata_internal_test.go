@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -1031,6 +1032,24 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 			require.Contains(t, doc.Err().Error(), "@right.tbl")
 		})
 	}
+}
+
+// TestNotExistNamesTable verifies that a not-found error is taken to be about
+// the queried table only if its name matches the table's name exactly. See
+// #1568.
+func TestNotExistNamesTable(t *testing.T) {
+	td := source.Table{Handle: "@h", Name: "t"}
+	newNFE := func(name string) *driver.NotExistError {
+		nfe, ok := errz.As[*driver.NotExistError](driver.NewNotExistError(errz.New("not found"), name))
+		require.True(t, ok)
+		return nfe
+	}
+
+	require.False(t, notExistNamesTable(nil, td))
+	require.False(t, notExistNamesTable(newNFE(""), td))
+	require.False(t, notExistNamesTable(newNFE("other"), td))
+	require.False(t, notExistNamesTable(newNFE("T"), td), "case differs")
+	require.True(t, notExistNamesTable(newNFE("t"), td))
 }
 
 // TestDBResultsNext verifies that dbResults.next returns every record the

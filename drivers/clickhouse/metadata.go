@@ -3,6 +3,8 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -240,6 +242,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 		&sortingKey, &partitionKey, &engineFull,
 	)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// The lookup matches the name exactly, as ClickHouse resolves it.
+			return nil, driver.NewNotExistError(
+				errz.Errorf("table {%s} not found in database {%s}", tblName, dbName), tblName,
+			)
+		}
 		return nil, errw(err)
 	}
 
@@ -1017,31 +1025,50 @@ func resolveQualifiedColNames(names []string) []string {
 // function converts those slice values to comma-separated string representation
 // before passing them to NewRecordFromScanRow.
 func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
+	// nullableElem[i] is true if column i is an Array whose element type
+	// mentions Nullable, such as Array(Nullable(Int128)) or
+	// Array(SimpleAggregateFunction(any, Nullable(Int128))). Nullable element
+	// types aren't supported (gh545). Most of them scan as a slice of
+	// pointers, which convertArrayToString rejects, but a wide integer scans
+	// as []*big.Int whether or not it's Nullable, so for []*big.Int the column
+	// type decides. That way such a column fails on every row, not just on a
+	// row that happens to hold a NULL. The match is a plain substring test, so
+	// it can also hit a quoted enum label; that's why it applies only to
+	// []*big.Int, which no enum scans as.
+	nullableElem := make([]bool, len(rowMeta))
+	for i, fm := range rowMeta {
+		typ := fm.DatabaseTypeName()
+		if strings.HasPrefix(typ, "Array(") {
+			nullableElem[i] = strings.Contains(typ, "Nullable(")
+		}
+	}
+
+	unsupported := func(i int, val any) error {
+		// The driver can't read this element type yet (gh545). Comparing the
+		// unconverted slice to the original value used to panic (gh1684).
+		return errz.Errorf("column %q: unsupported type %s (scanned as %T)",
+			rowMeta[i].Name(), rowMeta[i].DatabaseTypeName(), val)
+	}
+
 	return func(row []any) (record.Record, error) {
-		// Convert any slice values (from Array columns) to strings.
-		// The row contains pointers (like *any) from the scan operation,
-		// so we need to dereference before checking for slice types.
+		// Convert slice values (from Array columns) to strings. Only Array
+		// columns scan into *any (see recordMetaFromColumnTypes), so a value held
+		// in *any is always an array.
 		for i, val := range row {
-			if val == nil {
+			ptr, isAny := val.(*any)
+			if !isAny || ptr == nil || *ptr == nil {
 				continue
 			}
 
-			// Dereference *any if needed to get the actual value
-			actual := val
-			if ptr, ok := val.(*any); ok && ptr != nil {
-				actual = *ptr
+			if _, wide := (*ptr).([]*big.Int); wide && nullableElem[i] {
+				return nil, unsupported(i, *ptr)
 			}
 
-			// Convert slices to strings
-			converted := convertArrayToString(actual)
-			if converted != actual {
-				// If conversion happened, update the pointer's value
-				if ptr, ok := val.(*any); ok {
-					*ptr = converted
-				} else {
-					row[i] = converted
-				}
+			s, ok := convertArrayToString(*ptr)
+			if !ok {
+				return nil, unsupported(i, *ptr)
 			}
+			*ptr = s
 		}
 		rec, skipped := driver.NewRecordFromScanRow(rowMeta, row, nil)
 		if len(skipped) > 0 {
@@ -1052,93 +1079,106 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 }
 
 // convertArrayToString converts slice values to a comma-separated string
-// representation. If the value is not a slice, it is returned unchanged.
-// This is used to handle ClickHouse Array types which are scanned as Go slices
-// but need to be stored as text in sq's record system.
-func convertArrayToString(val any) any {
+// representation. It reports false if val is not a slice of a supported
+// element type. This is used to handle ClickHouse Array types which are
+// scanned as Go slices but need to be stored as text in sq's record system.
+func convertArrayToString(val any) (string, bool) {
 	switch v := val.(type) {
 	case []string:
-		return strings.Join(v, ",")
+		return strings.Join(v, ","), true
 	case []int:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.Itoa(n)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int8:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(int64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int16:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(int64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int32:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(int64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int64:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(n, 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint8:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint16:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint32:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint64:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(n, 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []float32:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatFloat(float64(n), 'f', -1, 32)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []float64:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatFloat(n, 'f', -1, 64)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []bool:
 		parts := make([]string, len(v))
 		for i, b := range v {
 			parts[i] = strconv.FormatBool(b)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
+	case []*big.Int:
+		// Int128, Int256, UInt128 and UInt256 elements. The driver also
+		// scans Array(Nullable(Int128)) and the like as []*big.Int, with nil
+		// for NULL. getNewRecordFunc rejects those columns by type; the nil
+		// check is a fallback.
+		parts := make([]string, len(v))
+		for i, n := range v {
+			if n == nil {
+				return "", false
+			}
+			parts[i] = n.String()
+		}
+		return strings.Join(parts, ","), true
 	default:
-		return val
+		return "", false
 	}
 }
 

@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/mdcache"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -108,20 +109,22 @@ const (
 )
 
 // tableListing reports, for each side of a table diff, what the side's source
-// metadata says about the table. Only a table that is confirmed absent
-// ([listingAbsent]) is treated as empty when its data query, or its table
-// metadata, isn't found: then a table that only one source has diffs as all
-// added or all removed. For a listed table, not found is reported as an error,
-// rather than treating the table as empty. The same applies to a table whose
-// source's table names couldn't be fetched: a missing table can't be told
-// apart from a listed table that can't be read. See [diffTableData],
-// [diffTableSchema] and [errTableNoMeta].
+// metadata says about the table. When a table's data query, or its table
+// metadata, isn't found, the table is treated as empty only if it's confirmed
+// absent: the not-found error names the table (see [notExistNamesTable]), in
+// which case the listing isn't needed, or else the listing is
+// [listingAbsent]. Then a table that only one source has diffs as all added or
+// all removed. For a listed table, not found is reported as an error, rather
+// than treating the table as empty. The same applies to a table whose source's
+// table names couldn't be fetched: a missing table can't be told apart from a
+// listed table that can't be read. See [diffTableData], [diffTableSchema] and
+// [errTableNoMeta].
 //
 // In a source diff, a table is listed if its exact name is in the side's table
 // names, so it's expected to be queryable. In a table diff, the name the user
-// gave is matched the way the source's engine resolves it: ignoring ASCII case
-// on SQLite, rqlite and DuckDB, and exactly elsewhere (see
-// [foldsTableNameCase]).
+// gave is matched the way a query against the source resolves it: ignoring
+// ASCII case on SQLite, rqlite and DuckDB, uppercased on Oracle, and exactly
+// elsewhere (see [tableNameListed]).
 type tableListing struct {
 	left, right *sideListing
 }
@@ -246,8 +249,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// PK-ordered, and collation aligns rows by key. Otherwise pkColNames is nil
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
-	md1, md2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	var md1, md2 *metadata.Table
+	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
 	if mdErr == nil {
+		md1, md2 = r1.Meta, r2.Meta
 		if names, ok := pkMergeKey(md1, md2); ok {
 			pkColNames = names
 		}
@@ -257,7 +262,6 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// is handled below.
 		log.Warn("Diff: could not fetch table metadata; using positional alignment",
 			lga.Err, mdErr)
-		md1, md2 = nil, nil
 	}
 
 	// Positional alignment pairs the rows in the order each query returns
@@ -286,11 +290,15 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			// error; it repeats only the other side's fetch, if that failed
 			// too, such as when the first failure canceled it. A side that
 			// isn't sorted doesn't need its metadata.
+			tableMeta := func(td source.Table) (*metadata.Table, error) {
+				r, err := cfg.Run.MDCache.TableMeta(ctx, td)
+				return r.Meta, err
+			}
 			if sr1.OrderByColumns {
-				md1, mdErr1 = cfg.Run.MDCache.TableMeta(ctx, td1)
+				md1, mdErr1 = tableMeta(td1)
 			}
 			if sr2.OrderByColumns {
-				md2, mdErr2 = cfg.Run.MDCache.TableMeta(ctx, td2)
+				md2, mdErr2 = tableMeta(td2)
 			}
 		}
 		unsortedErr1 = unsortedReadErr(td1, sr1, md1, mdErr1)
@@ -381,7 +389,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 		switch {
 		case err == nil:
-		case errz.Has[*driver.NotExistError](err) && side.absent(ctx):
+		case notFoundAbsent(ctx, err, td, side):
 			// For diffing, it's ok if an absent table is not found: it's treated
 			// as empty. The query engine never invoked rs.Open, so signal
 			// end-of-data here, or the collation reports that the query
@@ -487,9 +495,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 
 // wrapNotExist adds context to err, the error from the data query for td, if
 // err is a not-found error. The query goroutines in [diffTableData] treat an
-// absent table that isn't found as empty, so a not-found error that reaches
-// this function is for a table that td's source metadata listed, or for a
-// table whose source's table names couldn't be fetched (per side). In the
+// absent table that isn't found as empty (see [notFoundAbsent]), so a
+// not-found error that reaches this function doesn't name td, and is for a
+// table that td's source metadata listed, or for a table whose source's table
+// names couldn't be fetched (per side). In the
 // latter case, the error returned is the error from fetching the table names,
 // with context, or if ctx is done, its cause (see [errInterrupted]).
 // Otherwise err is returned unchanged.
@@ -506,17 +515,52 @@ func wrapNotExist(ctx context.Context, err error, td source.Table, side *sideLis
 	return errz.Wrapf(err, "table %s matches a table in source metadata, but its query failed", td)
 }
 
+// notFoundAbsent reports whether err, the error from the data query for td,
+// is a not-found error for a table that is absent: the error names td (see
+// [notExistNamesTable]), or else td's source's table names don't include td.
+// The table names are fetched only if the error doesn't name td.
+func notFoundAbsent(ctx context.Context, err error, td source.Table, side *sideListing) bool {
+	nfe, ok := errz.As[*driver.NotExistError](err)
+	if !ok {
+		return false
+	}
+	return notExistNamesTable(nfe, td) || side.absent(ctx)
+}
+
+// metaAbsent reports whether the table td, whose table metadata result is r,
+// is absent: it has no metadata, and either its not-found error names it (see
+// [notExistNamesTable]) or td's source's table names don't include it.
+func metaAbsent(ctx context.Context, r mdcache.TableMetaResult, td source.Table, side *sideListing) bool {
+	return r.Meta == nil && (notExistNamesTable(r.NotExist, td) || side.absent(ctx))
+}
+
+// notExistNamesTable reports whether nfe, a not-found error, says that the
+// table td itself doesn't exist: its name is td's name, exactly. Then td is
+// absent, and diff doesn't need td's source's table names to tell a missing
+// table from a listed table that can't be read. A not-found error isn't
+// necessarily for the queried table: querying a SQLite view whose underlying
+// table was dropped fails as not found too, and that error doesn't name the
+// view. A name that differs only in case doesn't match: the source's table
+// names decide that case. See [driver.NotExistError].
+func notExistNamesTable(nfe *driver.NotExistError, td source.Table) bool {
+	return nfe != nil && nfe.Name != "" && nfe.Name == td.Name
+}
+
 // errTableNoMeta returns the error for a table td whose table metadata wasn't
-// found, given what td's source metadata says about the table (side). For a
-// listed table, or a table whose source's table names couldn't be fetched,
-// the table can't be treated as absent: an error is returned. For a table that
-// is absent, nil is returned.
+// found, given the not-found error from reading it (nfe, which may be nil),
+// and what td's source metadata says about the table (side). If nfe names td,
+// the table is absent, and nil is returned without consulting side. Otherwise,
+// for a listed table, or a table whose source's table names couldn't be
+// fetched, the table can't be treated as absent: an error is returned. For a
+// table that is absent, nil is returned.
 //
-// The metadata cache reports a not-found error from reading a table's metadata
-// as no metadata. That error isn't necessarily for the table itself: reading
-// the metadata of a SQLite view whose underlying table was dropped fails as
-// not found too.
-func errTableNoMeta(ctx context.Context, td source.Table, side *sideListing) error {
+// The not-found error isn't necessarily for the table itself: reading the
+// metadata of a SQLite view whose underlying table was dropped fails as not
+// found too, and that error doesn't name the view.
+func errTableNoMeta(ctx context.Context, td source.Table, nfe *driver.NotExistError, side *sideListing) error {
+	if notExistNamesTable(nfe, td) {
+		return nil
+	}
 	l, listErr := side.get(ctx)
 	switch l {
 	case listingAbsent:

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -109,7 +110,7 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 }
 
 // execute executes the pipeline, writing results to recw.
-func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
+func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error) {
 	log := lg.FromContext(ctx)
 	log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
 
@@ -174,10 +175,12 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 		}
 		defer lg.WarnIfCloseError(log, lgm.CloseDB, db)
 
-		if conn, err = db.Conn(ctx); err != nil {
+		var sqlConn *sql.Conn
+		if sqlConn, err = db.Conn(ctx); err != nil {
 			return errw(err)
 		}
-		defer lg.WarnIfCloseError(log, lgm.CloseConn, conn.(*sql.Conn))
+		conn = sqlConn
+		defer func() { closeQueryConn(log, sqlConn, retErr) }()
 
 		for _, stmt := range p.qc.PreExecStmts {
 			if _, err = conn.ExecContext(ctx, stmt); err != nil {
@@ -207,6 +210,17 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 	}
 
 	return nil
+}
+
+// closeQueryConn closes conn, the connection that QuerySQL ran on, unless
+// queryErr contains a *RowsLeakedError. Then the query's rows were left open
+// on conn, and conn.Close would block forever, so conn isn't closed.
+func closeQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
+	if errz.Has[*RowsLeakedError](queryErr) {
+		log.Warn("Not closing connection: query left rows open")
+		return
+	}
+	lg.WarnIfCloseError(log, lgm.CloseConn, conn)
 }
 
 // executeTasks executes any tasks in pipeline.tasks.

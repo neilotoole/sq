@@ -2169,6 +2169,62 @@ func TestDiff_Table_MissingBothSides(t *testing.T) {
 	}
 }
 
+// TestDiff_Table_MissingOneSide_AllDrivers verifies, on every SQL driver,
+// that a table diff of a table and one that doesn't exist treats the missing
+// table as empty: the default diff (schema and row counts) reports
+// differences, with exit code 1, rather than failing. On DuckDB, SQL Server,
+// ClickHouse and Oracle, reading the metadata of the missing table used to
+// fail with an error that diff didn't recognize as not found. See #1568.
+func TestDiff_Table_MissingOneSide_AllDrivers(t *testing.T) {
+	for _, h := range sakila.SQLAll() {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+
+			ctx, cancel := context.WithTimeout(th.Context, time.Minute)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", src.Handle+"."+sakila.TblActor, src.Handle+".does_not_exist")
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err), "want differences (exit 1), got: %v", err)
+		})
+	}
+}
+
+// TestDiff_Source_TableMissingOneSide verifies that a source diff, whose
+// default includes each table's schema, treats a table that exists in only
+// one source as empty, and reports differences (exit 1). The overview of the
+// sources differs anyway, so the test also checks that the table's own diff
+// is in the output.
+func TestDiff_Source_TableMissingOneSide(t *testing.T) {
+	testCases := []struct {
+		name, src1, src2 string
+		tbl              string // the table that exists only in src1
+	}{
+		{name: "sqlite", src1: "@blobdb", src2: "@emptydb", tbl: "blobs"},
+		{name: "duckdb", src1: "@blobdb_duck", src2: "@emptydb_duck", tbl: "blobs"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src1, src2 := th.Source(tc.src1), th.Source(tc.src2)
+
+			ctx, cancel := context.WithTimeout(th.Context, time.Minute)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src1, *src2)
+			err := tr.Exec("diff", src1.Handle, src2.Handle)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err), "want differences (exit 1), got: %v", err)
+			require.Contains(t, tr.OutString(), "--- "+src1.Handle+"."+tc.tbl+"\n")
+		})
+	}
+}
+
 // TestDiff_Table_QueryableWithoutMeta verifies that a table data diff runs the
 // data queries even when neither side has table metadata, as long as the
 // relation can be queried. SQLite's sqlite_schema has no catalog entry of its

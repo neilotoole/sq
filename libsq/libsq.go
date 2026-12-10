@@ -12,6 +12,8 @@ package libsq
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -330,7 +332,11 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 //
 // Note that QuerySQL may return before recw has finished writing, thus the
 // caller may wish to wait for recw to complete.
-// The caller is responsible for closing grip (and db, if non-nil).
+// The caller is responsible for closing grip (and db, if non-nil). The
+// exception: if the returned error contains a *RowsLeakedError, the query's
+// rows were left open, and closing a *sql.Conn, or committing or rolling back
+// a *sql.Tx, would block forever. The caller must not close db then if it's
+// a *sql.Conn or *sql.Tx. Closing a *sql.DB is fine.
 //
 // See also: ExecSQL.
 func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
@@ -362,7 +368,36 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 	}
 
-	defer sqlz.CloseRows(log, rows)
+	// rowsLocked is true if rows.Scan panicked. database/sql's Rows.Scan holds
+	// a read lock on the rows while it scans, and releases it only when Scan
+	// returns. After a panic in Scan, the lock is still held, and rows.Close
+	// would block forever waiting for it. So the rows aren't closed: the query
+	// fails with an error instead of hanging, but the rows and their
+	// connection are never released. That only follows a driver bug, and sq
+	// usually exits right after a failed query.
+	var rowsLocked bool
+	defer func() {
+		if rowsLocked {
+			log.Warn("Not closing rows after panic in rows.Scan: connection leaked")
+			return
+		}
+		sqlz.CloseRows(log, rows)
+	}()
+
+	// guard runs step, a call into the database driver, and fails the query
+	// instead of crashing sq if step panics. See guardQueryStep.
+	guard := func(name string, step func() error) error {
+		return guardQueryStep(log, grip.Source().Handle, name, step)
+	}
+
+	// nextRow calls rows.Next, under guard.
+	nextRow := func() (hasNext bool, err error) {
+		err = guard("read row", func() error {
+			hasNext = rows.Next()
+			return nil
+		})
+		return hasNext, err
+	}
 
 	// This next part is a bit ugly.
 	//
@@ -394,7 +429,10 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		return errw(err)
 	}
 
-	hasNext := rows.Next()
+	hasNext, err := nextRow()
+	if err != nil {
+		return err
+	}
 	if rows.Err() != nil {
 		return errw(rows.Err())
 	}
@@ -421,14 +459,25 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 
 	// scanCurrent scans the current row into scanRow.
 	scanCurrent := func() error {
-		if scanErr := rows.Scan(scanRow...); scanErr != nil {
-			return errz.Wrapf(errw(scanErr), "query against %s", grip.Source().Handle)
+		var scanned bool
+		scanErr := guard("scan row", func() error {
+			rowsErr := rows.Scan(scanRow...)
+			scanned = true
+			if rowsErr != nil {
+				return errz.Wrapf(errw(rowsErr), "query against %s", grip.Source().Handle)
+			}
+			return nil
+		})
+		if !scanned {
+			// rows.Scan panicked, and left the rows locked. See rowsLocked.
+			rowsLocked = true
+			return errz.Err(&RowsLeakedError{err: scanErr})
 		}
-		return nil
+		return scanErr
 	}
 
-	// toRecord returns the row in scanRow as a Record.
-	toRecord := func() (record.Record, error) {
+	// convertRow returns the row in scanRow as a Record.
+	convertRow := func() (record.Record, error) {
 		// recFromScanRowFn returns a new Record with appropriate
 		// copies of scanRow's data, thus freeing up scanRow
 		// for reuse on the next call to rows.Scan.
@@ -444,6 +493,20 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 				i, recMeta[i].Name(), rec[i])
 		}
 
+		return rec, nil
+	}
+
+	// toRecord returns the row in scanRow as a Record. Every driver's row
+	// conversion runs here, so guard fails the query if it panics (gh1684).
+	toRecord := func() (rec record.Record, err error) {
+		err = guard("convert row", func() error {
+			var convErr error
+			rec, convErr = convertRow()
+			return convErr
+		})
+		if err != nil {
+			return nil, err
+		}
 		return rec, nil
 	}
 
@@ -512,7 +575,11 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		case recordCh <- rec:
 		}
 
-		if hasNext = rows.Next(); hasNext {
+		if hasNext, err = nextRow(); err != nil {
+			cancelFn()
+			return err
+		}
+		if hasNext {
 			if err = scanCurrent(); err != nil {
 				cancelFn()
 				return err
@@ -528,4 +595,75 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	return nil
+}
+
+// RowsLeakedError is the error QuerySQL returns when the database driver
+// panicked in rows.Scan, and QuerySQL left the rows open. The rows hold their
+// connection, which is never released. Closing a *sql.Conn, or committing or
+// rolling back a *sql.Tx, waits for the rows to be released, and so blocks
+// forever. Its message is that of the underlying error.
+type RowsLeakedError struct {
+	err error
+}
+
+// Error implements error.
+func (e *RowsLeakedError) Error() string {
+	return e.err.Error()
+}
+
+// Unwrap returns the underlying error.
+func (e *RowsLeakedError) Unwrap() error {
+	return e.err
+}
+
+// Format implements fmt.Formatter. For %+v, it formats the underlying error,
+// so that the output includes its stack trace, with the frames that panicked.
+// Other verbs format the message, as for any error.
+func (e *RowsLeakedError) Format(s fmt.State, verb rune) {
+	if verb == 'v' && s.Flag('+') {
+		if f, ok := e.err.(fmt.Formatter); ok {
+			f.Format(s, verb)
+			return
+		}
+	}
+	_, _ = fmt.Fprintf(s, fmt.FormatString(s, verb), e.Error())
+}
+
+// guardQueryStep runs step, which calls into the database driver: rows.Next,
+// rows.Scan, or the driver's row conversion. If step panics, guardQueryStep
+// returns an error naming the source and the step, and the query fails
+// instead of crashing sq. A driver can panic on a value it can't handle
+// (gh1684, gh1750). After a panic in rows.Scan, the caller must not close
+// the rows: see QuerySQL.
+func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (err error) {
+	var finished bool
+	defer func() {
+		if finished {
+			return
+		}
+
+		// The recovered value is nil for panic(nil) under
+		// GODEBUG=panicnil=1. The step didn't finish all the same, so it's
+		// still an error: a nil error could read as success, such as a nil
+		// record that reads as the end of the results. The value is also nil
+		// for runtime.Goexit, but then the goroutine exits after this func
+		// anyway, and only the log line has an effect.
+		r := recover()
+
+		// The panic value is formatted, not wrapped. A wrapped value can
+		// mislead: a panic with context.Canceled would read as a canceled
+		// query. The error's stack trace still includes the frames that
+		// panicked, because this deferred func runs on top of them.
+		if r == nil {
+			err = errz.Errorf("query against %s: %s: did not finish", handle, name)
+			log.Error("Query step did not finish", lga.Err, err)
+			return
+		}
+		err = errz.Errorf("query against %s: %s: panic: %v", handle, name, r)
+		log.Error("Recovered from panic in query step", lga.Err, err)
+	}()
+
+	err = step()
+	finished = true
+	return err
 }
