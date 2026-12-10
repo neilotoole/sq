@@ -50,7 +50,7 @@ on:
       rqlite: { description: "rqlite selectors (comma-sep; blank=skip)", type: string, default: "" }
 
 env:
-  BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
+  BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_math_functions"
   # Single source of truth for the sakiladb registry. GHCR isn't subject to
   # Docker Hub's anonymous pull rate limits (easily tripped from shared runner
   # IPs) and mirrors the same images with identical digests. build-db-matrix.sh
