@@ -9,16 +9,15 @@ FROM oven/bun:1.4.5 AS bun
 FROM mcr.microsoft.com/devcontainers/go:2-1.27-trixie
 
 # Java runs the ANTLR tool behind `make gen`, and shellcheck is part of
-# `make lint`. The Makefile builds SQLite with the sqlite_icu tag, which needs
-# the ICU headers. The base image already has gcc (cgo, for SQLite and DuckDB),
-# git, jq and make.
+# `make lint`. The base image already has gcc (cgo, for SQLite and DuckDB), git,
+# jq and make.
 #
 # The base image also ships Sequoia's sq (an OpenPGP tool), which would answer
 # to `sq` until `make install` puts this repo's sq ahead of it on the PATH.
 # Nothing needs it: dpkg-dev only suggests it, and apt verifies signatures
 # with the separate sqv package.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends default-jre-headless libicu-dev shellcheck \
+  && apt-get install -y --no-install-recommends default-jre-headless shellcheck \
   && apt-get purge -y sq \
   && rm -rf /var/lib/apt/lists/*
 

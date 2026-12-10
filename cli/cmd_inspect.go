@@ -139,6 +139,10 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	cmd.Flags().String(flag.ActiveSchema, "", flag.ActiveSchemaUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ActiveSchema,
 		activeSchemaCompleter{getActiveSourceViaArgs}.complete))
+
+	// The driver flag can be used if data is piped to sq over stdin.
+	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 
 	cmd.Flags().StringP(flag.FileOutput, flag.FileOutputShort, "", flag.FileOutputUsage)
