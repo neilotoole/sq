@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/neilotoole/streamcache"
@@ -67,11 +68,14 @@ Contrast with http.request.timeout.`,
 //     completed download is re-served from its stream here, and (because the
 //     stream lingers) cachedBackingSourceForFile conservatively treats src as
 //     still downloading.
-//   - Otherwise a downloader is consulted. If checkFresh is false and the file
-//     is already cached on disk, that path is returned (but is not added to
+//   - Otherwise a downloader is consulted, under the download lock (see
+//     downloadLockAcquire). If checkFresh is false and the file is already
+//     cached on disk, that path is returned (but is not added to
 //     downloadedFiles). Otherwise the downloader either returns an
 //     already-cached file path (which is added to downloadedFiles) or starts a
-//     new download, whose stream is added to Files.streams and returned.
+//     new download, whose stream is added to Files.streams and returned. The
+//     download lock is held until the download completes (see
+//     unlockWhenFilled).
 //
 // REVISIT: look into use of checkFresh?
 func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, checkFresh bool) (dlFile string,
@@ -92,6 +96,18 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		// can ignore checkFresh here.
 		return "", dlStream, nil
 	}
+
+	unlock, err := fs.downloadLockAcquire(ctx, src)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() {
+		if dlStream != nil {
+			fs.unlockWhenFilled(dlStream, unlock)
+			return
+		}
+		unlock()
+	}()
 
 	dldr, err := fs.downloaderFor(ctx, src)
 	if err != nil {
@@ -126,6 +142,39 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 	}
 }
 
+// downloadLockAcquire acquires the cache lock of the download dir in src's
+// cache dir, exclusive, honoring [OptCacheLockTimeout]. It's held while the
+// downloader reads or writes the download dir, and for as long as a
+// download is in progress, so that clearing the cache doesn't delete a
+// download in another sq process while it's written, and so that two sq
+// processes don't write the same download at once. The download dir has a
+// lock of its own, rather than sharing the lock of src's cache dir, because
+// an ingest of src, which holds that lock exclusive, can start while the
+// download is still in progress. The caller must invoke the returned unlock
+// func.
+func (fs *Files) downloadLockAcquire(ctx context.Context, src *source.Source) (unlock func(), err error) {
+	cacheDir, err := fs.CacheDirFor(src)
+	if err != nil {
+		return nil, err
+	}
+	return cacheDirLockAcquire(ctx, filepath.Join(cacheDir, downloadDirName), src.Handle+": download", false)
+}
+
+// unlockWhenFilled invokes unlock, which releases the download lock (see
+// downloadLockAcquire), once stream's download completes or fails, or when
+// fs is closed, whichever happens first.
+func (fs *Files) unlockWhenFilled(stream *streamcache.Stream, unlock func()) {
+	unlock = sync.OnceFunc(unlock)
+	fs.downloadUnlocks = append(fs.downloadUnlocks, unlock)
+	go func() {
+		select {
+		case <-stream.Filled():
+		case <-fs.closed:
+		}
+		unlock()
+	}()
+}
+
 // downloadPaths returns the paths for src's download cache dir and
 // cache body file. It is not guaranteed that the returned paths exist.
 func (fs *Files) downloadPaths(src *source.Source) (dlDir, dlFile string, err error) {
@@ -138,7 +187,7 @@ func (fs *Files) downloadPaths(src *source.Source) (dlDir, dlFile string, err er
 	// Note: we depend on internal knowledge of the downloader impl here,
 	// which is not great. It might be better to implement a function
 	// in pkg downloader.
-	dlDir = filepath.Join(cacheDir, "download", checksum.Sum([]byte(src.Location)))
+	dlDir = filepath.Join(cacheDir, downloadDirName, checksum.Sum([]byte(src.Location)))
 	dlFile = filepath.Join(dlDir, "main", "body")
 	return dlDir, dlFile, nil
 }

@@ -67,8 +67,15 @@ type Files struct {
 	// call to check the freshness of an already downloaded file).
 	downloadedFiles map[string]string
 
+	// closed is closed by Close.
+	closed chan struct{}
+
 	// cfgLockFn is the lock func for sq's config.
 	cfgLockFn lockfile.LockFunc
+
+	// downloadUnlocks holds the funcs that release the download locks of
+	// downloads in progress (see unlockWhenFilled). Close invokes them.
+	downloadUnlocks []func()
 
 	cacheDir string
 	tempDir  string
@@ -125,6 +132,7 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		downloaders:     map[string]*downloader.Downloader{},
 		downloadedFiles: map[string]string{},
 		streams:         map[string]*streamcache.Stream{},
+		closed:          make(chan struct{}),
 	}
 
 	var err error
@@ -192,6 +200,12 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 
 		// Finally, we turn to the downloader.
 		defer fs.mu.Unlock()
+		var unlock func()
+		if unlock, err = fs.downloadLockAcquire(ctx, src); err != nil {
+			return 0, err
+		}
+		defer unlock()
+
 		var dl *downloader.Downloader
 		if dl, err = fs.downloaderFor(ctx, src); err != nil {
 			return 0, err
@@ -398,6 +412,18 @@ func (fs *Files) Close() error {
 				err = errz.Append(err, c.Close())
 			}
 		}
+	}
+
+	// The download streams' sources are closed, so the downloads are over:
+	// release their download locks.
+	for _, unlock := range fs.downloadUnlocks {
+		unlock()
+	}
+	fs.downloadUnlocks = nil
+	select {
+	case <-fs.closed:
+	default:
+		close(fs.closed)
 	}
 
 	err = errz.Append(err, fs.fileBufs.Close())

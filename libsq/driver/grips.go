@@ -315,7 +315,7 @@ func (gs *Grips) OpenEphemeral(ctx context.Context) (Grip, error) {
 }
 
 // openNewCacheGrip opens a new, empty cache DB in cacheDir, the cache dir
-// for src that the caller has locked.
+// for src that the caller has locked exclusive.
 func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source, cacheDir string) (grip Grip,
 	cleanFn func() error, err error,
 ) {
@@ -358,50 +358,60 @@ func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source, cache
 }
 
 // OpenIngest implements driver.GripOpenIngester. It opens a Grip, ingesting
-// the source's data into the Grip. If allowCache is true, the ingest cache DB
-// is used if possible. If allowCache is false, any existing ingest cache DB
-// is not utilized, and is overwritten by the ingestion process.
+// the source's data into the Grip. If allowCache is true, the source's ingest
+// cache DB is used if it's valid, and otherwise the source is ingested into
+// it. If allowCache is false, or src is stdin, the source is ingested into a
+// private cache DB (see files.Files.PrivateCacheDir), which is removed when
+// the Grip is closed, and the ingest cache DB is left alone.
+//
+// The returned Grip holds the cache lock of its cache DB's dir until it's
+// closed: shared for the ingest cache DB, so that other sq processes can read
+// the cache DB too, but can't clear or rewrite it; and exclusive for a
+// private cache DB, which no other process uses. Writing the ingest cache DB
+// needs the lock exclusive, so it waits, up to files.OptCacheLockTimeout,
+// for other processes to close the cache DB, and fails if this process has
+// it open.
 func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache bool,
 	ingestFn func(ctx context.Context, dest Grip) error,
 ) (Grip, error) {
 	log := lg.FromContext(ctx).With(lga.Handle, src.Handle)
 	ctx = lg.NewContext(ctx, log)
 
-	// The cache dir is computed once, and passed along: for stdin, each
-	// call to CacheDirFor returns a new dir, and the ingest must write the
-	// cache DB into the dir that it locked.
-	cacheDir, err := gs.files.CacheDirFor(src)
-	if err != nil {
-		return nil, err
-	}
-
-	unlock, err := gs.files.CacheLockAcquireDir(ctx, cacheDir, src.Handle)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-
 	if !allowCache || src.Handle == source.StdinHandle {
 		// Note that we can never cache stdin, because it's a stream
 		// that is effectively unique each time.
-		return gs.openIngestGripNoCache(ctx, src, cacheDir, ingestFn)
+		return gs.openIngestGripNoCache(ctx, src, ingestFn)
 	}
 
-	return gs.openIngestGripCache(ctx, src, cacheDir, ingestFn)
+	return gs.openIngestGripCache(ctx, src, ingestFn)
 }
 
-func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source, cacheDir string,
+// openIngestGripNoCache ingests src into a private cache DB, which is removed
+// when the returned Grip is closed.
+func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 	ingestFn func(ctx context.Context, destGrip Grip) error,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
 
-	// openNewCacheGrip clears any existing ingest cache in cacheDir (but
-	// doesn't delete any downloads). Note that we have already acquired
-	// the cache lock at this point.
-	impl, cleanFn, err := gs.openNewCacheGrip(ctx, src, cacheDir)
+	// Hold the private dir's lock until the grip is closed, so that clearing
+	// the cache doesn't delete the cache DB while it's open. Cleanup runs in
+	// reverse order: the cache DB is removed, then the lock is released,
+	// and then the emptied dir is removed.
+	cacheDir := gs.files.PrivateCacheDir()
+	unlock, err := gs.files.CacheLockAcquireDir(ctx, cacheDir, src.Handle)
 	if err != nil {
 		return nil, err
 	}
+	clnup := cleanup.New().
+		Add(func() { _ = os.Remove(cacheDir) }).
+		Add(unlock)
+
+	impl, cleanFn, err := gs.openNewCacheGrip(ctx, src, cacheDir)
+	if err != nil {
+		lg.WarnIfFuncError(log, lga.Cleanup, clnup.Run)
+		return nil, err
+	}
+	clnup.AddE(cleanFn)
 
 	start := time.Now()
 	err = ingestFn(ctx, impl)
@@ -414,7 +424,7 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source, 
 			lga.Elapsed, elapsed, lga.Err, err,
 		)
 		lg.WarnIfCloseError(log, lgm.CloseDB, impl)
-		lg.WarnIfFuncError(log, "Remove cache DB after failed ingest", cleanFn)
+		lg.WarnIfFuncError(log, "Remove cache DB after failed ingest", clnup.Run)
 		return nil, err
 	}
 
@@ -422,7 +432,7 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source, 
 	// cache db on close.
 	g := &cleanOnCloseGrip{
 		Grip:  impl,
-		clnup: cleanup.New().AddE(cleanFn),
+		clnup: clnup,
 	}
 
 	log.Info("Ingest completed",
@@ -431,14 +441,49 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source, 
 	return g, nil
 }
 
-func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source, cacheDir string,
+// openIngestGripCache opens src's ingest cache DB if it's valid, and
+// otherwise ingests src into it.
+func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 	ingestFn func(ctx context.Context, destGrip Grip) error,
 ) (Grip, error) {
 	log := lg.FromContext(ctx)
 
-	var impl Grip
-	var foundCached bool
-	var err error
+	cacheDir, err := gs.files.CacheDirFor(src)
+	if err != nil {
+		return nil, err
+	}
+
+	// Look for a valid cache DB with the lock held shared: if there is one,
+	// other sq processes can go on reading it too.
+	runlock, err := gs.files.CacheRLockAcquireDir(ctx, cacheDir, src.Handle)
+	if err != nil {
+		return nil, err
+	}
+	impl, foundCached, err := gs.openCachedGripFor(ctx, src)
+	if err != nil {
+		runlock()
+		return nil, err
+	}
+	if foundCached {
+		log.Info(
+			"Ingest cache HIT: found cached ingest DB",
+			lga.Src, src, "cached", impl.Source(),
+		)
+		return &cleanOnCloseGrip{Grip: impl, clnup: cleanup.New().Add(runlock)}, nil
+	}
+	runlock()
+
+	// Writing the cache DB needs the lock exclusive. When this func returns,
+	// the exclusive hold is released, and the lock is downgraded to the
+	// shared hold that the returned grip keeps (see readLockOnClose).
+	unlock, err := gs.files.CacheLockAcquireDir(ctx, cacheDir, src.Handle)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	// Another process may have ingested src while this one waited for the
+	// lock.
 	if impl, foundCached, err = gs.openCachedGripFor(ctx, src); err != nil {
 		return nil, err
 	}
@@ -447,7 +492,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source, ca
 			"Ingest cache HIT: found cached ingest DB",
 			lga.Src, src, "cached", impl.Source(),
 		)
-		return impl, nil
+		return gs.readLockOnClose(ctx, impl, cacheDir, src.Handle)
 	}
 
 	log.Info("Ingest cache MISS: no cache for source", lga.Src, src)
@@ -479,7 +524,22 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source, ca
 		return nil, err
 	}
 
-	return impl, nil
+	return gs.readLockOnClose(ctx, impl, cacheDir, src.Handle)
+}
+
+// readLockOnClose acquires the cache lock of cacheDir shared, and returns
+// grip, a grip on the cache DB in cacheDir, wrapped to release the lock when
+// it's closed. The caller holds the lock exclusive, so the shared lock is
+// acquired at once, and when the caller releases its exclusive hold, the lock
+// is downgraded to shared, with no other process able to take it in between.
+// If the lock can't be acquired, grip is closed.
+func (gs *Grips) readLockOnClose(ctx context.Context, grip Grip, cacheDir, handle string) (Grip, error) {
+	runlock, err := gs.files.CacheRLockAcquireDir(ctx, cacheDir, handle)
+	if err != nil {
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseDB, grip)
+		return nil, err
+	}
+	return &cleanOnCloseGrip{Grip: grip, clnup: cleanup.New().Add(runlock)}, nil
 }
 
 // openCachedGripFor returns the cached backing grip for src.
