@@ -21,8 +21,9 @@ sends the statement to the warehouse as is, DDL and DML included.
   `insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been created by this command]: <cause>`.
   An unconfirmed batch may or may not be in the table. `sq` deletes nothing after a failure.
 - **Batches:** up to 10,000 values (rows times columns), split further to stay under the
-  warehouse's 1,048,576-character limit on a statement's parameters. One row over the limit fails
-  with `row <n> exceeds the server's parameter size limit`.
+  warehouse's 1,048,576-character limit on a statement's parameters. A single row too large for
+  one statement fails before `sq` sends it, with `row <n> exceeds the server's parameter size
+  limit`.
 - **Tables `--insert` creates** are typed by kind: `text`, `time`, `uuid`, `null` and `unknown` as
   `STRING`; `int` `BIGINT`; `float` `DOUBLE`; `decimal` `DECIMAL(38,9)`; `bool` `BOOLEAN`;
   `datetime` `TIMESTAMP_NTZ`; `date` `DATE`; `bytes` `BINARY`. No constraints, defaults, table

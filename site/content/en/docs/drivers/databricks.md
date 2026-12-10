@@ -216,7 +216,7 @@ table.
 
 A batch holds up to 10,000 values (rows times columns), and fewer when the values are large: the
 warehouse limits the combined size of a statement's parameters to 1,048,576 characters. A single
-row over that limit fails before `sq` sends it:
+row too large for one statement fails before `sq` sends it:
 
 ```shell
 $ sq sql --src @sakila_dbx --insert @sakila_dbx.big "SELECT 1 AS id, repeat('x', 1100000) AS s"
@@ -256,9 +256,10 @@ actor_copy  table  3     4     actor_id     bigint
                                last_update  timestamp_ntz
 ```
 
-The table has no constraints, column defaults or table properties. In particular, it has no
-[column mapping](https://docs.databricks.com/aws/en/delta/column-mapping), which Databricks
-needs to rename a column:
+`sq` sets no constraints, column defaults or table properties on a table it creates. In
+particular, the table has no
+[column mapping](https://docs.databricks.com/aws/en/delta/column-mapping), which Databricks needs
+to rename a column:
 
 ```shell
 $ sq sql --src @sakila_dbx 'ALTER TABLE actor_copy RENAME COLUMN first_name TO given_name'

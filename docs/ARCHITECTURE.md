@@ -818,12 +818,14 @@ Notes on the gaps that table papers over:
   scanning reads the column as an integer.
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
 - **No native `UUID`.** SQLite and rqlite declare the column `UUID TEXT` (TEXT affinity, with
-  `COLLATE NOCASE`); MySQL uses `CHAR(36)`; Oracle uses `VARCHAR2(36)`; Databricks uses `STRING`. MariaDB has a native
-  `UUID` type, but sq doesn't use it when creating a table: it uses `CHAR(36)`, as for MySQL.
+  `COLLATE NOCASE`); MySQL uses `CHAR(36)`; Oracle uses `VARCHAR2(36)`; Databricks uses `STRING`.
+  MariaDB has a native `UUID` type, but sq doesn't use it when creating a table: it uses
+  `CHAR(36)`, as for MySQL.
 - **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB,
-  ClickHouse, Oracle and Databricks fall back to their text type; PostgreSQL and SQL Server map `Unknown` to
-  text but panic on `Null`; MySQL panics on both. A driver only meets `Null` or `Unknown` here if
-  an earlier stage failed to resolve a column's kind, so the panic is a deliberate assertion.
+  ClickHouse, Oracle and Databricks fall back to their text type; PostgreSQL and SQL Server map
+  `Unknown` to text but panic on `Null`; MySQL panics on both. A driver only meets `Null` or
+  `Unknown` here if an earlier stage failed to resolve a column's kind, so the panic is a
+  deliberate assertion.
 - **Oracle `NUMBER`** is ambiguous on the wire: a computed `NUMBER` carries no precision or scale,
   so `kindFromDBTypeName` cannot tell an integer from a fractional value and returns
   `kind.Decimal`. See `kindFromOracleNumber` and
