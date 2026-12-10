@@ -313,6 +313,9 @@ available in the source.
 
 ![sq inspect source schemata pg yaml](sq_inspect_source_schemata_yaml.png)
 
+For what each field in the `--json` and `--yaml` output means, see the
+[schema output reference](/docs/inspect/schema).
+
 To list the schemas in a specific catalog, supply `CATALOG.` to the
 [`--src.schema`](/docs/source#source-override) flag:
 
