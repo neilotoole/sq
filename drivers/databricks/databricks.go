@@ -65,10 +65,14 @@ type driveri struct {
 	log *slog.Logger
 }
 
-// ConnParams implements driver.SQLDriver. Completion of connection params
-// isn't supported yet, so it returns an empty map.
+// ConnParams implements driver.SQLDriver. It returns the allowlisted
+// location params, with the values completion offers for the boolean ones.
 func (d *driveri) ConnParams() map[string][]string {
-	return map[string][]string{}
+	params := make(map[string][]string, len(allowedParams))
+	for k := range allowedParams {
+		params[k] = paramValues[k]
+	}
+	return params
 }
 
 // LocationShape implements driver.SQLDriver.
@@ -77,9 +81,11 @@ func (d *driveri) LocationShape() driver.LocationShape {
 		Type:    Type,
 		Schemes: []string{"databricks"},
 		Segments: []driver.Segment{
-			{Kind: driver.SegCredentials},
+			// Credentials are optional: sq add -p fills them in.
+			{Kind: driver.SegCredentials, Optional: true},
 			{Kind: driver.SegAuthority},
-			{Kind: driver.SegPathName, Optional: true, Placeholder: "sql/1.0/warehouses/id"},
+			// The HTTP path is required.
+			{Kind: driver.SegPathName, Placeholder: "sql/1.0/warehouses/id"},
 			{Kind: driver.SegConnParams, Optional: true},
 		},
 	}

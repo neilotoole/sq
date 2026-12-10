@@ -356,6 +356,30 @@ func TestSuggestHandle(t *testing.T) {
 	}
 }
 
+func TestSuggestHandle_Databricks(t *testing.T) {
+	const base = "databricks://token:dapiFAKE@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/abc"
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: base + "?catalog=cat1&schema=sakila", want: "@cat1"},
+		{loc: base, want: "@dbc_1a2b3c4d_5e6f"},
+		{loc: base + "?schema=sakila", want: "@dbc_1a2b3c4d_5e6f"},
+		{loc: "databricks://localhost:443/sql/1.0/warehouses/abc", want: "@localhost"},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.want), func(t *testing.T) {
+			got, err := source.SuggestHandle(&source.Collection{}, drivertype.None, tc.loc)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+
+			got, err = source.SuggestHandle(&source.Collection{}, drivertype.Databricks, tc.loc)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestIsValidHandle(t *testing.T) {
 	testCases := []struct {
 		in    string

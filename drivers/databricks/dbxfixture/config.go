@@ -74,7 +74,9 @@ type Config struct {
 	// /sql/1.0/warehouses/abc123.
 	HTTPPath string
 
-	// WarehouseID is the last segment of HTTPPath.
+	// WarehouseID is the last segment of HTTPPath, without the encoded
+	// "?o=<workspace-id>" routing suffix, if any, that sq add writes into
+	// the path.
 	WarehouseID string
 
 	// Catalog is the catalog named by the location's catalog query
@@ -131,7 +133,12 @@ func ParseLocation(loc string) (*Config, error) {
 		(segs[2] != "warehouses" && segs[2] != "endpoints") || segs[3] == "" {
 		return nil, invalid("path must be /sql/1.0/warehouses/<id>")
 	}
-	c.WarehouseID = segs[3]
+	// The decoded path carries the routing suffix as "?o=<workspace-id>";
+	// the REST API takes the bare warehouse ID.
+	c.WarehouseID, _, _ = strings.Cut(segs[3], "?o=")
+	if c.WarehouseID == "" {
+		return nil, invalid("path must be /sql/1.0/warehouses/<id>")
+	}
 
 	// URL.Query silently drops malformed pairs, which would turn a mistyped
 	// pinned catalog into a per-run catalog.

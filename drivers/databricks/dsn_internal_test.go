@@ -179,3 +179,37 @@ func TestValidateSource_Placeholders(t *testing.T) {
 	require.NoError(t, validate(base+"?catalog=c"))
 	require.Error(t, validate(base+"?accessToken=SENTINEL"))
 }
+
+// TestBuildDSN_ORouting verifies that the encoded ?o= routing suffix in the
+// location's path survives buildDSN, and that the driver's endpoint URL,
+// built as databricks-sql-go builds it (the DSN's decoded path appended to
+// the host and port), carries "o" as a query parameter.
+func TestBuildDSN_ORouting(t *testing.T) {
+	dsn, err := buildDSN(base+"%3Fo%3D7474651956624955?catalog=c", "", "")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(dsn,
+		"token:"+pat+"@h.cloud.databricks.com:443/sql/1.0/warehouses/abc%3Fo%3D7474651956624955?"), dsn)
+
+	u, err := url.Parse("https://" + dsn)
+	require.NoError(t, err)
+	endpoint, err := url.Parse("https://" + u.Hostname() + ":" + u.Port() + u.Path)
+	require.NoError(t, err)
+	require.Equal(t, "/sql/1.0/warehouses/abc", endpoint.Path)
+	require.Equal(t, "7474651956624955", endpoint.Query().Get("o"))
+}
+
+// TestConnParams verifies that completion offers exactly the allowlisted
+// parameters.
+func TestConnParams(t *testing.T) {
+	params := (&driveri{}).ConnParams()
+	require.Len(t, params, len(allowedParams))
+	for k, vals := range params {
+		validate, ok := allowedParams[k]
+		require.True(t, ok, k)
+		for _, v := range vals {
+			require.True(t, validate(v), "%s=%s", k, v)
+		}
+	}
+	require.Equal(t, []string{"true"}, params["ansi_mode"])
+	require.Equal(t, []string{"true", "false"}, params["useCloudFetch"])
+}

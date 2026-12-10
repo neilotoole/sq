@@ -807,10 +807,13 @@ func redactRaw(loc string, sentinels []string) string {
 	case strings.HasPrefix(loc, "/"),
 		strings.HasPrefix(loc, "sqlite3://"),
 		strings.HasPrefix(loc, "duckdb://"):
-		// File-style locations have no userinfo password to mask, but
-		// may carry secret-bearing query params (e.g. sqlite3's
-		// "?_auth_pass=..."), masked below.
-		redacted = loc
+		// File-style locations have no userinfo, but a "user:password@"
+		// in the path is masked: it is likely a DSN that was mistaken for
+		// a relative file path and absolutized, such as
+		// "/home/alice/token:<PAT>@host/...". They may also carry
+		// secret-bearing query params (e.g. sqlite3's "?_auth_pass=..."),
+		// masked below.
+		redacted = maskSpans(loc, redactRawUserinfoSpans(loc))
 	case strings.HasPrefix(loc, "http://"), strings.HasPrefix(loc, "https://"):
 		u, err := url.ParseRequestURI(loc)
 		if err != nil {

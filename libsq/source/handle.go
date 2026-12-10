@@ -217,7 +217,15 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	// and thus we would still need ext.
 	_ = ext
 
-	return finalizeSuggestedHandle(coll, locFields.Name), nil
+	name := locFields.Name
+	if typ == drivertype.Databricks && name == "" {
+		// A Databricks location's name is its catalog param. Without one,
+		// use the first label of the workspace host, for example "dbc-1a2b"
+		// for "dbc-1a2b.cloud.databricks.com".
+		name, _, _ = strings.Cut(locFields.Hostname, ".")
+	}
+
+	return finalizeSuggestedHandle(coll, name), nil
 }
 
 // finalizeSuggestedHandle takes a raw name and produces the final

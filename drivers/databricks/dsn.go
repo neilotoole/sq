@@ -74,6 +74,17 @@ var allowedParams = map[string]paramValidator{
 	"query_tags":        validAny,
 }
 
+// paramValues are the values shell completion offers for the allowlisted
+// params that take a fixed set of values.
+var paramValues = map[string][]string{
+	"useCloudFetch":            {"true", "false"},
+	"enableTelemetry":          {"false", "true"},
+	"useArrowNativeDecimal":    {"true", "false"},
+	"enableMetricViewMetadata": {"true", "false"},
+	"ansi_mode":                {"true"},
+	"use_cached_result":        {"true", "false"},
+}
+
 // authParams are the driver's other auth keys. Only PAT auth is supported.
 var authParams = map[string]struct{}{
 	"authType":     {},

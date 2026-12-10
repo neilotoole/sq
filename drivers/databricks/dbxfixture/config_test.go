@@ -254,3 +254,17 @@ func TestClientPort(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "https://[::1]:443", newClient(cfg, nil).baseURL)
 }
+
+// TestParseLocation_OSuffix verifies that the encoded ?o= routing suffix,
+// which sq add writes into the HTTP path, is stripped from the warehouse ID,
+// and kept in the driver DSN.
+func TestParseLocation_OSuffix(t *testing.T) {
+	cfg, err := ParseLocation(testLoc + "%3Fo%3D7474651956624955?catalog=sq_test_dev_a")
+	require.NoError(t, err)
+	require.Equal(t, "abc123", cfg.WarehouseID)
+	require.Equal(t, "sq_test_dev_a", cfg.Catalog)
+
+	dsn := cfg.DriverDSN("sq_test_run_x", Schema)
+	require.True(t, strings.HasPrefix(dsn,
+		"token:"+testToken+"@"+testHost+":443/sql/1.0/warehouses/abc123%3Fo%3D7474651956624955?"), dsn)
+}

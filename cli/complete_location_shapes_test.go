@@ -133,3 +133,24 @@ func TestDriverShape_Rqlite(t *testing.T) {
 	require.Equal(t, driver.SegAuthority, shape.Segments[1].Kind)
 	require.Equal(t, driver.SegConnParams, shape.Segments[2].Kind)
 }
+
+func TestDriverShape_Databricks(t *testing.T) {
+	th := testh.New(t)
+	drvr, err := th.Registry().SQLDriverFor(drivertype.Databricks)
+	require.NoError(t, err)
+	shape := drvr.LocationShape()
+	require.NoError(t, shape.Validate())
+	require.Equal(t, drivertype.Databricks, shape.Type)
+	require.Equal(t, []string{"databricks"}, shape.Schemes)
+	require.Len(t, shape.Segments, 4)
+	require.Equal(t, driver.SegCredentials, shape.Segments[0].Kind)
+	require.True(t, shape.Segments[0].Optional) // no credentials, for -p
+	require.Equal(t, driver.SegAuthority, shape.Segments[1].Kind)
+	require.False(t, shape.Segments[1].Optional)
+	require.Equal(t, driver.SegPathName, shape.Segments[2].Kind)
+	require.False(t, shape.Segments[2].Optional) // the HTTP path is required
+	require.Equal(t, "sql/1.0/warehouses/id", shape.Segments[2].Placeholder)
+	require.Equal(t, driver.SegConnParams, shape.Segments[3].Kind)
+	require.True(t, shape.Segments[3].Optional)
+	require.NotEmpty(t, drvr.ConnParams())
+}
