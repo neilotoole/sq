@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 env:
-  BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
+  BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
 
 jobs:
   fuzz:

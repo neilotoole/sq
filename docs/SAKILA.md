@@ -101,6 +101,10 @@ scripts, so they never drift.
 | oracle     | `SQ_TEST_SRC__SAKILA_OR`    | 1521 | latest, 23, 21                                |
 | rqlite     | `SQ_TEST_SRC__SAKILA_RQ`    | 4001 | latest, 10                                    |
 
+When you change the tags, update the supported-versions table on the sq.io
+[drivers page](../site/content/en/docs/drivers/_index.md) to match. That table gives the database
+version behind each tag (for example, `postgres:9` is 9.6 and `mysql:8` is 8.4), not the tag.
+
 The `mariadb` tags are MariaDB 12.x, 11.8 and 10.11. Its image listens on 3306 like `mysql`'s,
 and is published on host port 3307 (`container_port` in the manifest), so both can run at once.
 
@@ -163,6 +167,47 @@ or on demand). See
 [`db-scheduled.yml`](../.github/workflows/db-scheduled.yml),
 [`db-pr.yml`](../.github/workflows/db-pr.yml), and `main.yml`'s `db-release` job consume
 [`.github/sakila-db.json`](../.github/sakila-db.json).
+
+## Databricks
+
+Databricks is hosted only, so there is no `sakiladb/databricks` image. Instead,
+[`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture) builds a private copy of Sakila
+in a Databricks workspace, through the Statement Execution and Unity Catalog REST APIs. It never
+uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it is tested against.
+
+- **Opt-in:** set `SQ_TEST_SRC__SAKILA_DBX` to sq's Databricks location, for example
+  `databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`. Unset or blank, the Databricks
+  tests skip; set but malformed, they fail, without printing the token. Run them with
+  `go test -count=1 ./drivers/databricks/...`: a cached result never contacts the workspace.
+- **One copy per `go test` invocation:** the first test process that needs Sakila builds catalog
+  `sq_test_run_<host>_<runid>`, schema `sakila`; the invocation's other processes reuse it. A build
+  takes about 15 to 40 seconds. A run catalog whose build fails stays marked as building, so the
+  invocation's other processes fail fast on it. Run catalogs older than the sweep's age threshold
+  are deleted by later runs.
+- **Pinned copies:** add `?catalog=sq_test_dev_<name>` to the location to build a copy once and
+  reuse it across runs. Pin locally; CI never pins (its explicit `?catalog=` names a run catalog,
+  `sq_test_run_gh<run_id>_<run_attempt>`), so between them both paths are exercised. Every unpinned
+  run builds a new copy, and a dropped copy's tables still count against the workspace's table quota
+  until Databricks purges them (after 7 days by default). Free Edition allows 500 tables, about 21
+  copies a week. Pinned copies are never rebuilt or swept automatically. If the Sakila SQL changes,
+  or a change to the build logic bumps the fixture's version, the copy's hash no longer matches and
+  the tests fail, naming both hashes. Reset a copy with
+  `go run ./drivers/databricks/dbxfixture/cmd/dbxfixture drop <catalog>`; the next run rebuilds
+  it. The `sq_test_run_` prefix is reserved for run catalogs.
+- **Ownership:** the fixture only touches catalogs named `sq_test_*` whose comment carries its
+  marker (`sq test fixture: building since=<unix>` or `complete sha256=<hash>`).
+- **Reference:** the Databricks Sakila follows sq's MySQL Sakila (`sakiladb/mysql`). The schema
+  files are ported by hand (unsigned integers map to the smallest signed type that holds them,
+  `year` to `INT`, `TIMESTAMP_NTZ` for timestamps, `special_features` as `ARRAY<STRING>`, no
+  indexes or defaults). The data file is generated from MySQL by
+  `go run ./drivers/databricks/dbxfixture/sakila/gen` (with `SQ_TEST_SRC__SAKILA_MY` set) and
+  committed; it is byte-identical on regeneration.
+- **Parity:** `drivers/databricks/dbxfixture/parity_test.go` compares the fixture with MySQL,
+  column by column, row by row and view by view. It needs both envars, so it runs locally, not
+  in CI. The generator and the parity tests use only the MySQL location's user, password, host
+  and database, so they reject a location with a query string.
+
+See [CI.md](./CI.md#databricks) for the workflow.
 
 ## Regenerating embedded fixtures
 

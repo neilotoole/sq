@@ -106,7 +106,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		MaxBatchValues: 1000,
 		Ops:            dialect.DefaultOps(),
 		Joins:          jointype.All(),
-		Catalog:        false, // Oracle uses schemas only
+		Catalog:        false, // SQL names can't be catalog-qualified; see CurrentCatalog
 		// BOOLEAN is emulated as NUMBER(1,0); drivers typically scan as integer.
 		IntBool: true,
 	}
@@ -295,16 +295,30 @@ ORDER BY username`
 	return schemas, nil
 }
 
-// CurrentCatalog implements driver.SQLDriver.
-// Oracle doesn't have the concept of catalogs like PostgreSQL.
-func (d *driveri) CurrentCatalog(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errz.New("Oracle does not support catalogs")
+// selectCatalog returns the catalog: the database name, which is the PDB name
+// in a multitenant deployment. The session can't address any other catalog,
+// so it's the only one sq reports. See also the catalog() override in
+// [driveri.Renderer], and getSourceMetadata.
+const selectCatalog = `SELECT SYS_CONTEXT('USERENV', 'DB_NAME') FROM DUAL`
+
+// CurrentCatalog implements driver.SQLDriver. It returns the database name
+// (DB_NAME).
+func (d *driveri) CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error) {
+	var catalog string
+	if err := db.QueryRowContext(ctx, selectCatalog).Scan(&catalog); err != nil {
+		return "", errw(err)
+	}
+	return catalog, nil
 }
 
-// ListCatalogs implements driver.SQLDriver.
-// Oracle doesn't have the concept of catalogs like PostgreSQL.
-func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
-	return nil, errz.New("Oracle does not support catalogs")
+// ListCatalogs implements driver.SQLDriver. The only catalog is the current
+// one; see CurrentCatalog.
+func (d *driveri) ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error) {
+	catalog, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return []string{catalog}, nil
 }
 
 // CreateSchema implements driver.SQLDriver.
@@ -332,10 +346,18 @@ func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (b
 	return count > 0, nil
 }
 
-// CatalogExists implements driver.SQLDriver.
-// Oracle doesn't have catalogs.
-func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errz.New("Oracle does not support catalogs")
+// CatalogExists implements driver.SQLDriver. The only catalog is the current
+// one; see CurrentCatalog. The comparison is case-insensitive, matching
+// SchemaExists.
+func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string) (bool, error) {
+	if catalog == "" {
+		return false, nil
+	}
+	current, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	return strings.EqualFold(catalog, current), nil
 }
 
 // TableExists implements driver.SQLDriver.
@@ -837,8 +859,14 @@ FROM DUAL`
 // ListSchemaMetadata implements driver.SQLDriver.
 func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metadata.Schema, error) {
 	// For Oracle, schemas are users, so this is similar to ListSchemas
-	// but returns metadata.Schema objects
+	// but returns metadata.Schema objects. Every schema belongs to the
+	// current catalog (DB_NAME).
 	schemaNames, err := d.ListSchemas(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	catalog, err := d.CurrentCatalog(ctx, db)
 	if err != nil {
 		return nil, err
 	}
@@ -846,8 +874,8 @@ func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metada
 	schemas := make([]*metadata.Schema, len(schemaNames))
 	for i, name := range schemaNames {
 		schemas[i] = &metadata.Schema{
-			Name: name,
-			// Oracle doesn't have a catalog concept, so leave it empty
+			Name:    name,
+			Catalog: catalog,
 		}
 	}
 
