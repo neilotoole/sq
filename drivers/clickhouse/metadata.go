@@ -140,9 +140,9 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 // Views (engine "View" or "MaterializedView") are included with TableType set
 // to sqlz.TableTypeView. All other engines are considered tables.
 //
-// If column metadata retrieval fails for a table, a warning is logged and the
-// table is skipped (not included in the result).
+// Returns an error if querying system.tables or column metadata fails.
 func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
+	log := lg.FromContext(ctx)
 	const query = `
 		SELECT
 			name,
@@ -161,15 +161,22 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
-	var tables []*metadata.Table
+	type tableRow struct {
+		meta         *metadata.Table
+		sortingKey   string
+		partitionKey string
+		engineFull   string
+	}
+
+	var tableRows []tableRow
 	for rows.Next() {
 		var tblName, engine, sortingKey, partitionKey, engineFull string
 		var totalRows, totalBytes sql.NullInt64
 
 		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes,
 			&sortingKey, &partitionKey, &engineFull); err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
 
@@ -186,19 +193,36 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 			tblMeta.Size = &bytes
 		}
 
-		// Get column metadata for this table.
-		cols, colErr := getColumnsMetadata(ctx, db, dbName, tblName)
-		if colErr != nil {
-			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tblName)
-		}
-		tblMeta.Columns = cols
-		tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
-
-		tables = append(tables, tblMeta)
+		tableRows = append(tableRows, tableRow{
+			meta:         tblMeta,
+			sortingKey:   sortingKey,
+			partitionKey: partitionKey,
+			engineFull:   engineFull,
+		})
 	}
 
-	if err = rows.Err(); err != nil {
+	err = rows.Err()
+	sqlz.CloseRows(log, rows)
+	if err != nil {
 		return nil, errw(err)
+	}
+
+	if len(tableRows) == 0 {
+		return nil, nil
+	}
+
+	tables := make([]*metadata.Table, 0, len(tableRows))
+	for _, tr := range tableRows {
+		// Fetch column metadata after closing the outer rows so we do not
+		// require a second connection when conn.max-open is 1.
+		cols, colErr := getColumnsMetadata(ctx, db, dbName, tr.meta.Name)
+		if colErr != nil {
+			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tr.meta.Name)
+		}
+		tr.meta.Columns = cols
+		tr.meta.Layout = buildLayout(log, tr.meta.Name, tr.sortingKey, tr.partitionKey, tr.engineFull, cols)
+
+		tables = append(tables, tr.meta)
 	}
 
 	return tables, nil
