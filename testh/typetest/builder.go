@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
 
 // NewCase returns a case for the column type decl, with inputs zero and val,
@@ -167,6 +168,45 @@ func (c Case) WithWantLiteralVal(v any) Case {
 // report s as its default_value.
 func (c Case) WithWantDefault(s string) Case {
 	c.PerVariant.Defaulted.Default = Is(s)
+	return c
+}
+
+// WithWantTypeParams returns a copy of c expecting every variant's column to
+// report p as its type_params.
+func (c Case) WithWantTypeParams(p sqlz.TypeParams) Case {
+	c.Want.TypeParams = Is(*p.Clone())
+	return c
+}
+
+// WithWantTypeSchema returns a copy of c expecting every variant's column to
+// report schema as its type_schema, the schema of a user-defined type.
+func (c Case) WithWantTypeSchema(schema string) Case {
+	c.Want.TypeSchema = Is(schema)
+	return c
+}
+
+// WithWantUnderlyingType returns a copy of c expecting every variant's
+// column to report u as its underlying_type, the built-in type under a
+// user-defined type.
+func (c Case) WithWantUnderlyingType(u sqlz.TypeInfo) Case {
+	c.Want.UnderlyingType = Is(u.Clone())
+	return c
+}
+
+// WithWantRebuiltColumnType returns a copy of c expecting every variant's
+// column_type, rebuilt from its type fields, to be s: the canonical spelling
+// of a column_type the database keeps as declared. See
+// Want.RebuiltColumnType.
+func (c Case) WithWantRebuiltColumnType(s string) Case {
+	c.Want.RebuiltColumnType = Is(s)
+	return c
+}
+
+// WithRebuildExempt returns a copy of c whose columns are exempt from the
+// rebuild check, for the reason given: a type outside the type_params
+// vocabulary. See Want.RebuildExempt.
+func (c Case) WithRebuildExempt(reason string) Case {
+	c.Want.RebuildExempt = Is(reason)
 	return c
 }
 

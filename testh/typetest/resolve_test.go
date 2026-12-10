@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/testh/typetest"
 )
 
@@ -282,6 +283,74 @@ func TestResolve_FlagsLayer(t *testing.T) {
 	cols, err = typetest.Resolve([]typetest.Case{c}, "v7.0.0")
 	require.NoError(t, err)
 	require.False(t, cols[0].Generated, "the override applies on the old server")
+}
+
+func TestResolve_TypeFields(t *testing.T) {
+	// Unset type fields resolve to none, and the rebuild to column_type.
+	cols := mustResolve(t, intCase("int"))
+	require.Empty(t, cols[0].TypeSchema)
+	require.True(t, cols[0].TypeParams.IsZero())
+	require.Nil(t, cols[0].UnderlyingType)
+	require.Empty(t, cols[0].RebuildExempt)
+	require.Equal(t, "int", cols[0].RebuiltColumnType)
+
+	cols = mustResolve(t, intCase("int").WithWantRebuiltColumnType("integer"))
+	require.Equal(t, "int", cols[0].ColumnType)
+	require.Equal(t, "integer", cols[0].RebuiltColumnType)
+
+	underlying := sqlz.TypeInfo{
+		BaseType: "varchar", ColumnType: "varchar(11)",
+		TypeParams: &sqlz.TypeParams{Length: new(int64(11))},
+	}
+	c := intCase("ssn").
+		WithWantTypeSchema("dbo").
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(2))}).
+		WithWantUnderlyingType(underlying).
+		WithRebuildExempt("not in the vocabulary").
+		WithVersionOverrides(typetest.Override{
+			Before: "v8.0.0",
+			Want:   typetest.Want{TypeParams: typetest.Is(sqlz.TypeParams{Precision: new(int64(10))})},
+		})
+
+	// The builders copy their arguments: changing them afterward changes
+	// nothing.
+	*underlying.TypeParams.Length = 12
+	precision := int64(5)
+	c2 := intCase("p").WithWantTypeParams(sqlz.TypeParams{Precision: &precision})
+	precision = 6
+	require.Equal(t, int64(5), *mustResolve(t, c2)[0].TypeParams.Precision)
+
+	cols = mustResolve(t, c)
+	require.Equal(t, "dbo", cols[0].TypeSchema)
+	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
+	require.Equal(t, int64(2), *cols[0].TypeParams.Scale)
+	require.Equal(t, "varchar(11)", cols[0].UnderlyingType.ColumnType)
+	require.Equal(t, "not in the vocabulary", cols[1].RebuildExempt)
+
+	// A resolved column's TypeParams shares no memory with the case's.
+	*cols[0].TypeParams.Precision = 99
+	*cols[0].UnderlyingType.TypeParams.Length = 99
+	cols = mustResolve(t, c)
+	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
+	require.Equal(t, int64(11), *cols[0].UnderlyingType.TypeParams.Length)
+
+	// An override replaces TypeParams whole, not field by field.
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
+	require.Nil(t, cols[0].TypeParams.Scale)
+}
+
+func TestResolve_RebuildExemptErrors(t *testing.T) {
+	_, err := typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("")}, "v9.1.0")
+	require.ErrorContains(t, err, "RebuildExempt is set but empty")
+
+	_, err = typetest.Resolve([]typetest.Case{intCase("int").WithWantRebuiltColumnType("")}, "v9.1.0")
+	require.ErrorContains(t, err, "RebuiltColumnType is set but empty")
+
+	c := intCase("int").WithRebuildExempt("free-form").WithWantRebuiltColumnType("int")
+	_, err = typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+	require.ErrorContains(t, err, "RebuiltColumnType is set on a column exempt from the rebuild check")
 }
 
 func TestResolve_InvalidServerVer(t *testing.T) {
@@ -844,4 +913,65 @@ func TestResolve_OverrideRestoresColumnNameCheck(t *testing.T) {
 	require.NoError(t, typetest.MatchQueryErr(unnamedErr, newer, typetest.SelectColumn("t1", newer)))
 	require.Error(t, typetest.MatchQueryErr(unnamedErr, older, typetest.SelectColumn("t1", older)),
 		"an override set with Is requires the column name again")
+}
+
+func TestResolve_RebuiltColumnTypePerVariant(t *testing.T) {
+	// The rebuild defaults to each variant's own column_type, as with a
+	// ClickHouse column that's LowCardinality(Nullable(String)) only when
+	// nullable.
+	c := intCase("lc")
+	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{ColumnType: typetest.Is("Nullable(int)")}}
+	cols := mustResolve(t, c)
+	require.Len(t, cols, 2)
+	require.Equal(t, typetest.NotNull, cols[0].Variant)
+	require.Equal(t, "int", cols[0].RebuiltColumnType)
+	require.Equal(t, typetest.Nullable, cols[1].Variant)
+	require.Equal(t, "Nullable(int)", cols[1].ColumnType)
+	require.Equal(t, "Nullable(int)", cols[1].RebuiltColumnType)
+}
+
+func TestResolve_TypeFieldsCleared(t *testing.T) {
+	// A later layer can clear type_schema and underlying_type, as on an
+	// older server where the type was built-in.
+	c := intCase("ssn").
+		WithWantTypeSchema("dbo").
+		WithWantUnderlyingType(sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar(11)"}).
+		WithVersionOverrides(typetest.Override{
+			Before: "v8.0.0",
+			Want: typetest.Want{
+				TypeSchema:     typetest.Is(""),
+				UnderlyingType: typetest.Is[*sqlz.TypeInfo](nil),
+			},
+		})
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v8.0.0")
+	require.NoError(t, err)
+	require.Equal(t, "dbo", cols[0].TypeSchema)
+	require.NotNil(t, cols[0].UnderlyingType)
+
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.Empty(t, cols[0].TypeSchema)
+	require.Nil(t, cols[0].UnderlyingType)
+}
+
+func TestResolve_RebuildLayers(t *testing.T) {
+	// RebuildExempt and RebuiltColumnType are read from the resolved
+	// layers, not only from the case's Want.
+	c := intCase("int")
+	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{RebuildExempt: typetest.Is("nullable only")}}
+	cols := mustResolve(t, c)
+	require.Empty(t, cols[0].RebuildExempt)
+	require.Equal(t, "nullable only", cols[1].RebuildExempt)
+
+	c = intCase("int").WithVersionOverrides(typetest.Override{
+		Before: "v8.0.0",
+		Want:   typetest.Want{RebuiltColumnType: typetest.Is("integer")},
+	})
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.Equal(t, "integer", cols[0].RebuiltColumnType)
+	require.Equal(t, "integer", cols[1].RebuiltColumnType)
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v8.0.0")
+	require.NoError(t, err)
+	require.Equal(t, "int", cols[0].RebuiltColumnType)
 }
