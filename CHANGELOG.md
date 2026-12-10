@@ -378,16 +378,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
-- [#1699]: In `sq inspect --markdown`, a view definition with a line starting with three
-  backticks, such as one inside a SQL comment, closed the `sql` code block early, and the rest of
-  the definition was output as Markdown, including any HTML in it. The whole definition now stays
-  inside the code block. Likewise, a line ending in a table or view name ended its heading early,
-  with the same effect. The name is now shown on one line. And an index type, which a Postgres
-  superuser can define, was output without escaping, so any HTML in it was output too.
+- [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
+  one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
+  output as Markdown, including any HTML in it. The whole definition now stays inside the code
+  block. Likewise, a line ending in a table or view name broke its heading and its table of
+  contents link, with the same effect. The name is now shown on one line. And an index type, which
+  a Postgres superuser can define, was output without escaping, so any HTML in it was output too.
 - [#1699]: In `--markdown` output, a carriage return in a column name or value split the table
   row. It's now written as `<br/>`, as a newline already was. In `sq inspect --markdown`, a
-  carriage return in a name, a column default, a trigger definition or another code-formatted
-  cell, or a `|` or line ending in a foreign-key action, no longer splits its table row.
+  carriage return in a name, a column comment, a check clause, a column default, a trigger
+  definition or a `--dbprops` value, or a `|` or line ending in an index type or foreign-key
+  action, no longer splits its table row.
 - [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
   line break as the text `<br/>`.
 
