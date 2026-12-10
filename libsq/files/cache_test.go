@@ -504,6 +504,6 @@ func TestFiles_New_EmptyCacheDir(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
 	fs, err := files.New(ctx, nil, noopLock, tu.TempDir(t, "tmp"), "")
-	require.Error(t, err)
+	require.ErrorContains(t, err, "cache dir is empty")
 	require.Nil(t, fs)
 }
