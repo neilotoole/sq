@@ -246,7 +246,7 @@ jobs:
 
           changed="$(git diff --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          if grep -qE '^(drivers/|libsq/files/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
