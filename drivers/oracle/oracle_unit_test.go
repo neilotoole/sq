@@ -62,7 +62,7 @@ func TestDriveri_Dialect(t *testing.T) {
 	t.Parallel()
 	dlct := (&driveri{}).Dialect()
 	require.Equal(t, drivertype.Oracle, dlct.Type)
-	require.False(t, dlct.Catalog, "Oracle uses schemas only")
+	require.True(t, dlct.Catalog, "DB_NAME acts as the catalog (gh1736)")
 	require.True(t, dlct.IntBool, "Oracle emulates BOOLEAN as NUMBER(1,0)")
 	require.Equal(t, 1000, dlct.MaxBatchValues)
 	require.NotNil(t, dlct.Placeholders)
@@ -215,25 +215,21 @@ func TestKindFromDBTypeName_RemainingBranches(t *testing.T) {
 }
 
 // TestDriveri_UnsupportedFeatures pins the error-returning stubs for features
-// Oracle doesn't model the sq way (catalogs, CREATE/DROP SCHEMA, and the
-// not-yet-implemented AlterTableColumnKinds). None of these touch the DB, so a
-// nil sqlz.DB is fine.
+// Oracle doesn't model the sq way (CREATE/DROP SCHEMA and the
+// not-yet-implemented AlterTableColumnKinds). Catalogs are supported via
+// DB_NAME (gh1736) and covered by TestDriveri_CatalogModel_DBName; an empty
+// catalog argument to CatalogExists needs no DB, so a nil sqlz.DB is fine
+// only for that call.
 func TestDriveri_UnsupportedFeatures(t *testing.T) {
 	t.Parallel()
 	d := &driveri{}
 	ctx := context.Background()
 
-	_, err := d.CurrentCatalog(ctx, nil)
-	require.Error(t, err)
-
-	_, err = d.ListCatalogs(ctx, nil)
-	require.Error(t, err)
-
 	require.Error(t, d.CreateSchema(ctx, nil, "x"))
 	require.Error(t, d.DropSchema(ctx, nil, "x"))
 
-	exists, err := d.CatalogExists(ctx, nil, "x")
-	require.Error(t, err)
+	exists, err := d.CatalogExists(ctx, nil, "")
+	require.NoError(t, err)
 	require.False(t, exists)
 
 	require.Error(t, d.AlterTableColumnKinds(ctx, nil, "t", nil, nil))

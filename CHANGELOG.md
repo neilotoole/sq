@@ -149,6 +149,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1736](https://github.com/neilotoole/sq/issues/1736): Oracle `sq inspect` now reports the catalog consistently in every mode. The
+  database name (`DB_NAME`) is the catalog: `--schemata` fills each schema's catalog, and `--catalogs` lists
+  DB_NAME instead of failing with `Oracle does not support catalogs`. This matches the catalog already
+  reported by `--overview` and in fully-qualified names.
+
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
