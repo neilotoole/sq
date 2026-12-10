@@ -920,6 +920,12 @@ func TestCmdInspect_mode_schemata(t *testing.T) {
 				{Name: "sys", Catalog: "def", Owner: ""},
 			},
 		},
+		{
+			handle: sakila.Ora,
+			wantSchemata: []schema{
+				{Name: "SAKILA", Catalog: "SAKILA", Active: active},
+			},
+		},
 	}
 
 	for _, fm := range []format.Format{format.JSON, format.YAML, format.Text} {
@@ -998,6 +1004,12 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 			handle: sakila.Maria,
 			wantCatalogs: []catalog{
 				{Catalog: "def", Active: active},
+			},
+		},
+		{
+			handle: sakila.Ora,
+			wantCatalogs: []catalog{
+				{Catalog: "SAKILA", Active: active},
 			},
 		},
 	}
