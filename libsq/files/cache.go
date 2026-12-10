@@ -428,6 +428,8 @@ func (fs *Files) CacheClearAll(ctx context.Context) error {
 // which holds cacheDir's lock (see CacheLockAcquireDir). An error is returned
 // if cacheDir is not a dir below the cache dir.
 func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, clearDownloads bool) error {
+	// filepath.Rel returns "." for the cache dir itself. The check for ""
+	// is defensive: Rel isn't expected to return it with a nil error.
 	rel, err := filepath.Rel(fs.cacheDir, cacheDir)
 	if err != nil || rel == "" || rel == "." || rel == ".." ||
 		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

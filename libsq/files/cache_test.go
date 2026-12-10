@@ -485,9 +485,34 @@ func TestFiles_New_RelativeCacheDir(t *testing.T) {
 	fs, err := files.New(ctx, nil, noopLock, filepath.Join(work, "tmp"), "cache")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	wantDir, err := filepath.EvalSymlinks(work)
+	require.NoError(t, err)
+	gotParent, err := filepath.EvalSymlinks(filepath.Dir(fs.CacheDir()))
+	require.NoError(t, err)
 	require.True(t, filepath.IsAbs(fs.CacheDir()), fs.CacheDir())
+	require.Equal(t, "cache", filepath.Base(fs.CacheDir()))
+	require.Equal(t, wantDir, gotParent, "the cache dir must be relative to the working dir")
 
 	db := populateLeaf(t, filepath.Join(fs.CacheDir(), "sources", "prod", "1234abcd"))
 	require.NoError(t, fs.CacheClearAll(ctx))
 	require.False(t, ioz.FileAccessible(db))
+}
+
+// TestFiles_New_EmptyCacheDir verifies that an empty cache dir is not taken
+// to mean the working dir: clearing the cache must not touch it.
+func TestFiles_New_EmptyCacheDir(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	work := tu.TempDir(t)
+	t.Chdir(work)
+	keep := filepath.Join(work, "keep.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o600))
+
+	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+	fs, err := files.New(ctx, nil, noopLock, filepath.Join(work, "tmp"), "")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	require.Empty(t, fs.CacheDir())
+
+	require.NoError(t, fs.CacheClearAll(ctx))
+	require.True(t, ioz.FileAccessible(keep), "a file in the working dir must survive")
 }
