@@ -28,7 +28,7 @@ CI tests 26ai against Oracle AI Database 26ai Free, and 21c against Oracle Datab
 Edition.
 
 19c is not tested. It's the most widely deployed Oracle release, but it has no free edition, so
-there's no public image of it for sq's CI to test against. 21c is the closest version that has one.
+there's no public image of it for sq's CI to test against. 21c is the closest version tested in CI.
 Like 19c, it lacks 26ai features such as the `VECTOR` type and SQL `BOOLEAN`. One known difference:
 21c introduced the native `JSON` type, which 19c does not have.
 
@@ -73,20 +73,20 @@ Oracle URL location for `sq add`.
 
 ### Schema and catalog
 
-Oracle doesn't map cleanly onto the [catalog and schema](/docs/concepts#schema--catalog)
-hierarchy. In Oracle 12c and later, the database server runs a _container database_ (CDB), which
-holds one or more _pluggable databases_ (PDBs). Each PDB has its own users, schemas and tables. In
-`sq`:
+Oracle doesn't map cleanly onto the [catalog and schema](/docs/concepts#schema--catalog) hierarchy.
+In a multitenant Oracle database (optional from 12c, the only kind from 21c), the database server
+runs a _container database_ (CDB), which holds one or more _pluggable databases_ (PDBs). Each PDB
+has its own users, schemas and tables. In `sq`:
 
 - **Catalog**: the PDB that the source connects to. `catalog()` returns its name,
   `SYS_CONTEXT('USERENV', 'DB_NAME')`. `sq inspect --catalogs` lists it as the only catalog, and
   `sq inspect --schemata` reports it as the catalog of each schema. The CDB is part of the database
   server, which `sq` doesn't concern itself with. In a non-CDB database (supported up to
   19c), the catalog is the database itself.
-- **Schema**: an Oracle user. Each user owns one schema, with the same name. In `sq`, `schema()`
-  returns the current Oracle schema (the connected user). `sq` can list schemas from `ALL_USERS`,
-  but can't create or drop them: in Oracle, a schema is created with `CREATE USER` and dropped with
-  `DROP USER`.
+- **Schema**: the objects owned by an Oracle user, named after that user. In `sq`, `schema()`
+  returns the session's current schema, which defaults to the connected user. `sq` can list schemas
+  from `ALL_USERS`, but can't create or drop them: in Oracle, a schema is created with `CREATE USER`
+  and dropped with `DROP USER`.
 
 Oracle SQL can't qualify a table name with a catalog, and an ordinary user can't switch PDB within a
 session. To work with another PDB, add a source whose URL names that PDB's service. The service name

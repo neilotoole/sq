@@ -171,8 +171,8 @@ Here's what the hierarchy looks like for Postgres ([credit](https://stackoverflo
 
 ![Hierarchy](db-hierarchy.png)
 
-Oracle doesn't map cleanly onto this hierarchy: the server runs a container database, which holds
-the pluggable databases that act as catalogs. See the
+Oracle doesn't map cleanly onto this hierarchy: in a multitenant Oracle database, the server runs a
+container database, which holds the pluggable databases that act as catalogs. See the
 [Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
 
 <a name="catalog-schema-support"></a>

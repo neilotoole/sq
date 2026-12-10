@@ -57,10 +57,10 @@ names.
 | [SQL Server](/docs/drivers/sqlserver)  | `dbo`                | Database                                                                                                                      | Yes             |
 | [DuckDB](/docs/drivers/duckdb)         | `main`               | Database (the file, or `memory`)                                                                                              | No              |
 | [Oracle](/docs/drivers/oracle)         | Connected user       | Pluggable database ([details](/docs/drivers/oracle#schema-and-catalog))                                                       | No              |
-| [ClickHouse](/docs/drivers/clickhouse) | `default`            | Same as schema: a database                                                                                                    | N/A             |
+| [ClickHouse](/docs/drivers/clickhouse) | Connection-dependent | Same as schema: a database                                                                                                    | N/A             |
 | [MySQL](/docs/drivers/mysql)           | Connection-dependent | [None](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html): always `def` | N/A             |
 | [SQLite](/docs/drivers/sqlite)         | `main`               | None: always `default`                                                                                                        | N/A             |
 | [rqlite](/docs/drivers/rqlite)         | `main`               | None: always `default`                                                                                                        | N/A             |
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
-the schema and catalog of the active source.
+the schema and catalog of the source the query runs against.
