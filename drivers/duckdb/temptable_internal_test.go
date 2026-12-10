@@ -52,3 +52,27 @@ INSERT INTO only_temp VALUES (1), (2)`)
 	}
 	require.True(t, found)
 }
+
+// TestTableMetadata_AttachedDatabase verifies that the metadata of a view in
+// the source's database isn't taken from a table of the same name in an
+// attached database, which a query by the view's name doesn't read.
+func TestTableMetadata_AttachedDatabase(t *testing.T) {
+	ctx := context.Background()
+	dir := tu.TempDir(t)
+	db, err := sql.Open("duckdb", filepath.Join(dir, "attach_main.duckdb"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	_, err = conn.ExecContext(ctx, `ATTACH '`+filepath.Join(dir, "attach_other.duckdb")+`' AS other;
+CREATE TABLE other.main.attachcase (id INTEGER);
+CREATE VIEW main.attachcase AS SELECT 1 AS id`)
+	require.NoError(t, err)
+
+	md, err := getTableMetadata(ctx, conn, "main", "attachcase", `"attachcase"`)
+	require.NoError(t, err)
+	require.Equal(t, "VIEW", md.DBTableType)
+	require.Equal(t, int64(1), md.RowCount)
+}

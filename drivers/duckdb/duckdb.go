@@ -800,10 +800,10 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 		return nil, err
 	}
 	if g.src.Catalog != "" && !identEqualFold(g.src.Catalog, catalog) {
-		// The lookup reads only the source's own database. A query against
-		// the source names the catalog override, which is something else:
-		// another database, or a schema, which DuckDB also accepts there.
-		// So report only what the query finds.
+		// The lookup and its schema mapping assume the source's own
+		// database. A query against the source names the catalog override,
+		// which is something else: another database, or a schema, which
+		// DuckDB also accepts there. So report only what the query finds.
 		notFound := driver.NewNotExistError(errz.Errorf(
 			"table {%s} not found: catalog {%s} isn't the database of %s",
 			tblName, g.src.Catalog, g.src.Handle,
@@ -818,8 +818,8 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	countName := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}.
 		Render(g.drvr.Dialect().Enquote)
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, countName)
-	// The lookup searches only the catalog's tables and views, not internal
-	// views.
+	// The lookup searches only non-internal tables and views, so it misses
+	// an internal view such as duckdb_tables, which a query finds.
 	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
 }
 

@@ -432,14 +432,18 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName, coun
 		FQName: schemaName + "." + tblName,
 	}
 
-	// Determine table type and comment.
+	// Determine table type and comment. Search the source's database and
+	// temp, which holds the connection's temp tables, but not an attached
+	// database, which a query names only by its catalog.
 	const q = `SELECT 'TABLE' AS table_type, comment
 FROM duckdb_tables()
-WHERE NOT internal AND schema_name = ? AND table_name = ?
+WHERE NOT internal AND database_name IN (current_database(), 'temp')
+AND schema_name = ? AND table_name = ?
 UNION ALL
 SELECT 'VIEW', comment
 FROM duckdb_views()
-WHERE NOT internal AND schema_name = ? AND view_name = ?
+WHERE NOT internal AND database_name IN (current_database(), 'temp')
+AND schema_name = ? AND view_name = ?
 LIMIT 1`
 
 	var tblType string
