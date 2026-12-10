@@ -64,9 +64,11 @@ var wantFKs = map[string]string{
 // and that its namespace, data, constraints, views and types match sq's
 // MySQL Sakila. It needs envar SQ_TEST_SRC__SAKILA_DBX.
 //
-// It queries through the fixture's REST client, not a database/sql driver:
-// sq's Databricks driver does not exist yet, and choosing its library is
-// part of that work.
+// It queries through the fixture's REST client, not sq's driver.
+//
+// Other tests write scratch tables to the same schema while it runs (a
+// CopyTable of actor carries actor's primary key), so the constraint checks
+// look only at Sakila's own tables.
 func TestDatabricksSakila(t *testing.T) {
 	tu.SkipShort(t, true)
 	cfg, skip, err := dbxfixture.LoadConfig()
@@ -178,6 +180,12 @@ func checkRowCounts(t *testing.T, db *sakilaDB) {
 	require.Equal(t, want, got)
 }
 
+// sakilaTblList returns Sakila's tables as a SQL list of string literals,
+// for an IN clause.
+func sakilaTblList() string {
+	return "('" + strings.Join(sakila.AllTbls(), "', '") + "')"
+}
+
 func checkPrimaryKeys(t *testing.T, db *sakilaDB) {
 	t.Helper()
 	rows := db.query(t, `SELECT kcu.table_name, kcu.column_name
@@ -185,6 +193,7 @@ FROM information_schema.table_constraints tc
 JOIN information_schema.key_column_usage kcu
   ON kcu.constraint_schema = tc.constraint_schema AND kcu.constraint_name = tc.constraint_name
 WHERE tc.table_schema = 'sakila' AND tc.constraint_type = 'PRIMARY KEY'
+  AND tc.table_name IN `+sakilaTblList()+`
 ORDER BY kcu.table_name, kcu.ordinal_position`)
 	got := map[string]string{}
 	for _, r := range rows {
@@ -208,7 +217,7 @@ JOIN information_schema.key_column_usage pk
   ON pk.constraint_schema = rc.unique_constraint_schema
   AND pk.constraint_name = rc.unique_constraint_name
   AND pk.ordinal_position = fk.position_in_unique_constraint
-WHERE rc.constraint_schema = 'sakila'
+WHERE rc.constraint_schema = 'sakila' AND fk.table_name IN `+sakilaTblList()+`
 ORDER BY rc.constraint_name, fk.ordinal_position`)
 	type fk struct{ child, childCols, parent, parentCols string }
 	fks := map[string]*fk{}

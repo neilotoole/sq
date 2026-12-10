@@ -352,7 +352,12 @@ func TestRoundTrip_RejectedBatch(t *testing.T) {
 	require.Contains(t, msg, "insert into rb: 5000 rows written: ")
 	require.NotContains(t, msg, "unconfirmed", "the server rejected the batch")
 	require.Contains(t, msg, "column: v")
-	require.Equal(t, int64(5000), countRows(t, ctx, db, "rb"))
+
+	// The kept rows are exactly the first batch's: ids 0 to 4999.
+	var n, minID, maxID int64
+	require.NoError(t, dbxfixture.Redact(db.QueryRowContext(ctx,
+		"SELECT count(*), min(id), max(id) FROM rb").Scan(&n, &minID, &maxID)))
+	require.Equal(t, []int64{5000, 0, 4999}, []int64{n, minID, maxID})
 }
 
 // TestRoundTrip_AutoCreate checks that --insert into a table that doesn't
@@ -411,7 +416,21 @@ func TestRoundTrip_TblCommands(t *testing.T) {
 	tr := testrun.New(ctx, t, nil).Add(*phSrc)
 	require.NoError(t, dbxfixture.Redact(tr.Exec("tbl", "copy", rtHandle+".tc", rtHandle+".tc2")))
 	require.Equal(t, "Copied table: "+rtHandle+".tc --> "+rtHandle+".tc2 (3 rows copied)\n", tr.Out.String())
-	require.Equal(t, int64(3), countRows(t, ctx, db, "tc2"))
+	rows, err := db.QueryContext(ctx, "SELECT id, name FROM tc2 ORDER BY id")
+	require.NoError(t, dbxfixture.Redact(err))
+	var got []string
+	for rows.Next() {
+		var id int32
+		var name sql.NullString
+		require.NoError(t, rows.Scan(&id, &name))
+		if !name.Valid {
+			name.String = "NULL"
+		}
+		got = append(got, fmt.Sprintf("%d:%s", id, name.String))
+	}
+	require.NoError(t, dbxfixture.Redact(rows.Err()))
+	require.NoError(t, rows.Close())
+	require.Equal(t, []string{"1:a", "2:b", "3:NULL"}, got)
 
 	tr = testrun.New(ctx, t, tr)
 	require.NoError(t, dbxfixture.Redact(tr.Exec("tbl", "truncate", rtHandle+".tc2")))

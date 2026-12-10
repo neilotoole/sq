@@ -301,7 +301,18 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			} else {
 				require.Equal(t, colNames, gotNames)
 			}
-			require.Equal(t, colKinds, recMeta.Kinds())
+
+			wantKinds := slices.Clone(colKinds)
+			if drvr.DriverMetadata().Type == drivertype.Databricks {
+				// Databricks has no time-only type: sq creates a kind.Time
+				// column as STRING, which reads back as kind.Text.
+				for i := range wantKinds {
+					if wantKinds[i] == kind.Time {
+						wantKinds[i] = kind.Text
+					}
+				}
+			}
+			require.Equal(t, wantKinds, recMeta.Kinds())
 		})
 	}
 }
@@ -1037,6 +1048,19 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+
+			if drvr.DriverMetadata().Type == drivertype.Databricks {
+				// Databricks renames a column only on a table with column
+				// mapping, which the Sakila fixture's actor (and so its copy)
+				// doesn't have, and sq doesn't enable it: the error is the
+				// server's. Then the test enables column mapping itself, so
+				// the rename below runs on a table that allows it.
+				err := drvr.AlterTableRenameColumn(th.Context, db, tbl, "first_name", newName)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "DELTA_UNSUPPORTED_RENAME_COLUMN")
+				th.ExecSQL(src, "ALTER TABLE "+drvr.Dialect().Enquote(tbl)+
+					" SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name')")
+			}
 
 			err := drvr.AlterTableRenameColumn(th.Context, db, tbl, "first_name", newName)
 			require.NoError(t, err)

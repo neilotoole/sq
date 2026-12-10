@@ -1059,6 +1059,10 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 // write helper calls it before it writes. For sakila.DBX, it calls
 // h.DBXWritable, so that no helper writes to a pinned catalog. For any
 // source, it calls skipIfReadOnly.
+//
+// The Databricks gate keys on the handle, sakila.DBX, not on the driver
+// type: a source under another handle that points at a pinned catalog
+// isn't gated.
 func (h *Helper) skipUnlessWritable(src *source.Source) {
 	h.T.Helper()
 	if src.Handle == sakila.DBX {

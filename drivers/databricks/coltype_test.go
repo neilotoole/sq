@@ -37,8 +37,8 @@ import (
 // inspect fields, the query result kind, and the values read back. The
 // expectations record current behavior. See typetest and #1368.
 //
-// sq can't write to Databricks yet, so the harness creates and fills its
-// tables with raw SQL, which needs a run catalog (see Helper.DBXWritable).
+// The harness creates and fills its tables with raw SQL, which needs a run
+// catalog (see Helper.DBXWritable).
 func TestColumnTypes(t *testing.T) {
 	t.Parallel()
 

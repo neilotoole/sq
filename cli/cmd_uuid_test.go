@@ -334,6 +334,10 @@ func TestKindUUID_InsertEmpty(t *testing.T) {
 			case drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL:
 				// Also MariaDB.
 				wantEmpty = ""
+			case drivertype.Databricks:
+				// Databricks has no UUID type: sq creates the column as
+				// STRING, which keeps the empty string.
+				wantEmpty = ""
 			default:
 				// Postgres, SQL Server, DuckDB and ClickHouse have a native
 				// UUID type. Oracle treats an empty string as NULL.
