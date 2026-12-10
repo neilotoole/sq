@@ -348,7 +348,19 @@ func createTable(tb testing.TB, th *testh.Helper, src *source.Source, serverVer 
 	}
 	setupDone = true
 	exec(tbl.Create)
-	tb.Cleanup(func() { th.DropTable(src, tablefq.From(tbl.Name)) })
+	tb.Cleanup(func() { dropTable(th, src, tbl.Name) })
+}
+
+// dropTable drops table tbl from src. Helper.DropTable skips the test on a
+// read-only driver, and sq's own DropTable is unsupported there, so on
+// sakila.DBX the table is dropped with raw SQL. Run has already called
+// Helper.DBXWritable for sakila.DBX.
+func dropTable(th *testh.Helper, src *source.Source, tbl string) {
+	if src.Handle == sakila.DBX {
+		th.ExecSQL(src, "DROP TABLE IF EXISTS "+th.SQLDriverFor(src).Dialect().Enquote(tbl))
+		return
+	}
+	th.DropTable(src, tablefq.From(tbl))
 }
 
 // TableToken stands for a test table's name in an expected default_value or

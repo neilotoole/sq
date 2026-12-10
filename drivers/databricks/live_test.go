@@ -51,6 +51,13 @@ func newLiveRunCatalog(t *testing.T) (*testrun.TestRun, string) {
 // logger the run uses.
 func newLiveRunCtx(t *testing.T, ctx context.Context) (*testrun.TestRun, string) {
 	t.Helper()
+	return newLiveRunParams(t, ctx, nil)
+}
+
+// newLiveRunParams is newLiveRunCtx, with params added to the location's
+// query.
+func newLiveRunParams(t *testing.T, ctx context.Context, params url.Values) (*testrun.TestRun, string) {
+	t.Helper()
 	tu.SkipShort(t, true)
 	_, skip, err := dbxfixture.LoadConfig()
 	require.NoError(t, err)
@@ -66,6 +73,9 @@ func newLiveRunCtx(t *testing.T, ctx context.Context) (*testrun.TestRun, string)
 	q := u.Query()
 	q.Set("catalog", catalog)
 	q.Set("schema", schema)
+	for k, vals := range params {
+		q[k] = vals
+	}
 	u.RawQuery = q.Encode()
 
 	src := source.Source{Handle: sakila.DBX, Type: drivertype.Databricks, Location: u.String()}
@@ -253,4 +263,20 @@ func TestLive_ErrorNoSecret(t *testing.T) {
 		require.NotContains(t, s, "dapi")
 	}
 	require.NotEmpty(t, logBuf.String())
+}
+
+// TestLive_DateTimezones checks that DATE values read back as their dates
+// whatever the location's timezone, including Africa/Cairo, where local
+// midnight of 2010-04-30 doesn't exist. These run on the driver's Arrow path,
+// its default.
+func TestLive_DateTimezones(t *testing.T) {
+	for _, tz := range []string{"UTC", "America/Los_Angeles", "Asia/Tokyo", "Africa/Cairo"} {
+		t.Run(strings.ReplaceAll(tz, "/", "_"), func(t *testing.T) {
+			tr, _ := newLiveRunParams(t, testContext(t), url.Values{"timezone": {tz}})
+			rows := execJSON(t, tr, "sql", "--src", sakila.DBX, "SELECT DATE'2006-02-15' AS d1, DATE'2010-04-30' AS d2")
+			require.Len(t, rows, 1)
+			require.Equal(t, "2006-02-15", rows[0]["d1"])
+			require.Equal(t, "2010-04-30", rows[0]["d2"])
+		})
+	}
 }

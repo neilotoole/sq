@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -726,12 +727,18 @@ func semverFromVersion(ver string) (string, error) {
 
 // kindFromDBTypeName returns the kind for the Databricks type dbTypeName,
 // such as "varchar(45)" or "array<string>". Matching is case-insensitive,
-// and type parameters and type arguments are ignored. An unknown type logs a
-// warning and returns kind.Unknown.
+// and type parameters and type arguments are ignored. Any type that starts
+// with "INTERVAL" is an interval: information_schema reports, for example,
+// "interval day to second", and the driver "INTERVAL_DAY_TIME" or
+// "INTERVAL_YEAR_MONTH". An unknown type logs a warning and returns
+// kind.Unknown.
 func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string) kind.Kind {
 	base := strings.ToUpper(strings.TrimSpace(dbTypeName))
 	if i := strings.IndexAny(base, "(<"); i >= 0 {
 		base = strings.TrimSpace(base[:i])
+	}
+	if strings.HasPrefix(base, "INTERVAL") {
+		base = "INTERVAL"
 	}
 
 	switch base {
@@ -812,26 +819,41 @@ func recordMetaFromColumnTypes(ctx context.Context, colTypes []*sql.ColumnType) 
 }
 
 // getNewRecordFunc returns a NewRecordFunc that, after
-// driver.NewRecordFromScanRow, unboxes the fields it skipped.
+// driver.NewRecordFromScanRow, sets each kind.Date value to UTC midnight of
+// its date (see mungeDate). Any value that NewRecordFromScanRow skips is an
+// error.
 func getNewRecordFunc(recMeta record.Meta) driver.NewRecordFunc {
 	return func(row []any) (record.Record, error) {
 		rec, skipped := driver.NewRecordFromScanRow(recMeta, row, nil)
-		for _, i := range skipped {
-			if nt, ok := rec[i].(*sql.NullTime); ok {
-				if nt.Valid {
-					t := nt.Time
-					rec[i] = &t
-				} else {
-					rec[i] = nil
-				}
-				continue
-			}
-
+		if len(skipped) > 0 {
+			i := skipped[0]
 			return nil, errz.Errorf("databricks: column %d {%s}: unhandled value type {%T} with kind {%s}",
 				i, recMeta[i].Name(), rec[i], recMeta[i].Kind())
 		}
+
+		for i := range rec {
+			if recMeta[i].Kind() != kind.Date {
+				continue
+			}
+			if t, ok := rec[i].(time.Time); ok {
+				rec[i] = mungeDate(t)
+			}
+		}
 		return rec, nil
 	}
+}
+
+// mungeDate returns UTC midnight of the date of the DATE value t. The driver
+// returns a DATE in the location's time zone: on its Arrow path, the default,
+// as the instant of UTC midnight of the date; on its legacy path, as local
+// midnight of the date, or, where local midnight doesn't exist (a DST gap),
+// a later time that day. So if t is exactly UTC midnight, its UTC date is
+// used; otherwise its own date is.
+func mungeDate(t time.Time) time.Time {
+	if u := t.UTC(); u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0 {
+		return u
+	}
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 // statementKind returns the kind of the statement query, for an error
