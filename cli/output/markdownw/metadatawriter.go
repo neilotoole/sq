@@ -381,17 +381,20 @@ func (w *metadataWriter) writeIndexes(buf *bytes.Buffer, tbl *metadata.Table) {
 }
 
 // writeViewDefinition renders the raw view DDL as a fenced SQL code block
-// when tbl is a view/materialized_view with a non-empty ViewDefinition.
+// when tbl is a view/materialized_view with a non-empty ViewDefinition. The
+// definition comes from the database, so the fence is sized by mdCodeFence
+// to keep a backtick line in the definition from closing the block.
 func (w *metadataWriter) writeViewDefinition(buf *bytes.Buffer, tbl *metadata.Table) {
 	if tbl.ViewDefinition == "" {
 		return
 	}
-	buf.WriteString("\n**View definition:**\n\n```sql\n")
+	fence := mdCodeFence(tbl.ViewDefinition)
+	buf.WriteString("\n**View definition:**\n\n" + fence + "sql\n")
 	buf.WriteString(tbl.ViewDefinition)
 	if !strings.HasSuffix(tbl.ViewDefinition, "\n") {
 		buf.WriteByte('\n')
 	}
-	buf.WriteString("```\n")
+	buf.WriteString(fence + "\n")
 }
 
 // writeCheckConstraints renders a "Check constraints" subsection (table of

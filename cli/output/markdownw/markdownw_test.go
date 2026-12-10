@@ -76,3 +76,25 @@ func TestRecordWriter_EscapeColumnName(t *testing.T) {
 	require.NoError(t, w.Close(ctx))
 	require.Equal(t, want, buf.String())
 }
+
+// TestRecordWriter_EscapeCarriageReturn verifies that a lone carriage return
+// in a column name or cell value doesn't split the table row. CommonMark
+// treats a lone "\r" as a line ending, the same as "\n" and "\r\n".
+func TestRecordWriter_EscapeCarriageReturn(t *testing.T) {
+	const want = `| a<br/>b<br/>c<br/>d |
+| --- |
+| v1<br/>v2<br/>v3<br/>v4 |
+`
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "a\rb\r\nc\nd", Kind: kind.Text}, ""),
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{"v1\rv2\r\nv3\nv4"}}))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, want, buf.String())
+}

@@ -574,3 +574,76 @@ func TestMetadataWriter_mermaidQuoting(t *testing.T) {
 	require.NotContains(t, got, `"id col"`)
 	require.NotContains(t, got, `"zip code"`)
 }
+
+// TestMetadataWriter_viewDefinitionFence verifies that a view definition
+// containing backtick runs can't close its code fence early. The fence is one
+// backtick longer than the longest run in the definition, minimum three. The
+// view definition comes from the database, so whoever created the view
+// controls it.
+func TestMetadataWriter_viewDefinitionFence(t *testing.T) {
+	testCases := []struct {
+		name string
+		def  string
+		want string
+	}{
+		{
+			name: "plain",
+			def:  "SELECT id FROM t",
+			want: "```sql\nSELECT id FROM t\n```\n",
+		},
+		{
+			name: "mysql_quoted_idents",
+			def:  "select `t`.`id` AS `id` from `t`",
+			want: "```sql\nselect `t`.`id` AS `id` from `t`\n```\n",
+		},
+		{
+			name: "fence_breakout",
+			def: "CREATE VIEW v AS SELECT a FROM t /*\n```\n" +
+				"<img src=x onerror=alert(document.domain)>\n\n```sql\n*/",
+			want: "````sql\nCREATE VIEW v AS SELECT a FROM t /*\n```\n" +
+				"<img src=x onerror=alert(document.domain)>\n\n```sql\n*/\n````\n",
+		},
+		{
+			name: "longer_run",
+			def:  "SELECT 1 /*\n`````\n*/",
+			want: "``````sql\nSELECT 1 /*\n`````\n*/\n``````\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tbl := &metadata.Table{
+				Name: "v", TableType: "view", ViewDefinition: tc.def,
+				Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+			}
+
+			buf := &bytes.Buffer{}
+			w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+			require.NoError(t, w.TableMetadata(tbl))
+			out := buf.String()
+
+			require.Contains(t, out, "**View definition:**\n\n"+tc.want)
+		})
+	}
+}
+
+// TestMetadataWriter_codeCellCarriageReturn verifies that a lone carriage
+// return in an identifier rendered as an inline-code table cell doesn't split
+// the table row. CommonMark treats a lone "\r" as a line ending.
+func TestMetadataWriter_codeCellCarriageReturn(t *testing.T) {
+	tbl := &metadata.Table{
+		Name: "t", TableType: "table",
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+		CheckConstraints: []*metadata.CheckConstraint{
+			{Name: "ck\ra\r\nb\nc", Table: "t", Clause: "a > 0"},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	out := buf.String()
+
+	require.Contains(t, out, "| `ck a b c` | a &gt; 0 |\n")
+	require.NotContains(t, out, "\r")
+}

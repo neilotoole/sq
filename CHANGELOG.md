@@ -370,6 +370,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
+- [#1699]: In [`sq inspect --markdown`](https://sq.io/docs/inspect), a view definition with a line
+  starting with three backticks, such as one inside a SQL comment, closed the `sql` code block
+  early, and the rest of the definition was output as Markdown, including any HTML in it. The code
+  block's fence is now longer than any run of backticks in the definition.
+- [#1699]: In [`--markdown`](https://sq.io/docs/output#markdown) output, a carriage return in a
+  column name or value split the table row. It's now written as `<br/>`, as a newline already was.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2265,6 +2271,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1686]: https://github.com/neilotoole/sq/issues/1686
+[#1699]: https://github.com/neilotoole/sq/issues/1699
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

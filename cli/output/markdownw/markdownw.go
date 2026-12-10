@@ -140,14 +140,16 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 	return nil
 }
 
-// escapeMarkdown is quick effort at escaping markdown
-// table cell text. It is not at all tested. Replace this
-// function with a real library call at the earliest opportunity.
+// escapeMarkdown escapes text for a Markdown table cell. It HTML-escapes s,
+// escapes the pipe character, and replaces each line ending ("\r\n", "\n",
+// or a lone "\r", all of which CommonMark treats as line endings) with
+// "<br/>" so the text can't split the table row.
 func escapeMarkdown(s string) string {
 	s = html.EscapeString(s)
 	s = strings.ReplaceAll(s, "|", "&vert;")
 	s = strings.ReplaceAll(s, "\r\n", "<br/>")
 	s = strings.ReplaceAll(s, "\n", "<br/>")
+	s = strings.ReplaceAll(s, "\r", "<br/>")
 	return s
 }
 
@@ -206,7 +208,7 @@ func mdCode(s string) string {
 }
 
 // mdCodeCell renders s as a Markdown inline-code span for use inside a
-// table cell, escaping the pipe and newline characters that would
+// table cell, escaping the pipe and line-ending characters that would
 // otherwise break the cell. An empty string yields an empty cell (no
 // backticks).
 func mdCodeCell(s string) string {
@@ -215,6 +217,7 @@ func mdCodeCell(s string) string {
 	}
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "|", `\|`)
 	return mdCodeSpan(s)
 }
@@ -226,21 +229,33 @@ func mdCodeCell(s string) string {
 // leading/trailing pair. Ordinary identifiers (no backticks) get a plain
 // single-backtick span.
 func mdCodeSpan(s string) string {
-	longest, cur := 0, 0
-	for _, r := range s {
-		if r == '`' {
-			cur++
-			if cur > longest {
-				longest = cur
-			}
-		} else {
-			cur = 0
-		}
-	}
-	fence := strings.Repeat("`", longest+1)
+	fence := strings.Repeat("`", longestBacktickRun(s)+1)
 	pad := ""
 	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
 		pad = " "
 	}
 	return fence + pad + s + pad + fence
+}
+
+// mdCodeFence returns the backtick fence for a fenced code block holding s:
+// one backtick longer than the longest backtick run in s, minimum three. A
+// closing fence must be at least as long as the opening one, so no line in s
+// can close the block early.
+func mdCodeFence(s string) string {
+	return strings.Repeat("`", max(3, longestBacktickRun(s)+1))
+}
+
+// longestBacktickRun returns the length of the longest run of consecutive
+// backticks in s.
+func longestBacktickRun(s string) int {
+	longest, cur := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			cur++
+			longest = max(longest, cur)
+		} else {
+			cur = 0
+		}
+	}
+	return longest
 }
