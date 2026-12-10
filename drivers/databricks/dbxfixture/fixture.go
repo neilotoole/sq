@@ -496,11 +496,13 @@ func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ..
 
 	var errs []error
 	for _, info := range infos {
-		state, age := parseMarker(info.Comment).state, f.now().Sub(info.CreatedAt)
+		// A build's age is measured from its marker, as Ensure measures it,
+		// not from created_at: the server's clock may differ from this one.
+		m := parseMarker(info.Comment)
 		if !strings.HasPrefix(info.Name, runCatalogPref) || slices.Contains(exclude, info.Name) ||
-			ValidateCatalogName(info.Name) != nil || state == markerNone ||
-			info.CreatedAt.IsZero() || age < olderThan ||
-			(state == markerBuilding && age < f.abandonAfter) {
+			ValidateCatalogName(info.Name) != nil || m.state == markerNone ||
+			info.CreatedAt.IsZero() || f.now().Sub(info.CreatedAt) < olderThan ||
+			(m.state == markerBuilding && f.now().Sub(m.since) < f.abandonAfter) {
 			continue
 		}
 

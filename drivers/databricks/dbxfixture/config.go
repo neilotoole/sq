@@ -283,12 +283,16 @@ func RunCatalogName() string {
 // example, a binary built with "go test -c"), since PIDs recur.
 func runCatalogName(host8, exePath string, pid int, start time.Time) string {
 	// go test runs a binary from $WORK/b<NNN>/, and go run from
-	// $WORK/b<NNN>/exe/, where $WORK is a go-build<N> directory. Requiring
-	// the b<NNN> segment rules out a binary that merely sits in a directory
-	// named go-build<N>, such as one built with "go test -c -o".
+	// $WORK/b<NNN>/exe/, where $WORK is a go-build<N> directory. Matching
+	// only those exact layouts rules out a binary saved somewhere under a
+	// directory named go-build<N>, such as one built with "go test -c -o".
 	segs := strings.FieldsFunc(exePath, func(r rune) bool { return r == '/' || r == '\\' })
-	for i := len(segs) - 3; i >= 0; i-- { // At least b<NNN> and the binary follow.
-		if m := goBuildRe.FindStringSubmatch(segs[i]); m != nil && workDirRe.MatchString(segs[i+1]) {
+	dir := segs[:max(len(segs)-1, 0)] // The binary's directories.
+	if n := len(dir); n > 0 && dir[n-1] == "exe" {
+		dir = dir[:n-1]
+	}
+	if n := len(dir); n >= 2 && workDirRe.MatchString(dir[n-1]) {
+		if m := goBuildRe.FindStringSubmatch(dir[n-2]); m != nil {
 			return runCatalogPref + host8 + "_" + m[1]
 		}
 	}

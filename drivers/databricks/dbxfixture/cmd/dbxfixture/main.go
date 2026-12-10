@@ -8,6 +8,8 @@
 //
 //	ensure                  Build the catalog, or reuse it, and print it.
 //	sweep [--older-than D]  Delete run catalogs older than D (default 6h).
+//	                        A catalog still building is kept until it is
+//	                        10 minutes old, whatever D is.
 //	drop <name>             Delete one fixture catalog.
 //	check-env [--ci]        Validate the envar. With --ci, also reject any
 //	                        query string or fragment (CI appends the
@@ -46,7 +48,8 @@ const usage = `usage: dbxfixture <command>
 
 commands:
   ensure                  build the catalog, or reuse it, and print it
-  sweep [--older-than D]  delete run catalogs older than D (default 6h)
+  sweep [--older-than D]  delete run catalogs older than D (default 6h);
+                          one still building is kept until it is 10m old
   drop <name>             delete one fixture catalog
   check-env [--ci]        validate envar ` + dbxfixture.EnvVar + `
 `

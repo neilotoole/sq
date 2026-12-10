@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -482,20 +483,47 @@ func TestGetRetryFreshDecode(t *testing.T) {
 }
 
 // TestGetNoBackoffAfterLastAttempt checks that a GET whose attempts are
-// used up returns at once, without waiting out a backoff it will not use.
+// used up returns without waiting out a backoff it will not use. The
+// backoff is an hour, so a wait would run into the context's deadline.
 func TestGetNoBackoffAfterLastAttempt(t *testing.T) {
 	var n atomic.Int32
 	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n.Add(1)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error_code": "TEMPORARILY_UNAVAILABLE"})
 	}))
-	c.getAttempts = 2 // One backoff of 500ms between them.
+	c.getAttempts = 1
+	c.backoff = time.Hour
 
-	start := time.Now()
-	_, err := c.getCatalog(context.Background(), "sq_test_x")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := c.getCatalog(ctx, "sq_test_x")
 	require.ErrorContains(t, err, "TEMPORARILY_UNAVAILABLE")
-	require.Equal(t, int32(2), n.Load())
-	require.Less(t, time.Since(start), 1200*time.Millisecond, "backed off after the last attempt")
+	require.NotErrorIs(t, err, context.DeadlineExceeded, "backed off after the last attempt")
+	require.Equal(t, int32(1), n.Load())
+}
+
+// roundTripFunc is an http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestGetNonRetryableKeepsCancel checks that a GET whose context ends while
+// it receives an error that is not retried still reports the cancellation.
+func TestGetNonRetryableKeepsCancel(t *testing.T) {
+	c := newTestClient(t, http.NotFoundHandler())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.hc.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		cancel() // The context ends as the response arrives.
+		return &http.Response{
+			StatusCode: http.StatusForbidden,
+			Body:       io.NopCloser(strings.NewReader(`{"error_code":"PERMISSION_DENIED"}`)),
+		}, nil
+	})
+
+	_, err := c.getCatalog(ctx, "sq_test_x")
+	require.ErrorContains(t, err, "PERMISSION_DENIED")
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // TestGetBackoffDeadline checks that a deadline hit while waiting to retry

@@ -77,6 +77,10 @@ type client struct {
 
 	// getAttempts is how many times a GET is tried.
 	getAttempts int
+
+	// backoff is the wait before a GET's second attempt; each later wait
+	// grows by the same amount.
+	backoff time.Duration
 }
 
 // newClient returns a client for the workspace in cfg. If hc is nil, a
@@ -99,6 +103,7 @@ func newClient(cfg *Config, hc *http.Client) *client {
 		submitTimeout: time.Minute,
 		drainTimeout:  30 * time.Second,
 		getAttempts:   3,
+		backoff:       500 * time.Millisecond,
 	}
 }
 
@@ -451,16 +456,16 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 			reflect.ValueOf(out).Elem().SetZero()
 		}
 		err := c.do(ctx, http.MethodGet, path, nil, out)
-		if err == nil || !retryable(err) {
-			return err
+		if err == nil {
+			return nil
 		}
-		if ctx.Err() != nil || attempt >= c.getAttempts {
+		if !retryable(err) || ctx.Err() != nil || attempt >= c.getAttempts {
 			return withCtx(err)
 		}
 		select {
 		case <-ctx.Done():
 			return withCtx(err)
-		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+		case <-time.After(time.Duration(attempt) * c.backoff):
 		}
 	}
 }

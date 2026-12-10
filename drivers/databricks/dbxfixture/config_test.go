@@ -158,6 +158,8 @@ func TestRunCatalogName(t *testing.T) {
 		// -c -o) is not a go test run: every launch would share the name.
 		{"/tmp/go-build123/dbxfixture.test", "sq_test_run_ab12cd34_p42t1796800000"},
 		{"/tmp/go-build123/sub/dbxfixture.test", "sq_test_run_ab12cd34_p42t1796800000"},
+		{"/tmp/go-build123/b001/artifacts/dbxfixture.test", "sq_test_run_ab12cd34_p42t1796800000"},
+		{"a.test", "sq_test_run_ab12cd34_p42t1796800000"},
 	}
 	for _, tc := range testCases {
 		got := runCatalogName("ab12cd34", tc.exe, 42, time.Unix(1796800000, 0))

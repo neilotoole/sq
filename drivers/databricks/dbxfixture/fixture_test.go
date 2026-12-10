@@ -624,10 +624,16 @@ func TestSweep(t *testing.T) {
 	be.catalogs["sq_test_run_aaaa_9"] = &catalogInfo{
 		Name: "sq_test_run_aaaa_9", Comment: buildingComment(stale), CreatedAt: stale,
 	}
+	// The build's age is its marker's, as for Ensure: a created_at that
+	// looks old (a skewed clock) does not make a young build abandoned.
+	be.catalogs["sq_test_run_aaaa_10"] = &catalogInfo{
+		Name: "sq_test_run_aaaa_10", Comment: buildingComment(young), CreatedAt: stale,
+	}
 	deleted, err = f.Sweep(context.Background(), time.Second)
 	require.NoError(t, err)
 	require.NotContains(t, deleted, "sq_test_run_aaaa_8")
 	require.Contains(t, deleted, "sq_test_run_aaaa_9")
+	require.NotContains(t, deleted, "sq_test_run_aaaa_10")
 }
 
 func TestDrop(t *testing.T) {
