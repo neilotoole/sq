@@ -456,6 +456,18 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	return "", dlStream, nil
 }
 
+// CachesToDisk reports whether dlStream, a stream returned by
+// [Downloader.Get], writes the download to the cache as it's read. If it
+// does, then once a reader of the stream receives io.EOF, the complete
+// download is in the cache, on disk. A stream of a response that isn't
+// cacheable, such as one with "Cache-Control: no-store", or a stream
+// returned with caching disabled ([OptCache]), writes the download nowhere:
+// if the cache holds a download, it's an earlier one.
+func CachesToDisk(dlStream *streamcache.Stream) bool {
+	_, ok := dlStream.Source().(*responseCacher)
+	return ok
+}
+
 // do executes the request.
 func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()

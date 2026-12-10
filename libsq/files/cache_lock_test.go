@@ -404,6 +404,62 @@ func TestFiles_CachedBackingSourceOnDisk_failedDownload(t *testing.T) {
 	require.False(t, ok)
 }
 
+// TestFiles_CachedBackingSourceOnDisk_uncachedDownload verifies that a
+// download that this process completed, but that wasn't written to disk, as
+// when the server answers with "Cache-Control: no-store", doesn't make a
+// remote source's cache count as valid: the download on disk, which the
+// cache matches, is an earlier one.
+func TestFiles_CachedBackingSourceOnDisk_uncachedDownload(t *testing.T) {
+	const body1, body2 = "a,b,c\n1,2,3\n", "a,b,c\n4,5,6\n"
+	var noStore atomic.Bool
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		if noStore.Load() {
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write([]byte(body2))
+			return
+		}
+		_, _ = w.Write([]byte(body1))
+	}))
+	t.Cleanup(srvr.Close)
+
+	// Ingest the first version, as far as the cache is concerned.
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = readAllAndClose(t, r)
+	require.NoError(t, err)
+	leafDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
+	backingSrc := &source.Source{Handle: src.Handle + "_cached", Type: drivertype.SQLite}
+	require.NoError(t, fs.WriteIngestChecksum(ctx, src, backingSrc))
+
+	// Another process checks the cache against a fresh download. The server
+	// now sends a second version, which may not be stored, so the download
+	// on disk stays the first version.
+	noStore.Store(true)
+	ctx2, fs2 := newTestFilesAt(t, fs.CacheDir())
+	t.Cleanup(func() { assert.NoError(t, fs2.Close()) })
+	_, ok, err := fs2.CachedBackingSourceFor(ctx2, src)
+	require.NoError(t, err)
+	require.False(t, ok, "the download is in progress")
+	r, err = fs2.NewReader(ctx2, src, false)
+	require.NoError(t, err)
+	got, err := readAllAndClose(t, r)
+	require.NoError(t, err)
+	require.Equal(t, body2, string(got))
+
+	_, ok, err = fs2.CachedBackingSourceOnDisk(ctx2, src)
+	require.NoError(t, err)
+	require.False(t, ok, "the completed download isn't the one on disk")
+	_, ok, err = fs2.CachedBackingSourceFor(ctx2, src)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
 // TestFiles_CacheLockAcquireIngest verifies that CacheLockAcquireIngest
 // acquires the lock exclusive, unless the cache is valid when it can take
 // the lock shared, and then keeps it shared.

@@ -426,8 +426,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   while the old copy was still being queried. These now wait, up to `cache.lock.timeout`, for the
   other process to finish, and fail if it doesn't finish in time. Two `sq` processes no longer
   download the same remote source at the same time: the second waits for the first. While another
-  `sq` process is reading a remote source, a query of the same source uses its cache without
-  checking the server for a newer version. With
+  `sq` process is reading a remote source, a query of the same source uses that source's ingest
+  cache, if it's valid, without checking the server for a newer version. With
   [`ingest.cache`](https://sq.io/docs/config#ingestcache) off, a query no longer deletes the
   source's existing ingest cache.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as

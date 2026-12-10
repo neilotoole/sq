@@ -342,6 +342,62 @@ func TestGet_noStoreNotCached(t *testing.T) {
 	require.Equal(t, downloader.Uncached, dl.State(ctx))
 }
 
+// TestCachesToDisk verifies that CachesToDisk reports whether the stream
+// returned by Get writes the download to the cache: it does for a cacheable
+// response, but not for a response that may not be stored, or with caching
+// disabled.
+func TestCachesToDisk(t *testing.T) {
+	testCases := []struct {
+		name         string
+		cacheControl string
+		optCache     bool
+		want         bool
+	}{
+		{name: "cacheable", optCache: true, want: true},
+		{name: "no_store", cacheControl: "no-store", optCache: true, want: false},
+		{name: "cache_disabled", optCache: false, want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := newDownloaderTestCtx(t)
+			ctx = options.NewContext(ctx, options.Options{
+				downloader.OptCache.Key(): tc.optCache,
+			})
+
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.cacheControl != "" {
+					w.Header().Set("Cache-Control", tc.cacheControl)
+				}
+				_, _ = w.Write([]byte("body"))
+			}))
+			t.Cleanup(srvr.Close)
+
+			dl, err := downloader.New("caches_to_disk", httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
+			require.NoError(t, err)
+
+			gotFile, gotStream, err := dl.Get(ctx)
+			require.NoError(t, err)
+			require.Empty(t, gotFile)
+			require.NotNil(t, gotStream)
+			require.Equal(t, tc.want, downloader.CachesToDisk(gotStream))
+
+			r := gotStream.NewReader(ctx)
+			gotStream.Seal()
+			_, err = ioz.DrainClose(r)
+			require.NoError(t, err)
+
+			// The download is in the cache only if the stream wrote it there.
+			_, err = dl.CacheFile(ctx)
+			if tc.want {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
 // TestGet_etagRevalidation exercises the ETag conditional-request branch in
 // get(): the cached response carries an ETag, so the stale refresh sends an
 // If-None-Match header and the server replies 304, returning the cached file.

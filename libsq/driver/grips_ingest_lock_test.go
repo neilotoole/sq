@@ -414,33 +414,44 @@ func TestGrips_OpenIngest_remoteTwoProcesses(t *testing.T) {
 }
 
 // TestGrips_OpenIngest_remoteTwiceInProcess verifies that a second open of a
-// remote source in the same process, while the first grip is open, reads the
-// cache DB that the first open ingested. It must not try to ingest the source
-// again, which would need the lock exclusive, which the first grip holds
-// shared.
+// remote source in the same process reads the cache DB that the first open
+// ingested, whether the first grip is still open or already closed. It must
+// not ingest the source again. While the first grip is open, that would need
+// the lock exclusive, which the first grip holds shared. And in either case,
+// the download's stream, which stays registered, is sealed, and can't be
+// read again: an ingest that tries to panics.
 func TestGrips_OpenIngest_remoteTwiceInProcess(t *testing.T) {
-	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/csv")
-		_, _ = w.Write([]byte("a,b\n1,2\n"))
-	}))
-	t.Cleanup(srvr.Close)
+	for _, closeFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closeFirst=%v", closeFirst), func(t *testing.T) {
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/csv")
+				_, _ = w.Write([]byte("a,b\n1,2\n"))
+			}))
+			t.Cleanup(srvr.Close)
 
-	it := newIngestTester(t)
-	src := remoteSource(srvr.URL)
-	ingest := readingIngestFn(it.fs, src)
-	var ingests int
-	countingIngest := func(ctx context.Context, dest driver.Grip) error {
-		ingests++
-		return ingest(ctx, dest)
+			it := newIngestTester(t)
+			src := remoteSource(srvr.URL)
+			ingest := readingIngestFn(it.fs, src)
+			var ingests int
+			countingIngest := func(ctx context.Context, dest driver.Grip) error {
+				ingests++
+				return ingest(ctx, dest)
+			}
+
+			g1, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
+			require.NoError(t, err)
+			if closeFirst {
+				require.NoError(t, g1.Close())
+			}
+			g2, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
+			require.NoError(t, err)
+			require.Equal(t, 1, ingests)
+			require.NoError(t, g2.Close())
+			if !closeFirst {
+				require.NoError(t, g1.Close())
+			}
+		})
 	}
-
-	g1, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
-	require.NoError(t, err)
-	g2, err := it.gs.OpenIngest(it.ctx, src, true, countingIngest)
-	require.NoError(t, err)
-	require.Equal(t, 1, ingests)
-	require.NoError(t, g2.Close())
-	require.NoError(t, g1.Close())
 }
 
 // TestGrips_OpenIngest_noCacheRemoteHoldsSourceLock verifies that an ingest

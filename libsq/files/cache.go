@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/files/internal/downloader"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -172,10 +173,12 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 // remote source, it checks the cache against the source's download already
 // on disk, without contacting the server, or starting a download. So it
 // doesn't take the download lock (see downloadLockAcquire). A remote source
-// has no cached backing source if it hasn't been downloaded, or its download
-// is in progress in this process, or replaced by another process while it's
-// checked, or if download caching is disabled ([OptDownloadCache]): then the
-// download on disk may be stale, and nothing would refresh it.
+// has no cached backing source if it hasn't been downloaded; or if this
+// process has started a download of it that is in progress, or failed, or
+// isn't written to disk (see streamOnDisk); or if another process replaces
+// the download while it's checked; or if download caching is disabled
+// ([OptDownloadCache]): then the download on disk may be stale, and nothing
+// would refresh it.
 func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Source) (backingSrc *source.Source,
 	ok bool, err error,
 ) {
@@ -211,10 +214,17 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 	}
 }
 
-// streamCompleted reports whether stream's download has completed: its
-// source was read to the end, and so the download is on disk (the downloader
-// puts it in place before the stream sees io.EOF).
-func streamCompleted(stream *streamcache.Stream) bool {
+// streamOnDisk reports whether the download that stream is a stream of has
+// completed, and is on disk: the stream writes the download to the download
+// cache (see downloader.CachesToDisk), and its source was read to the end.
+// The downloader puts the download in place before the stream sees io.EOF.
+// It's false for a nil stream, for a download in progress or failed, and for
+// a download that isn't written to disk, such as that of a response with
+// "Cache-Control: no-store": then a download on disk is an earlier one.
+func streamOnDisk(stream *streamcache.Stream) bool {
+	if stream == nil || !downloader.CachesToDisk(stream) {
+		return false
+	}
 	select {
 	case <-stream.Filled():
 		return errors.Is(stream.Err(), io.EOF)
@@ -236,9 +246,9 @@ func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Sou
 		// It's NOT the case that the file has just been downloaded.
 		// So, we check if there's an active download happening. A
 		// download's stream stays registered after the download completes;
-		// once it has, the download is on disk, and is checked below like
+		// once it has, and the download is on disk, it's checked below like
 		// any other.
-		if dlStream, ok := fs.streams[src.Handle]; ok && !streamCompleted(dlStream) {
+		if dlStream, ok := fs.streams[src.Handle]; ok && !streamOnDisk(dlStream) {
 			lg.FromContext(ctx).Debug("Source has download stream, so backing cache DB not valid", lga.Src, src)
 			return nil, false, nil
 		}
@@ -303,17 +313,26 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 ) {
 	log := lg.FromContext(ctx)
 
-	downloadedFile, _, err := fs.maybeStartDownload(ctx, src, true)
+	downloadedFile, dlStream, err := fs.maybeStartDownload(ctx, src, true)
 	if err != nil {
 		return nil, false, err
 	}
 
-	if downloadedFile == "" {
+	switch {
+	case downloadedFile != "":
+		log.Debug("Found cached download file", lga.Src, src, lga.Path, downloadedFile)
+	case streamOnDisk(dlStream):
+		// The stream is that of a download that this process has already
+		// completed: it stays registered (see maybeStartDownload). The
+		// download is on disk, so check the cache against it. Otherwise src
+		// would be ingested again, although its cache may well be valid: by
+		// now the stream is typically sealed, and can't be read again.
+		log.Debug("Found completed download", lga.Src, src)
+	default:
 		log.Debug("No cached download file", lga.Src, src)
 		return nil, false, nil
 	}
 
-	log.Debug("Found cached download file", lga.Src, src, lga.Path, downloadedFile)
 	return fs.cachedBackingSourceForFile(ctx, src)
 }
 

@@ -65,9 +65,10 @@ Contrast with http.request.timeout.`,
 //   - If a download stream for src is already registered in Files.streams, it
 //     is returned. Note that a stream stays registered for the lifetime of this
 //     Files instance: it is not removed when the download completes. So a
-//     completed download is re-served from its stream here.
-//     cachedBackingSourceForFile treats src as still downloading until the
-//     stream completes.
+//     completed download is re-served from its stream here. The cache checks
+//     (cachedBackingSourceForFile and cachedBackingSourceForRemoteFile)
+//     treat src as still downloading until the stream completes, and the
+//     download is on disk: see streamOnDisk.
 //   - Otherwise a downloader is consulted, under the download lock (see
 //     downloadLockAcquire). If checkFresh is false and the file is already
 //     cached on disk, that path is returned (but is not added to
