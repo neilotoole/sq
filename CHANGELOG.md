@@ -150,13 +150,24 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `order_by` after `unique` that reads a column the `unique` didn't keep, such as
   `.payment | .customer_id | unique | where(.amount > 10)`, which used to filter the payments before
   the `unique`: write the `where` before the projection instead. An `order_by` whose columns a later
-  segment drops before a row range is also an error, as in
+  segment drops before a row range or `rownum()` is also an error, as in
   `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
   join can't follow such a subquery. If the subquery selects all the columns of a join, a selector
   of a joined table other than the first, such as `.film_actor.film_id`, is an error: select the
   join's columns first, as in
   `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
   MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column names.
+- [#1653]: SLQ `rownum()` didn't follow an `order_by` on a result column's alias. For example,
+  `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
+  SQLite, and failed on Postgres, SQL Server and Oracle. The rows are now numbered in the order of
+  `k`.
+- [#1606]: An SLQ `order_by` on a result column whose name differs from another result column's
+  only in case, as in `.actor | .actor_id:x, 1000-.actor_id:X | order_by(.X)`, sorted on the other
+  column on SQLite, and failed on SQL Server and Oracle. It now sorts on the column that it names.
+- [#1606]: On ClickHouse, an SLQ `having` on a group key filtered on a computed column instead, if
+  the projection gave that column the key's name, as in
+  `.payment | group_by(.customer_id) | having(.customer_id > 590) | 1000-.customer_id:customer_id, count:n`.
+  It now filters on the key, as on the other databases.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
@@ -2263,6 +2274,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
+[#1653]: https://github.com/neilotoole/sq/issues/1653
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

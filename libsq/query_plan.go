@@ -54,8 +54,12 @@ type keptCol struct {
 
 // planChunk is a run of segments that renders as one SELECT.
 type planChunk struct {
-	// orderKeys holds the column names that the chunk's order_by sorts on.
-	orderKeys map[string]bool
+	// orderKeys holds the column names that the chunk's order_by sorts on,
+	// and that it doesn't qualify with a table: a name, lowercased, maps to
+	// the name as it's written. A term that names its table, such as
+	// ".film_actor.film_id", can't be shadowed by a result column's name: see
+	// shadowsOrderKey.
+	orderKeys map[string]string
 
 	// projAliases holds the aliases of the chunk's most recent projection,
 	// lowercased: a name maps to its spellings.
@@ -65,11 +69,18 @@ type planChunk struct {
 	// selects, by a column selector, with or without an alias.
 	projCols []keptCol
 
-	// projNames holds the names, lowercased, that a selector can name a
-	// result column of the chunk's most recent projection by: its alias, or
-	// the name of the column that it selects. It's nil if a result column's
-	// name isn't known: an expression without an alias.
+	// projNames holds the names, lowercased, that a selector without a table
+	// can name a result column of the chunk's most recent projection by: its
+	// alias, or the name of the column that it selects, unless it selects
+	// that column with its table, and under an alias. After
+	// ".actor.actor_id:id", the column is ".id" or ".actor.actor_id", but not
+	// ".actor_id". It's nil if a result column's name isn't known: an
+	// expression without an alias.
 	projNames map[string]bool
+
+	// projExact holds the names of projNames as they're written. A
+	// subquery's columns are looked up by their exact names.
+	projExact map[string]bool
 
 	// projSelf holds the names of the columns that the chunk's most recent
 	// projection selects under their own names, such as amount in
@@ -82,6 +93,10 @@ type planChunk struct {
 	// columns. The columns of a table that the chunk joins aren't known
 	// either.
 	inputNames map[string]bool
+
+	// inputExact holds the names of inputNames as they're written: see
+	// projExact.
+	inputExact map[string]bool
 
 	// inputSelf holds the names of the columns that the chunk reads, and
 	// that hold the column of that name, if inputNames is known: see
@@ -126,7 +141,7 @@ func newPlanChunk(prev []*planChunk) *planChunk {
 	// it, unless a join after that projection adds a table's columns.
 	for _, p := range slices.Backward(prev) {
 		if p.has[segProject] {
-			c.inputNames, c.inputSelf = p.projNames, p.projSelf
+			c.inputNames, c.inputExact, c.inputSelf = p.projNames, p.projExact, p.projSelf
 		}
 		if p.has[segProject] || p.has[segJoin] {
 			break
@@ -146,14 +161,22 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		c.projPlain = isPlainProjection(seg)
 		c.projAliases = map[string][]string{}
 		c.projNames = map[string]bool{}
+		c.projExact = map[string]bool{}
 		c.projSelf = selfNamedCols(seg)
 		c.projCols = nil
 		addAlias := func(name string) {
 			key := strings.ToLower(name)
 			c.projAliases[key] = append(c.projAliases[key], name)
 		}
+		addName := func(name string) {
+			c.projNames[strings.ToLower(name)] = true
+			c.projExact[name] = true
+		}
 		namesKnown := true
 		for _, child := range seg.Children() {
+			col, _ := child.(ast.ResultColumn)
+			aliased := col != nil && col.Alias() != ""
+
 			name := selectorColName(child)
 			if name != "" {
 				kc := keptCol{name: name, col: strings.ToLower(name)}
@@ -161,12 +184,14 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 					kc.tbl = sel.TblName()
 				}
 				c.projCols = append(c.projCols, kc)
-				c.projNames[kc.col] = true
+				if kc.tbl == "" || !aliased {
+					addName(name)
+				}
 			}
 
-			if col, ok := child.(ast.ResultColumn); ok && col.Alias() != "" {
+			if aliased {
 				addAlias(col.Alias())
-				c.projNames[strings.ToLower(col.Alias())] = true
+				addName(col.Alias())
 				continue
 			}
 			if name == "" {
@@ -180,7 +205,7 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 			}
 		}
 		if !namesKnown {
-			c.projNames = nil
+			c.projNames, c.projExact = nil, nil
 		}
 		c.projGroups = ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
 		c.projAgg = ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
@@ -192,12 +217,12 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		}
 	case segOrderBy:
 		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
-			c.orderKeys = map[string]bool{}
+			c.orderKeys = map[string]string{}
 			for _, term := range ob.Terms() {
-				if name := selectorColName(term.Selector()); name != "" {
+				if sel, isBare := term.Selector().(*ast.ColSelectorNode); isBare {
 					// Databases such as SQLite match names
 					// case-insensitively.
-					c.orderKeys[strings.ToLower(name)] = true
+					c.orderKeys[strings.ToLower(sel.ColName())] = sel.ColName()
 				}
 			}
 		}
@@ -261,11 +286,13 @@ func (c *planChunk) narrowed() bool {
 
 // keeps returns true if c's projection selects every column that seg reads,
 // so that a unique after the projection kept them. Without a projection, the
-// chunk selects every column. A column is kept if a column selector of the
-// projection selects it, whatever its alias, or if it's the alias of a
-// result column. A table-qualified column is a different column from one
-// that the projection qualifies with another table. Names are matched
-// case-insensitively, as databases such as SQLite match them.
+// chunk selects every column that it reads: if those are known (see
+// inputExact), a name that isn't one of them isn't kept. A column is kept if
+// a column selector of the projection selects it, whatever its alias, or if
+// it's the alias of a result column. A table-qualified column is a
+// different column from one that the projection qualifies with another
+// table. Names are matched case-insensitively, as databases such as SQLite
+// match them.
 //
 // In a chunk that reads from a subquery, a column is kept only by a
 // selector that's written as the projection writes it: with or without its
@@ -276,7 +303,19 @@ func (c *planChunk) narrowed() bool {
 // chunk as a subquery, which doesn't select that column.
 func (c *planChunk) keeps(seg *ast.SegmentNode) bool {
 	if !c.has[segProject] {
-		return true
+		if c.inputExact == nil || c.has[segJoin] {
+			return true
+		}
+
+		keepsAll := true
+		_ = ast.NewWalker(seg).
+			AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+				if !c.inputExact[n.(*ast.ColSelectorNode).ColName()] {
+					keepsAll = false
+				}
+				return nil
+			}).Walk()
+		return keepsAll
 	}
 
 	// In a chunk that reads from a subquery, a name with its table and the
@@ -396,9 +435,20 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 }
 
 // shadowsOrderKey returns true if an alias of the projection seg has the name
-// of a column that c's order_by sorts on. A name that isn't a column of the
-// chunk's input doesn't count: the order_by can only name the projection's
-// result column, as in "order_by(.n) | .customer_id, count:n".
+// of a column that c's order_by sorts on, and names without its table: see
+// orderKeys. A name that isn't a column of the chunk's input doesn't count:
+// the order_by can only name the projection's result column, as in
+// "order_by(.n) | .customer_id, count:n".
+//
+// Nor does a column of a join that the projection names with its table, and
+// with no other table, as in
+//
+//	join(.customer, .customer_id) | order_by(.payment_id) | .payment.payment_id:staff_id, .payment.staff_id:payment_id
+//
+// The order_by is then known to sort on that table's column, and the ORDER
+// BY names it in full (see resolver.inputColOf), so the projection shares
+// the order_by's SELECT. On its own, that SELECT would select every column
+// of the join.
 func (c *planChunk) shadowsOrderKey(seg *ast.SegmentNode) bool {
 	for _, child := range seg.Children() {
 		col, ok := child.(ast.ResultColumn)
@@ -407,7 +457,11 @@ func (c *planChunk) shadowsOrderKey(seg *ast.SegmentNode) bool {
 		}
 
 		key := strings.ToLower(col.Alias())
-		if c.orderKeys[key] && (c.inputNames == nil || c.has[segJoin] || c.inputNames[key]) {
+		name, isKey := c.orderKeys[key]
+		if !isKey || (c.has[segJoin] && len(tablesNaming(seg, name)) == 1) {
+			continue
+		}
+		if c.inputNames == nil || c.has[segJoin] || c.inputNames[key] {
 			return true
 		}
 	}

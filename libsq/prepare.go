@@ -64,8 +64,16 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 
 	// sc is non-nil if qm reads from a subquery.
 	sc := p.rc.SubqueryCols
-	if sc != nil {
+	switch {
+	case !qm.numbersRows():
+	case sc != nil:
 		sc.RowNumOrder = p.rowNumOrder(qm)
+	case qm.OrderBy != nil:
+		// The window of rownum() sorts on the same columns as the ORDER BY:
+		// see renderOrderBy.
+		if p.rc.RowNumRefs, err = p.clauseRefs(qm, isInner, clauseWindow); err != nil {
+			return "", err
+		}
 	}
 
 	if isInner {
@@ -73,13 +81,8 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		// name, so the names must be distinct.
 		p.rc.ColAliases = qm.renamedResultCols()
 	}
-	if sc == nil && qm.OrderBy != nil && qm.orderBeforeProj() {
-		// The window of rownum() sorts on the same columns as the ORDER BY:
-		// see renderOrderBy.
-		p.rc.RowNumQualifiers = qm.shadowedOrderCols()
-	}
 	frags.Columns, err = rndr.SelectCols(p.rc, qm.Cols)
-	p.rc.ColAliases, p.rc.RowNumQualifiers = nil, nil
+	p.rc.ColAliases, p.rc.RowNumRefs = nil, nil
 	if err != nil {
 		return "", err
 	}
@@ -120,21 +123,14 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		}
 	}
 
-	if sc != nil && (qm.GroupBy != nil || qm.Having != nil) {
-		if sc.GroupExprs, err = p.groupExprs(qm); err != nil {
-			return "", err
-		}
-		defer func() { sc.GroupExprs = nil }()
-	}
-
 	if qm.GroupBy != nil {
-		if frags.GroupBy, err = p.renderGroupBy(qm); err != nil {
+		if frags.GroupBy, err = p.renderGroupBy(qm, isInner); err != nil {
 			return "", err
 		}
 	}
 
 	if qm.Having != nil {
-		if frags.Having, err = rndr.Having(p.rc, qm.Having); err != nil {
+		if frags.Having, err = p.renderHaving(qm, isInner); err != nil {
 			return "", err
 		}
 	}
@@ -160,8 +156,9 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 // projection. The subquery's columns are qualified with its alias, so that
 // they're distinct from the projection's aliases, unless a join brings in
 // other tables' columns. A name of the projection's result columns that
-// isn't a subquery column refers to the result column; in ORDER BY, GROUP
-// BY and HAVING, it does so even if it is.
+// isn't a subquery column refers to the result column. What a name of ORDER
+// BY, GROUP BY or HAVING refers to is decided by the resolver first: see
+// clauseRefs.
 func (p *pipeline) scopeSubqueryCols(qm *queryModel, isInner bool) {
 	sc := p.rc.SubqueryCols
 	sc.Qualify = len(qm.Joins) == 0
@@ -176,180 +173,189 @@ func qualifyResolved(qm *queryModel, sc *render.SubqueryCols) bool {
 	return len(qm.Joins) == 0 || sc.Cols != nil
 }
 
-// renderOrderBy renders qm's ORDER BY.
-func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
+// clauseKind is a clause of a SELECT whose names the resolver decides: see
+// pipeline.clauseRefs.
+type clauseKind int
+
+const (
+	clauseOrderBy clauseKind = iota
+
+	// clauseWindow is the ORDER BY of the window of rownum(), which sorts
+	// on the query's ordering.
+	clauseWindow
+	clauseGroupBy
+	clauseHaving
+)
+
+// resolver returns a resolver for qm, the query that p is rendering.
+func (p *pipeline) resolver(qm *queryModel) *resolver {
 	sc := p.rc.SubqueryCols
-	var quals map[string]string
-	if sc == nil && qm.orderBeforeProj() {
-		// The order_by precedes the projection, in the query as written:
-		// it sorts on the table's columns. One that a result column's name
-		// would shadow is qualified.
-		if quals = qm.shadowedOrderCols(); len(quals) > 0 {
-			p.rc.ColQualifiers = quals
-			defer func() { p.rc.ColQualifiers = nil }()
-		}
+	if sc == nil {
+		return newResolver(qm, nil)
 	}
 
-	switch {
-	case sc == nil && !qm.orderAfterProj:
-		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
-	case sc == nil && isInner:
-		// The subquery renames result columns whose names differ only in
-		// case: an order_by after the projection that names such a column
-		// sorts on its expression. A term that sorts on the table's column
-		// isn't such a name.
-		if colliding := collidingCols(qm); len(colliding) > 0 {
-			exprs := map[string]string{}
-			for _, col := range colliding {
-				if _, ok := quals[naturalName(col)]; ok {
-					continue
-				}
-				expr, err := render.ColExpr(p.rc, col)
-				if err != nil {
-					return "", err
-				}
-				exprs[naturalName(col)] = expr
+	// The scope as renderFromSubquery built it, without the state that
+	// rendering sets on it.
+	scope := *sc
+	scope.Aliases, scope.PreferAliases, scope.BySource = nil, false, false
+	return newResolver(qm, &scope)
+}
+
+// clauseRefs returns the rendered references of the names in a clause of qm,
+// by name: see render.Context.ColRefs. The names are those of the column
+// selectors without a table: what each refers to is decided by the resolver.
+// A name that the resolver can't place has no reference, and renders as any
+// other selector does.
+func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (map[string]string, error) {
+	var sels []*ast.ColSelectorNode
+	switch clause {
+	case clauseOrderBy, clauseWindow:
+		for _, term := range qm.OrderBy.Terms() {
+			if sel, ok := term.Selector().(*ast.ColSelectorNode); ok {
+				sels = append(sels, sel)
 			}
-			p.rc.ColExprs = exprs
-			defer func() { p.rc.ColExprs = nil }()
 		}
-		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
-	case sc == nil:
-		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
-	case qm.sortsOnInnerCols():
-		// The ordering moved out of the subquery: it sorts on the
-		// subquery's columns.
-		return render.OrderByCols(p.rc, qm.orderCols), nil
-	case !qm.orderAfterProj && len(qm.Cols) > 0:
-		// The order_by precedes the projection: it sorts on the subquery's
-		// columns, which are qualified, so that a result column of the same
-		// name doesn't shadow them. A name that isn't a column of the
-		// subquery is a result column's.
-		if refs := p.resultColRefs(qm, isInner); len(refs) > 0 {
-			p.rc.ColRefs = refs
-			defer func() { p.rc.ColRefs = nil }()
-		}
-		qualify, prefer := sc.Qualify, sc.PreferAliases
-		sc.Qualify, sc.PreferAliases = qualifyResolved(qm, sc), false
-		defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
-		return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
+	case clauseGroupBy:
+		sels = bareSelectors(qm.GroupBy)
+	case clauseHaving:
+		sels = bareSelectors(qm.Having)
 	}
-
-	if refs := p.inputColRefs(qm.movedOrderKeys()); len(refs) > 0 {
-		// The order_by precedes the projection, in the query as written: a
-		// term that names a group key sorts on the column that the
-		// projection reads, though a result column takes its name.
-		p.rc.ColRefs = refs
-		defer func() { p.rc.ColRefs = nil }()
-	}
-
-	// Result column names that differ only in case are ambiguous on SQLite
-	// and SQL Server: such a column sorts on its expression. A subquery
-	// renames such columns.
-	if colliding := collidingCols(qm); len(colliding) > 0 && !isInner {
-		exprs, err := p.colExprs(colliding)
-		if err != nil {
-			return "", err
-		}
-		sc.GroupExprs = exprs
-		defer func() { sc.GroupExprs = nil }()
-	}
-	return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
-}
-
-// inputColRefs returns the rendered references of the columns cols that a
-// query reads, by the names of cols: see render.Context.ColRefs. A column
-// of the subquery that the query reads from is qualified with the
-// subquery's alias, and a joined table's column with its table.
-func (p *pipeline) inputColRefs(cols map[string]inputCol) map[string]string {
-	if len(cols) == 0 {
-		return nil
-	}
-
-	enquote := p.rc.Dialect.Enquote
-	refs := make(map[string]string, len(cols))
-	for name, col := range cols {
-		tbl := col.tbl
-		if tbl == "" {
-			tbl = p.rc.SubqueryCols.Alias
-		}
-		refs[name] = enquote(tbl) + "." + enquote(col.name)
-	}
-	return refs
-}
-
-// resultColRefs returns the rendered references of qm's result columns that
-// its order_by names, and that aren't columns of the subquery that qm reads
-// from, by name: see render.Context.ColRefs. The order_by precedes the
-// projection, so any other name is a subquery column's. For example, the
-// order_by sorts on the result column x in:
-//
-//	.first_name, .last_name | unique | order_by(.x) | .first_name:x
-//
-// If the subquery's columns aren't known, or if qm joins tables, the name
-// could be a column that qm reads, and it's left for the database to bind.
-func (p *pipeline) resultColRefs(qm *queryModel, isInner bool) map[string]string {
-	sc := p.rc.SubqueryCols
-	if sc.Cols == nil || len(qm.Joins) > 0 {
-		return nil
-	}
-
-	var refs map[string]string
-	aliases := qm.aliasNames(isInner)
-	for _, term := range qm.OrderBy.Terms() {
-		sel, ok := term.Selector().(*ast.ColSelectorNode)
-		if !ok {
+	r := p.resolver(qm)
+	refs := map[string]string{}
+	seen := map[string]bool{}
+	for _, sel := range sels {
+		name := sel.ColName()
+		if seen[name] {
 			continue
 		}
-		if _, known := sc.Cols["."+sel.ColName()]; known {
-			continue
-		}
-		if alias, isAlias := aliases[sel.ColName()]; isAlias {
-			if refs == nil {
-				refs = map[string]string{}
-			}
-			refs[sel.ColName()] = p.rc.Dialect.Enquote(alias)
-		}
-	}
-	return refs
-}
+		seen[name] = true
 
-// collidingCols returns qm's result columns whose names differ only in case
-// from another's.
-func collidingCols(qm *queryModel) []ast.ResultColumn {
-	count := map[string]int{}
-	for _, col := range qm.Cols {
-		if name := naturalName(col); name != "" {
-			count[strings.ToLower(name)]++
+		var ref colRef
+		switch clause {
+		case clauseOrderBy, clauseWindow:
+			ref = r.orderRef(sel, qm.orderBeforeProj())
+		case clauseGroupBy:
+			ref = r.groupRef(sel, qm.groupBeforeProj, false)
+		case clauseHaving:
+			ref = r.groupRef(sel, qm.havingBeforeProj, true)
 		}
-	}
-	var colliding []ast.ResultColumn
-	for _, col := range qm.Cols {
-		if count[strings.ToLower(naturalName(col))] > 1 {
-			colliding = append(colliding, col)
-		}
-	}
-	return colliding
-}
 
-// colExprs returns the rendered expressions of the result columns cols, by
-// name. The expressions refer to the subquery's columns, not to the result
-// column names: see render.SubqueryCols.GroupExprs.
-func (p *pipeline) colExprs(cols []ast.ResultColumn) (map[string]string, error) {
-	sc := p.rc.SubqueryCols
-	aliases, prefer := sc.Aliases, sc.PreferAliases
-	sc.Aliases, sc.PreferAliases = nil, false
-	defer func() { sc.Aliases, sc.PreferAliases = aliases, prefer }()
-
-	exprs := map[string]string{}
-	for _, col := range cols {
-		expr, err := render.ColExpr(p.rc, col)
+		rendered, err := p.renderRef(r, isInner, clause, name, ref)
 		if err != nil {
 			return nil, err
 		}
-		exprs[naturalName(col)] = expr
+		if rendered != "" {
+			refs[name] = rendered
+		}
 	}
-	return exprs, nil
+	return refs, nil
+}
+
+// renderRef renders ref, what the name names in a clause of the query that r
+// resolves. It returns empty if the name renders as any other selector does.
+//
+// A column that the query reads is named in full, with its table or with the
+// subquery's alias, so that no result column's name shadows it. A query that
+// reads from tables only does so where a result column takes the name: its
+// SQL is otherwise as it always was.
+//
+// A result column is named by its alias in ORDER BY, which is the one clause
+// that every database lets name it. If another result column has that name
+// in another case, the name is ambiguous on databases such as SQLite, and
+// the ORDER BY sorts on the column's expression. The other clauses render
+// its expression.
+func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name string, ref colRef) (string, error) {
+	enquote := p.rc.Dialect.Enquote
+	switch ref.kind {
+	case refInput:
+		if r.sc == nil && !r.shadows(name) {
+			return "", nil
+		}
+		return p.inputRef(ref.input), nil
+	case refName:
+		return enquote(name), nil
+	case refResult:
+		col := r.qm.Cols[ref.result]
+		if clause == clauseOrderBy {
+			switch {
+			case isInner:
+				// A subquery's result columns have distinct names.
+				return enquote(r.names[ref.result]), nil
+			case !r.collides(ref.result) && r.sc == nil:
+				return "", nil
+			case !r.collides(ref.result):
+				return enquote(naturalName(col)), nil
+			}
+		}
+
+		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
+			// The rows can't be numbered in the order of their numbers.
+			return "", nil
+		}
+		if in, ok := r.inputOfResult(ref.result); ok {
+			if _, isBare := col.(*ast.ColSelectorNode); isBare && r.sc == nil && !r.shadows(in.name) {
+				return enquote(in.name), nil
+			}
+			return p.inputRef(in), nil
+		}
+		expr, err := p.colExpr(col)
+		if err != nil || selectorColName(col) != "" {
+			// A selector of a column that isn't known, as it's written.
+			return expr, err
+		}
+		return "(" + expr + ")", nil
+	case refUnknown:
+	}
+	return "", nil
+}
+
+// inputRef renders a reference to col, a column that the query reads: a
+// column of the subquery is qualified with the subquery's alias, and a
+// table's column with its table.
+func (p *pipeline) inputRef(col inputCol) string {
+	tbl := col.tbl
+	if tbl == "" {
+		tbl = p.rc.SubqueryCols.Alias
+	}
+	return p.rc.Dialect.Enquote(tbl) + "." + p.rc.Dialect.Enquote(col.name)
+}
+
+// colExpr returns the rendered expression of the result column col, without
+// its alias. The expression refers to the columns that the query reads, not
+// to its result columns.
+func (p *pipeline) colExpr(col ast.ResultColumn) (string, error) {
+	if sc := p.rc.SubqueryCols; sc != nil {
+		aliases, prefer := sc.Aliases, sc.PreferAliases
+		sc.Aliases, sc.PreferAliases = nil, false
+		defer func() { sc.Aliases, sc.PreferAliases = aliases, prefer }()
+	}
+	return render.ColExpr(p.rc, col)
+}
+
+// renderOrderBy renders qm's ORDER BY.
+func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
+	sc := p.rc.SubqueryCols
+	if sc != nil && qm.sortsOnInnerCols() {
+		// The ordering moved out of the subquery: it sorts on the
+		// subquery's columns.
+		return render.OrderByCols(p.rc, qm.orderCols), nil
+	}
+
+	refs, err := p.clauseRefs(qm, isInner, clauseOrderBy)
+	if err != nil {
+		return "", err
+	}
+	p.rc.ColRefs = refs
+	defer func() { p.rc.ColRefs = nil }()
+
+	if sc != nil && qm.orderBeforeProj() && len(qm.Cols) > 0 {
+		// The order_by precedes the projection: a name that the resolver
+		// can't place is a column that the query reads.
+		qualify, prefer := sc.Qualify, sc.PreferAliases
+		sc.Qualify, sc.PreferAliases = qualifyResolved(qm, sc), false
+		defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
+	}
+	return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
 }
 
 // rowNumOrder returns the ORDER BY clause of the window of rownum() in qm,
@@ -369,12 +375,19 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 		return ""
 	}
 
-	// The window applies before the projection: it sorts on the subquery's
-	// columns.
+	// The window applies before the projection: it sorts on the columns that
+	// the query reads, and on the expressions of its result columns.
 	sc := p.rc.SubqueryCols
 	qualify, prefer := sc.Qualify, sc.PreferAliases
 	sc.Qualify, sc.PreferAliases = qualifyResolved(qm, sc), false
 	defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
+
+	refs, err := p.clauseRefs(qm, false, clauseWindow)
+	if err != nil {
+		return ""
+	}
+	p.rc.ColRefs = refs
+	defer func() { p.rc.ColRefs = nil }()
 
 	clause, err := p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
 	if err != nil {
@@ -387,64 +400,38 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 // renderGroupBy renders qm's GROUP BY. A group_by that precedes the
 // projection groups the columns that the projection reads, and names a
 // result column only if no column that it reads has that name.
-func (p *pipeline) renderGroupBy(qm *queryModel) (string, error) {
-	sc := p.rc.SubqueryCols
-	if sc != nil && qm.groupBeforeProj {
-		prefer := sc.PreferAliases
-		sc.PreferAliases, sc.GroupInputFirst, sc.ReadCols = false, true, readColNames(qm.Cols)
-		defer func() { sc.PreferAliases, sc.GroupInputFirst, sc.ReadCols = prefer, false, nil }()
+func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
+	refs, err := p.clauseRefs(qm, isInner, clauseGroupBy)
+	if err != nil {
+		return "", err
 	}
+	p.rc.ColRefs = refs
+	defer func() { p.rc.ColRefs = nil }()
 
-	// The ORDER BY sorts on a group key that it qualifies (see
-	// renderOrderBy), so the GROUP BY qualifies it too. A database such as
-	// ClickHouse otherwise groups by the result column of that name, and
-	// then can't sort on the table's column.
-	switch {
-	case sc == nil && qm.OrderBy != nil && qm.orderBeforeProj():
-		if quals := qm.shadowedOrderCols(); len(quals) > 0 {
-			p.rc.ColQualifiers = quals
-			defer func() { p.rc.ColQualifiers = nil }()
-		}
-	case sc != nil && qm.OrderBy != nil:
-		if refs := p.inputColRefs(qm.movedOrderKeys()); len(refs) > 0 {
-			p.rc.ColRefs = refs
-			defer func() { p.rc.ColRefs = nil }()
-		}
+	if sc := p.rc.SubqueryCols; sc != nil && qm.groupBeforeProj {
+		prefer := sc.PreferAliases
+		sc.PreferAliases = false
+		defer func() { sc.PreferAliases = prefer }()
 	}
 	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
 }
 
-// groupExprs returns the rendered expressions of qm's result columns whose
-// names differ from the subquery's columns that they render as, by name, for
-// GROUP BY and HAVING: see render.SubqueryCols.GroupExprs. That's an aliased
-// column, or a column that the subquery renamed. The expressions refer to the
-// subquery's columns, not to the result column names, which SQL Server can't
-// group by.
-func (p *pipeline) groupExprs(qm *queryModel) (map[string]string, error) {
-	sc := p.rc.SubqueryCols
-	aliases, prefer := sc.Aliases, sc.PreferAliases
-	sc.Aliases, sc.PreferAliases = nil, false
-	defer func() { sc.Aliases, sc.PreferAliases = aliases, prefer }()
-
-	exprs := map[string]string{}
-	for _, col := range qm.Cols {
-		name := col.Alias()
-		if name == "" {
-			sub, ok, err := sc.ColName(col)
-			if err != nil {
-				return nil, err
-			}
-			if name = selectorColName(col); !ok || name == sub {
-				continue
-			}
-		}
-		expr, err := render.ColExpr(p.rc, col)
-		if err != nil {
-			return nil, err
-		}
-		exprs[name] = expr
+// renderHaving renders qm's HAVING. Its names are resolved as those of the
+// GROUP BY are: see renderGroupBy.
+func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
+	refs, err := p.clauseRefs(qm, isInner, clauseHaving)
+	if err != nil {
+		return "", err
 	}
-	return exprs, nil
+	p.rc.ColRefs = refs
+	defer func() { p.rc.ColRefs = nil }()
+
+	if sc := p.rc.SubqueryCols; sc != nil && qm.havingBeforeProj {
+		prefer := sc.PreferAliases
+		sc.PreferAliases = false
+		defer func() { sc.PreferAliases = prefer }()
+	}
+	return p.rc.Renderer.Having(p.rc, qm.Having)
 }
 
 // subqueryScope returns a description of the columns of qm.Inner, the

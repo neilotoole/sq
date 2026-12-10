@@ -2,7 +2,6 @@ package libsq
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,6 +71,10 @@ type queryModel struct {
 	// pipeline: it refers to the columns that the projection reads, rather
 	// than to the projection's result columns.
 	groupBeforeProj bool
+
+	// havingBeforeProj is true if the having precedes the projection in the
+	// pipeline: as for groupBeforeProj.
+	havingBeforeProj bool
 }
 
 func (qm *queryModel) String() string {
@@ -138,6 +141,16 @@ func (qm *queryModel) aggregates() bool {
 	}
 	for _, col := range qm.Cols {
 		if ast.HasFunc(col, (*ast.FuncNode).IsAggregate) {
+			return true
+		}
+	}
+	return false
+}
+
+// numbersRows returns true if qm's projection holds rownum().
+func (qm *queryModel) numbersRows() bool {
+	for _, col := range qm.Cols {
+		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
 			return true
 		}
 	}
@@ -217,8 +230,7 @@ func (qm *queryModel) aliasNames(isInner bool) map[string]string {
 // orderBeforeProj returns true if qm's order_by precedes its projection in
 // the query as written, even if the plan moved it after the projection: see
 // orderMoved. A name that it sorts on is then a column that the projection
-// reads, though a result column takes that name: see shadowedOrderCols and
-// shadowedGroupKeys.
+// reads, though a result column takes that name: see resolver.orderRef.
 func (qm *queryModel) orderBeforeProj() bool {
 	return !qm.orderAfterProj || qm.orderMoved
 }
@@ -231,10 +243,9 @@ func (qm *queryModel) sortsOnInnerCols() bool {
 
 // orderResultCols returns qm's result columns that qm's ordering sorts on,
 // so that a query that reads from qm can sort on them too, or false if qm
-// doesn't select them all. An order_by that follows qm's projection sorts on
-// its result columns. Otherwise, each name is resolved as qm's ORDER BY binds
-// it: to a result column, or to a column that the projection reads, which
-// the projection must select, under any name.
+// doesn't select them all. Each term is resolved as qm's ORDER BY renders it
+// (see resolver.orderRef): to a result column, or to a column that qm reads,
+// which the projection must select, under any name.
 func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
 	if qm.sortsOnInnerCols() {
@@ -248,103 +259,80 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 		return cols, true
 	}
 
-	if qm.Inner != nil {
-		return qm.orderResultColsFromInner()
-	}
-
-	// An order_by that precedes the projection is resolved as its ORDER BY
-	// binds: a name that's qualified with its table (see shadowedOrderCols)
-	// is the table's column, which the projection must select. Any other
-	// name is a result column of that name, or else the table's column.
-	sc := qm.subqueryCols()
-	beforeProj := len(qm.Cols) > 0 && qm.orderBeforeProj()
-	var shadowed map[string]string
-	if beforeProj {
-		shadowed = qm.shadowedOrderCols()
-	}
+	r := qm.resolver()
+	beforeProj := qm.orderBeforeProj()
 	for _, term := range qm.OrderBy.Terms() {
-		var tbl, col string
-		switch sel := term.Selector().(type) {
-		case *ast.ColSelectorNode:
-			col = sel.ColName()
-		case *ast.TblColSelectorNode:
-			tbl, col = sel.TblName(), sel.ColName()
-		default:
-			return nil, false
+		sel := term.Selector()
+		ref := colRef{}
+		if len(qm.Cols) > 0 {
+			ref = r.orderRef(sel, beforeProj)
 		}
 
-		_, isShadowed := shadowed[col]
-		sc.BySource = beforeProj && tbl == "" && isShadowed
-		name, err := sc.Resolve(term.Selector(), tbl, col)
-		if err != nil && beforeProj && tbl == "" && !isShadowed {
-			sc.BySource = true
-			name, err = sc.Resolve(term.Selector(), tbl, col)
+		var name string
+		switch ref.kind {
+		case refResult:
+			name = r.names[ref.result]
+		case refInput:
+			if i := r.resultOfInput(ref.input); i >= 0 {
+				name = r.names[i]
+			}
+		case refUnknown, refName:
+			name = qm.orderColByName(r, sel, beforeProj)
 		}
-		if err != nil {
+		if name == "" {
 			return nil, false
+		}
+		if slices.ContainsFunc(cols, func(c render.OrderCol) bool { return c.Name == name }) {
+			// An earlier term sorts on the column: SQL Server rejects a
+			// column that's repeated in ORDER BY.
+			continue
 		}
 		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
 	}
 	return cols, true
 }
 
-// orderResultColsFromInner implements orderResultCols for qm that reads
-// from a subquery, qm.Inner, and whose order_by is its own. It resolves each
-// term as the ORDER BY renders it: an order_by that follows the projection
-// names a result column first, and otherwise a subquery column, which the
-// projection must select. A name that isn't a column of the subquery is a
-// result column's name.
-func (qm *queryModel) orderResultColsFromInner() ([]render.OrderCol, bool) {
-	sc := subqueryScope(qm)
-	names := qm.resultNames()
-	aliases := qm.aliasNames(true)
-	keys := qm.movedOrderKeys()
-	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
-	for _, term := range qm.OrderBy.Terms() {
-		sel := term.Selector()
-		name, ok := "", false
-		col, isCol := sel.(*ast.ColSelectorNode)
-		if isCol {
-			if key, isKey := keys[col.ColName()]; isKey {
-				// The term sorts on a column that the projection reads: the
-				// result column that selects it holds the ordering.
-				if name, ok = qm.resultColOfInput(sc, key); !ok {
-					return nil, false
-				}
-				cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
-				continue
-			}
-			if qm.orderAfterProj || len(qm.Cols) == 0 {
-				name, ok = aliases[col.ColName()]
+// orderColByName returns the name of qm's result column that the order_by
+// selector sel sorts on, for a selector that the resolver r can't place, or
+// for qm that has no projection: the result column of that name, or else
+// the one that selects a column of that name. It returns empty if there's
+// none.
+func (qm *queryModel) orderColByName(r *resolver, sel ast.Node, beforeProj bool) string {
+	if qm.Inner != nil {
+		// A selector that the projection selects, such as a joined table's
+		// column.
+		for i, c := range qm.Cols {
+			if sameCol(r.sc, c, sel) && r.names[i] != "" {
+				return r.names[i]
 			}
 		}
-		if !ok {
-			// A selector that the projection selects, such as a joined
-			// table's column.
-			for i, c := range qm.Cols {
-				if sameCol(sc, c, sel) && names[i] != "" {
-					name, ok = names[i], true
-					break
-				}
-			}
+		if sub, isSub, err := r.sc.ColName(sel); err == nil && isSub {
+			name, _ := qm.resultColOf(sub)
+			return name
 		}
-		if !ok {
-			sub, isSub, err := sc.ColName(sel)
-			switch {
-			case err == nil && isSub:
-				name, ok = qm.resultColOf(sub)
-			case isCol:
-				// The name isn't a column of the subquery: the ORDER BY
-				// sorts on the result column of that name.
-				name, ok = aliases[col.ColName()]
-			}
-			if !ok {
-				return nil, false
-			}
-		}
-		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
+		return ""
 	}
-	return cols, true
+
+	var tbl, col string
+	switch sel := sel.(type) {
+	case *ast.ColSelectorNode:
+		col = sel.ColName()
+	case *ast.TblColSelectorNode:
+		tbl, col = sel.TblName(), sel.ColName()
+	default:
+		return ""
+	}
+
+	sc := qm.subqueryCols()
+	name, err := sc.Resolve(sel, tbl, col)
+	if err != nil && beforeProj && tbl == "" && len(qm.Cols) > 0 {
+		sc.BySource = true
+		name, err = sc.Resolve(sel, tbl, col)
+	}
+	if err != nil {
+		return ""
+	}
+	return name
 }
 
 // sameCol returns true if the column selectors a and b, of a query that reads
@@ -390,317 +378,6 @@ func sameSelector(a, b ast.Node) bool {
 	}
 }
 
-// shadowedOrderCols returns the table columns that qm's order_by sorts on,
-// and that the name of one of qm's result columns would shadow in ORDER BY,
-// with the table name or alias to qualify each with. The order_by precedes
-// qm's projection, and qm reads from tables.
-//
-// SQL binds an ORDER BY name to a result column before a table column, and
-// databases such as SQLite match the names case-insensitively. So in
-//
-//	order_by(.actor_id) | 1000 - .actor_id:ACTOR_ID
-//
-// an unqualified ORDER BY "actor_id" sorts on the computed column. A name
-// is only taken as a table column if the projection reads a column of that
-// name: otherwise it may name a result column alone, as in
-// "order_by(.n) | .customer_id, count:n", which sorts on the count, as it
-// always has. In a join, the projection must name the column's table, as in
-// ".film_actor.film_id". And the query must be able to sort on the table's
-// column: see canSortOn.
-func (qm *queryModel) shadowedOrderCols() map[string]string {
-	if len(qm.Cols) == 0 || qm.Table == nil {
-		return nil
-	}
-
-	var quals map[string]string
-	for _, term := range qm.OrderBy.Terms() {
-		sel, ok := term.Selector().(*ast.ColSelectorNode)
-		if !ok {
-			continue
-		}
-
-		tbl := qm.readColTable(sel.ColName())
-		if tbl == "" || !qm.canSortOn(tbl, sel.ColName()) {
-			continue
-		}
-
-		for _, col := range qm.Cols {
-			// The name as written: a query that doesn't render as a
-			// subquery doesn't rename a repeated result column name.
-			name := naturalName(col)
-			if !strings.EqualFold(name, sel.ColName()) {
-				continue
-			}
-			if name == sel.ColName() && col.Alias() == "" && selectorColName(col) == sel.ColName() {
-				// The result column is the table's column, by its own name.
-				continue
-			}
-			if quals == nil {
-				quals = map[string]string{}
-			}
-			quals[sel.ColName()] = tbl
-		}
-	}
-	return quals
-}
-
-// readColTable returns the name or alias of the table whose column name
-// qm's projection reads, or empty if the projection doesn't read a column of
-// that name, or if its table isn't known: qm joins tables, and the projection
-// doesn't name the column's table, or names more than one.
-func (qm *queryModel) readColTable(name string) string {
-	if len(qm.Joins) == 0 {
-		if qm.Table == nil || !readColNames(qm.Cols)[name] {
-			return ""
-		}
-		return qm.Table.TblAliasOrName().Table
-	}
-
-	var tbls []string
-	for _, col := range qm.Cols {
-		_ = ast.NewWalker(col).
-			AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
-				if sel := n.(*ast.TblColSelectorNode); sel.ColName() == name && !slices.Contains(tbls, sel.TblName()) {
-					tbls = append(tbls, sel.TblName())
-				}
-				return nil
-			}).Walk()
-	}
-	if len(tbls) != 1 {
-		return ""
-	}
-	return tbls[0]
-}
-
-// inputCol is a column that a query reads: a column of the subquery that it
-// reads from, or a column of a table that it reads or joins.
-type inputCol struct {
-	// tbl is the name or alias of the column's table. It's empty for a
-	// column of the subquery.
-	tbl string
-
-	// name is the column's name, in its table or in the subquery.
-	name string
-}
-
-// movedOrderKeys returns the group keys that qm's order_by sorts on, and that
-// the name of one of qm's result columns would shadow in ORDER BY, by the
-// name that the order_by gives each. It's the counterpart of
-// shadowedOrderCols for qm that reads from a subquery, and whose order_by
-// the plan moved after the projection: see orderMoved. In
-//
-//	group_by(.customer_id) | order_by(.customer_id) | 1000 - .customer_id:customer_id, count
-//
-// the order_by sorts the groups on the subquery's column, as it does when
-// it's written before the group_by. Any other name is a result column
-// first, as in "group_by(.customer_id) | order_by(.n) | .customer_id, count:n",
-// which sorts on the count. A name is only taken as a column that qm reads if
-// that's known: see inputColOf. A SELECT DISTINCT sorts only on the columns
-// that it selects.
-func (qm *queryModel) movedOrderKeys() map[string]inputCol {
-	if !qm.orderMoved || qm.GroupBy == nil || qm.Inner == nil {
-		return nil
-	}
-
-	sc := subqueryScope(qm)
-	var keys map[string]inputCol
-	for _, term := range qm.OrderBy.Terms() {
-		sel, ok := term.Selector().(*ast.ColSelectorNode)
-		if !ok {
-			continue
-		}
-
-		name := sel.ColName()
-		key, ok := qm.inputColOf(sc, sel)
-		if !ok || !qm.groupsByInput(sc, key) {
-			continue
-		}
-		if !slices.ContainsFunc(qm.Cols, func(col ast.ResultColumn) bool {
-			return strings.EqualFold(naturalName(col), name) &&
-				(col.Alias() != "" || selectorColName(col) != name)
-		}) {
-			// No result column takes the name.
-			continue
-		}
-		if qm.Distinct != nil {
-			if _, selected := qm.resultColOfInput(sc, key); !selected {
-				continue
-			}
-		}
-
-		if keys == nil {
-			keys = map[string]inputCol{}
-		}
-		keys[name] = key
-	}
-	return keys
-}
-
-// inputColOf returns the column that the column selector sel names, among
-// the columns that qm reads: those of sc, the subquery that qm reads from,
-// and those of the tables that qm joins to it. It returns false if the
-// column isn't known. sq doesn't look up a table's columns, so an
-// unqualified name is known to be a column of the subquery if the
-// subquery's columns are known, or if qm's projection reads a column of
-// that name. If qm joins tables, the name could be a joined table's column:
-// then qm's projection or group_by must name the column with its table.
-func (qm *queryModel) inputColOf(sc *render.SubqueryCols, sel ast.Node) (inputCol, bool) {
-	switch sel := sel.(type) {
-	case *ast.TblColSelectorNode:
-		if !sc.Tables[sel.TblName()] {
-			return inputCol{tbl: sel.TblName(), name: sel.ColName()}, qm.joinsTable(sel.TblName())
-		}
-		name, ok, err := sc.ColName(sel)
-		return inputCol{name: name}, err == nil && ok
-	case *ast.ColSelectorNode:
-		name := sel.ColName()
-		switch {
-		case sc.Cols != nil:
-			if sub, ok, err := sc.ColName(sel); err == nil && ok {
-				return inputCol{name: sub}, true
-			}
-			if len(qm.Joins) == 0 {
-				return inputCol{}, false
-			}
-		case len(qm.Joins) == 0:
-			return inputCol{name: name}, readColNames(qm.Cols)[name]
-		}
-
-		tbls := qm.tablesNaming(name)
-		switch {
-		case len(tbls) != 1:
-			return inputCol{}, false
-		case !sc.Tables[tbls[0]]:
-			return inputCol{tbl: tbls[0], name: name}, qm.joinsTable(tbls[0])
-		default:
-			// A column of the subquery, whose columns aren't known.
-			return inputCol{name: name}, sc.Cols == nil
-		}
-	default:
-		return inputCol{}, false
-	}
-}
-
-// tablesNaming returns the names or aliases of the tables with which qm's
-// projection and group_by qualify a column named name, as in
-// ".film_actor.film_id".
-func (qm *queryModel) tablesNaming(name string) []string {
-	var tbls []string
-	visit := func(_ *ast.Walker, n ast.Node) error {
-		if sel := n.(*ast.TblColSelectorNode); sel.ColName() == name && !slices.Contains(tbls, sel.TblName()) {
-			tbls = append(tbls, sel.TblName())
-		}
-		return nil
-	}
-
-	nodes := make([]ast.Node, 0, len(qm.Cols)+1)
-	for _, col := range qm.Cols {
-		nodes = append(nodes, col)
-	}
-	if qm.GroupBy != nil {
-		nodes = append(nodes, qm.GroupBy)
-	}
-	for _, node := range nodes {
-		_ = ast.NewWalker(node).AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), visit).Walk()
-	}
-	return tbls
-}
-
-// joinsTable returns true if qm joins a table that selectors name as tbl:
-// its alias, or its name if it has no alias.
-func (qm *queryModel) joinsTable(tbl string) bool {
-	return slices.ContainsFunc(qm.Joins, func(join *ast.JoinNode) bool {
-		return join.Table().TblAliasOrName().Table == tbl
-	})
-}
-
-// groupsByInput returns true if qm, which reads from the subquery sc,
-// groups by col, a column that it reads. The group_by precedes qm's
-// projection. A group key can also name the alias of a result column that
-// selects col, as in ".actor_id:id | group_by(.id)", if the key isn't
-// known to be a column that qm reads.
-func (qm *queryModel) groupsByInput(sc *render.SubqueryCols, col inputCol) bool {
-	if qm.GroupBy == nil {
-		return false
-	}
-
-	return slices.ContainsFunc(qm.GroupBy.Children(), func(key ast.Node) bool {
-		if got, ok := qm.inputColOf(sc, key); ok {
-			return got == col
-		}
-
-		sel, isCol := key.(*ast.ColSelectorNode)
-		if !isCol || len(qm.Joins) > 0 {
-			return false
-		}
-		return slices.ContainsFunc(qm.Cols, func(c ast.ResultColumn) bool {
-			if c.Alias() != sel.ColName() || selectorColName(c) == "" {
-				return false
-			}
-			got, ok := qm.inputColOf(sc, c)
-			return ok && got == col
-		})
-	})
-}
-
-// resultColOfInput returns the name of qm's result column that selects col,
-// a column that qm reads, with a column selector, or false if qm doesn't
-// select it. The subquery that qm reads from is sc.
-func (qm *queryModel) resultColOfInput(sc *render.SubqueryCols, col inputCol) (string, bool) {
-	names := qm.resultNames()
-	for i, c := range qm.Cols {
-		if selectorColName(c) == "" || names[i] == "" {
-			continue
-		}
-		if got, ok := qm.inputColOf(sc, c); ok && got == col {
-			return names[i], true
-		}
-	}
-	return "", false
-}
-
-// groupKeyOf returns the column that the column selector sel names, among
-// the columns that qm reads, if that's known, and if qm groups by it: a
-// query that aggregates can sort only on such a column. The selector is
-// written before qm's projection.
-func (qm *queryModel) groupKeyOf(sel ast.Node) (inputCol, bool) {
-	if qm.GroupBy == nil {
-		return inputCol{}, false
-	}
-
-	if qm.Inner != nil {
-		sc := subqueryScope(qm)
-		col, ok := qm.inputColOf(sc, sel)
-		return col, ok && qm.groupsByInput(sc, col)
-	}
-
-	var col inputCol
-	switch sel := sel.(type) {
-	case *ast.ColSelectorNode:
-		col = inputCol{tbl: qm.readColTable(sel.ColName()), name: sel.ColName()}
-	case *ast.TblColSelectorNode:
-		col = inputCol{tbl: sel.TblName(), name: sel.ColName()}
-	}
-	return col, col.tbl != "" && qm.groupsByTableCol(col.tbl, col.name)
-}
-
-// resultColOfKey returns the name of qm's result column that selects col, a
-// column that qm reads, with a column selector, or false if qm doesn't
-// select it.
-func (qm *queryModel) resultColOfKey(col inputCol) (string, bool) {
-	if qm.Inner != nil {
-		return qm.resultColOfInput(subqueryScope(qm), col)
-	}
-
-	names := qm.resultNames()
-	for i, c := range qm.Cols {
-		if names[i] != "" && selectsTableCol(c, col.tbl, col.name) {
-			return names[i], true
-		}
-	}
-	return "", false
-}
-
 // resolveMovedOrder sets qm.orderCols, if the plan moved qm's order_by out
 // of the query that it's written in. That's an order_by between a group_by
 // and the aggregate projection that the group_by groups (see alignGroupBy),
@@ -712,7 +389,7 @@ func (qm *queryModel) resultColOfKey(col inputCol) (string, bool) {
 //	group_by(.customer_id) | .[0:5] | order_by(.customer_id) | .customer_id:n, count:customer_id
 //
 // The order_by names the columns that the projection reads, as it does when
-// no unique or row range separates the two: see movedOrderKeys. So a term
+// no unique or row range separates the two: see resolver.orderRef. So a term
 // that names a group key sorts on the result column that selects the key,
 // n, though another result column has the key's name. It's an error if no
 // result column selects the key. Any other name is a result column's.
@@ -733,16 +410,22 @@ func (qm *queryModel) resolveMovedOrder() error {
 		return nil
 	}
 
+	r := proj.resolver()
 	sc := subqueryScope(qm)
 	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
 	for _, term := range qm.OrderBy.Terms() {
 		sel := term.Selector()
 		var name string
-		if key, isKey := proj.groupKeyOf(sel); isKey {
-			if name, ok = proj.resultColOfKey(key); !ok {
+		switch ref := r.orderRef(sel, true); ref.kind {
+		case refResult:
+			name = r.names[ref.result]
+		case refInput:
+			i := r.resultOfInput(ref.input)
+			if i < 0 {
 				return errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
 			}
-		} else {
+			name = r.names[i]
+		case refUnknown, refName:
 			sub, isSub, err := sc.ColName(sel)
 			switch {
 			case err != nil:
@@ -775,50 +458,6 @@ func (qm *queryModel) projection() *queryModel {
 	return nil
 }
 
-// canSortOn returns true if qm's ORDER BY can name the column col of the
-// table named tbl, other than by the name of a result column: a SELECT
-// DISTINCT sorts only on the columns that it selects, and a query that
-// aggregates only on the columns that it groups by.
-func (qm *queryModel) canSortOn(tbl, col string) bool {
-	if qm.Distinct != nil && !slices.ContainsFunc(qm.Cols, func(c ast.ResultColumn) bool {
-		return selectsTableCol(c, tbl, col)
-	}) {
-		return false
-	}
-
-	return !qm.aggregates() || qm.groupsByTableCol(tbl, col)
-}
-
-// groupsByTableCol returns true if qm, which reads from tables, groups by
-// the column col of the table named tbl.
-func (qm *queryModel) groupsByTableCol(tbl, col string) bool {
-	return qm.GroupBy != nil && slices.ContainsFunc(qm.GroupBy.Children(), func(n ast.Node) bool {
-		if selectsTableCol(n, tbl, col) {
-			return true
-		}
-
-		// The group key may name the alias of a result column that
-		// selects the table's column, as in ".actor_id:id | group_by(.id)".
-		key, ok := n.(*ast.ColSelectorNode)
-		return ok && slices.ContainsFunc(qm.Cols, func(c ast.ResultColumn) bool {
-			return c.Alias() == key.ColName() && selectsTableCol(c, tbl, col)
-		})
-	})
-}
-
-// selectsTableCol returns true if node is a selector of the column col of
-// the table named tbl, with or without its table.
-func selectsTableCol(node ast.Node, tbl, col string) bool {
-	switch sel := node.(type) {
-	case *ast.ColSelectorNode:
-		return sel.ColName() == col
-	case *ast.TblColSelectorNode:
-		return sel.TblName() == tbl && sel.ColName() == col
-	default:
-		return false
-	}
-}
-
 // resultColOf returns the name of qm's result column that selects the
 // column name of qm.Inner, or false if qm doesn't select it.
 func (qm *queryModel) resultColOf(name string) (string, bool) {
@@ -847,37 +486,16 @@ func (qm *queryModel) keepsOrderOn(cols []render.OrderCol) bool {
 		return true
 	}
 
+	r := qm.resolver()
 	for _, col := range cols {
 		if _, ok := qm.resultColOf(col.Name); ok {
 			continue
 		}
-		if qm.Distinct != nil || !qm.groupsBy(col.Name) {
+		if qm.Distinct != nil || !r.groupsBySubqueryCol(col.Name) {
 			return false
 		}
 	}
 	return true
-}
-
-// groupsBy returns true if qm groups by qm.Inner's column name.
-func (qm *queryModel) groupsBy(name string) bool {
-	if qm.GroupBy == nil {
-		return false
-	}
-
-	sc := subqueryScope(qm)
-	return slices.ContainsFunc(qm.GroupBy.Children(), func(key ast.Node) bool {
-		if sel, isCol := key.(*ast.ColSelectorNode); isCol && !qm.groupBeforeProj {
-			// A group_by after the projection groups a result column
-			// of that name.
-			if slices.ContainsFunc(qm.Cols, func(c ast.ResultColumn) bool {
-				return strings.EqualFold(naturalName(c), sel.ColName())
-			}) {
-				return false
-			}
-		}
-		got, ok, err := sc.ColName(key)
-		return err == nil && ok && got == name
-	})
 }
 
 // renamedResultCols returns the aliases, by position, that qm's result
@@ -1064,6 +682,14 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 					"a segment between them doesn't select its columns",
 				lostOrder.Text(), outer.Range.Text(),
 			)
+		case lostOrder != nil && outer.numbersRows() && len(outer.rowNumCols) == 0:
+			// rownum() numbers the rows in their order, as a row range
+			// takes them in it.
+			return nil, errz.Errorf(
+				"invalid query: the ordering of {%s} can't reach {rownum()}: "+
+					"a segment between them doesn't select its columns",
+				lostOrder.Text(),
+			)
 		}
 
 		qm = outer
@@ -1170,9 +796,13 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 		}
 	}
 
-	if qm.GroupBy != nil && seg != nil {
-		qm.groupBeforeProj = slices.Index(a.Segments(), seg) >
-			slices.IndexFunc(a.Segments(), func(s *ast.SegmentNode) bool { return s == qm.GroupBy.Parent() })
+	if seg != nil {
+		precedes := func(clause ast.Node) bool {
+			return slices.Index(a.Segments(), seg) >
+				slices.IndexFunc(a.Segments(), func(s *ast.SegmentNode) bool { return s == clause.Parent() })
+		}
+		qm.groupBeforeProj = qm.GroupBy != nil && precedes(qm.GroupBy)
+		qm.havingBeforeProj = qm.Having != nil && precedes(qm.Having)
 	}
 
 	return qm, nil

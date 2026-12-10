@@ -290,6 +290,134 @@ func TestPlanQuery(t *testing.T) {
 				`order_by(.customer_id-)`,
 			},
 		},
+		{
+			// The order_by names its columns with their tables, so the
+			// projection's customer_id alias doesn't shadow them: the
+			// projection joins the order_by's SELECT.
+			name: "unique-join-order-by-qualified-cols-shadowing-alias",
+			in:   `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | order_by(.customer.customer_id-, .payment.payment_id) | .customer.customer_id:original, .payment.payment_id:customer_id | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.customer_id | unique`,
+				`join(.customer,.customer_id) | order_by(.customer.customer_id-,.payment.payment_id) | .customer.customer_id:original,.payment.payment_id:customer_id | .[0:3]`,
+			},
+		},
+		{
+			// The unique renames the actor's actor_id to id, and the table
+			// that it reads still has actor_id: the order_by follows the
+			// unique in the first SELECT.
+			name: "unique-qualified-alias-order-by-renamed-col",
+			in:   `@sakila | .actor | .actor.actor_id:id, .actor.first_name:fn | unique | order_by(.actor_id-, .id) | .id, .fn:actor_id | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor.actor_id:id,.actor.first_name:fn | unique | order_by(.actor_id-,.id)`,
+				`.id,.fn:actor_id | .[0:3]`,
+			},
+		},
+		{
+			// A projection of the unique's rows reads its columns, id and
+			// fn. actor_id isn't one of them, though the unique selects the
+			// actor's actor_id, as id: the order_by names the alias of the
+			// projection that follows it, which shares its SELECT.
+			name: "unique-qualified-alias-projection-order-by-later-alias",
+			in:   `@sakila | .actor | .actor.actor_id:id, .actor.first_name:fn | unique | .id, .fn | order_by(.actor_id-, .id) | .id, .fn:actor_id | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor.actor_id:id,.actor.first_name:fn | unique`,
+				`.id,.fn | order_by(.actor_id-,.id) | .id,.fn:actor_id | .[0:3]`,
+			},
+		},
+		{
+			// The order_by names its column with its table, which the
+			// projection's alias can't shadow: the projection shares the row
+			// range's SELECT.
+			name: "order-by-qualified-col-range-shadowing-alias",
+			in:   `@sakila | .actor | order_by(.actor.actor_id-) | .[0:3] | .first_name:actor_id`,
+			want: []string{
+				`@sakila | .actor | order_by(.actor.actor_id-) | .[0:3] | .first_name:actor_id`,
+			},
+		},
+		{
+			// The unique selects no z: the order_by names the alias of the
+			// projection that follows it.
+			name: "unique-qualified-alias-order-by-later-alias",
+			in:   `@sakila | .actor | .actor.actor_id:id, .actor.first_name:fn | unique | order_by(.z-, .id) | .id, .fn:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor.actor_id:id,.actor.first_name:fn | unique`,
+				`order_by(.z-,.id) | .id,.fn:z | .[0:3]`,
+			},
+		},
+		{
+			// The unique selects every column of the row range's SELECT,
+			// whose columns are known: x isn't one of them, so the order_by
+			// doesn't join the unique's SELECT.
+			name: "range-unique-all-order-by-later-alias",
+			in:   `@sakila | .actor | .first_name, .last_name | .[0:100000] | unique | order_by(.x-) | .first_name:x`,
+			want: []string{
+				`@sakila | .actor | .first_name,.last_name | .[0:100000]`,
+				`unique`,
+				`order_by(.x-) | .first_name:x`,
+			},
+		},
+		{
+			// As above, for the columns of an earlier unique: the second
+			// unique keeps fn, and not actor_id.
+			name: "unique-where-unique-all-order-by-kept-col",
+			in:   `@sakila | .actor | .first_name:fn, .last_name | unique | where(.fn > "A") | unique | order_by(.fn)`,
+			want: []string{
+				`@sakila | .actor | .first_name:fn,.last_name | unique`,
+				`where(.fn>"A") | unique | order_by(.fn)`,
+			},
+		},
+		{
+			name: "unique-where-unique-all-order-by-dropped-col",
+			in:   `@sakila | .actor | .first_name:fn, .last_name | unique | where(.fn > "A") | unique | order_by(.actor_id)`,
+			want: []string{
+				`@sakila | .actor | .first_name:fn,.last_name | unique`,
+				`where(.fn>"A") | unique`,
+				`order_by(.actor_id)`,
+			},
+		},
+		{
+			// The projection's payment_id alias has the name of the column
+			// that the order_by sorts on, and the projection names that
+			// column's table: the order_by is known to sort on payment's
+			// column, so the projection shares its SELECT.
+			name: "join-order-by-range-swapped-col-names",
+			in:   `@sakila | .payment | join(.customer, .customer_id) | order_by(.payment_id-) | .[0:3] | .payment.payment_id:staff_id, .payment.staff_id:payment_id, .customer.store_id`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.customer_id) | order_by(.payment_id-) | .[0:3] | .payment.payment_id:staff_id,.payment.staff_id:payment_id,.customer.store_id`,
+			},
+		},
+		{
+			// As above, without the sort column's table: the projection
+			// reads the order_by's SELECT as a subquery.
+			name: "join-order-by-range-shadowing-alias",
+			in:   `@sakila | .payment | join(.customer, .customer_id) | order_by(.payment_id-) | .[0:3] | .payment.staff_id:payment_id`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.customer_id) | order_by(.payment_id-) | .[0:3]`,
+				`.payment.staff_id:payment_id`,
+			},
+		},
+		{
+			// The table's columns aren't known, so n could be one of them:
+			// the order_by follows the unique in the first SELECT.
+			name: "unique-all-order-by-unknown-col-aggregate",
+			in:   `@sakila | .payment | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id`,
+			want: []string{
+				`@sakila | .payment | unique | order_by(.n-,.customer_id)`,
+				`.customer_id,count:n | group_by(.customer_id) | unique`,
+				`rownum():rn,.customer_id`,
+			},
+		},
+		{
+			// As above, where the unique's columns are known: n can only be
+			// the alias of the projection that follows the order_by.
+			name: "unique-order-by-later-aggregate-alias-unique-rownum",
+			in:   `@sakila | .payment | .payment_id, .customer_id | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.customer_id | unique`,
+				`order_by(.n-,.customer_id) | .customer_id,count:n | group_by(.customer_id) | unique`,
+				`rownum():rn,.customer_id`,
+			},
+		},
 	}
 
 	for _, tc := range testCases {

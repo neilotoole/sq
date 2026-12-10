@@ -44,37 +44,22 @@ type Context struct {
 	// column names in a subquery.
 	ColAliases map[int]string
 
-	// ColExprs, if non-nil, maps a result column name to its rendered
-	// expression. While it's set, an unqualified selector of such a name
-	// renders as its expression. It's set for the ORDER BY of a query that
-	// renders as a subquery, and that doesn't read from one, when result
-	// column names differ only in case: the subquery renames such columns.
-	// See also SubqueryCols.GroupExprs.
-	ColExprs map[string]string
-
 	// ColRefs, if non-nil, maps a column name to the rendered reference that
-	// an unqualified selector of that name renders as, such as
-	// "payment"."customer_id", or the result column "n". It takes precedence
-	// over every other way of resolving the selector. It's set for the ORDER
-	// BY and GROUP BY of a query that reads from a subquery, for an order_by
-	// term whose column is known: one that the query's projection reads,
-	// though a result column takes its name, or a result column that isn't a
-	// column of the subquery.
+	// a selector of that name, without a table, renders as: a column that the
+	// query reads, such as "payment"."customer_id", a result column, such as
+	// "n", or a result column's expression. It takes precedence over every
+	// other way of resolving the selector, other than in a function's
+	// arguments. It's set for a query's ORDER BY, GROUP BY and HAVING, for
+	// the names whose meaning is known: SQL binds a name differently in each
+	// of those clauses, and in each database.
 	ColRefs map[string]string
 
-	// ColQualifiers, if non-nil, maps a column name to the table name or
-	// alias that an unqualified selector of that column is qualified with.
-	// It's set for the ORDER BY of a query that reads from tables, and whose
-	// order_by precedes its projection, so that a result column of the same
-	// name doesn't shadow the table's column: some databases match result
-	// column names case-insensitively.
-	ColQualifiers map[string]string
-
-	// RowNumQualifiers, if non-nil, is the ColQualifiers for the window of
-	// rownum(), which sorts on the same columns as the query's ORDER BY. A
-	// database such as ClickHouse binds a name in the window to a result
-	// column before a table column.
-	RowNumQualifiers map[string]string
+	// RowNumRefs, if non-nil, is the ColRefs for the window of rownum(),
+	// which sorts on the query's ordering, in a query that reads from
+	// tables. A window doesn't see the query's result columns, other than on
+	// a database such as ClickHouse, which binds a name to a result column
+	// before a table's column. See also SubqueryCols.RowNumOrder.
+	RowNumRefs map[string]string
 
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
@@ -112,19 +97,6 @@ type SubqueryCols struct {
 	// PreferAliases.
 	Aliases map[string]string
 
-	// GroupExprs, if non-nil, maps the outer query's result column aliases
-	// to their rendered expressions. While it's set, as in GROUP BY and
-	// HAVING, an unqualified selector of such an alias renders as its
-	// expression: Postgres and SQLite bind a GROUP BY name to an input
-	// column of that name before a result column alias. See also
-	// GroupInputFirst.
-	GroupExprs map[string]string
-
-	// ReadCols holds the names of the columns that the outer query's
-	// projection reads, such as staff_id in ".staff_id * 0". While
-	// GroupInputFirst is set, such a name is known to be an input column.
-	ReadCols map[string]bool
-
 	// Bare holds the names of subquery columns that the subquery's
 	// projection selects with unqualified selectors, such as ".film_id".
 	Bare map[string]bool
@@ -156,7 +128,8 @@ type SubqueryCols struct {
 	// one of Aliases to the outer query's result column, before a subquery
 	// column of that name. It's set while rendering ORDER BY, GROUP BY and
 	// HAVING, which apply after the projection. Otherwise, as in WHERE, an
-	// unqualified selector refers to a subquery column.
+	// unqualified selector refers to a subquery column. See also
+	// Context.ColRefs, which takes precedence.
 	PreferAliases bool
 
 	// SingleTable is true if the subquery reads a single table: no join.
@@ -168,15 +141,6 @@ type SubqueryCols struct {
 	// that moved out of the subquery and sorts on the columns that its
 	// projection reads.
 	BySource bool
-
-	// GroupInputFirst, if true, renders a selector of one of GroupExprs as
-	// its expression only if the selector isn't a subquery column. It's set
-	// for a group_by that precedes the projection: it groups the columns
-	// that the projection reads. If the query's input columns aren't known,
-	// because Cols is nil or a joined table may have the column, the
-	// selector renders as its name, which the database binds to an input
-	// column first, as for a single SELECT. See also ReadCols.
-	GroupInputFirst bool
 
 	// Joined is true if the outer query joins other tables to the subquery.
 	// Then an unqualified selector that isn't a subquery column may be a
@@ -310,13 +274,6 @@ func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 		return "", false, err
 	}
 	return name, true, nil
-}
-
-// isSubqueryCol returns true if the column selector node refers to a column
-// of the subquery that the query reads from.
-func isSubqueryCol(rc *Context, node ast.Node) bool {
-	_, ok, err := subqueryColName(rc, node)
-	return err == nil && ok
 }
 
 // FromSubquery renders a FROM clause that reads from rc.Subquery, aliased
@@ -521,31 +478,6 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 			return ref, nil
 		}
 	}
-	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColExprs != nil && !inFuncArgs(node) {
-		if expr, ok := rc.ColExprs[col.ColName()]; ok {
-			return "(" + expr + ")", nil
-		}
-	}
-	if sc := rc.SubqueryCols; sc != nil && sc.GroupExprs != nil && !inFuncArgs(node) {
-		if col, ok := node.(*ast.ColSelectorNode); ok {
-			if expr, ok := sc.GroupExprs[col.ColName()]; ok {
-				switch {
-				case !sc.GroupInputFirst:
-					return "(" + expr + ")", nil
-				case sc.Cols == nil && !sc.Joined && sc.ReadCols[col.ColName()]:
-					// The projection reads the subquery's column of that
-					// name: it's rendered as that column, below.
-				case sc.Cols == nil || (sc.Joined && !isSubqueryCol(rc, node)):
-					// The query's input columns aren't known: the
-					// database binds the name to an input column first.
-					return d.Enquote(col.ColName()), nil
-				case !isSubqueryCol(rc, node):
-					return "(" + expr + ")", nil
-				}
-			}
-		}
-	}
-
 	switch node := node.(type) {
 	case *ast.ColSelectorNode, *ast.TblColSelectorNode:
 		name, ok, err := subqueryColName(rc, node)
@@ -570,9 +502,6 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 				// The outer query's result column, under the name it renders.
 				return d.Enquote(alias), nil
 			}
-		}
-		if tbl, ok := rc.ColQualifiers[colName]; ok {
-			return d.Enquote(tbl) + "." + d.Enquote(colName), nil
 		}
 		return d.Enquote(colName), nil
 	case *ast.TblSelectorNode:

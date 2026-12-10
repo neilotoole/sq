@@ -1,0 +1,504 @@
+package libsq
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
+)
+
+// inputCol is a column that a query reads: a column of the subquery that it
+// reads from, or a column of a table that it reads or joins.
+type inputCol struct {
+	// tbl is the name or alias of the column's table. It's empty for a
+	// column of the subquery.
+	tbl string
+
+	// name is the column's name, in its table or in the subquery.
+	name string
+}
+
+// refKind is the kind of thing that a column selector names: see colRef.
+type refKind int
+
+const (
+	// refUnknown is a name that the resolver can't place. It renders as any
+	// other selector does: see render.Context.ColRefs.
+	refUnknown refKind = iota
+
+	// refInput is a column that the query reads.
+	refInput
+
+	// refResult is one of the query's result columns.
+	refResult
+
+	// refName is a name that could be a column that the query reads, or a
+	// result column. It renders as the name alone, which the database
+	// binds.
+	refName
+)
+
+// colRef is what a column selector of a query's order_by, group_by or having
+// names: see resolver.
+type colRef struct {
+	// input is the column that the query reads, if kind is refInput.
+	input inputCol
+
+	// result is the index of the result column, if kind is refResult.
+	result int
+
+	kind refKind
+}
+
+// resolver decides what the column selectors of a query's order_by, group_by
+// and having name: a column that the query reads, or one of its result
+// columns.
+//
+// SLQ applies its segments in pipeline order. So a name in a clause that's
+// written before the query's projection is a column that the projection
+// reads, and a name in a clause that's written after it is a result column.
+// SQL binds the names of a SELECT's clauses by rules of its own, which differ
+// by clause and by database: ORDER BY binds a name to a result column before
+// an input column, GROUP BY and HAVING mostly the other way around, and a
+// window doesn't see the result columns. The resolver decides, once and for
+// every clause, what a name refers to, and the clause then renders a
+// reference that SQL can only bind that way: see pipeline.clauseRefs. The
+// same decision tells a query that reads from this one which result column
+// holds an ordering: see queryModel.orderResultCols.
+//
+// sq doesn't look up a table's columns, so a name isn't always known to be a
+// column: see inputColOf.
+type resolver struct {
+	qm *queryModel
+
+	// sc describes the subquery that qm reads from. It's nil if qm reads
+	// from tables.
+	sc *render.SubqueryCols
+
+	// names holds the names of qm's result columns, by position: see
+	// queryModel.resultNames.
+	names []string
+}
+
+// resolver returns a resolver for qm.
+func (qm *queryModel) resolver() *resolver {
+	var sc *render.SubqueryCols
+	if qm.Inner != nil {
+		sc = subqueryScope(qm)
+	}
+	return newResolver(qm, sc)
+}
+
+// newResolver returns a resolver for qm, which reads from the subquery that
+// sc describes, or from tables if sc is nil.
+func newResolver(qm *queryModel, sc *render.SubqueryCols) *resolver {
+	return &resolver{qm: qm, sc: sc, names: qm.resultNames()}
+}
+
+// inputColOf returns the column that the column selector sel names, among the
+// columns that the query reads, or false if that isn't known.
+//
+// A selector that names its table, such as ".film_actor.film_id", is that
+// table's column, or the subquery's column that holds it. A selector without
+// its table is known to be a column if:
+//
+//   - The query reads from a subquery whose columns are known, and it's one of
+//     them.
+//   - The query joins tables, and its projection or group_by names the
+//     column's table, and no other, as in ".film_actor.film_id": any of the
+//     tables could have a column of that name.
+//   - The query reads from a single table, or from a subquery that selects all
+//     the columns of one, and the projection reads a column of that name, or
+//     no result column has the name: then it can't be anything else.
+func (r *resolver) inputColOf(sel ast.Node) (inputCol, bool) {
+	switch sel := sel.(type) {
+	case *ast.TblColSelectorNode:
+		return r.tableCol(sel, sel.TblName(), sel.ColName())
+	case *ast.ColSelectorNode:
+		return r.bareCol(sel)
+	default:
+		return inputCol{}, false
+	}
+}
+
+// tableCol returns the column name of the table that selectors name as tbl,
+// which the selector sel names.
+func (r *resolver) tableCol(sel ast.Node, tbl, name string) (inputCol, bool) {
+	if r.sc != nil && r.sc.Tables[tbl] {
+		// A table inside the subquery: the subquery's column that holds it.
+		sub, err := r.sc.Resolve(sel, tbl, name)
+		return inputCol{name: sub}, err == nil
+	}
+	return inputCol{tbl: tbl, name: name}, r.qm.readsTable(tbl)
+}
+
+// bareCol implements inputColOf for a selector without its table.
+func (r *resolver) bareCol(sel *ast.ColSelectorNode) (inputCol, bool) {
+	qm, name := r.qm, sel.ColName()
+	known := r.sc != nil && r.sc.Cols != nil
+	if known {
+		if sub, ok, err := r.sc.ColName(sel); err == nil && ok {
+			return inputCol{name: sub}, true
+		}
+		if len(qm.Joins) == 0 {
+			return inputCol{}, false
+		}
+	}
+
+	if len(qm.Joins) > 0 {
+		tbls := qm.tablesNaming(name)
+		switch {
+		case len(tbls) != 1:
+			return inputCol{}, false
+		case r.sc != nil && r.sc.Tables[tbls[0]]:
+			// A column of the subquery, whose columns aren't known.
+			return inputCol{name: name}, !known
+		default:
+			return inputCol{tbl: tbls[0], name: name}, qm.readsTable(tbls[0])
+		}
+	}
+
+	if r.sc == nil && qm.Table == nil {
+		return inputCol{}, false
+	}
+
+	// The query reads one table's columns, which aren't known: the name is a
+	// column of it, unless it could be the name of a result column alone.
+	col := inputCol{name: name}
+	if r.sc == nil {
+		col.tbl = qm.Table.TblAliasOrName().Table
+	}
+	return col, readColNames(qm.Cols)[name] || !r.takesName(name)
+}
+
+// inputsKnown returns true if every column that the query reads is known: it
+// reads from a subquery whose columns are known, and joins no table.
+func (r *resolver) inputsKnown() bool {
+	return r.sc != nil && r.sc.Cols != nil && len(r.qm.Joins) == 0
+}
+
+// resultNamed returns the index of the result column whose name, as written,
+// is name, or -1.
+func (r *resolver) resultNamed(name string) int {
+	return slices.IndexFunc(r.qm.Cols, func(col ast.ResultColumn) bool {
+		return naturalName(col) == name
+	})
+}
+
+// takesName returns true if a result column has the name, in any case.
+// Databases such as SQLite match names case-insensitively.
+func (r *resolver) takesName(name string) bool {
+	return slices.ContainsFunc(r.qm.Cols, func(col ast.ResultColumn) bool {
+		return strings.EqualFold(naturalName(col), name)
+	})
+}
+
+// shadows returns true if a result column, other than the column name under
+// its own name, has that name, in any case: SQL then binds an unqualified
+// name to the result column, in a clause that sees result columns. In
+//
+//	order_by(.actor_id) | 1000 - .actor_id:ACTOR_ID
+//
+// an unqualified ORDER BY "actor_id" sorts on the computed column.
+func (r *resolver) shadows(name string) bool {
+	return slices.ContainsFunc(r.qm.Cols, func(col ast.ResultColumn) bool {
+		return strings.EqualFold(naturalName(col), name) &&
+			(col.Alias() != "" || selectorColName(col) != name)
+	})
+}
+
+// collides returns true if another result column has the name of result
+// column i, in any case. Such a name is ambiguous on databases such as
+// SQLite and SQL Server.
+func (r *resolver) collides(i int) bool {
+	name := naturalName(r.qm.Cols[i])
+	for j, col := range r.qm.Cols {
+		if j != i && strings.EqualFold(naturalName(col), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// inputOfResult returns the column that result column i selects, with a
+// column selector, or false if it's not a column selector, or if its column
+// isn't known.
+func (r *resolver) inputOfResult(i int) (inputCol, bool) {
+	col := r.qm.Cols[i]
+	if selectorColName(col) == "" {
+		return inputCol{}, false
+	}
+	return r.inputColOf(col)
+}
+
+// resultOfInput returns the index of the result column that selects col, a
+// column that the query reads, with a column selector, or -1 if the
+// projection doesn't select it. A selector without its table, in a join,
+// selects the column of that name.
+func (r *resolver) resultOfInput(col inputCol) int {
+	for i, c := range r.qm.Cols {
+		if selectorColName(c) == "" || r.names[i] == "" {
+			continue
+		}
+
+		got, ok := r.inputColOf(c)
+		if ok && got == col {
+			return i
+		}
+		if _, isBare := c.(*ast.ColSelectorNode); isBare && !ok && selectorColName(c) == col.name {
+			return i
+		}
+	}
+	return -1
+}
+
+// groupKeyInput returns the column that the group key names, among the
+// columns that the query reads, or false if that isn't known, or if the key
+// isn't a column. A key can also name the alias of a result column that
+// selects a column, as in "group_by(.id) | .actor_id:id, count".
+func (r *resolver) groupKeyInput(key ast.Node) (inputCol, bool) {
+	sel, isBare := key.(*ast.ColSelectorNode)
+	if isBare && r.sc != nil && !r.qm.groupBeforeProj {
+		// A group_by that follows the projection names a result column
+		// first: see groupRef.
+		if i := r.resultNamed(sel.ColName()); i >= 0 {
+			return r.inputOfResult(i)
+		}
+	}
+
+	if col, ok := r.inputColOf(key); ok {
+		return col, true
+	}
+
+	if isBare {
+		for i, col := range r.qm.Cols {
+			if col.Alias() != sel.ColName() {
+				continue
+			}
+			if in, ok := r.inputOfResult(i); ok {
+				return in, true
+			}
+		}
+	}
+	return inputCol{}, false
+}
+
+// groupKeyNamed returns the column that the query groups by, and whose name
+// is name, or false if there's no such column, or more than one, or if the
+// query's ORDER BY can't sort on it.
+func (r *resolver) groupKeyNamed(name string) (inputCol, bool) {
+	if r.qm.GroupBy == nil {
+		return inputCol{}, false
+	}
+
+	var keys []inputCol
+	for _, key := range r.qm.GroupBy.Children() {
+		if col, ok := r.groupKeyInput(key); ok && col.name == name && !slices.Contains(keys, col) {
+			keys = append(keys, col)
+		}
+	}
+	if len(keys) != 1 || !r.canSortOn(keys[0]) {
+		return inputCol{}, false
+	}
+	return keys[0], true
+}
+
+// groupsBy returns true if the query groups by col, a column that it reads.
+func (r *resolver) groupsBy(col inputCol) bool {
+	if r.qm.GroupBy == nil {
+		return false
+	}
+
+	return slices.ContainsFunc(r.qm.GroupBy.Children(), func(key ast.Node) bool {
+		got, ok := r.groupKeyInput(key)
+		return ok && got == col
+	})
+}
+
+// groupsBySubqueryCol returns true if the query groups by the column name of
+// the subquery that it reads from. The subquery has that column, though its
+// columns may not be known, as in
+//
+//	.payment | unique | order_by(.customer_id) | group_by(.customer_id) | count:customer_id
+//
+// where the order_by sorts the unique's rows on it. So a group key of that
+// name, in a group_by that precedes the projection, is that column, though a
+// result column takes its name: the GROUP BY leaves the name for the
+// database, which binds it to a column that the query reads first. See
+// groupRef.
+func (r *resolver) groupsBySubqueryCol(name string) bool {
+	if r.groupsBy(inputCol{name: name}) {
+		return true
+	}
+	if r.qm.GroupBy == nil || !r.qm.groupBeforeProj {
+		return false
+	}
+
+	return slices.ContainsFunc(r.qm.GroupBy.Children(), func(key ast.Node) bool {
+		sel, isBare := key.(*ast.ColSelectorNode)
+		return isBare && sel.ColName() == name
+	})
+}
+
+// canSortOn returns true if the query's ORDER BY can sort on col, a column
+// that the query reads: a SELECT DISTINCT sorts only on the columns that it
+// selects, and a query that aggregates only on the columns that it groups
+// by.
+func (r *resolver) canSortOn(col inputCol) bool {
+	if r.qm.Distinct != nil && len(r.qm.Cols) > 0 && r.resultOfInput(col) < 0 {
+		return false
+	}
+	return !r.qm.aggregates() || r.groupsBy(col)
+}
+
+// orderRef returns what sel, the selector of a term of the query's order_by,
+// sorts on. If beforeProj is true, the order_by is written before the
+// query's projection: it sorts on a column that the projection reads, if
+// the query can sort on that (see canSortOn), though a result column takes
+// its name. A query that groups its rows can only sort on its group keys,
+// so there a name without a table is the group key of that name, whatever
+// the key's table. A name that isn't such a column is a result column's, as
+// in
+//
+//	order_by(.n) | .customer_id, count:n | group_by(.customer_id)
+//
+// which sorts on the count. An order_by that follows the projection names a
+// result column first.
+func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
+	col, known := r.inputColOf(sel)
+	result := -1
+	if bare, ok := sel.(*ast.ColSelectorNode); ok {
+		result = r.resultNamed(bare.ColName())
+		if beforeProj && (!known || !r.canSortOn(col)) {
+			if key, isKey := r.groupKeyNamed(bare.ColName()); isKey {
+				return colRef{kind: refInput, input: key}
+			}
+		}
+	}
+
+	switch {
+	case beforeProj && known && r.canSortOn(col):
+		return colRef{kind: refInput, input: col}
+	case result >= 0:
+		return colRef{kind: refResult, result: result}
+	case known:
+		return colRef{kind: refInput, input: col}
+	default:
+		return colRef{}
+	}
+}
+
+// groupRef returns what sel, a selector of the query's group_by, or of its
+// having if having is true, names. If beforeProj is true, the clause is
+// written before the query's projection: the name is a column that the
+// projection reads, if that's known. Otherwise it's a result column first.
+//
+// A query that reads from tables renders the name as it always has: the
+// database binds it, to a table's column first. A column that's known is
+// still named in full, so that every database binds it alike.
+//
+// If the name could be either, as the alias k is in
+//
+//	.payment | unique | group_by(.k) | .customer_id:k, count
+//
+// where payment's columns aren't known, the GROUP BY leaves it to the
+// database, as a single SELECT does. A HAVING can't: it filters on the
+// result column.
+func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) colRef {
+	col, known := r.inputColOf(sel)
+	result := r.resultNamed(sel.ColName())
+
+	switch {
+	case r.sc == nil && known:
+		return colRef{kind: refInput, input: col}
+	case r.sc == nil:
+		return colRef{}
+	case !beforeProj && result >= 0:
+		return colRef{kind: refResult, result: result}
+	case known:
+		return colRef{kind: refInput, input: col}
+	case result >= 0 && (having || !beforeProj || r.inputsKnown()):
+		return colRef{kind: refResult, result: result}
+	case result >= 0:
+		return colRef{kind: refName}
+	default:
+		return colRef{}
+	}
+}
+
+// readsTable returns true if qm reads or joins a table that selectors name
+// as tbl: its alias, or its name if it has no alias.
+func (qm *queryModel) readsTable(tbl string) bool {
+	if qm.Table != nil && qm.Table.TblAliasOrName().Table == tbl {
+		return true
+	}
+	return qm.joinsTable(tbl)
+}
+
+// joinsTable returns true if qm joins a table that selectors name as tbl:
+// its alias, or its name if it has no alias.
+func (qm *queryModel) joinsTable(tbl string) bool {
+	return slices.ContainsFunc(qm.Joins, func(join *ast.JoinNode) bool {
+		return join.Table().TblAliasOrName().Table == tbl
+	})
+}
+
+// tablesNaming returns the names or aliases of the tables with which qm's
+// projection and group_by qualify a column named name, as in
+// ".film_actor.film_id".
+func (qm *queryModel) tablesNaming(name string) []string {
+	nodes := make([]ast.Node, 0, len(qm.Cols)+1)
+	for _, col := range qm.Cols {
+		nodes = append(nodes, col)
+	}
+	if qm.GroupBy != nil {
+		nodes = append(nodes, qm.GroupBy)
+	}
+
+	var tbls []string
+	for _, node := range nodes {
+		for _, tbl := range tablesNaming(node, name) {
+			if !slices.Contains(tbls, tbl) {
+				tbls = append(tbls, tbl)
+			}
+		}
+	}
+	return tbls
+}
+
+// tablesNaming returns the names or aliases of the tables with which the
+// selectors in node qualify a column named name.
+func tablesNaming(node ast.Node, name string) []string {
+	var tbls []string
+	visit := func(_ *ast.Walker, n ast.Node) error {
+		if sel := n.(*ast.TblColSelectorNode); sel.ColName() == name && !slices.Contains(tbls, sel.TblName()) {
+			tbls = append(tbls, sel.TblName())
+		}
+		return nil
+	}
+	_ = ast.NewWalker(node).AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), visit).Walk()
+	return tbls
+}
+
+// bareSelectors returns the column selectors without a table in node, other
+// than those in a function's arguments, which read the rows' columns.
+func bareSelectors(node ast.Node) []*ast.ColSelectorNode {
+	var sels []*ast.ColSelectorNode
+	var walk func(n ast.Node)
+	walk = func(n ast.Node) {
+		switch n := n.(type) {
+		case *ast.FuncNode:
+			return
+		case *ast.ColSelectorNode:
+			sels = append(sels, n)
+			return
+		}
+		for _, child := range n.Children() {
+			walk(child)
+		}
+	}
+	walk(node)
+	return sels
+}

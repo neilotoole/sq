@@ -117,6 +117,44 @@ func TestQuery_orderby(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "999"), assertSinkCellString(199, 0, "800")},
 		},
 		{
+			// The order_by names the result column X, which differs from x
+			// only in case: a database that matches names case-insensitively
+			// would sort on x. The ORDER BY sorts on X's expression.
+			name:    "order_by/after-case-colliding-alias",
+			in:      `@sakila | .actor | .actor_id:x, 1000-.actor_id:X | order_by(.X) | .[0:3]`,
+			wantSQL: `SELECT "actor_id" AS "x", 1000-"actor_id" AS "X" FROM "actor" ORDER BY (1000-"actor_id") LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor_id` AS `x`, 1000-`actor_id` AS `X` FROM `actor` ORDER BY (1000-`actor_id`) LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor_id` AS `x`, 1000-`actor_id` AS `X` FROM `actor` ORDER BY (1000-`actor_id`) LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor_id" AS "x", 1000-"actor_id" AS "X" FROM "actor" ORDER BY (1000-"actor_id") OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR_ID" AS "X", 1000-"ACTOR_ID" AS "X" FROM "ACTOR" ORDER BY (1000-"ACTOR_ID") OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "800"),
+				assertSinkCellString(2, 0, "198"), assertSinkCellString(2, 1, "802"),
+			},
+		},
+		{
+			// The order_by names customer_id, which an earlier result
+			// column's name differs from only in case: it sorts on the
+			// table's column.
+			name:    "order_by/after-case-colliding-col",
+			in:      `@sakila | .payment | 1000-.customer_id:CUSTOMER_ID, .customer_id, .payment_id | order_by(.customer_id-, .payment_id) | .[30:33]`,
+			wantSQL: `SELECT 1000-"customer_id" AS "CUSTOMER_ID", "customer_id", "payment_id" FROM "payment" ORDER BY "payment"."customer_id" DESC, "payment_id" LIMIT 3 OFFSET 30`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT 1000-`customer_id` AS `CUSTOMER_ID`, `customer_id`, `payment_id` FROM `payment` ORDER BY `payment`.`customer_id` DESC, `payment_id` LIMIT 3 OFFSET 30",
+				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `CUSTOMER_ID`, `customer_id`, `payment_id` FROM `payment` ORDER BY `payment`.`customer_id` DESC, `payment_id` LIMIT 3 OFFSET 30",
+				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "CUSTOMER_ID", "customer_id", "payment_id" FROM "payment" ORDER BY "payment"."customer_id" DESC, "payment_id" OFFSET 30 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", "CUSTOMER_ID", "PAYMENT_ID" FROM "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC, "PAYMENT_ID" OFFSET 30 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "402"), assertSinkCellString(0, 1, "598"), assertSinkCellString(0, 2, "16020"),
+				assertSinkCellString(2, 0, "402"), assertSinkCellString(2, 1, "598"), assertSinkCellString(2, 2, "16022"),
+			},
+		},
+		{
 			// The projection reads the sort column under another name, and
 			// gives its name to another column. ClickHouse binds aid's
 			// actor_id to the alias: see #1635.
