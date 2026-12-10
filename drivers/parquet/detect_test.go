@@ -137,3 +137,43 @@ func TestDetectParquet_TailReadErrorPropagates(t *testing.T) {
 	require.Equal(t, drivertype.None, typ)
 	require.Zero(t, score)
 }
+
+// seekErrReader is a seekable io.ReadCloser whose seeks succeed but whose
+// reads fail with err. It's returned as is, not via io.NopCloser, which
+// would hide Seek.
+type seekErrReader struct {
+	err    error
+	seeked bool
+}
+
+func (r *seekErrReader) Read([]byte) (int, error) { return 0, r.err }
+
+func (r *seekErrReader) Seek(int64, int) (int64, error) {
+	r.seeked = true
+	return 0, nil
+}
+
+func (r *seekErrReader) Close() error { return nil }
+
+// TestDetectParquet_SeekableTailReadErrorPropagates is like
+// TestDetectParquet_TailReadErrorPropagates, but for a seekable reader: an
+// I/O error reading the footer after a successful seek must be returned, not
+// downgraded to a head-only score.
+func TestDetectParquet_SeekableTailReadErrorPropagates(t *testing.T) {
+	wantErr := errors.New("synthetic read failure")
+	tailRdr := &seekErrReader{err: wantErr}
+	calls := 0
+	newRdrFn := func(_ context.Context) (io.ReadCloser, error) {
+		calls++
+		if calls == 1 {
+			return io.NopCloser(bytes.NewReader([]byte("PAR1xxxx"))), nil
+		}
+		return tailRdr, nil
+	}
+
+	typ, score, err := parquet.DetectParquet(context.Background(), newRdrFn)
+	require.True(t, tailRdr.seeked, "the seek path should be taken")
+	require.ErrorIs(t, err, wantErr)
+	require.Equal(t, drivertype.None, typ)
+	require.Zero(t, score)
+}

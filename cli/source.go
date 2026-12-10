@@ -396,7 +396,11 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 	// from stdin directly, because we've already sampled stdin above to determine
 	// the driver type. Then we return a source with handle @stdin, but with the
 	// location set to the temp file.
-	tmpFile, err := ru.Files.CreateTemp("stdin_*.db", true)
+	pattern := "stdin_*.db"
+	if typ == drivertype.Parquet {
+		pattern = "stdin_*.parquet"
+	}
+	tmpFile, err := ru.Files.CreateTemp(pattern, true)
 	if err != nil {
 		return nil, err
 	}

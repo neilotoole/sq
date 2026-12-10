@@ -147,7 +147,9 @@ func TestRemote_CLI_AddObjectStore(t *testing.T) {
 }
 
 // TestRemote_CLI_PingUnreachable verifies that ping reports a remote parquet
-// location that can't be read.
+// location that can't be read. It checks for the server's 404 in the error,
+// so that some other failure, such as DuckDB failing to download httpfs,
+// can't pass for it.
 func TestRemote_CLI_PingUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
@@ -161,5 +163,24 @@ func TestRemote_CLI_PingUnreachable(t *testing.T) {
 		srv.URL+"/missing.parquet", "--handle", handle))
 
 	tr = testrun.New(ctx, t, tr)
-	require.Error(t, tr.Exec("ping", handle))
+	err := tr.Exec("ping", handle)
+	require.Error(t, err)
+	require.Contains(t, err.Error()+tr.OutString(), "404")
+}
+
+// TestCLI_StdinName verifies that a parquet file piped to sq is buffered to a
+// temp file with a .parquet extension, so inspect doesn't report a name that
+// looks like a database file.
+func TestCLI_StdinName(t *testing.T) {
+	f, err := os.Open(proj.Abs(sakila.PathParquetActor))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+
+	tr := testrun.New(context.Background(), t, nil)
+	tr.Run.Stdin = f
+	require.NoError(t, tr.Exec("inspect", "-j", "--overview"))
+	md := tr.BindMap()
+	name, _ := md["name"].(string)
+	require.True(t, strings.HasPrefix(name, "stdin_"), "name: %s", name)
+	require.True(t, strings.HasSuffix(name, ".parquet"), "name: %s", name)
 }

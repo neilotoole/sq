@@ -108,12 +108,22 @@ func readLastFour(r io.Reader) (tail []byte, ok bool, err error) {
 	if seeker, isSeeker := r.(io.Seeker); isSeeker {
 		if _, err := seeker.Seek(-4, io.SeekEnd); err == nil {
 			tail := make([]byte, 4)
-			if _, err := io.ReadFull(r, tail); err == nil {
+			_, err = io.ReadFull(r, tail)
+			switch {
+			case err == nil:
 				return tail, true, nil
+			case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+				// Fewer than four bytes after a successful seek: treat it as a
+				// short file.
+				return nil, false, nil
+			default:
+				// The seek moved the read position, so the sliding-window
+				// path below can't recover from here.
+				return nil, false, err
 			}
 		}
-		// Seek or read failed (e.g. stream not seekable from end); fall through
-		// to the sliding-window path.
+		// Seek failed (e.g. stream not seekable from end); fall through to
+		// the sliding-window path.
 	}
 
 	// Sliding 4-byte window across the stream, capped at maxNonSeekDrain.
