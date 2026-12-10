@@ -93,22 +93,22 @@ Wrapper types such as `Nullable(T)` and `LowCardinality(T)` are unwrapped
 before mapping. For example, `LowCardinality(Nullable(String))` is treated
 as `String`, which maps to `kind.Text`.
 
-| ClickHouse Type (read)                | sq Kind         | ClickHouse Type (write) | Notes                              |
-| ------------------------------------- | --------------- | ----------------------- | ---------------------------------- |
-| `Int8`, `Int16`, `Int32`, `Int64`     | `kind.Int`      | `Int64`                 | All signed integers                |
-| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `kind.Int`      | `Int64`                 | All unsigned integers              |
-| `Float32`, `Float64`                  | `kind.Float`    | `Float64`               |                                    |
-| `Decimal(P,S)`, `Decimal128(S)`, etc. | `kind.Decimal`  | `Decimal(18,4)`         | All Decimal variants               |
-| `Bool`                                | `kind.Bool`     | `Bool`                  |                                    |
-| `String`, `FixedString(N)`            | `kind.Text`     | `String`                |                                    |
-| `UUID`                                | `kind.UUID`     | `UUID`                  |                                    |
-| `Date`, `Date32`                      | `kind.Date`     | `Date`                  |                                    |
-| `DateTime`, `DateTime64`              | `kind.Datetime` | `DateTime`              | Including parameterized variants   |
-| `Array(T)`                            | `kind.Text`     | `String`                | Serialized as comma-separated text |
-| `Enum8(...)`, `Enum16(...)`           | `kind.Text`     | `String`                |                                    |
-| `Map(K,V)`, `Tuple(...)`              | `kind.Text`     | `String`                |                                    |
-| —                                     | `kind.Time`     | `DateTime`              | ClickHouse has no time-only type   |
-| —                                     | `kind.Bytes`    | `String`                | Binary data stored as String       |
+| ClickHouse Type (read)                | sq Kind         | ClickHouse Type (write) | Notes                                                                |
+| ------------------------------------- | --------------- | ----------------------- | -------------------------------------------------------------------- |
+| `Int8`, `Int16`, `Int32`, `Int64`     | `kind.Int`      | `Int64`                 | All signed integers                                                  |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `kind.Int`      | `Int64`                 | All unsigned integers                                                |
+| `Float32`, `Float64`                  | `kind.Float`    | `Float64`               |                                                                      |
+| `Decimal(P,S)`, `Decimal128(S)`, etc. | `kind.Decimal`  | `Decimal(18,4)`         | All Decimal variants                                                 |
+| `Bool`                                | `kind.Bool`     | `Bool`                  |                                                                      |
+| `String`, `FixedString(N)`            | `kind.Text`     | `String`                |                                                                      |
+| `UUID`                                | `kind.UUID`     | `UUID`                  |                                                                      |
+| `Date`, `Date32`                      | `kind.Date`     | `Date`                  |                                                                      |
+| `DateTime`, `DateTime64`              | `kind.Datetime` | `DateTime`              | Including parameterized variants                                     |
+| `Array(T)`                            | `kind.Text`     | `String`                | Serialized as comma-separated text (see [Array types](#array-types)) |
+| `Enum8(...)`, `Enum16(...)`           | `kind.Text`     | `String`                |                                                                      |
+| `Map(K,V)`, `Tuple(...)`              | `kind.Text`     | `String`                |                                                                      |
+| —                                     | `kind.Time`     | `DateTime`              | ClickHouse has no time-only type                                     |
+| —                                     | `kind.Bytes`    | `String`                | Binary data stored as String                                         |
 
 Nullable columns are wrapped with `Nullable(T)` (e.g., `Nullable(String)`,
 `Nullable(Int64)`). ClickHouse columns are non-nullable by default.

@@ -32,8 +32,8 @@ func TestArrayElementTypes(t *testing.T) {
 		// wantErr is true if the driver can't read the element type, and
 		// the query must fail.
 		wantErr bool
-		// wantScan, if set, is the Go type the error must report. It shows
-		// which check rejected the value.
+		// wantScan, if set, is the Go type the error must report: the type
+		// the driver scans the column into.
 		wantScan string
 	}{
 		{"Array(String)", "['a', 'b']", "a,b", false, ""},
@@ -108,4 +108,13 @@ func TestArrayElementTypes(t *testing.T) {
 			require.Equal(t, tc.want, sink.Recs[0][0])
 		})
 	}
+
+	// The error must name the column that failed, and the type check must use
+	// that column's type, not the first column's.
+	t.Run("second_column", func(t *testing.T) {
+		query := "SELECT CAST(['1'] AS Array(Int128)) AS a, CAST([1] AS Array(Nullable(Int128))) AS b"
+		_, err := th.QuerySQL(src, nil, query)
+		require.Error(t, err)
+		require.Equal(t, `column "b": unsupported type Array(Nullable(Int128)) (scanned as []*big.Int)`, err.Error())
+	})
 }
