@@ -510,7 +510,11 @@ func TestGrips_OpenIngest_noCacheRemoteHoldsSourceLocks(t *testing.T) {
 		require.True(t, leafHeld, "the ingest holds the source's cache lock")
 		require.False(t, leafHeldExcl, "the ingest holds the source's cache lock shared")
 		require.False(t, lockfiletest.Held(t, leafLock), "the cache lock is released after the ingest")
-		require.False(t, lockfiletest.Held(t, dlLock), "the download lock is released after the ingest")
+		// The ingest has released its hold on the download lock. A
+		// download's own hold is released by a goroutine, when the download
+		// completes: allow for it to be late.
+		require.Eventually(t, func() bool { return !lockfiletest.Held(t, dlLock) },
+			5*time.Second, 10*time.Millisecond, "the download lock is released after the ingest")
 		require.NoError(t, g.Close())
 		require.Equal(t, int32(1), requests.Load(), "ingest %d reads from the %s", i, readsFrom)
 	}

@@ -221,6 +221,14 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		// the size of the download on disk is there to be had.
 		var unlock func()
 		if unlock, err = fs.DownloadLockAcquire(ctx, src); err != nil {
+			// The lock stayed busy. Its holder may be an ingest with the
+			// ingest cache disabled, which holds it for the whole ingest,
+			// and may long since have put the file in place: look once more
+			// before giving up.
+			var errStat error
+			if size, errStat = ioz.Filesize(dlFile); errStat == nil {
+				return size, nil
+			}
 			return 0, err
 		}
 		defer unlock()

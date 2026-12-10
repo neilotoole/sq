@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -82,4 +84,63 @@ func TestCachedBackingSourceOnDisk_downloadCacheOff(t *testing.T) {
 	_, ok, err = fs.CachedBackingSourceOnDisk(ctx, srcOff)
 	require.NoError(t, err)
 	require.False(t, ok)
+}
+
+// TestFilesize_downloadPutInPlace verifies that when Filesize doesn't find a
+// remote source's download on disk, it waits for the download lock, and
+// looks again: a download in another process may be putting the file in
+// place. That process may hold the lock for longer than Filesize waits, as
+// an ingest with the ingest cache disabled does, so Filesize also looks
+// again if it can't acquire the lock.
+func TestFilesize_downloadPutInPlace(t *testing.T) {
+	const body = "a,b\n1,2\n"
+
+	testCases := []struct {
+		name string
+
+		// lockTimeout is the cache lock timeout.
+		lockTimeout string
+
+		// releases is whether the other process releases the download lock
+		// once the download is in place.
+		releases bool
+	}{
+		{name: "lock_released", lockTimeout: "5s", releases: true},
+		{name: "lock_stays_busy", lockTimeout: "1s", releases: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newInternalFiles(t)
+			ctx := lg.NewContext(context.Background(), lgt.New(t))
+			ctx = options.NewContext(ctx, options.Options{OptCacheLockTimeout.Key(): tc.lockTimeout})
+			src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/data.csv"}
+
+			dlDir, dlFile, err := fs.downloadPaths(src)
+			require.NoError(t, err)
+			require.NoFileExists(t, dlFile)
+
+			// Another process holds the download lock, and puts the download
+			// in place while Filesize waits for the lock.
+			release := lockfiletest.Hold(t, filepath.Join(filepath.Dir(dlDir), cacheLockName))
+			timer := time.AfterFunc(50*time.Millisecond, func() {
+				if err := os.MkdirAll(filepath.Dir(dlFile), 0o700); err != nil {
+					t.Error(err)
+					return
+				}
+				if err := os.WriteFile(dlFile, []byte(body), 0o600); err != nil {
+					t.Error(err)
+					return
+				}
+				if tc.releases {
+					release()
+				}
+			})
+			t.Cleanup(func() { timer.Stop() })
+
+			size, err := fs.Filesize(ctx, src)
+			require.NoError(t, err)
+			require.Equal(t, int64(len(body)), size)
+		})
+	}
 }

@@ -639,8 +639,8 @@ func lockAcquireTimeout(ctx context.Context, lock lockfile.Lockfile, label strin
 // clear waits for it, up to [OptCacheLockTimeout] for the clear as a whole.
 // A dir whose lock can't be acquired in time is left as it is, the rest of
 // the cache is still cleared, and an error is returned. The lock is a
-// process-level lock, so it does not keep out an ingest in this process. Note that this operation is
-// distinct from Files.doCacheSweep.
+// process-level lock, so it does not keep out an ingest in this process.
+// Note that this operation is distinct from Files.doCacheSweep.
 func (fs *Files) CacheClearAll(ctx context.Context) error {
 	if cause := context.Cause(ctx); cause != nil {
 		return errz.Err(cause)
@@ -920,14 +920,17 @@ type cacheClearer struct {
 // below it, while holding dir's cache lock (dir/pid.lock). Each subdir is
 // cleared the same way, under its own lock, and then removed.
 //
-// An ingest holds the lock of its source's cache dir (see CacheDirFor)
-// exclusive for the whole ingest, and then shared for as long as the cache
-// DB is open. A download holds the lock of the download dir in the source's
-// cache dir until the download completes. So taking the lock of every dir
-// before deleting anything in it means that no cache DB or download is
-// deleted while it's in use, without having to tell a source's cache dir
-// apart from the dirs above or below it. The locks of dir's ancestors stay
-// held while dir is cleared.
+// An ingest into the ingest cache holds the lock of its source's cache dir
+// (see CacheDirFor) exclusive for the whole ingest, and then shared for as
+// long as the cache DB is open. An ingest with the ingest cache disabled
+// holds the lock of its private cache dir (see PrivateCacheDir) until its
+// cache DB is closed, and, while it ingests a remote source, the lock of
+// the source's cache dir, shared. A download holds the lock of the download
+// dir in the source's cache dir until the download completes. So taking the
+// lock of every dir before deleting anything in it means that no cache DB
+// or download is deleted while it's in use, without having to tell a
+// source's cache dir apart from the dirs above or below it. The locks of
+// dir's ancestors stay held while dir is cleared.
 //
 // Nothing is removed with os.RemoveAll: that would also unlink a lock file
 // held by another process, letting a third process create and lock a new
