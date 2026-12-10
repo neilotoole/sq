@@ -4,11 +4,16 @@
 # https://docs.github.com/github/administering-a-repository/configuration-options-for-dependency-updates
 
 version: 2
+
+# Each entry sets labels explicitly. Without them, Dependabot adds a label per
+# ecosystem (go, javascript, docker, github_actions), which this repo doesn't
+# use.
 updates:
   - package-ecosystem: "gomod" # See documentation for possible values
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+    labels: ["dependencies"]
     ignore:
       # usql v0.21.6 needs dburl's URL.GoDriver, which dburl removed in
       # v0.36.0, so a standalone dburl bump breaks the build (#1348). A usql
@@ -27,6 +32,7 @@ updates:
       - "/tools/*"
     schedule:
       interval: "weekly"
+    labels: ["dependencies"]
     allow:
       - dependency-name: "github.com/dkorunic/betteralign"
         dependency-type: "indirect"
@@ -42,12 +48,14 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    labels: ["dependencies"]
 
   # Bun lockfile under site/ (use the bun ecosystem so Dependabot reads bun.lock).
   - package-ecosystem: "bun"
     directory: "/site"
     schedule:
       interval: "weekly"
+    labels: ["dependencies"]
 
   # Dockerfiles:
   # - .devcontainer/Dockerfile: the contributor dev container (Go base image and
@@ -58,12 +66,19 @@ updates:
   #   releases on their own, and Dependabot proposes the next Alpine branch. A
   #   base bump changes the client tools shipped in the image; check that
   #   packages/docker/alpine-mssql-tools-install.sh still installs on it.
+  # The two directories are separate entries so that only the shipped image's
+  # PRs get the "packaging" label.
   - package-ecosystem: "docker"
-    directories:
-      - "/.devcontainer"
-      - "/packages/docker"
+    directory: "/.devcontainer"
     schedule:
       interval: "weekly"
+    labels: ["dependencies"]
+
+  - package-ecosystem: "docker"
+    directory: "/packages/docker"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies", "packaging"]
 
   # GitHub Actions used in .github/workflows/ (directory "/" is the repo root;
   # Dependabot discovers all workflow files beneath it).
@@ -71,3 +86,4 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    labels: ["dependencies", "ci"]

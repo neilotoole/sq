@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Vulnerabilities are only addressed for
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.x.x   | :white_check_mark: |
+Only the latest release of `sq` receives security fixes.
 
 ## Reporting a Vulnerability
 
-Open a GitHub [issue](https://github.com/neilotoole/sq/issues/new).
+Report vulnerabilities privately, using GitHub's
+[Report a vulnerability](https://github.com/neilotoole/sq/security/advisories/new) form.
+The `sq` team will respond to vulnerability reports within 14 days.
+
+Do not open a public issue, discussion, or pull request for a vulnerability.
