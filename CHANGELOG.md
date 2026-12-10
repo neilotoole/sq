@@ -34,9 +34,19 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   are arranged, in a new `layout` field of the JSON and YAML output. `layout.sort_order` lists the
   columns and expressions of the table's sorting key, with the direction of each, and
   `layout.partitioning` lists those of its partition key.
+- [#1701]: [`sq inspect`](https://sq.io/docs/inspect) accepts `--ingest.driver`, which sets the
+  format of data piped on stdin when `sq` can't detect it, or detects the wrong format. The query
+  command and [`sq sql`](https://sq.io/docs/cmd/sql) already had this flag.
 
 ### Changed
 
+- ☢️ [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
+  `@sakila_pg.actor | join(.film_actor, .actor_id)`, now comes from the source of the leftmost
+  table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
+  source instead. When the active source was a different source, the query failed, or read a table
+  of the same name from the wrong source. A query that relied on the old behavior needs the handle
+  written out. For example, in a join whose leftmost table comes from another source, piped data
+  needs the `@stdin` handle, as in `@stdin.data`.
 - [#1636]: When an SLQ query has more than one syntax error, the text error format shows only the
   first (by default, with the line of the query it starts on and a caret), instead of each one in
   turn. Later errors were often consequences of the first. The JSON error format still lists every
@@ -128,6 +138,24 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1442]: [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the
   `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
   changes to the script ship with a release.
+- ☢️ [#1518]: `make build` and `make install` no longer build SQLite with ICU, matching the release
+  binaries. This only affects builds from the `Makefile`, such as MacPorts: SQLite's `upper()`,
+  `lower()` and `LIKE` now handle case for ASCII letters only, and `REGEXP` is not available. We
+  intend to add ICU support back once it can be made to work on all of `sq`'s release platforms.
+- ☢️ [#1686]: `sq` now locks its config and ingest cache with the operating system's file
+  locking. On a filesystem that doesn't support it, such as an NFS mount without lock support,
+  commands that take the config lock, such as [`sq add`](https://sq.io/docs/cmd/add),
+  [`sq config set`](https://sq.io/docs/cmd/config-set) and
+  [`sq cache clear`](https://sq.io/docs/cmd/cache-clear), and queries of document sources such
+  as CSV, JSON and Excel, now fail with `file locking not supported`. They previously worked.
+- [#1699]: `\`, `[`, `]` and `` ` `` are now escaped with a backslash in column names and text
+  values in [`--markdown`](https://sq.io/docs/output#markdown) output, and in
+  `sq inspect --markdown` text such as table comments, check constraint clauses and `--dbprops`
+  values. These characters now render as themselves, so text from the data can no longer render as
+  an image, as inline code, or as a link written in Markdown link syntax. Other Markdown, such as
+  `*` for emphasis, is not escaped, and a renderer such as GitHub's can still show a bare URL as a
+  link. The raw Markdown has the extra backslashes. For example, a DuckDB `--dbprops` value of
+  `[]` is now written as `\[\]`.
 
 ### Fixed
 
@@ -156,7 +184,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   boolean values. Comparing a number with a comparison, as in `.actor_id == 1 < 2`, now keeps that
   grouping too, but its result still depends on the database: Oracle 23ai and later treat any
   non-zero number as true and return every row, and Postgres and SQL Server reject it. Oracle before
-  23ai has no boolean values in SQL, so it still rejects both kinds of comparison.
+  23ai has no boolean values in SQL.
 - [#1685]: SLQ bitwise operators mixed with each other or with arithmetic, such as
   `.actor_id & 6 << 1` or `.actor_id & 1 + 2`, rendered flat. MySQL and MariaDB bind `<<` tighter
   than `&`, and SQL Server puts `<<`, `>>` and `&` at the level of `+` and `-`, so they returned
@@ -167,8 +195,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   different rows, because SQL Server read the flat `"actor_id" % -100*10` as
   `"actor_id" % -(100*10)`. For `actor_id` 2, `-.actor_id * 1073741824` failed with an arithmetic
   overflow where other databases returned `-2147483648`, because SQL Server read it as
-  `-("actor_id"*1073741824)`.
-  The operand now renders in parentheses: `"actor_id" % (-100)*10` and
+  `-("actor_id"*1073741824)`. The operand now renders in parentheses: `"actor_id" % (-100)*10` and
   `(-"actor_id")*1073741824`.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
@@ -188,6 +215,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   with `--error.stack`. A carriage return no longer sends the cursor back to overwrite
   `sq: syntax error`, a line feed no longer splits the summary, and an escape no longer starts a
   control sequence.
+- [#1592], [#1661]: On rqlite, [`sq sql`](https://sq.io/docs/cmd/sql) reported the wrong number
+  of rows affected for a statement that changes no rows, such as `CREATE TABLE`, `DROP TABLE` or
+  `PRAGMA`. It showed the count of the last `INSERT`, `UPDATE` or `DELETE` on the rqlite server,
+  which could have been another client's. Such a statement now reports 0 rows affected.
 - [#1483]: SQLite and rqlite columns declared with a space before the parenthesis, such as
   `DECIMAL (10,2)` or `DATETIME (6)`, now report their kind, instead of `unknown`.
 - [#1483]: In JSON ingest, an empty string that followed a field widened from a number to text was
@@ -288,6 +319,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
   partway through, after the rows read so far had matched: for example, a SQLite view whose second
   row fails to compute. It now reports the error and exits 2.
+- [#1602]: `sq diff --data` could report a failed table read as a stopped diff: it took the row that
+  failed to read for a missing row, reported a difference, and exited 1. This could happen whenever
+  the diff reached its [`--stop`](https://sq.io/docs/diff#--stop) limit, which is 3 by default. It
+  now reports the error and exits 2. A read that fails beyond the row where the diff stops is not
+  reported, since the diff doesn't need that row. Previously, whether it was reported depended on
+  timing.
 - [#1487]: ClickHouse table and column names containing `\` are now quoted correctly. ClickHouse
   read the backslash as the start of an escape sequence, so `path\name` named a table containing a
   newline.
@@ -368,6 +405,61 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq` package (Sequoia's OpenPGP tool) instead, and `yum` didn't check signatures. Rerunning
   `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
   signing key.
+- [#1686]: If an `sq` process was killed or crashed while holding the config lock or an ingest
+  cache lock, two `sq` processes started at the same moment could both take the lock, and then
+  write the config, or ingest into or clear the same cache, at the same time. And if the crashed
+  process's ID was later reused by another program, `sq` treated the lock as still held: it waited
+  for [`config.lock.timeout`](https://sq.io/docs/config#configlocktimeout) or
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
+  `locked by other process`. The operating system now releases a lock when the process holding it
+  exits.
+- [#1691]: `sq cache clear` with no handle deleted the whole ingest cache even while another `sq`
+  process was ingesting a source into it, and another `sq` process could then ingest the same
+  source at the same time. It now waits for an ingest in progress. If an ingest doesn't finish in
+  time, the rest of the cache is still cleared, and the command fails. `sq cache clear @handle` now
+  does the same: it previously waited up to the full timeout for each busy cache in turn, and
+  stopped at the first one that timed out. Both forms now wait up to
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) in total.
+- [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
+  one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
+  output as Markdown, including any HTML in it. The whole definition now stays inside the code
+  block. Likewise, a line ending in a table or view name broke its heading and its table of
+  contents link, with the same effect. The name is now shown on one line. And an index type, which
+  a Postgres superuser can define, was output without escaping, so any HTML in it was output too.
+- [#1699]: In `--markdown` output, a carriage return in a column name or value split the table
+  row. It's now written as `<br/>`, as a newline already was. In `sq inspect --markdown`, a
+  carriage return in a name, a column comment, a check clause, a column default, a trigger
+  definition or a `--dbprops` value, or a `|` or line ending in an index type or foreign-key
+  action, no longer splits its table row.
+- [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
+  line break as the text `<br/>`.
+- [#1701]: When `sq` can't detect the format of data piped on stdin, the error no longer says to use
+  `--driver`. The query command, `sq sql` and `sq inspect` have no such flag.
+- [#1703]: In `sq inspect --markdown` output, the source handle in the first heading, such as
+  `@sakila`, is now written as inline code. When the output was pasted into a GitHub issue, pull
+  request or comment, the handle could mention, and notify, a GitHub user or team with that name.
+- [#1736]: On Oracle, `sq inspect --catalogs` failed with `Oracle does not support catalogs`, and
+  `sq inspect --schemata` showed an empty catalog for each schema. Both now report the database
+  name (`DB_NAME`, the PDB name in a multitenant database) as the catalog, as `sq inspect` of the
+  source and the SLQ [`catalog()`](https://sq.io/docs/query#catalog) function already did.
+- [#1684]: Querying a ClickHouse `Array(T)` column crashed `sq` with a panic for many element types
+  `T`, such as `Nullable(String)`, `Date`, `UUID` or `Decimal`. The query now fails with an error
+  that names the column and its type, such as
+  `column "a": unsupported type Array(Nullable(String)) (scanned as []*string)`. Reading these
+  element types is tracked in [#545]. Arrays of 128- and 256-bit integers, such as `Array(Int128)`,
+  are now read as text like other arrays. A crash while reading or converting a row from any
+  database now fails the query with an error instead. This covers a few ClickHouse types, such as
+  `Map(String, Int128)`, that crash the ClickHouse Go driver itself ([#1750]).
+
+## [v0.56.1] - 2026-12-10
+
+### Fixed
+
+- [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6):
+  [`sq --html`](https://sq.io/docs/output#html) and
+  [`sq --markdown`](https://sq.io/docs/output#markdown) now escape column names. Previously a column
+  name taken from the data, such as a CSV header, could carry markup into the output.
+  (🫡: [@iefken](https://github.com/iefken))
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2098,6 +2190,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#531]: https://github.com/neilotoole/sq/issues/531
 [#532]: https://github.com/neilotoole/sq/issues/532
 [#542]: https://github.com/neilotoole/sq/issues/542
+[#545]: https://github.com/neilotoole/sq/issues/545
 [#527]: https://github.com/neilotoole/sq/issues/527
 [#546]: https://github.com/neilotoole/sq/pull/546
 [#552]: https://github.com/neilotoole/sq/pull/552
@@ -2230,6 +2323,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1518]: https://github.com/neilotoole/sq/issues/1518
 [#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1530]: https://github.com/neilotoole/sq/issues/1530
@@ -2243,15 +2337,26 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
+[#1592]: https://github.com/neilotoole/sq/issues/1592
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
+[#1602]: https://github.com/neilotoole/sq/issues/1602
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1659]: https://github.com/neilotoole/sq/issues/1659
+[#1661]: https://github.com/neilotoole/sq/issues/1661
+[#1684]: https://github.com/neilotoole/sq/issues/1684
 [#1685]: https://github.com/neilotoole/sq/pull/1685
+[#1686]: https://github.com/neilotoole/sq/issues/1686
+[#1691]: https://github.com/neilotoole/sq/issues/1691
+[#1699]: https://github.com/neilotoole/sq/issues/1699
+[#1701]: https://github.com/neilotoole/sq/issues/1701
+[#1703]: https://github.com/neilotoole/sq/issues/1703
+[#1736]: https://github.com/neilotoole/sq/issues/1736
+[#1750]: https://github.com/neilotoole/sq/issues/1750
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
@@ -2328,3 +2433,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.54.1]: https://github.com/neilotoole/sq/compare/v0.54.0...v0.54.1
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
+[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
