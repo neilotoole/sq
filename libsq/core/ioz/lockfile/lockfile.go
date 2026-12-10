@@ -211,10 +211,10 @@ func (l Lockfile) tryLock() error {
 // locking a file that another process had already removed, after an open
 // that failed while another process was removing the file, after finding
 // the lock file's dir removed, or after a stale NFS file handle. If any
-// pass found the lock file replaced, other processes are taking and
-// releasing the lock, so acquire reports it as busy and Lock retries; a
-// condition that persists then surfaces on a later attempt. Otherwise the
-// condition isn't going away, and acquire returns it.
+// pass found the lock file replaced or being removed, other processes are
+// taking and releasing the lock, so acquire reports it as busy and Lock
+// retries; a condition that persists then surfaces on a later attempt.
+// Otherwise the condition isn't going away, and acquire returns it.
 const maxAcquireRestarts = 10
 
 // afterOpenHook, if non-nil, is called by acquire between opening the lock

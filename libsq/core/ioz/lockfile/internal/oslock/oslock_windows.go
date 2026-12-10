@@ -111,10 +111,12 @@ func IsRemovedOpen(path string, err error) bool {
 }
 
 // isRemovalStatus reports whether st, the result of probeOpen on a lock file
-// whose open failed with ERROR_ACCESS_DENIED, shows that the failure was the
-// file being removed: it's still pending deletion, being deleted or
-// deleted, its dir was removed too, or the open now succeeds. Any other
-// status, such as STATUS_ACCESS_DENIED, means the failure was real.
+// whose open failed with ERROR_ACCESS_DENIED, is grounds to retry the open
+// after a possible removal: the file is still pending deletion, being
+// deleted or deleted, its dir is gone, or the open now succeeds. None of
+// these proves a removal, but each is transient or already resolved, so a
+// retry is safe. Any other status, such as STATUS_ACCESS_DENIED, means the
+// failure was real.
 func isRemovalStatus(st error) bool {
 	switch {
 	case st == nil,
