@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -23,6 +25,13 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			src := th.Source(handle)
 			srcTblHandle := src.Handle + "." + sakila.TblActor
 			destTbl1 := stringz.UniqTableName(sakila.TblActor)
+
+			if isReadOnly(th, src) {
+				err := testrun.New(th.Context, t, nil).Add(*src).
+					Exec("tbl", "copy", "--data=false", srcTblHandle, src.Handle+"."+destTbl1)
+				requireUnsupported(t, err)
+				return
+			}
 
 			// Register the drop before executing the copy: if the command or
 			// an assertion below fails, the table must still be reaped from
@@ -54,6 +63,16 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 
 			th := testh.New(t)
 			src := th.Source(handle)
+
+			if isReadOnly(th, src) {
+				// The table doesn't exist: the drop must fail as
+				// unsupported before it reaches the database.
+				err := testrun.New(th.Context, t, nil).Add(*src).
+					Exec("tbl", "drop", src.Handle+"."+stringz.UniqTableName(sakila.TblActor))
+				requireUnsupported(t, err)
+				return
+			}
+
 			// dropAfter=true registers an ifExists drop at creation time, so
 			// the table is reaped even if an assertion below fails; it's a
 			// no-op after the "tbl drop" command drops the table.
@@ -84,13 +103,21 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 func TestCmdTblTruncate(t *testing.T) {
 	t.Parallel()
 
-	testCases := []string{sakila.MS, sakila.My, sakila.Maria, sakila.Pg}
+	testCases := []string{sakila.MS, sakila.My, sakila.Maria, sakila.Pg, sakila.DBX}
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
 			src := th.Source(handle)
+
+			if isReadOnly(th, src) {
+				err := testrun.New(th.Context, t, nil).Add(*src).
+					Exec("tbl", "truncate", src.Handle+"."+stringz.UniqTableName(sakila.TblActor))
+				requireUnsupported(t, err)
+				return
+			}
+
 			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
@@ -105,4 +132,19 @@ func TestCmdTblTruncate(t *testing.T) {
 			require.Equal(t, int64(0), tblMeta.RowCount)
 		})
 	}
+}
+
+// isReadOnly reports whether src's driver is read-only.
+func isReadOnly(th *testh.Helper, src *source.Source) bool {
+	drvr, err := th.Registry().DriverFor(src.Type)
+	require.NoError(th.T, err)
+	return drvr.DriverMetadata().ReadOnly
+}
+
+// requireUnsupported requires that err matches errors.ErrUnsupported, as
+// sq's writes to a read-only source do.
+func requireUnsupported(t *testing.T, err error) {
+	t.Helper()
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
 }

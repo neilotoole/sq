@@ -8,12 +8,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestScratchTableNamePatterns verifies the name patterns that DiffDB and the
@@ -174,4 +176,42 @@ func TestHelper_Short(t *testing.T) {
 	require.True(t, sourceSkipped(sakila.Pg))
 	require.True(t, th.SourceConfigured(sakila.SL3))
 	require.False(t, sourceSkipped(sakila.SL3))
+}
+
+// TestStaleScratchTableQuery_Databricks checks that the Databricks sweep
+// query runs on @sakila_dbx. The sweep logs its errors rather than failing,
+// so a broken query would otherwise go unnoticed.
+func TestStaleScratchTableQuery_Databricks(t *testing.T) {
+	th := New(t)
+	src := th.Source(sakila.DBX)
+	query := staleScratchTableQuery(drivertype.Databricks)
+	require.NotEmpty(t, query)
+
+	rows, err := th.OpenDB(src).QueryContext(th.Context, query)
+	require.NoError(t, dbxfixture.Redact(err))
+	t.Cleanup(func() { require.NoError(t, rows.Close()) })
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+	}
+	require.NoError(t, dbxfixture.Redact(rows.Err()))
+}
+
+func TestIsDBXRunCatalog(t *testing.T) {
+	testCases := []struct {
+		catalog string
+		want    bool
+	}{
+		{catalog: "sq_test_run_1a2b3c4d_123", want: true},
+		{catalog: "sq_test_run_gh12345_1", want: true},
+		{catalog: "sq_test_dev_alice", want: false},
+		{catalog: "sq_test_runner", want: false},
+		{catalog: "main", want: false},
+		{catalog: "", want: false},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.catalog, tc.want), func(t *testing.T) {
+			require.Equal(t, tc.want, isDBXRunCatalog(tc.catalog))
+		})
+	}
 }

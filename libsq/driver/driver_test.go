@@ -40,6 +40,13 @@ func TestDriver_DropTable(t *testing.T) {
 
 			tblName := stringz.UniqTableName(sakila.TblActor)
 
+			if drvr.DriverMetadata().ReadOnly {
+				// tblName doesn't exist: the drop must fail as unsupported
+				// before it reaches the database.
+				requireUnsupported(t, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
+				return
+			}
+
 			// Copy a table that we can play with. dropAfter=true registers
 			// a safety-net ifExists drop at creation time, so the table is
 			// reaped even if a drop assertion below fails.
@@ -178,6 +185,13 @@ func TestDriver_CopyTable(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, sakila.TblActor),
 				"fromTable should have ActorCount rows beforehand")
 
+			if drvr.DriverMetadata().ReadOnly {
+				_, err := drvr.CopyTable(th.Context, db, tablefq.From(sakila.TblActor),
+					tablefq.From(stringz.UniqTableName(sakila.TblActor)), true)
+				requireUnsupported(t, err)
+				return
+			}
+
 			// Each block scopes its own toTable so that t.Cleanup's closure
 			// captures the correct name even if a later block reassigns. The
 			// cleanup is registered immediately after the name is generated
@@ -266,6 +280,10 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 
 			err := drvr.CreateTable(th.Context, db, tblDef)
+			if drvr.DriverMetadata().ReadOnly {
+				requireUnsupported(t, err)
+				return
+			}
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
@@ -340,8 +358,12 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 			tblDef.PKColName = "id"
 
-			require.NoError(t, drvr.CreateTable(th.Context, db, tblDef),
-				"CreateTable must escape the delimiter in %q", weird)
+			err := drvr.CreateTable(th.Context, db, tblDef)
+			if drvr.DriverMetadata().ReadOnly {
+				requireUnsupported(t, err)
+				return
+			}
+			require.NoError(t, err, "CreateTable must escape the delimiter in %q", weird)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
 			// The scan path must also load metadata for the quoted name
@@ -397,7 +419,12 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 				[]string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			tblDef.PKColName = "id"
 
-			require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+			err := drvr.CreateTable(th.Context, db, tblDef)
+			if drvr.DriverMetadata().ReadOnly {
+				requireUnsupported(t, err)
+				return
+			}
+			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
 			// A PK column is implicitly NOT NULL, so a row with a non-null id
@@ -789,6 +816,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 		// The SAKILA Oracle image is now at the full 16 tables + 7 views (film_text
 		// included as a plain table); see sakiladb/oracle schema notes.
 		{handle: sakila.Ora, schema: "SAKILA", wantTables: 16, wantViews: 7},
+		{handle: sakila.DBX, schema: "sakila", wantTables: 16, wantViews: 7},
 	}
 
 	for _, tc := range testCases {
@@ -910,10 +938,19 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
+			const wantCol, wantKind = "col_int", kind.Int
+
+			if drvr.DriverMetadata().ReadOnly {
+				// The table doesn't exist: the alter must fail as
+				// unsupported before it reaches the database.
+				requireUnsupported(t, drvr.AlterTableAddColumn(th.Context, db,
+					stringz.UniqTableName(sakila.TblActor), wantCol, wantKind))
+				return
+			}
+
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
 
-			const wantCol, wantKind = "col_int", kind.Int
 			wantCols := append(sakila.TblActorCols(), wantCol)
 			wantKinds := append(sakila.TblActorColKinds(), wantKind)
 
@@ -964,6 +1001,14 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
+			if drvr.DriverMetadata().ReadOnly {
+				// The table doesn't exist: the rename must fail as
+				// unsupported before it reaches the database.
+				requireUnsupported(t, drvr.AlterTableRename(th.Context, db,
+					stringz.UniqTableName(sakila.TblActor), stringz.UniqSuffix("actor_copy_")))
+				return
+			}
+
 			// Make a copy of the table to play with. dropAfter=true registers
 			// an ifExists drop for the original name, which is a no-op after
 			// the rename succeeds.
@@ -996,10 +1041,19 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
+			newName := "given_name"
+
+			if drvr.DriverMetadata().ReadOnly {
+				// The table doesn't exist: the rename must fail as
+				// unsupported before it reaches the database.
+				requireUnsupported(t, drvr.AlterTableRenameColumn(th.Context, db,
+					stringz.UniqTableName(sakila.TblActor), "first_name", newName))
+				return
+			}
+
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
 
-			newName := "given_name"
 			err := drvr.AlterTableRenameColumn(th.Context, db, tbl, "first_name", newName)
 			require.NoError(t, err)
 
@@ -1053,11 +1107,13 @@ func TestSQLDriver_CurrentSchemaCatalog(t *testing.T) {
 		// Oracle: schema is the connected user; the catalog is DB_NAME
 		// (the PDB name in multitenant deployments).
 		{sakila.Ora, "SAKILA", "SAKILA"},
+		{sakila.DBX, "sakila", dbxCatalog},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.handle, func(t *testing.T) {
 			th, _, drvr, grip, db := testh.NewWith(t, tc.handle)
+			tc.wantCatalog = resolveDBXCatalog(th, tc.wantCatalog)
 
 			gotSchema, err := drvr.CurrentSchema(th.Context, db)
 			require.NoError(t, err)
@@ -1128,6 +1184,9 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		// but doesn't wire it into source-level inspect). DuckDB also
 		// doesn't surface PK-backing indexes via duckdb_indexes().
 		{handle: sakila.Duck, wantUser: false, wantSize: true, wantProps: false, wantFKs: true, wantPKIndex: false},
+		// Databricks has no indexes: its PK and FK are informational
+		// constraints.
+		{handle: sakila.DBX, wantUser: true, wantSize: true, wantProps: true, wantFKs: true, wantPKIndex: false},
 	}
 
 	for _, tc := range testCases {
@@ -1297,6 +1356,10 @@ func TestSQLDriver_SchemaExists(t *testing.T) {
 		{handle: sakila.Ora, schema: "sakila", wantOK: true},
 		{handle: sakila.Ora, schema: "", wantOK: false},
 		{handle: sakila.Ora, schema: "not_exist", wantOK: false},
+		{handle: sakila.DBX, schema: "sakila", wantOK: true},
+		{handle: sakila.DBX, schema: "information_schema", wantOK: true},
+		{handle: sakila.DBX, schema: "", wantOK: false},
+		{handle: sakila.DBX, schema: "not_exist", wantOK: false},
 	}
 
 	for _, tc := range testCases {
@@ -1344,6 +1407,9 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		{handle: sakila.Ora, catalog: "sakila", wantOK: false, wantErr: true},
 		{handle: sakila.Ora, catalog: "X", wantOK: false, wantErr: true},
 		{handle: sakila.Ora, catalog: "", wantOK: false, wantErr: true},
+		{handle: sakila.DBX, catalog: dbxCatalog, wantOK: true},
+		{handle: sakila.DBX, catalog: "not_exist", wantOK: false},
+		{handle: sakila.DBX, catalog: "", wantOK: false},
 	}
 
 	for _, tc := range testCases {
@@ -1351,6 +1417,7 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 			t.Parallel()
 
 			th, _, drvr, _, db := testh.NewWith(t, tc.handle)
+			tc.catalog = resolveDBXCatalog(th, tc.catalog)
 
 			ok, err := drvr.CatalogExists(th.Context, db, tc.catalog)
 			require.Equal(t, tc.wantOK, ok)
@@ -1649,4 +1716,26 @@ func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
 		require.False(t, md.ReadOnly, "driver %s", md.Type)
 	}
 	require.True(t, foundDBX)
+}
+
+// requireUnsupported requires that err matches errors.ErrUnsupported, as
+// the write methods of a read-only driver return.
+func requireUnsupported(t *testing.T, err error) {
+	t.Helper()
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
+}
+
+// dbxCatalog stands in for the catalog of @sakila_dbx in test case tables:
+// the catalog is named per test run, so resolveDBXCatalog replaces it with
+// th.DBXCatalog when the test runs.
+const dbxCatalog = "{dbx_catalog}"
+
+// resolveDBXCatalog returns th.DBXCatalog if catalog is dbxCatalog, and
+// catalog otherwise.
+func resolveDBXCatalog(th *testh.Helper, catalog string) string {
+	if catalog == dbxCatalog {
+		return th.DBXCatalog()
+	}
+	return catalog
 }

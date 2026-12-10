@@ -2,6 +2,7 @@ package databricks_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -20,21 +21,21 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// The alpha tests run sq commands end to end against the Databricks Sakila
-// catalog. They need envar SQ_TEST_SRC__SAKILA_DBX.
+// The live tests run sq commands end to end against the Databricks Sakila
+// catalog. They need envar SQ_TEST_SRC__SAKILA_DBX. They use the catalog
+// that dbxfixture.Ensure returns, which is the pinned catalog if the
+// envar's location names one.
 
-const alphaHandle = "@sakila_dbx"
-
-// newAlphaRun returns a testrun.TestRun with source @sakila_dbx, which points
+// newLiveRun returns a testrun.TestRun with source @sakila_dbx, which points
 // at the Databricks Sakila catalog and schema returned by dbxfixture.Ensure.
-func newAlphaRun(t *testing.T) *testrun.TestRun {
+func newLiveRun(t *testing.T) *testrun.TestRun {
 	t.Helper()
-	tr, _ := newAlphaRunCatalog(t)
+	tr, _ := newLiveRunCatalog(t)
 	return tr
 }
 
-// newAlphaRunCatalog is newAlphaRun, also returning the catalog.
-func newAlphaRunCatalog(t *testing.T) (*testrun.TestRun, string) {
+// newLiveRunCatalog is newLiveRun, also returning the catalog.
+func newLiveRunCatalog(t *testing.T) (*testrun.TestRun, string) {
 	t.Helper()
 	tu.SkipShort(t, true)
 	_, skip, err := dbxfixture.LoadConfig()
@@ -54,13 +55,13 @@ func newAlphaRunCatalog(t *testing.T) (*testrun.TestRun, string) {
 	q.Set("schema", schema)
 	u.RawQuery = q.Encode()
 
-	src := source.Source{Handle: alphaHandle, Type: drivertype.Databricks, Location: u.String()}
+	src := source.Source{Handle: sakila.DBX, Type: drivertype.Databricks, Location: u.String()}
 	return testrun.New(ctx, t, nil).Add(src), catalog
 }
 
-func TestAlpha_Ping(t *testing.T) {
-	tr := newAlphaRun(t)
-	require.NoError(t, tr.Exec("ping", alphaHandle))
+func TestLive_Ping(t *testing.T) {
+	tr := newLiveRun(t)
+	require.NoError(t, tr.Exec("ping", sakila.DBX))
 }
 
 // execJSON runs the sq command args with --json, and decodes the output
@@ -75,9 +76,9 @@ func execJSON(t *testing.T, tr *testrun.TestRun, args ...string) []map[string]an
 	return rows
 }
 
-func TestAlpha_QueryActor(t *testing.T) {
-	tr := newAlphaRun(t)
-	rows := execJSON(t, tr, alphaHandle+".actor")
+func TestLive_QueryActor(t *testing.T) {
+	tr := newLiveRun(t)
+	rows := execJSON(t, tr, sakila.DBX+".actor")
 	require.Len(t, rows, sakila.TblActorCount)
 	require.Equal(t, json.Number("1"), rows[0]["actor_id"])
 	require.Equal(t, "PENELOPE", rows[0]["first_name"])
@@ -85,11 +86,11 @@ func TestAlpha_QueryActor(t *testing.T) {
 	require.NotEmpty(t, rows[0]["last_update"])
 }
 
-// TestAlpha_QueryNulls checks that NULL values scan: address.address2 has
+// TestLive_QueryNulls checks that NULL values scan: address.address2 has
 // NULLs.
-func TestAlpha_QueryNulls(t *testing.T) {
-	tr := newAlphaRun(t)
-	rows := execJSON(t, tr, alphaHandle+".address")
+func TestLive_QueryNulls(t *testing.T) {
+	tr := newLiveRun(t)
+	rows := execJSON(t, tr, sakila.DBX+".address")
 	require.Len(t, rows, sakila.TblAddressCount)
 	var gotNull bool
 	for _, row := range rows {
@@ -103,23 +104,23 @@ func TestAlpha_QueryNulls(t *testing.T) {
 	require.True(t, gotNull, "expected a NULL address2")
 }
 
-// TestAlpha_QueryDecimal checks that DECIMAL values, which the driver returns
+// TestLive_QueryDecimal checks that DECIMAL values, which the driver returns
 // as strings, come through as decimals.
-func TestAlpha_QueryDecimal(t *testing.T) {
-	tr := newAlphaRun(t)
-	rows := execJSON(t, tr, "--format.decimal=number", alphaHandle+".film | where(.film_id == 1) | .rental_rate")
+func TestLive_QueryDecimal(t *testing.T) {
+	tr := newLiveRun(t)
+	rows := execJSON(t, tr, "--format.decimal=number", sakila.DBX+".film | where(.film_id == 1) | .rental_rate")
 	require.Len(t, rows, 1)
 	require.Equal(t, json.Number("0.99"), rows[0]["rental_rate"],
 		"a decimal renders as a JSON number with --format.decimal=number")
 }
 
-func TestAlpha_InspectSource(t *testing.T) {
-	tr, catalog := newAlphaRunCatalog(t)
-	require.NoError(t, tr.Exec("inspect", alphaHandle, "--json"))
+func TestLive_InspectSource(t *testing.T) {
+	tr, catalog := newLiveRunCatalog(t)
+	require.NoError(t, tr.Exec("inspect", sakila.DBX, "--json"))
 
 	var md metadata.Source
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &md))
-	require.Equal(t, alphaHandle, md.Handle)
+	require.Equal(t, sakila.DBX, md.Handle)
 	require.Equal(t, drivertype.Databricks, md.Driver)
 	require.Equal(t, "Databricks SQL", md.DBProduct)
 	require.NotEmpty(t, md.DBVersion)
@@ -146,9 +147,9 @@ func TestAlpha_InspectSource(t *testing.T) {
 	require.True(t, gotActor)
 }
 
-func TestAlpha_InspectActor(t *testing.T) {
-	tr := newAlphaRun(t)
-	require.NoError(t, tr.Exec("inspect", alphaHandle+".actor", "--json"))
+func TestLive_InspectActor(t *testing.T) {
+	tr := newLiveRun(t)
+	require.NoError(t, tr.Exec("inspect", sakila.DBX+".actor", "--json"))
 
 	var tbl metadata.Table
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &tbl))
@@ -172,4 +173,13 @@ func TestAlpha_InspectActor(t *testing.T) {
 	require.Equal(t, "varchar(45)", tbl.Columns[1].ColumnType)
 	require.Equal(t, kind.Text, tbl.Columns[1].Kind)
 	require.Equal(t, kind.Datetime, tbl.Columns[3].Kind)
+}
+
+// TestLive_InsertIntoReadOnly checks that sq refuses to insert into a
+// Databricks source, which is read-only, with an unsupported error.
+func TestLive_InsertIntoReadOnly(t *testing.T) {
+	tr := newLiveRun(t)
+	err := tr.Exec(sakila.DBX+".actor", "--insert", sakila.DBX+".actor_copy")
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", dbxfixture.Redact(err))
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
+	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
 	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/json"
 	"github.com/neilotoole/sq/drivers/mysql"
@@ -125,6 +126,10 @@ type Helper struct {
 	cancelFn context.CancelFunc
 
 	Cleanup *cleanup.Cleanup
+
+	// dbxCatalog is the catalog that dbxfixture.Ensure returned for
+	// sakila.DBX. loadSource sets it. Guarded by mu.
+	dbxCatalog string
 
 	initOnce sync.Once
 
@@ -421,6 +426,10 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	src, err = driver.ResolveSourceSecrets(h.Context, h.secretReg, src)
 	require.NoError(t, err, "resolve placeholders for %s", handle)
 
+	if handle == sakila.DBX {
+		h.loadDBXFixture(src, collSrc)
+	}
+
 	if src.Type == drivertype.SQLite {
 		// This could be easily generalized for CSV/XLSX etc.
 		srcPath, err := sqlite3.PathFromLocation(src)
@@ -473,8 +482,63 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	return src, false
 }
 
-// externalHandles returns the handles of the external (container-backed)
-// test sources: the sakila SQL sources plus ClickHouse.
+// dbxRunCatalogPrefix is the name prefix of the Databricks catalogs that a
+// single test run builds and owns: the run catalogs of dbxfixture.Ensure,
+// and those CI names explicitly. Any other catalog, such as a developer's
+// pinned catalog, is reused across runs, and tests must not write to it.
+const dbxRunCatalogPrefix = "sq_test_run_"
+
+// isDBXRunCatalog reports whether catalog is a Databricks run catalog (see
+// dbxRunCatalogPrefix).
+func isDBXRunCatalog(catalog string) bool {
+	return strings.HasPrefix(catalog, dbxRunCatalogPrefix)
+}
+
+// loadDBXFixture points src, the source sakila.DBX, at the Sakila catalog
+// and schema returned by dbxfixture.Ensure, which builds the catalog if
+// needed, and records the catalog for DBXCatalog. As for the fixture copies
+// in loadSource, it writes the location back to collSrc, the collection's
+// own entry. The caller holds h.mu.
+func (h *Helper) loadDBXFixture(src, collSrc *source.Source) {
+	cfg, skip, err := dbxfixture.LoadConfig()
+	require.NoError(h.T, dbxfixture.Redact(err))
+	if skip != "" {
+		h.T.Skip(skip)
+	}
+
+	catalog, schma, err := dbxfixture.Ensure(h.Context)
+	require.NoError(h.T, dbxfixture.Redact(err))
+
+	src.Location = "databricks://" + cfg.DriverDSN(catalog, schma)
+	collSrc.Location = src.Location
+	collSrc.SecretsResolved = src.SecretsResolved
+	h.dbxCatalog = catalog
+}
+
+// DBXCatalog returns the catalog that sakila.DBX points at: the catalog
+// that dbxfixture.Ensure returned. It loads sakila.DBX if needed, so, like
+// Helper.Source, it skips the test if the source isn't available.
+func (h *Helper) DBXCatalog() string {
+	_ = h.Source(sakila.DBX)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.dbxCatalog
+}
+
+// DBXWritable skips the test unless sakila.DBX points at a catalog that this
+// test run owns (see dbxRunCatalogPrefix). A test that writes to sakila.DBX
+// calls it first, so that it never writes to a pinned catalog.
+func (h *Helper) DBXWritable() {
+	h.T.Helper()
+	if catalog := h.DBXCatalog(); !isDBXRunCatalog(catalog) {
+		h.T.Skipf("source %s points at catalog {%s}, which isn't a run catalog (%s*)",
+			sakila.DBX, catalog, dbxRunCatalogPrefix)
+	}
+}
+
+// externalHandles returns the handles of the external test sources: the
+// sakila SQL sources plus ClickHouse. All are container-backed except
+// sakila.DBX, whose catalog dbxfixture builds in a Databricks workspace.
 func externalHandles() []string {
 	return append(sakila.SQLAllExternal(), "@clickhouse_test")
 }
@@ -1267,12 +1331,14 @@ type sweepState struct {
 // created more than an hour ago in the current schema, or empty string if
 // typ isn't swept. "Current schema" is each backend's analogue of where
 // unqualified table names resolve: MySQL and ClickHouse scope to the current
-// database, and MSSQL to the caller's default schema.
+// database, MSSQL to the caller's default schema, and Databricks to the
+// current catalog and schema.
 //
 // Each query must select exactly the tables that the driver's DropTable
 // drops when given the returned name, unqualified. In particular, only base
 // tables: ClickHouse lists views, materialized views and dictionaries in
-// system.tables, and DROP TABLE doesn't drop a view.
+// system.tables, Databricks lists views, materialized views and others in
+// information_schema.tables, and DROP TABLE doesn't drop a view.
 //
 // Not swept:
 //
@@ -1295,6 +1361,11 @@ WHERE schema_id = SCHEMA_ID() AND create_date < DATEADD(HOUR, -1, SYSDATETIME())
 		return `SELECT name FROM system.tables WHERE database = currentDatabase()
 AND NOT is_temporary AND engine NOT IN ('View', 'MaterializedView', 'Dictionary')
 AND metadata_modification_time < now() - INTERVAL 1 HOUR`
+	case drivertype.Databricks:
+		return `SELECT table_name FROM information_schema.tables
+WHERE table_catalog = current_catalog() AND table_schema = current_schema()
+AND table_type IN ('MANAGED', 'EXTERNAL')
+AND created < current_timestamp() - INTERVAL 1 HOUR`
 	default:
 		return ""
 	}
@@ -1313,8 +1384,9 @@ AND metadata_modification_time < now() - INTERVAL 1 HOUR`
 // generated-name pattern and whose creation time (per backend metadata) is
 // more than an hour old. The age threshold ensures the sweep never races a
 // concurrently running test process: no test keeps a scratch table alive
-// for anywhere near that long. Only MySQL, SQL Server and ClickHouse are
-// swept (see staleScratchTableQuery).
+// for anywhere near that long. Only MySQL, SQL Server, ClickHouse and
+// Databricks are swept (see staleScratchTableQuery), and Databricks only on
+// a run catalog (see Helper.DBXWritable).
 //
 // The sweep drops tables, and the name pattern and age show only that a
 // table looks harness-generated, not that the harness created it. A
@@ -1342,6 +1414,17 @@ func (h *Helper) sweepStaleScratchTables(src *source.Source) {
 	query := staleScratchTableQuery(src.Type)
 	if query == "" {
 		return
+	}
+
+	if src.Type == drivertype.Databricks {
+		// As for the tests, only a run catalog is the harness's to write
+		// to. loadSource has already set h.dbxCatalog.
+		h.mu.Lock()
+		catalog := h.dbxCatalog
+		h.mu.Unlock()
+		if !isDBXRunCatalog(catalog) {
+			return
+		}
 	}
 
 	v, _ := scratchSweeps.LoadOrStore(src.Handle, &sweepState{})
