@@ -132,7 +132,7 @@ differences between identical tables
 So each side reads its table as its dialect's `dialect.StableRead` describes (`stableRead` and
 `stableOrders` in `stableread.go`):
 
-- **PostgreSQL** runs the query in a read-only transaction after
+- **PostgreSQL** runs the query in a transaction, rolled back afterwards, after
   `SET LOCAL synchronize_seqscans = off` and `SET LOCAL max_parallel_workers_per_gather = 0`
   (`StableRead.TxStmts`, run by the query pipeline from `libsq.QueryContext.TxStmts`). The
   settings end with the transaction, so they can't stay on a pooled connection or reach another
@@ -209,13 +209,13 @@ order, and adds a changed value that moves a row: the row's new place in the sor
 between its old and new places out of step.
 
 A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
-has no order to read its table in, so it's read unordered, and fails at its first row
-(`dbResults.unsortedErr`), as when the sort itself fails. A table that doesn't exist, or has no
-rows, needs no order, so its diff goes on. That covers a missing ClickHouse table, whose metadata
-fetch fails with `sql: no rows in result set`
-([#1752](https://github.com/neilotoole/sq/issues/1752)). When the fetch of the pair fails, each
-side's metadata is fetched again on its own, so that the error names the side that failed, and the
-other side is still sorted.
+has no order to read its table in. Before its read starts, its query reads at most one row of the
+table (`probeUnsorted`), and fails if it gets one, as when the sort itself fails: the error is
+reported as that side's query error, at once. A table that doesn't exist, or has no rows, needs no
+order, so its diff goes on. That covers a missing ClickHouse table, whose metadata fetch fails with
+`sql: no rows in result set` ([#1752](https://github.com/neilotoole/sq/issues/1752)). When the
+fetch of the pair fails, the metadata of each sorted side is fetched on its own, so that the error
+names the side that failed, and the other side is still sorted.
 
 ### Prior art
 

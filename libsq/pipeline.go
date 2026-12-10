@@ -136,8 +136,12 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 			return errw(err)
 		}
 
-		opts := &sql.TxOptions{ReadOnly: p.qc.AccessMode == driver.ModeReadOnly}
-		tx, err := db.BeginTx(ctx, opts)
+		// The transaction isn't read-only, even for a read-only command such
+		// as sq diff: a query that runs outside a transaction can lock rows,
+		// as a view defined with SELECT ... FOR SHARE does, or call a
+		// function that writes, such as nextval, and a read-only transaction
+		// would reject that. It's rolled back, so nothing is kept.
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return errw(err)
 		}

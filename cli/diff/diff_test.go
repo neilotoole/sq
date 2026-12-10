@@ -1087,10 +1087,11 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 		wantOut string
 	}{
 		{
+			// Both sides fail at once, so the error can name either one.
 			name:    "both_fail",
 			left:    limited.Handle + "." + left,
 			right:   limited.Handle + "." + right,
-			wantErr: "read " + limited.Handle + "." + left + " in sorted order: fetch table metadata",
+			wantErr: " in sorted order: fetch table metadata",
 		},
 		{
 			// The error names the side whose metadata couldn't be fetched.
@@ -1106,12 +1107,13 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 		},
 		{
 			// The metadata of a missing ClickHouse table fails to fetch, but
-			// the table needs no order, and the other side is sorted.
+			// the table needs no order, and the other side is still sorted:
+			// its rows are stored in descending order, one part each.
 			name:     "missing_table",
-			left:     src.Handle + "." + left,
+			left:     src.Handle + "." + right,
 			right:    src.Handle + "." + missing,
 			wantExit: 1,
-			wantOut:  "-4  d",
+			wantOut:  "-1  a\n-2  b\n-3  c\n-4  d\n",
 		},
 	}
 
@@ -1258,6 +1260,27 @@ SELECT g AS id, repeat('x', 100) || g AS v FROM generate_series(1, 400000) g`)
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
 	require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+}
+
+// TestDiff_Data_StableRead_Postgres_LockingView verifies that the stable read
+// of a Postgres view that locks rows (SELECT ... FOR SHARE) succeeds. The read
+// runs in a transaction, which must not be read-only: Postgres rejects a
+// row lock in a read-only transaction (sq#1598).
+func TestDiff_Data_StableRead_Postgres_LockingView(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	tbl := stringz.UniqTableName("sq1598_tbl")
+	view := stringz.UniqTableName("sq1598_view")
+
+	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	th.ExecSQL(src, `INSERT INTO "`+tbl+`" VALUES (1,'a'),(2,'b')`)
+	th.ExecSQL(src, `CREATE VIEW "`+view+`" AS SELECT * FROM "`+tbl+`" FOR SHARE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+view+`"`) })
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", src.Handle+"."+view, src.Handle+"."+view)
+	require.NoError(t, err, "got:\n%s", tr.Out.String())
 }
 
 // TestDiff_Data_StableRead_Postgres_Note verifies that a diff of two keyless

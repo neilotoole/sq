@@ -587,59 +587,37 @@ func TestPositionalFallbackNote_Sorted(t *testing.T) {
 	require.NotContains(t, out, "different order")
 }
 
-// TestDBResults_UnsortedErr verifies that a side whose table has no metadata
-// to give the order of its stable read fails at its first record, but not when
-// its table has no rows or doesn't exist, because then it needs no order
-// (sq#1598).
-func TestDBResults_UnsortedErr(t *testing.T) {
+// TestRowProbe verifies that rowProbe reports whether its query sent a
+// record, including when the query sends more records than the probe's
+// buffer holds, and when it never opens the probe, as for a table that
+// doesn't exist (sq#1598).
+func TestRowProbe(t *testing.T) {
 	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
-	wantErr := errz.New("no table metadata")
 
 	testCases := []struct {
 		name    string
-		send    func(t *testing.T, rs *dbResults)
-		wantErr bool
+		records int
+		open    bool
+		want    bool
 	}{
-		{
-			name: "rows",
-			send: func(t *testing.T, rs *dbResults) {
-				t.Helper()
-				recCh, _, err := rs.Open(context.Background(), nil, rm)
-				require.NoError(t, err)
-				recCh <- record.Record{int64(1), "a"}
-				close(recCh)
-			},
-			wantErr: true,
-		},
-		{
-			name: "no_rows",
-			send: func(t *testing.T, rs *dbResults) {
-				t.Helper()
-				recCh, _, err := rs.Open(context.Background(), nil, rm)
-				require.NoError(t, err)
-				close(recCh)
-			},
-		},
-		{
-			name: "not_exist",
-			send: func(_ *testing.T, rs *dbResults) { rs.signalNotExist() },
-		},
+		{name: "not_opened", open: false, want: false},
+		{name: "no_rows", open: true, records: 0, want: false},
+		{name: "one_row", open: true, records: 1, want: true},
+		{name: "many_rows", open: true, records: 5, want: true},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			rs := newDBResults(4, nil)
-			rs.unsortedErr = wantErr
-			tc.send(t, rs)
-			rs.finish(nil)
-
-			rec, err := rs.next(context.Background(), nil)
-			require.Nil(t, rec)
-			if tc.wantErr {
-				require.ErrorIs(t, err, wantErr)
-				return
+			p := newRowProbe()
+			if tc.open {
+				recCh, _, err := p.Open(context.Background(), nil, rm)
+				require.NoError(t, err)
+				for i := range tc.records {
+					recCh <- record.Record{int64(i), "a"}
+				}
+				close(recCh)
 			}
-			require.NoError(t, err)
+			require.Equal(t, tc.want, p.hasRow())
 		})
 	}
 }
