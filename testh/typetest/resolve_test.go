@@ -929,3 +929,27 @@ func TestResolve_RebuiltColumnTypePerVariant(t *testing.T) {
 	require.Equal(t, "Nullable(int)", cols[1].ColumnType)
 	require.Equal(t, "Nullable(int)", cols[1].RebuiltColumnType)
 }
+
+func TestResolve_TypeFieldsCleared(t *testing.T) {
+	// A later layer can clear type_schema and underlying_type, as on an
+	// older server where the type was built-in.
+	c := intCase("ssn").
+		WithWantTypeSchema("dbo").
+		WithWantUnderlyingType(sqlz.TypeInfo{BaseType: "varchar", ColumnType: "varchar(11)"}).
+		WithVersionOverrides(typetest.Override{
+			Before: "v8.0.0",
+			Want: typetest.Want{
+				TypeSchema:     typetest.Is(""),
+				UnderlyingType: typetest.Is[*sqlz.TypeInfo](nil),
+			},
+		})
+	cols, err := typetest.Resolve([]typetest.Case{c}, "v8.0.0")
+	require.NoError(t, err)
+	require.Equal(t, "dbo", cols[0].TypeSchema)
+	require.NotNil(t, cols[0].UnderlyingType)
+
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.Empty(t, cols[0].TypeSchema)
+	require.Nil(t, cols[0].UnderlyingType)
+}

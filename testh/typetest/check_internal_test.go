@@ -318,6 +318,34 @@ type flatDash struct {
 	S string `json:"-"`
 }
 
+type flatQuote struct {
+	S string `json:"a'b"` //nolint:staticcheck // the malformed name is the case tested
+}
+
+type flatUpper struct {
+	S string `json:"S"`
+}
+
+// flatSelf decodes itself.
+type flatSelf struct {
+	S string `json:"s"`
+}
+
+func (f *flatSelf) UnmarshalJSON([]byte) error { return nil }
+
+// flatText decodes itself from a JSON string.
+type flatText int
+
+func (f *flatText) UnmarshalText([]byte) error { return nil }
+
+type flatFieldSelf struct {
+	T *flatText `json:"t"`
+}
+
+type flatNestedSelf struct {
+	N flatSelf `json:"n"`
+}
+
 type flatTwice struct {
 	A string `json:"x"`
 	B string `json:"x,omitempty"` //nolint:revive // the repeated name is the case tested
@@ -353,8 +381,13 @@ func Test_checkFlat(t *testing.T) {
 		{reflect.TypeFor[flatEmbedded](), "flatInner: field is unexported or embedded"},
 		{reflect.TypeFor[flatExportedEmbed](), "flatExportedEmbed.FlatExported: field is unexported or embedded"},
 		{reflect.TypeFor[flatUnexported](), "flatUnexported.s: field is unexported or embedded"},
-		{reflect.TypeFor[flatUntagged](), "flatUntagged.S: field has no json name"},
-		{reflect.TypeFor[flatDash](), "flatDash.S: field has no json name"},
+		{reflect.TypeFor[flatUntagged](), `flatUntagged.S: json name "" is not lowercase`},
+		{reflect.TypeFor[flatDash](), `flatDash.S: json name "-" is not lowercase`},
+		{reflect.TypeFor[flatQuote](), `flatQuote.S: json name "a'b" is not lowercase`},
+		{reflect.TypeFor[flatUpper](), `flatUpper.S: json name "S" is not lowercase`},
+		{reflect.TypeFor[flatSelf](), "typetest.flatSelf decodes itself"},
+		{reflect.TypeFor[flatFieldSelf](), "flatFieldSelf.T: field of type *typetest.flatText decodes itself"},
+		{reflect.TypeFor[flatNestedSelf](), "typetest.flatSelf decodes itself"},
 		{reflect.TypeFor[flatTwice](), `flatTwice.B: json name "x" is used twice`},
 		{reflect.TypeFor[flatSlice](), "flatSlice.S: field of type []string is not supported"},
 		{reflect.TypeFor[flatMap](), "flatMap.M: field of type map[string]int is not supported"},
@@ -371,8 +404,9 @@ func Test_checkFlat(t *testing.T) {
 		})
 	}
 
-	// decodeExact checks v before decoding anything.
-	require.Panics(t, func() { _ = decodeExact([]byte(`{}`), &flatSlice{}) })
+	// decodeExact checks v before decoding anything, even input that doesn't
+	// decode.
+	require.Panics(t, func() { _ = decodeExact([]byte(`{`), &flatSlice{}) })
 }
 
 func Test_fmtJSON(t *testing.T) {
@@ -414,6 +448,22 @@ func Test_diffRebuild_errors(t *testing.T) {
 			name: "field_decode_error", rule: rule,
 			colJSON: func(*metadata.Column) ([]byte, error) {
 				return []byte(`{"base_type":"varchar","type_params":{"length":"16"}}`), nil
+			},
+			wantMsg: "decode inspect JSON fields",
+		},
+		{
+			// An object where a scalar belongs isn't filtered as one.
+			name: "object_for_scalar", rule: rule,
+			colJSON: func(*metadata.Column) ([]byte, error) {
+				return []byte(`{"base_type":"varchar","nullable":{}}`), nil
+			},
+			wantMsg: "decode inspect JSON fields",
+		},
+		{
+			// Nor is a scalar where an object belongs.
+			name: "scalar_for_object", rule: rule,
+			colJSON: func(*metadata.Column) ([]byte, error) {
+				return []byte(`{"base_type":"varchar","type_params":"16"}`), nil
 			},
 			wantMsg: "decode inspect JSON fields",
 		},

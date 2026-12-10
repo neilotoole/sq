@@ -2,11 +2,13 @@ package typetest
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -260,17 +262,22 @@ func decodeExact(raw []byte, v any) error {
 }
 
 // checkFlat panics unless t is a flat struct type, or a pointer to one: each
-// field is exported, not embedded, and named by its json tag, no two fields
-// have the same name, and each field is a bool, string or number, a flat
-// struct, or a pointer to one of those. keepExactKeys filters only such a
-// type correctly: with embedded fields, untagged names or slices, matching
-// what encoding/json would decode needs more than it does. The types
-// DiffRebuild decodes are flat, and a change that makes one not flat panics
-// on the first rebuild check, rather than filtering it wrongly.
+// field is exported, not embedded, and named by its json tag in lowercase
+// letters, digits and underscores, no two fields have the same name, each
+// field is a bool, string or number, a flat struct, or a pointer to one of
+// those, and no type decodes itself (with UnmarshalJSON or UnmarshalText).
+// keepExactKeys filters only such a type correctly: with embedded fields,
+// untagged or unusual names, slices or custom decoding, matching what
+// encoding/json would decode needs more than it does. The types DiffRebuild
+// decodes are flat, and a change that makes one not flat panics on the first
+// rebuild check, rather than filtering it wrongly.
 func checkFlat(t reflect.Type) {
 	t = derefType(t)
 	if t.Kind() != reflect.Struct {
 		panic(fmt.Sprintf("typetest: %s is not a struct", t))
+	}
+	if decodesItself(t) {
+		panic(fmt.Sprintf("typetest: %s decodes itself", t))
 	}
 	names := map[string]bool{}
 	for i := range t.NumField() {
@@ -279,13 +286,18 @@ func checkFlat(t reflect.Type) {
 		switch {
 		case !f.IsExported() || f.Anonymous:
 			panic(fmt.Sprintf("typetest: %s.%s: field is unexported or embedded", t, f.Name))
-		case name == "" || name == "-":
-			panic(fmt.Sprintf("typetest: %s.%s: field has no json name", t, f.Name))
+		case !flatName.MatchString(name):
+			panic(fmt.Sprintf("typetest: %s.%s: json name %q is not lowercase letters, digits and underscores",
+				t, f.Name, name))
 		case names[name]:
 			panic(fmt.Sprintf("typetest: %s.%s: json name %q is used twice", t, f.Name, name))
 		}
 		names[name] = true
-		switch ft := derefType(f.Type); ft.Kind() { //nolint:exhaustive // default rejects the rest
+		ft := derefType(f.Type)
+		if decodesItself(ft) {
+			panic(fmt.Sprintf("typetest: %s.%s: field of type %s decodes itself", t, f.Name, f.Type))
+		}
+		switch ft.Kind() { //nolint:exhaustive // default rejects the rest
 		case reflect.Bool, reflect.String,
 			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
@@ -296,6 +308,20 @@ func checkFlat(t reflect.Type) {
 			panic(fmt.Sprintf("typetest: %s.%s: field of type %s is not supported", t, f.Name, f.Type))
 		}
 	}
+}
+
+// flatName matches the json names checkFlat accepts.
+var flatName = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// decodesItself reports whether t, or a pointer to t, implements
+// json.Unmarshaler or encoding.TextUnmarshaler.
+func decodesItself(t reflect.Type) bool {
+	for _, i := range []reflect.Type{reflect.TypeFor[json.Unmarshaler](), reflect.TypeFor[encoding.TextUnmarshaler]()} {
+		if t.Implements(i) || reflect.PointerTo(t).Implements(i) {
+			return true
+		}
+	}
+	return false
 }
 
 // keepExactKeys returns v, a value decoded from JSON, keeping only the
