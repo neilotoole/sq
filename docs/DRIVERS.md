@@ -46,6 +46,11 @@ engines, versions and DSNs are declared in
 [`.github/sakila-db.json`](../.github/sakila-db.json); see
 [SAKILA.md](./SAKILA.md) and [CI.md](./CI.md).
 
+A hosted-only engine, which has no docker image, gets a fixture that builds Sakila in the hosted
+service instead. Databricks is the first: see
+[`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture),
+[SAKILA.md](./SAKILA.md#databricks) and [CI.md](./CI.md#databricks).
+
 **Getting started:** Examine an existing driver implementation as a reference.
 
 For client/server SQL drivers, [`postgres`](../drivers/postgres) or
@@ -80,6 +85,8 @@ documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
 4. **sq.io docs**: new page
    `site/content/en/docs/drivers/{driver}.md` (follow an existing driver page;
    link from [`site/content/en/docs/drivers/_index.md`](../site/content/en/docs/drivers/_index.md)).
+   For a SQL driver, also add it to that page's comparison tables: supported versions, and schema
+   and catalog. Cross-driver comparisons belong on that page, not on the individual driver pages.
 5. **End-user agent skill**: required for every new driver:
    - Add `skills/sq/references/{driver}.md` (short CLI-focused summary;
      **canonical detail stays on sq.io**). Copy

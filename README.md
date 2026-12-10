@@ -112,7 +112,7 @@ Prefer a package manager above, or a [release binary](https://github.com/neiloto
 `make install` from a clone with its tags for a version-stamped build.
 
 ```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \
+go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions" \
   github.com/neilotoole/sq@latest
 ```
 
@@ -436,7 +436,6 @@ See [CHANGELOG.md](./CHANGELOG.md).
 - A modified version [`dolmen-go/contextio`](https://github.com/dolmen-go/contextio) is
   incorporated into the codebase.
 - [`djherbis/buffer`](https://github.com/djherbis/buffer) is used for caching.
-- A forked version of [`nightlyone/lockfile`](https://github.com/nightlyone/lockfile) is incorporated.
 - The human-friendly `text` log format handler is a fork of [`lmittmann/tint`](https://github.com/lmittmann/tint).
 
 ## Similar, related, or noteworthy projects

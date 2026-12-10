@@ -188,12 +188,14 @@ func (w *metadataWriter) Schemata(currentSchema string, schemas []*metadata.Sche
 	return err
 }
 
-// writeSourceOverview writes the source's "# @handle" heading followed
+// writeSourceOverview writes the source's "# `@handle`" heading followed
 // by a property table. Table/view counts are only emitted when
 // showSchema is true; in overview mode they aren't populated (matching
-// the text and YAML writers, which also omit them there).
+// the text and YAML writers, which also omit them there). The handle is a
+// code span, as table names are, which also keeps GitHub from rendering it
+// as an @-mention of a user or team with that name.
 func (w *metadataWriter) writeSourceOverview(buf *bytes.Buffer, md *metadata.Source, showSchema bool) {
-	fmt.Fprintf(buf, "# %s\n\n", md.Handle)
+	fmt.Fprintf(buf, "# %s\n\n", mdCode(md.Handle))
 	w.writeProvenance(buf)
 
 	loc := md.Location
@@ -229,7 +231,7 @@ func writeTableHeading(buf *bytes.Buffer, tbl *metadata.Table, level int) {
 	if typ == "" {
 		typ = "table"
 	}
-	summary := fmt.Sprintf("%s · %s rows", typ, strconv.FormatInt(tbl.RowCount, 10))
+	summary := fmt.Sprintf("%s · %s rows", escapeMarkdown(typ), strconv.FormatInt(tbl.RowCount, 10))
 	if tbl.Size != nil {
 		summary += " · " + stringz.ByteSized(*tbl.Size, 1, "")
 	}
@@ -341,7 +343,7 @@ func (w *metadataWriter) writeForeignKeys(buf *bytes.Buffer, tbl *metadata.Table
 			arrow = "←"
 		}
 		rel := mdCodeCell(r.Local) + " " + arrow + " " + mdCodeCell(r.Remote)
-		writeTableRow(buf, rel, mdCodeCell(r.Constraint), r.OnUpdate, r.OnDelete)
+		writeTableRow(buf, rel, mdCodeCell(r.Constraint), escapeMarkdown(r.OnUpdate), escapeMarkdown(r.OnDelete))
 	}
 }
 
@@ -375,23 +377,26 @@ func (w *metadataWriter) writeIndexes(buf *bytes.Buffer, tbl *metadata.Table) {
 			mdCodeCell(r.Columns),
 			checkMark(r.Unique),
 			checkMark(r.Primary),
-			r.Type,
+			escapeMarkdown(r.Type),
 		)
 	}
 }
 
 // writeViewDefinition renders the raw view DDL as a fenced SQL code block
-// when tbl is a view/materialized_view with a non-empty ViewDefinition.
+// when tbl is a view/materialized_view with a non-empty ViewDefinition. The
+// definition comes from the database, so the fence is sized by mdCodeFence
+// to keep a backtick line in the definition from closing the block.
 func (w *metadataWriter) writeViewDefinition(buf *bytes.Buffer, tbl *metadata.Table) {
 	if tbl.ViewDefinition == "" {
 		return
 	}
-	buf.WriteString("\n**View definition:**\n\n```sql\n")
+	fence := mdCodeFence(tbl.ViewDefinition)
+	buf.WriteString("\n**View definition:**\n\n" + fence + "sql\n")
 	buf.WriteString(tbl.ViewDefinition)
 	if !strings.HasSuffix(tbl.ViewDefinition, "\n") {
 		buf.WriteByte('\n')
 	}
-	buf.WriteString("```\n")
+	buf.WriteString(fence + "\n")
 }
 
 // writeCheckConstraints renders a "Check constraints" subsection (table of

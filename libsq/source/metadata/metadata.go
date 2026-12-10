@@ -288,6 +288,11 @@ type Table struct { //nolint:govet // field alignment
 	//     duckdb_indexes() catalog; PK / unique info is still available
 	//     via [Column.PrimaryKey] and [Table.UniqueConstraints].
 	Indexes []*Index `json:"indexes,omitempty" yaml:"indexes,omitempty"`
+
+	// Layout is how the database arranges the table's rows: their sort
+	// order, and the table's partitioning. Nil when the table has neither,
+	// or the driver doesn't report them.
+	Layout *Layout `json:"layout,omitempty" yaml:"layout,omitempty"`
 }
 
 // String returns a log/debug friendly representation.
@@ -359,6 +364,8 @@ func (t *Table) Clone() *Table {
 			c.Indexes[i] = t.Indexes[i].Clone()
 		}
 	}
+
+	c.Layout = t.Layout.Clone()
 
 	return c
 }

@@ -90,11 +90,25 @@ func (fs *Files) NewBuffer() ioz.Buffer {
 }
 
 // New returns a new Files instance. The caller must invoke Files.Close
-// when done with the instance.
+// when done with the instance. An empty cacheDir is an error. A relative
+// cacheDir is made absolute: the cache locks, and so clearing the cache,
+// need an absolute path.
 func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFunc,
 	tmpDir, cacheDir string,
 ) (*Files, error) {
 	log := lg.FromContext(ctx)
+
+	if cacheDir == "" {
+		return nil, errz.New("cache dir is empty")
+	}
+
+	if !filepath.IsAbs(cacheDir) {
+		abs, err := filepath.Abs(cacheDir)
+		if err != nil {
+			return nil, errz.Wrapf(err, "cache dir: %s", cacheDir)
+		}
+		cacheDir = abs
+	}
 	log.Debug("Creating new Files instance", "tmp_dir", tmpDir, "cache_dir", cacheDir)
 
 	if optReg == nil {
