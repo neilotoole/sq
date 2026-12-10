@@ -498,14 +498,22 @@ func (w *DBWriter) partialWriteErr(causes ...error) error {
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "insert into %s: %d rows written", w.destTbl, acked)
+	fmt.Fprintf(&sb, "insert into %s: %s written", w.destTbl, rowsPhrase(acked))
 	if unconfirmed > 0 {
-		fmt.Fprintf(&sb, "; %d rows in an unconfirmed batch", unconfirmed)
+		fmt.Fprintf(&sb, "; %s in an unconfirmed batch", rowsPhrase(unconfirmed))
 	}
 	if w.mayHaveCreated {
 		sb.WriteString("; the table may have been created by this command")
 	}
 	return errz.Wrap(cause, sb.String())
+}
+
+// rowsPhrase returns "1 row", or "n rows" for any other n.
+func rowsPhrase(n int64) string {
+	if n == 1 {
+		return "1 row"
+	}
+	return fmt.Sprintf("%d rows", n)
 }
 
 // releaseConn returns the no-transaction path's conn to the pool, and

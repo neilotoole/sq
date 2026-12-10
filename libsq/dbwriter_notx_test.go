@@ -686,16 +686,23 @@ func TestBatchInsert_RejectedSecondBatch(t *testing.T) {
 	createNoTxTable(t, grip.db)
 	execErr := errz.New("server rejected the statement")
 	drvr.execScript = failSecondExec(execErr, false)
-	var gotSubmitted []bool
+	// The classifier runs on the inserter goroutine, so it only records its
+	// args; the test asserts on them once the write has finished.
+	var (
+		gotErrs      []error
+		gotSubmitted []bool
+	)
 	drvr.classifier = func(err error, submitted bool) driver.ExecErrClass {
+		gotErrs = append(gotErrs, err)
 		gotSubmitted = append(gotSubmitted, submitted)
-		require.ErrorIs(t, err, execErr)
 		return driver.ExecErrRejected
 	}
 
 	written, err := writeNoTx(t, grip, 300)
 	require.Error(t, err)
 	require.ErrorIs(t, err, execErr)
+	require.Len(t, gotErrs, 1)
+	require.ErrorIs(t, gotErrs[0], execErr)
 	require.Equal(t, []bool{true}, gotSubmitted)
 	require.Equal(t, int64(100), drvr.bi.Acknowledged())
 	require.Zero(t, drvr.bi.Unconfirmed())
@@ -867,6 +874,22 @@ func TestDBWriter_NoTx_CreatedTableNamed(t *testing.T) {
 			require.Equal(t, int64(100), rowCount(t, grip.db))
 		})
 	}
+}
+
+// TestDBWriter_NoTx_RowCountsSingular verifies that a count of 1 in the
+// partial-write error is singular: one row written, and a one-row batch
+// unconfirmed.
+func TestDBWriter_NoTx_RowCountsSingular(t *testing.T) {
+	grip, drvr, _ := newNoTxGrip(t, 2) // Batches of 1 row.
+	createNoTxTable(t, grip.db)
+	execErr := errz.New("status lost")
+	drvr.execScript = failSecondExec(execErr, true)
+
+	written, err := writeNoTx(t, grip, 3)
+	require.Error(t, err)
+	require.Equal(t, int64(1), written)
+	require.Equal(t, "insert into notx: 1 row written; 1 row in an unconfirmed batch: status lost",
+		err.Error())
 }
 
 // TestDBWriter_NoTx_CreateHookFails verifies that when the create hook
