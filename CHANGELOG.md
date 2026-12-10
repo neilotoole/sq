@@ -357,8 +357,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   that names the column and its type, such as
   `column "a": unsupported type Array(Nullable(String)) (scanned as []*string)`. Reading these
   element types is tracked in [#545]. Arrays of 128- and 256-bit integers, such as `Array(Int128)`,
-  are now read as text like other arrays. A crash while converting a row from any database now
-  fails the query with an error instead.
+  are now read as text like other arrays. A crash while reading or converting a row from any
+  database now fails the query with an error instead. This covers a few ClickHouse types, such as
+  `Map(String, Int128)`, that crash the ClickHouse Go driver itself ([#1750]).
 
 ## [v0.56.0] - 2026-12-02
 
@@ -2244,6 +2245,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1684]: https://github.com/neilotoole/sq/issues/1684
+[#1750]: https://github.com/neilotoole/sq/issues/1750
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

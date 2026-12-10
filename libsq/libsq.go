@@ -12,6 +12,7 @@ package libsq
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -353,6 +354,21 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 
 	defer sqlz.CloseRows(log, rows)
 
+	// guard runs step, a call into the database driver, and fails the query
+	// instead of crashing sq if step panics. See guardQueryStep.
+	guard := func(name string, step func() error) error {
+		return guardQueryStep(log, grip.Source().Handle, name, step)
+	}
+
+	// nextRow calls rows.Next, under guard.
+	nextRow := func() (hasNext bool, err error) {
+		err = guard("read row", func() error {
+			hasNext = rows.Next()
+			return nil
+		})
+		return hasNext, err
+	}
+
 	// This next part is a bit ugly.
 	//
 	// For some databases (specifically sqlite), a call to rows.ColumnTypes
@@ -383,7 +399,10 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		return errw(err)
 	}
 
-	hasNext := rows.Next()
+	hasNext, err := nextRow()
+	if err != nil {
+		return err
+	}
 	if rows.Err() != nil {
 		return errw(rows.Err())
 	}
@@ -410,10 +429,12 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 
 	// scanCurrent scans the current row into scanRow.
 	scanCurrent := func() error {
-		if scanErr := rows.Scan(scanRow...); scanErr != nil {
-			return errz.Wrapf(errw(scanErr), "query against %s", grip.Source().Handle)
-		}
-		return nil
+		return guard("scan row", func() error {
+			if scanErr := rows.Scan(scanRow...); scanErr != nil {
+				return errz.Wrapf(errw(scanErr), "query against %s", grip.Source().Handle)
+			}
+			return nil
+		})
 	}
 
 	// convertRow returns the row in scanRow as a Record.
@@ -437,42 +458,17 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	// toRecord returns the row in scanRow as a Record. Every driver's row
-	// conversion runs here, so a conversion bug in any driver, such as an
-	// unhandled value type, fails the query instead of crashing sq (gh1684).
+	// conversion runs here, so guard fails the query if it panics (gh1684).
 	toRecord := func() (rec record.Record, err error) {
-		var finished bool
-		defer func() {
-			if finished {
-				return
-			}
-
-			// The recovered value is nil for panic(nil) under
-			// GODEBUG=panicnil=1. The conversion didn't finish all the same,
-			// so it's still an error: a nil record with a nil error would
-			// read as the end of the results. The value is also nil for
-			// runtime.Goexit, but then the goroutine exits after this func
-			// anyway, and only the log line has an effect.
-			r := recover()
-			rec = nil
-
-			// The panic value is formatted, not wrapped. A wrapped value can
-			// mislead: a panic with context.Canceled would read as a
-			// canceled query. The error's stack trace still includes the
-			// frames that panicked, because this deferred func runs on top
-			// of them.
-			handle := grip.Source().Handle
-			if r == nil {
-				err = errz.Errorf("query against %s: convert row: did not finish", handle)
-				log.Error("Row conversion did not finish", lga.Err, err)
-				return
-			}
-			err = errz.Errorf("query against %s: convert row: panic: %v", handle, r)
-			log.Error("Recovered from panic converting row", lga.Err, err)
-		}()
-
-		rec, err = convertRow()
-		finished = true
-		return rec, err
+		err = guard("convert row", func() error {
+			var convErr error
+			rec, convErr = convertRow()
+			return convErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		return rec, nil
 	}
 
 	// The first row is scanned before recw is opened, so that a query whose
@@ -540,7 +536,11 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		case recordCh <- rec:
 		}
 
-		if hasNext = rows.Next(); hasNext {
+		if hasNext, err = nextRow(); err != nil {
+			cancelFn()
+			return err
+		}
+		if hasNext {
 			if err = scanCurrent(); err != nil {
 				cancelFn()
 				return err
@@ -556,4 +556,42 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	return nil
+}
+
+// guardQueryStep runs step, which calls into the database driver: rows.Next,
+// rows.Scan, or the driver's row conversion. If step panics, guardQueryStep
+// returns an error naming the source and the step, and the query fails
+// instead of crashing sq. A driver can panic on a value it can't handle
+// (gh1684, gh1750).
+func guardQueryStep(log *slog.Logger, handle, name string, step func() error) (err error) {
+	var finished bool
+	defer func() {
+		if finished {
+			return
+		}
+
+		// The recovered value is nil for panic(nil) under
+		// GODEBUG=panicnil=1. The step didn't finish all the same, so it's
+		// still an error: a nil error could read as success, such as a nil
+		// record that reads as the end of the results. The value is also nil
+		// for runtime.Goexit, but then the goroutine exits after this func
+		// anyway, and only the log line has an effect.
+		r := recover()
+
+		// The panic value is formatted, not wrapped. A wrapped value can
+		// mislead: a panic with context.Canceled would read as a canceled
+		// query. The error's stack trace still includes the frames that
+		// panicked, because this deferred func runs on top of them.
+		if r == nil {
+			err = errz.Errorf("query against %s: %s: did not finish", handle, name)
+			log.Error("Query step did not finish", lga.Err, err)
+			return
+		}
+		err = errz.Errorf("query against %s: %s: panic: %v", handle, name, r)
+		log.Error("Recovered from panic in query step", lga.Err, err)
+	}()
+
+	err = step()
+	finished = true
+	return err
 }

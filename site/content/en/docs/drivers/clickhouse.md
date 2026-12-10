@@ -127,7 +127,7 @@ comma-separated text values. For example, `["Action", "Drama"]` becomes
 cannot be reconstructed from the text representation.
 See [#545](https://github.com/neilotoole/sq/issues/545).
 
-Arrays of string, enum, integer, float and bool types, among others, can be read.
+Arrays of non-nullable string, enum, integer, float and bool types, among others, can be read.
 Arrays of many other element types, such as `Array(Nullable(String))`,
 `Array(Date)` or `Array(UUID)`, can't be read yet. When `sq` reads a row with such
 an array, the query fails with an error that names the column and its type:
@@ -136,6 +136,18 @@ an array, the query fails with an error that names the column and its type:
 $ sq sql "SELECT CAST(['2026-01-02'] AS Array(Date)) AS release_dates"
 sq: column "release_dates": unsupported type Array(Date) (scanned as []time.Time)
 ```
+
+A few types, such as `Map(String, Int128)` or an array of tuples of 128-bit
+integers, make the ClickHouse Go driver panic while it reads the row, before `sq`
+gets the value. The query then fails with an error that names the source, but
+not the column:
+
+```shell
+$ sq sql "SELECT CAST(map('a', 1) AS Map(String, Int128)) AS scores"
+sq: query against @sakila_ch: read row: panic: reflect.Value.SetMapIndex: value of type big.Int is not assignable to type *big.Int
+```
+
+See [#1750](https://github.com/neilotoole/sq/issues/1750).
 
 #### Binary data
 
