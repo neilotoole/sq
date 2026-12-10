@@ -498,21 +498,12 @@ func TestFiles_New_RelativeCacheDir(t *testing.T) {
 	require.False(t, ioz.FileAccessible(db))
 }
 
-// TestFiles_New_EmptyCacheDir verifies that an empty cache dir is not taken
-// to mean the working dir: clearing the cache must not touch it.
+// TestFiles_New_EmptyCacheDir verifies that files.New refuses an empty cache
+// dir, rather than taking it to mean the working dir.
 func TestFiles_New_EmptyCacheDir(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
-	work := tu.TempDir(t)
-	t.Chdir(work)
-	keep := filepath.Join(work, "keep.txt")
-	require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o600))
-
 	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
-	fs, err := files.New(ctx, nil, noopLock, filepath.Join(work, "tmp"), "")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, fs.Close()) })
-	require.Empty(t, fs.CacheDir())
-
-	require.NoError(t, fs.CacheClearAll(ctx))
-	require.True(t, ioz.FileAccessible(keep), "a file in the working dir must survive")
+	fs, err := files.New(ctx, nil, noopLock, tu.TempDir(t, "tmp"), "")
+	require.Error(t, err)
+	require.Nil(t, fs)
 }
