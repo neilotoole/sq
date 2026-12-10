@@ -91,6 +91,8 @@ There are already GitHub templates in place: just use the usual GitHub process
 to open an [issue for `sq`](https://github.com/neilotoole/sq/issues). Remember
 to search the existing issues first.
 
+To report a security vulnerability, follow [`SECURITY.md`](./SECURITY.md) instead.
+
 ## Opening a PR
 
 Use the usual GitHub process to open a PR. Before you do so, please:
@@ -108,6 +110,9 @@ New functionality and bug fixes should come with automated tests in the existing
 test suite, next to the code they cover. A bug fix should include a test that fails
 without the fix. For test conventions, see [AGENTS.md: Testing](./AGENTS.md#testing).
 
+Mark long-running tests with [`tu.SkipShort`](./testh/tu/skip.go) so they stay out of the dev loop
+but still run in the nightly, release, and DB integration suites.
+
 ### CI
 
 CI is PR-centric: a branch gets CI once a pull request exists. Every push runs a
@@ -117,9 +122,6 @@ database driver under `drivers/<engine>/`, or the DB CI machinery, also runs tha
 engine's integration legs against live containers. The full suites run nightly
 against master and on release tags. For the job-by-job breakdown, see
 [`docs/CI.md`](./docs/CI.md#what-runs-when).
-
-Mark long-running tests with [`tu.SkipShort`](./testh/tu/skip.go) so they stay out of the dev loop
-but still run in the nightly, release, and DB integration suites.
 
 ## CHANGELOG & releasing
 

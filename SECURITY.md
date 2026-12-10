@@ -2,11 +2,7 @@
 
 ## Supported Versions
 
-Vulnerabilities are only addressed for
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.x.x   | :white_check_mark: |
+Only the latest release of `sq` receives security fixes.
 
 ## Reporting a Vulnerability
 
