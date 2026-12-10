@@ -7,6 +7,7 @@ images:
 weight: 1037
 toc: true
 url: /docs/inspect
+sidebar_skip: true
 ---
 
 [`sq inspect`](/docs/cmd/inspect) inspects metadata (schema/structure, tables, columns) for a source,
@@ -334,6 +335,9 @@ Use `--verbose` mode for more detail:
 And, as you might expect, you can also see the output in `--json` and `--yaml` formats.
 
 ![sq inspect table json](sq_inspect_table_json.png)
+
+For what each field in the `--json` and `--yaml` output means, see the
+[table output reference](/docs/inspect/table).
 
 {{< alert icon="👉" >}}
 Note that the `--overview` and `--dbprops` flags apply only to inspecting sources,
