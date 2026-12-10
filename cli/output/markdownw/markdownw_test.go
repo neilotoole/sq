@@ -98,3 +98,44 @@ func TestRecordWriter_EscapeCarriageReturn(t *testing.T) {
 	require.NoError(t, w.Close(ctx))
 	require.Equal(t, want, buf.String())
 }
+
+// TestRecordWriter_EscapeInlineSyntax verifies that link, image and code span
+// syntax in a column name or value is escaped, so the data can't render as a
+// link, load an image, or swallow the <br/> written for a line ending. A
+// backslash is escaped too, so it can't cancel an escape, or the "<" of a
+// <br/>.
+func TestRecordWriter_EscapeInlineSyntax(t *testing.T) {
+	testCases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "image", in: "![p](https://example.invalid/t.png)", want: `!\[p\](https://example.invalid/t.png)`},
+		{name: "link", in: "[c](javascript:alert(1))", want: `\[c\](javascript:alert(1))`},
+		{name: "ref_link", in: "[a][b]", want: `\[a\]\[b\]`},
+		{name: "code_span", in: "`a\nb`", want: "\\`a<br/>b\\`"},
+		{name: "backslash_before_newline", in: "a\\\nb", want: `a\\<br/>b`},
+		{name: "backslash_before_cr", in: "a\\\rb", want: `a\\<br/>b`},
+		{name: "escaped_bracket", in: `\[x]`, want: `\\\[x\]`},
+		{name: "snake_case_unchanged", in: "first_name", want: "first_name"},
+		{name: "arithmetic_unchanged", in: "a*b", want: "a*b"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			recMeta := record.Meta{
+				record.NewFieldMeta(&record.ColumnTypeData{Name: tc.in, Kind: kind.Text}, ""),
+			}
+
+			buf := &bytes.Buffer{}
+			w := markdownw.NewRecordWriter(buf, output.NewPrinting())
+			require.NoError(t, w.Open(ctx, recMeta))
+			require.NoError(t, w.WriteRecords(ctx, []record.Record{{tc.in}}))
+			require.NoError(t, w.Close(ctx))
+
+			want := "| " + tc.want + " |\n| --- |\n| " + tc.want + " |\n"
+			require.Equal(t, want, buf.String())
+		})
+	}
+}

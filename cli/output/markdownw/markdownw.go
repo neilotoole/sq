@@ -143,15 +143,27 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 // escapeMarkdown escapes text for a Markdown table cell. It HTML-escapes s,
 // escapes the pipe character, and replaces each line ending ("\r\n", "\n",
 // or a lone "\r", all of which CommonMark treats as line endings) with
-// "<br/>" so the text can't split the table row.
+// "<br/>" so the text can't split the table row. It also backslash-escapes
+// the characters that start a link, an image, or a code span (see
+// mdInlineEscaper).
 func escapeMarkdown(s string) string {
 	s = html.EscapeString(s)
+	s = mdInlineEscaper.Replace(s)
 	s = strings.ReplaceAll(s, "|", "&vert;")
 	s = strings.ReplaceAll(s, "\r\n", "<br/>")
 	s = strings.ReplaceAll(s, "\n", "<br/>")
 	s = strings.ReplaceAll(s, "\r", "<br/>")
 	return s
 }
+
+// mdInlineEscaper backslash-escapes "[" and "]", so text can't render as a
+// link or an image, and the backtick, so text can't start a code span, which
+// would show a <br/> or &vert; written by escapeMarkdown literally. It also
+// escapes the backslash itself, so a backslash in the text can't cancel one of
+// these escapes, or escape the "<" of a <br/>. Other Markdown punctuation,
+// such as "*" and "_", is left alone so that values like snake_case names stay
+// readable in the raw output.
+var mdInlineEscaper = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "`", "\\`")
 
 // writeTablesTOC writes a compact one-line table of contents: a middot-
 // separated list of links to each table/view section (in the given order).
