@@ -137,7 +137,8 @@ Use the `@stdin` handle, as in `@stdin.data`, if you set a different active sour
 comes from another source.
 
 `sq` detects the format of the piped data. If it can't, specify the driver with
-`--ingest.driver`. Very short input is more likely to need this.
+`--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only one or two
+columns.
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'

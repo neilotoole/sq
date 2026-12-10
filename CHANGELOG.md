@@ -43,10 +43,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - ☢️ [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
   `@sakila_pg.actor | join(.film_actor, .actor_id)`, now comes from the source of the leftmost
   table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
-  source instead, so the query failed with `no such table`, or read a table of the same name from
-  the wrong source. A query that relied on the old behavior needs the handle written out. For
-  example, in a join whose leftmost table comes from another source, piped data needs the `@stdin`
-  handle, as in `@stdin.data`.
+  source instead. When the active source was a different source, the query failed with
+  `no such table`, or read a table of the same name from the wrong source. A query that relied on
+  the old behavior needs the handle written out. For example, in a join whose leftmost table comes
+  from another source, piped data needs the `@stdin` handle, as in `@stdin.data`.
 - [#1636]: When an SLQ query has more than one syntax error, the text error format shows only the
   first (by default, with the line of the query it starts on and a caret), instead of each one in
   turn. Later errors were often consequences of the first. The JSON error format still lists every
