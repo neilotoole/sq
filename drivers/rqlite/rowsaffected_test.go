@@ -31,9 +31,7 @@ func TestExecRowsAffected(t *testing.T) {
 	require.NoError(t, err)
 
 	// The server is shared by every test run on the machine, so the tables
-	// get unique names. The statements name them tbl_a and tbl_b. The steps
-	// leave nothing behind once the tables are dropped, so there is no
-	// ANALYZE step: it would create sqlite_stat1, which outlives them.
+	// get unique names. The statements name them tbl_a and tbl_b.
 	tblA := stringz.UniqTableName("rows_affected_a")
 	tblB := stringz.UniqTableName("rows_affected_b")
 	t.Cleanup(func() {
@@ -57,7 +55,8 @@ func TestExecRowsAffected(t *testing.T) {
 		{"INSERT INTO tbl_a VALUES (7)", 1},
 		// The SQLite driver trims the no-break space after the semicolon.
 		{"REINDEX tbl_a;\u00a0INSERT INTO tbl_a VALUES (8)", 1},
-		// rqlite rewrites SQL that calls random(), and drops the no-break space.
+		// rqlite rewrites SQL that calls random(), and its parser drops the
+		// no-break space.
 		{"\u00a0INSERT INTO tbl_a VALUES (random())", 1},
 		{"DROP TABLE tbl_b", 0},
 		{"DROP TABLE tbl_a", 0},

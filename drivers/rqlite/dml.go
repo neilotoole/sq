@@ -122,14 +122,16 @@ func isDMLKeyword(word string) bool {
 // stops at a NUL byte. An unterminated comment, string literal or quoted
 // identifier runs to the end of the text.
 //
-// It also treats Unicode whitespace as whitespace, including inside a word.
+// It also treats Unicode whitespace as whitespace, including inside a word
+// (but not inside a bind parameter's name, which keeps it, as in SQLite).
 // SQLite reads it as part of a word, but the SQLite driver trims it from the
-// text after each statement (with strings.TrimSpace), and rqlite's rewrite
-// of SQL that calls random() or randomblob() treats it as whitespace: at the
-// start of a token, and before rqlite v10.6.0 also inside a word, so that
-// "INSERT\u00a0INTO" runs as an INSERT. Where SQLite alone would read it as
-// part of a word, the scan's result doesn't matter: a word containing it
-// can't be valid where the scan looks for a keyword, so the statement fails.
+// text after each statement (with strings.TrimSpace), and when rqlite
+// rewrites the SQL (as it does for SQL that calls random()), its parser
+// treats it as whitespace: at the start of a token, and before rqlite
+// v10.6.0 also inside a word, so that "INSERT\u00a0INTO" runs as an INSERT.
+// Where SQLite alone would read it as part of a word, the scan's result
+// doesn't matter: a word containing it can't be valid where the scan looks
+// for a keyword, so the statement fails.
 func sqlTokens(sql string) iter.Seq[string] {
 	if i := strings.IndexByte(sql, 0); i >= 0 {
 		sql = sql[:i]
