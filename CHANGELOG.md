@@ -139,12 +139,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`sq cache clear`](https://sq.io/docs/cmd/cache-clear), and queries of document sources such
   as CSV, JSON and Excel, now fail with `file locking not supported`. They previously worked.
 - [#1699]: `\`, `[`, `]` and `` ` `` are now escaped with a backslash in column names and text
-  values in [`--markdown`](https://sq.io/docs/output#markdown) output, and in text such as table
-  comments and check constraint clauses in `sq inspect --markdown`. These characters now render as
-  themselves, so text from the data can no longer render as an image, as inline code, or as a link
-  written in Markdown link syntax. Other Markdown, such as `*` for emphasis, is not escaped, and a
-  renderer such as GitHub's can still show a bare URL as a link. The raw Markdown has the extra
-  backslashes.
+  values in [`--markdown`](https://sq.io/docs/output#markdown) output, and in
+  `sq inspect --markdown` text such as table comments, check constraint clauses and `--dbprops`
+  values. These characters now render as themselves, so text from the data can no longer render as
+  an image, as inline code, or as a link written in Markdown link syntax. Other Markdown, such as
+  `*` for emphasis, is not escaped, and a renderer such as GitHub's can still show a bare URL as a
+  link. The raw Markdown has the extra backslashes. For example, a DuckDB `--dbprops` value of
+  `[]` is now written as `\[\]`.
 
 ### Fixed
 
@@ -377,15 +378,16 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
-- [#1699]: In `sq inspect --markdown`, a view definition with a line
-  starting with three backticks, such as one inside a SQL comment, closed the `sql` code block
-  early, and the rest of the definition was output as Markdown, including any HTML in it. The whole
-  definition now stays inside the code block. Likewise, a line ending in a table or view name ended
-  its heading early. The name is now shown on one line.
-- [#1699]: In `--markdown` output, a carriage return in a
-  column name or value split the table row. It's now written as `<br/>`, as a newline already was.
-  In `sq inspect --markdown`, a carriage return in a name, or a `|` or line ending in an index
-  type or foreign-key action, no longer splits its table row.
+- [#1699]: In `sq inspect --markdown`, a view definition with a line starting with three
+  backticks, such as one inside a SQL comment, closed the `sql` code block early, and the rest of
+  the definition was output as Markdown, including any HTML in it. The whole definition now stays
+  inside the code block. Likewise, a line ending in a table or view name ended its heading early,
+  with the same effect. The name is now shown on one line. And an index type, which a Postgres
+  superuser can define, was output without escaping, so any HTML in it was output too.
+- [#1699]: In `--markdown` output, a carriage return in a column name or value split the table
+  row. It's now written as `<br/>`, as a newline already was. In `sq inspect --markdown`, a
+  carriage return in a name, a column default, a trigger definition or another code-formatted
+  cell, or a `|` or line ending in a foreign-key action, no longer splits its table row.
 - [#1699]: In `--markdown` output, a backslash just before a line ending in a value showed the
   line break as the text `<br/>`.
 

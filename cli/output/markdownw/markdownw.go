@@ -140,10 +140,11 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 	return nil
 }
 
-// escapeMarkdown escapes text for a Markdown table cell. It HTML-escapes s,
-// escapes the pipe character, and replaces each line ending ("\r\n", "\n",
-// or a lone "\r", all of which CommonMark treats as line endings) with
-// "<br/>" so the text can't split the table row. It also backslash-escapes
+// escapeMarkdown escapes text for Markdown output, such as a table cell, the
+// table summary line, or the table comment. It HTML-escapes s, escapes the
+// pipe character, and replaces each line ending ("\r\n", "\n", or a lone
+// "\r", all of which CommonMark treats as line endings) with "<br/>" so the
+// text can't split a table row or a paragraph. It also backslash-escapes
 // the characters that start a link, an image, or a code span (see
 // mdInlineEscaper).
 func escapeMarkdown(s string) string {
@@ -223,9 +224,9 @@ func mdCode(s string) string {
 }
 
 // mdCodeCell renders s as a Markdown inline-code span for use inside a
-// table cell, escaping the pipe and line-ending characters that would
-// otherwise break the cell. An empty string yields an empty cell (no
-// backticks).
+// table cell. It replaces line endings with spaces (see oneLine) and escapes
+// the pipe character, either of which would otherwise break the cell. An
+// empty string yields an empty cell (no backticks).
 func mdCodeCell(s string) string {
 	if s == "" {
 		return ""

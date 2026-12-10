@@ -714,11 +714,14 @@ func TestMetadataWriter_nameLineEndings(t *testing.T) {
 func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
 	const bad = "a|<b>\nc"
 	const want = "a&vert;&lt;b&gt;<br/>c"
+	// The foreign-key actions differ, so the test fails if the cells swap.
+	const badDel = "d|<i>\re"
+	const wantDel = "d&vert;&lt;i&gt;<br/>e"
 
 	fk := &metadata.ForeignKey{
 		Name: "fk_t", Table: "t", Columns: []string{"a"},
 		RefTable: "u", RefColumns: []string{"id"},
-		OnUpdate: bad, OnDelete: bad,
+		OnUpdate: bad, OnDelete: badDel,
 	}
 	tbl := &metadata.Table{
 		Name: "t", TableType: bad,
@@ -733,7 +736,7 @@ func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
 	out := buf.String()
 
 	require.Contains(t, out, "\n"+want+" · 0 rows\n", "table type")
-	require.Contains(t, out, "| `fk_t` | "+want+" | "+want+" |\n", "FK actions")
+	require.Contains(t, out, "| `fk_t` | "+want+" | "+wantDel+" |\n", "FK actions")
 	require.Contains(t, out, "| `idx_t` | `a` |  |  | "+want+" |\n", "index type")
 	require.NotContains(t, out, "<b>")
 }
