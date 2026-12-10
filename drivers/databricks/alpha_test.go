@@ -4,14 +4,18 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -24,6 +28,13 @@ const alphaHandle = "@sakila_dbx"
 // newAlphaRun returns a testrun.TestRun with source @sakila_dbx, which points
 // at the Databricks Sakila catalog and schema returned by dbxfixture.Ensure.
 func newAlphaRun(t *testing.T) *testrun.TestRun {
+	t.Helper()
+	tr, _ := newAlphaRunCatalog(t)
+	return tr
+}
+
+// newAlphaRunCatalog is newAlphaRun, also returning the catalog.
+func newAlphaRunCatalog(t *testing.T) (*testrun.TestRun, string) {
 	t.Helper()
 	tu.SkipShort(t, true)
 	_, skip, err := dbxfixture.LoadConfig()
@@ -44,7 +55,7 @@ func newAlphaRun(t *testing.T) *testrun.TestRun {
 	u.RawQuery = q.Encode()
 
 	src := source.Source{Handle: alphaHandle, Type: drivertype.Databricks, Location: u.String()}
-	return testrun.New(ctx, t, nil).Add(src)
+	return testrun.New(ctx, t, nil).Add(src), catalog
 }
 
 func TestAlpha_Ping(t *testing.T) {
@@ -100,4 +111,65 @@ func TestAlpha_QueryDecimal(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, json.Number("0.99"), rows[0]["rental_rate"],
 		"a decimal renders as a JSON number with --format.decimal=number")
+}
+
+func TestAlpha_InspectSource(t *testing.T) {
+	tr, catalog := newAlphaRunCatalog(t)
+	require.NoError(t, tr.Exec("inspect", alphaHandle, "--json"))
+
+	var md metadata.Source
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &md))
+	require.Equal(t, alphaHandle, md.Handle)
+	require.Equal(t, drivertype.Databricks, md.Driver)
+	require.Equal(t, "Databricks SQL", md.DBProduct)
+	require.NotEmpty(t, md.DBVersion)
+	require.True(t, strings.HasPrefix(md.DBSemver, "v"), md.DBSemver)
+	require.Equal(t, catalog, md.Catalog)
+	require.Equal(t, dbxfixture.Schema, md.Schema)
+	require.NotEmpty(t, md.User)
+	require.Equal(t, int64(16), md.TableCount)
+	require.Equal(t, int64(7), md.ViewCount)
+
+	var gotActor bool
+	for _, tbl := range md.Tables {
+		require.NotEmpty(t, tbl.Columns, tbl.Name)
+		if tbl.TableType == sqlz.TableTypeView {
+			continue
+		}
+		require.Equal(t, sqlz.TableTypeTable, tbl.TableType, tbl.Name)
+		if tbl.Name == sakila.TblActor {
+			gotActor = true
+			require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
+			require.Len(t, tbl.Columns, 4)
+		}
+	}
+	require.True(t, gotActor)
+}
+
+func TestAlpha_InspectActor(t *testing.T) {
+	tr := newAlphaRun(t)
+	require.NoError(t, tr.Exec("inspect", alphaHandle+".actor", "--json"))
+
+	var tbl metadata.Table
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &tbl))
+	require.Equal(t, sakila.TblActor, tbl.Name)
+	require.Equal(t, sqlz.TableTypeTable, tbl.TableType)
+	require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
+	require.Len(t, tbl.Columns, 4)
+
+	wantNames := []string{"actor_id", "first_name", "last_name", "last_update"}
+	for i, col := range tbl.Columns {
+		require.Equal(t, wantNames[i], col.Name)
+		require.Equal(t, int64(i+1), col.Position)
+	}
+
+	id := tbl.Columns[0]
+	require.True(t, id.PrimaryKey)
+	require.Equal(t, kind.Int, id.Kind)
+	require.Equal(t, "int", id.ColumnType)
+	require.False(t, id.Nullable)
+
+	require.Equal(t, "varchar(45)", tbl.Columns[1].ColumnType)
+	require.Equal(t, kind.Text, tbl.Columns[1].Kind)
+	require.Equal(t, kind.Datetime, tbl.Columns[3].Kind)
 }
