@@ -371,10 +371,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
 - [#1691]: `sq cache clear` with no handle deleted the whole ingest cache even while another `sq`
-  process was ingesting a source into it, and a third process could then ingest the same source
-  at the same time as the second. It now waits for an ingest in progress, up to
-  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout), and fails if the ingest
-  doesn't finish in time, as `sq cache clear @handle` already did.
+  process was ingesting a source into it, and another `sq` process could then ingest the same
+  source at the same time. It now waits for an ingest in progress, up to
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout). If an ingest doesn't finish
+  in time, the rest of the cache is still cleared, and the command fails.
 
 ## [v0.56.1] - 2026-12-10
 

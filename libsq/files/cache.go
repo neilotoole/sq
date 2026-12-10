@@ -20,7 +20,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -59,9 +58,11 @@ func (fs *Files) CacheDirFor(src *source.Source) (dir string, err error) {
 	}
 
 	if handle == source.StdinHandle {
-		// stdin is different input every time, so we need a unique
-		// cache dir. In practice, stdin probably isn't using this function.
-		handle += "_" + stringz.UniqN(32)
+		// stdin is different input for every sq process, so each Files
+		// gets its own cache dir for stdin. It must be the same dir on
+		// every call: ingest locks the dir and then writes the cache DB
+		// into it.
+		handle += "_" + fs.stdinCacheSuffix
 	}
 
 	return filepath.Join(fs.sourceHandleDir(handle), fs.sourceHash(src)), nil
@@ -360,7 +361,14 @@ func (fs *Files) CacheLockAcquire(ctx context.Context, src *source.Source) (unlo
 // options and displaying a progress waiter labeled with label. The caller
 // must invoke the returned unlock func.
 func lockAcquire(ctx context.Context, lock lockfile.Lockfile, label string) (unlock func(), err error) {
-	lockTimeout := OptCacheLockTimeout.Get(options.FromContext(ctx))
+	return lockAcquireTimeout(ctx, lock, label, OptCacheLockTimeout.Get(options.FromContext(ctx)))
+}
+
+// lockAcquireTimeout is like lockAcquire, but waits up to lockTimeout instead
+// of [OptCacheLockTimeout].
+func lockAcquireTimeout(ctx context.Context, lock lockfile.Lockfile, label string,
+	lockTimeout time.Duration,
+) (unlock func(), err error) {
 	log := lg.FromContext(ctx).With(lga.Timeout, lockTimeout, lga.Lock, lock)
 	log.Debug("Acquiring cache lock")
 
@@ -383,9 +391,13 @@ func lockAcquire(ctx context.Context, lock lockfile.Lockfile, label string) (unl
 }
 
 // CacheClearAll clears the entire cache dir. The cache lock of each dir in
-// the cache is acquired (honoring [OptCacheLockTimeout]) before that dir is
-// cleared, so a concurrent ingest is not disrupted. Note that this operation
-// is distinct from Files.doCacheSweep.
+// the cache is acquired before that dir is cleared, so an ingest in another
+// sq process is not disrupted: the clear waits for it, up to
+// [OptCacheLockTimeout] for the clear as a whole. A dir whose lock can't be
+// acquired in time is left as it is, the rest of the cache is still
+// cleared, and an error is returned. The lock is a process-level lock, so it
+// does not keep out an ingest in this process. Note that this operation is
+// distinct from Files.doCacheSweep.
 func (fs *Files) CacheClearAll(ctx context.Context) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -558,20 +570,23 @@ const relocateDirPrefix = "sq_dead_cache_"
 
 // doCacheClearAll clears the contents of the cache dir, leaving the cache dir
 // itself in place. Every dir in the cache is cleared under its own cache lock
-// (see clearDirLocked), so the clear waits for an ingest in progress in
-// another sq process, honoring [OptCacheLockTimeout], rather than deleting the
-// cache out from under it.
+// (see cacheClearer.clearDir). See CacheClearAll.
 func (fs *Files) doCacheClearAll(ctx context.Context) error {
 	log := lg.FromContext(ctx).With(lga.Dir, fs.cacheDir)
 	log.Debug("Clearing cache dir")
+
+	removeStrayRelocatedDirs(log, filepath.Dir(fs.cacheDir))
+
 	if !ioz.DirExists(fs.cacheDir) {
 		log.Debug("Cache dir does not exist")
 		return nil
 	}
 
-	removeStrayRelocatedDirs(log, filepath.Dir(fs.cacheDir))
-
-	if err := clearDirLocked(ctx, fs.cacheDir, fs.cacheDir); err != nil {
+	c := &cacheClearer{
+		cacheDir: fs.cacheDir,
+		deadline: time.Now().Add(OptCacheLockTimeout.Get(options.FromContext(ctx))),
+	}
+	if err := c.clearDir(ctx, fs.cacheDir); err != nil {
 		return err
 	}
 
@@ -604,7 +619,17 @@ func removeStrayRelocatedDirs(log *slog.Logger, parent string) {
 	}
 }
 
-// clearDirLocked removes the contents of dir, which is cacheDir or a dir
+// cacheClearer clears the cache dir for doCacheClearAll.
+type cacheClearer struct {
+	// deadline is when the clear stops waiting for cache locks. A lock
+	// that is still busy after deadline fails at once.
+	deadline time.Time
+
+	// cacheDir is the cache dir being cleared.
+	cacheDir string
+}
+
+// clearDir removes the contents of dir, which is the cache dir or a dir
 // below it, while holding dir's cache lock (dir/pid.lock). Each subdir is
 // cleared the same way, under its own lock, and then removed.
 //
@@ -618,10 +643,14 @@ func removeStrayRelocatedDirs(log *slog.Logger, parent string) {
 // held by another process, letting a third process create and lock a new
 // lock file at the same path. Dirs are removed with os.Remove, which fails,
 // harmlessly, if an ingest has since created a cache dir in the dir. The lock
-// file itself is removed when the lock is released.
-func clearDirLocked(ctx context.Context, cacheDir, dir string) error {
+// file itself is removed when the lock is released (best-effort on Windows).
+//
+// A dir whose lock can't be acquired, or whose contents can't all be
+// removed, is left in place, and clearDir carries on with the rest. The
+// errors are returned together.
+func (c *cacheClearer) clearDir(ctx context.Context, dir string) error {
 	label := "cache"
-	if rel, err := filepath.Rel(cacheDir, dir); err == nil && rel != "." {
+	if rel, err := filepath.Rel(c.cacheDir, dir); err == nil && rel != "." {
 		label = filepath.ToSlash(rel)
 	}
 
@@ -630,7 +659,7 @@ func clearDirLocked(ctx context.Context, cacheDir, dir string) error {
 		return errz.Wrapf(err, "%s: clear cache", label)
 	}
 
-	unlock, err := lockAcquire(ctx, lock, label)
+	unlock, err := lockAcquireTimeout(ctx, lock, label, max(time.Until(c.deadline), 0))
 	if err != nil {
 		return err
 	}
@@ -641,7 +670,12 @@ func clearDirLocked(ctx context.Context, cacheDir, dir string) error {
 		return errz.Wrapf(err, "%s: clear cache", label)
 	}
 
+	var errs error
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return errz.Append(errs, errz.Err(context.Cause(ctx)))
+		}
+
 		fp := filepath.Join(dir, entry.Name())
 		switch {
 		case entry.Name() == cacheLockName:
@@ -649,18 +683,19 @@ func clearDirLocked(ctx context.Context, cacheDir, dir string) error {
 		case entry.IsDir():
 			// entry.IsDir is false for a symlink, so a symlink is never
 			// followed: it is removed like a file, below.
-			if err = clearDirLocked(ctx, cacheDir, fp); err != nil {
-				return err
+			if err = c.clearDir(ctx, fp); err != nil {
+				errs = errz.Append(errs, err)
+				continue
 			}
 			_ = os.Remove(fp)
 		default:
 			if err = os.Remove(fp); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return errz.Wrapf(err, "%s: clear cache", label)
+				errs = errz.Append(errs, errz.Wrapf(err, "%s: clear cache", label))
 			}
 		}
 	}
 
-	return nil
+	return errs
 }
 
 // doCacheSweep sweeps the cache dir, making a best-effort attempt

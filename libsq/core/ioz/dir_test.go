@@ -257,6 +257,26 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		require.True(t, ioz.DirExists(root), "the root itself is never pruned")
 	})
 
+	// A file created in a dir after the dir was read as empty, such as a
+	// lock file that another process now holds, must not be removed.
+	t.Run("file_created_after_read", func(t *testing.T) {
+		root := tu.TempDir(t)
+		leaf := filepath.Join(root, "a", "b")
+		require.NoError(t, os.MkdirAll(leaf, 0o700))
+		lockFile := filepath.Join(leaf, "pid.lock")
+
+		t.Cleanup(ioz.SetPruneBeforeRemoveHook(func(dir string) {
+			if dir == leaf {
+				require.NoError(t, os.WriteFile(lockFile, nil, 0o600))
+			}
+		}))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 0, count)
+		require.True(t, ioz.FileAccessible(lockFile), "a file created after the read must survive")
+	})
+
 	t.Run("empty_root_not_removed", func(t *testing.T) {
 		root := tu.TempDir(t)
 		count, err := ioz.PruneEmptyDirTree(context.Background(), root)

@@ -2,6 +2,7 @@ package ioz
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -215,6 +216,11 @@ func PruneEmptyDirTree(ctx context.Context, dir string) (count int, err error) {
 	return count, err
 }
 
+// pruneBeforeRemoveHook, if non-nil, is called by doPruneEmptyDirTree just
+// before it removes a dir. Tests use it to force a race; it is always nil
+// otherwise.
+var pruneBeforeRemoveHook func(dir string)
+
 // doPruneEmptyDirTree implements [PruneEmptyDirTree] via a single post-order
 // pass. It returns the number of dirs removed in the subtree rooted at dir, and
 // removedSelf reports whether dir itself was removed (always false for the root,
@@ -272,7 +278,21 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 	// dir is now empty iff every child removed itself (or it had no children).
 	// Prune it too, unless it's the root, which is never removed.
 	if !isRoot && allChildrenRemoved {
-		if err = os.RemoveAll(dir); err != nil {
+		if pruneBeforeRemoveHook != nil {
+			pruneBeforeRemoveHook(dir)
+		}
+
+		// os.Remove, not os.RemoveAll: dir was empty when it was read, but
+		// something may have been created in it since, such as a lock file
+		// that another process now holds. os.Remove fails on a non-empty
+		// dir, and that failure is fine: the dir is simply not pruned.
+		if err = os.Remove(dir); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return count, true, nil
+			}
+			if entries, errRead := os.ReadDir(dir); errRead == nil && len(entries) > 0 {
+				return count, false, nil
+			}
 			return count, false, errz.Err(err)
 		}
 		return count + 1, true, nil
