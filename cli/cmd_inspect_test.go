@@ -1046,6 +1046,35 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_FlagActiveSchema_CatalogUnsupported verifies that a source
+// whose config sets a catalog, on a driver that can't qualify names with a
+// catalog, fails --src.schema validation with a clear error. Without the
+// check, the catalog reached the SQL as an invalid three-part table name.
+func TestCmdInspect_FlagActiveSchema_CatalogUnsupported(t *testing.T) {
+	testCases := []struct {
+		handle  string
+		catalog string
+		schema  string
+	}{
+		{handle: sakila.SL3, catalog: "default", schema: "main"},
+		{handle: sakila.My, catalog: "def", schema: "sakila"},
+		{handle: sakila.Ora, catalog: "SAKILA", schema: "SAKILA"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(tc.handle)
+			src.Catalog = tc.catalog
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec("inspect", "--src.schema", tc.schema, "--json")
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "does not support catalog")
+		})
+	}
+}
+
 // TestCmdInspect_FlagActiveSchema_Placeholder verifies that --src.schema
 // validation works for a source whose location is a ${scheme:path}
 // placeholder. verifySourceCatalogSchema opens the source directly,

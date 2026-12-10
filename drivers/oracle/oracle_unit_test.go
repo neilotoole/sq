@@ -225,12 +225,18 @@ func TestDriveri_UnsupportedFeatures(t *testing.T) {
 
 	require.Error(t, d.CreateSchema(ctx, nil, "x"))
 	require.Error(t, d.DropSchema(ctx, nil, "x"))
-
-	exists, err := d.CatalogExists(ctx, nil, "")
-	require.NoError(t, err, "empty catalog short-circuits without a DB")
-	require.False(t, exists)
-
 	require.Error(t, d.AlterTableColumnKinds(ctx, nil, "t", nil, nil))
+}
+
+// TestDriveri_CatalogExists_Empty verifies that CatalogExists reports an empty
+// catalog name as absent without querying the DB, so a nil sqlz.DB is fine.
+func TestDriveri_CatalogExists_Empty(t *testing.T) {
+	t.Parallel()
+	d := &driveri{}
+
+	exists, err := d.CatalogExists(context.Background(), nil, "")
+	require.NoError(t, err)
+	require.False(t, exists)
 }
 
 // Compile-time assertion mirroring the production var, kept local so the test

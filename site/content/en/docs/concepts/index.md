@@ -175,8 +175,8 @@ Oracle doesn't map cleanly onto this hierarchy: it has an extra level between th
 catalog. See the [Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
 
 Each of the `sq` DB driver implementations supports the concept of a schema in some way, but some
-drivers don't support the catalog mechanism. See the [driver comparison](/docs/drivers#schema-and-catalog)
-for each driver's default schema and catalog.
+drivers don't support the catalog mechanism. See the
+[driver comparison](/docs/drivers#schema-and-catalog) for each driver's default schema and catalog.
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
 the schema and catalog of the active source. See the docs for details of how each driver implements

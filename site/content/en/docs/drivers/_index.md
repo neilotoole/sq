@@ -39,7 +39,7 @@ This page compares the database drivers. Each driver's own page covers its detai
 CI runs each driver's test suite against these versions, using the
 [`sakiladb`](https://github.com/sakiladb) images. Other versions may work, but aren't tested. A
 version given as a major release only, such as MySQL 9, is tested at the newest release in that
-series.
+series when its test image was built.
 
 SQLite and DuckDB are embedded: the engine is built into `sq`, so its version is the one that ships
 with your `sq` release. [`sq inspect`](/docs/inspect) reports it as `db_version`.

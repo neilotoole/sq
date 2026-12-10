@@ -27,10 +27,10 @@ See the [driver comparison](/docs/drivers#supported-versions) for the Oracle ver
 CI tests 26ai against Oracle AI Database 26ai Free, and 21c against Oracle Database 21c Express
 Edition.
 
-19c is not tested. It's the most widely deployed Oracle release, but it has no free edition, so there's no public
-image of it for sq's CI to test against. 21c is the closest version that has one. Like 19c, it
-lacks 26ai features such as the `VECTOR` type and SQL `BOOLEAN`. One known difference: 21c
-introduced the native `JSON` type, which 19c does not have.
+19c is not tested. It's the most widely deployed Oracle release, but it has no free edition, so
+there's no public image of it for sq's CI to test against. 21c is the closest version that has one.
+Like 19c, it lacks 26ai features such as the `VECTOR` type and SQL `BOOLEAN`. One known difference:
+21c introduced the native `JSON` type, which 19c does not have.
 
 ## Add source
 
@@ -81,8 +81,8 @@ users, schemas and tables. In `sq`:
 - **Catalog**: the PDB that the source connects to. `catalog()` returns its name,
   `SYS_CONTEXT('USERENV', 'DB_NAME')`. `sq inspect --catalogs` lists it as the only catalog, and
   `sq inspect --schemata` reports it as the catalog of each schema. The CDB is at the level of the
-  database server, which `sq` doesn't concern itself with. In a non-CDB database (Oracle 19c and
-  earlier), the catalog is the database itself.
+  database server, which `sq` doesn't concern itself with. In a non-CDB database (supported up to
+  19c), the catalog is the database itself.
 - **Schema**: an Oracle user. Each user owns one schema, with the same name. In `sq`, `schema()`
   returns the current Oracle schema (the connected user). `sq` can list schemas from `ALL_USERS`,
   but `CREATE SCHEMA` and `DROP SCHEMA` are not Oracle operations; create or drop Oracle users
