@@ -357,6 +357,16 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `install.sh` on a Debian-based system also works now: it failed when replacing the repository's
   signing key.
 
+## [v0.56.1] - 2026-12-10
+
+### Fixed
+
+- [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6):
+  [`sq --html`](https://sq.io/docs/output#html) and
+  [`sq --markdown`](https://sq.io/docs/output#markdown) now escape column names. Previously a column
+  name taken from the data, such as a CSV header, could carry markup into the output.
+  (🫡: [@iefken](https://github.com/iefken))
+
 ## [v0.56.0] - 2026-12-02
 
 ### Added
@@ -2316,3 +2326,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.54.1]: https://github.com/neilotoole/sq/compare/v0.54.0...v0.54.1
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
+[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1

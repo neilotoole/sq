@@ -47,7 +47,7 @@ func (w *RecordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	// Write the header
 	for i, field := range recMeta {
 		w.buf.WriteString("| ")
-		w.buf.WriteString(field.MungedName() + " ")
+		w.buf.WriteString(escapeMarkdown(field.MungedName()) + " ")
 
 		if i == len(recMeta)-1 {
 			w.buf.WriteString("|\n")
