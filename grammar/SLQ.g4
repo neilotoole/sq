@@ -517,7 +517,7 @@ exprElement: expr (alias)?;
 // tighter. The order below runs from tightest to loosest. Comparisons bind
 // tighter than && and && tighter than ||, as in SQL. Databases disagree on
 // much of the rest, such as the bitwise operators and how comparisons
-// chain (see docs/GRAMMAR.md):
+// chain, so the renderer parenthesizes those operands (see docs/GRAMMAR.md):
 //
 //     1.  '(' expr ')'         -- parenthesized
 //     2.  selector             -- column reference
@@ -540,7 +540,7 @@ exprElement: expr (alias)?;
 // expression flat, without parentheses of its own except in a few special
 // cases, so the rendered SQL (`"a" = 1 OR "b" = 2 AND "c" = 3`) groups the
 // same way. The grouping still matters to the renderer: it renders `== null`
-// as `IS NULL` only when the right operand in the AST unwraps to the `null`
+// as `IS NULL` only when an operand in the AST unwraps to the `null`
 // literal, as `null` and `(null)` do.
 // See docs/GRAMMAR.md, "Operator precedence".
 expr:

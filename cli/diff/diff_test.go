@@ -855,6 +855,33 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_StopCancelsQueryAllDrivers verifies, on each SQL engine in the
+// test matrix, that a diff stopped by --stop while a query is still running
+// reports the stop and exits 1. The payment table has 16,049 rows, more than
+// the record buffer holds, so its query is still running when the diff stops
+// at the second row, and the stop cancels it. With --stop, a query error
+// doesn't cancel the diff, and once the collation stops it reads no more query
+// results, so this is an end-to-end check of the stop on each engine, rather
+// than of how the canceled query's error is handled. See #1602.
+func TestDiff_Data_StopCancelsQueryAllDrivers(t *testing.T) {
+	for _, handle := range sakila.SQLAll() {
+		t.Run(tu.Name(handle), func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec(
+				"diff", "--data", "--unified", "0", "--stop", "1",
+				src.Handle+"."+sakila.TblPayment,
+				src.Handle+"."+sakila.TblActor,
+			)
+			require.Error(t, err, "diff must report differences (exit code 1)")
+			require.Equal(t, 1, errz.ExitCode(err), "got: %v", err)
+			require.Contains(t, tr.Out.String(), "stopped after 1 difference; more exist")
+		})
+	}
+}
+
 // TestDiff_Data_StopTrailer verifies that the --stop trailer appears only when
 // a difference beyond the stop limit actually exists. Previously the trailer
 // was printed whenever the diff stopped reading with rows left over, even if
@@ -1433,6 +1460,62 @@ func TestDiff_Table_MissingBothSides(t *testing.T) {
 			require.Equal(t, 2, errz.ExitCode(err), "should be exit code 2 on error")
 			require.Contains(t, err.Error(), "@missing_a.nope")
 			require.Contains(t, err.Error(), "@missing_b.nope")
+		})
+	}
+}
+
+// TestDiff_Table_MissingOneSide_AllDrivers verifies, on every SQL driver,
+// that a table diff of a table and one that doesn't exist treats the missing
+// table as empty: the default diff (schema and row counts) reports
+// differences, with exit code 1, rather than failing. On DuckDB, SQL Server,
+// ClickHouse and Oracle, reading the metadata of the missing table used to
+// fail with an error that diff didn't recognize as not found. See #1568.
+func TestDiff_Table_MissingOneSide_AllDrivers(t *testing.T) {
+	for _, h := range sakila.SQLAll() {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+
+			ctx, cancel := context.WithTimeout(th.Context, time.Minute)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", src.Handle+"."+sakila.TblActor, src.Handle+".does_not_exist")
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err), "want differences (exit 1), got: %v", err)
+		})
+	}
+}
+
+// TestDiff_Source_TableMissingOneSide verifies that a source diff, whose
+// default includes each table's schema, treats a table that exists in only
+// one source as empty, and reports differences (exit 1). The overview of the
+// sources differs anyway, so the test also checks that the table's own diff
+// is in the output.
+func TestDiff_Source_TableMissingOneSide(t *testing.T) {
+	testCases := []struct {
+		name, src1, src2 string
+		tbl              string // the table that exists only in src1
+	}{
+		{name: "sqlite", src1: "@blobdb", src2: "@emptydb", tbl: "blobs"},
+		{name: "duckdb", src1: "@blobdb_duck", src2: "@emptydb_duck", tbl: "blobs"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src1, src2 := th.Source(tc.src1), th.Source(tc.src2)
+
+			ctx, cancel := context.WithTimeout(th.Context, time.Minute)
+			defer cancel()
+
+			tr := testrun.New(ctx, t, nil).Hush().Add(*src1, *src2)
+			err := tr.Exec("diff", src1.Handle, src2.Handle)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err), "want differences (exit 1), got: %v", err)
+			require.Contains(t, tr.OutString(), "--- "+src1.Handle+"."+tc.tbl+"\n")
 		})
 	}
 }
