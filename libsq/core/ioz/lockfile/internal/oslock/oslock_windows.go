@@ -123,6 +123,9 @@ func isRemovalStatus(st error) bool {
 // it opens only a non-directory file, so a dir at path fails with
 // STATUS_FILE_IS_A_DIRECTORY. If the file doesn't exist and can be created,
 // probeOpen creates it, as the open that Lock is about to retry would.
+// Unlike os.OpenFile, it doesn't follow a symlink at path, so a symlink
+// that replaced the lock file never has its target created: Lock finds the
+// symlink when it starts over.
 func probeOpen(path string) error {
 	nt, err := ntPath(path)
 	if err != nil {
@@ -143,28 +146,34 @@ func probeOpen(path string) error {
 		oa, &iosb, nil, windows.FILE_ATTRIBUTE_NORMAL,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		windows.FILE_OPEN_IF,
-		windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_NON_DIRECTORY_FILE,
+		windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_NON_DIRECTORY_FILE|
+			windows.FILE_OPEN_REPARSE_POINT,
 		0, 0)
-	// An informational or warning status can come with a handle.
 	if h != 0 {
+		// The open succeeded. A success status other than STATUS_SUCCESS,
+		// such as STATUS_OPLOCK_BREAK_IN_PROGRESS, comes back as an error.
 		_ = windows.CloseHandle(h)
+		return nil
 	}
 	return err
 }
 
 // ntPath returns the NT path of path, which NtCreateFile takes: \??\C:\x
-// for C:\x, and \??\UNC\server\share\x for \\server\share\x. A path in the
-// \\?\ or \\.\ namespace maps to \??\ as is, without the normalization
-// that filepath.Abs applies, which could name a different file.
+// for C:\x, \??\UNC\server\share\x for \\server\share\x, and \??\C:\x for
+// \\.\C:\x. A path in the \\?\ namespace maps to \??\ as is: Win32 passes it
+// through without normalization, so normalizing it could name a different
+// file. Any other path is normalized as Win32 normalizes it, by
+// filepath.Abs, which also resolves a relative path.
 func ntPath(path string) (string, error) {
-	for _, prefix := range []string{`\\?\`, `\\.\`} {
-		if rest, ok := strings.CutPrefix(path, prefix); ok {
-			return `\??\` + rest, nil
-		}
+	if rest, ok := strings.CutPrefix(path, `\\?\`); ok {
+		return `\??\` + rest, nil
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
+	}
+	if rest, ok := strings.CutPrefix(abs, `\\.\`); ok {
+		return `\??\` + rest, nil
 	}
 	if rest, ok := strings.CutPrefix(abs, `\\`); ok {
 		return `\??\UNC\` + rest, nil

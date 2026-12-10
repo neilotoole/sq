@@ -208,7 +208,8 @@ func (l Lockfile) tryLock() error {
 }
 
 // maxAcquireRestarts bounds how many times acquire starts over: after
-// locking a file that another process had already removed, after finding
+// locking a file that another process had already removed, after an open
+// that failed while another process was removing the file, after finding
 // the lock file's dir removed, or after a stale NFS file handle. If any
 // pass found the lock file replaced, other processes are taking and
 // releasing the lock, so acquire reports it as busy and Lock retries; a
@@ -272,8 +273,8 @@ var errSymlink = errors.New("lock file is a symlink")
 // oslock.ErrBusy if another process holds the lock.
 func acquire(path string) (*os.File, error) {
 	// restartErr is why the last pass started over. replaced records
-	// whether any pass found the lock file replaced, meaning other processes
-	// are taking and releasing the lock.
+	// whether any pass found the lock file replaced or being removed,
+	// meaning other processes are taking and releasing the lock.
 	var (
 		restartErr error
 		replaced   bool
@@ -294,7 +295,14 @@ func acquire(path string) (*os.File, error) {
 				}
 				return nil, errz.Err(err)
 			case oslock.IsBusyOpen(path, err):
-				return nil, errz.Err(oslock.ErrBusy)
+				// A releasing holder is removing the lock file, which
+				// takes moments. Start over rather than report the lock
+				// as busy: on Windows, IsBusyOpen may have created the
+				// file, which a Lock that gives up here, with a zero
+				// timeout, would leave behind unowned.
+				replaced = true
+				restartErr = oslock.ErrBusy
+				continue
 			case errors.Is(err, os.ErrNotExist):
 				// The lock file's dir was removed after Lock created it,
 				// as sq cache clear does to a cache leaf after releasing

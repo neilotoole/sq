@@ -67,6 +67,46 @@ func TestIsBusyOpen_removed(t *testing.T) {
 	require.FileExists(t, path)
 }
 
+// TestIsBusyOpen_sharingViolation verifies that an ERROR_ACCESS_DENIED for a
+// lock file that another process has open without sharing, as DeleteFile
+// has it while removing the file, is busy: the probe's open fails with
+// STATUS_SHARING_VIOLATION.
+func TestIsBusyOpen_sharingViolation(t *testing.T) {
+	path := filepath.Join(tu.TempDir(t), "pid.lock")
+	p, err := windows.UTF16PtrFromString(path)
+	require.NoError(t, err)
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil,
+		windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = windows.CloseHandle(h) })
+
+	require.True(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
+}
+
+// TestIsBusyOpen_dirRemoved verifies that an ERROR_ACCESS_DENIED for a lock
+// file whose dir is gone by the time IsBusyOpen looks is busy: the dir was
+// removed along with the file. The probe doesn't create the dir.
+func TestIsBusyOpen_dirRemoved(t *testing.T) {
+	dir := filepath.Join(tu.TempDir(t), "gone")
+	require.True(t, oslock.IsBusyOpen(filepath.Join(dir, "pid.lock"), windows.ERROR_ACCESS_DENIED))
+	require.NoDirExists(t, dir)
+}
+
+// TestIsBusyOpen_symlink verifies that the probe doesn't follow a symlink
+// at the lock path: it never creates the symlink's target. Lock finds the
+// symlink when it starts over.
+func TestIsBusyOpen_symlink(t *testing.T) {
+	dir := tu.TempDir(t)
+	target := filepath.Join(dir, "target")
+	path := filepath.Join(dir, "pid.lock")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("can't create a symlink: %v", err)
+	}
+
+	require.True(t, oslock.IsBusyOpen(path, windows.ERROR_ACCESS_DENIED))
+	require.NoFileExists(t, target)
+}
+
 // TestIsBusyOpen_denyCreate verifies that a missing lock file in a dir the
 // user can't create files in is a real error, not busy, so Lock reports it
 // at once rather than waiting out its timeout.

@@ -3,6 +3,7 @@
 package lockfiletest
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -36,19 +37,16 @@ func DenyCreate(tb testing.TB, dir string) {
 		},
 	}
 	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{deny}, orig)
+	// The trustee holds the SID as a uintptr, which doesn't keep user, the
+	// SID's owner, alive.
+	runtime.KeepAlive(user)
 	require.NoError(tb, err)
 	require.NoError(tb, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION, nil, nil, acl, nil))
 
 	tb.Cleanup(func() {
-		// Keep sd alive until here: orig points into it.
-		dacl, _, errDACL := sd.DACL()
-		if errDACL != nil {
-			tb.Errorf("restore DACL of %s: %v", dir, errDACL)
-			return
-		}
 		if errSet := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-			windows.DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); errSet != nil {
+			windows.DACL_SECURITY_INFORMATION, nil, nil, orig, nil); errSet != nil {
 			tb.Errorf("restore DACL of %s: %v", dir, errSet)
 		}
 	})
