@@ -19,10 +19,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
-	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
@@ -59,8 +57,7 @@ var (
 	_ driver.ExecErrClassifierProvider = (*driveri)(nil)
 )
 
-// driveri is the Databricks implementation of driver.SQLDriver. Its DDL
-// methods and Truncate return an error wrapping errors.ErrUnsupported.
+// driveri is the Databricks implementation of driver.SQLDriver.
 type driveri struct {
 	log *slog.Logger
 }
@@ -450,56 +447,6 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 		return nil, errw(err)
 	}
 	return colTypes, nil
-}
-
-// Truncate implements driver.SQLDriver.
-func (d *driveri) Truncate(_ context.Context, _ *source.Source, _ string, _ bool) (int64, error) {
-	return 0, errUnsupported("truncate")
-}
-
-// CreateSchema implements driver.SQLDriver.
-func (d *driveri) CreateSchema(_ context.Context, _ sqlz.DB, _ string) error {
-	return errUnsupported("create schema")
-}
-
-// DropSchema implements driver.SQLDriver.
-func (d *driveri) DropSchema(_ context.Context, _ sqlz.DB, _ string) error {
-	return errUnsupported("drop schema")
-}
-
-// CreateTable implements driver.SQLDriver.
-func (d *driveri) CreateTable(_ context.Context, _ sqlz.DB, _ *schema.Table) error {
-	return errUnsupported("create table")
-}
-
-// CopyTable implements driver.SQLDriver.
-func (d *driveri) CopyTable(_ context.Context, _ sqlz.DB, _, _ tablefq.T, _ bool) (int64, error) {
-	return 0, errUnsupported("copy table")
-}
-
-// DropTable implements driver.SQLDriver.
-func (d *driveri) DropTable(_ context.Context, _ sqlz.DB, _ tablefq.T, _ bool) error {
-	return errUnsupported("drop table")
-}
-
-// AlterTableRename implements driver.SQLDriver.
-func (d *driveri) AlterTableRename(_ context.Context, _ sqlz.DB, _, _ string) error {
-	return errUnsupported("rename table")
-}
-
-// AlterTableAddColumn implements driver.SQLDriver.
-func (d *driveri) AlterTableAddColumn(_ context.Context, _ sqlz.DB, _, _ string, _ kind.Kind) error {
-	return errUnsupported("add column")
-}
-
-// AlterTableRenameColumn implements driver.SQLDriver.
-func (d *driveri) AlterTableRenameColumn(_ context.Context, _ sqlz.DB, _, _, _ string) error {
-	return errUnsupported("rename column")
-}
-
-// AlterTableColumnKinds implements driver.SQLDriver.
-func (d *driveri) AlterTableColumnKinds(_ context.Context, _ sqlz.DB, _ string, _ []string, _ []kind.Kind) error {
-	return errUnsupported("alter column kinds")
 }
 
 // PrepareInsertStmt implements driver.SQLDriver. Each value is bound per

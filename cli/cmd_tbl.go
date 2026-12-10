@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -225,18 +227,39 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		}
 
 		bar := progress.FromContext(ctx).NewWaiter("Truncate table")
-		affected, err = tblH.drvr.(driver.SQLDriver).Truncate(ctx, tblH.src, tblH.tbl, true)
+		affected, err = truncateTable(ctx, ru.SecretRegistry, tblH.drvr.(driver.SQLDriver), tblH.src, tblH.tbl)
 		bar.Stop()
 		if err != nil {
 			return err
 		}
 
-		msg := fmt.Sprintf("Truncated %d row(s) from %s.%s", affected, tblH.src.Handle, tblH.tbl)
-		msg = stringz.Plu(msg, int(affected))
-		fmt.Fprintln(ru.Out, msg)
+		fmt.Fprintln(ru.Out, truncatedMsg(tblH.src.Handle, tblH.tbl, affected))
 	}
 
 	return nil
+}
+
+// truncateTable truncates table tbl of src, using drvr. A driver's Truncate
+// opens src itself, rather than using a grip, so truncateTable first
+// resolves src's secret placeholders via reg, as opening a grip does. The
+// stored src is unchanged.
+func truncateTable(ctx context.Context, reg *secret.Registry, drvr driver.SQLDriver, src *source.Source,
+	tbl string,
+) (affected int64, err error) {
+	if src, err = driver.ResolveSourceSecrets(ctx, reg, src); err != nil {
+		return 0, err
+	}
+	return drvr.Truncate(ctx, src, tbl, true)
+}
+
+// truncatedMsg returns the message that "sq tbl truncate" prints after it
+// truncates table tbl of the source with handle. If affected is
+// dialect.RowsAffectedUnsupported, the message has no count.
+func truncatedMsg(handle, tbl string, affected int64) string {
+	if affected == dialect.RowsAffectedUnsupported {
+		return fmt.Sprintf("Truncated %s.%s", handle, tbl)
+	}
+	return stringz.Plu(fmt.Sprintf("Truncated %d row(s) from %s.%s", affected, handle, tbl), int(affected))
 }
 
 func newTblDropCmd() *cobra.Command {

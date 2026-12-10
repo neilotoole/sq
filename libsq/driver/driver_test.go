@@ -42,12 +42,7 @@ func TestDriver_DropTable(t *testing.T) {
 
 			tblName := stringz.UniqTableName(sakila.TblActor)
 
-			if drvr.DriverMetadata().ReadOnly {
-				// tblName doesn't exist: the drop must fail as unsupported
-				// before it reaches the database.
-				requireUnsupported(t, drvr.DropTable(th.Context, db, tablefq.From(tblName), true))
-				return
-			}
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 
 			// Copy a table that we can play with. dropAfter=true registers
 			// a safety-net ifExists drop at creation time, so the table is
@@ -187,12 +182,7 @@ func TestDriver_CopyTable(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, sakila.TblActor),
 				"fromTable should have ActorCount rows beforehand")
 
-			if drvr.DriverMetadata().ReadOnly {
-				_, err := drvr.CopyTable(th.Context, db, tablefq.From(sakila.TblActor),
-					tablefq.From(stringz.UniqTableName(sakila.TblActor)), true)
-				requireUnsupported(t, err)
-				return
-			}
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 
 			// Each block scopes its own toTable so that t.Cleanup's closure
 			// captures the correct name even if a later block reassigns. The
@@ -281,11 +271,8 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			colNames, colKinds := fixt.ColNamePerKind(drvr.Dialect().IntBool, false, false)
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			err := drvr.CreateTable(th.Context, db, tblDef)
-			if drvr.DriverMetadata().ReadOnly {
-				requireUnsupported(t, err)
-				return
-			}
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
@@ -360,11 +347,8 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 			tblDef.PKColName = "id"
 
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			err := drvr.CreateTable(th.Context, db, tblDef)
-			if drvr.DriverMetadata().ReadOnly {
-				requireUnsupported(t, err)
-				return
-			}
 			require.NoError(t, err, "CreateTable must escape the delimiter in %q", weird)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
@@ -421,11 +405,8 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 				[]string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			tblDef.PKColName = "id"
 
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 			err := drvr.CreateTable(th.Context, db, tblDef)
-			if drvr.DriverMetadata().ReadOnly {
-				requireUnsupported(t, err)
-				return
-			}
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
@@ -952,13 +933,7 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 
 			const wantCol, wantKind = "col_int", kind.Int
 
-			if drvr.DriverMetadata().ReadOnly {
-				// The table doesn't exist: the alter must fail as
-				// unsupported before it reaches the database.
-				requireUnsupported(t, drvr.AlterTableAddColumn(th.Context, db,
-					stringz.UniqTableName(sakila.TblActor), wantCol, wantKind))
-				return
-			}
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
@@ -1013,13 +988,7 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
-			if drvr.DriverMetadata().ReadOnly {
-				// The table doesn't exist: the rename must fail as
-				// unsupported before it reaches the database.
-				requireUnsupported(t, drvr.AlterTableRename(th.Context, db,
-					stringz.UniqTableName(sakila.TblActor), stringz.UniqSuffix("actor_copy_")))
-				return
-			}
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 
 			// Make a copy of the table to play with. dropAfter=true registers
 			// an ifExists drop for the original name, which is a no-op after
@@ -1055,13 +1024,7 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 
 			newName := "given_name"
 
-			if drvr.DriverMetadata().ReadOnly {
-				// The table doesn't exist: the rename must fail as
-				// unsupported before it reaches the database.
-				requireUnsupported(t, drvr.AlterTableRenameColumn(th.Context, db,
-					stringz.UniqTableName(sakila.TblActor), "first_name", newName))
-				return
-			}
+			tu.SkipIf(t, drvr.DriverMetadata().ReadOnly, msgReadOnlyDriver)
 
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
@@ -1921,13 +1884,11 @@ func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
 	require.True(t, foundDBX)
 }
 
-// requireUnsupported requires that err matches errors.ErrUnsupported, as
-// the write methods of a read-only driver return.
-func requireUnsupported(t *testing.T, err error) {
-	t.Helper()
-	require.Error(t, err)
-	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
-}
+// msgReadOnlyDriver is the reason that a test of a driver's write methods
+// skips a read-only driver. sq refuses writes to a read-only source before
+// they reach the driver (the CLI's checks and DBWriter's backstop, tested
+// elsewhere), so the driver's write methods may still write.
+const msgReadOnlyDriver = "read-only driver: sq refuses its writes before they reach the driver"
 
 // dbxCatalog stands in for the catalog of @sakila_dbx in test case tables:
 // the catalog is named per test run, so resolveDBXCatalog replaces it with
