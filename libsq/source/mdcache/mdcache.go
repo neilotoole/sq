@@ -23,7 +23,7 @@ import (
 type Cache struct {
 	coll     *source.Collection
 	grips    *driver.Grips
-	tblMeta  *oncecache.Cache[source.Table, *metadata.Table]
+	tblMeta  *oncecache.Cache[source.Table, TableMetaResult]
 	srcMeta  *oncecache.Cache[string, *metadata.Source]
 	tblNames *oncecache.Cache[string, []string]
 	dbProps  *oncecache.Cache[string, map[string]any]
@@ -34,7 +34,7 @@ type Cache struct {
 func New(_ *slog.Logger, coll *source.Collection, grips *driver.Grips) *Cache {
 	c := &Cache{coll: coll, grips: grips}
 
-	c.tblMeta = oncecache.New[source.Table, *metadata.Table](
+	c.tblMeta = oncecache.New[source.Table, TableMetaResult](
 		c.fetchTableMeta,
 		oncecache.Name("mdcache.tblMeta"),
 		// oncecache.Log(log, slog.LevelDebug),
@@ -74,10 +74,26 @@ func (c *Cache) Close() error {
 	)
 }
 
-// TableMeta returns the metadata for tbl. The returned value is the internal
-// cache entry, so the caller MUST NOT modify it. Use [metadata.Table.Clone]
-// if necessary.
-func (c *Cache) TableMeta(ctx context.Context, tbl source.Table) (*metadata.Table, error) {
+// TableMetaResult is the result of fetching a table's metadata. If the table
+// isn't found, Meta is nil and NotExist is the driver's not-found error, which
+// isn't returned as an error: a missing table is a normal case for a caller
+// such as sq diff, and a pair fetch fails on its first error (see
+// [Cache.TableMetaPair]).
+type TableMetaResult struct {
+	// Meta is the table's metadata, or nil if the table isn't found.
+	Meta *metadata.Table
+
+	// NotExist is the driver's error if the table isn't found, else nil.
+	// Its Name field may say which table or view wasn't found, which isn't
+	// necessarily the table itself: see [driver.NotExistError].
+	NotExist *driver.NotExistError
+}
+
+// TableMeta returns the metadata for tbl. The returned value's Meta is the
+// internal cache entry, so the caller MUST NOT modify it. Use
+// [metadata.Table.Clone] if necessary. If tbl isn't found, no error is
+// returned: see [TableMetaResult].
+func (c *Cache) TableMeta(ctx context.Context, tbl source.Table) (TableMetaResult, error) {
 	return c.tblMeta.Get(ctx, tbl)
 }
 
@@ -100,10 +116,11 @@ func (c *Cache) DBProperties(ctx context.Context, handle string) (map[string]any
 	return c.dbProps.Get(ctx, handle)
 }
 
-// TableMetaPair returns the [metadata.Table] pair for tbl1 and tbl2. The
-// returned values are the internal cache entries, so the caller MUST NOT modify
-// them. Use [metadata.Table.Clone] if necessary.
-func (c *Cache) TableMetaPair(ctx context.Context, tbl1, tbl2 source.Table) (md1, md2 *metadata.Table, err error) {
+// TableMetaPair returns the metadata of tbl1 and tbl2. The returned values'
+// Meta fields are the internal cache entries, so the caller MUST NOT modify
+// them. Use [metadata.Table.Clone] if necessary. A table that isn't found isn't
+// an error: see [TableMetaResult].
+func (c *Cache) TableMetaPair(ctx context.Context, tbl1, tbl2 source.Table) (r1, r2 TableMetaResult, err error) {
 	return getPair(ctx, c.tblMeta, tbl1, tbl2)
 }
 
@@ -194,20 +211,20 @@ func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, e
 	return tbls, nil
 }
 
-func (c *Cache) fetchTableMeta(ctx context.Context, tbl source.Table) (*metadata.Table, error) {
+func (c *Cache) fetchTableMeta(ctx context.Context, tbl source.Table) (TableMetaResult, error) {
 	grip, err := c.gripForTable(ctx, tbl)
 	if err != nil {
-		return nil, err
+		return TableMetaResult{}, err
 	}
 
 	md, err := grip.TableMetadata(ctx, tbl.Name)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil //nolint:nilnil
+		if nfe, ok := errz.As[*driver.NotExistError](err); ok {
+			return TableMetaResult{NotExist: nfe}, nil
 		}
-		return nil, err
+		return TableMetaResult{}, err
 	}
-	return md, nil
+	return TableMetaResult{Meta: md}, nil
 }
 
 func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.Source, error) {

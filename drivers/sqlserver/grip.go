@@ -3,10 +3,12 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/debugz"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
@@ -56,6 +58,13 @@ WHERE TABLE_NAME = @p1`
 	var catalog, schema, tblType string
 	err := g.db.QueryRowContext(ctx, query, tblName).Scan(&catalog, &schema, &tblType)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// INFORMATION_SCHEMA.TABLES matches the name in every schema,
+			// using the database's collation, as SQL Server resolves it. But
+			// it doesn't list synonyms, which a query finds.
+			err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+			return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+		}
 		return nil, errw(err)
 	}
 	progress.Incr(ctx, 1)
