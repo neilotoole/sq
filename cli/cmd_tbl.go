@@ -111,6 +111,11 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 			tblHandles[0].src.Handle)
 	}
 
+	// Refuse a read-only source before anything opens it.
+	if err = checkWritable(ru.DriverRegistry, tblHandles[0].src); err != nil {
+		return err
+	}
+
 	copyData := true // copy data by default
 	if cmdFlagChanged(cmd, flag.TblData) {
 		copyData, err = cmd.Flags().GetBool(flag.TblData)
@@ -204,6 +209,10 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err = checkTblHandlesWritable(ru.DriverRegistry, tblHandles); err != nil {
+		return err
+	}
+
 	if err = applyCollectionOptions(cmd, ru.Config.Collection); err != nil {
 		return err
 	}
@@ -259,6 +268,10 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 	var tblHandles []tblHandle
 	tblHandles, err = parseTableHandleArgs(ru.DriverRegistry, ru.Config.Collection, args)
 	if err != nil {
+		return err
+	}
+
+	if err = checkTblHandlesWritable(ru.DriverRegistry, tblHandles); err != nil {
 		return err
 	}
 
@@ -355,6 +368,19 @@ func parseTableHandleArgs(dp driver.Provider, coll *source.Collection, args []st
 	}
 
 	return tblHandles, nil
+}
+
+// checkTblHandlesWritable invokes checkWritable for each of tblHandles'
+// sources. It checks them all before the caller writes to any, so that a
+// command naming several tables doesn't modify some of them and then refuse
+// one on a read-only source.
+func checkTblHandlesWritable(dp driver.Provider, tblHandles []tblHandle) error {
+	for _, tblH := range tblHandles {
+		if err := checkWritable(dp, tblH.src); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // tblHandle represents a @HANDLE.TABLE, with the handle's associated

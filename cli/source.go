@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -35,6 +36,25 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 		return s
 	}
 	return coll.Active()
+}
+
+// checkWritable returns an error wrapping errors.ErrUnsupported if the
+// driver for src is read-only (driver.Metadata.ReadOnly). It consults only
+// the driver metadata from dp, so it opens no grip and makes no network
+// call. sq's write commands (--insert, "tbl copy", "tbl drop" and
+// "tbl truncate") call it before they open the destination, so that a
+// read-only destination such as Databricks is refused without connecting
+// to it. libsq.DBWriter.Open has the same check, for library callers.
+func checkWritable(dp driver.Provider, src *source.Source) error {
+	drvr, err := dp.DriverFor(src.Type)
+	if err != nil {
+		return err
+	}
+
+	if md := drvr.DriverMetadata(); md.ReadOnly {
+		return errz.Wrapf(errors.ErrUnsupported, "%s: driver {%s} is read-only", src.Handle, md.Type)
+	}
+	return nil
 }
 
 // determineSources figures out what the active source is

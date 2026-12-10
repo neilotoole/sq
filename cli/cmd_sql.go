@@ -156,6 +156,11 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// Refuse a read-only destination before anything opens it.
+	if err = checkWritable(ru.DriverRegistry, destSrc); err != nil {
+		return err
+	}
+
 	return execSQLInsert(ctx, ru, activeSrc, destSrc, destTbl, readOnlySrc)
 }
 
