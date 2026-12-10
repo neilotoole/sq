@@ -117,7 +117,7 @@ const (
 // In a source diff, a table is listed if its exact name is in the side's table
 // names, so it's expected to be queryable. In a table diff, the name the user
 // gave is matched the way the source's engine resolves it: ignoring ASCII case
-// on SQLite, rqlite and DuckDB, and exactly elsewhere (see
+// on SQLite, rqlite, DuckDB and Databricks, and exactly elsewhere (see
 // [foldsTableNameCase]).
 type tableListing struct {
 	left, right *sideListing

@@ -60,6 +60,26 @@ func renderSourceMeta2YAML(sm *metadata.Source) (string, error) {
 	return string(b), nil
 }
 
+// renderTableMetaPair2YAML returns the YAML renderings of md1 and md2, the
+// two sides of a table diff, as by [renderTableMeta2YAML]. Row counts are
+// shown only if showRowCounts is true and neither side's count is unknown
+// (-1, see [metadata.Table.RowCount]). This is decided for the pair, so that
+// an unknown count on one side doesn't show as a difference. A nil table,
+// one that's absent from its source, has no count to consider.
+func renderTableMetaPair2YAML(showRowCounts bool, md1, md2 *metadata.Table) (body1, body2 string, err error) {
+	if (md1 != nil && md1.RowCount < 0) || (md2 != nil && md2.RowCount < 0) {
+		showRowCounts = false
+	}
+
+	if body1, err = renderTableMeta2YAML(showRowCounts, md1); err != nil {
+		return "", "", err
+	}
+	if body2, err = renderTableMeta2YAML(showRowCounts, md2); err != nil {
+		return "", "", err
+	}
+	return body1, body2, nil
+}
+
 // renderTableMeta2YAML returns a YAML rendering of metadata.Table.
 // The returned YAML is subtly different from that
 // returned by yamlw.NewSourceWriter. For example, it

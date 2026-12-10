@@ -138,7 +138,9 @@ func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table 
 // table name ignoring ASCII case, even when the name is quoted. SQLite, rqlite
 // and DuckDB do, so "broken" names a listed view "Broken", and a table diff
 // matches the name against the source's table names ignoring ASCII case (see
-// [equalFoldASCII]).
+// [equalFoldASCII]). Databricks does too: Unity Catalog stores table names in
+// lower case, and resolves a quoted name ignoring case, so "ACTOR" names the
+// listed table "actor".
 //
 // Other engines resolve a quoted name exactly (Postgres, Oracle, ClickHouse),
 // or depend on server configuration (MySQL, SQL Server), so the name must
@@ -147,7 +149,7 @@ func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table 
 // reported as an error rather than as a missing table.
 func foldsTableNameCase(typ drivertype.Type) bool {
 	switch typ { //nolint:exhaustive
-	case drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB:
+	case drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Databricks:
 		return true
 	default:
 		return false

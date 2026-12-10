@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -208,9 +209,10 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	return errz.Wrapf(db.PingContext(ctx), "ping %s", src.Handle)
 }
 
-// DBProperties implements driver.SQLDriver. It returns an empty map for now.
-func (d *driveri) DBProperties(_ context.Context, _ sqlz.DB) (map[string]any, error) {
-	return map[string]any{}, nil
+// DBProperties implements driver.SQLDriver. It returns the documented
+// session settings, and the version (see getDBProperties).
+func (d *driveri) DBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
+	return getDBProperties(ctx, db)
 }
 
 // DBSemver implements driver.SQLDriver.
@@ -218,14 +220,21 @@ func (d *driveri) DBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 	return getDBSemver(ctx, db)
 }
 
-// TableExists implements driver.SQLDriver.
+// TableExists implements driver.SQLDriver. It checks the current schema for
+// tbl in lower case, the case in which Databricks stores table names.
 func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool, error) {
-	const query = `SELECT count(*) FROM information_schema.tables
-WHERE table_schema = current_schema() AND table_name = ?`
-	return queryExists(ctx, db, query, tbl)
+	if tbl == "" {
+		return false, nil
+	}
+	names, err := d.ListTableNames(ctx, db, "", true, true)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(names, strings.ToLower(tbl)), nil
 }
 
-// CatalogExists implements driver.SQLDriver.
+// CatalogExists implements driver.SQLDriver. It checks for catalog in lower
+// case, the case in which Unity Catalog stores names.
 func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string) (bool, error) {
 	if catalog == "" {
 		return false, nil
@@ -234,26 +243,20 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	if err != nil {
 		return false, err
 	}
-	return slices.Contains(catalogs, catalog), nil
+	return slices.Contains(catalogs, strings.ToLower(catalog)), nil
 }
 
-// SchemaExists implements driver.SQLDriver.
+// SchemaExists implements driver.SQLDriver. It checks the current catalog for
+// schma in lower case, the case in which Unity Catalog stores names.
 func (d *driveri) SchemaExists(ctx context.Context, db sqlz.DB, schma string) (bool, error) {
 	if schma == "" {
 		return false, nil
 	}
-	const query = `SELECT count(*) FROM information_schema.schemata WHERE schema_name = ?`
-	return queryExists(ctx, db, query, schma)
-}
-
-// queryExists runs query, which must return a single count, and reports
-// whether the count is greater than zero.
-func queryExists(ctx context.Context, db sqlz.DB, query string, args ...any) (bool, error) {
-	var count int64
-	if err := db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
-		return false, errw(err)
+	schemas, err := d.ListSchemas(ctx, db)
+	if err != nil {
+		return false, err
 	}
-	return count > 0, nil
+	return slices.Contains(schemas, strings.ToLower(schma)), nil
 }
 
 // queryString runs query, which must return a single string value.
@@ -318,53 +321,102 @@ func (d *driveri) ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error
 }
 
 // ListSchemas implements driver.SQLDriver. It lists the schemas of the
-// current catalog.
+// current catalog, sorted. It uses SHOW SCHEMAS, which, unlike
+// information_schema, works in every catalog, hive_metastore included.
 func (d *driveri) ListSchemas(ctx context.Context, db sqlz.DB) ([]string, error) {
-	return queryStrings(ctx, db, `SELECT schema_name FROM information_schema.schemata ORDER BY schema_name`)
+	return queryShowNames(ctx, db, `SHOW SCHEMAS`, "databaseName")
 }
 
-// ListSchemaMetadata implements driver.SQLDriver.
-func (d *driveri) ListSchemaMetadata(_ context.Context, _ sqlz.DB) ([]*metadata.Schema, error) {
-	return nil, errUnsupported("list schema metadata")
+// ListSchemaMetadata implements driver.SQLDriver. It lists the schemas of the
+// current catalog, as ListSchemas does. Schema owners aren't reported.
+func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metadata.Schema, error) {
+	catalog, err := d.CurrentCatalog(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	names, err := d.ListSchemas(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	schemas := make([]*metadata.Schema, len(names))
+	for i, name := range names {
+		schemas[i] = &metadata.Schema{Name: name, Catalog: catalog}
+	}
+	return schemas, nil
 }
 
-// ListTableNames implements driver.SQLDriver.
+// ListTableNames implements driver.SQLDriver. It uses SHOW TABLES and SHOW
+// VIEWS, which, unlike information_schema, work in every catalog,
+// hive_metastore included. Views include materialized views and metric
+// views.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool,
 ) ([]string, error) {
 	if !tables && !views {
 		return []string{}, nil
 	}
 
-	query := `SELECT table_name FROM information_schema.tables WHERE table_schema = `
-	var args []any
-	if schma == "" {
-		query += `current_schema()`
-	} else {
-		query += `?`
-		args = append(args, schma)
+	var in string
+	if schma != "" {
+		in = " IN " + stringz.BacktickQuote(schma)
 	}
 
-	switch {
-	case tables && !views:
-		query += ` AND table_type NOT LIKE '%VIEW'`
-	case views && !tables:
-		query += ` AND table_type LIKE '%VIEW'`
-	}
-	query += ` ORDER BY table_name`
-
-	names, err := queryStrings(ctx, db, query, args...)
+	viewNames, err := queryShowNames(ctx, db, "SHOW VIEWS"+in, "viewName")
 	if err != nil {
 		return nil, err
 	}
-	if names == nil {
-		names = []string{}
+	if !tables {
+		return viewNames, nil
 	}
-	return names, nil
+
+	// SHOW TABLES lists views too.
+	all, err := queryShowNames(ctx, db, "SHOW TABLES"+in, "tableName")
+	if err != nil {
+		return nil, err
+	}
+	if views {
+		for _, name := range viewNames {
+			if _, found := slices.BinarySearch(all, name); !found {
+				all = append(all, name)
+			}
+		}
+		slices.Sort(all)
+		return all, nil
+	}
+
+	return slices.DeleteFunc(all, func(name string) bool {
+		_, found := slices.BinarySearch(viewNames, name)
+		return found
+	}), nil
 }
 
 // TableColumnTypes implements driver.SQLDriver.
-func (d *driveri) TableColumnTypes(_ context.Context, _ sqlz.DB, _ string, _ []string) ([]*sql.ColumnType, error) {
-	return nil, errUnsupported("table column types")
+func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName string, colNames []string,
+) ([]*sql.ColumnType, error) {
+	cols := "*"
+	if len(colNames) > 0 {
+		cols = strings.Join(langz.Apply(colNames, stringz.BacktickQuote), driver.Comma)
+	}
+
+	query := "SELECT " + cols + " FROM " + stringz.BacktickQuote(tblName) + " WHERE 1=0"
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, errw(err)
+	}
+
+	colTypes, err := rows.ColumnTypes()
+	if err != nil {
+		sqlz.CloseRows(lg.FromContext(ctx), rows)
+		return nil, errw(err)
+	}
+	if err = rows.Err(); err != nil {
+		sqlz.CloseRows(lg.FromContext(ctx), rows)
+		return nil, errw(err)
+	}
+	if err = rows.Close(); err != nil {
+		return nil, errw(err)
+	}
+	return colTypes, nil
 }
 
 // Truncate implements driver.SQLDriver.

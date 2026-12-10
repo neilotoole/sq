@@ -3,13 +3,17 @@ package databricks
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -19,13 +23,15 @@ import (
 )
 
 // getSourceMetadata returns metadata for src. If noSchema is true, the
-// tables aren't loaded.
-func getSourceMetadata(ctx context.Context, src *source.Source, db *sql.DB, noSchema bool,
+// tables aren't loaded. Source inspect doesn't load CHECK constraints: they
+// cost a statement per table (see getTableMetadata).
+func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool,
 ) (*metadata.Source, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
 		return nil, err
 	}
+	progress.Incr(ctx, 1)
 
 	md := &metadata.Source{
 		Handle:    src.Handle,
@@ -44,53 +50,42 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db *sql.DB, noSc
 		return nil, err
 	}
 
+	if md.DBProperties, err = getDBProperties(ctx, db); err != nil {
+		return nil, err
+	}
+
 	if noSchema {
 		return md, nil
 	}
 
-	if md.Tables, err = getTables(ctx, db, sess, ""); err != nil {
+	if md.Tables, err = loadTables(ctx, db, sess, ""); err != nil {
 		return nil, err
 	}
 
-	var countTbls []*metadata.Table
-	for _, tbl := range md.Tables {
-		if tbl.TableType == sqlz.TableTypeView {
-			md.ViewCount++
-			continue
-		}
-		md.TableCount++
-		countTbls = append(countTbls, tbl)
-	}
-
-	if err = setRowCounts(ctx, db, countTbls); err != nil {
-		return nil, err
-	}
+	md.RecomputeTableCounts()
+	metadata.LinkForeignKeys(lg.FromContext(ctx), md)
 	return md, nil
 }
 
 // getTableMetadata returns metadata for the table tblName in the current
-// schema.
-func getTableMetadata(ctx context.Context, db *sql.DB, tblName string) (*metadata.Table, error) {
+// schema. The name is matched in lower case, the case in which Databricks
+// stores table names. Unlike source inspect, it loads the table's CHECK
+// constraints, and its incoming foreign keys.
+func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
 	sess, err := getSession(ctx, db)
 	if err != nil {
 		return nil, err
 	}
+	progress.Incr(ctx, 1)
 
-	tbls, err := getTables(ctx, db, sess, tblName)
+	tbls, err := loadTables(ctx, db, sess, strings.ToLower(tblName))
 	if err != nil {
 		return nil, err
 	}
 	if len(tbls) == 0 {
 		return nil, driver.NewNotExistError(errz.Errorf("table {%s} doesn't exist", tblName))
 	}
-
-	tbl := tbls[0]
-	if tbl.TableType != sqlz.TableTypeView {
-		if err = setRowCounts(ctx, db, tbls); err != nil {
-			return nil, err
-		}
-	}
-	return tbl, nil
+	return tbls[0], nil
 }
 
 // dbProduct is the value of metadata.Source.DBProduct.
@@ -117,62 +112,159 @@ func getSession(ctx context.Context, db sqlz.DB) (*session, error) {
 	return sess, nil
 }
 
-// getTables returns the tables and views of the current schema, with their
-// columns, or just the table tblName if it's non-empty. Row counts aren't
-// set.
-func getTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) ([]*metadata.Table, error) {
+// tableRow is a row of information_schema.tables: a table, and its
+// data_source_format, such as "DELTA".
+type tableRow struct {
+	tbl    *metadata.Table
+	format string
+}
+
+// tableFilter restricts the information_schema queries of loadTables to one
+// table. Its zero value doesn't restrict them.
+type tableFilter struct {
+	// name is the table name, or empty for every table of the current
+	// schema.
+	name string
+}
+
+// where returns the clause that restricts a query on col to the table, with
+// its args, or empty if f doesn't restrict.
+func (f tableFilter) where(col string) (clause string, args []any) {
+	if f.name == "" {
+		return "", nil
+	}
+	return " AND " + col + " = ?", []any{f.name}
+}
+
+// loadTables returns the tables and views of the current schema, or just the
+// table tblName if it's non-empty, with their columns, keys and row counts.
+// The information_schema loaders run concurrently. Each table's row count is
+// set as by setRowCounts.
+//
+// For source inspect (tblName empty), each table's outgoing foreign keys are
+// set, and the caller links them (see metadata.LinkForeignKeys). For a single
+// table, its incoming foreign keys and its CHECK constraints are set too.
+func loadTables(ctx context.Context, db sqlz.DB, sess *session, tblName string) ([]*metadata.Table, error) {
+	filter := tableFilter{name: tblName}
+
 	var (
-		filter string
-		args   []any
+		rows   []tableRow
+		cols   map[string][]*metadata.Column
+		pks    map[string][]string
+		ucs    []*metadata.UniqueConstraint
+		fks    []*metadata.ForeignKey
+		checks []*metadata.CheckConstraint
 	)
-	if tblName != "" {
-		filter = ` AND table_name = ?`
-		args = []any{tblName}
+
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		var err error
+		if rows, err = getTableRows(gCtx, db, sess, filter); err != nil {
+			return err
+		}
+		progress.Incr(gCtx, 1)
+
+		countable := countableTables(rows)
+		if tblName != "" && len(countable) == 1 {
+			if checks, err = getCheckConstraints(gCtx, db, countable[0].Name); err != nil {
+				return err
+			}
+		}
+		return setRowCounts(gCtx, db, countable)
+	})
+	g.Go(func() error {
+		var err error
+		cols, err = getColumns(gCtx, db, filter)
+		progress.Incr(gCtx, 1)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		pks, ucs, err = getKeys(gCtx, db, filter)
+		progress.Incr(gCtx, 1)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		fks, err = getForeignKeys(gCtx, db, sess, filter)
+		progress.Incr(gCtx, 1)
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 
-	query := `SELECT table_name, table_type, comment FROM information_schema.tables
-WHERE table_schema = current_schema()` + filter + ` ORDER BY table_name`
+	log := lg.FromContext(ctx)
+	tbls := make([]*metadata.Table, len(rows))
+	for i, row := range rows {
+		tbl := row.tbl
+		tbls[i] = tbl
+		if got := cols[tbl.Name]; got != nil {
+			tbl.Columns = got
+		}
+		for _, colName := range pks[tbl.Name] {
+			if col := tbl.Column(colName); col != nil {
+				col.PrimaryKey = true
+			}
+		}
+	}
+	metadata.AssignUniqueConstraints(log, tbls, ucs)
+
+	if tblName == "" {
+		metadata.AssignForeignKeys(log, tbls, fks)
+		return tbls, nil
+	}
+
+	if len(tbls) == 1 {
+		tbl := tbls[0]
+		var outgoing, incoming []*metadata.ForeignKey
+		for _, fk := range fks {
+			if fk.Table == tbl.Name {
+				outgoing = append(outgoing, fk)
+			}
+			if fk.RefTable == tbl.Name && fk.RefCatalog == "" && fk.RefSchema == "" {
+				incoming = append(incoming, fk)
+			}
+		}
+		tbl.FK = metadata.NewFKGroup(outgoing, incoming)
+		tbl.CheckConstraints = checks
+	}
+	return tbls, nil
+}
+
+// getTableRows returns the rows of information_schema.tables for the current
+// schema, restricted by filter. Each table's row count is -1, unknown.
+func getTableRows(ctx context.Context, db sqlz.DB, sess *session, filter tableFilter) ([]tableRow, error) {
+	where, args := filter.where("table_name")
+	query := `SELECT table_name, table_type, data_source_format, comment FROM information_schema.tables
+WHERE table_schema = current_schema()` + where + ` ORDER BY table_name`
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, errw(err)
 	}
 	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
-	var (
-		tbls   []*metadata.Table
-		byName = map[string]*metadata.Table{}
-	)
+	var tblRows []tableRow
 	for rows.Next() {
 		var name, dbType string
-		var comment sql.NullString
-		if err = rows.Scan(&name, &dbType, &comment); err != nil {
+		var format, comment sql.NullString
+		if err = rows.Scan(&name, &dbType, &format, &comment); err != nil {
 			return nil, errw(err)
 		}
-		tbl := &metadata.Table{
-			Name:        name,
-			FQName:      sess.catalog + "." + sess.schema + "." + name,
-			TableType:   canonicalTableType(dbType),
-			DBTableType: dbType,
-			Comment:     comment.String,
-			Columns:     []*metadata.Column{},
-		}
-		tbls = append(tbls, tbl)
-		byName[name] = tbl
+		tblRows = append(tblRows, tableRow{
+			tbl: &metadata.Table{
+				Name:        name,
+				FQName:      sess.catalog + "." + sess.schema + "." + name,
+				TableType:   canonicalTableType(dbType),
+				DBTableType: dbType,
+				RowCount:    -1,
+				Comment:     comment.String,
+				Columns:     []*metadata.Column{},
+			},
+			format: format.String,
+		})
 	}
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-	if len(tbls) == 0 {
-		return tbls, nil
-	}
-
-	if err = setColumns(ctx, db, byName, filter, args); err != nil {
-		return nil, err
-	}
-	if err = setPrimaryKeys(ctx, db, byName, filter, args); err != nil {
-		return nil, err
-	}
-	return tbls, nil
+	return tblRows, errw(rows.Err())
 }
 
 // canonicalTableType returns the sqlz.TableType* value for the
@@ -189,20 +281,20 @@ func canonicalTableType(dbType string) string {
 	}
 }
 
-// setColumns loads the columns of the tables in byName. The filter and args
-// restrict the query, as in getTables.
-func setColumns(ctx context.Context, db sqlz.DB, byName map[string]*metadata.Table, filter string,
-	args []any,
-) error {
+// getColumns returns the columns of the tables of the current schema,
+// restricted by filter, by table name.
+func getColumns(ctx context.Context, db sqlz.DB, filter tableFilter) (map[string][]*metadata.Column, error) {
+	where, args := filter.where("table_name")
 	query := `SELECT table_name, column_name, ordinal_position, full_data_type, is_nullable,
 column_default, comment FROM information_schema.columns
-WHERE table_schema = current_schema()` + filter + ` ORDER BY table_name, ordinal_position`
+WHERE table_schema = current_schema()` + where + ` ORDER BY table_name, ordinal_position`
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return errw(err)
+		return nil, errw(err)
 	}
 	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
+	cols := map[string][]*metadata.Column{}
 	for rows.Next() {
 		var (
 			tblName, colName, fullType, nullable string
@@ -210,11 +302,7 @@ WHERE table_schema = current_schema()` + filter + ` ORDER BY table_name, ordinal
 			dflt, comment                        sql.NullString
 		)
 		if err = rows.Scan(&tblName, &colName, &pos, &fullType, &nullable, &dflt, &comment); err != nil {
-			return errw(err)
-		}
-		tbl, ok := byName[tblName]
-		if !ok {
-			continue
+			return nil, errw(err)
 		}
 
 		baseType := fullType
@@ -222,7 +310,7 @@ WHERE table_schema = current_schema()` + filter + ` ORDER BY table_name, ordinal
 			baseType = baseType[:i]
 		}
 
-		tbl.Columns = append(tbl.Columns, &metadata.Column{
+		cols[tblName] = append(cols[tblName], &metadata.Column{
 			Name: colName,
 			// information_schema.columns.ordinal_position is 0-based.
 			Position:     pos + 1,
@@ -234,51 +322,241 @@ WHERE table_schema = current_schema()` + filter + ` ORDER BY table_name, ordinal
 			Comment:      comment.String,
 		})
 	}
-	return errw(rows.Err())
+	return cols, errw(rows.Err())
 }
 
-// setPrimaryKeys marks the primary key columns of the tables in byName. The
-// filter and args restrict the query, as in getTables.
-func setPrimaryKeys(ctx context.Context, db sqlz.DB, byName map[string]*metadata.Table, filter string,
-	args []any,
-) error {
-	query := `SELECT kcu.table_name, kcu.column_name
+// getKeys returns the primary key columns, by table name, and the unique
+// constraints of the tables of the current schema, restricted by filter.
+func getKeys(ctx context.Context, db sqlz.DB, filter tableFilter,
+) (pks map[string][]string, ucs []*metadata.UniqueConstraint, err error) {
+	where, args := filter.where("tc.table_name")
+	query := `SELECT tc.table_name, tc.constraint_name, tc.constraint_type, kcu.column_name
 FROM information_schema.table_constraints tc
 JOIN information_schema.key_column_usage kcu
   ON tc.constraint_catalog = kcu.constraint_catalog
   AND tc.constraint_schema = kcu.constraint_schema
   AND tc.constraint_name = kcu.constraint_name
-WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = current_schema()`
-	query += strings.Replace(filter, "table_name", "tc.table_name", 1)
-
+WHERE tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE') AND tc.table_schema = current_schema()` + where + `
+ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position`
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return errw(err)
+		return nil, nil, errw(err)
 	}
 	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
+	pks = map[string][]string{}
+	var uc *metadata.UniqueConstraint
 	for rows.Next() {
-		var tblName, colName string
-		if err = rows.Scan(&tblName, &colName); err != nil {
-			return errw(err)
+		var tblName, name, typ, colName string
+		if err = rows.Scan(&tblName, &name, &typ, &colName); err != nil {
+			return nil, nil, errw(err)
 		}
-		tbl, ok := byName[tblName]
-		if !ok {
+		if typ == "PRIMARY KEY" {
+			pks[tblName] = append(pks[tblName], colName)
 			continue
 		}
-		if col := tbl.Column(colName); col != nil {
-			col.PrimaryKey = true
+		if uc == nil || uc.Table != tblName || uc.Name != name {
+			uc = &metadata.UniqueConstraint{Name: name, Table: tblName}
+			ucs = append(ucs, uc)
 		}
+		uc.Columns = append(uc.Columns, colName)
 	}
-	return errw(rows.Err())
+	return pks, ucs, errw(rows.Err())
 }
 
-// setRowCounts sets the row count of each of tbls, in one statement.
+// getForeignKeys returns the foreign keys declared on the tables of the
+// current schema, restricted by filter. If filter names a table, the foreign
+// keys that reference it, from tables of the current schema, are returned
+// too. Each referencing column is joined to its referenced column on
+// key_column_usage.position_in_unique_constraint. A referenced table's
+// catalog and schema are set only if they differ from the session's.
+func getForeignKeys(ctx context.Context, db sqlz.DB, sess *session, filter tableFilter,
+) ([]*metadata.ForeignKey, error) {
+	query := `SELECT fk.table_name, fk.constraint_name, fk.column_name,
+  pk.table_catalog, pk.table_schema, pk.table_name, pk.column_name, rc.update_rule, rc.delete_rule
+FROM information_schema.referential_constraints rc
+JOIN information_schema.key_column_usage fk
+  ON fk.constraint_catalog = rc.constraint_catalog
+  AND fk.constraint_schema = rc.constraint_schema
+  AND fk.constraint_name = rc.constraint_name
+JOIN information_schema.key_column_usage pk
+  ON pk.constraint_catalog = rc.unique_constraint_catalog
+  AND pk.constraint_schema = rc.unique_constraint_schema
+  AND pk.constraint_name = rc.unique_constraint_name
+  AND pk.ordinal_position = fk.position_in_unique_constraint
+WHERE fk.table_schema = current_schema()`
+	var args []any
+	if filter.name != "" {
+		query += ` AND (fk.table_name = ? OR (pk.table_schema = current_schema() AND pk.table_name = ?))`
+		args = []any{filter.name, filter.name}
+	}
+	query += ` ORDER BY fk.table_name, fk.constraint_name, fk.ordinal_position`
+
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	var (
+		fks []*metadata.ForeignKey
+		fk  *metadata.ForeignKey
+	)
+	for rows.Next() {
+		var tblName, name, colName, refCatalog, refSchema, refTbl, refCol string
+		var onUpdate, onDelete sql.NullString
+		if err = rows.Scan(&tblName, &name, &colName, &refCatalog, &refSchema, &refTbl, &refCol,
+			&onUpdate, &onDelete); err != nil {
+			return nil, errw(err)
+		}
+		if fk == nil || fk.Table != tblName || fk.Name != name {
+			fk = &metadata.ForeignKey{
+				Name:     name,
+				Table:    tblName,
+				RefTable: refTbl,
+				OnUpdate: onUpdate.String,
+				OnDelete: onDelete.String,
+			}
+			if refCatalog != sess.catalog {
+				fk.RefCatalog = refCatalog
+			}
+			if refCatalog != sess.catalog || refSchema != sess.schema {
+				fk.RefSchema = refSchema
+			}
+			fks = append(fks, fk)
+		}
+		fk.Columns = append(fk.Columns, colName)
+		fk.RefColumns = append(fk.RefColumns, refCol)
+	}
+	return fks, errw(rows.Err())
+}
+
+// checkConstraintPrefix is the prefix of the table property that holds a
+// Delta table's CHECK constraint: the property "delta.constraints.c" holds
+// the expression of constraint c.
+const checkConstraintPrefix = "delta.constraints."
+
+// getCheckConstraints returns the CHECK constraints of the Delta table
+// tblName, from its table properties, since information_schema doesn't
+// list them.
+func getCheckConstraints(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.CheckConstraint, error) {
+	props, err := queryPairs(ctx, db, "SHOW TBLPROPERTIES "+stringz.BacktickQuote(tblName))
+	if err != nil {
+		return nil, err
+	}
+	return checksFromTblProperties(tblName, props), nil
+}
+
+// checksFromTblProperties returns the CHECK constraints of the table tblName
+// held in its table properties props, sorted by name, or nil if there are
+// none.
+func checksFromTblProperties(tblName string, props [][2]string) []*metadata.CheckConstraint {
+	var checks []*metadata.CheckConstraint
+	for _, prop := range props {
+		name, ok := strings.CutPrefix(prop[0], checkConstraintPrefix)
+		if !ok || name == "" {
+			continue
+		}
+		checks = append(checks, &metadata.CheckConstraint{Name: name, Table: tblName, Clause: prop[1]})
+	}
+	slices.SortFunc(checks, func(a, b *metadata.CheckConstraint) int { return strings.Compare(a.Name, b.Name) })
+	return checks
+}
+
+// countableTables returns the tables of rows whose rows are counted: Delta
+// tables. Views, materialized views included, and tables in other formats
+// aren't counted, since counting them could be costly. Their row count
+// stays -1, unknown.
+func countableTables(rows []tableRow) []*metadata.Table {
+	var tbls []*metadata.Table
+	for _, row := range rows {
+		if row.tbl.TableType == sqlz.TableTypeTable && strings.EqualFold(row.format, "DELTA") {
+			tbls = append(tbls, row.tbl)
+		}
+	}
+	return tbls
+}
+
+// maxFallbackCounts is the most tables that setRowCounts counts one at a
+// time, if counting them in one statement fails.
+const maxFallbackCounts = 20
+
+// setRowCounts sets the row count of each of tbls, as by countRows, in one
+// statement, or table by table if that fails.
 func setRowCounts(ctx context.Context, db sqlz.DB, tbls []*metadata.Table) error {
+	return countRows(ctx, tbls,
+		func(ctx context.Context, tbls []*metadata.Table) (map[int]int64, error) {
+			return countBatch(ctx, db, tbls)
+		},
+		func(ctx context.Context, tbl *metadata.Table) (int64, error) {
+			var n int64
+			query := "SELECT count(*) FROM " + stringz.BacktickQuote(tbl.Name)
+			if err := db.QueryRowContext(ctx, query).Scan(&n); err != nil {
+				return 0, errw(err)
+			}
+			return n, nil
+		})
+}
+
+// countRows sets the row count of each of tbls. It counts them with batch,
+// which returns each count by its table's index in tbls. If batch fails, it
+// counts the first maxFallbackCounts tables one at a time with one, stopping
+// if ctx is done. A table whose count fails, or that isn't counted, keeps its
+// row count, which is -1, unknown. An error is returned only if ctx is done.
+func countRows(ctx context.Context, tbls []*metadata.Table,
+	batch func(context.Context, []*metadata.Table) (map[int]int64, error),
+	one func(context.Context, *metadata.Table) (int64, error),
+) error {
 	if len(tbls) == 0 {
 		return nil
 	}
 
+	counts, err := batch(ctx, tbls)
+	if err == nil {
+		for i, n := range counts {
+			if i >= 0 && i < len(tbls) {
+				tbls[i].RowCount = n
+			}
+		}
+		return nil
+	}
+	if ctx.Err() != nil {
+		return errz.Err(context.Cause(ctx))
+	}
+
+	log := lg.FromContext(ctx)
+	if len(tbls) == 1 {
+		// The batch was the table's own count.
+		log.Warn("Databricks: count rows failed; row count is unknown", lga.Table, tbls[0].Name, lga.Err, err)
+		return nil
+	}
+
+	log.Warn("Databricks: count rows of tables in one statement failed; counting them one at a time",
+		lga.Count, min(len(tbls), maxFallbackCounts), lga.Err, err)
+	for _, tbl := range tbls[:min(len(tbls), maxFallbackCounts)] {
+		select {
+		case <-ctx.Done():
+			return errz.Err(context.Cause(ctx))
+		default:
+		}
+
+		n, oneErr := one(ctx, tbl)
+		if oneErr != nil {
+			if ctx.Err() != nil {
+				return errz.Err(context.Cause(ctx))
+			}
+			log.Warn("Databricks: count rows failed; row count is unknown", lga.Table, tbl.Name, lga.Err, oneErr)
+			continue
+		}
+		tbl.RowCount = n
+	}
+	return nil
+}
+
+// countBatch counts the rows of each of tbls in one statement, a UNION ALL
+// of one count per table, and returns each count by the table's index in
+// tbls.
+func countBatch(ctx context.Context, db sqlz.DB, tbls []*metadata.Table) (map[int]int64, error) {
 	parts := make([]string, len(tbls))
 	for i, tbl := range tbls {
 		parts[i] = "SELECT " + strconv.Itoa(i) + " AS i, count(*) AS n FROM " + stringz.BacktickQuote(tbl.Name)
@@ -286,20 +564,142 @@ func setRowCounts(ctx context.Context, db sqlz.DB, tbls []*metadata.Table) error
 
 	rows, err := db.QueryContext(ctx, strings.Join(parts, " UNION ALL "))
 	if err != nil {
-		return errw(err)
+		return nil, errw(err)
 	}
 	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
+	counts := make(map[int]int64, len(tbls))
 	for rows.Next() {
 		var i, n int64
 		if err = rows.Scan(&i, &n); err != nil {
-			return errw(err)
+			return nil, errw(err)
 		}
-		if i >= 0 && int(i) < len(tbls) {
-			tbls[i].RowCount = n
-		}
+		counts[int(i)] = n
 	}
-	return errw(rows.Err())
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+	return counts, nil
+}
+
+// dbPropertyKeys are the session settings that DBProperties reports: the
+// documented settings that a location can set. Other settings aren't
+// reported, since a location's unknown parameters become session settings.
+var dbPropertyKeys = []string{
+	"ansi_mode", "enable_photon", "statement_timeout", "use_cached_result", "timezone", "query_tags",
+}
+
+// getDBProperties returns the session settings named by dbPropertyKeys, and
+// the Spark version as "version". The settings come from the output of
+// "SET", which lists the settings that have values but not the time zone,
+// and of "SET -v", which lists the time zone.
+func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
+	var settings [][2]string
+	for _, query := range []string{"SET", "SET -v"} {
+		pairs, err := queryPairs(ctx, db, query)
+		if err != nil {
+			return nil, err
+		}
+		settings = append(settings, pairs...)
+	}
+
+	props := filterDBProperties(settings)
+	ver, err := queryString(ctx, db, `SELECT version()`)
+	if err != nil {
+		return nil, err
+	}
+	props["version"] = ver
+	return props, nil
+}
+
+// filterDBProperties returns the settings whose keys, in lower case, are in
+// dbPropertyKeys, keyed in lower case. If a key appears more than once, the
+// first value is used.
+func filterDBProperties(settings [][2]string) map[string]any {
+	props := map[string]any{}
+	for _, kv := range settings {
+		key := strings.ToLower(kv[0])
+		if _, ok := props[key]; ok || !slices.Contains(dbPropertyKeys, key) {
+			continue
+		}
+		props[key] = kv[1]
+	}
+	return props
+}
+
+// queryPairs runs query, whose result's first two columns are strings, such
+// as "SET" or "SHOW TBLPROPERTIES", and returns those columns of each row.
+func queryPairs(ctx context.Context, db sqlz.DB, query string) ([][2]string, error) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, errw(err)
+	}
+	if len(cols) < 2 {
+		return nil, errz.Errorf("databricks: %s: expected at least 2 result columns, got %d", query, len(cols))
+	}
+
+	vals := make([]sql.NullString, len(cols))
+	dests := make([]any, len(cols))
+	for i := range vals {
+		dests[i] = &vals[i]
+	}
+
+	var pairs [][2]string
+	for rows.Next() {
+		if err = rows.Scan(dests...); err != nil {
+			return nil, errw(err)
+		}
+		pairs = append(pairs, [2]string{vals[0].String, vals[1].String})
+	}
+	return pairs, errw(rows.Err())
+}
+
+// queryShowNames runs the SHOW statement query, and returns the values of its
+// result's column nameCol, sorted. Temporary objects, whose isTemporary
+// column is true, are skipped.
+func queryShowNames(ctx context.Context, db sqlz.DB, query, nameCol string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, errw(err)
+	}
+	nameIdx, tempIdx := slices.Index(cols, nameCol), slices.Index(cols, "isTemporary")
+	if nameIdx < 0 {
+		return nil, errz.Errorf("databricks: %s: no result column {%s}", query, nameCol)
+	}
+
+	vals := make([]sql.NullString, len(cols))
+	dests := make([]any, len(cols))
+	for i := range vals {
+		dests[i] = &vals[i]
+	}
+
+	names := []string{}
+	for rows.Next() {
+		if err = rows.Scan(dests...); err != nil {
+			return nil, errw(err)
+		}
+		if tempIdx >= 0 && vals[tempIdx].String == "true" {
+			continue
+		}
+		names = append(names, vals[nameIdx].String)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // getDBSemver returns the Databricks SQL version as a semver, such as

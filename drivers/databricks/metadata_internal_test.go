@@ -1,0 +1,202 @@
+package databricks
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/source/metadata"
+)
+
+// newTestTables returns n Delta tables named t0, t1, and so on, with an
+// unknown row count.
+func newTestTables(n int) []*metadata.Table {
+	tbls := make([]*metadata.Table, n)
+	for i := range tbls {
+		tbls[i] = &metadata.Table{Name: "t" + strconv.Itoa(i), TableType: sqlz.TableTypeTable, RowCount: -1}
+	}
+	return tbls
+}
+
+func TestCountableTables(t *testing.T) {
+	rows := []tableRow{
+		{tbl: &metadata.Table{Name: "delta_tbl", TableType: sqlz.TableTypeTable}, format: "DELTA"},
+		{tbl: &metadata.Table{Name: "delta_lower", TableType: sqlz.TableTypeTable}, format: "delta"},
+		{tbl: &metadata.Table{Name: "parquet_tbl", TableType: sqlz.TableTypeTable}, format: "PARQUET"},
+		{tbl: &metadata.Table{Name: "no_format", TableType: sqlz.TableTypeTable}, format: ""},
+		{tbl: &metadata.Table{Name: "view", TableType: sqlz.TableTypeView}, format: "UNKNOWN_DATA_SOURCE_FORMAT"},
+		{tbl: &metadata.Table{Name: "mv", TableType: sqlz.TableTypeMaterializedView}, format: "DELTA"},
+	}
+
+	got := countableTables(rows)
+	names := make([]string, len(got))
+	for i, tbl := range got {
+		names[i] = tbl.Name
+	}
+	require.Equal(t, []string{"delta_tbl", "delta_lower"}, names)
+}
+
+func TestCountRows(t *testing.T) {
+	ctx := context.Background()
+	errBatch := errors.New("batch failed")
+
+	t.Run("batch", func(t *testing.T) {
+		tbls := newTestTables(3)
+		var ones int
+		err := countRows(ctx, tbls,
+			func(_ context.Context, got []*metadata.Table) (map[int]int64, error) {
+				require.Equal(t, tbls, got)
+				// Index 1 is missing from the result.
+				return map[int]int64{0: 10, 2: 0}, nil
+			},
+			func(context.Context, *metadata.Table) (int64, error) {
+				ones++
+				return 0, nil
+			})
+		require.NoError(t, err)
+		require.Zero(t, ones)
+		require.Equal(t, int64(10), tbls[0].RowCount)
+		require.Equal(t, int64(-1), tbls[1].RowCount)
+		require.Equal(t, int64(0), tbls[2].RowCount)
+	})
+
+	t.Run("fallback", func(t *testing.T) {
+		tbls := newTestTables(maxFallbackCounts + 5)
+		var counted []string
+		err := countRows(ctx, tbls,
+			func(context.Context, []*metadata.Table) (map[int]int64, error) {
+				return nil, errBatch
+			},
+			func(_ context.Context, tbl *metadata.Table) (int64, error) {
+				counted = append(counted, tbl.Name)
+				if tbl.Name == "t3" {
+					return 0, errors.New("count failed")
+				}
+				return 7, nil
+			})
+		require.NoError(t, err)
+		require.Len(t, counted, maxFallbackCounts)
+		for i, tbl := range tbls {
+			switch {
+			case tbl.Name == "t3", i >= maxFallbackCounts:
+				require.Equal(t, int64(-1), tbl.RowCount, tbl.Name)
+			default:
+				require.Equal(t, int64(7), tbl.RowCount, tbl.Name)
+			}
+		}
+	})
+
+	t.Run("fallback_single_table", func(t *testing.T) {
+		tbls := newTestTables(1)
+		var ones int
+		err := countRows(ctx, tbls,
+			func(context.Context, []*metadata.Table) (map[int]int64, error) {
+				return nil, errBatch
+			},
+			func(context.Context, *metadata.Table) (int64, error) {
+				ones++
+				return 7, nil
+			})
+		require.NoError(t, err)
+		require.Zero(t, ones, "the batch already counted the only table")
+		require.Equal(t, int64(-1), tbls[0].RowCount)
+	})
+
+	t.Run("fallback_canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		tbls := newTestTables(5)
+		var ones int
+		err := countRows(ctx, tbls,
+			func(context.Context, []*metadata.Table) (map[int]int64, error) {
+				return nil, errBatch
+			},
+			func(context.Context, *metadata.Table) (int64, error) {
+				ones++
+				if ones == 2 {
+					cancel()
+				}
+				return 7, nil
+			})
+		require.Error(t, err)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 2, ones, "counting stops once the context is done")
+	})
+
+	t.Run("batch_canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		tbls := newTestTables(5)
+		var ones int
+		err := countRows(ctx, tbls,
+			func(context.Context, []*metadata.Table) (map[int]int64, error) {
+				cancel()
+				return nil, context.Canceled
+			},
+			func(context.Context, *metadata.Table) (int64, error) {
+				ones++
+				return 7, nil
+			})
+		require.ErrorIs(t, err, context.Canceled)
+		require.Zero(t, ones)
+	})
+
+	t.Run("none", func(t *testing.T) {
+		err := countRows(ctx, nil,
+			func(context.Context, []*metadata.Table) (map[int]int64, error) {
+				require.Fail(t, "batch called")
+				return map[int]int64{}, nil
+			},
+			func(context.Context, *metadata.Table) (int64, error) {
+				require.Fail(t, "one called")
+				return 0, nil
+			})
+		require.NoError(t, err)
+	})
+}
+
+func TestChecksFromTblProperties(t *testing.T) {
+	props := [][2]string{
+		{"delta.minReaderVersion", "3"},
+		{"delta.constraints.positive_x", "x > 0"},
+		{"delta.constraints.a_rule", "y IS NOT NULL"},
+		{"delta.constraints.", "ignored: no name"},
+		{"other.delta.constraints.z", "ignored: wrong prefix"},
+	}
+
+	got := checksFromTblProperties("tbl", props)
+	require.Equal(t, []*metadata.CheckConstraint{
+		{Name: "a_rule", Table: "tbl", Clause: "y IS NOT NULL"},
+		{Name: "positive_x", Table: "tbl", Clause: "x > 0"},
+	}, got)
+
+	require.Nil(t, checksFromTblProperties("tbl", [][2]string{{"delta.minReaderVersion", "3"}}))
+}
+
+func TestFilterDBProperties(t *testing.T) {
+	settings := [][2]string{
+		{"ansi_mode", "true"},
+		{"ENABLE_PHOTON", "true"},
+		{"statement_timeout", "172800"},
+		{"use_cached_result", "false"},
+		{"timezone", "Etc/UTC"},
+		{"query_tags", "team:x"},
+		{"can_cloud_download", "true"},
+		{"spark.sql.hive.version", "2.3.10"},
+		{"some_param_from_dsn", "secret-ish"},
+		{"version", "spoofed"},
+	}
+
+	got := filterDBProperties(settings)
+	require.Equal(t, map[string]any{
+		"ansi_mode":         "true",
+		"enable_photon":     "true",
+		"statement_timeout": "172800",
+		"use_cached_result": "false",
+		"timezone":          "Etc/UTC",
+		"query_tags":        "team:x",
+	}, got)
+}

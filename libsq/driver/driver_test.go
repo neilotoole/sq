@@ -476,13 +476,8 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 				}
 			}
 
-			// Run the test both with and without data in the target table.
-			// Some driver implementations of rows.ColumnTypes behave
-			// differently depending upon whether the query returns rows
-			// or not.
-			for _, copyData := range []bool{false, true} {
-				tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, copyData)
-
+			checkColumnTypes := func(tblName string) {
+				t.Helper()
 				// Note nil colNames, should still get all columns
 				// as if the query was (SELECT * FROM actualTblName)
 				colTypes, err := drvr.TableColumnTypes(th.Context, db, tblName, nil)
@@ -500,6 +495,21 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 				for i := range colTypes {
 					eqName(wantColNames[i], colTypes[i].Name())
 				}
+			}
+
+			if drvr.DriverMetadata().ReadOnly {
+				// A read-only driver can't copy the table, so read the
+				// Sakila table itself, which has rows.
+				checkColumnTypes(sakila.TblActor)
+				return
+			}
+
+			// Run the test both with and without data in the target table.
+			// Some driver implementations of rows.ColumnTypes behave
+			// differently depending upon whether the query returns rows
+			// or not.
+			for _, copyData := range []bool{false, true} {
+				checkColumnTypes(th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, copyData))
 			}
 		})
 	}

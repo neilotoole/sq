@@ -148,25 +148,43 @@ func TestLive_InspectSource(t *testing.T) {
 	require.Equal(t, int64(7), md.ViewCount)
 
 	gotSakila := map[string]bool{}
+	gotFKs := map[string]string{}
 	for _, tbl := range md.Tables {
 		if tbl.TableType == sqlz.TableTypeView {
 			require.NotEmpty(t, tbl.Columns, tbl.Name)
+			require.Equal(t, int64(-1), tbl.RowCount, "a view's row count is unknown: %s", tbl.Name)
 			continue
 		}
-		if _, ok := wantRowCounts[tbl.Name]; !ok {
+		wantCount, ok := wantRowCounts[tbl.Name]
+		if !ok {
 			continue // A scratch table.
 		}
 		gotSakila[tbl.Name] = true
 		require.NotEmpty(t, tbl.Columns, tbl.Name)
 		require.Equal(t, sqlz.TableTypeTable, tbl.TableType, tbl.Name)
+		require.Equal(t, int64(wantCount), tbl.RowCount, tbl.Name)
+		require.Empty(t, tbl.CheckConstraints, "source inspect omits checks: %s", tbl.Name)
 		if tbl.Name == sakila.TblActor {
-			require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
 			require.Len(t, tbl.Columns, 4)
+		}
+		if tbl.FK == nil {
+			continue
+		}
+		for _, fk := range tbl.FK.Outgoing {
+			gotFKs[fk.Name] = fk.Table + "(" + strings.Join(fk.Columns, ",") + ")->" +
+				fk.RefTable + "(" + strings.Join(fk.RefColumns, ",") + ")"
 		}
 	}
 	for name := range wantRowCounts {
 		require.True(t, gotSakila[name], "table %s missing", name)
 	}
+	require.Equal(t, wantFKs, gotFKs)
+
+	// LinkForeignKeys derives the incoming FKs.
+	language := md.Table("language")
+	require.NotNil(t, language)
+	require.NotNil(t, language.FK)
+	require.Len(t, language.FK.Incoming, 2)
 }
 
 func TestLive_InspectActor(t *testing.T) {
