@@ -366,6 +366,12 @@ func TestSuggestHandle_Databricks(t *testing.T) {
 		{loc: base, want: "@dbc_1a2b3c4d_5e6f"},
 		{loc: base + "?schema=sakila", want: "@dbc_1a2b3c4d_5e6f"},
 		{loc: "databricks://localhost:443/sql/1.0/warehouses/abc", want: "@localhost"},
+		// net/url rejects a placeholder in the userinfo.
+		{loc: "databricks://token:${env:DBX_PAT}@h:443/sql/1.0/warehouses/abc?catalog=c", want: "@c"},
+		{
+			loc:  "databricks://token:${env:DBX_PAT}@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+			want: "@dbc_1a2b3c4d_5e6f",
+		},
 	}
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.want), func(t *testing.T) {

@@ -110,6 +110,46 @@ func TestCmdAdd_DatabricksForms(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_DatabricksPlaceholderHandle verifies that sq add infers the
+// handle of a Databricks location whose token is a ${...} placeholder,
+// which net/url rejects in the userinfo, and stores the placeholder as is.
+func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
+	t.Setenv("SQ_TEST_DBX_PAT", dbxTestPAT)
+
+	testCases := []struct {
+		name       string
+		in         string
+		wantLoc    string
+		wantHandle string
+	}{
+		{
+			name:       "catalog",
+			in:         "databricks://token:${env:SQ_TEST_DBX_PAT}@h:443/sql/1.0/warehouses/abc?catalog=c",
+			wantLoc:    "databricks://token:${env:SQ_TEST_DBX_PAT}@h:443/sql/1.0/warehouses/abc?catalog=c",
+			wantHandle: "@c",
+		},
+		{
+			name:       "no_catalog",
+			in:         "databricks://token:${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + dbxTestWH,
+			wantLoc:    "databricks://token:${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + ":443" + dbxTestWH,
+			wantHandle: dbxTestHandle,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil)
+			require.NoError(t, tr.Exec("add", tc.in, "--skip-verify"))
+			requireNoDBXSecret(t, tr)
+
+			src, err := tr.Run.Config.Collection.Get(tc.wantHandle)
+			require.NoError(t, err)
+			require.Equal(t, drivertype.Databricks, src.Type)
+			require.Equal(t, tc.wantLoc, src.Location)
+		})
+	}
+}
+
 // TestCmdAdd_DatabricksPrecedence verifies the order in which sq add
 // decides what an input is: an explicit other --driver, then an existing
 // local file, then the Databricks classifier; and that --driver databricks
