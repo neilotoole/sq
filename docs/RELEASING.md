@@ -201,61 +201,81 @@ Patch only the latest release. Older release lines are not maintained (see
 
 In outline:
 
-- Branch from the last release's tag, locally only.
-- Cherry-pick the fix, plus any CI fix the tag's workflows need.
-- Add the patch's CHANGELOG section.
-- Test and lint the branch.
-- Push only the tag, which starts the release pipeline.
-- Bring the fix and the CHANGELOG section to `master`.
-- For a security fix, publish the advisory.
+1. Branch from the last release's tag, locally only.
+2. Cherry-pick the fix, plus any CI fix the tag's workflows need.
+3. Add the patch's CHANGELOG section.
+4. Test and lint the branch.
+5. Push only the tag, which starts the release pipeline.
+6. Bring the fix and the CHANGELOG section to `master`.
+7. For a security fix, publish the advisory.
 
 The details below use v0.56.1 as an example, which was cut from v0.56.0 to fix
 [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
 
 ### Procedure
 
-1. **Build the release commit locally**, on a branch from the last release's tag:
+These steps cover outline steps 1 to 6.
 
-   ```shell
-   PREV=v0.56.0 NEXT=v0.56.1
-   git fetch origin --tags
-   git switch -c release/v0.56.x "$PREV"
-   git cherry-pick -x <fix-commit>
-   ```
+<ol type="a">
+<li>
 
-   Keep the fix's author and `Signed-off-by`. If the fix doesn't apply cleanly, resolve it
-   minimally rather than pulling in other changes from `master`.
+**Build the release commit locally**, on a branch from the last release's tag:
 
-2. **Add the CHANGELOG section**: a `## [v0.56.1] - YYYY-MM-DD` section above the previous
-   release's section, with a `### Fixed` entry and the comparison link at the bottom
-   (`[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1`). For a security fix,
-   link the advisory instead of an `[#N]` issue, and credit the reporter. Commit it as
-   `CHANGELOG: v0.56.1`.
+```shell
+PREV=v0.56.0 NEXT=v0.56.1
+git fetch origin --tags
+git switch -c release/v0.56.x "$PREV"
+git cherry-pick -x <fix-commit>
+```
 
-3. **Test and lint the branch** (`make test-short`, `make lint`, or whatever the targets are at
-   that tag). Confirm that the new test fails with the fix reverted, and that
-   `git diff --stat "$PREV"..HEAD` touches only the files you expect.
+Keep the fix's author and `Signed-off-by`. If the fix doesn't apply cleanly, resolve it
+minimally rather than pulling in other changes from `master`.
 
-4. **Tag and push only the tag**:
+</li>
+<li>
 
-   ```shell
-   git tag -a "$NEXT" -m "$NEXT"
-   git push origin "$NEXT"
-   ```
+**Add the CHANGELOG section**: a `## [v0.56.1] - YYYY-MM-DD` section above the previous
+release's section, with a `### Fixed` entry and the comparison link at the bottom
+(`[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1`). For a security fix,
+link the advisory instead of an `[#N]` issue, and credit the reporter. Commit it as
+`CHANGELOG: v0.56.1`.
 
-   Don't push the `release/vX.Y.x` branch; the tag keeps its commits reachable. Pushing the tag
-   starts the normal release pipeline (see [Release procedure](#release-procedure)).
+</li>
+<li>
 
-5. **Bring the fix and the CHANGELOG section to `master`**, so the next release includes both.
-   Put the patch's section below `## Unreleased` and above the previous release. For a security
-   fix, this is the advisory's pull request (see below).
+**Test and lint the branch** (`make test-short`, `make lint`, or whatever the targets are at
+that tag). Confirm that the new test fails with the fix reverted, and that
+`git diff --stat "$PREV"..HEAD` touches only the files you expect.
+
+</li>
+<li>
+
+**Tag and push only the tag**:
+
+```shell
+git tag -a "$NEXT" -m "$NEXT"
+git push origin "$NEXT"
+```
+
+Don't push the `release/vX.Y.x` branch; the tag keeps its commits reachable. Pushing the tag
+starts the normal release pipeline (see [Release procedure](#release-procedure)).
+
+</li>
+<li>
+
+**Bring the fix and the CHANGELOG section to `master`**, so the next release includes both.
+Put the patch's section below `## Unreleased` and above the previous release. For a security
+fix, this is the advisory's pull request (see below).
+
+</li>
+</ol>
 
 ### The tag runs its own workflows
 
 A tag runs `.github/workflows` as they were at that tag's commit, so a patch cut from `v0.56.0`
 runs v0.56.0's release pipeline, with no CI fixes merged since. Check how the last release's tag
 run went. If a job failed for a reason that has since been fixed on `master`, cherry-pick that CI
-fix too, and say so in the PR or advisory. For v0.56.1 this was
+fix too (outline step 2), and say so in the PR or advisory. For v0.56.1 this was
 [#1453](https://github.com/neilotoole/sq/pull/1453): without it, `docker-publish` would have
 failed at `Generate SBOM` as it did for v0.56.0. Test flakes fixed only on `master` can also
 recur, so expect to rerun a failed job.
@@ -277,16 +297,34 @@ recur, so expect to rerun a failed job.
 
 Security fixes follow [`SECURITY.md`](../SECURITY.md) and stay private until the tag is pushed:
 
-1. Develop and review the fix in the advisory's temporary private fork, not in a public branch or
-   pull request.
-2. Build, test and tag the patch as above. Pushing the tag is what discloses the fix, so do the
-   remaining steps soon after.
-3. Once the GitHub release is published, merge the advisory's pull request into `master` from the
-   advisory page.
-4. Fill in the advisory: affected `<= vX.Y.Z`, patched `vX.Y.Z+1`, CWE, severity, and credit.
-   Then publish it, requesting a CVE if you want one. GitHub deletes the temporary fork on
-   publish, and later adds the advisory to the GitHub Advisory Database, which feeds Dependabot
-   and the Go vulnerability database.
+<ol type="a">
+<li>
+
+Develop and review the fix in the advisory's temporary private fork, not in a public branch or
+pull request.
+
+</li>
+<li>
+
+Build, test and tag the patch as above (outline steps 1 to 5). Pushing the tag is what discloses
+the fix, so do the remaining steps soon after.
+
+</li>
+<li>
+
+Once the GitHub release is published, merge the advisory's pull request into `master` from the
+advisory page.
+
+</li>
+<li>
+
+Fill in the advisory: affected `<= vX.Y.Z`, patched `vX.Y.Z+1`, CWE, severity, and credit.
+Then publish it, requesting a CVE if you want one. GitHub deletes the temporary fork on
+publish, and later adds the advisory to the GitHub Advisory Database, which feeds Dependabot
+and the Go vulnerability database.
+
+</li>
+</ol>
 
 A low-severity issue that doesn't warrant an advisory can be fixed in the open, in the next
 regular release, with a CHANGELOG `Fixed` entry.
