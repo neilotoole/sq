@@ -13,6 +13,7 @@ import (
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -123,6 +124,16 @@ func TestGripTableMetadata_RetryDeadlock(t *testing.T) {
 			require.Equal(t, 4, fake.queries, "three lookups, then sp_spaceused")
 		})
 	}
+}
+
+// TestDoRetryDeadlock_ContextErrStack checks that doRetryDeadlock returns a
+// context error with a stack trace: retry.Do returns it unwrapped.
+func TestDoRetryDeadlock_ContextErrStack(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := doRetryDeadlock(ctx, func() error { return nil })
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotEmpty(t, errz.Stacks(err))
 }
 
 // fakeCatalogDB is a database/sql connector for the deadlock retry tests.
