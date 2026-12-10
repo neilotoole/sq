@@ -3,6 +3,7 @@ package databricks_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +12,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -331,4 +335,130 @@ func TestLive_SQLCTEInsert(t *testing.T) {
 	stmt := "WITH a AS (SELECT 1 AS x) INSERT INTO " + stringz.BacktickQuote(tbl) + " SELECT x FROM a"
 	require.NoError(t, dbxfixture.Redact(tr.Exec("sql", "--src", src.Handle, stmt)))
 	require.Equal(t, "1 row affected\n", tr.Out.String())
+}
+
+// TestLive_DestColumns checks the destination metadata of a table created
+// just before: each column's full type, kind, DECIMAL precision and scale,
+// and nullability. The table name is matched case-insensitively.
+func TestLive_DestColumns(t *testing.T) {
+	th, _, db := scratchGrip(t)
+	const create = "CREATE TABLE dest (c_tinyint TINYINT, c_smallint SMALLINT, c_int INT NOT NULL, " +
+		"c_bigint BIGINT, c_float FLOAT, c_double DOUBLE, c_dec DECIMAL(5,2), c_bool BOOLEAN, " +
+		"c_str STRING, c_vc VARCHAR(10), c_char CHAR(3), c_bin BINARY, c_date DATE, c_ts TIMESTAMP, " +
+		"c_ntz TIMESTAMP_NTZ) PARTITIONED BY (c_str)"
+	_, err := db.ExecContext(th.Context, create)
+	require.NoError(t, dbxfixture.Redact(err))
+
+	cols, err := databricks.DestColumns(th.Context, db, "DEST")
+	require.NoError(t, dbxfixture.Redact(err))
+
+	col := func(name, fullType string, knd kind.Kind) databricks.DestCol {
+		return databricks.DestCol{Name: name, FullType: fullType, Kind: knd, Nullable: true, HasNullable: true}
+	}
+	dec := col("c_dec", "decimal(5,2)", kind.Decimal)
+	dec.Precision, dec.Scale = 5, 2
+	notNull := col("c_int", "int", kind.Int)
+	notNull.Nullable = false
+
+	want := []databricks.DestCol{
+		col("c_tinyint", "tinyint", kind.Int),
+		col("c_smallint", "smallint", kind.Int),
+		notNull,
+		col("c_bigint", "bigint", kind.Int),
+		col("c_float", "float", kind.Float),
+		col("c_double", "double", kind.Float),
+		dec,
+		col("c_bool", "boolean", kind.Bool),
+		col("c_str", "string", kind.Text),
+		col("c_vc", "varchar(10)", kind.Text),
+		col("c_char", "char(3)", kind.Text),
+		col("c_bin", "binary", kind.Bytes),
+		col("c_date", "date", kind.Date),
+		col("c_ts", "timestamp", kind.Datetime),
+		col("c_ntz", "timestamp_ntz", kind.Datetime),
+	}
+	require.Equal(t, want, cols)
+}
+
+// TestLive_PrepareInsertStmt checks that values written through
+// PrepareInsertStmt's bind plan read back unchanged, that NULLs are
+// written, and that a DECIMAL value that doesn't fit fails before
+// submission, writing nothing.
+func TestLive_PrepareInsertStmt(t *testing.T) {
+	th, grip, db := scratchGrip(t)
+	_, err := db.ExecContext(th.Context, "CREATE TABLE w (id INT NOT NULL, d DECIMAL(5,2), b BINARY, "+
+		"ntz TIMESTAMP_NTZ, ts TIMESTAMP, dt DATE, s STRING)")
+	require.NoError(t, dbxfixture.Redact(err))
+
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	require.NoError(t, err)
+	tm := time.Date(2024, 3, 5, 1, 2, 3, 123456000, tokyo)
+
+	drvr := grip.SQLDriver()
+	colNames := []string{"ID", "d", "b", "ntz", "ts", "dt", "s"}
+	execer, err := drvr.PrepareInsertStmt(th.Context, db, "w", colNames, 2)
+	require.NoError(t, dbxfixture.Redact(err))
+	t.Cleanup(func() { require.NoError(t, execer.Close()) })
+
+	row1 := []any{int64(1), decimal.RequireFromString("123.45"), []byte{0, 0xff}, tm, tm, tm, []byte("héllo")}
+	row2 := []any{int64(2), "", nil, nil, nil, "", nil}
+	require.NoError(t, execer.Munge(row1))
+	require.NoError(t, execer.Munge(row2))
+	_, err = execer.Exec(th.Context, append(row1, row2...)...)
+	require.NoError(t, dbxfixture.Redact(err))
+
+	rows, err := db.QueryContext(th.Context, "SELECT id, CAST(d AS STRING), hex(b), CAST(ntz AS STRING), ts, "+
+		"CAST(dt AS STRING), s FROM w ORDER BY id")
+	require.NoError(t, dbxfixture.Redact(err))
+	type result struct {
+		id            int64
+		d, b, ntz, dt sql.NullString
+		ts            sql.NullTime
+		s             sql.NullString
+	}
+	var got []result
+	for rows.Next() {
+		var r result
+		require.NoError(t, rows.Scan(&r.id, &r.d, &r.b, &r.ntz, &r.ts, &r.dt, &r.s))
+		got = append(got, r)
+	}
+	require.NoError(t, dbxfixture.Redact(rows.Err()))
+	require.NoError(t, rows.Close())
+
+	require.Len(t, got, 2)
+	require.Equal(t, "123.45", got[0].d.String)
+	require.Equal(t, "00FF", got[0].b.String)
+	require.Equal(t, "2024-03-05 01:02:03.123456", got[0].ntz.String, "NTZ keeps Tokyo's wall clock")
+	require.True(t, got[0].ts.Valid)
+	require.True(t, tm.Equal(got[0].ts.Time), "TIMESTAMP keeps the instant")
+	require.Equal(t, "2024-03-05", got[0].dt.String, "DATE keeps Tokyo's date")
+	require.Equal(t, "héllo", got[0].s.String)
+	require.Equal(t, result{id: 2}, got[1], "every other value of row 2 is NULL")
+
+	// A DECIMAL that doesn't fit fails before submission.
+	execer1, err := drvr.PrepareInsertStmt(th.Context, db, "w", []string{"id", "d"}, 1)
+	require.NoError(t, dbxfixture.Redact(err))
+	t.Cleanup(func() { require.NoError(t, execer1.Close()) })
+	_, err = execer1.Exec(th.Context, int64(3), decimal.RequireFromString("1234.5"))
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "1234")
+	classify := drvr.(driver.ExecErrClassifierProvider).ExecErrClassifier()
+	require.Equal(t, driver.ExecErrLocal, classify(err, true))
+
+	// A NOT NULL violation is the server's rejection.
+	_, err = execer1.Exec(th.Context, nil, nil)
+	require.Error(t, err)
+	require.Equal(t, driver.ExecErrRejected, classify(err, true))
+
+	var count int64
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM w").Scan(&count))
+	require.Equal(t, int64(2), count)
+
+	// A complex destination column is refused when the statement is prepared.
+	_, err = db.ExecContext(th.Context, "CREATE TABLE cx (id INT, arr ARRAY<INT>)")
+	require.NoError(t, dbxfixture.Redact(err))
+	_, err = drvr.PrepareInsertStmt(th.Context, db, "cx", []string{"id", "arr"}, 1)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "arr")
+	require.Contains(t, err.Error(), "ARRAY")
 }

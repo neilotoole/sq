@@ -1,0 +1,374 @@
+package databricks
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	dbsqlerr "github.com/databricks/databricks-sql-go/errors"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
+)
+
+// planOne returns the bind of a single column name of type fullType.
+func planOne(t *testing.T, name, fullType string) colBind {
+	t.Helper()
+	plan, err := planFor([]destCol{newDestCol(context.Background(), name, fullType)})
+	require.NoError(t, err)
+	require.Len(t, plan, 1)
+	return plan[0]
+}
+
+func TestNewDestCol(t *testing.T) {
+	ctx := context.Background()
+	col := newDestCol(ctx, "c", "decimal(5,2)")
+	require.Equal(t, destCol{Name: "c", FullType: "decimal(5,2)", Kind: kind.Decimal, Precision: 5, Scale: 2}, col)
+
+	col = newDestCol(ctx, "c", "varchar(10)")
+	require.Equal(t, kind.Text, col.Kind)
+	require.Zero(t, col.Precision)
+
+	col = newDestCol(ctx, "c", "timestamp_ntz")
+	require.Equal(t, kind.Datetime, col.Kind)
+	require.False(t, col.HasNullable)
+}
+
+func TestPlanFor(t *testing.T) {
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	require.NoError(t, err)
+	cairo, err := time.LoadLocation("Africa/Cairo")
+	require.NoError(t, err)
+
+	// 2024-03-05 01:00 in Tokyo is 2024-03-04 in UTC.
+	tokyoTime := time.Date(2024, 3, 5, 1, 2, 3, 123456789, tokyo)
+	// Africa/Cairo skipped local midnight on 2023-04-28 (DST).
+	cairoGap := time.Date(2023, 4, 28, 0, 0, 0, 0, cairo)
+
+	testCases := []struct {
+		name     string
+		fullType string
+		wantPH   string
+		in       any
+		want     any
+	}{
+		{"bin", "binary", "unhex(?)", []byte{0x00, 0xff, 0x10}, "00ff10"},
+		{"bin_empty", "binary", "unhex(?)", []byte{}, ""},
+		{"bin_nil", "binary", "unhex(?)", nil, nil},
+		{"bin_str", "binary", "unhex(?)", "ab", "6162"},
+		{"ntz", "timestamp_ntz", "CAST(? AS TIMESTAMP_NTZ)", tokyoTime, "2024-03-05 01:02:03.123456"},
+		{"ntz_str", "timestamp_ntz", "CAST(? AS TIMESTAMP_NTZ)", "2024-03-05 01:02:03", "2024-03-05 01:02:03"},
+		{"ntz_nil", "timestamp_ntz", "CAST(? AS TIMESTAMP_NTZ)", nil, nil},
+		{"ts", "timestamp", "?", tokyoTime, tokyoTime.UTC()},
+		{"ts_str", "timestamp", "?", "2024-03-05 01:02:03", "2024-03-05 01:02:03"},
+		{"date", "date", "CAST(? AS DATE)", tokyoTime, "2024-03-05"},
+		{"date_cairo_gap", "date", "CAST(? AS DATE)", cairoGap, "2023-04-28"},
+		{"date_str", "date", "CAST(? AS DATE)", "2024-03-05", "2024-03-05"},
+		{"dec", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", decimal.RequireFromString("123.45"), "123.45"},
+		{"dec_beyond_scale", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", decimal.RequireFromString("1.234"), "1.234"},
+		{"dec_neg", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", decimal.RequireFromString("-999.99"), "-999.99"},
+		{"dec_str", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", "123.45", "123.45"},
+		{"dec_int", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", int64(123), "123"},
+		{"dec_float", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", 1.5, "1.5"},
+		{"dec_nil", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", nil, nil},
+		{"dec_38_0", "decimal(38,0)", "CAST(? AS DECIMAL(38,0))", int64(7), "7"},
+		{"tinyint", "tinyint", "CAST(? AS TINYINT)", int64(7), int64(7)},
+		{"smallint", "smallint", "CAST(? AS SMALLINT)", int64(7), int64(7)},
+		{"int", "int", "CAST(? AS INT)", int64(7), int64(7)},
+		{"bigint", "bigint", "CAST(? AS BIGINT)", int64(7), int64(7)},
+		{"float", "float", "CAST(? AS FLOAT)", 1.5, 1.5},
+		{"double", "double", "CAST(? AS DOUBLE)", 1.5, 1.5},
+		{"bool", "boolean", "CAST(? AS BOOLEAN)", true, true},
+		{"int_nil", "int", "CAST(? AS INT)", nil, nil},
+		{"string", "string", "?", "héllo", "héllo"},
+		{"string_bytes", "string", "?", []byte("héllo"), "héllo"},
+		{"string_nil", "string", "?", nil, nil},
+		{"varchar", "varchar(10)", "?", "abc", "abc"},
+		{"char", "char(3)", "?", "abc", "abc"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := planOne(t, "c_"+tc.name, tc.fullType)
+			require.Equal(t, tc.wantPH, b.placeholder)
+			got, err := b.convert(tc.in)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("ts_is_utc", func(t *testing.T) {
+		got, err := planOne(t, "c", "timestamp").convert(tokyoTime)
+		require.NoError(t, err)
+		gotTime, ok := got.(time.Time)
+		require.True(t, ok)
+		require.Equal(t, time.UTC, gotTime.Location())
+		require.True(t, gotTime.Equal(tokyoTime))
+	})
+}
+
+// TestPlanFor_Refused checks the values and columns that sq refuses to
+// bind, and that the errors name the column and type but never the value.
+func TestPlanFor_Refused(t *testing.T) {
+	const secretish = "1234"
+
+	t.Run("decimal_overflow", func(t *testing.T) {
+		b := planOne(t, "c_dec", "decimal(5,2)")
+		for _, v := range []any{
+			decimal.RequireFromString("1234.5"),
+			decimal.RequireFromString("-1234.5"),
+			decimal.RequireFromString("999.995"), // Rounds to 1000.00.
+			"1234.5",
+			int64(1234),
+			float64(1234.5),
+		} {
+			_, err := b.convert(v)
+			require.Error(t, err, "%v", v)
+			require.Contains(t, err.Error(), "c_dec")
+			require.Contains(t, err.Error(), "DECIMAL(5,2)")
+			require.NotContains(t, err.Error(), secretish)
+			require.True(t, isBindError(err))
+		}
+	})
+
+	t.Run("binary_wrong_type", func(t *testing.T) {
+		_, err := planOne(t, "c_bin", "binary").convert(int64(1234))
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "c_bin")
+		require.Contains(t, err.Error(), "BINARY")
+		require.NotContains(t, err.Error(), secretish)
+		require.True(t, isBindError(err))
+	})
+
+	for _, fullType := range []string{"array<int>", "map<string,int>", "struct<a:int>", "variant"} {
+		t.Run(fullType, func(t *testing.T) {
+			cols := []destCol{
+				newDestCol(context.Background(), "c_ok", "int"),
+				newDestCol(context.Background(), "c_complex", fullType),
+			}
+			_, err := planFor(cols)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "c_complex")
+			require.Contains(t, err.Error(), baseTypeName(fullType))
+			require.True(t, isBindError(err))
+		})
+	}
+}
+
+func TestBindPlan_Convert(t *testing.T) {
+	ctx := context.Background()
+	plan, err := planFor([]destCol{newDestCol(ctx, "a", "int"), newDestCol(ctx, "b", "binary")})
+	require.NoError(t, err)
+
+	args := []any{int64(1), []byte{1}, int64(2), nil}
+	got, err := plan.convert(args)
+	require.NoError(t, err)
+	require.Equal(t, []any{int64(1), "01", int64(2), nil}, got)
+	require.Equal(t, []byte{1}, args[1], "args unchanged")
+
+	_, err = plan.convert([]any{int64(1)})
+	require.Error(t, err)
+
+	// For an update, only the SET values are converted.
+	got, err = plan.convertSet([]any{int64(1), []byte{2}, []byte{3}})
+	require.NoError(t, err)
+	require.Equal(t, []any{int64(1), "02", []byte{3}}, got)
+
+	_, err = plan.convertSet([]any{int64(1)})
+	require.Error(t, err)
+}
+
+// TestStmtExecFunc_ConversionIsLocal checks that a value that fails
+// conversion fails the exec func before the statement is executed, and that
+// the error is classified as local even though the batch inserter reports
+// it as submitted.
+func TestStmtExecFunc_ConversionIsLocal(t *testing.T) {
+	plan, err := planFor([]destCol{newDestCol(context.Background(), "c_dec", "decimal(5,2)")})
+	require.NoError(t, err)
+
+	// The stmt is nil: conversion fails before it's used.
+	execFn := newStmtExecFunc(nil, plan.convert)
+	_, err = execFn(context.Background(), decimal.RequireFromString("1234.5"))
+	require.Error(t, err)
+
+	classify := (&driveri{}).ExecErrClassifier()
+	require.Equal(t, driver.ExecErrLocal, classify(err, true))
+}
+
+func TestInsertSQL(t *testing.T) {
+	ctx := context.Background()
+	cols := []destCol{
+		newDestCol(ctx, "a", "int"),
+		newDestCol(ctx, "b", "binary"),
+		newDestCol(ctx, "c`d", "string"),
+	}
+	plan, err := planFor(cols)
+	require.NoError(t, err)
+
+	got := insertSQL("t", cols, plan, 1)
+	require.Equal(t, "INSERT INTO `t` (`a`, `b`, `c``d`) VALUES (CAST(? AS INT), unhex(?), ?)", got)
+
+	got = insertSQL("t", cols, plan, 2)
+	require.Equal(t, "INSERT INTO `t` (`a`, `b`, `c``d`) VALUES "+
+		"(CAST(? AS INT), unhex(?), ?), (CAST(? AS INT), unhex(?), ?)", got)
+
+	got = updateSQL("t", cols, plan, "a = ?")
+	require.Equal(t, "UPDATE `t` SET `a` = CAST(? AS INT), `b` = unhex(?), `c``d` = ? WHERE a = ?", got)
+
+	got = updateSQL("t", cols, plan, "")
+	require.Equal(t, "UPDATE `t` SET `a` = CAST(? AS INT), `b` = unhex(?), `c``d` = ?", got)
+}
+
+func TestSelectDestCols(t *testing.T) {
+	ctx := context.Background()
+	all := []destCol{newDestCol(ctx, "a", "int"), newDestCol(ctx, "b", "string"), newDestCol(ctx, "c", "date")}
+
+	got, err := selectDestCols(all, []string{"C", "a"})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "c", got[0].Name)
+	require.Equal(t, "a", got[1].Name)
+
+	_, err = selectDestCols(all, []string{"nope"})
+	require.Error(t, err)
+}
+
+func TestDestMeta(t *testing.T) {
+	ctx := context.Background()
+	notNull := newDestCol(ctx, "a", "int")
+	notNull.Nullable, notNull.HasNullable = false, true
+	meta := destMeta([]destCol{notNull, newDestCol(ctx, "b", "decimal(5,2)")})
+	require.Len(t, meta, 2)
+	require.Equal(t, "a", meta[0].Name())
+	require.Equal(t, kind.Int, meta[0].Kind())
+	nullable, ok := meta[0].Nullable()
+	require.True(t, ok)
+	require.False(t, nullable)
+	_, ok = meta[1].Nullable()
+	require.False(t, ok)
+	p, s, ok := meta[1].DecimalSize()
+	require.True(t, ok)
+	require.Equal(t, int64(5), p)
+	require.Equal(t, int64(2), s)
+}
+
+func TestMungeFunc(t *testing.T) {
+	ctx := context.Background()
+	notNullInt := newDestCol(ctx, "a", "int")
+	notNullInt.Nullable, notNullInt.HasNullable = false, true
+	notNullStr := newDestCol(ctx, "s2", "string")
+	notNullStr.Nullable, notNullStr.HasNullable = false, true
+	meta := destMeta([]destCol{
+		notNullInt,
+		newDestCol(ctx, "b", "int"),
+		newDestCol(ctx, "s", "string"),
+		notNullStr,
+		newDestCol(ctx, "d", "date"),
+	})
+	munge := mungeFunc("t", meta)
+
+	empty := ""
+	rec := record.Record{nil, "", "", nil, &empty}
+	require.NoError(t, munge(rec))
+	require.Nil(t, rec[0], "nil stays nil for a NOT NULL column")
+	require.Nil(t, rec[1], `"" to nil for a non-text column`)
+	require.Equal(t, "", rec[2], `"" kept for a text column`)
+	require.Nil(t, rec[3], "nil stays nil for a NOT NULL text column")
+	require.Nil(t, rec[4], `*"" to nil for a non-text column`)
+
+	rec = record.Record{int64(1), "x", "y", "z", "2024-03-05"}
+	require.NoError(t, munge(rec))
+	require.Equal(t, record.Record{int64(1), "x", "y", "z", "2024-03-05"}, rec)
+
+	err := munge(record.Record{int64(1)})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "t")
+}
+
+// failedStateMsg is the text of an execution error for a statement that
+// ended in the ERROR_STATE.
+var failedStateMsg = "databricks: execution error: failed to execute query: " +
+	dbsqlerr.ErrUnexpectedOperationState("ERROR_STATE") + ": [DELTA_NOT_NULL_CONSTRAINT_VIOLATED]"
+
+func TestExecErrClassifier(t *testing.T) {
+	classify := (&driveri{}).ExecErrClassifier()
+	require.NotNil(t, classify)
+
+	rejected := &fakeExecError{msg: failedStateMsg, sqlState: "23502"}
+	noState := &fakeExecError{msg: failedStateMsg}
+	canceledState := &fakeExecError{
+		msg:      "databricks: execution error: " + dbsqlerr.ErrUnexpectedOperationState("CANCELED_STATE"),
+		sqlState: "57014",
+	}
+	ctxCanceled := errors.Join(&fakeExecError{msg: failedStateMsg, sqlState: "57014"}, context.Canceled)
+
+	testCases := []struct {
+		name      string
+		err       error
+		submitted bool
+		want      driver.ExecErrClass
+	}{
+		{"rejected", rejected, true, driver.ExecErrRejected},
+		{"rejected_wrapped", errw(scrub(rejected, []string{"x"})), true, driver.ExecErrRejected},
+		{"rejected_not_submitted", rejected, false, driver.ExecErrLocal},
+		{"no_sqlstate", noState, true, driver.ExecErrUnconfirmed},
+		{"canceled_state", canceledState, true, driver.ExecErrUnconfirmed},
+		{"ctx_canceled", ctxCanceled, true, driver.ExecErrUnconfirmed},
+		{"plain", errz.New("connection reset"), true, driver.ExecErrUnconfirmed},
+		{"plain_not_submitted", errz.New("x"), false, driver.ExecErrLocal},
+		{"deadline", errz.Err(context.DeadlineExceeded), true, driver.ExecErrUnconfirmed},
+		{"bind", newBindError("c", "DECIMAL(5,2)", "value doesn't fit"), true, driver.ExecErrLocal},
+		{"bind_wrapped", errz.Wrap(newBindError("c", "BINARY", "x"), "insert"), true, driver.ExecErrLocal},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, classify(tc.err, tc.submitted))
+		})
+	}
+}
+
+func TestDialect_TxSupport(t *testing.T) {
+	require.Equal(t, dialect.TxNone, (&driveri{}).Dialect().TxSupport)
+	var _ driver.ExecErrClassifierProvider = (*driveri)(nil)
+}
+
+func TestDestColsFromDescribe(t *testing.T) {
+	pairs := [][2]string{
+		{"a", "int"},
+		{"b", "decimal(5,2)"},
+		{"c", "date"},
+		{"# Partition Information", ""},
+		{"# col_name", "data_type"},
+		{"c", "date"},
+	}
+	cols := destColsFromDescribe(context.Background(), pairs)
+	require.Len(t, cols, 3)
+	require.Equal(t, "a", cols[0].Name)
+	require.Equal(t, kind.Int, cols[0].Kind)
+	require.Equal(t, "decimal(5,2)", cols[1].FullType)
+	require.Equal(t, 5, cols[1].Precision)
+	require.Equal(t, 2, cols[1].Scale)
+	require.Equal(t, kind.Date, cols[2].Kind)
+
+	cols = destColsFromDescribe(context.Background(), [][2]string{{"a", "int"}, {"", ""}, {"x", "y"}})
+	require.Len(t, cols, 1)
+}
+
+func TestNullabilityFromJSON(t *testing.T) {
+	const js = `{"table_name":"p","columns":[{"name":"a","type":{"name":"int"},"nullable":false},` +
+		`{"name":"b","type":{"name":"decimal","precision":5,"scale":2},"nullable":true},` +
+		`{"name":"c","type":{"name":"struct","fields":[{"name":"x","type":{"name":"int"},"nullable":false}]}}]}`
+	got, err := nullabilityFromJSON(js)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"a": false, "b": true}, got, "c has no nullable field")
+
+	_, err = nullabilityFromJSON("not json")
+	require.Error(t, err)
+}

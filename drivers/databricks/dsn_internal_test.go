@@ -34,7 +34,8 @@ func TestBuildDSN_Defaults(t *testing.T) {
 	require.Equal(t, "false", q.Get("enableTelemetry"))
 	require.Equal(t, "sq", q.Get("userAgentEntry"))
 	require.Equal(t, "c", q.Get("catalog"))
-	require.Len(t, q, 3)
+	require.Equal(t, "true", q.Get("ansi_mode"))
+	require.Len(t, q, 4)
 
 	dsn, err = buildDSN(base+"?catalog=c&enableTelemetry=true&userAgentEntry=x", "", "")
 	require.NoError(t, err)
@@ -212,4 +213,21 @@ func TestConnParams(t *testing.T) {
 	}
 	require.Equal(t, []string{"true"}, params["ansi_mode"])
 	require.Equal(t, []string{"true", "false"}, params["useCloudFetch"])
+}
+
+func TestBuildDSN_AnsiModeDefault(t *testing.T) {
+	dsn, err := buildDSN(base+"?catalog=c", "", "")
+	require.NoError(t, err)
+	q := dsnQuery(t, dsn)
+	require.Equal(t, []string{"true"}, q["ansi_mode"])
+
+	dsn, err = buildDSN(base+"?ansi_mode=true", "", "")
+	require.NoError(t, err)
+	q = dsnQuery(t, dsn)
+	require.Equal(t, []string{"true"}, q["ansi_mode"])
+
+	dsn, err = buildDSN(base+"?ansi_mode=1", "", "")
+	require.NoError(t, err)
+	q = dsnQuery(t, dsn)
+	require.Equal(t, []string{"1"}, q["ansi_mode"], "the location's own value is kept")
 }

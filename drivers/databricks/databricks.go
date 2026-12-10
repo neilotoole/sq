@@ -54,13 +54,13 @@ func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
 }
 
 var (
-	_ driver.Provider  = (*Provider)(nil)
-	_ driver.SQLDriver = (*driveri)(nil)
+	_ driver.Provider                  = (*Provider)(nil)
+	_ driver.SQLDriver                 = (*driveri)(nil)
+	_ driver.ExecErrClassifierProvider = (*driveri)(nil)
 )
 
-// driveri is the Databricks implementation of driver.SQLDriver. It's
-// read-only: every write method returns an error wrapping
-// errors.ErrUnsupported.
+// driveri is the Databricks implementation of driver.SQLDriver. Its DDL
+// methods and Truncate return an error wrapping errors.ErrUnsupported.
 type driveri struct {
 	log *slog.Logger
 }
@@ -119,7 +119,13 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Ops:            dialect.DefaultOps(),
 		Joins:          jointype.All(),
 		Catalog:        true,
+		TxSupport:      dialect.TxNone,
 	}
+}
+
+// ExecErrClassifier implements driver.ExecErrClassifierProvider.
+func (d *driveri) ExecErrClassifier() driver.ExecErrClassifier {
+	return classifyExecErr
 }
 
 // placeholders generates positional "?" placeholders. For example,
@@ -496,20 +502,52 @@ func (d *driveri) AlterTableColumnKinds(_ context.Context, _ sqlz.DB, _ string, 
 	return errUnsupported("alter column kinds")
 }
 
-// PrepareInsertStmt implements driver.SQLDriver.
-func (d *driveri) PrepareInsertStmt(_ context.Context, _ sqlz.DB, _ string, _ []string, _ int,
+// PrepareInsertStmt implements driver.SQLDriver. Each value is bound per
+// the destination column's native type (see planFor), and converted by the
+// returned StmtExecer's Exec before the statement executes.
+func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string, destColNames []string,
+	numRows int,
 ) (*driver.StmtExecer, error) {
-	return nil, errUnsupported("insert")
+	if numRows <= 0 {
+		return nil, errz.Errorf("databricks: numRows must be a positive integer but got %d", numRows)
+	}
+	cols, plan, err := prepareCols(ctx, db, destTbl, destColNames)
+	if err != nil {
+		return nil, err
+	}
+
+	stmt, err := db.PrepareContext(ctx, insertSQL(destTbl, cols, plan, numRows))
+	if err != nil {
+		return nil, errw(err)
+	}
+
+	meta := destMeta(cols)
+	return driver.NewStmtExecer(stmt, mungeFunc(destTbl, meta), newStmtExecFunc(stmt, plan.convert), meta), nil
 }
 
-// PrepareUpdateStmt implements driver.SQLDriver.
-func (d *driveri) PrepareUpdateStmt(_ context.Context, _ sqlz.DB, _ string, _ []string, _ string,
+// PrepareUpdateStmt implements driver.SQLDriver. The SET values are bound
+// as PrepareInsertStmt binds values; the where clause's args are bound as
+// is.
+func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl string, destColNames []string,
+	where string,
 ) (*driver.StmtExecer, error) {
-	return nil, errUnsupported("update")
+	cols, plan, err := prepareCols(ctx, db, destTbl, destColNames)
+	if err != nil {
+		return nil, err
+	}
+
+	stmt, err := db.PrepareContext(ctx, updateSQL(destTbl, cols, plan, where))
+	if err != nil {
+		return nil, errw(err)
+	}
+
+	meta := destMeta(cols)
+	return driver.NewStmtExecer(stmt, mungeFunc(destTbl, meta), newStmtExecFunc(stmt, plan.convertSet), meta), nil
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(_ context.Context, _ string, _ sqlz.DB, _ *source.Source, _ string, _ []string,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB, _ *source.Source, destTbl string,
+	destColNames []string,
 ) (*driver.BatchInsert, error) {
-	return nil, errUnsupported("batch insert")
+	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
 }

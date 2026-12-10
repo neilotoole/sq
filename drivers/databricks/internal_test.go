@@ -4,4 +4,8 @@ package databricks
 var (
 	KindFromDBTypeName = kindFromDBTypeName
 	MungeDate          = mungeDate
+	DestColumns        = destColumns
 )
+
+// DestCol is destCol, for testing.
+type DestCol = destCol

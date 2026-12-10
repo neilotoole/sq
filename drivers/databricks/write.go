@@ -1,0 +1,605 @@
+package databricks
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	dbsqlerr "github.com/databricks/databricks-sql-go/errors"
+	"github.com/shopspring/decimal"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
+)
+
+// destCol is a column of a destination table, from DESCRIBE TABLE.
+type destCol struct {
+	// Name is the column's name, in the case that the table stores it.
+	Name string
+
+	// FullType is the column's type as DESCRIBE TABLE reports it, such as
+	// "decimal(5,2)" or "array<int>".
+	FullType string
+
+	// Kind is the kind of FullType.
+	Kind kind.Kind
+
+	// Nullable reports whether the column is nullable. It's meaningful only
+	// if HasNullable is true.
+	Nullable bool
+
+	// HasNullable is true if the column's nullability is known.
+	HasNullable bool
+
+	// Precision and Scale are a DECIMAL column's precision and scale.
+	Precision, Scale int
+}
+
+// newDestCol returns the destCol for column name of type fullType, as
+// DESCRIBE TABLE reports it. Its nullability is unknown.
+func newDestCol(ctx context.Context, name, fullType string) destCol {
+	col := destCol{Name: name, FullType: fullType, Kind: kindFromDBTypeName(ctx, name, fullType)}
+	if col.Kind == kind.Decimal {
+		col.Precision, col.Scale = decimalSize(fullType)
+	}
+	return col
+}
+
+// baseTypeName returns the base type of the Databricks type dbTypeName, in
+// upper case and without type parameters or arguments. For example, it
+// returns "DECIMAL" for "decimal(5,2)", and "ARRAY" for "array<int>".
+func baseTypeName(dbTypeName string) string {
+	base := strings.ToUpper(strings.TrimSpace(dbTypeName))
+	if i := strings.IndexAny(base, "(<"); i >= 0 {
+		base = strings.TrimSpace(base[:i])
+	}
+	return base
+}
+
+// decimalSize returns the precision and scale of the DECIMAL type
+// fullType, such as "decimal(5,2)". Omitted, the precision is 10 and the
+// scale is 0, as in Databricks.
+func decimalSize(fullType string) (precision, scale int) {
+	precision, scale = 10, 0
+	_, params, ok := strings.Cut(fullType, "(")
+	if !ok {
+		return precision, scale
+	}
+	params, _, _ = strings.Cut(params, ")")
+	p, s, hasScale := strings.Cut(params, ",")
+	if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil {
+		precision = n
+	}
+	if hasScale {
+		if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+			scale = n
+		}
+	}
+	return precision, scale
+}
+
+// destColumns returns the columns of the table tbl of the current schema,
+// in order. The types come from DESCRIBE TABLE, which works in every
+// catalog. The nullability comes from DESCRIBE TABLE EXTENDED ... AS JSON:
+// if that fails, other than for ctx being done, or its output can't be
+// parsed, the nullability is unknown. The server enforces NOT NULL anyway.
+func destColumns(ctx context.Context, db sqlz.DB, tbl string) ([]destCol, error) {
+	tblQuoted := stringz.BacktickQuote(tbl)
+	pairs, err := queryPairs(ctx, db, "DESCRIBE TABLE "+tblQuoted)
+	if err != nil {
+		return nil, err
+	}
+	cols := destColsFromDescribe(ctx, pairs)
+	if len(cols) == 0 {
+		return nil, errz.Errorf("databricks: table {%s} has no columns", tbl)
+	}
+
+	log := lg.FromContext(ctx)
+	js, err := queryString(ctx, db, "DESCRIBE TABLE EXTENDED "+tblQuoted+" AS JSON")
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, errz.Err(ctxErr)
+		}
+		log.Debug("Databricks: destination column nullability unknown", lga.Table, tbl, lga.Err, err)
+		return cols, nil
+	}
+	nullable, err := nullabilityFromJSON(js)
+	if err != nil {
+		log.Warn("Databricks: destination column nullability unknown", lga.Table, tbl, lga.Err, err)
+		return cols, nil
+	}
+	for i := range cols {
+		if n, ok := nullable[cols[i].Name]; ok {
+			cols[i].Nullable, cols[i].HasNullable = n, true
+		}
+	}
+	return cols, nil
+}
+
+// destColsFromDescribe returns the columns that the DESCRIBE TABLE result
+// pairs (column name and type) lists. The column rows end at the first
+// empty name, or name that starts with "#", which starts a section such as
+// "# Partition Information".
+func destColsFromDescribe(ctx context.Context, pairs [][2]string) []destCol {
+	var cols []destCol
+	for _, pair := range pairs {
+		name := pair[0]
+		if name == "" || strings.HasPrefix(name, "#") {
+			break
+		}
+		cols = append(cols, newDestCol(ctx, name, pair[1]))
+	}
+	return cols
+}
+
+// nullabilityFromJSON returns the nullability of each top-level column, by
+// name, in the output js of DESCRIBE TABLE EXTENDED ... AS JSON. A column
+// without a nullable field is omitted.
+func nullabilityFromJSON(js string) (map[string]bool, error) {
+	type column struct {
+		Nullable *bool  `json:"nullable"`
+		Name     string `json:"name"`
+	}
+	var doc struct {
+		Columns []column `json:"columns"`
+	}
+	if err := json.Unmarshal([]byte(js), &doc); err != nil {
+		return nil, errz.Wrap(err, "databricks: parse DESCRIBE TABLE AS JSON")
+	}
+
+	nullable := make(map[string]bool, len(doc.Columns))
+	for _, col := range doc.Columns {
+		if col.Nullable != nil {
+			nullable[col.Name] = *col.Nullable
+		}
+	}
+	return nullable, nil
+}
+
+// selectDestCols returns the columns of all named by names, in the order of
+// names. Names are matched case-insensitively (see
+// driver.ResolveTableColumnsFold).
+func selectDestCols(all []destCol, names []string) ([]destCol, error) {
+	actual := make([]string, len(all))
+	byName := make(map[string]destCol, len(all))
+	for i, col := range all {
+		actual[i] = col.Name
+		byName[col.Name] = col
+	}
+
+	resolved, err := driver.ResolveTableColumnsFold(actual, names)
+	if err != nil {
+		return nil, err
+	}
+	cols := make([]destCol, len(resolved))
+	for i, name := range resolved {
+		cols[i] = byName[name]
+	}
+	return cols, nil
+}
+
+// destMeta returns the record.Meta of cols.
+func destMeta(cols []destCol) record.Meta {
+	meta := make(record.Meta, len(cols))
+	for i, col := range cols {
+		ctd := &record.ColumnTypeData{
+			Name:             col.Name,
+			DatabaseTypeName: baseTypeName(col.FullType),
+			Kind:             col.Kind,
+			Nullable:         col.Nullable,
+			HasNullable:      col.HasNullable,
+		}
+		if col.Kind == kind.Decimal {
+			ctd.Precision, ctd.Scale, ctd.HasPrecisionScale = int64(col.Precision), int64(col.Scale), true
+		}
+		setScanType(ctd, col.Kind)
+		meta[i] = record.NewFieldMeta(ctd, col.Name)
+	}
+	return meta
+}
+
+// bindError is an error from sq's own binding of values to a statement,
+// before the statement is submitted. None of the statement's rows are
+// written. The error never includes a value.
+type bindError struct {
+	msg string
+}
+
+// Error implements error.
+func (e *bindError) Error() string { return e.msg }
+
+// newBindError returns a bindError for column col of type typ, with the
+// problem problem.
+func newBindError(col, typ, problem string) error {
+	return errz.Err(&bindError{msg: fmt.Sprintf("databricks: column {%s} of type {%s}: %s", col, typ, problem)})
+}
+
+// isBindError reports whether err's chain has a bindError.
+func isBindError(err error) bool {
+	var be *bindError
+	return errors.As(err, &be)
+}
+
+// colBind is how a value is bound for a destination column: the column's
+// placeholder in the statement, and the conversion of the value.
+type colBind struct {
+	// conv converts a non-nil value for the placeholder. If nil, the value
+	// is bound as is.
+	conv func(any) (any, error)
+
+	// placeholder is the column's placeholder, such as "?" or
+	// "CAST(? AS DATE)".
+	placeholder string
+}
+
+// convert returns v converted for b. A nil v is always nil, which is NULL.
+func (b colBind) convert(v any) (any, error) {
+	if v == nil || b.conv == nil {
+		return v, nil
+	}
+	return b.conv(v)
+}
+
+// bindPlan is the colBind of each destination column of a statement, in
+// order. See planFor.
+type bindPlan []colBind
+
+// convert returns vals, which holds one or more rows of values for the
+// plan's columns, converted per the plan. vals isn't modified.
+func (p bindPlan) convert(vals []any) ([]any, error) {
+	if len(p) == 0 || len(vals)%len(p) != 0 {
+		return nil, errz.Err(&bindError{msg: fmt.Sprintf(
+			"databricks: %d values don't fill rows of %d columns", len(vals), len(p),
+		)})
+	}
+
+	out := make([]any, len(vals))
+	for i, v := range vals {
+		var err error
+		if out[i], err = p[i%len(p)].convert(v); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// convertSet returns vals, which holds the values of an UPDATE's SET
+// clause, one per the plan's columns, followed by its WHERE clause's args,
+// with the SET values converted per the plan. vals isn't modified.
+func (p bindPlan) convertSet(vals []any) ([]any, error) {
+	if len(vals) < len(p) {
+		return nil, errz.Err(&bindError{msg: fmt.Sprintf(
+			"databricks: %d values for %d columns", len(vals), len(p),
+		)})
+	}
+
+	out := make([]any, len(vals))
+	copy(out, vals)
+	for i, b := range p {
+		var err error
+		if out[i], err = b.convert(out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// planFor returns the bind plan for cols, from each column's native type, so
+// that a value arrives unchanged. Writes to ARRAY, MAP, STRUCT and VARIANT
+// columns are refused, with a bindError naming the column and type.
+func planFor(cols []destCol) (bindPlan, error) {
+	plan := make(bindPlan, len(cols))
+	for i, col := range cols {
+		b, err := bindFor(col)
+		if err != nil {
+			return nil, err
+		}
+		plan[i] = b
+	}
+	return plan, nil
+}
+
+// bindFor returns the colBind for col.
+//
+//   - BINARY: unhex(?), with the value as hex.
+//   - TIMESTAMP_NTZ: CAST(? AS TIMESTAMP_NTZ), with a time.Time as an
+//     offset-free string of its own wall clock.
+//   - TIMESTAMP: ?, with a time.Time in UTC.
+//   - DATE: CAST(? AS DATE), with a time.Time as its own date.
+//   - DECIMAL(p,s): CAST(? AS DECIMAL(p,s)), with a number as its exact
+//     string, checked to fit.
+//   - Other numeric types and BOOLEAN: CAST(? AS type), with the value as is.
+//   - STRING, VARCHAR and CHAR: ?, with a []byte as its string.
+//
+// A string for a DATE or timestamp column goes as is, for the server to
+// parse. A type not listed, such as one the driver doesn't know, gets ?,
+// with the value as is.
+func bindFor(col destCol) (colBind, error) {
+	base := baseTypeName(col.FullType)
+	switch base {
+	case "BINARY":
+		return colBind{placeholder: "unhex(?)", conv: binaryConv(col.Name, base)}, nil
+	case "TIMESTAMP_NTZ":
+		return colBind{placeholder: "CAST(? AS TIMESTAMP_NTZ)", conv: ntzConv}, nil
+	case "TIMESTAMP", "TIMESTAMP_LTZ":
+		return colBind{placeholder: "?", conv: timestampConv}, nil
+	case "DATE":
+		return colBind{placeholder: "CAST(? AS DATE)", conv: dateConv}, nil
+	case "DECIMAL", "DEC", "NUMERIC":
+		typ := fmt.Sprintf("DECIMAL(%d,%d)", col.Precision, col.Scale)
+		return colBind{
+			placeholder: "CAST(? AS " + typ + ")",
+			conv:        decimalConv(col.Name, typ, col.Precision, col.Scale),
+		}, nil
+	case "ARRAY", "MAP", "STRUCT", "VARIANT":
+		return colBind{}, newBindError(col.Name, base,
+			"writing to ARRAY, MAP, STRUCT and VARIANT columns isn't supported")
+	case "TINYINT", "BYTE", "SMALLINT", "SHORT", "INT", "INTEGER", "BIGINT", "LONG",
+		"FLOAT", "REAL", "DOUBLE", "BOOLEAN":
+		return colBind{placeholder: "CAST(? AS " + base + ")"}, nil
+	case "STRING", "VARCHAR", "CHAR":
+		return colBind{placeholder: "?", conv: stringConv}, nil
+	default:
+		return colBind{placeholder: "?"}, nil
+	}
+}
+
+// binaryConv returns the conversion for BINARY column col of type typ: a
+// []byte or string as hex, for unhex. Any other value is an error.
+func binaryConv(col, typ string) func(any) (any, error) {
+	return func(v any) (any, error) {
+		switch v := v.(type) {
+		case []byte:
+			return hex.EncodeToString(v), nil
+		case string:
+			return hex.EncodeToString([]byte(v)), nil
+		default:
+			return nil, newBindError(col, typ, fmt.Sprintf("can't write a value of type {%T}", v))
+		}
+	}
+}
+
+// ntzLayout is the layout of a TIMESTAMP_NTZ value: no offset, and
+// microsecond precision, Databricks' own.
+const ntzLayout = "2006-01-02 15:04:05.999999"
+
+// ntzConv formats a time.Time from its own wall clock, without an offset.
+func ntzConv(v any) (any, error) {
+	if t, ok := v.(time.Time); ok {
+		return t.Format(ntzLayout), nil
+	}
+	return v, nil
+}
+
+// timestampConv returns a time.Time in UTC. The instant is unchanged.
+func timestampConv(v any) (any, error) {
+	if t, ok := v.(time.Time); ok {
+		return t.UTC(), nil
+	}
+	return v, nil
+}
+
+// dateConv formats a time.Time as its own date.
+func dateConv(v any) (any, error) {
+	if t, ok := v.(time.Time); ok {
+		return t.Format(time.DateOnly), nil
+	}
+	return v, nil
+}
+
+// stringConv returns a []byte as its string.
+func stringConv(v any) (any, error) {
+	if b, ok := v.([]byte); ok {
+		return string(b), nil
+	}
+	return v, nil
+}
+
+// decimalConv returns the conversion for DECIMAL column col of type typ,
+// with precision and scale: a number as its exact string, checked to fit
+// typ. A string that isn't a number goes as is, for the server's CAST to
+// reject.
+func decimalConv(col, typ string, precision, scale int) func(any) (any, error) {
+	return func(v any) (any, error) {
+		var (
+			d   decimal.Decimal
+			out string
+		)
+		switch v := v.(type) {
+		case decimal.Decimal:
+			d, out = v, v.String()
+		case int64:
+			d, out = decimal.NewFromInt(v), strconv.FormatInt(v, 10)
+		case float64:
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return nil, newBindError(col, typ, "value isn't a finite number")
+			}
+			out = strconv.FormatFloat(v, 'f', -1, 64)
+			var err error
+			if d, err = decimal.NewFromString(out); err != nil {
+				return nil, newBindError(col, typ, "value isn't a decimal")
+			}
+		case string:
+			parsed, err := decimal.NewFromString(strings.TrimSpace(v))
+			if err != nil {
+				return v, nil //nolint:nilerr // The server's CAST rejects it.
+			}
+			d, out = parsed, v
+		default:
+			return v, nil
+		}
+
+		if !decimalFits(d, precision, scale) {
+			return nil, newBindError(col, typ, "value doesn't fit")
+		}
+		return out, nil
+	}
+}
+
+// decimalFits reports whether d, rounded half up to scale, as Databricks'
+// CAST rounds it, fits DECIMAL(precision,scale): that is, whether its
+// integer part has at most precision-scale digits.
+func decimalFits(d decimal.Decimal, precision, scale int) bool {
+	intPart := d.Round(int32(scale)).Abs().Truncate(0) //nolint:gosec // Scale is at most 38.
+	digits := 0
+	if !intPart.IsZero() {
+		digits = len(intPart.BigInt().String())
+	}
+	return digits <= precision-scale
+}
+
+// placeholderRow returns the parenthesized placeholders of plan, such as
+// "(CAST(? AS INT), ?)".
+func placeholderRow(plan bindPlan) string {
+	phs := make([]string, len(plan))
+	for i, b := range plan {
+		phs[i] = b.placeholder
+	}
+	return "(" + strings.Join(phs, driver.Comma) + ")"
+}
+
+// quotedColNames returns the names of cols, backtick-quoted.
+func quotedColNames(cols []destCol) []string {
+	names := make([]string, len(cols))
+	for i, col := range cols {
+		names[i] = stringz.BacktickQuote(col.Name)
+	}
+	return names
+}
+
+// insertSQL returns the INSERT statement for numRows rows of values for cols
+// of tbl, with the placeholders of plan.
+func insertSQL(tbl string, cols []destCol, plan bindPlan, numRows int) string {
+	rows := make([]string, numRows)
+	row := placeholderRow(plan)
+	for i := range rows {
+		rows[i] = row
+	}
+	return "INSERT INTO " + stringz.BacktickQuote(tbl) + " (" + strings.Join(quotedColNames(cols), driver.Comma) +
+		") VALUES " + strings.Join(rows, driver.Comma)
+}
+
+// updateSQL returns the UPDATE statement that sets cols of tbl, with the
+// placeholders of plan, where where, if not empty.
+func updateSQL(tbl string, cols []destCol, plan bindPlan, where string) string {
+	names := quotedColNames(cols)
+	sets := make([]string, len(cols))
+	for i := range cols {
+		sets[i] = names[i] + " = " + plan[i].placeholder
+	}
+	query := "UPDATE " + stringz.BacktickQuote(tbl) + " SET " + strings.Join(sets, driver.Comma)
+	if where != "" {
+		query += " WHERE " + where
+	}
+	return query
+}
+
+// prepareCols returns the columns of tbl named by colNames, and their bind
+// plan.
+func prepareCols(ctx context.Context, db sqlz.DB, tbl string, colNames []string) ([]destCol, bindPlan, error) {
+	if len(colNames) == 0 {
+		return nil, nil, errz.Errorf("databricks: table {%s}: no columns to write", tbl)
+	}
+	all, err := destColumns(ctx, db, tbl)
+	if err != nil {
+		return nil, nil, err
+	}
+	cols, err := selectDestCols(all, colNames)
+	if err != nil {
+		return nil, nil, err
+	}
+	plan, err := planFor(cols)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cols, plan, nil
+}
+
+// newStmtExecFunc returns a StmtExecFunc that converts its args with conv,
+// and then executes stmt with them. A conversion failure is a bindError,
+// returned before stmt executes.
+func newStmtExecFunc(stmt *sql.Stmt, conv func([]any) ([]any, error)) driver.StmtExecFunc {
+	return func(ctx context.Context, args ...any) (int64, error) {
+		vals, err := conv(args)
+		if err != nil {
+			return 0, err
+		}
+		res, err := stmt.ExecContext(ctx, vals...)
+		if err != nil {
+			return 0, errw(err)
+		}
+		affected, err := res.RowsAffected()
+		return affected, errw(err)
+	}
+}
+
+// mungeFunc returns the InsertMungeFunc for destMeta, the columns of
+// destTbl. It is driver.DefaultInsertMungeFunc without the zero value for
+// NULL: it checks the record's length, and sets an empty string for a column
+// whose kind isn't kind.Text to nil (as CSV represents NULL), but a nil value
+// stays nil, even for a NOT NULL column, whose NOT NULL violation is the
+// server's error.
+func mungeFunc(destTbl string, destMeta record.Meta) driver.InsertMungeFunc {
+	return func(rec record.Record) error {
+		if len(rec) != len(destMeta) {
+			return errz.Errorf("insert record has %d vals but dest table %s has %d cols (%s)",
+				len(rec), destTbl, len(destMeta), strings.Join(destMeta.Names(), driver.Comma))
+		}
+
+		for i := range rec {
+			if destMeta[i].Kind() == kind.Text {
+				continue
+			}
+			switch val := rec[i].(type) {
+			case string:
+				if val == "" {
+					rec[i] = nil
+				}
+			case *string:
+				if val != nil && *val == "" {
+					rec[i] = nil
+				}
+			}
+		}
+		return nil
+	}
+}
+
+// failedStateText is in the text of a databricks-sql-go execution error for
+// a statement that ended in the server's ERROR_STATE.
+var failedStateText = dbsqlerr.ErrUnexpectedOperationState("ERROR_STATE")
+
+// classifyExecErr is the driver's driver.ExecErrClassifier. A failure before
+// submission, or sq's own bindError (from the exec func's value conversion,
+// which runs before the statement executes), is driver.ExecErrLocal. A
+// statement that the server failed, which databricks-sql-go reports as an
+// execution error with a SQLSTATE for a statement in the ERROR_STATE, is
+// driver.ExecErrRejected: a failed Delta write commits nothing. Any other
+// failure, including a cancellation, is driver.ExecErrUnconfirmed.
+func classifyExecErr(err error, submitted bool) driver.ExecErrClass {
+	if !submitted || isBindError(err) {
+		return driver.ExecErrLocal
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return driver.ExecErrUnconfirmed
+	}
+
+	var execErr dbsqlerr.DBExecutionError
+	if errors.As(err, &execErr) && execErr.SqlState() != "" && strings.Contains(execErr.Error(), failedStateText) {
+		return driver.ExecErrRejected
+	}
+	return driver.ExecErrUnconfirmed
+}

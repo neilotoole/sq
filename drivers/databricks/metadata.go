@@ -742,10 +742,7 @@ func semverFromVersion(ver string) (string, error) {
 // "INTERVAL_YEAR_MONTH". An unknown type logs a warning and returns
 // kind.Unknown.
 func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string) kind.Kind {
-	base := strings.ToUpper(strings.TrimSpace(dbTypeName))
-	if i := strings.IndexAny(base, "(<"); i >= 0 {
-		base = strings.TrimSpace(base[:i])
-	}
+	base := baseTypeName(dbTypeName)
 	if strings.HasPrefix(base, "INTERVAL") {
 		base = "INTERVAL"
 	}

@@ -36,8 +36,7 @@ func hasSQLState(err error, state string) bool {
 }
 
 // errUnsupported returns an error, wrapping errors.ErrUnsupported, for an
-// operation that the driver doesn't support. The driver is read-only for now,
-// so this covers every write operation.
+// operation that the driver doesn't support.
 func errUnsupported(op string) error {
 	return errz.Wrapf(errors.ErrUnsupported, "databricks: %s", op)
 }

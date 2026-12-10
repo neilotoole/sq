@@ -108,9 +108,10 @@ func isTimezoneKey(k string) bool { return strings.EqualFold(k, "timezone") }
 
 // buildDSN returns the databricks-sql-go DSN for the sq location loc: loc
 // without its "databricks://" prefix, after validateLocation. Unless loc sets
-// them, the DSN sets enableTelemetry to false and userAgentEntry to "sq". A
-// non-empty catalog or schema overrides the location's own. The returned
-// error never includes any part of the location.
+// them, the DSN sets enableTelemetry to false, userAgentEntry to "sq", and
+// ansi_mode to true, so that a CAST that fails is an error rather than a
+// NULL. A non-empty catalog or schema overrides the location's own. The
+// returned error never includes any part of the location.
 func buildDSN(loc, catalog, schema string) (string, error) {
 	u, q, err := parseLocation(loc, true)
 	if err != nil {
@@ -122,6 +123,9 @@ func buildDSN(loc, catalog, schema string) (string, error) {
 	}
 	if !q.Has("userAgentEntry") {
 		q.Set("userAgentEntry", "sq")
+	}
+	if !q.Has("ansi_mode") {
+		q.Set("ansi_mode", "true")
 	}
 	if catalog != "" {
 		q.Set("catalog", catalog)
