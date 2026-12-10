@@ -5,6 +5,9 @@ package oslock
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -65,18 +68,97 @@ func IsSymlinkOpen(error) bool {
 	return false
 }
 
-// IsBusyOpen reports whether err, from opening a lock file, means that
-// another process holds the file in a way that will soon end. That is
-// ERROR_SHARING_VIOLATION: Go opens files without FILE_SHARE_DELETE, so
-// while a releasing holder removes the lock file, which opens it for
-// deletion, other opens of the file fail with a sharing violation.
-// ERROR_ACCESS_DENIED is not included, although opening a file that is
-// pending deletion also fails with it: that happens where deletion isn't
-// immediate (FAT, many SMB shares, older Windows) and another program, such
-// as a virus scanner, has the file open. It's indistinguishable from a real
-// permission error, so Lock fails rather than retrying until the timeout.
-func IsBusyOpen(err error) bool {
-	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+// IsBusyOpen reports whether err, from opening the lock file at path, means
+// that another process holds the file in a way that will soon end: a
+// releasing holder is removing it.
+//
+// Go opens files without FILE_SHARE_DELETE, so while the remover has the
+// file open for deletion, other opens fail with ERROR_SHARING_VIOLATION.
+// Once it's marked for deletion, and until the remover's handle closes, the
+// file is pending deletion, and opens fail with STATUS_DELETE_PENDING, which
+// Win32 reports as ERROR_ACCESS_DENIED. That window is short, but processes
+// contending for one lock hit it, even on a local NTFS volume (#1739).
+//
+// A real permission error, such as a read-only lock file, is also
+// ERROR_ACCESS_DENIED, and Lock must report it rather than retry until the
+// timeout. So, for ERROR_ACCESS_DENIED, IsBusyOpen opens path again with
+// NtCreateFile, which reports the NTSTATUS. By then the removal has usually
+// finished.
+func IsBusyOpen(path string, err error) bool {
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return true
+	}
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return false
+	}
+	return isRemovalStatus(probeOpen(path))
+}
+
+// isRemovalStatus reports whether st, the result of probeOpen on a lock file
+// whose open failed with ERROR_ACCESS_DENIED, shows that the failure was the
+// file being removed: it's still pending deletion, it's gone, or it was
+// replaced by a file that opens. Any other status, such as
+// STATUS_ACCESS_DENIED, means the failure was real.
+func isRemovalStatus(st error) bool {
+	switch {
+	case st == nil,
+		errors.Is(st, windows.STATUS_DELETE_PENDING),
+		errors.Is(st, windows.STATUS_SHARING_VIOLATION),
+		errors.Is(st, windows.STATUS_OBJECT_NAME_NOT_FOUND),
+		errors.Is(st, windows.STATUS_OBJECT_PATH_NOT_FOUND):
+		return true
+	default:
+		return false
+	}
+}
+
+// probeOpen opens the existing file at path as os.OpenFile opens a lock file
+// for reading and writing, closes it, and returns the NTSTATUS, or nil on
+// success. It opens only a non-directory file, so a dir at path fails with
+// STATUS_FILE_IS_A_DIRECTORY.
+func probeOpen(path string) error {
+	nt, err := ntPath(path)
+	if err != nil {
+		return err
+	}
+	name, err := windows.NewNTUnicodeString(nt)
+	if err != nil {
+		return err
+	}
+	oa := &windows.OBJECT_ATTRIBUTES{ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE}
+	oa.Length = uint32(unsafe.Sizeof(*oa))
+	var (
+		h    windows.Handle
+		iosb windows.IO_STATUS_BLOCK
+	)
+	err = windows.NtCreateFile(&h,
+		windows.GENERIC_READ|windows.GENERIC_WRITE|windows.SYNCHRONIZE,
+		oa, &iosb, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+		windows.FILE_OPEN,
+		windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_NON_DIRECTORY_FILE,
+		0, 0)
+	if err != nil {
+		return err
+	}
+	_ = windows.CloseHandle(h)
+	return nil
+}
+
+// ntPath returns the NT path of path, which NtCreateFile takes: \??\C:\x
+// for C:\x, and \??\UNC\server\share\x for \\server\share\x.
+func ntPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if rest, ok := strings.CutPrefix(abs, `\\?\`); ok {
+		return `\??\` + rest, nil
+	}
+	if rest, ok := strings.CutPrefix(abs, `\\`); ok {
+		return `\??\UNC\` + rest, nil
+	}
+	return `\??\` + abs, nil
 }
 
 // Unlock releases the lock on f taken by TryLock.
