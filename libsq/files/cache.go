@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -325,6 +326,10 @@ func (fs *Files) sourceHash(src *source.Source) string {
 	return sum
 }
 
+// cacheLockName is the name of the lock file in a cache dir. See
+// cacheLockFor and clearDirLocked.
+const cacheLockName = "pid.lock"
+
 // cacheLockFor returns the lock file for src's cache.
 func (fs *Files) cacheLockFor(src *source.Source) (lockfile.Lockfile, error) {
 	cacheDir, err := fs.CacheDirFor(src)
@@ -332,7 +337,7 @@ func (fs *Files) cacheLockFor(src *source.Source) (lockfile.Lockfile, error) {
 		return "", errz.Wrapf(err, "cache lock for %s", src.Handle)
 	}
 
-	lf, err := lockfile.New(filepath.Join(cacheDir, "pid.lock"))
+	lf, err := lockfile.New(filepath.Join(cacheDir, cacheLockName))
 	if err != nil {
 		return "", errz.Wrapf(err, "cache lock for %s", src.Handle)
 	}
@@ -377,8 +382,10 @@ func lockAcquire(ctx context.Context, lock lockfile.Lockfile, label string) (unl
 	}, nil
 }
 
-// CacheClearAll clears the entire cache dir.
-// Note that this operation is distinct from Files.doCacheSweep.
+// CacheClearAll clears the entire cache dir. The cache lock of each dir in
+// the cache is acquired (honoring [OptCacheLockTimeout]) before that dir is
+// cleared, so a concurrent ingest is not disrupted. Note that this operation
+// is distinct from Files.doCacheSweep.
 func (fs *Files) CacheClearAll(ctx context.Context) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -462,7 +469,7 @@ func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, co
 		// the ingest, and must not have the cache yanked out from under
 		// it mid-write.
 		leafDir := filepath.Join(handleDir, entry.Name())
-		lock, lockErr := lockfile.New(filepath.Join(leafDir, "pid.lock"))
+		lock, lockErr := lockfile.New(filepath.Join(leafDir, cacheLockName))
 		if lockErr != nil {
 			return errz.Wrapf(lockErr, "%s: clear cache", handle)
 		}
@@ -525,7 +532,7 @@ func clearCacheDirContents(cacheDir string, clearDownloads bool, handle string) 
 
 	for _, entry := range entries {
 		switch entry.Name() {
-		case "pid.lock":
+		case cacheLockName:
 			continue
 		case "download":
 			if !clearDownloads {
@@ -541,12 +548,19 @@ func clearCacheDirContents(cacheDir string, clearDownloads bool, handle string) 
 	return nil
 }
 
-// relocateDirPrefix is the name prefix for the temporary dir that
-// doCacheClearAll moves the cache dir to before deleting it. It is
-// sq-specific because the dir is created in the shared user-cache root, and
-// the self-healing cleanup must only remove dirs that sq itself created.
+// relocateDirPrefix is the name prefix of the temporary dir that older sq
+// versions moved the cache dir to before deleting it. Such a
+// dir is left behind if its deletion failed (e.g. a file was still open).
+// doCacheClearAll still removes these leftovers. The prefix is sq-specific
+// because the dirs sit in the shared user-cache root, where sq must only
+// remove dirs that it created itself.
 const relocateDirPrefix = "sq_dead_cache_"
 
+// doCacheClearAll clears the contents of the cache dir, leaving the cache dir
+// itself in place. Every dir in the cache is cleared under its own cache lock
+// (see clearDirLocked), so the clear waits for an ingest in progress in
+// another sq process, honoring [OptCacheLockTimeout], rather than deleting the
+// cache out from under it.
 func (fs *Files) doCacheClearAll(ctx context.Context) error {
 	log := lg.FromContext(ctx).With(lga.Dir, fs.cacheDir)
 	log.Debug("Clearing cache dir")
@@ -555,53 +569,95 @@ func (fs *Files) doCacheClearAll(ctx context.Context) error {
 		return nil
 	}
 
-	// Instead of directly deleting the existing cache dir, we first move it
-	// aside, then delete it. This should help with the situation where
-	// another sq instance holds a cache lock in the cache dir.
-	//
-	// The relocation target is a sibling of the cache dir (same parent, hence
-	// same filesystem) rather than the global temp dir: os.Rename can't move
-	// across filesystems (EXDEV), and the cache dir and os.TempDir are
-	// routinely on different mounts (e.g. ~/.cache vs a tmpfs /tmp).
-	parent := filepath.Dir(fs.cacheDir)
-	if err := ioz.RequireDir(parent); err != nil {
-		return errz.Wrap(err, "cache clear")
+	removeStrayRelocatedDirs(log, filepath.Dir(fs.cacheDir))
+
+	if err := clearDirLocked(ctx, fs.cacheDir, fs.cacheDir); err != nil {
+		return err
 	}
 
-	// Best-effort: remove leftover relocated cache dirs from previous clears
-	// whose deletion failed (e.g. a file was still open). They are siblings of
-	// the cache dir, so doCacheSweep doesn't reach them; cleaning them here
-	// makes repeated clears self-healing rather than accumulating cruft.
-	//
-	// We match by name prefix via os.ReadDir rather than filepath.Glob:
-	// filepath.Glob would misinterpret glob metacharacters in the parent path
-	// (e.g. '[' in a home dir name) and could match non-directories. The prefix
-	// is sq-specific (relocateDirPrefix) because parent is the shared user-cache
-	// root: we must only remove dirs that sq itself created.
-	if entries, rdErr := os.ReadDir(parent); rdErr == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), relocateDirPrefix) {
-				continue
-			}
-			stray := filepath.Join(parent, entry.Name())
-			if err := os.RemoveAll(stray); err != nil {
-				log.Warn("Could not remove stray relocated cache dir", lga.Path, stray, lga.Err, err)
-			}
+	log.Info("Cleared cache dir")
+	return nil
+}
+
+// removeStrayRelocatedDirs makes a best-effort attempt to remove the dirs in
+// parent, the cache dir's parent, that older sq versions left behind (see
+// relocateDirPrefix). They are siblings of the cache dir, so doCacheSweep
+// doesn't reach them.
+//
+// The dirs are matched by name prefix via os.ReadDir rather than
+// filepath.Glob: filepath.Glob would misinterpret glob metacharacters in
+// parent (e.g. '[' in a home dir name) and could match non-directories.
+func removeStrayRelocatedDirs(log *slog.Logger, parent string) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), relocateDirPrefix) {
+			continue
+		}
+		stray := filepath.Join(parent, entry.Name())
+		if err = os.RemoveAll(stray); err != nil {
+			log.Warn("Could not remove stray relocated cache dir", lga.Path, stray, lga.Err, err)
 		}
 	}
+}
 
-	relocateDir := filepath.Join(parent, relocateDirPrefix+stringz.Uniq8())
-	if err := os.Rename(fs.cacheDir, relocateDir); err != nil {
-		return errz.Wrap(err, "cache clear: relocate")
+// clearDirLocked removes the contents of dir, which is cacheDir or a dir
+// below it, while holding dir's cache lock (dir/pid.lock). Each subdir is
+// cleared the same way, under its own lock, and then removed.
+//
+// An ingest holds the lock of its source's cache dir (see CacheDirFor) for
+// the whole ingest, so taking the lock of every dir before deleting anything
+// in it means that no ingest's cache is deleted while the ingest is in
+// progress, without having to tell a source's cache dir apart from the dirs
+// above it. The locks of dir's ancestors stay held while dir is cleared.
+//
+// Nothing is removed with os.RemoveAll: that would also unlink a lock file
+// held by another process, letting a third process create and lock a new
+// lock file at the same path. Dirs are removed with os.Remove, which fails,
+// harmlessly, if an ingest has since created a cache dir in the dir. The lock
+// file itself is removed when the lock is released.
+func clearDirLocked(ctx context.Context, cacheDir, dir string) error {
+	label := "cache"
+	if rel, err := filepath.Rel(cacheDir, dir); err == nil && rel != "." {
+		label = filepath.ToSlash(rel)
 	}
 
-	if err := os.RemoveAll(relocateDir); err != nil {
-		log.Warn("Could not delete relocated cache dir", lga.Path, relocateDir, lga.Err, err)
+	lock, err := lockfile.New(filepath.Join(dir, cacheLockName))
+	if err != nil {
+		return errz.Wrapf(err, "%s: clear cache", label)
 	}
 
-	// Recreate the cache dir.
-	if err := ioz.RequireDir(fs.cacheDir); err != nil {
-		return errz.Wrap(err, "cache clear")
+	unlock, err := lockAcquire(ctx, lock, label)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return errz.Wrapf(err, "%s: clear cache", label)
+	}
+
+	for _, entry := range entries {
+		fp := filepath.Join(dir, entry.Name())
+		switch {
+		case entry.Name() == cacheLockName:
+			continue
+		case entry.IsDir():
+			// entry.IsDir is false for a symlink, so a symlink is never
+			// followed: it is removed like a file, below.
+			if err = clearDirLocked(ctx, cacheDir, fp); err != nil {
+				return err
+			}
+			_ = os.Remove(fp)
+		default:
+			if err = os.Remove(fp); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return errz.Wrapf(err, "%s: clear cache", label)
+			}
+		}
 	}
 
 	return nil

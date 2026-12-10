@@ -370,6 +370,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) and then failed with
   `locked by other process`. The operating system now releases a lock when the process holding it
   exits.
+- [#1691]: `sq cache clear` with no handle deleted the whole ingest cache even while another `sq`
+  process was ingesting a source into it, and a third process could then ingest the same source
+  at the same time as the second. It now waits for an ingest in progress, up to
+  [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout), and fails if the ingest
+  doesn't finish in time, as `sq cache clear @handle` already did.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2265,6 +2270,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1686]: https://github.com/neilotoole/sq/issues/1686
+[#1691]: https://github.com/neilotoole/sq/issues/1691
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

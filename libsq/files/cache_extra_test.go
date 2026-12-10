@@ -139,18 +139,17 @@ func TestFiles_CacheClearAll(t *testing.T) {
 
 	require.NoError(t, fs.CacheClearAll(ctx))
 	require.False(t, ioz.FileAccessible(cacheDB))
-	require.True(t, ioz.DirExists(fs.CacheDir()), "cache dir should be recreated")
+	require.True(t, ioz.DirExists(fs.CacheDir()), "cache dir should be kept")
 }
 
 // TestFiles_CacheClearAll_TempDirUnusable verifies that CacheClearAll does not
-// depend on the global temp dir (DefaultTempDir) being usable. The clear
-// relocates the cache dir before deleting it; that relocation must happen
-// within the cache dir's own filesystem, not via os.TempDir, otherwise it
-// fails with EXDEV when the cache and temp dirs are on different filesystems.
+// depend on the global temp dir (DefaultTempDir) being usable. An older
+// implementation moved the cache dir into the temp dir before deleting it,
+// which fails with EXDEV when the cache and temp dirs are on different
+// filesystems.
 //
 // The cross-filesystem condition is simulated by pointing TMPDIR at a regular
-// file, which makes DefaultTempDir() impossible to create: the old
-// implementation relocated there and failed.
+// file, which makes DefaultTempDir() impossible to create.
 func TestFiles_CacheClearAll_TempDirUnusable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 
@@ -160,7 +159,7 @@ func TestFiles_CacheClearAll_TempDirUnusable(t *testing.T) {
 	tmpDir := filepath.Join(work, "ftmp")
 	require.NoError(t, os.MkdirAll(cacheDir, 0o700))
 	require.NoError(t, os.MkdirAll(tmpDir, 0o700))
-	// Populate the cache dir so the relocate-then-delete path runs.
+	// Populate the cache dir so that the clear has something to delete.
 	require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "stale"), []byte("x"), 0o600))
 
 	// Point TMPDIR at a regular file so DefaultTempDir() (os.TempDir()/sq)
@@ -188,7 +187,7 @@ func TestFiles_CacheClearAll_TempDirUnusable(t *testing.T) {
 
 	require.NoError(t, fs.CacheClearAll(ctx),
 		"CacheClearAll must not depend on the global temp dir")
-	require.True(t, ioz.DirExists(cacheDir), "cache dir recreated")
+	require.True(t, ioz.DirExists(cacheDir), "cache dir kept")
 	entries, err := os.ReadDir(cacheDir)
 	require.NoError(t, err)
 	require.Empty(t, entries, "cache dir emptied")
@@ -521,7 +520,7 @@ func TestFiles_CachedBackingSourceFor_SrcFileGone(t *testing.T) {
 }
 
 // TestFiles_DoCacheClearAll_WithFiles exercises doCacheClearAll when the cache
-// dir actually contains files: the rename-to-temp + RemoveAll + recreate path.
+// dir actually contains files.
 func TestFiles_DoCacheClearAll_WithFiles(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
@@ -534,8 +533,8 @@ func TestFiles_DoCacheClearAll_WithFiles(t *testing.T) {
 
 	require.NoError(t, fs.CacheClearAll(ctx))
 
-	// The cache dir is recreated and empty afterward.
-	require.True(t, ioz.DirExists(fs.CacheDir()), "cache dir recreated")
+	// The cache dir is kept, and is empty afterward.
+	require.True(t, ioz.DirExists(fs.CacheDir()), "cache dir kept")
 	entries, err := os.ReadDir(fs.CacheDir())
 	require.NoError(t, err)
 	require.Empty(t, entries, "cache dir empty after clear")
