@@ -114,9 +114,10 @@ stderr as `{"error": "..."}`.
 
 `sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
 SQLite or DuckDB file).
-Detection fails on a CSV or TSV with only one or two columns; name the driver with
-`--ingest.driver`. `sq` detects a header row only when the first row's value types differ from the
-rows below (UUIDs count as text), so add `--ingest.header` when every column is text:
+Detection can fail, or pick the wrong format, on a CSV or TSV with only one or two columns; name the
+driver with `--ingest.driver`. `sq` detects a header row only when the first row's value types
+differ from the rows below (UUIDs count as text), so add `--ingest.header` when every column is
+text:
 
 ```shell
 cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'
