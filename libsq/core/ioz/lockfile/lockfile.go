@@ -95,15 +95,18 @@ func New(fp string) (Lockfile, error) {
 }
 
 // Lock acquires the lock exclusive, retrying if necessary, until the timeout
-// expires. If timeout is zero, retry will not occur. On success, nil is
+// expires. If timeout is zero, Lock makes one attempt, without backoff: if
+// another process holds the lock, Lock fails at once. An attempt can still
+// start over a bounded number of times, such as after an open that failed
+// while another process was removing the lock file. On success, nil is
 // returned. An error is returned if the lock cannot be acquired for any reason.
 func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 	return l.lock(ctx, timeout, false)
 }
 
 // RLock acquires the lock shared, retrying if necessary, until the timeout
-// expires. If timeout is zero, retry will not occur. On success, nil is
-// returned. An error is returned if the lock cannot be acquired for any reason.
+// expires. A zero timeout works as for Lock. On success, nil is returned.
+// An error is returned if the lock cannot be acquired for any reason.
 func (l Lockfile) RLock(ctx context.Context, timeout time.Duration) error {
 	return l.lock(ctx, timeout, true)
 }
@@ -316,12 +319,13 @@ func (l Lockfile) tryLock(shared bool) error {
 }
 
 // maxAcquireRestarts bounds how many times acquire starts over: after
-// locking a file that another process had already removed, after finding
+// locking a file that another process had already removed, after an open
+// that failed while another process was removing the file, after finding
 // the lock file's dir removed, or after a stale NFS file handle. If any
-// pass found the lock file replaced, other processes are taking and
-// releasing the lock, so acquire reports it as busy and Lock retries; a
-// condition that persists then surfaces on a later attempt. Otherwise the
-// condition isn't going away, and acquire returns it.
+// pass found the lock file replaced or being removed, other processes are
+// taking and releasing the lock, so acquire reports it as busy and Lock
+// retries; a condition that persists then surfaces on a later attempt.
+// Otherwise the condition isn't going away, and acquire returns it.
 const maxAcquireRestarts = 10
 
 // afterOpenHook, if non-nil, is called by acquire between opening the lock
@@ -391,8 +395,8 @@ func acquire(path string, shared bool) (*os.File, error) {
 	}
 
 	// restartErr is why the last pass started over. replaced records
-	// whether any pass found the lock file replaced, meaning other processes
-	// are taking and releasing the lock.
+	// whether any pass found the lock file replaced or being removed,
+	// meaning other processes are taking and releasing the lock.
 	var (
 		restartErr error
 		replaced   bool
@@ -414,6 +418,16 @@ func acquire(path string, shared bool) (*os.File, error) {
 				return nil, errz.Err(err)
 			case oslock.IsBusyOpen(err):
 				return nil, errz.Err(oslock.ErrBusy)
+			case oslock.IsRemovedOpen(path, err):
+				// A releasing holder is removing the lock file, which
+				// takes moments. Start over rather than report the lock
+				// as busy: on Windows, IsRemovedOpen may have created the
+				// file, and the next pass most likely locks it, rather
+				// than leave it behind unowned when Lock, with a zero
+				// timeout, gives up.
+				replaced = true
+				restartErr = oslock.ErrBusy
+				continue
 			case errors.Is(err, os.ErrNotExist):
 				// The lock file's dir was removed after Lock created it,
 				// as sq cache clear does to a cache leaf after releasing

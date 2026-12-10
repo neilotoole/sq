@@ -62,6 +62,13 @@ func IsBusyOpen(error) bool {
 	return false
 }
 
+// IsRemovedOpen reports whether err, from opening the lock file at path,
+// means that the open failed because another process was removing the file.
+// It's always false on this platform.
+func IsRemovedOpen(string, error) bool {
+	return false
+}
+
 // Unlock returns errors.ErrUnsupported.
 func Unlock(*os.File) error {
 	return errz.Err(errors.ErrUnsupported)

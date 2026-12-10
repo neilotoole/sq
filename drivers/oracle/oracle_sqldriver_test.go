@@ -1,6 +1,7 @@
 package oracle_test
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"testing"
@@ -236,6 +237,87 @@ func TestDriver_Schemas(t *testing.T) {
 		}
 	}
 	require.True(t, found, "ListSchemaMetadata includes SAKILA")
+}
+
+// TestDriver_Catalogs verifies that the catalog (DB_NAME) is reported the same
+// way by CurrentCatalog, ListCatalogs, CatalogExists, ListSchemaMetadata and
+// SourceMetadata. See https://github.com/neilotoole/sq/issues/1736.
+func TestDriver_Catalogs(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+	th, s := requireOracle(t)
+
+	gotCatalog, err := s.drvr.CurrentCatalog(th.Context, s.db)
+	require.NoError(t, err)
+	require.Equal(t, "SAKILA", gotCatalog)
+
+	gotCatalogs, err := s.drvr.ListCatalogs(th.Context, s.db)
+	require.NoError(t, err)
+	require.Equal(t, []string{gotCatalog}, gotCatalogs)
+
+	for _, name := range []string{gotCatalog, strings.ToLower(gotCatalog)} {
+		exists, err := s.drvr.CatalogExists(th.Context, s.db, name)
+		require.NoError(t, err)
+		require.True(t, exists, "CatalogExists(%q)", name)
+	}
+	for _, name := range []string{"", "no_such_catalog_xyz"} {
+		exists, err := s.drvr.CatalogExists(th.Context, s.db, name)
+		require.NoError(t, err)
+		require.False(t, exists, "CatalogExists(%q)", name)
+	}
+
+	schemas, err := s.drvr.ListSchemaMetadata(th.Context, s.db)
+	require.NoError(t, err)
+	require.NotEmpty(t, schemas)
+	for _, md := range schemas {
+		require.Equal(t, gotCatalog, md.Catalog, "schema %s", md.Name)
+	}
+
+	srcMeta, err := th.Open(s.src).SourceMetadata(th.Context, true)
+	require.NoError(t, err)
+	require.Equal(t, gotCatalog, srcMeta.Catalog)
+}
+
+// TestDriver_Catalogs_IndependentOfSchema verifies that the catalog doesn't
+// follow the session's current schema. The Sakila fixture names its schema,
+// its PDB and its service SAKILA, so TestDriver_Catalogs alone can't tell
+// DB_NAME from CURRENT_SCHEMA. Here the session switches to the PDBADMIN
+// schema, on a dedicated connection that is reset before it returns to the
+// pool.
+func TestDriver_Catalogs_IndependentOfSchema(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+	th, s := requireOracle(t)
+	ctx := th.Context
+
+	conn, err := s.db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = conn.ExecContext(context.Background(), `ALTER SESSION SET CURRENT_SCHEMA = SAKILA`)
+		_ = conn.Close()
+	})
+
+	_, err = conn.ExecContext(ctx, `ALTER SESSION SET CURRENT_SCHEMA = PDBADMIN`)
+	require.NoError(t, err)
+
+	gotSchema, err := s.drvr.CurrentSchema(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, "PDBADMIN", gotSchema)
+
+	gotCatalog, err := s.drvr.CurrentCatalog(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, "SAKILA", gotCatalog)
+
+	gotCatalogs, err := s.drvr.ListCatalogs(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, []string{"SAKILA"}, gotCatalogs)
+
+	schemas, err := s.drvr.ListSchemaMetadata(ctx, conn)
+	require.NoError(t, err)
+	require.NotEmpty(t, schemas)
+	for _, md := range schemas {
+		require.Equal(t, "SAKILA", md.Catalog, "schema %s", md.Name)
+	}
 }
 
 // TestDriver_DropTable_IfExists covers the ifExists=true path against a

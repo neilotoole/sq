@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/sqlserver"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -64,12 +65,22 @@ var msConfig = typetest.Config{
 	Cases:         msTypeCases,
 	CheckSettings: checkMSSettings,
 	Literal:       msLiteral,
+	Rebuild:       msRebuild,
 }
 
-// msTypeCases are the SQL Server column-type cases. Types that declare a
-// default precision (datetime2(7), time(7), datetimeoffset(7), float(53))
-// include it in column_type. ROWVERSION isn't here: see
-// TestColumnTypes_ROWVERSION.
+// msRebuild is SQL Server's rule for rebuilding a column_type from its type
+// fields. It's the driver's own formatter, checked against the column_type
+// each case writes out.
+func msRebuild(f typetest.TypeFields) string {
+	return sqlserver.FormatColumnType(f.BaseType, f.TypeSchema, f.TypeParams)
+}
+
+// msTypeCases are the SQL Server column-type cases. A type that takes a
+// parameter reports the value the catalog stores, including a default the
+// engine filled in: DATETIME2 is datetime2(7), with datetime_precision 7. A
+// type whose precision is fixed, such as int, datetime or float, reports
+// none, although the catalog has a value for it (#1365). ROWVERSION isn't
+// here: see TestColumnTypes_ROWVERSION.
 var msTypeCases = []typetest.Case{
 	typetest.NewCase("bit", "BIT", fixt.BoolZ, fixt.Bool, "bit", "bit", kind.Bool).
 		WithWantDefault("((1))"),
@@ -84,16 +95,20 @@ var msTypeCases = []typetest.Case{
 
 	// DECIMAL is DECIMAL(18,0): SQL Server rounds 77.77 to 78.
 	typetest.NewCase("decimal", "DECIMAL", fixt.DecimalZ, fixt.Decimal, "decimal", "decimal(18,0)", kind.Decimal).
+		WithWantTypeParams(msPrecScale(18, 0)).
 		WithWantVal(decimal.New(78, 0)).
 		WithWantDefault("((77.77))"),
 	typetest.NewCase("decimal_5_2", "DECIMAL(5,2)", fixt.DecimalZ, msDecimal5_2Max, "decimal", "decimal(5,2)",
 		kind.Decimal).
+		WithWantTypeParams(msPrecScale(5, 2)).
 		WithWantZero(decimal.New(0, -2)).
 		WithWantDefault("((999.99))"),
 	typetest.NewCase("decimal_10", "DECIMAL(10)", fixt.DecimalZ, msDecimal10Max, "decimal", "decimal(10,0)",
 		kind.Decimal).
+		WithWantTypeParams(msPrecScale(10, 0)).
 		WithWantDefault("((9999999999.))"),
 	typetest.NewCase("numeric", "NUMERIC", fixt.DecimalZ, fixt.Decimal, "numeric", "numeric(18,0)", kind.Decimal).
+		WithWantTypeParams(msPrecScale(18, 0)).
 		WithWantVal(decimal.New(78, 0)).
 		WithWantDefault("((77.77))"),
 
@@ -108,7 +123,7 @@ var msTypeCases = []typetest.Case{
 		WithWantVal(decimal.New(777700, -4)).
 		WithWantDefault("((77.77))"),
 
-	typetest.NewCase("float", "FLOAT", fixt.FloatZ, fixt.Float, "float", "float(53)", kind.Float).
+	typetest.NewCase("float", "FLOAT", fixt.FloatZ, fixt.Float, "float", "float", kind.Float).
 		WithWantDefault("((7.7))"),
 
 	// FLOAT(24) is REAL, which is single precision.
@@ -126,9 +141,11 @@ var msTypeCases = []typetest.Case{
 		WithWantDefault("('2017-07-07T07:07:07')"),
 	typetest.NewCase("datetime2", "DATETIME2", fixt.DatetimeZ, fixt.Datetime, "datetime2", "datetime2(7)",
 		kind.Datetime).
+		WithWantTypeParams(msDatetimePrec(7)).
 		WithWantDefault("('2017-07-07T07:07:07')"),
 	typetest.NewCase("datetime2_3", "DATETIME2(3)", fixt.DatetimeZ, msDatetimeMillis, "datetime2", "datetime2(3)",
 		kind.Datetime).
+		WithWantTypeParams(msDatetimePrec(3)).
 		WithWantDefault("('2017-07-07T07:07:07.123')"),
 
 	// SMALLDATETIME has minute precision: 07:07:07 is stored as 07:07:00.
@@ -140,41 +157,50 @@ var msTypeCases = []typetest.Case{
 	// DATETIMEOFFSET values come back in a fixed zone with no name.
 	typetest.NewCase("datetimeoffset", "DATETIMEOFFSET", fixt.DatetimeZ, fixt.Datetime, "datetimeoffset",
 		"datetimeoffset(7)", kind.Datetime).
+		WithWantTypeParams(msDatetimePrec(7)).
 		WithWantZero(fixt.DatetimeZ.In(time.FixedZone("", 0))).
 		WithWantVal(fixt.Datetime.In(time.FixedZone("", 0))).
 		WithWantDefault("('2017-07-07T07:07:07+00:00')"),
 
 	// TIME values come back as a time.Time on 0001-01-01.
 	typetest.NewCase("time", "TIME", fixt.TimeOfDayZ, fixt.TimeOfDay, "time", "time(7)", kind.Time).
+		WithWantTypeParams(msDatetimePrec(7)).
 		WithWantZero(typetest.TimeOfDay(0, 0, 0, 0)).
 		WithWantVal(typetest.TimeOfDay(7, 7, 7, 0)).
 		WithWantDefault("(N'07:07:07')"),
 	typetest.NewCase("time_3", "TIME(3)", fixt.TimeOfDayZ, "12:34:56.789", "time", "time(3)", kind.Time).
+		WithWantTypeParams(msDatetimePrec(3)).
 		WithWantZero(typetest.TimeOfDay(0, 0, 0, 0)).
 		WithWantVal(typetest.TimeOfDay(12, 34, 56, 789000000)).
 		WithWantDefault("(N'12:34:56.789')"),
 
 	// CHAR and NCHAR pad values to their length with spaces.
 	typetest.NewCase("char_255", "CHAR(255)", fixt.TextZ, fixt.Text, "char", "char(255)", kind.Text).
+		WithWantTypeParams(msLength(255)).
 		WithWantZero(typetest.SpacePadded(fixt.TextZ, msFixedLen)).
 		WithWantVal(typetest.SpacePadded(fixt.Text, msFixedLen)).
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("varchar_16", "VARCHAR(16)", fixt.TextZ, "0123456789abcdef", "varchar", "varchar(16)",
 		kind.Text).
+		WithWantTypeParams(msLength(16)).
 		WithWantDefault("(N'0123456789abcdef')"),
 	typetest.NewCase("varchar_max", "VARCHAR(MAX)", fixt.TextZ, fixt.Text, "varchar", "varchar(max)", kind.Text).
+		WithWantTypeParams(msLengthMax).
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("text", "TEXT", fixt.TextZ, fixt.Text, "text", "text", kind.Text).
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("nchar_255", "NCHAR(255)", fixt.TextZ, fixt.Text, "nchar", "nchar(255)", kind.Text).
+		WithWantTypeParams(msLength(255)).
 		WithWantZero(typetest.SpacePadded(fixt.TextZ, msFixedLen)).
 		WithWantVal(typetest.SpacePadded(fixt.Text, msFixedLen)).
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("nvarchar_255", "NVARCHAR(255)", fixt.TextZ, fixt.Text, "nvarchar", "nvarchar(255)",
 		kind.Text).
+		WithWantTypeParams(msLength(255)).
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("nvarchar_max", "NVARCHAR(MAX)", fixt.TextZ, fixt.Text, "nvarchar", "nvarchar(max)",
 		kind.Text).
+		WithWantTypeParams(msLengthMax).
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("ntext", "NTEXT", fixt.TextZ, fixt.Text, "ntext", "ntext", kind.Text).
 		WithWantDefault("(N'seven')"),
@@ -184,16 +210,19 @@ var msTypeCases = []typetest.Case{
 	// Test_MSSQLDB_DriverIssue196. BINARY also pads values to its length
 	// with zero bytes.
 	typetest.NewCase("binary_255", "BINARY(255)", fixt.BytesZ, fixt.Bytes, "binary", "binary(255)", kind.Bytes).
+		WithWantTypeParams(msLength(255)).
 		WithNullInput([]byte(nil)).
 		WithWantZero(typetest.ZeroPadded(fixt.BytesZ, msFixedLen)).
 		WithWantVal(typetest.ZeroPadded(fixt.Bytes, msFixedLen)).
 		WithWantDefault("(0x736576656E)"),
 	typetest.NewCase("varbinary_255", "VARBINARY(255)", fixt.BytesZ, fixt.Bytes, "varbinary", "varbinary(255)",
 		kind.Bytes).
+		WithWantTypeParams(msLength(255)).
 		WithNullInput([]byte(nil)).
 		WithWantDefault("(0x736576656E)"),
 	typetest.NewCase("varbinary_max", "VARBINARY(MAX)", fixt.BytesZ, fixt.Bytes, "varbinary", "varbinary(max)",
 		kind.Bytes).
+		WithWantTypeParams(msLengthMax).
 		WithNullInput([]byte(nil)).
 		WithWantDefault("(0x736576656E)"),
 	typetest.NewCase("image", "IMAGE", fixt.BytesZ, fixt.Bytes, "image", "image", kind.Bytes).
@@ -248,12 +277,15 @@ var msTypeCases = []typetest.Case{
 		WithWantDefault("(getdate())"),
 	typetest.NewExprCase("expr_sysdatetime", "DATETIME2", "SYSDATETIME()", typetest.NotNullOf[time.Time](),
 		"datetime2", "datetime2(7)", kind.Datetime).
+		WithWantTypeParams(msDatetimePrec(7)).
 		WithWantDefault("(sysdatetime())"),
 	typetest.NewExprCase("expr_sysutcdatetime", "DATETIME2", "SYSUTCDATETIME()", typetest.NotNullOf[time.Time](),
 		"datetime2", "datetime2(7)", kind.Datetime).
+		WithWantTypeParams(msDatetimePrec(7)).
 		WithWantDefault("(sysutcdatetime())"),
 	typetest.NewExprCase("expr_sysdatetimeoffset", "DATETIMEOFFSET", "SYSDATETIMEOFFSET()",
 		typetest.NotNullOf[time.Time](), "datetimeoffset", "datetimeoffset(7)", kind.Datetime).
+		WithWantTypeParams(msDatetimePrec(7)).
 		WithWantDefault("(sysdatetimeoffset())"),
 	typetest.NewExprCase("expr_cast_getdate_date", "DATE", "CAST(GETDATE() AS DATE)", typetest.NotNullOf[time.Time](),
 		"date", "date", kind.Date).
@@ -264,18 +296,20 @@ var msTypeCases = []typetest.Case{
 	typetest.NewExprCase("expr_newsequentialid", "UNIQUEIDENTIFIER", "NEWSEQUENTIALID()",
 		typetest.NotNullOf[string](), "uniqueidentifier", "uniqueidentifier", kind.UUID).
 		WithWantDefault("(newsequentialid())"),
-	typetest.NewExprCase("expr_rand", "FLOAT", "RAND()", typetest.NotNullOf[float64](), "float", "float(53)",
+	typetest.NewExprCase("expr_rand", "FLOAT", "RAND()", typetest.NotNullOf[float64](), "float", "float",
 		kind.Float).
 		WithWantDefault("(rand())"),
 	// The value is the connecting login's name, so it's checked only as a
 	// string.
 	typetest.NewExprCase("expr_suser_sname", "NVARCHAR(128)", "SUSER_SNAME()", typetest.NotNullOf[string](),
 		"nvarchar", "nvarchar(128)", kind.Text).
+		WithWantTypeParams(msLength(128)).
 		WithWantDefault("(suser_sname())"),
 	typetest.NewExprCase("expr_seven", "INT", "(1 + 6)", int64(7), "int", "int", kind.Int).
 		WithWantDefault("((1)+(6))"),
 	typetest.NewExprCase("expr_lower", "NVARCHAR(20)", "LOWER(N'SEVEN')", "seven", "nvarchar", "nvarchar(20)",
 		kind.Text).
+		WithWantTypeParams(msLength(20)).
 		WithWantDefault("(lower(N'SEVEN'))"),
 
 	// Identity, sequences and generated columns.
@@ -290,6 +324,7 @@ var msTypeCases = []typetest.Case{
 	typetest.NewIdentityCase("ident_bigint", "BIGINT IDENTITY(1,1)", "bigint", "bigint", kind.Int).
 		WithWant(msIdentity),
 	typetest.NewIdentityCase("ident_decimal", "DECIMAL(10,0) IDENTITY(1,1)", "decimal", "decimal(10,0)", kind.Decimal).
+		WithWantTypeParams(msPrecScale(10, 0)).
 		WithWant(msIdentity).
 		WithWant(typetest.Want{Rows: typetest.Is([3]any{decimal.New(1, 0), decimal.New(2, 0), decimal.New(3, 0)})}),
 	// An INT sequence starts at its minimum unless told otherwise.
@@ -307,9 +342,11 @@ var msTypeCases = []typetest.Case{
 	// CONCAT never returns NULL, so SQL Server makes the column NOT NULL.
 	typetest.NewGeneratedCase("gen_text", "", "AS (CONCAT('g', row_id))", [3]any{"g1", "g2", "g3"}, "varchar",
 		"varchar(13)", kind.Text).
+		WithWantTypeParams(msLength(13)).
 		WithWant(typetest.Want{GeneratedExpr: typetest.Is("(concat('g',[row_id]))"), Nullable: typetest.Is(false)}),
 	typetest.NewCase("coll_bin", "NVARCHAR(16) COLLATE Latin1_General_BIN", fixt.TextZ, fixt.Text, "nvarchar",
 		"nvarchar(16)", kind.Text).
+		WithWantTypeParams(msLength(16)).
 		WithWantDefault("(N'seven')").
 		WithWantCollation("Latin1_General_BIN"),
 }
@@ -322,6 +359,18 @@ var (
 	msDecimal5_2Max  = decimal.RequireFromString("999.99")
 	msDecimal10Max   = decimal.RequireFromString("9999999999")
 )
+
+// These return a case's expected type_params: a length, the MAX length, a
+// precision and scale, and a fractional-second precision.
+func msLength(n int64) sqlz.TypeParams { return sqlz.TypeParams{Length: &n} }
+
+var msLengthMax = sqlz.TypeParams{LengthMax: true}
+
+func msPrecScale(precision, scale int64) sqlz.TypeParams {
+	return sqlz.TypeParams{Precision: &precision, Scale: &scale}
+}
+
+func msDatetimePrec(n int64) sqlz.TypeParams { return sqlz.TypeParams{DatetimePrecision: &n} }
 
 // msFixedLen is the length of the fixed-length CHAR, NCHAR and BINARY
 // cases, which pad their values to it.
@@ -341,6 +390,66 @@ const (
 
 // msIdentity is what an IDENTITY column expects beyond its type.
 var msIdentity = typetest.Want{Identity: typetest.Is(true)}
+
+// TestColumnTypes_AliasType covers alias types (CREATE TYPE ... FROM),
+// which the main table can't: each type must exist before the table that
+// uses it, and only an identity case runs setup statements. A column of an
+// alias type reports the alias in base_type, its schema in type_schema, the
+// schema-qualified name in column_type, and the system type under it in
+// underlying_type. Its kind is the system type's (#1365).
+func TestColumnTypes_AliasType(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	if !th.SourceConfigured(sakila.MS) {
+		t.Skipf("source %s not configured", sakila.MS)
+	}
+	db := th.OpenDB(th.Source(sakila.MS))
+
+	// The sakila database is shared, so the types are named uniquely, as the
+	// test tables are. typetest.Run drops its tables before these cleanups
+	// run, so nothing uses a type when it's dropped.
+	createType := func(name, decl string) {
+		_, err := db.ExecContext(th.Context, "CREATE TYPE dbo."+name+" FROM "+decl)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := db.ExecContext(context.Background(), "DROP TYPE dbo."+name)
+			require.NoError(t, err)
+		})
+	}
+	ssn := stringz.UniqTableName("ssn")
+	createType(ssn, "VARCHAR(11)")
+	amount := stringz.UniqTableName("amount")
+	createType(amount, "DECIMAL(5,2)")
+	notes := stringz.UniqTableName("notes")
+	createType(notes, "NVARCHAR(MAX)")
+
+	cfg := msConfig
+	cfg.Cases = []typetest.Case{
+		typetest.NewCase("alias_ssn", "dbo."+ssn, fixt.TextZ, "123-45-6789", ssn, "dbo."+ssn, kind.Text).
+			WithWantTypeSchema("dbo").
+			WithWantUnderlyingType(sqlz.TypeInfo{
+				BaseType: "varchar", ColumnType: "varchar(11)", TypeParams: new(msLength(11)),
+			}).
+			WithWantDefault("(N'123-45-6789')"),
+		typetest.NewCase("alias_amount", "dbo."+amount, fixt.DecimalZ, msDecimal5_2Max, amount, "dbo."+amount,
+			kind.Decimal).
+			WithWantTypeSchema("dbo").
+			WithWantUnderlyingType(sqlz.TypeInfo{
+				BaseType: "decimal", ColumnType: "decimal(5,2)", TypeParams: new(msPrecScale(5, 2)),
+			}).
+			WithWantZero(decimal.New(0, -2)).
+			WithWantDefault("((999.99))"),
+		typetest.NewCase("alias_notes", "dbo."+notes, fixt.TextZ, fixt.Text, notes, "dbo."+notes, kind.Text).
+			WithWantTypeSchema("dbo").
+			WithWantUnderlyingType(sqlz.TypeInfo{
+				BaseType: "nvarchar", ColumnType: "nvarchar(max)", TypeParams: new(msLengthMax),
+			}).
+			WithWantDefault("(N'seven')"),
+	}
+	typetest.Run(t, cfg)
+}
 
 // TestColumnTypes_ROWVERSION covers ROWVERSION, which typetest.Run can't: a
 // table can have only one ROWVERSION column, its values can't be inserted
@@ -389,6 +498,7 @@ func TestColumnTypes_ROWVERSION(t *testing.T) {
 		col := tblMeta.Column(want.Name)
 		require.NotNil(t, col)
 		require.Empty(t, typetest.DiffMeta("TableMetadata", serverVer, col, want))
+		require.Empty(t, typetest.DiffRebuild("TableMetadata", serverVer, msRebuild, col, want))
 	})
 
 	t.Run("SourceMetadata", func(t *testing.T) {
@@ -400,6 +510,7 @@ func TestColumnTypes_ROWVERSION(t *testing.T) {
 		col := tblMeta.Column(want.Name)
 		require.NotNil(t, col)
 		require.Empty(t, typetest.DiffMeta("SourceMetadata", serverVer, col, want))
+		require.Empty(t, typetest.DiffRebuild("SourceMetadata", serverVer, msRebuild, col, want))
 	})
 
 	query := "SELECT row_id, col_rowversion FROM " + tbl + " ORDER BY row_id"

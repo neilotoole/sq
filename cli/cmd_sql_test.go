@@ -50,8 +50,7 @@ import (
 //
 // Note: ClickHouse requires special CREATE TABLE DDL (ENGINE, ORDER BY,
 // lightweight mutation settings) and always returns 0 for rows affected
-// on DML operations. On rqlite, a DDL statement's rows affected isn't checked
-// (see #1592). Per-handle driver configs accommodate these differences.
+// on DML operations. Per-handle driver configs accommodate these differences.
 func TestCmdSQL_ExecMode(t *testing.T) {
 	t.Parallel()
 
@@ -67,9 +66,6 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 		// -1 because the CLI converts 0 to RowsAffectedUnsupported when the
 		// dialect has IsRowsAffectedUnsupported set.
 		wantDDLRowsAffected int64
-		// skipDDLRowsAffected, if true, skips the rows_affected check for DDL
-		// statements, whose count the driver doesn't report reliably.
-		skipDDLRowsAffected bool
 	}
 
 	defaultCfg := driverCfg{
@@ -92,14 +88,6 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 			// to -1 (RowsAffectedUnsupported) for both DML and DDL.
 			wantDMLRowsAffected: dialect.RowsAffectedUnsupported,
 			wantDDLRowsAffected: dialect.RowsAffectedUnsupported,
-		},
-		sakila.RQ: {
-			createSQL:           defaultCfg.createSQL,
-			wantDMLRowsAffected: defaultCfg.wantDMLRowsAffected,
-			// The rqlite server reports a DDL statement's rows_affected as
-			// the count of the most recent INSERT, UPDATE or DELETE on the
-			// server, which may be another client's. See #1592.
-			skipDDLRowsAffected: true,
 		},
 	}
 
@@ -242,10 +230,6 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 								"row %d: expected name=%q, got %q", i, wantVal, gotVal)
 						}
 					} else {
-						if !tc.isDML && cfg.skipDDLRowsAffected {
-							return
-						}
-
 						// For statements, verify rows_affected.
 						var wantAffected int64
 						if tc.isDML {
