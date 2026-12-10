@@ -93,8 +93,8 @@ extension features.
 | `stat4`          | Additional statistics to assist query planning                                                                                                          |
 
 SQLite's [JSON functions](https://sqlite.org/json1.html) and its `function_list`, `module_list` and
-`pragma_list` pragmas are part of SQLite itself rather than extensions, so they're always available
-in `sq`.
+`pragma_list` pragmas are enabled in SQLite by default, so they need no build tag and are always
+available in `sq`.
 
 {{< alert icon="👉" >}}
 There is already a [feature request](https://github.com/neilotoole/sq/issues/86) to
