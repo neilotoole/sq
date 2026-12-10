@@ -746,7 +746,7 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 	}{
 		{
 			name: "single-source",
-			in:   fmt.Sprintf(`%s.actor | join(.film_actor, .actor_id) | .first_name`, sakila.Duck),
+			in:   sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`,
 		},
 		{
 			name: "cross-source",

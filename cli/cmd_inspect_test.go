@@ -853,7 +853,7 @@ func TestCmdInspect_stdin(t *testing.T) {
 func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	t.Parallel()
 
-	fpath := filepath.Join(t.TempDir(), "scores.csv")
+	fpath := filepath.Join(tu.TempDir(t), "scores.csv")
 	require.NoError(t, os.WriteFile(fpath, []byte("name,score\nalice,90\nbob,85\n"), 0o600))
 
 	testCases := []struct {
