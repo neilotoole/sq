@@ -144,10 +144,14 @@ func (d *driveri) Renderer() *render.Renderer {
 }
 
 // RecordMeta implements driver.SQLDriver.
-func (d *driveri) RecordMeta(_ context.Context, _ []*sql.ColumnType, _ map[int]kind.Kind) (
+func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ map[int]kind.Kind) (
 	record.Meta, driver.NewRecordFunc, error,
 ) {
-	return nil, nil, errUnsupported("record meta")
+	recMeta, err := recordMetaFromColumnTypes(ctx, colTypes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return recMeta, getNewRecordFunc(recMeta), nil
 }
 
 // Open implements driver.Driver.
