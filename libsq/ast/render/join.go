@@ -73,14 +73,16 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 			// Special handling for: .left_tbl | join(.right_tbl, .col)
 			// This is rendered as:
 			//  FROM left_tbl JOIN right_tbl ON left_tbl.col = right_tbl.col
+			// An alias cannot be catalog- or schema-qualified, so an
+			// aliased table renders here with its bare alias. See #1708.
 			children := expr.Children()
 			if len(children) == 1 {
 				if colSel, ok := children[0].(*ast.ColSelectorNode); ok {
 					// TODO: should be able to handle ast.TblColSelector also?
 					colName := colSel.ColName()
-					text := allTbls[i].TblAliasOrName().Render(enquote) + "." + enquote(colName)
+					text := tblQualifier(allTbls[i], enquote) + "." + enquote(colName)
 					text += " = "
-					text += allTbls[i+1].TblAliasOrName().Render(enquote) + "." + enquote(colName)
+					text += tblQualifier(allTbls[i+1], enquote) + "." + enquote(colName)
 					s = AppendSQL(s, text)
 					sql = AppendSQL(sql, s)
 					continue
@@ -99,4 +101,15 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 	}
 
 	return sql, nil
+}
+
+// tblQualifier renders the table qualifier for a unary join
+// predicate: the bare alias if the table is aliased, otherwise the
+// fully-qualified table name (catalog.schema.table as applicable).
+func tblQualifier(tbl *ast.TblSelectorNode, enquote func(string) string) string {
+	if alias := tbl.Alias(); alias != "" {
+		return enquote(alias)
+	}
+
+	return tbl.Table().Render(enquote)
 }
