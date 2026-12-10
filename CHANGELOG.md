@@ -128,6 +128,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1442]: [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the
   `install.sh` attached to the latest release, instead of the copy on the `master` branch, so
   changes to the script ship with a release.
+- ☢️ [#1518]: `make build` and `make install` no longer build SQLite with ICU, matching the release
+  binaries. This only affects builds from the `Makefile`, such as MacPorts: SQLite's `upper()`,
+  `lower()` and `LIKE` now handle case for ASCII letters only, and `REGEXP` is not available. We
+  intend to add ICU support back once it can be made to work on all of `sq`'s release platforms.
 - ☢️ [#1686]: `sq` now locks its config and ingest cache with the operating system's file
   locking. On a filesystem that doesn't support it, such as an NFS mount without lock support,
   commands that take the config lock, such as [`sq add`](https://sq.io/docs/cmd/add),
@@ -2228,6 +2232,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
 [#1514]: https://github.com/neilotoole/sq/issues/1514
+[#1518]: https://github.com/neilotoole/sq/issues/1518
 [#1534]: https://github.com/neilotoole/sq/issues/1534
 [#1520]: https://github.com/neilotoole/sq/issues/1520
 [#1530]: https://github.com/neilotoole/sq/issues/1530
