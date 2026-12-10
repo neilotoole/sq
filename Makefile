@@ -1,8 +1,10 @@
 # Makefile for sq: a local developer convenience entry point.
 #
-# CI does NOT use this Makefile: the GitHub workflows under .github/workflows/
-# invoke go / bun / goreleaser directly. This file is for local development and
-# is primarily maintained for macOS, but should work on Linux.
+# CI mostly does not use this Makefile: the GitHub workflows under
+# .github/workflows/ invoke go / bun / goreleaser directly. The exception is
+# devcontainer.yml, which runs make gen, make lint and make test-short inside
+# the dev container. This file is for local development and is primarily
+# maintained for macOS, but should work on Linux.
 #
 # Self-documenting: every target carries a "## help text" comment, and
 # `make help` (the default target) prints them. When adding a target, append
@@ -46,9 +48,9 @@ endif
 # math functions, etc.). The same SQLite tags are in the BUILD_TAGS envar of
 # the CI workflows, the build tags of the four per-platform goreleaser configs
 # (.goreleaser-darwin.yml, -linux-amd64, -linux-arm64, -windows), and the go
-# install line in README.md and site/content/en/docs/install.md, so that local
-# builds, CI, release builds and go install behave the same. Keep all of them in
-# sync.
+# install line in README.md and site/content/en/docs/install.md, so that SQLite
+# behaves the same in local builds, CI, release builds and go install. Keep all
+# of them in sync.
 # sqlite_icu is left out on purpose: it adds a runtime dependency on ICU. See
 # #1518.
 BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions
