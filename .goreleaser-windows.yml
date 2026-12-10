@@ -25,7 +25,6 @@ builds:
       - sqlite_vtable
       - sqlite_stat4
       - sqlite_fts5
-      - sqlite_introspect
       - sqlite_math_functions
 archives:
   - formats: [binary]

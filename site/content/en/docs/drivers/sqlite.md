@@ -76,8 +76,9 @@ The SQLite driver has several
 
 {{< alert icon="🐥" >}}
 `sq`'s SQLite extension support is in early access. There is no special handling
-in `sq`'s query language for any of the particular extension features (e.g. full-text search). This may
-change over time: [open an issue](https://github.com/neilotoole/sq/issues/new/choose)
+in `sq`'s query language for any of the particular extension features (e.g. full-text
+search). This may change over time:
+[open an issue](https://github.com/neilotoole/sq/issues/new/choose)
 if you have a suggestion, or encounter unexpected or undesirable behavior.
 
 You may find it necessary to use [native sql mode](/docs/cmd/sql) to access some
@@ -89,11 +90,11 @@ extension features.
 | `vtable`         | [Virtual Table](https://www.sqlite.org/vtab.html) <br/><small>👉 [`sq inspect`](/docs/inspect) will show the virtual table's type as `virtual`.</small> |
 | `fts5`           | [Full Text Search 5](https://www.sqlite.org/fts5.html)                                                                                                  |
 | `math_functions` | [Math Functions](https://www.sqlite.org/lang_mathfunc.html)                                                                                             |
-| `introspect`     | Additional `PRAGMA` statements: `function_list`, `module_list`, `pragma_list`                                                                           |
 | `stat4`          | Additional statistics to assist query planning                                                                                                          |
 
-SQLite's [JSON functions](https://sqlite.org/json1.html) are part of SQLite itself rather than an
-extension, so they're always available.
+SQLite's [JSON functions](https://sqlite.org/json1.html) and its `function_list`, `module_list` and
+`pragma_list` pragmas are part of SQLite itself rather than extensions, so they're always available
+in `sq`.
 
 {{< alert icon="👉" >}}
 There is already a [feature request](https://github.com/neilotoole/sq/issues/86) to
