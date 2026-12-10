@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -181,6 +182,38 @@ func TestGrips_OpenIngest_otherProcessReading(t *testing.T) {
 	g, err = it.open(it.src, true)
 	require.NoError(t, err)
 	require.Equal(t, 2, it.ingests)
+	require.NoError(t, g.Close())
+}
+
+// TestGrips_OpenIngest_otherProcessIngestedWhileWaiting verifies that if
+// another process ingests the source while OpenIngest waits for the
+// exclusive lock, OpenIngest uses that process's cache DB rather than
+// ingesting the source again.
+func TestGrips_OpenIngest_otherProcessIngestedWhileWaiting(t *testing.T) {
+	it := newIngestTester(t)
+	it.ctx = options.NewContext(it.ctx, options.Options{files.OptCacheLockTimeout.Key(): "5s"})
+	leafDir, err := it.fs.CacheDirFor(it.src)
+	require.NoError(t, err)
+
+	// The other process holds the lock shared, so OpenIngest finds no cache
+	// DB, and then waits for the exclusive lock. Meanwhile, the other
+	// process writes the cache DB, and releases the lock.
+	release := lockfiletest.HoldShared(t, filepath.Join(leafDir, "pid.lock"))
+	time.AfterFunc(200*time.Millisecond, func() {
+		defer release()
+		if err := os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600); err != nil {
+			t.Error(err)
+			return
+		}
+		backingSrc := &source.Source{Handle: "@csv_cached", Type: drivertype.SQLite}
+		if err := it.fs.WriteIngestChecksum(it.ctx, it.src, backingSrc); err != nil {
+			t.Error(err)
+		}
+	})
+
+	g, err := it.open(it.src, true)
+	require.NoError(t, err)
+	require.Zero(t, it.ingests, "the other process's cache DB is used")
 	require.NoError(t, g.Close())
 }
 

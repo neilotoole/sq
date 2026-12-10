@@ -101,6 +101,9 @@ func TestFiles_downloadLock_releasedOnClose(t *testing.T) {
 
 	require.NoError(t, fs.Close())
 	require.False(t, lockfiletest.Held(t, lockPath))
+	// Close releases the lock before it sweeps the cache dir, so the
+	// download dir, which the canceled download left empty, is swept.
+	require.False(t, ioz.DirExists(filepath.Dir(lockPath)))
 }
 
 // TestFiles_downloadLock_otherProcess verifies that a download waits for the
