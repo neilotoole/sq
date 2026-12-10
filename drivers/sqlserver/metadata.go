@@ -131,10 +131,11 @@ func setScanType(ct *record.ColumnTypeData, knd kind.Kind) {
 // attempts. The last can start at, or just after, the deadline, and every
 // attempt runs to completion, so the total time can exceed the budget: SQL
 // Server's lock monitor can take seconds to choose a deadlock victim, and a
-// per-table attempt runs several queries. The budget is deliberately larger than tuning.OptMaxRetryInterval
-// (the general retry budget, 3s by default), because a deadlock storm lasts
-// as long as the competing DDL keeps running. Observed under parallel test
-// load: a 3s window was exhausted while a storm was still in progress.
+// per-table attempt runs several queries. The budget is deliberately larger
+// than tuning.OptMaxRetryInterval (the general retry budget, 3s by default),
+// because a deadlock storm lasts as long as the competing DDL keeps running.
+// Observed under parallel test load: a 3s window was exhausted while a storm
+// was still in progress.
 const deadlockRetryBudget = 15 * time.Second
 
 // doRetryDeadlock runs fn, retrying if fn's query is chosen as a deadlock

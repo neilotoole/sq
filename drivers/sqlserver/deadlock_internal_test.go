@@ -111,19 +111,23 @@ func TestCatalogListings_RetryDeadlock(t *testing.T) {
 // the first per-table query, so TableMetadata fails there once nothing is
 // left to retry.
 func TestGripTableMetadata_RetryDeadlock(t *testing.T) {
+	const lookup, load = fakeLookupKey, "sp_spaceused"
 	testCases := []struct {
-		name    string
-		failOn  string
-		fails   int
-		queries int
-		atNext  bool
+		name   string
+		failOn string
+		want   []string // A key of each query, in order.
+		fails  int
+		atNext bool
 	}{
 		// Two failed lookups, a lookup that works, then sp_spaceused.
-		{name: "lookup/at_query", failOn: fakeLookupKey, fails: 2, queries: 4},
-		{name: "lookup/at_rows", failOn: fakeLookupKey, fails: 2, queries: 4, atNext: true},
+		{name: "lookup/at_query", failOn: lookup, fails: 2, want: []string{lookup, lookup, lookup, load}},
+		{
+			name: "lookup/at_rows", failOn: lookup, fails: 2, atNext: true,
+			want: []string{lookup, lookup, lookup, load},
+		},
 		// A lookup, a failed sp_spaceused, then the lookup again and
 		// sp_spaceused.
-		{name: "load/at_query", failOn: "sp_spaceused", fails: 1, queries: 4},
+		{name: "load/at_query", failOn: load, fails: 1, want: []string{lookup, load, lookup, load}},
 	}
 
 	for _, tc := range testCases {
@@ -138,7 +142,10 @@ func TestGripTableMetadata_RetryDeadlock(t *testing.T) {
 			require.False(t, isErrDeadlockVictim(err))
 			require.ErrorContains(t, err, "no rows for query: sp_spaceused")
 			require.Zero(t, fake.fails, "every deadlock was retried")
-			require.Equal(t, tc.queries, fake.queries)
+			require.Len(t, fake.log, len(tc.want))
+			for i, key := range tc.want {
+				require.Contains(t, fake.log[i], key, "query %d", i)
+			}
 		})
 	}
 }
@@ -157,6 +164,7 @@ func TestGripTableMetadata_NotFoundNotRetried(t *testing.T) {
 	_, err := g.TableMetadata(context.Background(), "actor")
 	require.Error(t, err)
 	require.True(t, errz.Has[*sqdriver.NotExistError](err))
+	require.ErrorContains(t, err, "table {actor} not found", "the lookup's error, not the query's")
 	require.Zero(t, fake.fails, "the existence query ran")
 	require.Equal(t, 2, fake.queries, "one lookup, then the existence query")
 }
@@ -177,12 +185,14 @@ func TestDoRetryDeadlock_ContextErrStack(t *testing.T) {
 // rows are read: after the first row, or at the first row of a single-row
 // result. Each query that doesn't fail when it runs returns the rows of the
 // first entry in fakeCatalogRows whose key is in the query text, or no rows
-// if the query text contains noRowsFor. failedAt is the number of queries
-// run when the last failure was injected.
+// if the query text contains noRowsFor (such a query never fails). failedAt
+// is the number of queries run when the last failure was injected, and log
+// holds the text of each query run.
 type fakeCatalogDB struct {
 	failErr   error
 	failOn    string
 	noRowsFor string
+	log       []string
 	mu        sync.Mutex
 	fails     int
 	queries   int
@@ -254,6 +264,11 @@ func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, _ []driv
 	defer f.mu.Unlock()
 
 	f.queries++
+	f.log = append(f.log, query)
+	if f.noRowsFor != "" && strings.Contains(query, f.noRowsFor) {
+		return &fakeCatalogResult{cols: 1}, nil
+	}
+
 	var failErr error
 	if f.fails > 0 && strings.Contains(query, f.failOn) {
 		f.fails--
@@ -262,10 +277,6 @@ func (c *fakeCatalogConn) QueryContext(_ context.Context, query string, _ []driv
 		if !f.atNext {
 			return nil, failErr
 		}
-	}
-
-	if f.noRowsFor != "" && strings.Contains(query, f.noRowsFor) {
-		return &fakeCatalogResult{cols: 1}, nil
 	}
 
 	for _, r := range fakeCatalogRows {
