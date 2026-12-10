@@ -174,6 +174,10 @@ func (c *Collection) Add(src *Source) error {
 		return err
 	}
 
+	if err := validateNoStdinGroup(src.Handle); err != nil {
+		return err
+	}
+
 	if c.isExistingHandle(src.Handle) {
 		return errz.Errorf("conflict: source with handle %s already exists", src.Handle)
 	}
@@ -263,6 +267,10 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		return nil, err
 	}
 
+	if err := validateNoStdinGroup(newHandle); err != nil {
+		return nil, err
+	}
+
 	src, err := c.get(oldHandle)
 	if err != nil {
 		return nil, err
@@ -325,6 +333,9 @@ func (c *Collection) RenameGroup(oldGroup, newGroup string) ([]*Source, error) {
 		return nil, err
 	}
 	if err := ValidGroup(newGroup); err != nil {
+		return nil, err
+	}
+	if err := validateNoStdinGroup(newGroup); err != nil {
 		return nil, err
 	}
 
@@ -392,6 +403,10 @@ func (c *Collection) MoveHandleToGroup(handle, toGroup string) (*Source, error) 
 	}
 
 	if err := ValidGroup(toGroup); err != nil {
+		return nil, err
+	}
+
+	if err := validateNoStdinGroup(toGroup); err != nil {
 		return nil, err
 	}
 

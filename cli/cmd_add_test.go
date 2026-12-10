@@ -1393,3 +1393,42 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 		}
 	}
 }
+
+// TestCmdAdd_RejectsStdinGroupHandle pins gh-1711 at the CLI layer:
+// `sq add --handle @stdin/...` must fail before any driver work,
+// because the persisted group would break the runtime @stdin
+// injection on every piped invocation. Handles merely containing
+// "stdin" (not as the first or final segment) stay legal.
+func TestCmdAdd_RejectsStdinGroupHandle(t *testing.T) {
+	loc := proj.Abs("drivers/sqlite3/testdata/sakila.db")
+
+	t.Run("stdin_group_rejected", func(t *testing.T) {
+		th := testh.New(t)
+		tr := testrun.New(th.Context, t, nil)
+		err := tr.Exec("add", loc, "--handle", "@stdin/archive")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@stdin")
+		require.False(t, tr.Run.Config.Collection.IsExistingSource("@stdin/archive"))
+	})
+
+	t.Run("stdin_final_segment_rejected", func(t *testing.T) {
+		th := testh.New(t)
+		tr := testrun.New(th.Context, t, nil)
+		err := tr.Exec("add", loc, "--handle", "@prod/stdin")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@stdin")
+	})
+
+	t.Run("stdin_substring_accepted", func(t *testing.T) {
+		th := testh.New(t)
+		tr := testrun.New(th.Context, t, nil)
+		require.NoError(t, tr.Exec("add", loc, "--handle", "@prod/stdin_db"))
+		require.True(t, tr.Run.Config.Collection.IsExistingSource("@prod/stdin_db"))
+	})
+
+	t.Run("stdin_middle_segment_accepted", func(t *testing.T) {
+		th := testh.New(t)
+		tr := testrun.New(th.Context, t, nil)
+		require.NoError(t, tr.Exec("add", loc, "--handle", "@prod/stdin/x"))
+	})
+}

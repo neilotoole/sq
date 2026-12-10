@@ -52,6 +52,14 @@ source handles are files, and groups are directories.`,
 }
 
 func execMove(cmd *cobra.Command, args []string) error {
+	// Reject a destination in the reserved stdin group before
+	// dispatch (gh-1711). The destination is args[1] in every form:
+	// a handle (@stdin/archive), a bare group (stdin), or a group
+	// rename target. The old ref is never checked: moving a legacy
+	// @stdin/... source away must stay possible.
+	if err := source.ValidateNoStdinGroup(args[1]); err != nil {
+		return errz.Wrap(err, "second arg")
+	}
 	switch {
 	case source.IsValidHandle(args[0]) && source.IsValidHandle(args[1]):
 		// Effectively a handle rename
@@ -93,7 +101,12 @@ func diagnoseMoveArgs(oldRef, newRef string) error {
 // routed by the leading '@': args starting with '@' are validated as
 // handles; otherwise as groups. The routing matches the user's
 // apparent intent so the resulting message blames the right kind.
+// A destination in the reserved stdin group (gh-1711) is reported
+// here too, so malformed-destination diagnostics stay specific.
 func validateMoveArg(arg string) error {
+	if err := source.ValidateNoStdinGroup(arg); err != nil {
+		return err
+	}
 	if strings.HasPrefix(arg, "@") {
 		return source.ValidHandle(arg)
 	}

@@ -2129,6 +2129,92 @@ func TestCollection_Add_nil(t *testing.T) {
 	require.Error(t, coll.Add(nil))
 }
 
+// TestCollection_stdinGroupReserved pins gh-1711: the runtime injects a
+// synthetic @stdin source whenever input is piped in, and its Add fails
+// with a group clash when a persisted @stdin/... source exists. The exact
+// runtime handle @stdin stays addable (it is the injected source), but a
+// first segment of "stdin" must be rejected everywhere a user-controlled
+// handle or group is created (Add, RenameSource, MoveHandleToGroup and
+// RenameGroup), while "stdin" in later segments stays legal.
+func TestCollection_stdinGroupReserved(t *testing.T) {
+	t.Run("Add_rejects_stdin_first_segment", func(t *testing.T) {
+		coll := &source.Collection{}
+		for _, h := range []string{"@stdin/archive", "@stdin/sub/db"} {
+			err := coll.Add(newSource(h))
+			require.Error(t, err, h)
+			require.Contains(t, err.Error(), "@stdin", h)
+			require.False(t, coll.IsExistingSource(h), h)
+		}
+	})
+
+	t.Run("Add_rejects_case_variant_first_segment", func(t *testing.T) {
+		coll := &source.Collection{}
+		err := coll.Add(newSource("@STDIN/archive"))
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "stdin")
+	})
+
+	t.Run("Add_rejects_stdin_as_handle_name_in_group", func(t *testing.T) {
+		// @prod/stdin would create group "prod/stdin"; that does not
+		// clash with @stdin, but the handle name itself is still the
+		// reserved token and is rejected as a whole-handle name.
+		coll := &source.Collection{}
+		err := coll.Add(newSource("@prod/stdin"))
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@stdin")
+	})
+
+	t.Run("Add_allows_stdin_in_later_segments", func(t *testing.T) {
+		coll := &source.Collection{}
+		require.NoError(t, coll.Add(newSource("@prod/stdin_db")))
+		require.NoError(t, coll.Add(newSource("@stdin_archive")))
+		require.True(t, coll.IsExistingSource("@prod/stdin_db"))
+	})
+
+	t.Run("Add_allows_exact_runtime_stdin_handle", func(t *testing.T) {
+		coll := &source.Collection{}
+		require.NoError(t, coll.Add(newSource(source.StdinHandle)))
+	})
+
+	t.Run("RenameSource_rejects_stdin_first_segment", func(t *testing.T) {
+		coll := &source.Collection{}
+		addSrc(t, coll, "@x")
+		_, err := coll.RenameSource("@x", "@stdin/archive")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@stdin")
+		require.True(t, coll.IsExistingSource("@x"))
+	})
+
+	t.Run("MoveHandleToGroup_rejects_stdin_group", func(t *testing.T) {
+		coll := &source.Collection{}
+		addSrc(t, coll, "@x")
+		_, err := coll.MoveHandleToGroup("@x", "stdin")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@stdin")
+		_, err = coll.MoveHandleToGroup("@x", "stdin/sub")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@stdin")
+		require.True(t, coll.IsExistingSource("@x"))
+	})
+
+	t.Run("RenameGroup_rejects_stdin_group", func(t *testing.T) {
+		coll := &source.Collection{}
+		addSrc(t, coll, "@g/x")
+		_, err := coll.RenameGroup("g", "stdin")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@stdin")
+		require.True(t, coll.IsExistingSource("@g/x"))
+	})
+
+	t.Run("RenameGroup_allows_stdin_in_later_segment", func(t *testing.T) {
+		coll := &source.Collection{}
+		addSrc(t, coll, "@g/x")
+		_, err := coll.RenameGroup("g", "prod/stdin")
+		require.NoError(t, err)
+		require.True(t, coll.IsExistingSource("@prod/stdin/x"))
+	})
+}
+
 // TestCollection_nullEntryStrippedOnLoad verifies that a null entry in a
 // config's sources list is dropped at unmarshal, so the collection never
 // carries a nil *Source through the public load path. The per-reader

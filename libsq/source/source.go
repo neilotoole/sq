@@ -49,6 +49,60 @@ func ReservedHandles() []string {
 	}
 }
 
+// ValidateNoStdinGroup rejects a user-created handle or group whose
+// first segment is "stdin" (case-insensitive). For handles it also
+// rejects a final segment of exactly "stdin" (e.g. @prod/stdin: the
+// handle name itself is the reserved token). The runtime injects a
+// synthetic @stdin source whenever input is piped in (see
+// determineSources in cli), and Collection.Add of that injection
+// fails when a persisted group named "stdin" exists ("handle @stdin
+// clashes with existing group \"stdin\""). Rejecting the group at
+// creation time keeps piped input working (gh-1711). Segments
+// merely containing "stdin" (e.g. "stdin_db"), "stdin" in a
+// non-first position of a group (e.g. group "prod/stdin", handle
+// @prod/stdin/x), and groups merely ending in "stdin" remain legal.
+//
+// The exact handle @stdin itself is NOT rejected here: it is the
+// runtime-injected source. Callers that accept user input (e.g.
+// sq add) reject it separately via ReservedHandles. Other reserved
+// handles (@active, @scratch, @join, @in, @0) are deliberately not
+// extended to group names here; no clash has been demonstrated for
+// them (gh-1711).
+//
+// handleOrGroup may be a handle ("@stdin/archive") or a bare group
+// ("stdin", "stdin/sub").
+func ValidateNoStdinGroup(handleOrGroup string) error {
+	return validateNoStdinGroup(handleOrGroup)
+}
+
+func validateNoStdinGroup(handleOrGroup string) error {
+	isHandle := strings.HasPrefix(handleOrGroup, "@")
+	ref := strings.TrimPrefix(handleOrGroup, "@")
+	if ref == "" || ref == "/" {
+		return nil
+	}
+	segs := strings.Split(ref, "/")
+	// First segment "stdin" with more segments: a group named stdin
+	// (handle form @stdin/archive, or bare group stdin/sub) clashes
+	// with the injected @stdin source.
+	if strings.EqualFold(segs[0], "stdin") && len(segs) > 1 {
+		return errz.Errorf("handle reserved for system use: %s clashes with %s (group %q)",
+			handleOrGroup, StdinHandle, "stdin")
+	}
+	// Bare group exactly "stdin" (mv target group, rename-group dest).
+	if !isHandle && len(segs) == 1 && strings.EqualFold(segs[0], "stdin") {
+		return errz.Errorf("group reserved for system use: %s clashes with %s",
+			handleOrGroup, StdinHandle)
+	}
+	// Handle whose name (final segment) is exactly "stdin", e.g.
+	// @prod/stdin. The exact runtime handle @stdin is exempt.
+	if isHandle && handleOrGroup != StdinHandle && strings.EqualFold(segs[len(segs)-1], "stdin") {
+		return errz.Errorf("handle reserved for system use: %s clashes with %s",
+			handleOrGroup, StdinHandle)
+	}
+	return nil
+}
+
 var _ slog.LogValuer = (*Source)(nil)
 
 // Source describes a data source.

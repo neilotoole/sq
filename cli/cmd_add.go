@@ -249,6 +249,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return errz.Errorf("handle reserved for system use: %s", handle)
 	}
 
+	if err = source.ValidateNoStdinGroup(handle); err != nil {
+		return err
+	}
+
 	if cfg.Collection.IsExistingSource(handle) {
 		return errz.Errorf("source handle already exists: %s", handle)
 	}
