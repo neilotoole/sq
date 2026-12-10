@@ -459,6 +459,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   are now read as text like other arrays. A crash while reading or converting a row from any
   database now fails the query with an error instead. This covers a few ClickHouse types, such as
   `Map(String, Int128)`, that crash the ClickHouse Go driver itself ([#1750]).
+- [#1764]: Piped TSV data whose values contain commas, such as addresses, was read as CSV on some
+  runs and as TSV on others, and the CSV read failed with
+  `record on line 2: wrong number of fields`. The CSV and TSV detectors scored such input equally,
+  and the winner was whichever finished first. Now, input that would otherwise be a confident
+  match scores lower for a delimiter that yields differing field counts per row, and a remaining
+  tie goes to the first registered detector (CSV before TSV) rather than the fastest.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2367,6 +2373,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1750]: https://github.com/neilotoole/sq/issues/1750
+[#1764]: https://github.com/neilotoole/sq/issues/1764
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
