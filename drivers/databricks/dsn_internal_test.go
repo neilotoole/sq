@@ -170,6 +170,9 @@ func TestValidateSource_Placeholders(t *testing.T) {
 	require.NoError(t, validate("databricks://${env:X}"))
 	require.NoError(t, validate("${keyring:abcdefghjk}"))
 	require.NoError(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc"))
+	// A host placeholder may carry the port, so the port is checked at connect.
+	require.NoError(t, validate("databricks://token:${env:PAT}@${env:DBX_HOST}/sql/1.0/warehouses/abc"))
+	require.Error(t, validate("databricks://token:${env:PAT}@h.cloud.databricks.com/sql/1.0/warehouses/abc"))
 	require.Error(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc?catalog=${env:C}"))
 	require.Error(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc?foo=x"))
 	require.Error(t, validate("databricks://token:${env:PAT@h"))

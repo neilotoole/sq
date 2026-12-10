@@ -101,7 +101,7 @@ func isTimezoneKey(k string) bool { return strings.EqualFold(k, "timezone") }
 // non-empty catalog or schema overrides the location's own. The returned
 // error never includes any part of the location.
 func buildDSN(loc, catalog, schema string) (string, error) {
-	u, q, err := parseLocation(loc)
+	u, q, err := parseLocation(loc, true)
 	if err != nil {
 		return "", err
 	}
@@ -127,13 +127,14 @@ func buildDSN(loc, catalog, schema string) (string, error) {
 // its query parameters against the allowlist, and its auth form (a PAT in
 // userinfo). The returned error never includes any part of the location.
 func validateLocation(loc string) error {
-	_, _, err := parseLocation(loc)
+	_, _, err := parseLocation(loc, true)
 	return err
 }
 
 // parseLocation validates loc and returns its parsed URL and its normalized
-// query values (key "timezone" is normalized to lowercase).
-func parseLocation(loc string) (*url.URL, url.Values, error) {
+// query values (key "timezone" is normalized to lowercase). If checkPort is
+// false, the port isn't checked.
+func parseLocation(loc string, checkPort bool) (*url.URL, url.Values, error) {
 	if !strings.HasPrefix(loc, locPrefix) {
 		return nil, nil, errz.Errorf("databricks: location doesn't start with %q", locPrefix)
 	}
@@ -145,11 +146,13 @@ func parseLocation(loc string) (*url.URL, url.Values, error) {
 	if u.Host == "" || u.Fragment != "" || u.Opaque != "" {
 		return nil, nil, errz.New("databricks: invalid location")
 	}
-	if u.Port() == "" {
-		return nil, nil, errz.New("databricks: location has no port")
-	}
-	if _, err = strconv.Atoi(u.Port()); err != nil {
-		return nil, nil, errz.New("databricks: location has an invalid port")
+	if checkPort {
+		if u.Port() == "" {
+			return nil, nil, errz.New("databricks: location has no port")
+		}
+		if _, err = strconv.Atoi(u.Port()); err != nil {
+			return nil, nil, errz.New("databricks: location has an invalid port")
+		}
 	}
 
 	q, err := parseQuery(u.RawQuery)
@@ -253,5 +256,23 @@ func validateTemplate(loc string) error {
 	if err != nil {
 		return errz.New("databricks: invalid placeholder in location")
 	}
-	return validateLocation(replaced)
+	// A placeholder in the host may carry the port, which is then checked at
+	// connect.
+	_, _, err = parseLocation(replaced, !hostPortHasRef(loc))
+	return err
+}
+
+// hostPortHasRef reports whether the host and port of loc, the part of its
+// authority after any userinfo, contain a secret placeholder.
+func hostPortHasRef(loc string) bool {
+	authority := strings.TrimPrefix(loc, locPrefix)
+	if i := strings.IndexAny(authority, "/?#"); i >= 0 {
+		authority = authority[:i]
+	}
+	hostPort := authority
+	if i := strings.LastIndexByte(authority, '@'); i >= 0 {
+		hostPort = authority[i+1:]
+	}
+	refs, err := secret.ExtractRefs(hostPort)
+	return err != nil || len(refs) > 0
 }

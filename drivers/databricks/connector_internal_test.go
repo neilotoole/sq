@@ -132,7 +132,8 @@ func TestScrubConn_Interfaces(t *testing.T) {
 	require.True(t, errors.Is(err, sqldriver.ErrBadConn))
 	require.NotContains(t, err.Error(), "dapi")
 	require.False(t, conn.(sqldriver.Validator).IsValid())
-	require.Equal(t, sqldriver.ErrSkip, conn.(sqldriver.NamedValueChecker).CheckNamedValue(&sqldriver.NamedValue{}))
+	err = conn.(sqldriver.NamedValueChecker).CheckNamedValue(&sqldriver.NamedValue{})
+	require.True(t, err == sqldriver.ErrSkip) //nolint:errorlint,testifylint // Identity.
 	_, err = conn.(sqldriver.ExecerContext).ExecContext(ctx, "fail", nil)
 	require.NotContains(t, err.Error(), "dapi")
 	_, err = conn.(sqldriver.ConnBeginTx).BeginTx(ctx, sqldriver.TxOptions{})
