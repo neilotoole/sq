@@ -35,6 +35,16 @@ $navbar-dark-active-color: $link-color-dark;
   color: $body-color-dark !important;
 }
 
+// Bootstrap's light-mode gray for the current page and the divider is nearly
+// invisible on the dark background.
+[data-dark-mode] body .breadcrumb-item.active {
+  color: $body-color-dark;
+}
+
+[data-dark-mode] body .breadcrumb-item + .breadcrumb-item::before {
+  color: $gray-500;
+}
+
 [data-dark-mode] body .btn-primary {
   @include button-variant($button-color-dark, $button-color-dark);
 

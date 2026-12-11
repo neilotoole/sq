@@ -85,57 +85,18 @@
     <a class="docs-link external rounded" href="https://github.com/neilotoole/sq/blob/master/CONTRIBUTING.md">Contributing</a>
   </li>
 
+  {{- /*
+    Sections not hardcoded above (sidebar_skip unset), such as Drivers, render as a plain
+    link to the section page, like the hardcoded items. The section page is the index of
+    its pages; the sidebar does not list them.
+  */}}
   {{ range (where .Site.Sections "Section" "in" $section) }}
     {{ range .Sections }}
-      {{- /* Sections with sidebar_skip: true in _index.md are rendered as a hardcoded link above instead. */}}
       {{ if not .Params.sidebar_skip }}
-      {{ $active := in $currentPage.RelPermalink .RelPermalink }}
+      {{ $href := strings.TrimSuffix "/" .RelPermalink }}
+      {{ $active := in $currentPage.RelPermalink $href }}
       <li class="mb-1">
-        <button class="btn btn-toggle align-items-center rounded collapsed" data-bs-toggle="collapse" data-bs-target="#section-{{ md5 .Title }}" aria-expanded="{{ if $active }}true{{ else }}false{{ end }}">
-          {{ .Title }}
-        </button>
-        <div class="collapse{{ if $active }} show{{ end }}" id="section-{{ md5 .Title }}">
-          <ul class="btn-toggle-nav list-unstyled fw-normal pb-1 small">
-            {{ range .Pages }}
-              {{ if .IsNode }}
-                {{ $active := in $currentPage.RelPermalink .RelPermalink }}
-                <li class="my-1 ms-3">
-                  <button class="btn btn-toggle align-items-center rounded collapsed" data-bs-toggle="collapse" data-bs-target="#section-{{ md5 .Title }}" aria-expanded="{{ if $active }}true{{ else }}false{{ end }}">
-                    {{ .Title }}
-                  </button>
-                  <div class="collapse{{ if $active }} show{{ end }}" id="section-{{ md5 .Title }}">
-                    <ul class="btn-toggle-nav list-unstyled fw-normal pb-1 small">
-                      {{ range .Pages }}
-                        {{ if .IsNode }}
-                          {{ $active := in $currentPage.RelPermalink .RelPermalink }}
-                          <li class="my-1 ms-3">
-                            <button class="btn btn-toggle align-items-center rounded collapsed" data-bs-toggle="collapse" data-bs-target="#section-{{ md5 .Title }}" aria-expanded="{{ if $active }}true{{ else }}false{{ end }}">
-                              {{ .Title }}
-                            </button>
-                            <div class="collapse{{ if $active }} show{{ end }}" id="section-{{ md5 .Title }}">
-                              <ul class="btn-toggle-nav list-unstyled fw-normal pb-1 small">
-                                {{ range .Pages }}
-                                  {{ $active := in $currentPage.RelPermalink .RelPermalink }}
-                                  <li><a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ .Permalink | absURL }}">{{ .Title }}</a></li>
-                                {{ end }}
-                              </ul>
-                            </div>
-                          </li>
-                        {{ else }}
-                          {{ $active := in $currentPage.RelPermalink .RelPermalink }}
-                          <li><a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ .Permalink | absURL }}">{{ .Title }}</a></li>
-                        {{ end }}
-                      {{ end }}
-                    </ul>
-                  </div>
-                </li>
-              {{ else }}
-                {{ $active := in $currentPage.RelPermalink .RelPermalink }}
-                <li><a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ (strings.TrimRight "/" .Permalink) | absURL }}">{{ .Title }}</a></li>
-              {{ end }}
-            {{ end }}
-          </ul>
-        </div>
+        <a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ $href }}">{{ .LinkTitle }}</a>
       </li>
       {{ end }}{{/* if not .Params.sidebar_skip */}}
     {{ end }}
