@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -11,9 +13,11 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // openRecord captures what fakeDriver.Open observed for one invocation.
@@ -274,4 +278,50 @@ func TestGrips_Open_ErrorNotCached(t *testing.T) {
 		"only the successful open is recorded; the failed one cached nothing")
 
 	require.NoError(t, gs.Close())
+}
+
+// TestGrips_ScratchSourceSecretsResolved verifies that a configured scratch
+// source ("sq scratch @handle") has the placeholders in its location
+// resolved before the driver opens it, as Open does for any source (gh
+// #1792), and that a placeholder that can't be resolved fails the open.
+func TestGrips_ScratchSourceSecretsResolved(t *testing.T) {
+	ctx := context.Background()
+	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+	fs, err := files.New(ctx, nil, noopLock, tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+
+	resolver := &captureResolver{value: "sqlite3:///tmp/scratch.db"}
+	reg := secret.NewRegistry()
+	reg.Register("keyring", resolver)
+
+	scratchLoc := "${keyring:scratch_dsn}"
+	scratchSrcFn := func(_ context.Context, _ string) (*source.Source, func() error, error) {
+		return &source.Source{Handle: "@scratch", Type: drivertype.SQLite, Location: scratchLoc}, nil, nil
+	}
+	drvr := &fakeDriver{}
+	gs := driver.NewGrips(&fakeProvider{drvr: drvr}, fs, reg, scratchSrcFn)
+	t.Cleanup(func() { require.NoError(t, gs.Close()) })
+
+	_, err = gs.OpenEphemeral(ctx)
+	require.NoError(t, err)
+	_, err = gs.OpenJoin(ctx, &source.Source{Handle: "@a", Type: drivertype.SQLite, Location: "sqlite3:///tmp/a.db"})
+	require.NoError(t, err)
+
+	csvPath := filepath.Join(tu.TempDir(t, "csv"), "data.csv")
+	csvSrc := &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: csvPath}
+	require.NoError(t, os.WriteFile(csvSrc.Location, []byte("a\n1\n"), 0o600))
+	_, err = gs.OpenIngest(ctx, csvSrc, false, func(context.Context, driver.Grip) error { return nil })
+	require.NoError(t, err)
+
+	require.Equal(t, 3, drvr.openCount())
+	for _, open := range drvr.opens {
+		require.Equal(t, "sqlite3:///tmp/scratch.db", open.loc,
+			"the driver must receive the resolved scratch location")
+	}
+
+	scratchLoc = "${nosuchscheme:scratch_dsn}"
+	_, err = gs.OpenEphemeral(ctx)
+	require.Error(t, err)
+	require.Equal(t, 3, drvr.openCount(), "an unresolvable scratch location must not reach the driver")
 }
