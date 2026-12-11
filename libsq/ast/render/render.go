@@ -117,6 +117,19 @@ type SubqueryCols struct {
 	// subquery's column that holds it, fn.
 	Sources map[string]string
 
+	// Inner describes the columns of the subquery that this subquery reads
+	// from, if it has a projection of its own, and those columns are known.
+	// A selector that names a table inside Inner, such as
+	// ".actor.first_name", is then traced through it: to Inner's column that
+	// holds the table's column, and from there to the column of this
+	// subquery that selects it (see InnerCols), under whatever names. It's
+	// nil otherwise.
+	Inner *SubqueryCols
+
+	// InnerCols maps the name of a column of Inner to the name of this
+	// subquery's column that selects it.
+	InnerCols map[string]string
+
 	// Alias is the subquery's alias.
 	Alias string
 
@@ -194,7 +207,18 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	} else {
 		out, ok = sc.Cols[tbl+"."+col]
 	}
-	if !ok && tbl != "" && (sc.SingleTable || sc.Bare[col]) {
+	switch {
+	case ok || tbl == "":
+	case sc.Inner != nil && sc.Inner.Tables[tbl]:
+		// The table is inside the subquery that this one reads from, whose
+		// columns have names of their own: this subquery's projection names
+		// those, not the table's columns.
+		in, err := sc.Inner.Resolve(sel, tbl, col)
+		if err != nil {
+			return "", false, err
+		}
+		out, ok = sc.InnerCols[in]
+	case sc.SingleTable || sc.Bare[col]:
 		// The subquery's column that the projection selected by that
 		// column name is the table's: the subquery reads only that table,
 		// or selected the column without qualifying it.

@@ -1499,15 +1499,22 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "NICK")},
 		},
 		{
-			// The second unique kept first_name, without its table: the
-			// where reads that column, as a qualified selector reads a
-			// column that the subquery selected without its table. It
-			// doesn't filter the first unique's rows on their other
-			// first_name column, which the second unique didn't keep.
+			// The second unique kept first_name, without its table: that's
+			// the first unique's column of that name, which holds a's first
+			// name. The where reads it.
 			name:         "self-join-unique-unique-where-qualified-col",
-			in:           `@sakila | .actor:a | join(.actor:b, .a.last_name == .b.last_name) | .a.first_name, .b.first_name | unique | .first_name | unique | where(.b.first_name == "PENELOPE")`,
+			in:           `@sakila | .actor:a | join(.actor:b, .a.last_name == .b.last_name) | .a.first_name, .b.first_name | unique | .first_name | unique | where(.a.first_name == "PENELOPE")`,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "PENELOPE")},
+		},
+		{
+			// As above. The second unique didn't keep b's first name, which is
+			// the first unique's other first_name column. The where doesn't
+			// filter on a's first name in its place, nor does it filter the
+			// first unique's rows.
+			name:            "self-join-unique-unique-where-qualified-col-not-kept",
+			in:              `@sakila | .actor:a | join(.actor:b, .a.last_name == .b.last_name) | .a.first_name, .b.first_name | unique | .first_name | unique | where(.b.first_name == "PENELOPE")`,
+			wantErrContains: "column {.b.first_name} isn't selected by the subquery",
 		},
 		{
 			// The projection selects the payment's amount under the name
@@ -3215,6 +3222,125 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "11"), assertSinkCellString(1, 0, "28"), assertSinkCellString(2, 0, "82"),
+			},
+		},
+		{
+			// A selector that names its table is the table's column, through
+			// every subquery. The first unique holds the actor's id under the
+			// name first_name, and the last name under x. The second selects
+			// those two columns by those names. So ".actor.last_name" is the
+			// column x, and ".actor.actor_id" is the column first_name.
+			name:    "unique-renamed-cols-twice-table-selectors",
+			in:      `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique | .actor.last_name, .actor.actor_id | order_by(.actor_id) | .[0:3]`,
+			wantSQL: `SELECT "actor"."x" AS "last_name", "actor"."first_name" AS "actor_id" FROM (SELECT DISTINCT "first_name", "x" FROM (SELECT DISTINCT "actor_id" AS "first_name", "last_name" AS "x" FROM "actor") "actor") "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor`.`x` AS `last_name`, `actor`.`first_name` AS `actor_id` FROM (SELECT DISTINCT `first_name`, `x` FROM (SELECT DISTINCT `actor_id` AS `first_name`, `last_name` AS `x` FROM `actor`) `actor`) `actor` ORDER BY `actor_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`x` AS `last_name`, `actor`.`first_name` AS `actor_id` FROM (SELECT DISTINCT `first_name`, `x` FROM (SELECT DISTINCT `actor_id` AS `first_name`, `last_name` AS `x` FROM `actor`) `actor`) `actor` ORDER BY `actor_id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor"."x" AS "last_name", "actor"."first_name" AS "actor_id" FROM (SELECT DISTINCT "first_name", "x" FROM (SELECT DISTINCT "actor_id" AS "first_name", "last_name" AS "x" FROM "actor") "actor") "actor" ORDER BY "actor_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR"."X" AS "LAST_NAME", "ACTOR"."FIRST_NAME" AS "ACTOR_ID" FROM (SELECT DISTINCT "FIRST_NAME", "X" FROM (SELECT DISTINCT "ACTOR_ID" AS "FIRST_NAME", "LAST_NAME" AS "X" FROM "ACTOR") "ACTOR") "ACTOR" ORDER BY "ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "GUINESS"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(1, 0, "WAHLBERG"), assertSinkCellString(1, 1, "2"),
+				assertSinkCellString(2, 0, "CHASE"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
+			// As above. The actor's first name isn't selected by the first
+			// unique: its column first_name holds the id.
+			name:            "unique-renamed-cols-twice-table-selector-of-dropped-col",
+			in:              `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique | .actor.first_name`,
+			wantErrContains: "column {.actor.first_name} isn't selected by the subquery",
+		},
+		{
+			// As above, through three subqueries, each of which renames the
+			// columns.
+			name:    "unique-renamed-cols-thrice-table-selectors",
+			in:      `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name:p, .x:q | unique | .q:first_name, .p:x | unique | .actor.last_name, .actor.actor_id | order_by(.actor_id) | .[0:3]`,
+			wantSQL: `SELECT "actor"."first_name" AS "last_name", "actor"."x" AS "actor_id" FROM (SELECT DISTINCT "q" AS "first_name", "p" AS "x" FROM (SELECT DISTINCT "first_name" AS "p", "x" AS "q" FROM (SELECT DISTINCT "actor_id" AS "first_name", "last_name" AS "x" FROM "actor") "actor") "actor") "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor`.`first_name` AS `last_name`, `actor`.`x` AS `actor_id` FROM (SELECT DISTINCT `q` AS `first_name`, `p` AS `x` FROM (SELECT DISTINCT `first_name` AS `p`, `x` AS `q` FROM (SELECT DISTINCT `actor_id` AS `first_name`, `last_name` AS `x` FROM `actor`) `actor`) `actor`) `actor` ORDER BY `actor_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`first_name` AS `last_name`, `actor`.`x` AS `actor_id` FROM (SELECT DISTINCT `q` AS `first_name`, `p` AS `x` FROM (SELECT DISTINCT `first_name` AS `p`, `x` AS `q` FROM (SELECT DISTINCT `actor_id` AS `first_name`, `last_name` AS `x` FROM `actor`) `actor`) `actor`) `actor` ORDER BY `actor_id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor"."first_name" AS "last_name", "actor"."x" AS "actor_id" FROM (SELECT DISTINCT "q" AS "first_name", "p" AS "x" FROM (SELECT DISTINCT "first_name" AS "p", "x" AS "q" FROM (SELECT DISTINCT "actor_id" AS "first_name", "last_name" AS "x" FROM "actor") "actor") "actor") "actor" ORDER BY "actor_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR"."FIRST_NAME" AS "LAST_NAME", "ACTOR"."X" AS "ACTOR_ID" FROM (SELECT DISTINCT "Q" AS "FIRST_NAME", "P" AS "X" FROM (SELECT DISTINCT "FIRST_NAME" AS "P", "X" AS "Q" FROM (SELECT DISTINCT "ACTOR_ID" AS "FIRST_NAME", "LAST_NAME" AS "X" FROM "ACTOR") "ACTOR") "ACTOR") "ACTOR" ORDER BY "ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "GUINESS"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(1, 0, "WAHLBERG"), assertSinkCellString(1, 1, "2"),
+				assertSinkCellString(2, 0, "CHASE"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
+			// As above, where a subquery between the two projections selects
+			// all the columns of the first.
+			name:         "unique-renamed-cols-where-unique-table-selectors",
+			in:           `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | where(.first_name < 4) | unique | .first_name, .x | unique | .actor.last_name, .actor.actor_id | order_by(.actor_id)`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "GUINESS"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(1, 0, "WAHLBERG"), assertSinkCellString(1, 1, "2"),
+				assertSinkCellString(2, 0, "CHASE"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
+			// A where and an order_by name the table's columns too.
+			name:    "unique-renamed-cols-twice-where-order-by-table-selectors",
+			in:      `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique | where(.actor.actor_id < 4) | order_by(.actor.last_name)`,
+			wantSQL: `SELECT * FROM (SELECT DISTINCT "first_name", "x" FROM (SELECT DISTINCT "actor_id" AS "first_name", "last_name" AS "x" FROM "actor") "actor") "actor" WHERE "actor"."first_name" < 4 ORDER BY "actor"."x"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM (SELECT DISTINCT `first_name`, `x` FROM (SELECT DISTINCT `actor_id` AS `first_name`, `last_name` AS `x` FROM `actor`) `actor`) `actor` WHERE `actor`.`first_name` < 4 ORDER BY `actor`.`x`",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT DISTINCT `first_name`, `x` FROM (SELECT DISTINCT `actor_id` AS `first_name`, `last_name` AS `x` FROM `actor`) `actor`) `actor` WHERE `actor`.`first_name` < 4 ORDER BY `actor`.`x`",
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "3"), assertSinkCellString(0, 1, "CHASE"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "GUINESS"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "WAHLBERG"),
+			},
+		},
+		{
+			// So does a group_by.
+			name:         "unique-renamed-cols-twice-group-by-table-selector",
+			in:           `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique | group_by(.actor.last_name) | .actor.last_name, count:n | order_by(.n-, .last_name) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "KILMER"), assertSinkCellString(0, 1, "5"),
+				assertSinkCellString(1, 0, "NOLTE"), assertSinkCellString(1, 1, "4"),
+				assertSinkCellString(2, 0, "TEMPLE"), assertSinkCellString(2, 1, "4"),
+			},
+		},
+		{
+			// So does the predicate of a join to the subquery.
+			name:         "unique-renamed-cols-twice-join-table-selectors",
+			in:           `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | .actor.last_name, .film_actor.film_id | order_by(.film_id, .last_name) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "CAGE"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(1, 0, "DUKAKIS"), assertSinkCellString(1, 1, "1"),
+				assertSinkCellString(2, 0, "GABLE"), assertSinkCellString(2, 1, "1"),
+			},
+		},
+		{
+			// The first unique selects from a join, and gives the actor's id
+			// the name of film_actor's column, film_id. The second selects
+			// that column by its name. A selector of each table's column still
+			// finds it.
+			name:    "join-unique-renamed-cols-twice-table-selectors",
+			in:      `@sakila | .actor | join(.film_actor, .actor_id) | .actor.actor_id:film_id, .film_actor.film_id:x | unique | .film_id, .x | unique | .film_actor.film_id, .actor.actor_id | order_by(.actor_id, .film_id) | .[0:3]`,
+			wantSQL: `SELECT "actor"."x" AS "film_id", "actor"."film_id" AS "actor_id" FROM (SELECT DISTINCT "film_id", "x" FROM (SELECT DISTINCT "actor"."actor_id" AS "film_id", "film_actor"."film_id" AS "x" FROM "actor" INNER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id") "actor") "actor" ORDER BY "actor_id", "film_id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor`.`x` AS `film_id`, `actor`.`film_id` AS `actor_id` FROM (SELECT DISTINCT `film_id`, `x` FROM (SELECT DISTINCT `actor`.`actor_id` AS `film_id`, `film_actor`.`film_id` AS `x` FROM `actor` INNER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`) `actor`) `actor` ORDER BY `actor_id`, `film_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`x` AS `film_id`, `actor`.`film_id` AS `actor_id` FROM (SELECT DISTINCT `film_id`, `x` FROM (SELECT DISTINCT `actor`.`actor_id` AS `film_id`, `film_actor`.`film_id` AS `x` FROM `actor` INNER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id`) `actor`) `actor` ORDER BY `actor_id`, `film_id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor"."x" AS "film_id", "actor"."film_id" AS "actor_id" FROM (SELECT DISTINCT "film_id", "x" FROM (SELECT DISTINCT "actor"."actor_id" AS "film_id", "film_actor"."film_id" AS "x" FROM "actor" INNER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id") "actor") "actor" ORDER BY "actor_id", "film_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR"."X" AS "FILM_ID", "ACTOR"."FILM_ID" AS "ACTOR_ID" FROM (SELECT DISTINCT "FILM_ID", "X" FROM (SELECT DISTINCT "ACTOR"."ACTOR_ID" AS "FILM_ID", "FILM_ACTOR"."FILM_ID" AS "X" FROM "ACTOR" INNER JOIN "FILM_ACTOR" ON "ACTOR"."ACTOR_ID" = "FILM_ACTOR"."ACTOR_ID") "ACTOR") "ACTOR" ORDER BY "ACTOR_ID", "FILM_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(1, 0, "23"), assertSinkCellString(1, 1, "1"),
+				assertSinkCellString(2, 0, "25"), assertSinkCellString(2, 1, "1"),
 			},
 		},
 	}

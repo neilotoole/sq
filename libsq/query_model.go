@@ -577,6 +577,15 @@ func naturalName(col ast.ResultColumn) string {
 
 // subqueryCols returns a description of qm's result columns, for a query
 // that reads from qm as a subquery. The caller sets its Alias and Tables.
+//
+// A selector that names a table's column, such as ".actor.first_name", is
+// the result column that holds that column, whatever the subqueries inside
+// qm name it. In
+//
+//	.actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique
+//
+// the table's last_name is the column x, and its actor_id is the column
+// first_name. The table's first_name isn't selected.
 func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	if len(qm.Cols) == 0 {
 		switch {
@@ -636,7 +645,30 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 		}
 	}
 
-	return &render.SubqueryCols{Cols: cols, Bare: bare, Sources: sources, SingleTable: !qm.joins()}
+	sc := &render.SubqueryCols{Cols: cols, Bare: bare, Sources: sources, SingleTable: !qm.joins()}
+	if qm.Inner == nil {
+		return sc
+	}
+
+	// qm reads from a subquery, so its selectors name that subquery's
+	// columns, which can hold a table's column under another name.
+	in := subqueryScope(qm)
+	if in.Cols == nil {
+		return sc
+	}
+
+	r := newResolver(qm, in)
+	sc.Inner, sc.InnerCols = in, map[string]string{}
+	for i := range qm.Cols {
+		got, ok := r.inputOfResult(i)
+		if !ok || got.tbl != "" || names[i] == "" {
+			continue
+		}
+		if _, seen := sc.InnerCols[got.name]; !seen {
+			sc.InnerCols[got.name] = names[i]
+		}
+	}
+	return sc
 }
 
 // joins returns true if qm, or any of its subqueries, joins tables.
