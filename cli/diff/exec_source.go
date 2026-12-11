@@ -14,6 +14,13 @@ import (
 func ExecSourceDiff(ctx context.Context, cfg *Config, src1, src2 *source.Source) (hasDiffs bool, err error) {
 	modes := cfg.Modes
 
+	concurrency := cfg.Concurrency
+	if modes.Data {
+		if concurrency, err = dataConcurrency(concurrency, cfg.Run.Grips.IsSQLSource, src1, src2); err != nil {
+			return false, err
+		}
+	}
+
 	var differs []*diffdoc.Differ
 
 	if modes.Overview {
@@ -53,5 +60,5 @@ func ExecSourceDiff(ctx context.Context, cfg *Config, src1, src2 *source.Source)
 		differs = append(differs, dataDiffers...)
 	}
 
-	return diffdoc.Execute(ctx, cfg.Run.Out, cfg.Concurrency, differs)
+	return diffdoc.Execute(ctx, cfg.Run.Out, concurrency, differs)
 }

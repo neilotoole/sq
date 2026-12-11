@@ -323,6 +323,15 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   only in case counts as listed, since those databases resolve such names to the same table.
   Likewise, diffing a table that exists in neither source, such as `sq diff @a.nope @b.nope`,
   exited 0, and now exits 2.
+- [#1610]: `sq diff --data` (or `--all`) hung comparing two tables of one source whose
+  `conn.max-open` is 1, such as `sq diff --data @s.a @s.b`, when the tables had more rows than
+  `tuning.record-buffer`. The diff needs two connections to that source, so comparing tables of one
+  SQL database source whose `conn.max-open` is 1, including a source with itself
+  (`sq diff @s @s --data`), now fails at once with an error, and exits 2, whatever the size of the
+  tables. Diffing two whole sources, such as `sq diff @a @b --data`, could also hang when both
+  sources' `conn.max-open` were lower than the number of tables compared at once. When a SQL
+  database source's `conn.max-open` is above 0, the diff now compares at most that many tables at
+  once, or half that when both sides are the same source.
 - [#1534]: A SQLite or rqlite table or view whose name starts with `sqlite`, in any case, followed
   by more characters, such as `SQLiteInfo` or `sqlite1data`, was left out of the source's table
   list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell
@@ -2361,6 +2370,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1602]: https://github.com/neilotoole/sq/issues/1602
+[#1610]: https://github.com/neilotoole/sq/issues/1610
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1647]: https://github.com/neilotoole/sq/pull/1647

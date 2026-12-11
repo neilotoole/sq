@@ -35,7 +35,13 @@ each table compared runs a query on each side of the diff, so the default of 16
 means up to 16 concurrent data queries per side: 32 on one source, when both
 sides are tables of the same source. Raise it to diff many tables faster, if the
 databases can serve that many queries at once, or lower it to reduce the load
-on them.`,
+on them.
+
+A SQL database source whose conn.max-open is above 0 can lower this limit for a
+data diff ("sq diff --data" or "--all"). Each table compared holds a connection
+on each side until it's done, so the diff compares at most conn.max-open tables
+at once, or half that when both sides are tables of the same source. Comparing
+tables of one such source fails if its conn.max-open is 1.`,
 	options.TagTuning,
 )
 
