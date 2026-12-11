@@ -734,11 +734,10 @@ func semverFromVersion(ver string) (string, error) {
 // kindFromDBTypeName returns the kind for the Databricks type dbTypeName,
 // such as "varchar(45)", "array<string>" or "string collate UTF8_LCASE".
 // Matching is case-insensitive, and type parameters, type arguments and
-// collation are ignored. Any type that starts
-// with "INTERVAL" is an interval: information_schema reports, for example,
-// "interval day to second", and the driver "INTERVAL_DAY_TIME" or
-// "INTERVAL_YEAR_MONTH". An unknown type logs a warning and returns
-// kind.Unknown.
+// collation are ignored. Any type that starts with "INTERVAL" is an
+// interval: information_schema reports, for example, "interval day to
+// second", and the driver "INTERVAL_DAY_TIME" or "INTERVAL_YEAR_MONTH". An
+// unknown type logs a warning and returns kind.Unknown.
 func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string) kind.Kind {
 	base := baseTypeName(dbTypeName)
 	if strings.HasPrefix(base, "INTERVAL") {

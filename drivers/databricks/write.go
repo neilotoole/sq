@@ -387,7 +387,9 @@ func binaryConv(col, typ string) func(any) (any, error) {
 // microsecond precision, Databricks' own.
 const ntzLayout = "2006-01-02 15:04:05.999999"
 
-// ntzConv formats a time.Time from its own wall clock, without an offset.
+// ntzConv formats a time.Time from its own wall clock, without an offset. It
+// truncates to microseconds client-side, while TIMESTAMP (timestampConv)
+// leaves sub-microsecond precision to the server.
 func ntzConv(v any) (any, error) {
 	if t, ok := v.(time.Time); ok {
 		return t.Format(ntzLayout), nil

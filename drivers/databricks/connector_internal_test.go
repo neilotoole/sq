@@ -62,6 +62,20 @@ func TestScrub_PassThroughSentinels(t *testing.T) {
 	}
 }
 
+// TestScrub_TrimsTrailingSpace checks that the scrubbed text of an error
+// whose message ends in a newline, as the server's messages do, has no
+// trailing whitespace, so that no blank line follows it when printed. Other
+// whitespace is kept.
+func TestScrub_TrimsTrailingSpace(t *testing.T) {
+	secrets := secretForms(pat)
+	orig := errors.New("execution error: [DELTA_X] line one.\nline two. " + pat + "\n \t\n")
+	scrubbed := scrub(orig, secrets)
+	require.Equal(t, "execution error: [DELTA_X] line one.\nline two. "+redacted, scrubbed.Error())
+	require.True(t, errors.Is(scrubbed, orig))
+	require.Equal(t, "databricks: query: execution error: [DELTA_X] line one.\nline two. "+redacted,
+		errz.Wrap(scrubbed, "databricks: query").Error())
+}
+
 func TestScrub_Unwrap(t *testing.T) {
 	secrets := secretForms(pat)
 	// orig's own Format prints the PAT, so %+v must not reach it.

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -136,10 +137,10 @@ func (e *scrubError) Error() string { return e.msg }
 // Unwrap returns the original error. Don't print its text.
 func (e *scrubError) Unwrap() error { return e.err }
 
-// scrub returns err as a *scrubError, with the text scrubbed of secrets. The
-// sentinels that database/sql compares by identity (io.EOF, driver.ErrSkip
-// and driver.ErrRemoveArgument), and nil, are returned unchanged. So is an
-// error that is already a *scrubError.
+// scrub returns err as a *scrubError, with the text scrubbed of secrets and
+// without trailing whitespace. The sentinels that database/sql compares by
+// identity (io.EOF, driver.ErrSkip and driver.ErrRemoveArgument), and nil,
+// are returned unchanged. So is an error that is already a *scrubError.
 func scrub(err error, secrets []string) error {
 	switch err { //nolint:errorlint // database/sql compares these by identity.
 	case nil, io.EOF, sqldriver.ErrSkip, sqldriver.ErrRemoveArgument:
@@ -148,7 +149,9 @@ func scrub(err error, secrets []string) error {
 	if se, ok := err.(*scrubError); ok { //nolint:errorlint // Only the outermost error.
 		return se
 	}
-	return &scrubError{err: err, msg: scrubText(err.Error(), secrets)}
+	// The server's messages end in a newline: trim it, so that no blank line
+	// follows the error when printed.
+	return &scrubError{err: err, msg: strings.TrimRightFunc(scrubText(err.Error(), secrets), unicode.IsSpace)}
 }
 
 var (
