@@ -273,6 +273,12 @@ func (sc *SubqueryCols) tracesInner(tbl string) bool {
 //
 // A query that reads from the subquery may select any of them.
 func (sc *SubqueryCols) holders(sel ast.Node, tbl, col string) ([]string, error) {
+	if sc.Cols == nil && tbl != "" && sc.tracesInner(tbl) {
+		// A join that selects every column of the subquery that it reads
+		// holds each of that subquery's columns, under its own name.
+		return sc.Inner.holders(sel, tbl, col)
+	}
+
 	first, err := sc.Resolve(sel, tbl, col)
 	if err != nil {
 		return nil, err

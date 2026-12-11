@@ -3803,6 +3803,17 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The subquery selects the actor's id twice, as a and as b. The
+			// join holds both, and the projection after it selects b: the
+			// table's column is reached through that copy.
+			name:         "unique-col-selected-twice-join-unique-projection-unique-table-selector",
+			in:           `@sakila | .actor | .actor_id:a, .actor_id:b | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .b, .film_id | unique | .actor.actor_id | unique | order_by(.actor.actor_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
+			},
+		},
+		{
 			// As above, for the joined table's column, which the projection
 			// selects without its table.
 			name:         "unique-renamed-cols-join-unique-projection-unique-joined-table-selector",
