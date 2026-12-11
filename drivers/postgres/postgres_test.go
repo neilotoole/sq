@@ -469,7 +469,10 @@ WHERE name IN ('synchronize_seqscans', 'max_parallel_workers_per_gather')`)
 	require.Zero(t, n)
 	require.Equal(t, want, settings(tx))
 
-	require.NoError(t, tx.Rollback())
+	// The transaction is committed, not rolled back: a rollback also undoes a
+	// setting that was set for the session, so only a commit shows that each
+	// statement set its setting for the transaction alone.
+	require.NoError(t, tx.Commit())
 	require.Equal(t, before, settings(conn), "the settings must end with the transaction")
 }
 

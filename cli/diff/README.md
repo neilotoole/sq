@@ -180,18 +180,27 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     return EPHEMERAL columns, and by default doesn't return MATERIALIZED and ALIAS columns; the
     source settings `asterisk_include_materialized_columns` and `asterisk_include_alias_columns`
     make it return those. It doesn't always return the columns in the table's column order, either:
-    an ALIAS column that the setting includes comes after the table's other columns, wherever the
-    table declares it. The table's metadata doesn't say any of that, so the diff asks ClickHouse.
-    Before a sorted read of a table, it runs the read for no rows (`resultColumns`, which adds
-    `LIMIT 0`), and takes the columns, and their order, from the result. With no row to return,
-    ClickHouse doesn't read the table's data: on a 20M-row table, and on a view that aggregates it
-    and a view that sorts it, the query read 0 rows. The order doesn't need a hidden column: rows
-    that tie on every column the diff compares look the same to the diff, in any order. Ordering by
-    a hidden column would also bring in values the diff can't see, and can fail where `SELECT *`
-    doesn't: ClickHouse rejects an `ORDER BY` on an EPHEMERAL column, which has no value, and
-    computes an ALIAS column, or a MATERIALIZED column that `ALTER TABLE` added after a part was
-    written, for every row, which fails if its expression does, as `toDate(s)` does on a string that
-    isn't a date.
+    an ALIAS column that the setting includes comes after the table's ordinary columns, wherever
+    the table declares it, and on ClickHouse 25.8 with the old analyzer (`enable_analyzer = 0`),
+    so does an included MATERIALIZED column. The table's metadata doesn't say any of that, so the
+    diff asks ClickHouse. Before a sorted read of a table, it runs the read for no rows
+    (`resultColumns`, which adds `LIMIT 0`), and takes the columns, and their order, from the
+    result. With no row to return, ClickHouse usually doesn't read the table's data: on a 20M-row
+    table, and on a view that aggregates it and a view that sorts it, the query read 0 rows. A
+    subquery in a view's query still runs, though: the read for no rows of a view with a scalar
+    subquery over that table, and of a view with an `IN` subquery over it, each read all 20M
+    rows, in 22 to 37 ms. The order doesn't need a hidden column: rows that tie on every column
+    the diff compares look the same to the diff, in any order. Ordering by a hidden column would
+    also bring in values the diff can't see, and can fail where `SELECT *` doesn't: ClickHouse
+    rejects an `ORDER BY` on an EPHEMERAL column, which has no value, and computes an ALIAS
+    column, or a MATERIALIZED column that `ALTER TABLE` added after a part was written, for every
+    row, which fails if its expression does, as `toDate(s)` does on a string that isn't a date.
+  - The read for no rows runs before the data read, as a separate query, so the table can change
+    in between. If its column order changes, as after `ALTER TABLE ... MODIFY COLUMN ... FIRST`,
+    that run's order was built for the old columns, and the rows can come out of step. A diff of
+    a two-row table against a view of the same rows, which exited 0 before and after such a
+    change, showed both rows as changed during it, under the note for sorted rows, and exited 1.
+    Every diff reads a table's metadata before its rows, with the same gap.
   - Both tables must be read in the same order for their rows to line up. The diff compares the two
     tables' columns by position: the first column that `SELECT *` returns from one table with the
     first from the other, whatever their names. So if both are ClickHouse tables, the two orders are
@@ -280,12 +289,17 @@ tie in the sort but that the diff tells apart. Rows that differ only in a column
 sort come back in each table's stored order, so they line up only if both tables store them in the
 same order. Rows that differ only in values that ClickHouse sorts as equal but sq reads as
 different, such as `[-0]` and `[0]` in an `Array(Float64)` column, come back in whatever order the
-sort leaves them. A ClickHouse table and a table from another driver line up only if the other table
-is stored in the same order. When both tables were read sorted by every column the diff compares,
-each sorted the same way in both (`sameOrder` from `stableOrders`), the note leaves out the same
-rows in a different order, and adds a changed value that moves a row: the row's new place in the
-sort puts the rows between its old and new places out of step. If either sort left out a column, the
-note is the same as on any other driver.
+sort leaves them. The reverse is values that ClickHouse sorts apart but sq reads as the same: sq
+reads an array as its elements joined by commas
+([#545](https://github.com/neilotoole/sq/issues/545)), so `['a,b']` and `['a','b']` in an
+`Array(String)` column both read as `a,b`. Two tables that differ only in such values do differ,
+and the diff says so, but it shows rows that look the same, in a different order. A ClickHouse
+table and a table from another driver line up only if the other table is stored in the same order.
+When both tables were read sorted by every column the diff compares, each sorted the same way in
+both (`sameOrder` from `stableOrders`), the note leaves out the same rows in a different order, and
+adds a changed value that moves a row: the row's new place in the sort puts the rows between its
+old and new places out of step. If either sort left out a column, the note is the same as on any
+other driver.
 
 A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
 or whose read for no rows fails (`sortedColumns`), has no order to read its table in. Its read runs
@@ -463,10 +477,17 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 
 - `keymerge_internal_test.go`: eligibility, the streaming merge, key comparison and query
   building.
+- `stableread_internal_test.go`: the order of a stable read, using synthetic table metadata:
+  the compared columns, the sorting key prefix, the order of one side and of a pair, and the
+  ordered query.
 - `tabledata_internal_test.go`: hunk grouping, the stop trailer, the fallback note and collation
   edge cases, using synthetic record streams.
 - `tabledata_test.go` and `listing_test.go`: runs of a single table's diff against SQLite
-  files, for query errors, stops, failed table listings and a failed or blocked hunk writer.
-- `diff_test.go`: end-to-end runs of `sq diff` against SQLite files, plus
-  `TestDiff_Data_PKAlignAllDrivers` and `TestDiff_Data_StopCancelsQueryAllDrivers`, which run
-  against every SQL driver's test database.
+  files, for query errors, stops, failed table listings, a failed or blocked hunk writer, and
+  the read for no rows.
+- `diff_test.go`: end-to-end runs of `sq diff` against SQLite files, plus the tests that need a
+  database server. `TestDiff_Data_PKAlignAllDrivers`, `TestDiff_Data_StopCancelsQueryAllDrivers`
+  and `TestDiff_Table_MissingOneSide_AllDrivers` run against every SQL driver's test database.
+  The `TestDiff_Data_StableRead_ClickHouse*` tests run against the ClickHouse test database, and
+  the `TestDiff_Data_StableRead_Postgres*` tests and `TestDiff_Table_CaseMismatchExactEngine`
+  against the Postgres one.

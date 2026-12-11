@@ -124,9 +124,9 @@ output ends with a note:
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-Between two ClickHouse tables that were sorted by every column, the note leaves out the same rows in
-a different order. It adds a changed value that moves a row, because the changed row sorts to a new
-place, which puts the rows between its old and new places out of step:
+Between two ClickHouse tables that were sorted alike by every column, the note leaves out the same
+rows in a different order. It adds a changed value that moves a row, because the changed row sorts
+to a new place, which puts the rows between its old and new places out of step:
 
 ```text
 … (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)

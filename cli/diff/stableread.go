@@ -122,8 +122,9 @@ func sideOrder(md *metadata.Table, names []string, sr dialect.StableRead) []orde
 //
 // The order starts with the positions that the two tables' sort orders share
 // at their start, in the same direction (see sortPrefix), then every other
-// position, in column order. Two tables with different sort orders share
-// none, and are ordered by all their columns, in column order.
+// position, in the order the reads return the columns. Two tables with
+// different sort orders share none, and are ordered by all their columns, in
+// that order.
 //
 // A position is ordered by only if both sides can order by their column
 // there (see sortable), and both columns sort the same values in the same
@@ -234,7 +235,7 @@ func hasPos(order []keyTerm, pos int) bool {
 // column, and a MATERIALIZED or ALIAS column unless a source setting such as
 // asterisk_include_alias_columns includes it. And it doesn't always return
 // them in the table's column order: ClickHouse returns an ALIAS column that
-// the setting includes after the table's other columns, wherever the table
+// the setting includes after the table's ordinary columns, wherever the table
 // declares it.
 //
 // A column that the read doesn't return is never ordered by. The diff

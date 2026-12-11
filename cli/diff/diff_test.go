@@ -1530,12 +1530,12 @@ func withDSNParams(src *source.Source, handle, params string) *source.Source {
 // that each read returns, in the order it returns them, which isn't always
 // the order in which the table declares them (sq#1598). With
 // asterisk_include_alias_columns set on the source, SELECT * returns an ALIAS
-// column after the table's other columns, wherever the table declares it. The
-// left table declares its ALIAS column a first, but its read returns (b, a),
-// as the right table's does. So the diff compares each table's b with the
-// other's, and both reads must be ordered by b, then a. Ordered by its first
-// declared column, a, the left table's rows would come back in the opposite
-// order from the right table's.
+// column after the table's ordinary columns, wherever the table declares it.
+// The left table declares its ALIAS column a first, but its read returns
+// (b, a), as the right table's does. So the diff compares each table's b with
+// the other's, and both reads must be ordered by b, then a. Ordered by its
+// first declared column, a, the left table's rows would come back in the
+// opposite order from the right table's.
 func TestDiff_Data_StableRead_ClickHouse_ResultColumnOrder(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.CH)

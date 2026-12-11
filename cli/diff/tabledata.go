@@ -1314,7 +1314,9 @@ func sortedColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table)
 // order. The table's metadata can't give them, because which of a table's
 // columns a read returns, and in what order, can depend on the settings of
 // td's source. With no row to return, the database needn't read the table's
-// data: ClickHouse, the one database whose reads are sorted, doesn't.
+// data, and ClickHouse, the one database whose reads are sorted, usually
+// doesn't. It does run a subquery in a view's query, such as a scalar
+// subquery or an IN subquery, and so reads the rows that the subquery reads.
 func resultColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) ([]string, error) {
 	// The read returns no rows, but stop it if it does, so that it can't
 	// become a read of the whole table.

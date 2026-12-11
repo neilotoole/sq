@@ -172,7 +172,7 @@ func TestSortPrefix(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// pa is an ALIAS column that a source setting makes the read
-			// return, after the table's other columns.
+			// return, after the table's ordinary columns.
 			tt := mergeTree(tc.layout, "pa UInt32", "a UInt32", "-m UInt32", "b UInt32", "v Variant(String, UInt8)").
 				returning("a", "b", "v", "pa")
 			require.Equal(t, tc.want, sortPrefix(tt.md, sr, comparedColumns(tt.md, tt.names)))
