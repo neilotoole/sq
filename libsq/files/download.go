@@ -163,8 +163,17 @@ func (fs *Files) DownloadLockAcquire(ctx context.Context, src *source.Source) (u
 	if err != nil {
 		return nil, err
 	}
+	if downloadLockHook != nil {
+		downloadLockHook()
+	}
 	return cacheDirLockAcquire(ctx, filepath.Join(cacheDir, downloadDirName), src.Handle+": download", false)
 }
+
+// downloadLockHook, if non-nil, is called by DownloadLockAcquire before it
+// acquires the lock. Tests use it to act just as a caller goes to wait for
+// the lock, and to check that a caller doesn't take the lock; it is always
+// nil otherwise.
+var downloadLockHook func()
 
 // unlockWhenFilled invokes unlock, which releases the download lock (see
 // DownloadLockAcquire), once stream's download completes or fails, or its

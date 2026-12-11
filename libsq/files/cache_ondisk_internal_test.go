@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +17,10 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
+// onDiskBody is the content of the download that the tests in this file put
+// on disk.
+const onDiskBody = "a,b\n1,2\n"
+
 // newOnDiskCache sets up a valid ingest cache of a remote source, as an
 // ingest in another process leaves it: the download on disk, the cache DB,
 // and the checksum of the download. No server is involved.
@@ -29,7 +32,7 @@ func newOnDiskCache(t *testing.T) (fs *Files, src *source.Source, dlFile string)
 	_, dlFile, err := fs.downloadPaths(src)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dlFile), 0o700))
-	require.NoError(t, os.WriteFile(dlFile, []byte("a,b\n1,2\n"), 0o600))
+	require.NoError(t, os.WriteFile(dlFile, []byte(onDiskBody), 0o600))
 
 	_, cacheDB, checksums, err := fs.CachePaths(src)
 	require.NoError(t, err)
@@ -86,61 +89,83 @@ func TestCachedBackingSourceOnDisk_downloadCacheOff(t *testing.T) {
 	require.False(t, ok)
 }
 
+// TestFilesize_downloadOnDisk verifies that Filesize gets the size of a
+// remote source's download on disk without taking the download lock, so that
+// it doesn't wait for a download of the source in another process.
+func TestFilesize_downloadOnDisk(t *testing.T) {
+	fs, src, _ := newOnDiskCache(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	downloadLockHook = func() { t.Error("Filesize took the download lock") }
+	t.Cleanup(func() { downloadLockHook = nil })
+
+	size, err := fs.Filesize(ctx, src)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(onDiskBody)), size)
+}
+
 // TestFilesize_downloadPutInPlace verifies that when Filesize doesn't find a
 // remote source's download on disk, it waits for the download lock, and
 // looks again: a download in another process may be putting the file in
 // place. That process may hold the lock for longer than Filesize waits, as
 // an ingest with the ingest cache disabled does, so Filesize also looks
-// again if it can't acquire the lock.
+// again if the lock stays busy. It doesn't look again if the wait fails for
+// another reason, such as a canceled context.
 func TestFilesize_downloadPutInPlace(t *testing.T) {
-	const body = "a,b\n1,2\n"
-
 	testCases := []struct {
 		name string
-
-		// lockTimeout is the cache lock timeout.
-		lockTimeout string
 
 		// releases is whether the other process releases the download lock
 		// once the download is in place.
 		releases bool
+
+		// cancels is whether the context is canceled once the download is
+		// in place.
+		cancels bool
+
+		// wantErr is the error that Filesize returns, if any.
+		wantErr error
 	}{
-		{name: "lock_released", lockTimeout: "5s", releases: true},
-		{name: "lock_stays_busy", lockTimeout: "1s", releases: false},
+		{name: "lock_released", releases: true},
+		{name: "lock_stays_busy"},
+		{name: "canceled", cancels: true, wantErr: context.Canceled},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := newInternalFiles(t)
-			ctx := lg.NewContext(context.Background(), lgt.New(t))
-			ctx = options.NewContext(ctx, options.Options{OptCacheLockTimeout.Key(): tc.lockTimeout})
+			ctx, cancel := context.WithCancel(lg.NewContext(context.Background(), lgt.New(t)))
+			t.Cleanup(cancel)
+			ctx = options.NewContext(ctx, options.Options{OptCacheLockTimeout.Key(): "25ms"})
 			src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/data.csv"}
 
 			dlDir, dlFile, err := fs.downloadPaths(src)
 			require.NoError(t, err)
 			require.NoFileExists(t, dlFile)
 
-			// Another process holds the download lock, and puts the download
-			// in place while Filesize waits for the lock.
+			// Another process holds the download lock. Filesize looks for
+			// the download, and doesn't find it. Just as Filesize goes to
+			// wait for the lock, that process puts the download in place.
 			release := lockfiletest.Hold(t, filepath.Join(filepath.Dir(dlDir), cacheLockName))
-			timer := time.AfterFunc(50*time.Millisecond, func() {
-				if err := os.MkdirAll(filepath.Dir(dlFile), 0o700); err != nil {
-					t.Error(err)
-					return
-				}
-				if err := os.WriteFile(dlFile, []byte(body), 0o600); err != nil {
-					t.Error(err)
-					return
-				}
+			downloadLockHook = func() {
+				require.NoError(t, os.MkdirAll(filepath.Dir(dlFile), 0o700))
+				require.NoError(t, os.WriteFile(dlFile, []byte(onDiskBody), 0o600))
 				if tc.releases {
 					release()
 				}
-			})
-			t.Cleanup(func() { timer.Stop() })
+				if tc.cancels {
+					cancel()
+				}
+			}
+			t.Cleanup(func() { downloadLockHook = nil })
 
 			size, err := fs.Filesize(ctx, src)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
 			require.NoError(t, err)
-			require.Equal(t, int64(len(body)), size)
+			require.Equal(t, int64(len(onDiskBody)), size)
 		})
 	}
 }

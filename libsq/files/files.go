@@ -217,10 +217,16 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		// a new one in place, which takes two renames: wait for it, by
 		// taking the download lock, and look again. The lock isn't taken
 		// for the first look: that would wait for any download of src in
-		// another process to complete, and fail if it took too long, when
-		// the size of the download on disk is there to be had.
+		// another process to complete, for as long as the lock timeout,
+		// when the size of the download on disk is there to be had.
 		var unlock func()
 		if unlock, err = fs.DownloadLockAcquire(ctx, src); err != nil {
+			if !errors.Is(err, lockfile.ErrBusy) {
+				// The wait failed for another reason, such as a canceled
+				// context, which a size found now mustn't hide.
+				return 0, err
+			}
+
 			// The lock stayed busy. Its holder may be an ingest with the
 			// ingest cache disabled, which holds it for the whole ingest,
 			// and may long since have put the file in place: look once more

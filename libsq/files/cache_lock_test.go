@@ -144,8 +144,9 @@ func TestFiles_downloadLock_otherProcess(t *testing.T) {
 // lock, for a remote source that this process hasn't downloaded. If the
 // source's download isn't on disk, Filesize takes the lock before it looks
 // again, as a download in another process may be putting the file in place.
-// If the download is on disk, Filesize gets its size without the lock, so
-// that it doesn't wait for a download in another process.
+// If the download is on disk, Filesize returns its size although another
+// process holds the lock. That it does so without waiting for the lock is
+// verified by TestFilesize_downloadOnDisk.
 func TestFiles_downloadLock_Filesize(t *testing.T) {
 	const body = "a,b,c\n1,2,3\n"
 	srvr := newCSVServer(t, body)
