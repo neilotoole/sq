@@ -416,13 +416,19 @@ func (r *resolver) canSortOn(col inputCol) bool {
 //	order_by(.n) | .customer_id, count:n | group_by(.customer_id)
 //
 // which sorts on the count. An order_by that follows the projection names a
-// result column first.
+// result column first. A name that no result column has, as it's written, is
+// a group key there too, as customer_id is in
+//
+//	group_by(.customer_id) | count:CUSTOMER_ID | order_by(.customer_id)
+//
+// though databases such as SQLite, which match names case-insensitively,
+// would sort on the count.
 func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
 	col, known := r.inputColOf(sel)
 	result := -1
 	if bare, ok := sel.(*ast.ColSelectorNode); ok {
 		result = r.resultNamed(bare.ColName())
-		if beforeProj && (!known || !r.canSortOn(col)) {
+		if (beforeProj || result < 0) && (!known || !r.canSortOn(col)) {
 			if key, isKey := r.groupKeyNamed(bare.ColName()); isKey {
 				return colRef{kind: refInput, input: key}
 			}
@@ -451,7 +457,9 @@ func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
 //
 //	.payment | max(.staff_id):customer_id, count | group_by(.customer_id)
 //
-// is a column that the query reads, wherever the group_by is written.
+// is a column that the query reads, wherever the group_by is written. So is
+// a name that no result column has as it's written, and that only aggregates
+// have in another case, as in "count:CUSTOMER_ID | group_by(.customer_id)".
 //
 // A query that reads from tables renders the name as it always has: the
 // database binds it, to a table's column first. A column that's known is
@@ -484,7 +492,7 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 		}
 	}
 
-	if !having && result >= 0 && aggregates(r.qm.Cols[result]) {
+	if !having && (result >= 0 && aggregates(r.qm.Cols[result]) || result < 0 && r.onlyAggregatesTake(name)) {
 		result = -1
 		if !known {
 			col, known = r.loneInputCol(name)
@@ -515,6 +523,23 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 // function.
 func aggregates(col ast.ResultColumn) bool {
 	return ast.HasFunc(col, (*ast.FuncNode).IsAggregate)
+}
+
+// onlyAggregatesTake returns true if a result column has the name, in any
+// case, and every result column that does holds an aggregate function. See
+// takesName.
+func (r *resolver) onlyAggregatesTake(name string) bool {
+	found := false
+	for _, col := range r.qm.Cols {
+		if !strings.EqualFold(naturalName(col), name) {
+			continue
+		}
+		if !aggregates(col) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // havingKeyRef returns what name, a name without a table in the query's

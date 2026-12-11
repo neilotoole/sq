@@ -2889,6 +2889,80 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As group-by-order-by-key-aggregate-alias-range, where the
+			// count's alias is the key's name in another case: the name
+			// isn't the count's, so it's the group key. Databases such as
+			// SQLite match names case-insensitively, so the ORDER BY names
+			// the key in full.
+			name:    "group-by-order-by-key-aggregate-alias-other-case-range",
+			in:      `@sakila | .payment | group_by(.customer_id) | order_by(.customer_id-) | count:CUSTOMER_ID | .[0:3]`,
+			wantSQL: `SELECT count(*) AS "CUSTOMER_ID" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `CUSTOMER_ID` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT count(*) AS `CUSTOMER_ID` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT count(*) AS "CUSTOMER_ID" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22"), assertSinkCellString(2, 0, "25"),
+			},
+		},
+		{
+			// As above, where the order_by follows the projection: no result
+			// column has the name as it's written, so it's the group key
+			// there too.
+			name:    "group-by-aggregate-alias-other-case-order-by-key-range",
+			in:      `@sakila | .payment | group_by(.customer_id) | count:CUSTOMER_ID | order_by(.customer_id-) | .[0:3]`,
+			wantSQL: `SELECT count(*) AS "CUSTOMER_ID" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `CUSTOMER_ID` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT count(*) AS `CUSTOMER_ID` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `payment`.`customer_id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT count(*) AS "CUSTOMER_ID" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "payment"."customer_id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "PAYMENT"."CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22"), assertSinkCellString(2, 0, "25"),
+			},
+		},
+		{
+			// As above, where the group_by follows the projection too.
+			name:         "aggregate-alias-other-case-group-by-order-by-key-range",
+			in:           `@sakila | .payment | count:CUSTOMER_ID | group_by(.customer_id) | order_by(.customer_id-) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22"), assertSinkCellString(2, 0, "25"),
+			},
+		},
+		{
+			// As above, where the order_by names the count's alias as it's
+			// written: it sorts on the count.
+			name:    "group-by-aggregate-alias-other-case-order-by-alias-range",
+			in:      `@sakila | .payment | group_by(.customer_id) | count:CUSTOMER_ID | order_by(.CUSTOMER_ID-) | .[0:3]`,
+			wantSQL: `SELECT count(*) AS "CUSTOMER_ID" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "CUSTOMER_ID" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `CUSTOMER_ID` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `CUSTOMER_ID` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT count(*) AS `CUSTOMER_ID` FROM `payment` GROUP BY `payment`.`customer_id` ORDER BY `CUSTOMER_ID` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT count(*) AS "CUSTOMER_ID" FROM "payment" GROUP BY "payment"."customer_id" ORDER BY "CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT count(*) AS "CUSTOMER_ID" FROM "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY "CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "46"), assertSinkCellString(1, 0, "45"), assertSinkCellString(2, 0, "42"),
+			},
+		},
+		{
+			// The count's alias is the key's name in another case, after a
+			// subquery whose columns aren't known.
+			name:         "unique-group-by-order-by-key-aggregate-alias-other-case-range",
+			in:           `@sakila | .payment | unique | group_by(.customer_id) | order_by(.customer_id-) | count:CUSTOMER_ID | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "19"), assertSinkCellString(1, 0, "22"), assertSinkCellString(2, 0, "25"),
+			},
+		},
+		{
 			// The order_by follows a projection, and sorts on its alias z,
 			// the actor's first name. The projection after the order_by gives
 			// that name to the last name. It doesn't replace the first
