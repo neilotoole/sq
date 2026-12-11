@@ -107,6 +107,19 @@ func TestQuery_groupby(t *testing.T) {
 				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "145"), assertSinkCellString(2, 2, "21"), assertSinkCellString(2, 3, "5"),
 			},
 		},
+		{
+			// No result column is named sid, as the group_by writes it. An
+			// aggregate has that name in another case, and so does a column
+			// that isn't one, which a query can group by. So the name isn't
+			// known to be a column of the table, and it's left for the
+			// database to bind, as on master. SQLite binds it to the first
+			// alias that matches; the other databases reject the query.
+			name:         "group_by/name-of-col-alias-and-aggregate-alias-in-other-case",
+			in:           `@sakila | .payment | .staff_id:Sid, count:SID | group_by(.sid)`,
+			wantSQL:      `SELECT "staff_id" AS "Sid", count(*) AS "SID" FROM "payment" GROUP BY "sid"`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 2,
+		},
 	}
 
 	for _, tc := range testCases {

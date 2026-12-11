@@ -325,6 +325,19 @@ func TestQuery_orderby(t *testing.T) {
 			wantRecCount: sakila.TblActorCount,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200")},
 		},
+		{
+			// As order_by/repeated-col, in a join without a projection, where
+			// sq doesn't know which table has the column: the two terms
+			// render alike, so the second is left out.
+			name:    "order_by/repeated-col-join",
+			in:      `@sakila | .actor | join(.film_actor, .actor_id) | order_by(.film_id-, .film_id)`,
+			wantSQL: `SELECT * FROM "actor" INNER JOIN "film_actor" ON "actor"."actor_id" = "film_actor"."actor_id" ORDER BY "film_id" DESC`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` INNER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` ORDER BY `film_id` DESC",
+				drivertype.ClickHouse: "SELECT * FROM `actor` INNER JOIN `film_actor` ON `actor`.`actor_id` = `film_actor`.`actor_id` ORDER BY `film_id` DESC",
+			},
+			wantRecCount: sakila.TblFilmActorCount,
+		},
 	}
 
 	for _, tc := range testCases {
