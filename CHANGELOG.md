@@ -168,6 +168,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [tables you can't read](https://sq.io/docs/diff#row-matching). On DuckDB and ClickHouse, with a
   schema override, `sq inspect @source.table` and a table diff now read a table in the override
   schema, as queries do, rather than a table of the same name in the default schema.
+- [#1018]: On SQL Server, `sq inspect` and listing tables, schemas or catalogs could fail with
+  "chosen as the deadlock victim" (error 1205) while another session was creating or dropping
+  tables. These catalog reads are now retried, as the per-table metadata reads already were.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
@@ -2303,6 +2306,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#994]: https://github.com/neilotoole/sq/pull/994
 [#1007]: https://github.com/neilotoole/sq/issues/1007
 [#1017]: https://github.com/neilotoole/sq/issues/1017
+[#1018]: https://github.com/neilotoole/sq/issues/1018
 [#1136]: https://github.com/neilotoole/sq/issues/1136
 [#1151]: https://github.com/neilotoole/sq/issues/1151
 [#1165]: https://github.com/neilotoole/sq/issues/1165
