@@ -262,11 +262,21 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 
 	r := qm.resolver()
 	beforeProj := qm.orderBeforeProj()
+	seen := map[orderKey]bool{}
 	for _, term := range qm.OrderBy.Terms() {
 		sel := term.Selector()
 		ref := colRef{}
 		if len(qm.Cols) > 0 {
 			ref = r.orderRef(sel, beforeProj)
+			if key, ok := r.orderKey(sel, beforeProj); ok {
+				if seen[key] {
+					// An earlier term sorts on the column, under whatever
+					// name: qm's ORDER BY leaves this one out, so qm needn't
+					// select it. See pipeline.skipRepeatedOrderTerms.
+					continue
+				}
+				seen[key] = true
+			}
 		}
 
 		var name string
@@ -298,9 +308,10 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 // name is none of them, nor a result column of qm. It's the error that
 // rendering qm's ORDER BY returns.
 func (qm *queryModel) checkOrderNames() error {
-	if qm.OrderBy == nil || qm.Inner == nil || qm.orderFromInner {
-		// An ordering that moved out of the subquery names the columns of
-		// the query that its order_by is written in, which had them.
+	if qm.OrderBy == nil || qm.Inner == nil || qm.sortsOnInnerCols() {
+		// An ordering that moved out of the subquery, or out of the query
+		// that its order_by is written in, names the columns of the query
+		// that it moved out of, which had them: see resolveMovedOrder.
 		return nil
 	}
 
@@ -318,11 +329,20 @@ func (qm *queryModel) checkOrderNames() error {
 				// A result column, or possibly a joined table's column.
 				continue
 			}
+			if _, isKey := r.groupKeyNamed(col); isKey {
+				// The group key of that name, whatever the subquery's
+				// column that holds it: see resolver.orderRef.
+				continue
+			}
 		case *ast.TblColSelectorNode:
 			tbl, col = sel.TblName(), sel.ColName()
-			if !r.sc.Tables[tbl] {
-				// A joined table's column.
+			switch {
+			case r.sc.Tables[tbl]:
+			case qm.joinsTable(tbl):
+				// A joined table's column, which the database checks.
 				continue
+			default:
+				return errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
 			}
 		default:
 			continue
@@ -478,6 +498,11 @@ func (qm *queryModel) resolveMovedOrder() error {
 			}
 			name = sub
 		}
+		if slices.ContainsFunc(cols, func(c render.OrderCol) bool { return c.Name == name }) {
+			// An earlier term sorts on the column: SQL Server rejects a
+			// column that's repeated in ORDER BY.
+			continue
+		}
 		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
 	}
 
@@ -593,7 +618,15 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	if len(qm.Cols) == 0 {
 		switch {
 		case len(qm.Joins) > 0:
-			return &render.SubqueryCols{SelectsJoin: true}
+			sc := &render.SubqueryCols{SelectsJoin: true}
+			if qm.Inner != nil {
+				// The join selects every column of the subquery that it
+				// reads, under the same names.
+				if in := subqueryScope(qm); in.Cols != nil || in.Inner != nil {
+					sc.Inner = in
+				}
+			}
+			return sc
 		case qm.Inner != nil:
 			return qm.Inner.subqueryCols()
 		default:
@@ -625,10 +658,14 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	// A selector can also name the source column of a result column.
 	bare := map[string]bool{}
 	sources := map[string]string{}
+	sourceCols := map[string][]string{}
 	for i, col := range qm.Cols {
 		if src := selectorColName(col); src != "" {
 			if _, ok := sources[src]; !ok {
 				sources[src] = names[i]
+			}
+			if names[i] != "" {
+				sourceCols[src] = append(sourceCols[src], names[i])
 			}
 		}
 
@@ -648,7 +685,9 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 		}
 	}
 
-	sc := &render.SubqueryCols{Cols: cols, Bare: bare, Sources: sources, SingleTable: !qm.joins()}
+	sc := &render.SubqueryCols{
+		Cols: cols, Bare: bare, Sources: sources, SourceCols: sourceCols, SingleTable: !qm.joins(),
+	}
 	if qm.Inner == nil {
 		return sc
 	}
@@ -656,20 +695,18 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	// qm reads from a subquery, so its selectors name that subquery's
 	// columns, which can hold a table's column under another name.
 	in := subqueryScope(qm)
-	if in.Cols == nil {
+	if in.Cols == nil && in.Inner == nil {
 		return sc
 	}
 
 	r := newResolver(qm, in)
-	sc.Inner, sc.InnerCols = in, map[string]string{}
+	sc.Inner, sc.InnerCols = in, map[string][]string{}
 	for i := range qm.Cols {
 		got, ok := r.inputOfResult(i)
 		if !ok || got.tbl != "" || names[i] == "" {
 			continue
 		}
-		if _, seen := sc.InnerCols[got.name]; !seen {
-			sc.InnerCols[got.name] = names[i]
-		}
+		sc.InnerCols[got.name] = append(sc.InnerCols[got.name], names[i])
 	}
 	return sc
 }

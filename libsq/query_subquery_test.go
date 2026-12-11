@@ -1532,6 +1532,19 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "0")},
 		},
 		{
+			// As above, through a second subquery, which selects the two
+			// columns by the names that the first gave them: its amount is
+			// still the customer's id, not the payment's amount.
+			name: "unique-unique-qualified-col-where-result-col",
+			in:   `@sakila | .payment | .customer_id:amount, .amount:x | unique | .amount, .x | unique | .payment.amount | where(.amount > 300) | count`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "0")},
+		},
+		{
 			// The subquery holds amount under its own name, so the where
 			// filters in the projection's SELECT, and can read a column that
 			// the projection doesn't select.
@@ -1807,6 +1820,29 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As above, where the order_by names the group key twice: the
+			// later SELECT sorts on n once. SQL Server rejects a column
+			// that's repeated in ORDER BY.
+			name:    "group-by-range-order-by-repeated-key-shadowing-aggregate-alias",
+			in:      `@sakila | .payment | where(.customer_id <= 5) | group_by(.customer_id) | .[0:5] | order_by(.customer_id-, .payment.customer_id) | .customer_id:n, count:customer_id`,
+			wantSQL: `SELECT * FROM (SELECT "customer_id" AS "n", count(*) AS "customer_id" FROM "payment" WHERE "customer_id" <= 5 GROUP BY "payment"."customer_id" LIMIT 5 OFFSET 0) "payment" ORDER BY "payment"."n" DESC`,
+			override: driverMap{
+				drivertype.MySQL:  "SELECT * FROM (SELECT `customer_id` AS `n`, count(*) AS `customer_id` FROM `payment` WHERE `customer_id` <= 5 GROUP BY `payment`.`customer_id` LIMIT 5 OFFSET 0) `payment` ORDER BY `payment`.`n` DESC",
+				drivertype.MSSQL:  `SELECT * FROM (SELECT "customer_id" AS "n", count(*) AS "customer_id" FROM "payment" WHERE "customer_id" <= 5 GROUP BY "payment"."customer_id" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY) "payment" ORDER BY "payment"."n" DESC`,
+				drivertype.Oracle: `SELECT * FROM (SELECT "CUSTOMER_ID" AS "N", count(*) AS "CUSTOMER_ID" FROM "PAYMENT" WHERE "CUSTOMER_ID" <= 5 GROUP BY "PAYMENT"."CUSTOMER_ID" ORDER BY (SELECT 0 FROM DUAL) OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."N" DESC`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 5,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "5"), assertSinkCellString(0, 1, "38"),
+				assertSinkCellString(1, 0, "4"), assertSinkCellString(1, 1, "22"),
+				assertSinkCellString(4, 0, "1"), assertSinkCellString(4, 1, "32"),
+			},
+		},
+		{
 			name: "group-by-range-order-by-keys-shadowing-aggregate-alias",
 			in:   `@sakila | .payment | where(.customer_id <= 3) | group_by(.customer_id, .staff_id) | .[0:6] | order_by(.staff_id-, .customer_id-) | .customer_id:n, .staff_id, count:customer_id`,
 			onlyFor: []drivertype.Type{
@@ -1827,6 +1863,48 @@ func TestQuery_subquery(t *testing.T) {
 			name:            "group-by-range-order-by-key-not-selected",
 			in:              `@sakila | .payment | where(.customer_id <= 5) | group_by(.customer_id) | .[0:5] | order_by(.customer_id-) | count:n`,
 			wantErrContains: "column {.customer_id} isn't selected by the subquery",
+		},
+		{
+			// The row range puts the order_by in a later SELECT than the
+			// projection, where it sorts on n, which selects the group key.
+			// The count reads that SELECT as a subquery, so its ORDER BY
+			// isn't rendered: the name staff_id, which that SELECT doesn't
+			// have, is still the group key of the query that the order_by
+			// is written in.
+			name:         "group-by-range-order-by-key-renamed-unique-count",
+			in:           `@sakila | .payment | group_by(.staff_id) | .[0:5] | order_by(.staff_id-) | .payment.staff_id:n, count:c | unique | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2")},
+		},
+		{
+			// The order_by names the group key customer_id, which is the
+			// subquery's column c. The where reads the grouped query as a
+			// subquery, so its ORDER BY isn't rendered: the name is the
+			// group key there too.
+			name:         "unique-group-by-qualified-key-order-by-key-where",
+			in:           `@sakila | .payment | .payment.customer_id:c, .payment_id | unique | group_by(.payment.customer_id) | count:n | order_by(.customer_id-) | where(.n > 40)`,
+			wantRecCount: 5,
+		},
+		{
+			// An order_by that isn't rendered names a column of a table that
+			// the query doesn't read.
+			name:            "unique-projection-order-by-unknown-table-col-projection",
+			in:              `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.x, .bogus.first_name) | .y:x`,
+			wantErrContains: "column {.bogus.first_name} isn't selected by the subquery",
+		},
+		{
+			// As above, with a table that the query joins: its column is the
+			// database's to check. MySQL, MariaDB and SQL Server reject a
+			// subquery that selects every column of this join, which has two
+			// named actor_id.
+			name: "unique-join-order-by-joined-table-col-unique-count",
+			in:   `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id) | unique | count`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "5462")},
 		},
 		{
 			// The subquery's columns aren't known, and the projection reads
@@ -2502,6 +2580,58 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As above, where the group_by names the column by its alias, k:
+			// the GROUP BY names the column staff_id all the same.
+			name:         "unique-group-by-renamed-column-having-expr-alias-of-its-name",
+			in:           `@sakila | .payment | .payment_id, .staff_id | unique | .staff_id:k, .staff_id+10:STAFF_ID, count:n | group_by(.k) | having(.STAFF_ID > 11) | order_by(.k)`,
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "12"), assertSinkCellString(0, 2, "7992"),
+			},
+		},
+		{
+			// Another result column, k, has the name of the alias K in another
+			// case, and MySQL matches an alias in any case. The HAVING holds
+			// the expression on every database.
+			name:         "unique-group-by-having-expr-alias-of-another-case",
+			in:           `@sakila | .payment | .payment_id, .staff_id | unique | .staff_id, .staff_id+10:k, .staff_id+20:K, count:n | group_by(.staff_id, .k, .K) | having(.K > 21)`,
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "12"),
+				assertSinkCellString(0, 2, "22"), assertSinkCellString(0, 3, "7992"),
+			},
+		},
+		{
+			// The group_by names the column customer_id by its alias, c, and
+			// the expression by its alias, customer_id, which the having
+			// names too. The HAVING holds the expression. MySQL and MariaDB
+			// can't hold it there, nor name the alias: see the next case.
+			// ClickHouse binds c's customer_id to the expression's alias.
+			name: "unique-group-by-renamed-column-and-expr-alias-of-its-name-having",
+			in:   `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | .customer_id:c, .staff_id+10:customer_id, count:n | group_by(.c, .customer_id) | having(.customer_id > 11) | order_by(.c) | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "12"), assertSinkCellString(0, 2, "15"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "12"), assertSinkCellString(1, 2, "12"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "12"), assertSinkCellString(2, 2, "12"),
+			},
+		},
+		{
+			// As above, on MySQL and MariaDB, whose HAVING would bind the
+			// alias to the GROUP BY column customer_id, and filter on that.
+			// The HAVING holds the expression, which the database rejects
+			// (error 1054): the query isn't executed.
+			name:     "unique-group-by-renamed-column-and-expr-alias-of-its-name-having-mysql",
+			in:       `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | .customer_id:c, .staff_id+10:customer_id, count:n | group_by(.c, .customer_id) | having(.customer_id > 11) | order_by(.c) | .[0:3]`,
+			onlyFor:  []drivertype.Type{drivertype.MySQL},
+			wantSQL:  "SELECT /*+ NO_MERGE(`payment`) */ `customer_id` AS `c`, `staff_id`+10 AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10) > 11 ORDER BY `c` LIMIT 3 OFFSET 0",
+			skipExec: true,
+		},
+		{
 			// The constant's alias, staff_id, is also a column of the subquery,
 			// which a GROUP BY would bind the name to first. The group_by
 			// follows the projection, so it names the constant, and the GROUP
@@ -3164,6 +3294,25 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The order_by sorts on a and on b, which select the same column,
+			// so its second term sorts on nothing more. The ordering moves
+			// out of the subquery that selects a, though it doesn't select b.
+			name:    "order-by-col-under-two-aliases-unique-projection-unique-range",
+			in:      `@sakila | .actor | .actor_id:a, .actor_id:b, .first_name:n | order_by(.a-, .b) | unique | .a, .n | unique | .[0:3]`,
+			wantSQL: `SELECT DISTINCT "a", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor" ORDER BY "actor"."a" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT DISTINCT `a`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor` ORDER BY `actor`.`a` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT DISTINCT `a`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor` ORDER BY `actor`.`a` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT DISTINCT "a", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor" ORDER BY "actor"."a" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT DISTINCT "A", "N" FROM (SELECT DISTINCT "ACTOR_ID" AS "A", "ACTOR_ID" AS "B", "FIRST_NAME" AS "N" FROM "ACTOR") "ACTOR" ORDER BY "ACTOR"."A" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "THORA"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
 			// The order_by follows a projection, and sorts on its alias z,
 			// the actor's first name. The projection after the order_by gives
 			// that name to the last name. It doesn't replace the first
@@ -3244,6 +3393,42 @@ func TestQuery_subquery(t *testing.T) {
 			name:            "unique-alias-order-by-alias-aggregate-reuses-alias-group-by",
 			in:              `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .x) | .l, count:z | group_by(.l) | .[0:3]`,
 			wantErrContains: "the ordering of {order_by(.z-,.x)} can't reach the row range {.[0:3]}",
+		},
+		{
+			// The order_by sorts on y, a column of the subquery that the first
+			// projection selects, and the aggregate projection gives that
+			// name to another column. So the group_by and its projection read
+			// the order_by's SELECT as a subquery, as above.
+			name:            "unique-order-by-col-group-by-aggregate-reuses-name",
+			in:              `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y, .l | order_by(.y-) | group_by(.l) | .l:y, count:n | .[0:3]`,
+			wantErrContains: "the ordering of {order_by(.y-)} can't reach the row range {.[0:3]}",
+		},
+		{
+			// As above, with the group_by written after its projection.
+			name:            "unique-order-by-col-aggregate-reuses-name-group-by",
+			in:              `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y, .l | order_by(.y-) | .l:y, count:n | group_by(.l) | .[0:3]`,
+			wantErrContains: "the ordering of {order_by(.y-)} can't reach the row range {.[0:3]}",
+		},
+		{
+			// The order_by sorts on z, which the projection before it
+			// defines, and on w, which only the projection after it defines.
+			// That projection gives z to the same column, so it replaces the
+			// first one, and the ORDER BY sorts on both.
+			name:    "unique-alias-order-by-alias-and-later-alias-projection-keeps-alias",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .w, .x) | .x, .l:w, .y:z | .[0:3]`,
+			wantSQL: `SELECT "x", "l" AS "w", "y" AS "z" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" ORDER BY "z" DESC, "w", "actor"."x" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `x`, `l` AS `w`, `y` AS `z` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` ORDER BY `z` DESC, `w`, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `x`, `l` AS `w`, `y` AS `z` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` ORDER BY `z` DESC, `w`, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "x", "l" AS "w", "y" AS "z" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" ORDER BY "z" DESC, "w", "actor"."x" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "X", "L" AS "W", "Y" AS "Z" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR" ORDER BY "Z" DESC, "W", "ACTOR"."X" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "11"), assertSinkCellValue(0, 1, "CAGE"), assertSinkCellValue(0, 2, "ZERO"),
+				assertSinkCellString(1, 0, "28"), assertSinkCellValue(1, 1, "HOFFMAN"), assertSinkCellValue(1, 2, "WOODY"),
+				assertSinkCellString(2, 0, "82"), assertSinkCellValue(2, 1, "JOLIE"), assertSinkCellValue(2, 2, "WOODY"),
+			},
 		},
 		{
 			// As above, where the group key takes the alias: in one SELECT
@@ -3340,6 +3525,26 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "11"), assertSinkCellString(1, 0, "28"), assertSinkCellString(2, 0, "82"),
 			},
+		},
+		{
+			// As above, through a second subquery, which selects the two
+			// columns by the names that the first gave them: its first_name is
+			// still the actor's id. So the projection after the row range
+			// doesn't replace the one that the order_by sorts on.
+			name:    "unique-unique-renamed-qualified-col-order-by-range-projection",
+			in:      `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | .first_name, .x | unique | .actor.first_name, .actor.actor_id | order_by(.first_name-) | .[0:1] | .actor.actor_id`,
+			wantSQL: `SELECT "actor"."actor_id" FROM (SELECT "actor"."x" AS "first_name", "actor"."first_name" AS "actor_id" FROM (SELECT DISTINCT "first_name", "x" FROM (SELECT DISTINCT "actor_id" AS "first_name", "first_name" AS "x" FROM "actor") "actor") "actor" ORDER BY "first_name" DESC LIMIT 1 OFFSET 0) "actor" ORDER BY "actor"."first_name" DESC`,
+			override: driverMap{
+				drivertype.MySQL:  "SELECT `actor`.`actor_id` FROM (SELECT `actor`.`x` AS `first_name`, `actor`.`first_name` AS `actor_id` FROM (SELECT DISTINCT `first_name`, `x` FROM (SELECT DISTINCT `actor_id` AS `first_name`, `first_name` AS `x` FROM `actor`) `actor`) `actor` ORDER BY `first_name` DESC LIMIT 1 OFFSET 0) `actor` ORDER BY `actor`.`first_name` DESC",
+				drivertype.MSSQL:  `SELECT "actor"."actor_id" FROM (SELECT "actor"."x" AS "first_name", "actor"."first_name" AS "actor_id" FROM (SELECT DISTINCT "first_name", "x" FROM (SELECT DISTINCT "actor_id" AS "first_name", "first_name" AS "x" FROM "actor") "actor") "actor" ORDER BY "first_name" DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) "actor" ORDER BY "actor"."first_name" DESC`,
+				drivertype.Oracle: `SELECT "ACTOR"."ACTOR_ID" FROM (SELECT "ACTOR"."X" AS "FIRST_NAME", "ACTOR"."FIRST_NAME" AS "ACTOR_ID" FROM (SELECT DISTINCT "FIRST_NAME", "X" FROM (SELECT DISTINCT "ACTOR_ID" AS "FIRST_NAME", "FIRST_NAME" AS "X" FROM "ACTOR") "ACTOR") "ACTOR" ORDER BY "FIRST_NAME" DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) "ACTOR" ORDER BY "ACTOR"."FIRST_NAME" DESC`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "11")},
 		},
 		{
 			// A selector that names its table is the table's column, through
@@ -3508,6 +3713,103 @@ func TestQuery_subquery(t *testing.T) {
 				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "PENELOPE"),
 				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "NICK"),
 				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "ED"),
+			},
+		},
+		{
+			// The first unique selects the actor's id twice, as a and under
+			// its own name. The second keeps only the second of them, which
+			// the selector of the table's column reads.
+			name:    "unique-col-selected-twice-unique-other-copy-table-selector",
+			in:      `@sakila | .actor | .actor_id:a, .actor_id | unique | .actor_id | unique | .actor.actor_id | order_by(.actor.actor_id) | .[0:3]`,
+			wantSQL: `SELECT "actor"."actor_id" FROM (SELECT DISTINCT "actor_id" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" FROM "actor") "actor") "actor" ORDER BY "actor"."actor_id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor`.`actor_id` FROM (SELECT DISTINCT `actor_id` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` FROM `actor`) `actor`) `actor` ORDER BY `actor`.`actor_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`actor_id` FROM (SELECT DISTINCT `actor_id` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` FROM `actor`) `actor`) `actor` ORDER BY `actor`.`actor_id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor"."actor_id" FROM (SELECT DISTINCT "actor_id" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" FROM "actor") "actor") "actor" ORDER BY "actor"."actor_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR"."ACTOR_ID" FROM (SELECT DISTINCT "ACTOR_ID" FROM (SELECT DISTINCT "ACTOR_ID" AS "A", "ACTOR_ID" FROM "ACTOR") "ACTOR") "ACTOR" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
+			},
+		},
+		{
+			// As above, for a where.
+			name:         "unique-col-selected-twice-unique-other-copy-where-table-selector",
+			in:           `@sakila | .actor | .actor_id:a, .actor_id | unique | .actor_id | unique | where(.actor.actor_id <= 2)`,
+			wantRecCount: 2,
+		},
+		{
+			// As above, where the third unique keeps the second copy of
+			// three levels' worth: a, then b, each selected next to a copy
+			// that the next level drops.
+			name:         "unique-col-selected-twice-twice-table-selector",
+			in:           `@sakila | .actor | .actor_id:a, .actor_id:b | unique | .a:c, .b:d, .b | unique | .b | unique | where(.actor.actor_id <= 2)`,
+			wantRecCount: 2,
+		},
+		{
+			// The join selects every column of the subquery that it reads,
+			// and of film_actor. A selector of the subquery's table is still
+			// the table's column: the subquery holds the actor's first name
+			// as x, and the actor's id as first_name. ClickHouse binds x's
+			// first_name to the id's alias: see #1635.
+			name:    "unique-renamed-cols-join-unique-table-selector",
+			in:      `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .actor.first_name | unique | order_by(.actor.first_name) | .[0:3]`,
+			wantSQL: `SELECT DISTINCT "actor"."x" AS "first_name" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "actor_id" AS "first_name", "first_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."first_name" = "film_actor"."actor_id") "actor" ORDER BY "actor"."x" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:  "SELECT DISTINCT `actor`.`x` AS `first_name` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `actor_id` AS `first_name`, `first_name` AS `x` FROM `actor`) `actor` INNER JOIN `film_actor` ON `actor`.`first_name` = `film_actor`.`actor_id`) `actor` ORDER BY `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:  `SELECT DISTINCT "actor"."x" AS "first_name" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "actor_id" AS "first_name", "first_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."first_name" = "film_actor"."actor_id") "actor" ORDER BY "actor"."x" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle: `SELECT DISTINCT "ACTOR"."X" AS "FIRST_NAME" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "ACTOR_ID" AS "FIRST_NAME", "FIRST_NAME" AS "X" FROM "ACTOR") "ACTOR" INNER JOIN "FILM_ACTOR" ON "ACTOR"."FIRST_NAME" = "FILM_ACTOR"."ACTOR_ID") "ACTOR" ORDER BY "ACTOR"."X" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "ADAM"), assertSinkCellString(1, 0, "AL"), assertSinkCellString(2, 0, "ALAN"),
+			},
+		},
+		{
+			// As above, for a where after the join's row range. The first
+			// five rows are film 1's actors 1, 10, 20, 30 and 40.
+			name:         "unique-renamed-cols-join-range-where-table-selector",
+			in:           `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id, .film_actor.actor_id) | .[0:5] | where(.actor.last_name == "TRACY")`,
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "20"), assertSinkCellString(0, 1, "TRACY"),
+			},
+		},
+		{
+			// As above, for the actor's first name, which the subquery
+			// doesn't select: its first_name column, the actor's id, isn't
+			// read in its place.
+			name:            "unique-renamed-cols-join-range-where-table-selector-of-dropped-col",
+			in:              `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id, .film_actor.actor_id) | .[0:5] | where(.actor.first_name > 15)`,
+			wantErrContains: "column {.actor.first_name} isn't selected by the subquery",
+		},
+		{
+			// As above, through a projection of the join's columns: the
+			// selector is traced through it, and through the join.
+			name: "unique-renamed-cols-join-unique-projection-unique-table-selector",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .x, .film_id | unique | .actor.first_name | unique | order_by(.actor.first_name) | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "ADAM"), assertSinkCellString(1, 0, "AL"), assertSinkCellString(2, 0, "ALAN"),
+			},
+		},
+		{
+			// As above, for the joined table's column, which the projection
+			// selects without its table.
+			name:         "unique-renamed-cols-join-unique-projection-unique-joined-table-selector",
+			in:           `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .x, .film_id | unique | .film_actor.film_id | unique | order_by(.film_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
 			},
 		},
 	}

@@ -599,14 +599,24 @@ func (r *resolver) havingKeyRef(name string) (colRef, bool) {
 //
 // Such a database binds a name in a HAVING to a column that the GROUP BY
 // names before it binds it to an alias. So the alias isn't used if the GROUP
-// BY names a column of that name, in any case, as it does in
+// BY names a column of that name, in any case, as it does in each of
 //
 //	group_by(.staff_id) | .staff_id+10:STAFF_ID, count | having(.STAFF_ID > 11)
+//	.staff_id:k, .staff_id+10:STAFF_ID, count | group_by(.k) | having(.STAFF_ID > 11)
 //
-// where the HAVING holds the expression, which reads a GROUP BY column.
+// where the HAVING holds the expression, which reads a GROUP BY column. The
+// second GROUP BY names the column that the key k holds, not k.
+//
+// It matches an alias in any case too, so the alias isn't used either if
+// another result column has its name in another case, as k has K's in
+//
+//	.staff_id+10:k, .staff_id+20:K, count | group_by(.k, .K) | having(.K > 21)
 func (r *resolver) havingByAlias(i int) bool {
 	col := r.qm.Cols[i]
 	if col.Alias() == "" || selectorColName(col) != "" || aggregates(col) || isConstant(col) {
+		return false
+	}
+	if r.collides(i) {
 		return false
 	}
 	if r.qm.GroupBy == nil {
@@ -615,6 +625,9 @@ func (r *resolver) havingByAlias(i int) bool {
 
 	name := naturalName(col)
 	return !slices.ContainsFunc(r.qm.GroupBy.Children(), func(key ast.Node) bool {
+		if in, ok := r.groupKeyInput(key); ok && strings.EqualFold(in.name, name) {
+			return true
+		}
 		if !strings.EqualFold(selectorColName(key), name) {
 			return false
 		}

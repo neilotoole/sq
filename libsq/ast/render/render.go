@@ -2,6 +2,7 @@
 package render
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -114,21 +115,26 @@ type SubqueryCols struct {
 
 	// Sources maps the name of a column that the subquery's projection
 	// selects, such as first_name in ".first_name:fn", to the name of the
-	// subquery's column that holds it, fn.
+	// subquery's column that holds it, fn: the first one, if the projection
+	// selects the column more than once.
 	Sources map[string]string
 
+	// SourceCols is as Sources, with every column of the subquery that holds
+	// the column, in the projection's order.
+	SourceCols map[string][]string
+
 	// Inner describes the columns of the subquery that this subquery reads
-	// from, if it has a projection of its own, and those columns are known.
-	// A selector that names a table inside Inner, such as
-	// ".actor.first_name", is then traced through it: to Inner's column that
-	// holds the table's column, and from there to the column of this
-	// subquery that selects it (see InnerCols), under whatever names. It's
-	// nil otherwise.
+	// from, if those columns are known. A selector that names a table inside
+	// Inner, such as ".actor.first_name", is then traced through it: to
+	// Inner's column that holds the table's column, and from there to the
+	// column of this subquery that selects it (see InnerCols), under
+	// whatever names. A join that selects every column (see SelectsJoin)
+	// holds Inner's columns under their own names. It's nil otherwise.
 	Inner *SubqueryCols
 
-	// InnerCols maps the name of a column of Inner to the name of this
-	// subquery's column that selects it.
-	InnerCols map[string]string
+	// InnerCols maps the name of a column of Inner to the names of this
+	// subquery's columns that select it, in the projection's order.
+	InnerCols map[string][]string
 
 	// Alias is the subquery's alias.
 	Alias string
@@ -197,6 +203,12 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 
 	if sc.Cols == nil {
+		if tbl != "" && sc.tracesInner(tbl) {
+			// A join that selects every column of the subquery that it
+			// reads holds that subquery's columns under their own names.
+			name, err = sc.Inner.Resolve(sel, tbl, col)
+			return name, false, err
+		}
 		return col, false, nil
 	}
 
@@ -209,15 +221,21 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 	switch {
 	case ok || tbl == "":
-	case sc.Inner != nil && sc.Inner.Tables[tbl]:
+	case sc.tracesInner(tbl):
 		// The table is inside the subquery that this one reads from, whose
 		// columns have names of their own: this subquery's projection names
-		// those, not the table's columns.
-		in, err := sc.Inner.Resolve(sel, tbl, col)
+		// those, not the table's columns. If more than one of them holds
+		// the table's column, the first that this subquery selects is it.
+		ins, err := sc.Inner.holders(sel, tbl, col)
 		if err != nil {
 			return "", false, err
 		}
-		out, ok = sc.InnerCols[in]
+		for _, in := range ins {
+			if held := sc.InnerCols[in]; len(held) > 0 {
+				out, ok = held[0], true
+				break
+			}
+		}
 	case sc.SingleTable || sc.Bare[col]:
 		// The subquery's column that the projection selected by that
 		// column name is the table's: the subquery reads only that table,
@@ -237,6 +255,50 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	default:
 		return out, false, nil
 	}
+}
+
+// tracesInner returns true if a selector of the table tbl is traced through
+// sc.Inner: the table is inside it. A selector of a table that Inner joins,
+// where Inner selects every column of the join, isn't: see SelectsJoin.
+func (sc *SubqueryCols) tracesInner(tbl string) bool {
+	in := sc.Inner
+	return in != nil && in.Tables[tbl] && (!in.SelectsJoin || tbl == in.LeftTable)
+}
+
+// holders returns the names of the subquery's columns that hold the column
+// that the selector sel, .tbl.col, refers to: the one that Resolve returns,
+// and then any other column that selects it too, as q does in
+//
+//	.actor_id:p, .actor_id:q
+//
+// A query that reads from the subquery may select any of them.
+func (sc *SubqueryCols) holders(sel ast.Node, tbl, col string) ([]string, error) {
+	first, err := sc.Resolve(sel, tbl, col)
+	if err != nil {
+		return nil, err
+	}
+
+	names := []string{first}
+	var more []string
+	switch {
+	case sc.Cols == nil || tbl == "":
+	case sc.tracesInner(tbl):
+		ins, err := sc.Inner.holders(sel, tbl, col)
+		if err != nil {
+			return names, nil //nolint:nilerr // Resolve found the column.
+		}
+		for _, in := range ins {
+			more = append(more, sc.InnerCols[in]...)
+		}
+	case sc.SingleTable:
+		more = sc.SourceCols[col]
+	}
+	for _, name := range more {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 // Resolve returns the name of the subquery column that the selector sel,
