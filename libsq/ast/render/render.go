@@ -395,6 +395,10 @@ type Renderer struct {
 	// full, such as `actor`.`actor_id`, to a result column of that name.
 	NoMergeHint func(rc *Context, alias string) string
 
+	// PreRender is a set of hooks that are called before Render. It is a final
+	// opportunity to customize f before rendering. It is nil by default.
+	PreRender []func(rc *Context, f *Fragments) error
+
 	// HavingAlias is true if a HAVING names a result column that's an
 	// expression by its alias, where it would otherwise hold the expression.
 	// It's false by default. MySQL and MariaDB need it: a HAVING there reads
@@ -402,10 +406,6 @@ type Renderer struct {
 	// GROUP BY names, so it rejects an expression that reads any other
 	// column, though the query groups by that very expression.
 	HavingAlias bool
-
-	// PreRender is a set of hooks that are called before Render. It is a final
-	// opportunity to customize f before rendering. It is nil by default.
-	PreRender []func(rc *Context, f *Fragments) error
 }
 
 // NewDefaultRenderer returns a Renderer that works for most SQL dialects.

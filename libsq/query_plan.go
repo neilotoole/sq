@@ -115,10 +115,6 @@ type planChunk struct {
 	// chunk isn't one of them: see rebindsOrderKey.
 	projBinds map[string]bool
 
-	// orderBound is true if the chunk's order_by follows its projection, and
-	// sorts on one of projBinds.
-	orderBound bool
-
 	segs []*ast.SegmentNode
 
 	// rangeOffset is the offset of the chunk's row range, if any.
@@ -126,6 +122,10 @@ type planChunk struct {
 
 	// has records which kinds of segment the chunk holds.
 	has [segRange + 1]bool
+
+	// orderBound is true if the chunk's order_by follows its projection, and
+	// sorts on one of projBinds.
+	orderBound bool
 
 	// readsSubquery is true if the chunk reads from the chunk before it.
 	readsSubquery bool
@@ -174,91 +174,105 @@ func newPlanChunk(prev []*planChunk) *planChunk {
 func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	switch kind {
 	case segProject:
-		c.projSeg = seg
-		c.projPlain = isPlainProjection(seg)
-		c.projAliases = map[string][]string{}
-		c.projNames = map[string]bool{}
-		c.projExact = map[string]bool{}
-		c.projSelf = selfNamedCols(seg)
-		c.projCols = nil
-		c.projBinds = map[string]bool{}
-		addAlias := func(name string) {
-			key := strings.ToLower(name)
-			c.projAliases[key] = append(c.projAliases[key], name)
-		}
-		addName := func(name string) {
-			c.projNames[strings.ToLower(name)] = true
-			c.projExact[name] = true
-		}
-		namesKnown := true
-		for _, child := range seg.Children() {
-			col, _ := child.(ast.ResultColumn)
-			aliased := col != nil && col.Alias() != ""
-
-			name := selectorColName(child)
-			if name != "" {
-				kc := keptCol{name: name, col: strings.ToLower(name)}
-				if sel, ok := child.(*ast.TblColSelectorNode); ok {
-					kc.tbl = sel.TblName()
-				}
-				c.projCols = append(c.projCols, kc)
-				if kc.tbl == "" || !aliased {
-					addName(name)
-				}
-			}
-
-			if aliased {
-				addAlias(col.Alias())
-				addName(col.Alias())
-				if _, isBare := child.(*ast.ColSelectorNode); !isBare || name != col.Alias() {
-					c.projBinds[col.Alias()] = true
-				}
-				continue
-			}
-			if name == "" {
-				// An expression without an alias: the database names it.
-				namesKnown = false
-			}
-			if col, ok := child.(*ast.TblColSelectorNode); ok && c.renames(col.ColName()) {
-				// The result column may be another column than the one that
-				// its name selects.
-				addAlias(col.ColName())
-				if !c.has[segJoin] {
-					c.projBinds[col.ColName()] = true
-				}
-			}
-		}
-		if !namesKnown {
-			c.projNames, c.projExact = nil, nil
-		}
-		c.projGroups = ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
-		c.projAgg = ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
-			return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
-		})
+		c.addProject(seg)
 	case segRange:
 		if rr, ok := seg.Children()[0].(*ast.RowRangeNode); ok {
 			c.rangeOffset = rr.Offset
 		}
 	case segOrderBy:
 		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
-			c.orderKeys = map[string][]string{}
-			c.orderBound = false
-			for _, term := range ob.Terms() {
-				if sel, isBare := term.Selector().(*ast.ColSelectorNode); isBare {
-					// Databases such as SQLite match names
-					// case-insensitively.
-					key := strings.ToLower(sel.ColName())
-					c.orderKeys[key] = append(c.orderKeys[key], sel.ColName())
-					if c.projSeg != nil && c.projBinds[sel.ColName()] {
-						c.orderBound = true
-					}
-				}
-			}
+			c.addOrderBy(ob)
 		}
 	case segOther, segSource, segJoin, segWhere, segGroup, segUnique:
 	}
 	c.segs = append(c.segs, seg)
 	c.has[kind] = true
+}
+
+// addOrderBy records the columns that ob, the chunk's order_by, sorts on:
+// see add.
+func (c *planChunk) addOrderBy(ob *ast.OrderByNode) {
+	c.orderKeys = map[string][]string{}
+	c.orderBound = false
+	for _, term := range ob.Terms() {
+		sel, isBare := term.Selector().(*ast.ColSelectorNode)
+		if !isBare {
+			continue
+		}
+
+		// Databases such as SQLite match names case-insensitively.
+		key := strings.ToLower(sel.ColName())
+		c.orderKeys[key] = append(c.orderKeys[key], sel.ColName())
+		if c.projSeg != nil && c.projBinds[sel.ColName()] {
+			c.orderBound = true
+		}
+	}
+}
+
+// addProject records the projection seg as the chunk's most recent one: see
+// add.
+func (c *planChunk) addProject(seg *ast.SegmentNode) {
+	c.projSeg = seg
+	c.projPlain = isPlainProjection(seg)
+	c.projAliases = map[string][]string{}
+	c.projNames = map[string]bool{}
+	c.projExact = map[string]bool{}
+	c.projSelf = selfNamedCols(seg)
+	c.projCols = nil
+	c.projBinds = map[string]bool{}
+	addAlias := func(name string) {
+		key := strings.ToLower(name)
+		c.projAliases[key] = append(c.projAliases[key], name)
+	}
+	addName := func(name string) {
+		c.projNames[strings.ToLower(name)] = true
+		c.projExact[name] = true
+	}
+	namesKnown := true
+	for _, child := range seg.Children() {
+		col, _ := child.(ast.ResultColumn)
+		aliased := col != nil && col.Alias() != ""
+
+		name := selectorColName(child)
+		if name != "" {
+			kc := keptCol{name: name, col: strings.ToLower(name)}
+			if sel, ok := child.(*ast.TblColSelectorNode); ok {
+				kc.tbl = sel.TblName()
+			}
+			c.projCols = append(c.projCols, kc)
+			if kc.tbl == "" || !aliased {
+				addName(name)
+			}
+		}
+
+		if aliased {
+			addAlias(col.Alias())
+			addName(col.Alias())
+			if _, isBare := child.(*ast.ColSelectorNode); !isBare || name != col.Alias() {
+				c.projBinds[col.Alias()] = true
+			}
+			continue
+		}
+		if name == "" {
+			// An expression without an alias: the database names it.
+			namesKnown = false
+		}
+		if col, ok := child.(*ast.TblColSelectorNode); ok && c.renames(col.ColName()) {
+			// The result column may be another column than the one that
+			// its name selects.
+			addAlias(col.ColName())
+			if !c.has[segJoin] {
+				c.projBinds[col.ColName()] = true
+			}
+		}
+	}
+	if !namesKnown {
+		c.projNames, c.projExact = nil, nil
+	}
+	c.projGroups = ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
+	c.projAgg = ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
+		return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
+	})
 }
 
 // renames returns true if a table-qualified selector of the column name,
