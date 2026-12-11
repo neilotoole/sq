@@ -476,11 +476,8 @@ func (w *DBWriter) endFailure(ctx context.Context, causes ...error) {
 }
 
 // partialWriteErr returns the error of a failed write on the no-transaction
-// path, which wraps causes with what was written: the rows of the batches
-// that the destination acknowledged; the rows of a batch whose outcome is
-// unknown, if any; and, if a pre-write hook may have created the
-// destination table, that it may have. It returns nil if causes holds no
-// error.
+// path, a PartialWriteError that wraps causes with what was written. It
+// returns nil if causes holds no error.
 //
 // The counts come from the batch inserter itself, not from its errors:
 // endFailure drops an inserter error that only reports the cancellation
@@ -492,20 +489,69 @@ func (w *DBWriter) partialWriteErr(causes ...error) error {
 		return nil
 	}
 
-	var acked, unconfirmed int64
+	pwe := &PartialWriteError{
+		Cause:          cause,
+		Table:          w.destTbl,
+		MayHaveCreated: w.mayHaveCreated,
+	}
 	if w.bi != nil {
-		acked, unconfirmed = w.bi.Acknowledged(), w.bi.Unconfirmed()
+		pwe.Written, pwe.Unconfirmed = w.bi.Acknowledged(), w.bi.Unconfirmed()
 	}
+	return errz.Err(pwe)
+}
 
+// PartialWriteError is the error of a failed write to a destination without
+// real transactions (see dialect.Dialect.TxSupport), where nothing rolls back
+// what was written. It wraps Cause with what was written: the rows of the
+// batches that the destination acknowledged; the rows of a batch whose
+// outcome is unknown, if any; and, if a pre-write hook may have created the
+// destination table, that it may have.
+type PartialWriteError struct {
+	// Cause is the error that ended the write.
+	Cause error
+
+	// Table is the destination table.
+	Table string
+
+	// Written is the number of rows in the batches that the destination
+	// acknowledged.
+	Written int64
+
+	// Unconfirmed is the number of rows in a batch whose outcome is unknown.
+	Unconfirmed int64
+
+	// MayHaveCreated is true if a pre-write hook created, or may have
+	// created, the destination table.
+	MayHaveCreated bool
+}
+
+// Error implements error.
+func (e *PartialWriteError) Error() string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "insert into %s: %s written", w.destTbl, rowsPhrase(acked))
-	if unconfirmed > 0 {
-		fmt.Fprintf(&sb, "; %s in an unconfirmed batch", rowsPhrase(unconfirmed))
+	fmt.Fprintf(&sb, "insert into %s: %s written", e.Table, rowsPhrase(e.Written))
+	if e.Unconfirmed > 0 {
+		fmt.Fprintf(&sb, "; %s in an unconfirmed batch", rowsPhrase(e.Unconfirmed))
 	}
-	if w.mayHaveCreated {
+	if e.MayHaveCreated {
 		sb.WriteString("; the table may have been created by this command")
 	}
-	return errz.Wrap(cause, sb.String())
+	if e.Cause != nil {
+		sb.WriteString(": ")
+		sb.WriteString(e.Cause.Error())
+	}
+	return sb.String()
+}
+
+// Unwrap returns Cause.
+func (e *PartialWriteError) Unwrap() error {
+	return e.Cause
+}
+
+// MayHaveChanged reports whether the write may have changed the destination:
+// rows were written, a batch's outcome is unknown, or the table may have
+// been created.
+func (e *PartialWriteError) MayHaveChanged() bool {
+	return e.Written > 0 || e.Unconfirmed > 0 || e.MayHaveCreated
 }
 
 // rowsPhrase returns "1 row", or "n rows" for any other n.
