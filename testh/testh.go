@@ -514,15 +514,45 @@ func (h *Helper) DBXCatalog() string {
 	return h.dbxCatalog
 }
 
-// DBXWritable skips the test unless sakila.DBX points at a catalog that this
-// test run owns (see dbxfixture.IsRunCatalog). A test that writes to sakila.DBX
-// calls it first, so that it never writes to a pinned catalog. The harness's
-// write helpers, and ExecSQL, call it themselves.
+// DBXWritable skips the test unless sakila.DBX connects to a catalog that
+// this test run owns (see dbxfixture.IsRunCatalog): the catalog that
+// dbxfixture.Ensure returned, which the source's own catalog, if set,
+// mustn't override. A test that writes to sakila.DBX calls it first, so that
+// it never writes to a pinned catalog. The harness's write helpers, and
+// ExecSQL, call it themselves.
 func (h *Helper) DBXWritable() {
 	h.T.Helper()
-	if catalog := h.DBXCatalog(); !dbxfixture.IsRunCatalog(catalog) {
-		h.T.Skipf("source %s points at catalog {%s}, which isn't a run catalog",
+	ensured := h.DBXCatalog()
+	src := h.Source(sakila.DBX)
+	if reason := dbxNotWritable(src, ensured); reason != "" {
+		h.T.Skipf("%s", reason)
+	}
+}
+
+// dbxNotWritable returns why a test mustn't write to src, the loaded
+// sakila.DBX source, or empty if it may. The catalog that src connects to is
+// its own Catalog if set, as that overrides the location's at connect, or
+// else the location's catalog parameter. It must be ensured, the catalog
+// that dbxfixture.Ensure returned, and a run catalog.
+func dbxNotWritable(src *source.Source, ensured string) string {
+	catalog := src.Catalog
+	if catalog == "" {
+		cfg, err := dbxfixture.ParseLocation(src.Location)
+		if err != nil {
+			return fmt.Sprintf("source %s: can't determine its catalog: %v", sakila.DBX, err)
+		}
+		catalog = cfg.Catalog
+	}
+
+	switch {
+	case !dbxfixture.IsRunCatalog(catalog):
+		return fmt.Sprintf("source %s connects to catalog {%s}, which isn't a run catalog",
 			sakila.DBX, catalog)
+	case catalog != ensured:
+		return fmt.Sprintf("source %s connects to catalog {%s}, not the run catalog {%s}",
+			sakila.DBX, catalog, ensured)
+	default:
+		return ""
 	}
 }
 

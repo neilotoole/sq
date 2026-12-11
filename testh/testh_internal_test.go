@@ -230,14 +230,16 @@ func writeHelpers() map[string]func(h *Helper, src *source.Source) {
 	}
 }
 
-// requireHelpersSkip runs each write helper in a subtest, with a Helper made
+// requireHelpersSkip runs each of helpers in a subtest, with a Helper made
 // by newHelper and the source returned by getSrc, and requires that the
 // helper skips the subtest with a message containing wantMsg. Nothing must
 // reach src: its location names a closed port, so a helper that called the
 // driver would fail the subtest rather than skip it.
-func requireHelpersSkip(t *testing.T, getSrc func(h *Helper) *source.Source, wantMsg string) {
+func requireHelpersSkip(t *testing.T, helpers map[string]func(h *Helper, src *source.Source),
+	getSrc func(h *Helper) *source.Source, wantMsg string,
+) {
 	t.Helper()
-	for name, write := range writeHelpers() {
+	for name, write := range helpers {
 		rec := &skipRecorder{}
 		var subT *testing.T
 		t.Run(name, func(t *testing.T) {
@@ -252,14 +254,18 @@ func requireHelpersSkip(t *testing.T, getSrc func(h *Helper) *source.Source, wan
 }
 
 // TestHelper_WritesNeedRunCatalog verifies that each of Helper's write
-// helpers skips the test, before it calls the driver, when sakila.DBX points
-// at a catalog that the test run doesn't own, such as a developer's pinned
-// catalog. The test never connects to Databricks: it fakes the loaded
-// sakila.DBX source and its catalog.
+// helpers, and ExecSQL, skips the test, before it calls the driver, unless
+// sakila.DBX connects to the run catalog that the fixture built: not when
+// the fixture's catalog isn't a run catalog, such as a developer's pinned
+// catalog, nor when the source's own catalog overrides it at connect. The
+// test never connects to Databricks: it fakes the loaded sakila.DBX source
+// and its catalog.
 func TestHelper_WritesNeedRunCatalog(t *testing.T) {
 	const location = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
-	const pinned = "sq_test_pinned"
+	const pinned, run, otherRun = "sq_test_pinned", "sq_test_run_a1", "sq_test_run_b2"
 	require.False(t, dbxfixture.IsRunCatalog(pinned))
+	require.True(t, dbxfixture.IsRunCatalog(run))
+	require.True(t, dbxfixture.IsRunCatalog(otherRun))
 
 	// Helper.Source skips sakila.DBX under -short, or without its envar.
 	t.Setenv("SQ_TEST_SRC__SAKILA_DBX", location)
@@ -270,21 +276,57 @@ func TestHelper_WritesNeedRunCatalog(t *testing.T) {
 	require.NoError(t, flag.Set("test.short", "false"))
 	t.Cleanup(func() { require.NoError(t, flag.Set("test.short", strconv.FormatBool(wasShort))) })
 
-	// fakeDBX makes h hold sakila.DBX as already loaded, pointing at the
-	// pinned catalog, so that h.Source doesn't call dbxfixture.Ensure.
-	fakeDBX := func(h *Helper) *source.Source {
-		h.mu.Lock()
-		h.init()
-		h.coll = mustLoadCollection(h.Context, h.T)
-		h.srcCache = map[string]*source.Source{
-			sakila.DBX: {Handle: sakila.DBX, Type: drivertype.Databricks, Location: location},
-		}
-		h.dbxCatalog = pinned
-		h.mu.Unlock()
-		return h.Source(sakila.DBX)
+	helpers := writeHelpers()
+	helpers["ExecSQL"] = func(h *Helper, src *source.Source) { h.ExecSQL(src, "DELETE FROM t") }
+
+	testCases := []struct {
+		name string
+
+		// ensured is the catalog that the fixture returned, locCatalog the
+		// location's catalog parameter, and srcCatalog the source's own
+		// Catalog field.
+		ensured, locCatalog, srcCatalog string
+		wantMsg                         string
+	}{
+		{name: "pinned", ensured: pinned, locCatalog: pinned, wantMsg: "isn't a run catalog"},
+		{
+			name: "source_catalog_pinned", ensured: run, locCatalog: run, srcCatalog: pinned,
+			wantMsg: "connects to catalog {" + pinned + "}, which isn't a run catalog",
+		},
+		{
+			name: "location_catalog_pinned", ensured: run, locCatalog: pinned,
+			wantMsg: "connects to catalog {" + pinned + "}, which isn't a run catalog",
+		},
+		{
+			name: "source_catalog_other_run", ensured: run, locCatalog: run, srcCatalog: otherRun,
+			wantMsg: "connects to catalog {" + otherRun + "}, not the run catalog {" + run + "}",
+		},
 	}
 
-	requireHelpersSkip(t, fakeDBX, "isn't a run catalog")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// fakeDBX makes h hold sakila.DBX as already loaded, so that
+			// h.Source doesn't call dbxfixture.Ensure.
+			fakeDBX := func(h *Helper) *source.Source {
+				h.mu.Lock()
+				h.init()
+				h.coll = mustLoadCollection(h.Context, h.T)
+				h.srcCache = map[string]*source.Source{
+					sakila.DBX: {
+						Handle:   sakila.DBX,
+						Type:     drivertype.Databricks,
+						Location: location + "?catalog=" + tc.locCatalog,
+						Catalog:  tc.srcCatalog,
+					},
+				}
+				h.dbxCatalog = tc.ensured
+				h.mu.Unlock()
+				return h.Source(sakila.DBX)
+			}
+
+			requireHelpersSkip(t, helpers, fakeDBX, tc.wantMsg)
+		})
+	}
 }
 
 // TestHelper_WritesSkipReadOnly verifies that each of Helper's write helpers
@@ -303,5 +345,5 @@ func TestHelper_WritesSkipReadOnly(t *testing.T) {
 		}
 	}
 
-	requireHelpersSkip(t, roSrc, "is read-only")
+	requireHelpersSkip(t, writeHelpers(), roSrc, "is read-only")
 }
