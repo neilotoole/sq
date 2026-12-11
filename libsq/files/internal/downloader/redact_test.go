@@ -1,0 +1,57 @@
+package downloader_test
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/files/internal/downloader"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// TestGet_LogOmitsURLSecrets verifies that the downloader doesn't log the
+// password or query values of the download URL, nor does New's error for
+// an invalid URL show the URL.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestGet_LogOmitsURLSecrets(t *testing.T) {
+	const (
+		pwSecret  = "PWS3CRET"
+		sigSecret = "SIGS3CRET"
+	)
+
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("a,b\n1,2\n"))
+	}))
+	t.Cleanup(srvr.Close)
+
+	dlURL := strings.Replace(srvr.URL, "http://", "http://alice:"+pwSecret+"@", 1) +
+		"/data.csv?sig=" + sigSecret + "#" + sigSecret
+
+	buf := &bytes.Buffer{}
+	log := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := lg.NewContext(context.Background(), log)
+
+	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), dlURL, tu.TempDir(t))
+	require.NoError(t, err)
+	_, _, err = dl.Get(ctx)
+	require.NoError(t, err)
+
+	got := buf.String()
+	require.Contains(t, got, "/data.csv?sig=xxxxx")
+	require.NotContains(t, got, pwSecret)
+	require.NotContains(t, got, sigSecret)
+
+	_, err = downloader.New(t.Name(), httpz.NewDefaultClient(), "http://alice:"+pwSecret+"@ho st/x.csv", tu.TempDir(t))
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), pwSecret)
+}

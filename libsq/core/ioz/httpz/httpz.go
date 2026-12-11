@@ -17,6 +17,7 @@ import (
 	"mime"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"path"
 	"path/filepath"
 	"slices"
@@ -95,6 +96,51 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
+// redactMask replaces a secret in the output of RedactURL.
+const redactMask = "xxxxx"
+
+// RedactURL returns u as a string for logging, with any password and
+// every query value replaced by "xxxxx", and the fragment dropped. Every
+// query value is masked, not only those under a known secret key, because
+// a URL for a remote file can carry a credential under any key, such as
+// the signature of a presigned URL.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func RedactURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	u2 := *u
+	if u2.User != nil {
+		if _, ok := u2.User.Password(); ok {
+			u2.User = url.UserPassword(u2.User.Username(), redactMask)
+		}
+	}
+	if u2.RawQuery != "" {
+		q := u2.Query()
+		for k, vals := range q {
+			for i := range vals {
+				vals[i] = redactMask
+			}
+			q[k] = vals
+		}
+		u2.RawQuery = q.Encode()
+	}
+	u2.Fragment = ""
+	u2.RawFragment = ""
+	return u2.String()
+}
+
+// RedactURLString is like RedactURL, but for a URL string. If s doesn't
+// parse as a URL, it returns "xxxxx".
+func RedactURLString(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return redactMask
+	}
+	return RedactURL(u)
+}
+
 // ResponseLogValue implements slog.LogValuer for http.Response.
 func ResponseLogValue(resp *http.Response) slog.Value {
 	if resp == nil {
@@ -105,7 +151,7 @@ func ResponseLogValue(resp *http.Response) slog.Value {
 	if resp.Request != nil {
 		attrs = append(attrs, slog.String("method", resp.Request.Method))
 		if resp.Request.URL != nil {
-			attrs = append(attrs, slog.String("url", resp.Request.URL.String()))
+			attrs = append(attrs, slog.String("url", RedactURL(resp.Request.URL)))
 		}
 	}
 	attrs = append(attrs,

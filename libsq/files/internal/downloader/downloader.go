@@ -185,7 +185,9 @@ type Downloader struct {
 func New(name string, c *http.Client, dlURL, dlDir string) (*Downloader, error) {
 	_, err := url.ParseRequestURI(dlURL)
 	if err != nil {
-		return nil, errz.Wrap(err, "invalid download URL")
+		// Don't wrap err: its message holds the whole URL, which may
+		// carry credentials (gh1561).
+		return nil, errz.New("invalid download URL")
 	}
 
 	if dlDir, err = filepath.Abs(dlDir); err != nil {
@@ -236,7 +238,7 @@ func (dl *Downloader) Get(ctx context.Context) (dlFile string, dlStream *streamc
 	}
 
 	req := dl.mustRequest(ctx)
-	lg.FromContext(ctx).Debug("Get download", lga.URL, dl.url)
+	lg.FromContext(ctx).Debug("Get download", lga.URL, httpz.RedactURLString(dl.url))
 	return dl.get(req)
 }
 
@@ -495,7 +497,7 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 func (dl *Downloader) mustRequest(ctx context.Context) *http.Request {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.url, nil)
 	if err != nil {
-		lg.FromContext(ctx).Error("Failed to create request", lga.URL, dl.url, lga.Err, err)
+		lg.FromContext(ctx).Error("Failed to create request", lga.URL, httpz.RedactURLString(dl.url), lga.Err, err)
 		panic(err)
 	}
 	return req

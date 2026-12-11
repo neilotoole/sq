@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -84,7 +85,12 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 	}
 
 	if !ok {
-		return drivertype.None, errz.Errorf("unable to determine driver type: %s", loc)
+		shown := loc
+		if location.TypeOf(loc) == location.TypeHTTP {
+			// A remote file's URL may carry credentials (gh1561).
+			shown = httpz.RedactURLString(loc)
+		}
+		return drivertype.None, errz.Errorf("unable to determine driver type: %s", shown)
 	}
 
 	return typ, nil
