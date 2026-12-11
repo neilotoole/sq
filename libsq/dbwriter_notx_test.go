@@ -106,6 +106,9 @@ type fakeSQLDriver struct {
 	txSupport      dialect.TxSupport
 	maxBatchValues int
 	mungeFailAt    int64
+
+	// countSubmitted is the dialect's CountSubmittedRows.
+	countSubmitted bool
 }
 
 func newFakeSQLDriver(t *testing.T, txSupport dialect.TxSupport, maxBatchValues int) *fakeSQLDriver {
@@ -131,6 +134,7 @@ func (d *fakeSQLDriver) Dialect() dialect.Dialect {
 	dl := d.SQLDriver.Dialect()
 	dl.TxSupport = d.txSupport
 	dl.MaxBatchValues = d.maxBatchValues
+	dl.CountSubmittedRows = d.countSubmitted
 	return dl
 }
 
@@ -736,29 +740,44 @@ func TestBatchInsert_LostStatus(t *testing.T) {
 		err.Error())
 }
 
-// TestBatchInsert_SuccessNoCount verifies that when every Exec succeeds but
-// reports no affected rows, a destination without transactions counts the
-// rows submitted, while one with full transactions counts the reported 0.
+// TestBatchInsert_SuccessNoCount verifies how the rows written are counted
+// when every Exec succeeds: a driver whose dialect sets CountSubmittedRows
+// (as Databricks', which reports a missing count as 0) counts the rows
+// submitted, while any other driver, with or without transactions, counts
+// the affected rows it reports, even when that is fewer than submitted.
 func TestBatchInsert_SuccessNoCount(t *testing.T) {
 	const numRecs = 250 // Batches of 100 rows: two full, one short.
 
+	// reportZero and reportOneLess are the affected counts that Exec reports
+	// for a batch whose statement affected n rows.
+	reportZero := func(int64) int64 { return 0 }
+	reportOneLess := func(n int64) int64 { return n - 1 }
+
 	testCases := []struct {
-		txSupport   dialect.TxSupport
-		wantWritten int64
+		name           string
+		report         func(n int64) int64
+		txSupport      dialect.TxSupport
+		countSubmitted bool
+		wantWritten    int64
 	}{
-		{txSupport: dialect.TxNone, wantWritten: numRecs},
-		{txSupport: dialect.TxNoOp, wantWritten: numRecs},
-		{txSupport: dialect.TxFull, wantWritten: 0},
+		{
+			name: "none_count_submitted", txSupport: dialect.TxNone, countSubmitted: true,
+			report: reportZero, wantWritten: numRecs,
+		},
+		{name: "noop_zero", txSupport: dialect.TxNoOp, report: reportZero, wantWritten: 0},
+		{name: "noop_fewer", txSupport: dialect.TxNoOp, report: reportOneLess, wantWritten: numRecs - 3},
+		{name: "full_zero", txSupport: dialect.TxFull, report: reportZero, wantWritten: 0},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.txSupport.String(), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			grip, drvr, _ := newNoTxGrip(t, 200)
 			createNoTxTable(t, grip.db)
 			drvr.txSupport = tc.txSupport
+			drvr.countSubmitted = tc.countSubmitted
 			drvr.execScript = func(_ int64, run func() (int64, error)) (int64, error) {
-				_, err := run()
-				return 0, err
+				n, err := run()
+				return tc.report(n), err
 			}
 
 			ctx := t.Context()

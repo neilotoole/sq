@@ -669,10 +669,12 @@ A few fields are set by only a few drivers. They are easy to miss when adding a 
 - **`TxSupport`** is `TxFull` (real transactions) for every driver except **ClickHouse** and
   **rqlite** (`TxNoOp`: the client fakes transactions) and **Databricks** (`TxNone`: `BeginTx`
   fails). For those three, `libsq.DBWriter` writes through one pinned connection without a
-  transaction, and `driver.DefaultNewBatchInsert` counts each batch the server acknowledged. A
-  driver can classify a failed batch's error as rejected, unconfirmed or local (Databricks
-  implements `driver.ExecErrClassifierProvider`; without one, a failure after submission is
-  unconfirmed). A failed write isn't rolled back, so its error says what was written:
+  transaction. `driver.DefaultNewBatchInsert` counts the affected rows the driver reports, or, for
+  a dialect that sets `CountSubmittedRows` (Databricks, whose driver reports a missing count as
+  0), the rows of each batch the server acknowledged. A driver can classify a failed batch's
+  error as rejected, unconfirmed or local (Databricks implements
+  `driver.ExecErrClassifierProvider`; without one, a failure after submission is unconfirmed). A
+  failed write isn't rolled back, so its error says what was written:
   `insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been
   created by this command]: <cause>`. ClickHouse uses its own batch inserter, which counts a
   failed send as unconfirmed unless the server rejected it.

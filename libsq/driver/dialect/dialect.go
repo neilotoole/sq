@@ -103,6 +103,13 @@ type Dialect struct {
 	// ARE reported, following Go idioms for sensible zero values.
 	IsRowsAffectedUnsupported bool
 
+	// CountSubmittedRows indicates that the driver reports a missing affected
+	// count for an INSERT as 0, so driver.DefaultNewBatchInsert counts the
+	// rows of each batch whose Exec succeeded as written, rather than the
+	// affected count that the driver reports. Databricks sets it. The zero
+	// value (false) counts the reported affected rows.
+	CountSubmittedRows bool
+
 	// TxSupport indicates whether the database driver supports transactions.
 	// The zero value, TxFull, is real database/sql transactions, as for
 	// Postgres, MySQL, SQL Server, Oracle, SQLite and DuckDB. TxNoOp means

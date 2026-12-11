@@ -362,6 +362,7 @@ func TestExecErrClassifier(t *testing.T) {
 
 func TestDialect_TxSupport(t *testing.T) {
 	require.Equal(t, dialect.TxNone, (&driveri{}).Dialect().TxSupport)
+	require.True(t, (&driveri{}).Dialect().CountSubmittedRows)
 	var _ driver.ExecErrClassifierProvider = (*driveri)(nil)
 }
 
@@ -406,6 +407,7 @@ func TestBatchDriver(t *testing.T) {
 
 	d := (&batchDriver{driveri: &driveri{}}).Dialect()
 	require.Equal(t, dialect.TxNone, d.TxSupport)
+	require.True(t, d.CountSubmittedRows)
 	require.Equal(t, 10000, d.MaxBatchValues)
 }
 

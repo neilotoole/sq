@@ -57,11 +57,10 @@ type BatchInsert struct {
 // invocation). For the final value, Written should be invoked after
 // ErrCh is closed.
 //
-// For a destination without real transactions (see
-// dialect.Dialect.TxSupport), DefaultNewBatchInsert counts the rows of each
-// batch whose Exec succeeded, as a driver may report a missing affected
-// count as 0. With full transactions, it counts the affected rows that the
-// driver reports.
+// DefaultNewBatchInsert counts the affected rows that the driver reports,
+// unless the driver's dialect sets dialect.Dialect.CountSubmittedRows, as a
+// driver that reports a missing affected count as 0 does: then it counts the
+// rows of each batch whose Exec succeeded.
 func (bi *BatchInsert) Written() int64 {
 	return bi.written.Load()
 }
@@ -319,9 +318,11 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 		return nil, err
 	}
 
-	// Without real transactions, a batch that fails is classified, and a
-	// successful batch counts its rows, not the driver's affected count.
+	// Without real transactions, a batch that fails is classified. A
+	// successful batch counts its rows, not the driver's affected count, only
+	// if the dialect says so.
 	noTx := drvr.Dialect().TxSupport != dialect.TxFull
+	countSubmitted := drvr.Dialect().CountSubmittedRows
 	classify := DefaultExecErrClassifier
 	if p, ok := drvr.(ExecErrClassifierProvider); ok {
 		if c := p.ExecErrClassifier(); c != nil {
@@ -395,7 +396,7 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 		}
 
 		bi.acked.Add(rows)
-		if noTx {
+		if countSubmitted {
 			affected = rows
 		}
 		if affected >= 0 {
