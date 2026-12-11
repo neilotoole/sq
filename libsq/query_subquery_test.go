@@ -2963,6 +2963,89 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The later projection gives the sort column's name to another
+			// column, so it reads the order_by's SELECT as a subquery, which
+			// has no row range, and so no ORDER BY. The order_by's names are
+			// checked all the same: the subquery has no column nope.
+			name:            "unique-order-by-unknown-col-shadowing-alias",
+			in:              `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.x, .nope) | .y:x`,
+			wantErrContains: "column {.nope} isn't selected by the subquery",
+		},
+		{
+			// As above, with a row range: the column that the subquery doesn't
+			// have is the error, not the ordering that can't reach the range.
+			name:            "unique-order-by-unknown-col-shadowing-alias-range",
+			in:              `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.x, .nope) | .y:x | .[0:3]`,
+			wantErrContains: "column {.nope} isn't selected by the subquery",
+		},
+		{
+			// As above, where the order_by's columns exist: the ordering
+			// moves out of the subquery.
+			name:         "unique-order-by-cols-shadowing-alias",
+			in:           `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.x-, .y) | .y:x | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "THORA"), assertSinkCellString(1, 0, "JULIA"), assertSinkCellString(2, 0, "MARY"),
+			},
+		},
+		{
+			// z is the later projection's alias of x, so the order_by names
+			// the subquery's column x twice. The ORDER BY sorts on it once:
+			// SQL Server rejects a column that's repeated there. ClickHouse
+			// resolves the projection's own .x to its alias: see #1635.
+			name:    "unique-order-by-later-alias-and-its-column",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.z-, .x-) | .y:x, .x:z | .[0:3]`,
+			wantSQL: `SELECT "y" AS "x", "x" AS "z" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "z" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:  "SELECT `y` AS `x`, `x` AS `z` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `z` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:  `SELECT "y" AS "x", "x" AS "z" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle: `SELECT "Y" AS "X", "X" AS "Z" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y" FROM "ACTOR") "ACTOR" ORDER BY "Z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "THORA"), assertSinkCellString(0, 1, "200"),
+				assertSinkCellString(1, 0, "JULIA"), assertSinkCellString(1, 1, "199"),
+				assertSinkCellString(2, 0, "MARY"), assertSinkCellString(2, 1, "198"),
+			},
+		},
+		{
+			// As above, where the order_by follows the projection, and the
+			// second term has the other direction: the first term decides.
+			name:    "unique-alias-order-by-alias-and-its-column",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x:z, .y | order_by(.z-, .x) | .[0:3]`,
+			wantSQL: `SELECT "x" AS "z", "y" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "z" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `x` AS `z`, `y` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `z` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `x` AS `z`, `y` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor`) `actor` ORDER BY `z` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "x" AS "z", "y" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor") "actor" ORDER BY "z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "X" AS "Z", "Y" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y" FROM "ACTOR") "ACTOR" ORDER BY "Z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// A column that the order_by names twice.
+			name:    "unique-order-by-repeated-col",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y | unique | order_by(.x-, .x) | .[0:3]`,
+			wantSQL: `SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor" ORDER BY "x" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor` ORDER BY `x` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y` FROM `actor` ORDER BY `x` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y" FROM "actor" ORDER BY "x" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y" FROM "ACTOR" ORDER BY "X" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
 			// The order_by follows a projection, and sorts on its alias z,
 			// the actor's first name. The projection after the order_by gives
 			// that name to the last name. It doesn't replace the first

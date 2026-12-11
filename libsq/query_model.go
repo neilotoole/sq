@@ -292,6 +292,46 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 	return cols, true
 }
 
+// checkOrderNames returns an error if qm's order_by names a column that qm
+// doesn't have: qm reads from a subquery whose columns are known, and the
+// name is none of them, nor a result column of qm. It's the error that
+// rendering qm's ORDER BY returns.
+func (qm *queryModel) checkOrderNames() error {
+	if qm.OrderBy == nil || qm.Inner == nil {
+		return nil
+	}
+
+	r := qm.resolver()
+	if r.sc.Cols == nil {
+		return nil
+	}
+
+	for _, term := range qm.OrderBy.Terms() {
+		var tbl, col string
+		switch sel := term.Selector().(type) {
+		case *ast.ColSelectorNode:
+			col = sel.ColName()
+			if r.resultNamed(col) >= 0 || len(qm.Joins) > 0 {
+				// A result column, or possibly a joined table's column.
+				continue
+			}
+		case *ast.TblColSelectorNode:
+			tbl, col = sel.TblName(), sel.ColName()
+			if !r.sc.Tables[tbl] {
+				// A joined table's column.
+				continue
+			}
+		default:
+			continue
+		}
+
+		if _, err := r.sc.Resolve(term.Selector(), tbl, col); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // orderColByName returns the name of qm's result column that the order_by
 // selector sel sorts on, for a selector that the resolver r can't place, or
 // for qm that has no projection: the result column of that name, or else
@@ -667,7 +707,12 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && outer.OrderBy != inner.OrderBy {
 			// The ordering didn't move out of the subquery, whose rows have
 			// no order of their own: a subquery only renders its ORDER BY
-			// for its row range, which takes the rows in that order.
+			// for its row range, which takes the rows in that order. An
+			// ORDER BY that isn't rendered doesn't report a column that the
+			// query doesn't have, so that's checked here.
+			if err = inner.checkOrderNames(); err != nil {
+				return nil, err
+			}
 			lostOrder = inner.OrderBy
 		}
 		switch {

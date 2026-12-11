@@ -287,6 +287,44 @@ func TestQuery_orderby(t *testing.T) {
 			in:      `@sakila | .actor | order_by()`,
 			wantErr: true,
 		},
+		{
+			// A column that the order_by names twice is sorted on once: a
+			// later term on it can't change the order of the rows, and SQL
+			// Server rejects a column that's repeated in ORDER BY.
+			name:    "order_by/repeated-col",
+			in:      `@sakila | .actor | order_by(.actor_id-, .actor_id)`,
+			wantSQL: `SELECT * FROM "actor" ORDER BY "actor_id" DESC`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` ORDER BY `actor_id` DESC",
+				drivertype.ClickHouse: "SELECT * FROM `actor` ORDER BY `actor_id` DESC",
+			},
+			wantRecCount: sakila.TblActorCount,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200")},
+		},
+		{
+			// As above, where one of the terms names the column's table.
+			name:    "order_by/repeated-col-table-selector",
+			in:      `@sakila | .actor | order_by(.actor_id, .actor.actor_id-)`,
+			wantSQL: `SELECT * FROM "actor" ORDER BY "actor_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM `actor` ORDER BY `actor_id`",
+				drivertype.ClickHouse: "SELECT * FROM `actor` ORDER BY `actor_id`",
+			},
+			wantRecCount: sakila.TblActorCount,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1")},
+		},
+		{
+			// As above, where one of the terms names the column's alias.
+			name:    "order_by/alias-and-its-col",
+			in:      `@sakila | .actor | .actor_id:z | order_by(.z-, .actor_id)`,
+			wantSQL: `SELECT "actor_id" AS "z" FROM "actor" ORDER BY "z" DESC`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor_id` AS `z` FROM `actor` ORDER BY `z` DESC",
+				drivertype.ClickHouse: "SELECT `actor_id` AS `z` FROM `actor` ORDER BY `z` DESC",
+			},
+			wantRecCount: sakila.TblActorCount,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200")},
+		},
 	}
 
 	for _, tc := range testCases {

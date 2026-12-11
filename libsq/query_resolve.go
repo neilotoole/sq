@@ -447,6 +447,36 @@ func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
 	}
 }
 
+// orderKey identifies what a term of the query's order_by sorts on: a
+// column that the query reads, or a result column that isn't one of those.
+type orderKey struct {
+	// input is the column that the query reads, if result is zero.
+	input inputCol
+
+	// result is the result column's position, counted from one, or zero.
+	result int
+}
+
+// orderKey returns what sel, the selector of a term of the query's order_by,
+// sorts on, or false if that isn't known. A result column that selects a
+// column is that column, so that two terms have the same key if they sort on
+// the same values, as the alias z and the column actor_id do in
+//
+//	.actor_id:z | order_by(.z, .actor_id)
+func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
+	switch ref := r.orderRef(sel, beforeProj); ref.kind {
+	case refInput:
+		return orderKey{input: ref.input}, true
+	case refResult:
+		if in, ok := r.inputOfResult(ref.result); ok {
+			return orderKey{input: in}, true
+		}
+		return orderKey{result: ref.result + 1}, true
+	case refUnknown, refName:
+	}
+	return orderKey{}, false
+}
+
 // groupRef returns what sel, a selector of the query's group_by, or of its
 // having if having is true, names. If beforeProj is true, the clause is
 // written before the query's projection: the name is a column that the

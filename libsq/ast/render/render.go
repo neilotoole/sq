@@ -59,6 +59,12 @@ type Context struct {
 	// integer is a result column's position.
 	ColRefs map[string]string
 
+	// OrderSkip holds the terms of an ORDER BY that are left out of it: an
+	// earlier term sorts on the same column. A later term on that column
+	// can't change the order of the rows, and SQL Server rejects a column
+	// that's repeated in ORDER BY.
+	OrderSkip map[*ast.OrderByTermNode]bool
+
 	// RowNumRefs, if non-nil, is the ColRefs for the window of rownum(),
 	// which sorts on the query's ordering, in a query that reads from
 	// tables. A window doesn't see the query's result columns, other than on

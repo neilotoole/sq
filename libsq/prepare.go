@@ -63,6 +63,8 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.rc.Fragments = frags
 	rndr := p.rc.Renderer
 
+	p.skipRepeatedOrderTerms(qm)
+
 	// sc is non-nil if qm reads from a subquery.
 	sc := p.rc.SubqueryCols
 	switch {
@@ -441,6 +443,38 @@ func (p *pipeline) colExpr(col ast.ResultColumn) (string, error) {
 		defer func() { sc.Aliases, sc.PreferAliases = aliases, prefer }()
 	}
 	return render.ColExpr(p.rc, col)
+}
+
+// skipRepeatedOrderTerms records, in p.rc.OrderSkip, the terms of qm's
+// order_by that sort on a column that an earlier term sorts on, as the
+// second term does in each of
+//
+//	order_by(.actor_id, .actor.actor_id)
+//	.actor_id:z | order_by(.z, .actor_id)
+//
+// See resolver.orderKey.
+func (p *pipeline) skipRepeatedOrderTerms(qm *queryModel) {
+	if qm.OrderBy == nil {
+		return
+	}
+	if p.rc.OrderSkip == nil {
+		p.rc.OrderSkip = map[*ast.OrderByTermNode]bool{}
+	}
+
+	r := p.resolver(qm)
+	beforeProj := qm.orderBeforeProj()
+	seen := map[orderKey]bool{}
+	for _, term := range qm.OrderBy.Terms() {
+		delete(p.rc.OrderSkip, term)
+		key, ok := r.orderKey(term.Selector(), beforeProj)
+		switch {
+		case !ok:
+		case seen[key]:
+			p.rc.OrderSkip[term] = true
+		default:
+			seen[key] = true
+		}
+	}
 }
 
 // renderOrderBy renders qm's ORDER BY.

@@ -9,6 +9,8 @@ import (
 
 // doOrderBy renders the ORDER BY clause of ob. A term whose reference in
 // rc.ColRefs is empty is left out: the result is empty if no term remains.
+// So is a term of rc.OrderSkip, and a term that renders as an earlier term
+// does, whatever its direction: it sorts on the same column.
 func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 	if ob == nil {
 		return "", nil
@@ -20,7 +22,11 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 	}
 
 	rendered := make([]string, 0, len(terms))
+	seen := map[string]bool{}
 	for i := range terms {
+		if rc.OrderSkip[terms[i]] {
+			continue
+		}
 		if col, ok := terms[i].Selector().(*ast.ColSelectorNode); ok {
 			if ref, isRef := rc.ColRefs[col.ColName()]; isRef && ref == "" {
 				continue
@@ -31,6 +37,10 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if seen[sel] {
+			continue
+		}
+		seen[sel] = true
 
 		switch terms[i].Direction() { //nolint:exhaustive
 		case ast.OrderByDirectionAsc:
