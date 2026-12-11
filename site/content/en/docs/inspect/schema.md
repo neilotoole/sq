@@ -4,7 +4,7 @@ description: The fields of sq inspect --schemata and --catalogs output
 lead: ""
 draft: false
 images: []
-weight: 1038
+weight: 1040
 toc: true
 url: /docs/inspect/schema
 ---

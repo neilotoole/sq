@@ -8,6 +8,7 @@ weight: 1037
 toc: true
 url: /docs/inspect
 sidebar_skip: true
+docs_navigation: true
 ---
 
 [`sq inspect`](/docs/cmd/inspect) inspects metadata (schema/structure, tables, columns) for a source,

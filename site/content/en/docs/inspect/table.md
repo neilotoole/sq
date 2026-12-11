@@ -4,7 +4,7 @@ description: The fields of sq inspect output for a table
 lead: ""
 draft: false
 images: []
-weight: 1038
+weight: 1039
 toc: true
 url: /docs/inspect/table
 ---

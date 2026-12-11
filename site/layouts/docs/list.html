@@ -5,8 +5,21 @@
       {{ partial "sidebar/docs-menu.html" . }}
     </nav>
   </div>
+  {{/* A section page gets a table of contents only when it opts in with toc: true. */}}
+  {{ if .Params.toc -}}
+  <nav class="docs-toc{{ if ne .Site.Params.options.navbarSticky true }} docs-toc-top{{ end }} d-none d-xl-block col-xl-3" aria-label="Secondary navigation">
+    {{ partial "sidebar/docs-toc.html" . }}
+  </nav>
+  <main class="docs-content col-lg-11 col-xl{{ if eq .Site.Params.options.fullWidth false }}-9{{ end }}">
+  {{ else -}}
   <main class="docs-content col-lg-11 col-xl-9 mx-xl-auto">
+  {{ end -}}
       <h1>{{ if eq .CurrentSection .FirstSection }}{{ .Section | humanize }}{{ else }}{{ .Title }}{{ end }}</h1>
+      {{ if .Params.toc -}}
+      <nav class="d-xl-none" aria-label="Quaternary navigation">
+        {{ partial "sidebar/docs-toc.html" . }}
+      </nav>
+      {{ end -}}
       {{ .Content }}
 			<div class="card-list">
 				{{ $currentSection := .CurrentSection }}
@@ -21,6 +34,19 @@
 					{{ end }}
 				{{ end }}
 			</div>
+      {{ if .Params.toc -}}
+      <div class="page-footer-meta d-flex flex-column flex-md-row justify-content-between">
+        {{ if .Site.Params.lastMod -}}
+          {{ partial "main/last-modified.html" . }}
+        {{ end -}}
+        {{ if .Site.Params.editPage -}}
+          {{ partial "main/edit-page.html" . }}
+        {{ end -}}
+      </div>
+      {{ end -}}
+      {{ if .Params.docs_navigation -}}
+        {{ partial "main/docs-navigation.html" . }}
+      {{ end -}}
   </main>
 </div>
 {{ end }}
