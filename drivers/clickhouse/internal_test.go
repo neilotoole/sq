@@ -55,6 +55,8 @@ var (
 	TableTypeFromEngine        = tableTypeFromEngine
 	ConvertArrayToString       = convertArrayToString
 	ResolveQualifiedColNames   = resolveQualifiedColNames
+	GetTablesMetadata          = getTablesMetadata
+	GetTableMetadata           = getTableMetadata
 )
 
 // wantConstraint holds the expected name and clause for a CHECK constraint.

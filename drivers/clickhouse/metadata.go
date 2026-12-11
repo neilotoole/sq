@@ -140,8 +140,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 // Views (engine "View" or "MaterializedView") are included with TableType set
 // to sqlz.TableTypeView. All other engines are considered tables.
 //
-// If column metadata retrieval fails for a table, a warning is logged and the
-// table is skipped (not included in the result).
+// A table that's dropped during the scan, after the listing read it, is
+// omitted: see tableVanished.
 func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
 	const query = `
 		SELECT
@@ -191,6 +191,14 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 		if colErr != nil {
 			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tblName)
 		}
+		vanished, vanishedErr := tableVanished(ctx, db, dbName, tblName, cols)
+		if vanishedErr != nil {
+			return nil, vanishedErr
+		}
+		if vanished {
+			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting", lga.Table, tblName)
+			continue
+		}
 		tblMeta.Columns = cols
 		tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
 
@@ -211,7 +219,9 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 //   - dbName: Database name. If empty, uses currentDatabase().
 //   - tblName: Table name to retrieve metadata for.
 //
-// Returns an error if the table does not exist or cannot be queried.
+// Returns an error if the table does not exist or cannot be queried. The error
+// is a driver.NotExistError if the table doesn't exist, including when it's
+// dropped after the lookup found it: see tableVanished.
 func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (*metadata.Table, error) {
 	// If dbName is empty, use currentDatabase().
 	if dbName == "" {
@@ -244,9 +254,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// The lookup matches the name exactly, as ClickHouse resolves it.
-			return nil, driver.NewNotExistError(
-				errz.Errorf("table {%s} not found in database {%s}", tblName, dbName), tblName,
-			)
+			return nil, errTableNotFound(dbName, tblName)
 		}
 		return nil, errw(err)
 	}
@@ -269,6 +277,13 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 	if err != nil {
 		return nil, err
 	}
+	vanished, err := tableVanished(ctx, db, dbName, tblName, cols)
+	if err != nil {
+		return nil, err
+	}
+	if vanished {
+		return nil, errTableNotFound(dbName, tblName)
+	}
 	tblMeta.Columns = cols
 	tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
 
@@ -290,7 +305,43 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 	return tblMeta, nil
 }
 
-// getColumnsMetadata returns metadata for all columns in a table by querying
+// errTableNotFound returns the driver.NotExistError for table tblName, which
+// system.tables doesn't list in database dbName.
+func errTableNotFound(dbName, tblName string) error {
+	return driver.NewNotExistError(
+		errz.Errorf("table {%s} not found in database {%s}", tblName, dbName), tblName,
+	)
+}
+
+// tableVanished reports whether table tblName of database dbName was dropped
+// after system.tables listed it. The arg cols is what getColumnsMetadata
+// then returned for the table.
+//
+// A metadata scan reads system.tables and system.columns in separate queries,
+// so another session can drop the table between the two. system.columns then
+// has no rows for it, and the scan would return a table with no columns. A
+// table that exists has at least one column, so tableVanished looks the table
+// up again if cols is empty, and reports whether it's gone.
+//
+// A table that's still listed is kept, with no columns. system.tables lists
+// a table that the user has any privilege on, but system.columns lists only
+// the columns that the user has a privilege on: a user granted only SHOW
+// TABLES on a table sees the table and none of its columns.
+func tableVanished(ctx context.Context, db sqlz.DB, dbName, tblName string, cols []*metadata.Column,
+) (bool, error) {
+	if len(cols) > 0 {
+		return false, nil
+	}
+
+	const query = `SELECT COUNT(*) FROM system.tables WHERE database = ? AND name = ?`
+
+	var count int64
+	if err := db.QueryRowContext(ctx, query, dbName, tblName).Scan(&count); err != nil {
+		return false, errw(err)
+	}
+	return count == 0, nil
+}
+
 // getTableColumnNames returns the names of the table's columns in ordinal
 // order, querying system.columns scoped to currentDatabase().
 func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
@@ -318,7 +369,9 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 	return names, nil
 }
 
-// the system.columns catalog table.
+// getColumnsMetadata returns metadata for all columns in a table by querying
+// the system.columns catalog table. It returns no columns, and no error, for
+// a table that doesn't exist.
 //
 // For each column, it retrieves:
 //   - name: Column name

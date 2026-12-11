@@ -1,6 +1,9 @@
 package clickhouse_test
 
 import (
+	"context"
+	"database/sql"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -8,9 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/clickhouse"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
@@ -920,4 +925,126 @@ func TestClickHouse_Layout(t *testing.T) {
 	require.Equal(t, &metadata.Layout{SortOrder: []*metadata.SortKeyPart{
 		{Column: "actor_id", Direction: metadata.SortAsc},
 	}}, md.Layout)
+}
+
+// columnsHookDB wraps a sqlz.DB. It passes the args of each query of
+// system.columns to hook, and runs the query with the args that hook returns.
+type columnsHookDB struct {
+	sqlz.DB
+	hook func(ctx context.Context, args []any) []any
+}
+
+// QueryContext implements sqlz.DB.
+func (d columnsHookDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, "FROM system.columns") {
+		args = d.hook(ctx, args)
+	}
+	return d.DB.QueryContext(ctx, query, args...)
+}
+
+// TestMetadata_TableVanished tests the metadata of a table that's dropped
+// during a metadata scan, after the scan found the table in system.tables,
+// but before it read the table's columns from system.columns. The source's
+// tables omit it, and a lookup of the table itself reports that it doesn't
+// exist. Neither returns the table with no columns.
+//
+// A table that still exists, but whose columns system.columns doesn't show,
+// is kept, with no columns: that's what a user sees who can see the table
+// but none of its columns.
+func TestMetadata_TableVanished(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	db := th.OpenDB(src)
+	const dbName = "sakila"
+
+	// newTable creates a table, and returns its name.
+	newTable := func(t *testing.T) string {
+		t.Helper()
+		tblName := stringz.UniqTableName("test_vanished")
+		th.ExecSQL(src, "CREATE TABLE "+tblName+" (id Int64) ENGINE = MergeTree ORDER BY id")
+		t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblName) })
+		return tblName
+	}
+
+	// dropper returns a DB that drops table tblName just before the first
+	// query for the table's columns, and reports whether it has.
+	dropper := func(t *testing.T, tblName string) (hookDB sqlz.DB, dropped func() bool) {
+		t.Helper()
+		var done bool
+		return columnsHookDB{DB: db, hook: func(ctx context.Context, args []any) []any {
+			if !done && slices.Contains(args, any(tblName)) {
+				done = true
+				_, err := db.ExecContext(ctx, "DROP TABLE "+tblName)
+				require.NoError(t, err)
+			}
+			return args
+		}}, func() bool { return done }
+	}
+
+	// hider returns a DB whose queries for the columns of table tblName
+	// find none, and reports whether there was such a query.
+	hider := func(tblName string) (hookDB sqlz.DB, hidden func() bool) {
+		var done bool
+		return columnsHookDB{DB: db, hook: func(_ context.Context, args []any) []any {
+			if i := slices.Index(args, any(tblName)); i >= 0 {
+				done = true
+				args = slices.Clone(args)
+				args[i] = tblName + "_no_such_table"
+			}
+			return args
+		}}, func() bool { return done }
+	}
+
+	tableNames := func(tbls []*metadata.Table) []string {
+		names := make([]string, len(tbls))
+		for i, tbl := range tbls {
+			names[i] = tbl.Name
+		}
+		return names
+	}
+
+	t.Run("source/dropped", func(t *testing.T) {
+		tblName := newTable(t)
+		hookDB, dropped := dropper(t, tblName)
+
+		tbls, err := clickhouse.GetTablesMetadata(th.Context, hookDB, dbName)
+		require.NoError(t, err)
+		require.True(t, dropped(), "the scan should have listed the table, and asked for its columns")
+		require.NotContains(t, tableNames(tbls), tblName)
+		require.Contains(t, tableNames(tbls), sakila.TblActor)
+	})
+
+	t.Run("table/dropped", func(t *testing.T) {
+		tblName := newTable(t)
+		hookDB, dropped := dropper(t, tblName)
+
+		md, err := clickhouse.GetTableMetadata(th.Context, hookDB, dbName, tblName)
+		require.Error(t, err)
+		require.True(t, dropped(), "the lookup should have found the table, and asked for its columns")
+		require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		require.Nil(t, md)
+	})
+
+	t.Run("source/columns_hidden", func(t *testing.T) {
+		tblName := newTable(t)
+		hookDB, hidden := hider(tblName)
+
+		tbls, err := clickhouse.GetTablesMetadata(th.Context, hookDB, dbName)
+		require.NoError(t, err)
+		require.True(t, hidden())
+		i := slices.Index(tableNames(tbls), tblName)
+		require.GreaterOrEqual(t, i, 0, "a table that still exists should be kept")
+		require.Empty(t, tbls[i].Columns)
+	})
+
+	t.Run("table/columns_hidden", func(t *testing.T) {
+		tblName := newTable(t)
+		hookDB, hidden := hider(tblName)
+
+		md, err := clickhouse.GetTableMetadata(th.Context, hookDB, dbName, tblName)
+		require.NoError(t, err)
+		require.True(t, hidden())
+		require.Equal(t, tblName, md.Name)
+		require.Empty(t, md.Columns)
+	})
 }
