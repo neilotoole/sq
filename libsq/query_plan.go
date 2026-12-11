@@ -463,9 +463,12 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 			// DISTINCT applies to the projected columns.
 			return false
 		}
-		if c.has[segProject] && !c.projPlain {
+		if c.has[segProject] && (!c.projPlain || refersToAny(seg, c.projAliases)) {
 			// The projection could refer to the aliases or expressions of
-			// the chunk's projection, which it would replace.
+			// the chunk's projection, which it would replace. A projection
+			// of plain columns can also hold a table's column under the
+			// name of another column that the chunk reads (see renames),
+			// which seg would read instead.
 			return false
 		}
 		// Projecting before a row range selects the same rows, unless the
@@ -517,16 +520,37 @@ func (c *planChunk) unbindsOrderKey(seg *ast.SegmentNode, clauses ...*ast.Segmen
 	if len(c.orderBinds) == 0 {
 		return false
 	}
-	if slices.ContainsFunc(c.orderBinds, func(name string) bool { return !c.keepsBound(seg, name) }) {
+	if slices.ContainsFunc(c.orderBinds, func(name string) bool { return !c.keepsBound(seg, clauses, name) }) {
 		return true
 	}
 	return c.readsBound(seg, clauses)
 }
 
 // keepsBound returns true if the projection seg selects the result columns
-// named name as c's projection does: they're written the same way.
-func (c *planChunk) keepsBound(seg *ast.SegmentNode, name string) bool {
-	return slices.Equal(colsNamed(c.projSeg, name), colsNamed(seg, name))
+// named name as c's projection does, so that the name means the same once seg
+// has replaced that projection: they're written the same way.
+//
+// The name must then be that result column's alone. An order_by or a group_by
+// that's written before a projection names a column that the projection reads
+// first (see resolver.inputColOf), and seg would follow c's order_by. So the
+// name isn't kept if the chunk reads a column of that name, as x is in
+//
+//	.actor_id:x, .first_name:y | unique | .y:x | order_by(.x) | .y:x
+//
+// where the order_by would sort on the subquery's x. Nor is it kept if seg, or
+// one of clauses, the group_by and having that are written before it, selects
+// a column of that name with its table, as in
+//
+//	join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount
+//
+// which makes the name amount that table's column.
+func (c *planChunk) keepsBound(seg *ast.SegmentNode, clauses []*ast.SegmentNode, name string) bool {
+	if c.inputExact[name] || !slices.Equal(colsNamed(c.projSeg, name), colsNamed(seg, name)) {
+		return false
+	}
+	return len(tablesNaming(seg, name)) == 0 && !slices.ContainsFunc(clauses, func(clause *ast.SegmentNode) bool {
+		return len(tablesNaming(clause, name)) > 0
+	})
 }
 
 // readsBound returns true if the projection seg, or one of clauses, the
@@ -553,7 +577,7 @@ func (c *planChunk) readsBound(seg *ast.SegmentNode, clauses []*ast.SegmentNode)
 	for _, clause := range clauses {
 		named := bareSelectors(clause)
 		for _, sel := range colSelectors(clause) {
-			if bound(sel) && (!slices.Contains(named, sel) || !c.keepsBound(seg, sel.ColName())) {
+			if bound(sel) && (!slices.Contains(named, sel) || !c.keepsBound(seg, clauses, sel.ColName())) {
 				return true
 			}
 		}

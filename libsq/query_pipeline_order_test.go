@@ -756,7 +756,10 @@ func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
 // alias, or drops it. The rows stay sorted on the first projection's btw. A
 // second projection that selects btw's column again, the same way, does take
 // the first one's place, which leaves the rows in the same order. It can't if
-// it also reads another alias of the first projection, here btw2.
+// it also reads another alias of the first projection, here btw2. Nor can it
+// if the name that the order_by sorts on is also a column that the SELECT
+// reads, which an order_by before a projection sorts on first: see
+// orderBetweenInputName and orderBetweenRenamed.
 //
 // A pipeline that has no unique or row range gets a projection and a unique
 // first: see narrowKnown.
@@ -776,7 +779,8 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 		return false
 	}
 	v := others[rng.IntN(len(others))]
-	if !p.narrowed {
+	known := !p.narrowed
+	if known {
 		p.narrowKnown(rng, u, v)
 	}
 
@@ -786,7 +790,17 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 	}
 
 	selU, selV := p.sel(rng, u), p.sel(rng, v)
-	variant := rng.IntN(5)
+	variant := rng.IntN(7)
+	switch {
+	case variant == 5 && known:
+		p.orderBetweenInputName(v, selU, dir)
+		return true
+	case variant == 6 && u.table == "payment" && v.table == "payment" && u.name == u.base && v.name == v.base:
+		p.orderBetweenRenamed(u, v, selU, selV, dir, desc)
+		return true
+	case variant >= 5:
+		variant = rng.IntN(5)
+	}
 
 	// also is a second alias of the first projection, for the unique column.
 	also, alsoSQL := "", ""
@@ -846,6 +860,45 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 	p.hasOrder, p.ordered, p.sortSet = true, true, true
 	p.projected, p.projSinceNarrow, p.between = true, true, true
 	return true
+}
+
+// orderBetweenInputName implements stepOrderBetween for an alias that has the
+// name of a column that the SELECT reads, whose columns are known. The first
+// projection gives the unique column, which selU selects, the name of the
+// column v. The order_by sorts on that name, the unique column's values, and
+// on fw, which only the second projection defines. That projection selects
+// the unique column again, the same way. It can't take the first one's
+// place, where the order_by would sort on the column v, so it reads the
+// order_by's SELECT as a subquery, which has no fw: an error.
+func (p *orderPipeline) orderBetweenInputName(v pipeCol, selU, dir string) {
+	p.segs = append(p.segs, fmt.Sprintf("%s:%s", selU, v.name),
+		fmt.Sprintf("order_by(.%s%s, .fw)", v.name, dir),
+		fmt.Sprintf("%s:%s, %s:fw", selU, v.name, selU))
+	p.wantErr = "column {.fw} isn't selected by the subquery"
+	p.hasOrder, p.projected, p.projSinceNarrow, p.projNonPlain, p.between = true, true, true, true, true
+}
+
+// orderBetweenRenamed implements stepOrderBetween for a column that the
+// projections select with its table, from a subquery that holds another
+// column under that name. A projection first swaps the names of the unique
+// column u and the column v, and a unique follows it. The first projection
+// then selects the table's u, which that subquery holds under v's name. The
+// order_by sorts on u's name: that result column. The second projection
+// selects the table's u again. It can't take the first one's place, where
+// the order_by would sort on the subquery's column of u's name, which holds
+// v's values, so it reads the order_by's SELECT as a subquery.
+func (p *orderPipeline) orderBetweenRenamed(u, v pipeCol, selU, selV, dir, desc string) {
+	proj := fmt.Sprintf(".%s.%s", p.payment, u.base)
+	p.segs = append(p.segs, fmt.Sprintf("%s:%s, %s:%s", selU, v.name, selV, u.name), "unique",
+		proj, fmt.Sprintf("order_by(.%s%s)", u.base, dir), proj)
+	p.wrap(fmt.Sprintf("SELECT %s, row_number() OVER (ORDER BY %s%s) AS __ord FROM ({R})", u.name, u.name, desc))
+
+	p.cols = []pipeCol{u}
+	p.numeric = map[string]bool{u.name: p.numeric[u.name]}
+	p.sortCols = []string{u.name}
+	p.hasOrder, p.ordered, p.sortSet = true, true, true
+	p.projected, p.knownInput, p.projSinceNarrow, p.between = true, true, true, true
+	p.narrowed, p.narrowedSinceAgg = true, true
 }
 
 // narrowKnown adds a projection of the columns u and v, and a unique. The

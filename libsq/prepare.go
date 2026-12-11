@@ -591,6 +591,13 @@ func subqueryScope(qm *queryModel) *render.SubqueryCols {
 	sc := qm.Inner.subqueryCols()
 	sc.Alias = alias
 	sc.LeftTable = qm.Inner.sourceAlias()
+	if qm.Inner.joinsTable(sc.LeftTable) {
+		// The subquery joins a table of its left table's name, as in
+		// ".actor | join(.actor, .actor_id)": there, a selector of that name
+		// refers to the joined table (see below), so no selector names the
+		// left table.
+		sc.LeftTable = ""
+	}
 	sc.Joined = len(qm.Joins) > 0
 	sc.Tables = map[string]bool{alias: true}
 	for _, name := range qm.Inner.tableNames() {

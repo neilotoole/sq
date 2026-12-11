@@ -421,8 +421,6 @@ func assertSinkCellInt(rowi, coli int, n int64) SinkTestFunc {
 
 // assertSinkColValue returns a SinkTestFunc that asserts that
 // the column with index coli of each record matches val.
-//
-//nolint:unparam // coli is kept for parity with the assertSinkCol family.
 func assertSinkColValue(coli int, val any) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()

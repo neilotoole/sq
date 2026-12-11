@@ -1074,9 +1074,9 @@ $ sq '.film | .title, .length | unique | order_by(.length) | .title | unique | .
 sq: invalid query: the ordering of {order_by(.length)} can't reach the row range {.[0:3]}: a segment between them doesn't select its columns
 ```
 
-Where a column and a result column share a name, an `order_by` written before the
-columns sorts on the table's column, and one written after them sorts on the result
-column:
+Where the columns read a table's column and give its name to another result column, an
+`order_by` written before the columns sorts on the table's column, and one written after
+them sorts on the result column:
 
 ```shell
 $ sq '.actor | order_by(.actor_id) | 1000-.actor_id:actor_id | .[0:3]'

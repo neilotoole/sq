@@ -634,6 +634,115 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// The later projection gives the alias x to the same column, but
+			// the subquery has a column x too. An order_by that's written
+			// before a projection sorts on a column that the projection
+			// reads first, so replacing the first projection would have it
+			// sort on the subquery's x. The later projection reads the
+			// order_by's SELECT as a subquery, which has no column w.
+			name: "unique-alias-of-input-name-order-by-alias-projection-keeps-alias",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .y:x, .l | order_by(.x-, .w) | .y:x, .l:w | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.y:x,.l | order_by(.x-,.w)`,
+				`.y:x,.l:w | .[0:3]`,
+			},
+		},
+		{
+			// As above, for a column that the projections select with its
+			// table: the subquery holds the table's first_name as x, and
+			// the IDs as first_name.
+			name: "unique-renamed-table-col-order-by-col-projection-keeps-table-col",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | .actor.first_name, .actor.actor_id | order_by(.first_name-, .actor_id) | .actor.first_name, .actor.actor_id | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:first_name,.first_name:x | unique`,
+				`.actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id)`,
+				`.actor.first_name,.actor.actor_id | .[0:3]`,
+			},
+		},
+		{
+			// As above, for an aggregate projection whose group_by is written
+			// before it.
+			name: "unique-renamed-table-col-order-by-col-group-by-aggregate-keeps-table-col",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | .actor.first_name, .actor.actor_id | order_by(.first_name-, .actor_id) | group_by(.actor.first_name, .actor.actor_id) | .actor.first_name, .actor.actor_id, count:n | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:first_name,.first_name:x | unique`,
+				`.actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id)`,
+				`group_by(.actor.first_name,.actor.actor_id) | .actor.first_name,.actor.actor_id,count:n | .[0:3]`,
+			},
+		},
+		{
+			// In a join, an alias that the later projection gives to the same
+			// column is still the payment table's amount to an order_by
+			// that's written before that projection, which names that
+			// table's column: see resolver.inputColOf.
+			name: "unique-join-alias-of-table-col-name-order-by-alias-projection-keeps-alias",
+			in:   `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount | order_by(.amount-) | .payment.amount:x, .customer.first_name:amount | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.customer_id,.amount | unique`,
+				`join(.customer,.customer_id) | .payment.amount:x,.customer.first_name:amount | order_by(.amount-)`,
+				`.payment.amount:x,.customer.first_name:amount | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the group_by before an aggregate projection
+			// names that table's column.
+			name: "unique-join-alias-of-table-col-name-order-by-alias-group-by-table-col-aggregate-keeps-alias",
+			in:   `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount | order_by(.amount-) | group_by(.payment.amount, .customer.first_name) | .customer.first_name:amount, count:n | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.customer_id,.amount | unique`,
+				`join(.customer,.customer_id) | .payment.amount:x,.customer.first_name:amount | order_by(.amount-)`,
+				`group_by(.payment.amount,.customer.first_name) | .customer.first_name:amount,count:n | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the alias has the name of a column of the
+			// joined table, which the subquery doesn't have: the later
+			// projection selects that column with its table.
+			name: "unique-join-alias-of-joined-col-name-order-by-alias-projection-keeps-alias",
+			in:   `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | .customer.first_name:x, .payment.payment_id:first_name | order_by(.first_name-) | .customer.first_name:x, .payment.payment_id:first_name | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.customer_id | unique`,
+				`join(.customer,.customer_id) | .customer.first_name:x,.payment.payment_id:first_name | order_by(.first_name-)`,
+				`.customer.first_name:x,.payment.payment_id:first_name | .[0:3]`,
+			},
+		},
+		{
+			// As above, where only the group_by before an aggregate
+			// projection selects that column with its table.
+			name: "unique-join-alias-of-joined-col-name-order-by-alias-group-by-table-col-aggregate-keeps-alias",
+			in:   `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | .customer.first_name:x, .payment.payment_id:first_name | order_by(.first_name-) | group_by(.customer.first_name, .payment.payment_id) | .payment.payment_id:first_name, count:n | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.customer_id | unique`,
+				`join(.customer,.customer_id) | .customer.first_name:x,.payment.payment_id:first_name | order_by(.first_name-)`,
+				`group_by(.customer.first_name,.payment.payment_id) | .payment.payment_id:first_name,count:n | .[0:3]`,
+			},
+		},
+		{
+			// A projection after a row range can't replace a projection of
+			// plain columns that holds a table's column under another
+			// column's name, if it reads that name: the subquery holds the
+			// IDs as first_name, and the first projection's first_name is
+			// the table's.
+			name: "unique-renamed-table-col-order-by-range-projection-of-col",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | .actor.first_name, .actor.actor_id | order_by(.actor.first_name-, .actor.actor_id) | .[0:3] | .first_name, .actor_id`,
+			want: []string{
+				`@sakila | .actor | .actor_id:first_name,.first_name:x | unique`,
+				`.actor.first_name,.actor.actor_id | order_by(.actor.first_name-,.actor.actor_id) | .[0:3]`,
+				`.first_name,.actor_id`,
+			},
+		},
+		{
+			// As above, where the later projection names the column with its
+			// table, as the first one does: it selects the same column.
+			name: "unique-renamed-table-col-order-by-range-projection-of-table-col",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | .actor.first_name, .actor.actor_id | order_by(.actor.first_name-, .actor.actor_id) | .[0:3] | .actor.first_name`,
+			want: []string{
+				`@sakila | .actor | .actor_id:first_name,.first_name:x | unique`,
+				`.actor.first_name,.actor.actor_id | order_by(.actor.first_name-,.actor.actor_id) | .[0:3] | .actor.first_name`,
+			},
+		},
+		{
 			// As above, where the later projection is written as the first
 			// one is, and reads a name that the first one gives to another
 			// column: it selects y's values as x, where replacing the first
