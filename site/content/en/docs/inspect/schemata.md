@@ -1,17 +1,17 @@
 ---
-title: Schema
-description: The fields of sq inspect --schemata and --catalogs output
+title: Inspect schemata output
+description: The fields of sq inspect --schemata output
 lead: ""
 draft: false
 images: []
-weight: 1040
+weight: 1042
 toc: true
-url: /docs/inspect/schema
+url: /docs/inspect/schemata
 ---
 
 [`sq inspect @source --schemata`](/docs/inspect#schemata) lists the
 [schemas](/docs/concepts#schema--catalog) in a source's active catalog. This page describes each
-field of that output, and of the [`--catalogs`](#catalogs) output.
+field of that output.
 
 The examples use the `--yaml` format. The `--json` format has the same fields, with the same names.
 
@@ -97,37 +97,3 @@ $ sq inspect @sakila_my --schemata --yaml
 `--schemata` lists the schemas in the active catalog. To list the schemas in a different catalog,
 supply `CATALOG.` to [`--src.schema`](/docs/source#source-override). See
 [Schemata](/docs/inspect#schemata).
-
-## Catalogs
-
-[`sq inspect @source --catalogs`](/docs/inspect#catalogs) lists the
-[catalogs](/docs/concepts#schema--catalog) in a source:
-
-```shell
-$ sq inspect @sakila_pg --catalogs --yaml
-```
-
-`sq` produces output similar to this, but without the comments:
-
-<!-- dprint-ignore -->
-```yaml
-# Catalog name.
-- catalog: postgres
-- catalog: sakila
-  # Present on the active catalog only.
-  active: true
-```
-
-The output is a list, with one entry per catalog, sorted by name. Sources that don't support
-catalogs, such as SQLite, return an error.
-
-#### `catalog` {#catalog-catalog}
-
-The catalog's name, such as `sakila`. Always present. On MySQL, the only catalog is `def`. On
-Oracle, the only catalog is the database name, such as `SAKILA`.
-
-#### `active` {#catalog-active}
-
-`true` on the catalog the source is connected to, which is the
-[`catalog`](/docs/inspect/source#source-catalog) field of
-[`sq inspect @source`](/docs/inspect/source). Not present on the other catalogs.

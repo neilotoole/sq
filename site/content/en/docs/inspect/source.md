@@ -1,5 +1,5 @@
 ---
-title: Source
+title: Inspect source output
 description: The fields of sq inspect output for a source
 lead: ""
 draft: false
@@ -17,7 +17,7 @@ sample against the phase A release before this merges.
 
 [`sq inspect @source`](/docs/cmd/inspect) reports a source's metadata: what database it is, where
 it is, and its tables and views. This page describes each field of that output. The fields of each
-table are described in [Table](/docs/inspect/table).
+table are described in [Inspect table output](/docs/inspect/table).
 
 The examples use the `--yaml` format. The `--json` format has the same fields, with the same names.
 
@@ -221,13 +221,13 @@ The number of views in the source, including materialized views. Always present,
 #### `tables` {#source-tables}
 
 The source's tables and views. Each entry has the same fields as the output of
-`sq inspect @source.table`: see [Table](/docs/inspect/table). Always present, except with
-[`--overview`](#overview).
+`sq inspect @source.table`: see [Inspect table output](/docs/inspect/table). Always present,
+except with [`--overview`](#overview).
 
 #### `db_properties` {#source-db_properties}
 
 Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
-that [`--dbprops`](/docs/inspect#database-properties) prints.
+that [`--dbprops`](/docs/inspect/dbprops) prints.
 
 ```shell
 $ sq inspect @sakila_pg --yaml --overview --verbose

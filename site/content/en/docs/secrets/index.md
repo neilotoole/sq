@@ -4,7 +4,7 @@ description: How sq handles passwords, the OS keyring, and ${scheme:path} placeh
 lead: ""
 draft: false
 images: []
-weight: 1041
+weight: 1043
 toc: true
 url: /docs/secrets
 ---

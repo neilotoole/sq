@@ -300,6 +300,9 @@ Here's `--dbprops` from a [SQLite](/docs/drivers/sqlite/) database (in `--yaml` 
 
 ![sq inspect source dbprops sqlite yaml](sq_inspect_source_dbprops_sqlite_yaml.png)
 
+For more about the output, see the
+[database properties output reference](/docs/inspect/dbprops).
+
 ## Catalogs
 
 The `--catalogs` mode lists the [catalogs](/docs/concepts#schema--catalog) (databases)
@@ -307,7 +310,7 @@ available in the source.
 
 ![sq inspect source catalogs pg yaml](sq_inspect_source_catalogs_yaml.png)
 
-For what each field means, see the [catalog output reference](/docs/inspect/schema#catalogs).
+For what each field means, see the [catalogs output reference](/docs/inspect/catalogs).
 
 ## Schemata
 
@@ -317,7 +320,7 @@ available in the source.
 ![sq inspect source schemata pg yaml](sq_inspect_source_schemata_yaml.png)
 
 For what each field in the `--json` and `--yaml` output means, see the
-[schema output reference](/docs/inspect/schema).
+[schemata output reference](/docs/inspect/schemata).
 
 To list the schemas in a specific catalog, supply `CATALOG.` to the
 [`--src.schema`](/docs/source#source-override) flag:
