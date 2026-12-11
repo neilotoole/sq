@@ -409,10 +409,12 @@ func hasPrefixFold(s, prefix string) bool {
 }
 
 // shortDatabricks returns the short form of a parsed databricks:// location:
-// host[:port]/<compute-id>[/<catalog>[.<schema>]]. The compute ID is the last
-// segment of the HTTP path: the warehouse ID, or the cluster ID. The user is
-// shown only if it isn't the PAT user "token", and the port only if it isn't
-// the default 443. A schema with no catalog renders as "/.<schema>".
+// host[:port]/<compute-id>[?catalog=<catalog>][&schema=<schema>]. The compute
+// ID is the last segment of the HTTP path: the warehouse ID, or the cluster ID.
+// The user is shown only if it isn't the PAT user "token", and the port only if
+// it isn't the default 443. Of the query parameters, only catalog and schema
+// are shown, unescaped so that placeholders stay readable. The workspace ID
+// ("?o=" suffix or cluster path segment) is routing detail and isn't shown.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
@@ -439,14 +441,15 @@ func shortDatabricks(u *url.URL) string {
 		}
 	}
 
+	sep := "?"
 	q := u.Query()
-	catalog, schema := q.Get("catalog"), q.Get("schema")
-	if catalog != "" || schema != "" {
-		sb.WriteString("/")
-		sb.WriteString(catalog)
-		if schema != "" {
-			sb.WriteString(".")
-			sb.WriteString(schema)
+	for _, key := range []string{"catalog", "schema"} {
+		if v := q.Get(key); v != "" {
+			sb.WriteString(sep)
+			sb.WriteString(key)
+			sb.WriteString("=")
+			sb.WriteString(v)
+			sep = "&"
 		}
 	}
 

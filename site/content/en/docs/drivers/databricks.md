@@ -32,17 +32,17 @@ workspace:
 
 ```shell
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @sakila_dbx
-@sakila_dbx  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890/main.sakila
+@sakila_dbx  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
 ```
 
 The user in the location is always `token`, and the PAT is the password. `sq` lists the source as
-its hostname, warehouse ID, and `catalog.schema`. Without `--handle`,
-`sq` names the source after its catalog, or if there's no catalog, after the first label of the
-hostname:
+its hostname and warehouse ID, followed by its `catalog` and `schema` parameters. Without
+`--handle`, `sq` names the source after its catalog, or if there's no catalog, after the first label
+of the hostname:
 
 ```shell
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila'
-@main  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890/main.sakila
+@main  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
 ```
 
 To keep the token off the command line, leave it out of the location and pass `-p`. `sq` reads the
@@ -50,7 +50,7 @@ token from stdin, or prompts for it:
 
 ```shell
 $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_p -p
-@dbx_p  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890/main.sakila
+@dbx_p  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
 ```
 
 To keep the token out of `sq`'s [config](/docs/config) file, store it as a
@@ -69,17 +69,17 @@ The Go driver's DSN, with or without an `https://` prefix:
 
 ```shell
 $ sq add 'token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_raw
-@dbx_raw  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890/main.sakila
+@dbx_raw  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
 
 $ sq add 'https://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_https
-@dbx_https  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890/main.sakila
+@dbx_https  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
 ```
 
 A JDBC URL, starting with `jdbc:databricks://` or `jdbc:spark://`:
 
 ```shell
 $ sq add 'jdbc:databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sakila;transportMode=http;ssl=1;AuthMech=3;httpPath=/sql/1.0/warehouses/abcdef1234567890;ConnCatalog=main;UID=token;PWD=xxxxx' --handle @dbx_jdbc
-@dbx_jdbc  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890/main.sakila
+@dbx_jdbc  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
 ```
 
 For a JDBC URL:
@@ -420,7 +420,7 @@ whatever the time zone, and so does a `TIMESTAMP_NTZ`:
 
 ```shell
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila&timezone=America/Los_Angeles' --handle @dbx_la
-@dbx_la  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890/main.sakila
+@dbx_la  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
 
 $ sq sql --src @sakila_dbx "SELECT DATE'2006-02-15' AS d, TIMESTAMP'2006-02-15 04:34:33' AS ts"
 d           ts
