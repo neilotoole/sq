@@ -407,3 +407,48 @@ func withDBXWorkspaceID(path, wsid string) (string, error) {
 func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
+
+// shortDatabricks returns the short form of a parsed databricks:// location:
+// host[:port]/<compute-id>[/<catalog>[.<schema>]]. The compute ID is the last
+// segment of the HTTP path: the warehouse ID, or the cluster ID. The user is
+// shown only if it isn't the PAT user "token", and the port only if it isn't
+// the default 443. A schema with no catalog renders as "/.<schema>".
+func shortDatabricks(u *url.URL) string {
+	sb := strings.Builder{}
+	if u.User != nil {
+		if name := u.User.Username(); name != "" && name != dbxPATUser {
+			sb.WriteString(name)
+			sb.WriteString("@")
+		}
+	}
+
+	if u.Port() == dbxDefaultPort {
+		sb.WriteString(u.Hostname())
+	} else {
+		sb.WriteString(u.Host)
+	}
+
+	if u.Path != "" && u.Path != "/" {
+		// The last path segment may carry a "?o=<workspace-id>" routing
+		// suffix, which isn't part of the compute ID.
+		id := u.Path[strings.LastIndex(u.Path, "/")+1:]
+		id, _, _ = strings.Cut(id, "?")
+		if id != "" {
+			sb.WriteString("/")
+			sb.WriteString(id)
+		}
+	}
+
+	q := u.Query()
+	catalog, schema := q.Get("catalog"), q.Get("schema")
+	if catalog != "" || schema != "" {
+		sb.WriteString("/")
+		sb.WriteString(catalog)
+		if schema != "" {
+			sb.WriteString(".")
+			sb.WriteString(schema)
+		}
+	}
+
+	return sb.String()
+}

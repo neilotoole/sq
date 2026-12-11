@@ -40,7 +40,81 @@ func TestRedact_Databricks(t *testing.T) {
 }
 
 func TestShort_Databricks(t *testing.T) {
-	got := location.Short(dbxLoc)
-	require.NotContains(t, got, dbxSecret)
-	require.Contains(t, got, "dbc-1a2b3c4d-5e6f.cloud.databricks.com")
+	const (
+		host = "dbc-1a2b3c4d-5e6f.cloud.databricks.com"
+		wh   = "/sql/1.0/warehouses/0123456789abcdef"
+	)
+
+	testCases := []struct {
+		name string
+		loc  string
+		want string
+	}{
+		{name: "catalog_schema", loc: dbxLoc, want: host + "/0123456789abcdef/cat1.sakila"},
+		{
+			name: "catalog_only",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=cat1",
+			want: host + "/0123456789abcdef/cat1",
+		},
+		{
+			name: "schema_only",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?schema=sakila",
+			want: host + "/0123456789abcdef/.sakila",
+		},
+		{
+			name: "no_catalog_no_schema",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh,
+			want: host + "/0123456789abcdef",
+		},
+		{
+			name: "no_creds",
+			loc:  "databricks://" + host + ":443" + wh + "?catalog=cat1",
+			want: host + "/0123456789abcdef/cat1",
+		},
+		{
+			name: "non_default_port",
+			loc:  "databricks://token:dapiSECRET@" + host + ":8443" + wh + "?catalog=cat1",
+			want: host + ":8443/0123456789abcdef/cat1",
+		},
+		{
+			name: "non_token_user",
+			loc:  "databricks://alice:dapiSECRET@" + host + ":443" + wh + "?catalog=cat1",
+			want: "alice@" + host + "/0123456789abcdef/cat1",
+		},
+		{
+			name: "endpoints_path",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/endpoints/0123456789abcdef",
+			want: host + "/0123456789abcdef",
+		},
+		{
+			name: "cluster_path",
+			loc: "databricks://token:dapiSECRET@" + host +
+				":443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh?catalog=cat1",
+			want: host + "/0123-456789-abcdefgh/cat1",
+		},
+		{
+			name: "workspace_suffix",
+			loc: "databricks://token:dapiSECRET@" + host + ":443" + wh +
+				"%3Fo%3D7474651956624955?catalog=cat1",
+			want: host + "/0123456789abcdef/cat1",
+		},
+		{
+			name: "placeholder_password",
+			loc:  "databricks://token:${keyring:dbx}@" + host + ":443" + wh + "?catalog=cat1",
+			want: host + "/0123456789abcdef/cat1",
+		},
+		{
+			name: "placeholder_catalog",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=${env:CAT}",
+			want: host + "/0123456789abcdef/${env:CAT}",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := location.Short(tc.loc)
+			require.NotContains(t, got, dbxSecret)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

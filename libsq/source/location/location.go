@@ -199,6 +199,9 @@ func short(loc string, sentinels []string) string {
 			// rather than returning loc verbatim.
 			return redactBestEffortDisplay(loc, sentinels)
 		}
+		if ru.Scheme == "databricks" {
+			return shortDatabricks(ru)
+		}
 		sb := strings.Builder{}
 		if ru.User != nil && len(ru.User.Username()) > 0 {
 			sb.WriteString(ru.User.Username())

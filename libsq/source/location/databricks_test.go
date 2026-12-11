@@ -289,7 +289,7 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 	require.Equal(t, 443, fields.Port)
 
 	short := location.Short(got)
-	require.Equal(t, "token@"+dbxHost+":443", short)
+	require.Equal(t, dbxHost+"/0123456789abcdef/cat1", short)
 	require.NotContains(t, short, "?o=")
 
 	redacted := location.Redact(got)
