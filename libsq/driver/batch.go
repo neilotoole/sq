@@ -323,12 +323,7 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 	// if the dialect says so.
 	noTx := drvr.Dialect().TxSupport != dialect.TxFull
 	countSubmitted := drvr.Dialect().CountSubmittedRows
-	classify := DefaultExecErrClassifier
-	if p, ok := drvr.(ExecErrClassifierProvider); ok {
-		if c := p.ExecErrClassifier(); c != nil {
-			classify = c
-		}
-	}
+	classify := ExecErrClassifierFor(drvr)
 
 	// If budget is non-nil, batches are also split by parameter size.
 	budget := newParamBudget(drvr)

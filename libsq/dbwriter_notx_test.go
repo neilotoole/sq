@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -107,8 +108,20 @@ type fakeSQLDriver struct {
 	maxBatchValues int
 	mungeFailAt    int64
 
+	// createErr, if non-nil, is returned by CreateTable, which then creates
+	// nothing.
+	createErr error
+
 	// countSubmitted is the dialect's CountSubmittedRows.
 	countSubmitted bool
+}
+
+// CreateTable implements driver.SQLDriver. It returns d.createErr if set.
+func (d *fakeSQLDriver) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
+	if d.createErr != nil {
+		return d.createErr
+	}
+	return d.SQLDriver.CreateTable(ctx, db, tblDef)
 }
 
 func newFakeSQLDriver(t *testing.T, txSupport dialect.TxSupport, maxBatchValues int) *fakeSQLDriver {
@@ -986,4 +999,54 @@ func TestDBWriter_NoTx_OversizeRow(t *testing.T) {
 	require.Equal(t, int64(100), drvr.bi.Acknowledged())
 	require.Zero(t, drvr.bi.Unconfirmed())
 	require.Equal(t, int64(100), rowCount(t, grip.db))
+}
+
+// TestDBWriter_NoTx_CreateHookClassified verifies that when the create hook's
+// CREATE fails, the error says that the table may have been created unless
+// the driver's ExecErrClassifier reports the failure as a rejection, or as
+// local: then the server created nothing.
+func TestDBWriter_NoTx_CreateHookClassified(t *testing.T) {
+	testCases := []struct {
+		classifier  driver.ExecErrClassifier
+		name        string
+		wantCreated bool
+	}{
+		{name: "default", classifier: nil, wantCreated: true},
+		{
+			name:        "rejected",
+			classifier:  func(error, bool) driver.ExecErrClass { return driver.ExecErrRejected },
+			wantCreated: false,
+		},
+		{
+			name:        "unconfirmed",
+			classifier:  func(error, bool) driver.ExecErrClass { return driver.ExecErrUnconfirmed },
+			wantCreated: true,
+		},
+		{
+			name:        "local",
+			classifier:  func(error, bool) driver.ExecErrClass { return driver.ExecErrLocal },
+			wantCreated: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			grip, drvr, _ := newNoTxGrip(t, 200)
+			drvr.classifier = tc.classifier
+			drvr.createErr = errz.New("create refused")
+
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			w := libsq.NewDBWriter("test", grip, noTxTbl, 16, libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl))
+			_, _, openErr := w.Open(ctx, cancel, noTxRecMeta())
+			require.Error(t, openErr)
+			require.ErrorIs(t, openErr, drvr.createErr)
+			require.Equal(t, tc.wantCreated,
+				strings.Contains(openErr.Error(), "the table may have been created by this command"),
+				openErr.Error())
+
+			_, waitErr := waitWithin(t, w, 5*time.Second)
+			require.ErrorIs(t, waitErr, openErr)
+		})
+	}
 }

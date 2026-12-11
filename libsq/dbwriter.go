@@ -109,10 +109,14 @@ func DBWriterCreateTableIfNotExistsHook(destTblName string) DBWriterPreWriteHook
 		destTblDef := schema.NewTable(destTblName, destColNames, destColKinds)
 
 		// A failed create may still have created the table, e.g. when the
-		// statement's status is lost, so created is true either way.
+		// statement's status is lost. It didn't if the driver's classifier
+		// reports that the server rejected the statement, or that it failed
+		// before it was sent.
 		err = destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef)
 		if err != nil {
-			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTblName)
+			class := driver.ExecErrClassifierFor(destGrip.SQLDriver())(err, true)
+			created := class != driver.ExecErrRejected && class != driver.ExecErrLocal
+			return created, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTblName)
 		}
 
 		return true, nil

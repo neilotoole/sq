@@ -321,6 +321,18 @@ func DefaultExecErrClassifier(_ error, submitted bool) ExecErrClass {
 	return ExecErrLocal
 }
 
+// ExecErrClassifierFor returns the ExecErrClassifier of drvr if it implements
+// ExecErrClassifierProvider and supplies one, or else
+// DefaultExecErrClassifier.
+func ExecErrClassifierFor(drvr SQLDriver) ExecErrClassifier {
+	if p, ok := drvr.(ExecErrClassifierProvider); ok {
+		if c := p.ExecErrClassifier(); c != nil {
+			return c
+		}
+	}
+	return DefaultExecErrClassifier
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's
