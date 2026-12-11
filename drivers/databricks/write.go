@@ -455,7 +455,7 @@ func decimalConv(col, typ string, precision, scale int) func(any) (any, error) {
 		case string:
 			parsed, err := decimal.NewFromString(strings.TrimSpace(v))
 			if err != nil {
-				return v, nil //nolint:nilerr // The server's CAST rejects it.
+				return v, nil //nolint:nilerr // The server's CAST handles it.
 			}
 			d, out = parsed, v
 		default:
