@@ -106,6 +106,19 @@ type planChunk struct {
 	// projSeg is the segment of the chunk's most recent projection, or nil.
 	projSeg *ast.SegmentNode
 
+	// projBinds holds the names that only the chunk's most recent projection
+	// gives their meaning: without the projection, the name is another
+	// column, or none. That's an alias, unless it's the alias of a column of
+	// that name, as in ".x:x", and a column that the projection selects with
+	// its table and without an alias, where the chunk's input could hold
+	// another column under that name: see renames. A column of a join in the
+	// chunk isn't one of them: see rebindsOrderKey.
+	projBinds map[string]bool
+
+	// orderBound is true if the chunk's order_by follows its projection, and
+	// sorts on one of projBinds.
+	orderBound bool
+
 	segs []*ast.SegmentNode
 
 	// rangeOffset is the offset of the chunk's row range, if any.
@@ -168,6 +181,7 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		c.projExact = map[string]bool{}
 		c.projSelf = selfNamedCols(seg)
 		c.projCols = nil
+		c.projBinds = map[string]bool{}
 		addAlias := func(name string) {
 			key := strings.ToLower(name)
 			c.projAliases[key] = append(c.projAliases[key], name)
@@ -196,6 +210,9 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 			if aliased {
 				addAlias(col.Alias())
 				addName(col.Alias())
+				if _, isBare := child.(*ast.ColSelectorNode); !isBare || name != col.Alias() {
+					c.projBinds[col.Alias()] = true
+				}
 				continue
 			}
 			if name == "" {
@@ -206,6 +223,9 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 				// The result column may be another column than the one that
 				// its name selects.
 				addAlias(col.ColName())
+				if !c.has[segJoin] {
+					c.projBinds[col.ColName()] = true
+				}
 			}
 		}
 		if !namesKnown {
@@ -222,12 +242,16 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 	case segOrderBy:
 		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
 			c.orderKeys = map[string][]string{}
+			c.orderBound = false
 			for _, term := range ob.Terms() {
 				if sel, isBare := term.Selector().(*ast.ColSelectorNode); isBare {
 					// Databases such as SQLite match names
 					// case-insensitively.
 					key := strings.ToLower(sel.ColName())
 					c.orderKeys[key] = append(c.orderKeys[key], sel.ColName())
+					if c.projSeg != nil && c.projBinds[sel.ColName()] {
+						c.orderBound = true
+					}
 				}
 			}
 		}
@@ -368,10 +392,17 @@ func (c *planChunk) keeps(seg *ast.SegmentNode) bool {
 // combined into one SELECT, as they always were.
 func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 	if kind == segProject && (c.narrowed() || c.readsSubquery) &&
-		(c.shadowsOrderKey(seg) || c.rebindsOrderKey(seg)) {
+		(c.orderBound || c.shadowsOrderKey(seg) || c.rebindsOrderKey(seg)) {
 		// The chunk's order_by, which precedes the projection, sorts on a
 		// column that the projection's alias would shadow in ORDER BY, or
-		// that the projection would have it take from another table.
+		// that the projection would have it take from another table. Or it
+		// sorts on a name that only the chunk's projection, which precedes
+		// it, gives its meaning, as z is in
+		//
+		//	.x, .y:z | order_by(.z) | .x, .l:z
+		//
+		// The projection would replace the chunk's, and the ORDER BY would
+		// then sort on its z, or on no column.
 		return false
 	}
 

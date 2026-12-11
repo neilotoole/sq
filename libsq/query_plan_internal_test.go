@@ -551,6 +551,111 @@ func TestPlanQuery(t *testing.T) {
 				`.y:x,.x:y | .[0:3]`,
 			},
 		},
+		{
+			// The order_by follows a projection, and sorts on its alias z,
+			// which is the subquery's column y. The projection after the
+			// order_by gives that name to another column: it would replace
+			// the first projection, and the ORDER BY would sort on its z. So
+			// it reads the order_by's SELECT as a subquery.
+			name: "unique-alias-order-by-alias-projection-reuses-alias",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .x) | .x, .l:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.x,.y:z,.l | order_by(.z-,.x)`,
+				`.x,.l:z | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the later projection also gives the other sort
+			// column its own name.
+			name: "unique-alias-order-by-alias-projection-reuses-alias-self-alias",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .x) | .x:x, .l:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.x,.y:z,.l | order_by(.z-,.x)`,
+				`.x:x,.l:z | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the later projection doesn't select the alias
+			// at all: only the first projection defines it.
+			name: "unique-alias-order-by-alias-projection-drops-alias",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .x) | .x, .l | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.x,.y:z,.l | order_by(.z-,.x)`,
+				`.x,.l | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the later projection reads the alias.
+			name: "unique-alias-order-by-alias-projection-reads-alias",
+			in:   `@sakila | .actor | .first_name, .last_name | unique | .first_name:x | order_by(.x-) | .x:y | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .first_name,.last_name | unique`,
+				`.first_name:x | order_by(.x-)`,
+				`.x:y | .[0:3]`,
+			},
+		},
+		{
+			// A column that the projection selects under its own name has
+			// the same meaning with or without the projection, so the later
+			// projection replaces it, as it always did.
+			name: "unique-self-alias-order-by-projection",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x:x, .y | order_by(.x-) | .y | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y | unique`,
+				`.x:x,.y | order_by(.x-) | .y | .[0:3]`,
+			},
+		},
+		{
+			// The subquery holds the two tables' customer_id columns as
+			// customer_id and customer_id_1. The projection before the
+			// order_by selects customer's first, so the order_by sorts on
+			// that. The projection after the row range selects payment's
+			// under that name: it reads the row range's SELECT as a subquery.
+			name: "join-unique-qualified-cols-order-by-range-projection-other-table",
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .payment.customer_id, .customer.customer_id, .payment.payment_id | unique | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .[0:2] | .payment.customer_id, .payment.payment_id`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .payment.customer_id,.customer.customer_id,.payment.payment_id | unique`,
+				`.customer.customer_id,.payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id) | .[0:2]`,
+				`.payment.customer_id,.payment.payment_id`,
+			},
+		},
+		{
+			// As above, where the row range follows the later projection.
+			name: "join-unique-qualified-cols-order-by-projection-other-table-range",
+			in:   `@sakila | .payment | join(.customer, .payment.staff_id == .customer.customer_id) | .payment.customer_id, .customer.customer_id, .payment.payment_id | unique | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .payment.customer_id, .payment.payment_id | .[0:2]`,
+			want: []string{
+				`@sakila | .payment | join(.customer,.payment.staff_id==.customer.customer_id) | .payment.customer_id,.customer.customer_id,.payment.payment_id | unique`,
+				`.customer.customer_id,.payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment_id)`,
+				`.payment.customer_id,.payment.payment_id | .[0:2]`,
+			},
+		},
+		{
+			// The subquery holds actor_id as first_name, and first_name as x.
+			// The projection before the order_by selects the table's
+			// first_name, the subquery's x, under its own name, and the
+			// order_by sorts on that. A later projection would have the name
+			// mean the subquery's first_name again.
+			name: "unique-renamed-qualified-col-order-by-range-projection",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | .actor.first_name, .actor.actor_id | order_by(.first_name-, .actor_id) | .[0:3] | .actor.actor_id`,
+			want: []string{
+				`@sakila | .actor | .actor_id:first_name,.first_name:x | unique`,
+				`.actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id) | .[0:3]`,
+				`.actor.actor_id`,
+			},
+		},
+		{
+			// As above, where the subquery holds each column under its own
+			// name: the name means the same column whatever the projection.
+			name: "unique-qualified-col-order-by-range-projection",
+			in:   `@sakila | .actor | .actor_id, .first_name | unique | .actor.first_name, .actor.actor_id | order_by(.first_name-, .actor_id) | .[0:3] | .actor.actor_id`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name | unique`,
+				`.actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id) | .[0:3] | .actor.actor_id`,
+			},
+		},
 	}
 
 	for _, tc := range testCases {
