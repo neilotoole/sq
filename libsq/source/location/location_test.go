@@ -125,6 +125,10 @@ func TestWithPassword_InvalidLocNoLeak(t *testing.T) {
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), secret)
 		require.NotContains(t, fmt.Sprintf("%+v", err), secret)
+		// net/url's error for an invalid escape quotes only "%X" and
+		// the next character, not the whole password.
+		require.NotContains(t, err.Error(), "%X")
+		require.NotContains(t, fmt.Sprintf("%+v", err), "%X")
 	}
 }
 
@@ -868,16 +872,55 @@ func TestOutline(t *testing.T) {
 		{loc: "sqlite3:///path/to/sakila.db?_auth_pass=" + secret, want: "sqlite3:///path/to/sakila.db"},
 		{loc: `sqlite3://C:\data\sakila.db`, want: `sqlite3://C:\data\sakila.db`},
 		{loc: "duckdb:///data/sakila.duckdb#" + secret, want: "duckdb:///data/sakila.duckdb"},
+		{loc: "sqlite3://alice:" + secret, want: "sqlite3://" + location.OutlineHidden},
+		{loc: "sqlite3://alice:" + secret + "?tail@db/sakila", want: "sqlite3://" + location.OutlineHidden},
+		{loc: "sqlite3:///C:/data/sakila.db", want: "sqlite3:///C:/data/sakila.db"},
+		{loc: "duckdb://:memory:", want: "duckdb://:memory:"},
 		{loc: "${env:PG_DSN}", want: "${env:PG_DSN}"},
 		{loc: "${file:///run/secrets/pg.dsn}", want: "${file:///run/secrets/pg.dsn}"},
+		{loc: "${keyring:pg/prod}", want: "${keyring:pg/prod}"},
+		{loc: "${op://vault/item/password}", want: "${op://vault/item/password}"},
+		{
+			// A placeholder passes only for a known resolver with a plain
+			// reference.
+			loc:  "${env:postgres://alice:" + secret + "@db/x}",
+			want: location.OutlineHidden,
+		},
+		{loc: "${x:alice:" + secret + "}", want: location.OutlineHidden},
+		{loc: "u:" + secret, want: location.OutlineHidden},
 		{loc: "postgres://alice:" + secret + "@host:5432/db", want: "postgres://host/db"},
 		{loc: "postgres://alice@host/db?sslpassword=" + secret, want: "postgres://host/db"},
 		{loc: "postgres://alice:" + secret + "@[::1]:5432/db", want: "postgres://[::1]/db"},
 		{
 			// A secret under a key that IsSecretQueryParam doesn't know.
-			loc:  "databricks://host:443/sql/1.0/warehouses/w?clientSecrt=" + secret,
+			loc:  "databricks://alice@host:443/sql/1.0/warehouses/w?clientSecrt=" + secret,
 			want: "databricks://host/sql/1.0/warehouses/w",
 		},
+		{
+			// A port with no userinfo drops the path: it may be a password
+			// typed before its "@".
+			loc:  "postgres://alice:1234/" + secret,
+			want: "postgres://alice",
+		},
+		{loc: "postgres://db:5432/sakila", want: "postgres://db"},
+		{loc: "postgres://alice@db:5432/sakila", want: "postgres://db/sakila"},
+		{loc: "https://example.com/data/sakila.csv", want: "https://example.com/data/sakila.csv"},
+		{
+			// A password holding "@" and "/", "?" or "#": the parser takes
+			// the first "@" as the end of the userinfo.
+			loc:  "postgres://alice:p@" + secret + "/word@db/sakila",
+			want: "postgres://" + location.OutlineHidden,
+		},
+		{loc: "postgres://alice:p@" + secret + "?x@db/sakila", want: "postgres://" + location.OutlineHidden},
+		{loc: "postgres://alice:p@" + secret + "#x@db/sakila", want: "postgres://" + location.OutlineHidden},
+		{loc: "postgres://alice:p@ss@db/sakila", want: "postgres://" + location.OutlineHidden},
+		{
+			// Connection-string pairs in the host or path.
+			loc:  "sqlserver://db;password=" + secret + ";database=x",
+			want: "sqlserver://" + location.OutlineHidden,
+		},
+		{loc: "postgres://db/sakila;password=" + secret, want: "postgres://" + location.OutlineHidden},
+		{loc: "postgres://db/sakila,password=" + secret, want: "postgres://" + location.OutlineHidden},
 		{
 			// A partially typed, all-digit password parses as a port.
 			loc:  "postgres://alice:12345",
