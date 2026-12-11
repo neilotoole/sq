@@ -297,6 +297,22 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 		"%3Fo%3D7474651956624955?catalog=cat1", redacted)
 }
 
+// TestClassifyDatabricks_JDBCShort verifies the short form of a JDBC URL
+// after classification: the cluster ID, a non-default port written as "0443",
+// and an escaped "=" in the schema.
+func TestClassifyDatabricks_JDBCShort(t *testing.T) {
+	const in = "jdbc:spark://" + dbxHost + ":0443/default;httpPath=/sql/protocolv1/o/123/0123-456789-abcdefgh;" +
+		"ConnSchema=a=b;UID=token;PWD=" + dbxPAT
+
+	got, ok, err := location.ClassifyDatabricks(in, false)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	short := location.Short(got)
+	require.Equal(t, dbxHost+":0443/0123-456789-abcdefgh?schema=a%3Db", short)
+	require.NotContains(t, short, dbxPAT)
+}
+
 func TestDatabricksWithTokenUser(t *testing.T) {
 	testCases := []struct {
 		in   string

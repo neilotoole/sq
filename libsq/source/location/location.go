@@ -545,7 +545,7 @@ func parseDatabricks(loc string, fields *Fields) (*Fields, error) {
 	}
 
 	fields.DriverType = drivertype.Databricks
-	fields.Name = u.Query().Get("catalog")
+	fields.Name = dbxQuery(u.RawQuery)["catalog"]
 	return fields, nil
 }
 

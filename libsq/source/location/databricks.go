@@ -410,12 +410,13 @@ func hasPrefixFold(s, prefix string) bool {
 
 // shortDatabricks returns the short form of a parsed databricks:// location:
 // host[:port]/<compute-id>[?catalog=<catalog>][&schema=<schema>]. The compute
-// ID is the last segment of the HTTP path: the warehouse ID, or the cluster ID.
-// The user is shown only if it isn't the PAT user "token", and the port only if
-// it isn't the default 443. Of the query parameters, only catalog and schema
-// are shown, query-escaped, so that a value containing "&", "=" or a control
-// character can't be misread. The workspace ID ("?o=" suffix or cluster path
-// segment) is routing detail and isn't shown.
+// ID is the last non-empty segment of the HTTP path: the warehouse ID, or the
+// cluster ID. The user is shown only if it isn't the PAT user "token", and the
+// port only if it isn't the default 443. Of the query parameters, only catalog
+// and schema are shown. The compute ID is path-escaped and the values are
+// query-escaped, so that a "/", "?", "&", "=" or control character in them
+// can't be misread or split the line. The workspace ID ("%3Fo%3D<id>" suffix
+// or cluster path segment) is routing detail and isn't shown.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
@@ -426,22 +427,28 @@ func shortDatabricks(u *url.URL) string {
 	}
 
 	if u.Port() == dbxDefaultPort {
-		sb.WriteString(u.Hostname())
+		// Trim the port from u.Host rather than use u.Hostname, which
+		// drops the brackets of an IPv6 address.
+		sb.WriteString(strings.TrimSuffix(u.Host, ":"+dbxDefaultPort))
 	} else {
 		sb.WriteString(u.Host)
 	}
 
-	// The decoded path may end in a "?o=<workspace-id>" routing suffix, which
-	// isn't part of the compute ID.
-	p, _, _ := strings.Cut(u.Path, "?")
-	p = strings.TrimRight(p, "/")
-	if id := p[strings.LastIndex(p, "/")+1:]; id != "" {
+	// Work on the escaped path, so that an encoded "/" or "?" inside a
+	// segment doesn't move the segment boundary.
+	p := strings.TrimRight(u.EscapedPath(), "/")
+	seg := p[strings.LastIndex(p, "/")+1:]
+	if i := strings.LastIndex(strings.ToUpper(seg), strings.ToUpper(dbxOSuffix)); i >= 0 &&
+		dbxWorkspaceIDRe.MatchString(seg[i+len(dbxOSuffix):]) {
+		seg = seg[:i]
+	}
+	if id, err := url.PathUnescape(seg); err == nil && id != "" {
 		sb.WriteString("/")
-		sb.WriteString(id)
+		sb.WriteString(url.PathEscape(id))
 	}
 
 	sep := "?"
-	q := shortDBXQuery(u.RawQuery)
+	q := dbxQuery(u.RawQuery)
 	for _, key := range []string{"catalog", "schema"} {
 		if v := q[key]; v != "" {
 			sb.WriteString(sep)
@@ -455,11 +462,11 @@ func shortDatabricks(u *url.URL) string {
 	return sb.String()
 }
 
-// shortDBXQuery returns the first value of each key in rawQuery. Like the
+// dbxQuery returns the first value of each key in rawQuery. Like the
 // Databricks driver's own parser, it splits only on "&", so a raw ";" in a
 // value is kept, unlike url.ParseQuery, which drops the whole pair. Pairs that
 // don't unescape are skipped.
-func shortDBXQuery(rawQuery string) map[string]string {
+func dbxQuery(rawQuery string) map[string]string {
 	m := map[string]string{}
 	for _, pair := range strings.Split(rawQuery, "&") {
 		rawK, rawV, _ := strings.Cut(pair, "=")

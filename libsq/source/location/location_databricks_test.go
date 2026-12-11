@@ -27,6 +27,13 @@ func TestParse_Databricks(t *testing.T) {
 	require.Equal(t, dbxLoc, fields.DSN)
 }
 
+func TestParse_DatabricksRawSemicolonCatalog(t *testing.T) {
+	fields, err := location.Parse("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
+		"/sql/1.0/warehouses/0123456789abcdef?catalog=qa;east&schema=s")
+	require.NoError(t, err)
+	require.Equal(t, "qa;east", fields.Name)
+}
+
 func TestParse_DatabricksMalformedRedaction(t *testing.T) {
 	_, err := location.Parse("databricks://token:dapiSECRET@ho st/x")
 	require.Error(t, err)
@@ -114,6 +121,58 @@ func TestShort_Databricks(t *testing.T) {
 			loc: "databricks://token:dapiSECRET@" + host + ":443" + wh +
 				"%3Fo%3D7474651956624955?catalog=cat1&schema=sakila",
 			want: host + "/0123456789abcdef?catalog=cat1&schema=sakila",
+		},
+		{
+			name: "id_newline",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc%0Adef?catalog=c",
+			want: host + "/abc%0Adef?catalog=c",
+		},
+		{
+			name: "id_space",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc%20def?catalog=c",
+			want: host + "/abc%20def?catalog=c",
+		},
+		{
+			name: "id_encoded_slash",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc%2Fdef?catalog=c",
+			want: host + "/abc%2Fdef?catalog=c",
+		},
+		{
+			name: "id_encoded_question",
+			loc: "databricks://token:dapiSECRET@" + host +
+				":443/sql/1.0/warehouses/abc%3Fcatalog%3Devil?schema=s",
+			want: host + "/abc%3Fcatalog=evil?schema=s",
+		},
+		{
+			name: "encoded_question_earlier_segment",
+			loc: "databricks://token:dapiSECRET@" + host +
+				":443/sql/1.0/warehouses%3Fproxy/wh1%3Fo%3D123?catalog=main",
+			want: host + "/wh1?catalog=main",
+		},
+		{
+			name: "workspace_suffix_lowercase",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3fo%3d123?catalog=c",
+			want: host + "/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "ipv6_default_port",
+			loc:  "databricks://token:dapiSECRET@[2001:db8::1]:443" + wh + "?catalog=c",
+			want: "[2001:db8::1]/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "ipv6_other_port",
+			loc:  "databricks://token:dapiSECRET@[2001:db8::1]:8443" + wh + "?catalog=c",
+			want: "[2001:db8::1]:8443/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "leading_zero_port",
+			loc:  "databricks://token:dapiSECRET@" + host + ":0443" + wh + "?catalog=c",
+			want: host + ":0443/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "placeholder_path",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/${env:WH}?catalog=c",
+			want: host + "/${env:WH}?catalog=c",
 		},
 		{
 			name: "placeholder_password",
