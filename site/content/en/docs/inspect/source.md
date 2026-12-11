@@ -247,9 +247,13 @@ db_properties:
 
 ## Overview
 
-With `--overview` (`-O`), `sq` leaves out the schema: there's no `tables`, `table_count` or
-`view_count`. The other fields are the same. Because `sq` doesn't read the schema, `--overview` is
-much faster on a large database.
+Sometimes you want a quick snapshot of a source, such as which database and version it is, which
+user you're connected as, and how big it is, without the detail of every table. That's what
+`--overview` (`-O`) is for.
+
+Most of the work of `sq inspect` is reading each table's metadata. With `--overview`, `sq` skips
+that, so the output has no `tables`, `table_count` or `view_count`. The other fields are the same.
+On a database with many tables, `--overview` returns much faster.
 
 ```shell
 $ sq inspect @sakila_pg --yaml --overview
