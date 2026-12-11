@@ -333,7 +333,9 @@ func planFor(cols []destCol) (bindPlan, error) {
 //   - DECIMAL(p,s): CAST(? AS DECIMAL(p,s)), with a number as its exact
 //     string, checked to fit.
 //   - Other numeric types and BOOLEAN: CAST(? AS type), with the value as is.
-//   - STRING, VARCHAR and CHAR: ?, with a []byte as its string.
+//   - STRING, VARCHAR and CHAR: ?, with a []byte as its string, and a
+//     time.Time as UTC RFC 3339 text with fractional seconds, so that the
+//     text doesn't depend on the session time zone.
 //
 // A string for a DATE or timestamp column goes as is, for the server to
 // parse. A type not listed, such as one the driver doesn't know, gets ?,
@@ -362,7 +364,7 @@ func bindFor(col destCol) (colBind, error) {
 		"FLOAT", "REAL", "DOUBLE", "BOOLEAN":
 		return colBind{placeholder: "CAST(? AS " + base + ")"}, nil
 	case "STRING", "VARCHAR", "CHAR":
-		return colBind{placeholder: "?", conv: stringConv}, nil
+		return colBind{placeholder: "?", conv: stringConv, size: stringSize}, nil
 	default:
 		return colBind{placeholder: "?"}, nil
 	}
@@ -413,12 +415,17 @@ func dateConv(v any) (any, error) {
 	return v, nil
 }
 
-// stringConv returns a []byte as its string.
+// stringConv returns a []byte as its string, and a time.Time as UTC RFC 3339
+// text with fractional seconds (time.RFC3339Nano).
 func stringConv(v any) (any, error) {
-	if b, ok := v.([]byte); ok {
-		return string(b), nil
+	switch v := v.(type) {
+	case []byte:
+		return string(v), nil
+	case time.Time:
+		return v.UTC().Format(time.RFC3339Nano), nil
+	default:
+		return v, nil
 	}
-	return v, nil
 }
 
 // decimalConv returns the conversion for DECIMAL column col of type typ,
@@ -522,6 +529,15 @@ func binarySize(v any) int64 {
 	default:
 		return wireLen(v)
 	}
+}
+
+// stringSize is the size of a value for a STRING, VARCHAR or CHAR column.
+// See stringConv.
+func stringSize(v any) int64 {
+	if t, ok := v.(time.Time); ok {
+		return wireLen(t.UTC())
+	}
+	return wireLen(v)
 }
 
 // ntzSize is the size of a value for a TIMESTAMP_NTZ column. See ntzConv.

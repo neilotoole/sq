@@ -285,8 +285,8 @@ the feature, but adding a `TIMESTAMP_NTZ` column to a table without the feature 
 - **`TIMESTAMP`** gets the value's instant, **`TIMESTAMP_NTZ`** its wall-clock time, without an
   offset, and **`DATE`** its date. Text goes to the warehouse to parse, and text it can't parse
   is an error.
-- **`STRING`**: a date-time value is written as text in the session's
-  [time zone](#time-zone), without an offset.
+- **`STRING`**: a date-time value is written as UTC text in RFC 3339 format, such as
+  `2005-05-24T22:53:30Z`, whatever the session's [time zone](#time-zone).
 - **NULL** is written as NULL. `sq` never replaces it with a zero value, so a NULL in a `NOT NULL`
   column fails with the warehouse's error, which names the column. An empty string is written as
   NULL to a column that isn't text or `BINARY`, and as empty bytes to a `BINARY` column.
@@ -430,8 +430,9 @@ d           ts
 2006-02-15  2006-02-15T04:34:33-08:00
 ```
 
-When `sq` writes a date-time value to a `STRING` column, the warehouse writes it as text in the
-session time zone. Here `@dbx_tokyo` is `@sakila_dbx` with `timezone=Asia/Tokyo`:
+When `sq` writes a date-time value to a `STRING` column, it writes UTC text in RFC 3339 format,
+so the text doesn't depend on the session time zone. Here `@dbx_tokyo` is `@sakila_dbx` with
+`timezone=Asia/Tokyo`:
 
 ```shell
 $ sq sql --src @sakila_dbx 'CREATE TABLE rented (rental_id INT, rental_date STRING)'
@@ -446,7 +447,7 @@ $ sq '@sakila_dbx.rental | order_by(.rental_id) | .[0:1] | .rental_id, .rental_d
 
 $ sq '@sakila_dbx.rented'
 rental_id  rental_date
-1          2005-05-25 07:53:30
+1          2005-05-24T22:53:30Z
 ```
 
 The warehouse normally returns results in Arrow format, and the guarantee for `DATE` values is

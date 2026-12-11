@@ -32,9 +32,10 @@ sends the statement to the warehouse as is, DDL and DML included.
   create the table first (e.g. `sq tbl copy --data=false`).
 - **Values:** writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns are refused (write JSON
   text to a `STRING` column instead). A `DECIMAL` that doesn't fit after rounding half up to the
-  column's scale is refused. `BINARY` takes bytes or text. NULL stays NULL (never a zero value), so
-  a NULL in a `NOT NULL` column is the warehouse's error. A date-time into a `STRING` column is
-  written in the session `timezone`. `ansi_mode=true` is always set, so a failed cast is an error.
+  column's scale is refused. `BINARY` takes bytes or text. NULL stays NULL (never a zero value),
+  so a NULL in a `NOT NULL` column is the warehouse's error. A date-time into a `STRING` column is
+  written as UTC RFC 3339 text, whatever the session `timezone`. `ansi_mode=true` is always set,
+  so a failed cast is an error.
 - **`sq tbl copy`** uses `CREATE TABLE ... LIKE` (types, `NOT NULL`, comments, constraints,
   defaults, table properties, column mapping, identity columns with their counter), then
   `INSERT ... SELECT`; if the `INSERT` fails, it drops the copy. Copying rows into a

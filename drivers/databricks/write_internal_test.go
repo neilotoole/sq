@@ -115,6 +115,13 @@ func TestPlanFor(t *testing.T) {
 		{"varchar", "varchar(10)", "?", "abc", "abc"},
 		{"char", "char(3)", "?", "abc", "abc"},
 		{"string_collated", "string collate UTF8_LCASE", "?", []byte("abc"), "abc"},
+		// A time.Time in a STRING column is UTC RFC 3339 text, whatever the
+		// session time zone.
+		{"string_time", "string", "?", tokyoTime, "2024-03-04T16:02:03.123456789Z"},
+		{"string_time_whole", "string", "?", tokyoTime.Truncate(time.Second), "2024-03-04T16:02:03Z"},
+		{"varchar_time", "varchar(40)", "?", tokyoTime, "2024-03-04T16:02:03.123456789Z"},
+		{"char_time", "char(30)", "?", tokyoTime, "2024-03-04T16:02:03.123456789Z"},
+		{"string_collated_time", "string collate UTF8_LCASE", "?", tokyoTime, "2024-03-04T16:02:03.123456789Z"},
 	}
 
 	for _, tc := range testCases {
@@ -547,6 +554,7 @@ func TestBatchDriver_ParamSize(t *testing.T) {
 		{name: "bool_false", col: bo, v: false, want: 5},
 		{name: "string", col: s, v: str, want: 6},
 		{name: "string_bytes", col: s, v: []byte("abc"), want: 3},
+		{name: "string_time", col: s, v: tm, want: len("2026-12-09T16:02:03.123456789Z")},
 		{name: "string_ptr", col: s, v: &str, want: 6},
 		{name: "ntz_time_ptr", col: ntz, v: &tm, want: len("2026-12-10T01:02:03.123456789+09:00")},
 		{name: "binary_bytes_ptr", col: bin, v: &binVal, want: 3},

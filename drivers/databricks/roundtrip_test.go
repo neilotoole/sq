@@ -161,7 +161,7 @@ c_ntz TIMESTAMP_NTZ, c_ts_str STRING)`
 // value unchanged, whatever the Databricks session's time zone: NTZ by its
 // wall clock, TIMESTAMP by its instant and DATE by its date. Its 1,003 rows
 // end in a short final batch. A time.Time written to a STRING column lands
-// as the server renders it in the session time zone.
+// as UTC RFC 3339 text, the same text in every session time zone.
 func TestRoundTrip_InsertScalars(t *testing.T) {
 	th, src, db := rtScratch(t)
 	ctx := th.Context
@@ -180,8 +180,6 @@ func TestRoundTrip_InsertScalars(t *testing.T) {
 
 	for _, tz := range []string{"UTC", "Asia/Tokyo"} {
 		t.Run(strings.ReplaceAll(tz, "/", "_"), func(t *testing.T) {
-			loc, err := time.LoadLocation(tz)
-			require.NoError(t, err)
 			tbl := "scalars_" + strings.ToLower(strings.ReplaceAll(tz, "/", "_"))
 			execAll(t, ctx, db, scalarDDL(tbl))
 
@@ -218,9 +216,9 @@ date_format(c_ntz, 'yyyy-MM-dd HH:mm:ss.SSSSSS'), c_ts_str FROM `+tbl+` ORDER BY
 				require.Equal(t, w.date.Format(time.DateOnly), date, "row %d: DATE by calendar date", n)
 				require.Equal(t, w.ts.UnixMicro(), tsMicros, "row %d: TIMESTAMP by instant", n)
 				require.Equal(t, w.ntz.Format("2006-01-02 15:04:05.000000"), ntz, "row %d: NTZ by wall clock", n)
-				// The server renders the bound instant in the session
-				// time zone.
-				require.Equal(t, w.ts.In(loc).Format("2006-01-02 15:04:05.999999"), ts,
+				// sq writes the instant as UTC RFC 3339 text, the same
+				// in every session time zone.
+				require.Equal(t, w.ts.UTC().Format(time.RFC3339Nano), ts,
 					"row %d: a time.Time in a STRING column", n)
 				if n == 2 {
 					t.Logf("c_ts %s lands in STRING column c_ts_str as %q", w.ts.Format(time.RFC3339Nano), ts)
