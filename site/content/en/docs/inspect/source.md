@@ -226,24 +226,22 @@ The source's tables and views. Each entry has the same fields as the output of
 
 #### `db_properties` {#source-db_properties}
 
-Properties of the database, as name-value pairs. Present only with `--verbose`, and only Oracle
-reports them here so far:
+Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
+that [`--dbprops`](/docs/inspect#database-properties) prints, and what it holds depends on the
+database: Postgres reports its server settings, hundreds of them, while ClickHouse reports just two
+values:
 
 ```shell
-$ sq inspect @sakila_or --yaml --overview --verbose
+$ sq inspect @sakila_ch --yaml --overview --verbose
 ```
 
 ```yaml
 # ...
-size: 59703296
+size: 852892
 db_properties:
-  current_schema: SAKILA
-  db_name: SAKILA
-  version: "Oracle AI Database 26ai Free Release 23.26.4.0.0 - Develop, Learn, and Run for Free"
+  database: sakila
+  version: 26.11.5.8
 ```
-
-To see a database's properties on any driver, use
-[`--dbprops`](/docs/inspect#database-properties).
 
 ## Overview
 
