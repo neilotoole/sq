@@ -753,7 +753,9 @@ func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
 // unique column. Only the first projection gives btw its meaning, so the
 // second can't take its place in the order_by's SELECT: it reads that SELECT
 // as a subquery. It gives the alias's name to the unique column, renames the
-// alias, or drops it. The rows stay sorted on the first projection's btw.
+// alias, or drops it. The rows stay sorted on the first projection's btw. A
+// second projection that selects btw's column again, the same way, does take
+// the first one's place, which leaves the rows in the same order.
 //
 // A pipeline that has no unique or row range gets a projection and a unique
 // first: see narrowKnown.
@@ -782,14 +784,15 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 		dir, desc = "-", " DESC"
 	}
 
-	p.segs = append(p.segs, fmt.Sprintf("%s, %s:btw", p.sel(rng, u), p.sel(rng, v)),
+	selU, selV := p.sel(rng, u), p.sel(rng, v)
+	p.segs = append(p.segs, fmt.Sprintf("%s, %s:btw", selU, selV),
 		fmt.Sprintf("order_by(.btw%s, .%s)", dir, u.name))
 	p.wrap(fmt.Sprintf("SELECT %s, %s AS btw, __ord FROM ({R})", u.name, v.name))
 	p.wrap(fmt.Sprintf("SELECT %s, btw, row_number() OVER (ORDER BY btw%s, %s) AS __ord FROM ({R})",
 		u.name, desc, u.name))
 
 	btw := pipeCol{name: "btw", table: v.table, base: v.base, alias: true}
-	switch rng.IntN(3) {
+	switch rng.IntN(4) {
 	case 0:
 		// The unique column takes the alias's name.
 		p.segs = append(p.segs, "."+u.name+":btw")
@@ -805,6 +808,14 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 		p.cols = []pipeCol{btw, u}
 		p.numeric = map[string]bool{"btw2": p.numeric[v.name], u.name: p.numeric[u.name]}
 		p.sortCols, p.projNonPlain = []string{"btw2", u.name}, true
+	case 2:
+		// The projection gives the alias to the same column, written the
+		// same way.
+		p.segs = append(p.segs, fmt.Sprintf("%s:btw, %s", selV, selU))
+		p.wrap(fmt.Sprintf("SELECT btw, %s, __ord FROM ({R})", u.name))
+		p.cols = []pipeCol{btw, u}
+		p.numeric = map[string]bool{"btw": p.numeric[v.name], u.name: p.numeric[u.name]}
+		p.sortCols, p.projNonPlain = []string{"btw", u.name}, true
 	default:
 		// The projection drops the alias.
 		p.segs = append(p.segs, "."+u.name)
