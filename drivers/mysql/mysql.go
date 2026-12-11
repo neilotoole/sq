@@ -175,6 +175,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	// case-insensitivity will break on case-sensitive collations.
 	r.FunctionOverrides[ast.FuncNameLike] = renderFuncLikeBinary
 	r.NoMergeHint = renderNoMergeHint
+	r.HavingAlias = true
 	return r
 }
 

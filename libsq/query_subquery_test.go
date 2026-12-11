@@ -2445,6 +2445,56 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The having names k, the alias of an expression that the query
+			// groups by. The HAVING holds the expression, which reads the
+			// subquery's column. MySQL and MariaDB don't let a HAVING read a
+			// column that isn't a GROUP BY column, so there it names the alias.
+			name:    "unique-group-by-expr-alias-having",
+			in:      `@sakila | .payment | .payment_id, .staff_id | unique | .staff_id+10:k, count:n | group_by(.k) | having(.k*2 > 22) | order_by(.k)`,
+			wantSQL: `SELECT "staff_id"+10 AS "k", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10)*2 > 22 ORDER BY "k"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10) HAVING `k`*2 > 22 ORDER BY `k`",
+				drivertype.ClickHouse: "SELECT `staff_id`+10 AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10)*2 > 22 ORDER BY `k`",
+			},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "12"), assertSinkCellString(0, 1, "7992"),
+			},
+		},
+		{
+			// As above, where the alias is also the name of the subquery's
+			// column that the expression reads. The group_by and the having
+			// follow the projection, so they name the expression.
+			name:    "unique-group-by-expr-alias-shadowing-column-having",
+			in:      `@sakila | .payment | .payment_id, .customer_id | unique | 1000-.customer_id:customer_id, count:n | group_by(.customer_id) | having(.customer_id > 700) | order_by(.customer_id-) | .[0:4]`,
+			wantSQL: `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" GROUP BY (1000-"payment"."customer_id") HAVING (1000-"payment"."customer_id") > 700 ORDER BY "customer_id" DESC LIMIT 4 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` GROUP BY (1000-`payment`.`customer_id`) HAVING `customer_id` > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
+				drivertype.ClickHouse: "SELECT 1000-`customer_id` AS `customer_id`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` GROUP BY (1000-`payment`.`customer_id`) HAVING (1000-`payment`.`customer_id`) > 700 ORDER BY `customer_id` DESC LIMIT 4 OFFSET 0",
+				drivertype.MSSQL:      `SELECT 1000-"customer_id" AS "customer_id", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" GROUP BY (1000-"payment"."customer_id") HAVING (1000-"payment"."customer_id") > 700 ORDER BY "customer_id" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT 1000-"CUSTOMER_ID" AS "CUSTOMER_ID", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY (1000-"PAYMENT"."CUSTOMER_ID") HAVING (1000-"PAYMENT"."CUSTOMER_ID") > 700 ORDER BY "CUSTOMER_ID" DESC OFFSET 0 ROWS FETCH NEXT 4 ROWS ONLY`,
+			},
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "999"), assertSinkCellString(0, 1, "32"),
+				assertSinkCellString(1, 0, "998"), assertSinkCellString(1, 1, "27"),
+				assertSinkCellString(2, 0, "997"), assertSinkCellString(2, 1, "26"),
+				assertSinkCellString(3, 0, "996"), assertSinkCellString(3, 1, "22"),
+			},
+		},
+		{
+			// The having names the expression's alias, and the group_by names
+			// the column that it reads. The HAVING holds the expression on
+			// every database: MySQL binds a name in a HAVING to a GROUP BY
+			// column of that name before an alias.
+			name:         "unique-group-by-column-having-expr-alias-of-its-name",
+			in:           `@sakila | .payment | .payment_id, .staff_id | unique | .staff_id+10:STAFF_ID, count:n | group_by(.staff_id) | having(.STAFF_ID > 11) | order_by(.STAFF_ID)`,
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "12"), assertSinkCellString(0, 1, "7992"),
+			},
+		},
+		{
 			// The constant's alias, staff_id, is also a column of the subquery,
 			// which a GROUP BY would bind the name to first. The group_by
 			// follows the projection, so it names the constant, and the GROUP

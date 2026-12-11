@@ -324,6 +324,8 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // tables could have. The other clauses render its expression, which the
 // database evaluates again there: the window of rownum() doesn't sort on the
 // values of a column that isn't deterministic, such as "_random():k" (#1756).
+// A HAVING on MySQL or MariaDB names an expression's alias instead: see
+// render.Renderer.HavingAlias.
 //
 // A result column that's a constant, such as "1:g", is never rendered as its
 // expression in ORDER BY or GROUP BY, where an integer is a result column's
@@ -391,6 +393,9 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 				return enquote(in.name), true, nil
 			}
 			return p.inputRef(in), true, nil
+		}
+		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result) {
+			return enquote(alias), true, nil
 		}
 		expr, err := p.colExpr(col)
 		if err != nil || selectorColName(col) != "" {

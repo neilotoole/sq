@@ -592,6 +592,48 @@ func (r *resolver) havingKeyRef(name string) (colRef, bool) {
 	return colRef{}, false
 }
 
+// havingByAlias returns true if a HAVING can name result column i by its
+// alias, on a database whose HAVING can't hold the column's expression: see
+// render.Renderer.HavingAlias. The column is an expression that reads a
+// column, and that isn't an aggregate function, which every HAVING can hold.
+//
+// Such a database binds a name in a HAVING to a column that the GROUP BY
+// names before it binds it to an alias. So the alias isn't used if the GROUP
+// BY names a column of that name, in any case, as it does in
+//
+//	group_by(.staff_id) | .staff_id+10:STAFF_ID, count | having(.STAFF_ID > 11)
+//
+// where the HAVING holds the expression, which reads a GROUP BY column.
+func (r *resolver) havingByAlias(i int) bool {
+	col := r.qm.Cols[i]
+	if col.Alias() == "" || selectorColName(col) != "" || aggregates(col) || isConstant(col) {
+		return false
+	}
+	if r.qm.GroupBy == nil {
+		return true
+	}
+
+	name := naturalName(col)
+	return !slices.ContainsFunc(r.qm.GroupBy.Children(), func(key ast.Node) bool {
+		if !strings.EqualFold(selectorColName(key), name) {
+			return false
+		}
+		sel, isBare := key.(*ast.ColSelectorNode)
+		if !isBare {
+			return true
+		}
+
+		// A key that names a result column which is an expression renders as
+		// the expression: see pipeline.renderRef.
+		ref := r.groupRef(sel, r.qm.groupBeforeProj, false)
+		if ref.kind != refResult {
+			return true
+		}
+		_, isInput := r.inputOfResult(ref.result)
+		return isInput || isConstant(r.qm.Cols[ref.result])
+	})
+}
+
 // readsTable returns true if qm reads or joins a table that selectors name
 // as tbl: its alias, or its name if it has no alias.
 func (qm *queryModel) readsTable(tbl string) bool {
