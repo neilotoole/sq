@@ -175,6 +175,22 @@ func TestShort_Databricks(t *testing.T) {
 			want: host + "/${env:WH}?catalog=c",
 		},
 		{
+			name: "trailing_slash_workspace_suffix",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "/%3Fo%3D123?catalog=c",
+			want: host + "/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "placeholder_id_trailing_slash_workspace_suffix",
+			loc: "databricks://token:dapiSECRET@" + host +
+				":443/sql/1.0/warehouses/${env:WH}/%3Fo%3D123?catalog=c",
+			want: host + "/${env:WH}?catalog=c",
+		},
+		{
+			name: "uppercase_o_not_workspace_suffix",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc%3FO%3D123?catalog=c",
+			want: host + "/abc%3FO=123?catalog=c",
+		},
+		{
 			name: "placeholder_password",
 			loc:  "databricks://token:${keyring:dbx}@" + host + ":443" + wh + "?catalog=cat1",
 			want: host + "/0123456789abcdef?catalog=cat1",

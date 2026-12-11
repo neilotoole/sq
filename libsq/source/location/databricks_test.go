@@ -313,6 +313,19 @@ func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 	require.NotContains(t, short, dbxPAT)
 }
 
+// TestClassifyDatabricks_ORoutingTrailingSlash verifies that a trailing
+// slash before ?o= in a canonical location keeps the warehouse ID in the
+// short form. The DSN forms reject a trailing slash.
+func TestClassifyDatabricks_ORoutingTrailingSlash(t *testing.T) {
+	const in = dbxCanon + "/?o=123&catalog=cat1"
+
+	got, ok, err := location.ClassifyDatabricks(in, false)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, dbxCanon+"/%3Fo%3D123?catalog=cat1", got)
+	require.Equal(t, dbxHost+"/0123456789abcdef?catalog=cat1", location.Short(got))
+}
+
 func TestDatabricksWithTokenUser(t *testing.T) {
 	testCases := []struct {
 		in   string

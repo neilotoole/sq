@@ -37,6 +37,12 @@ var (
 	// dbxWorkspaceIDRe matches a workspace ID, the value of the ?o= routing
 	// key.
 	dbxWorkspaceIDRe = regexp.MustCompile(`^[0-9]+$`)
+
+	// dbxShortOSuffixRe matches the "%3Fo%3D<workspace-id>" suffix at the end
+	// of an escaped path. The hex escapes match in either case, but the key
+	// is only a lowercase "o", the only form the driver reads as the
+	// workspace ID.
+	dbxShortOSuffixRe = regexp.MustCompile(`%3[fF]o%3[dD][0-9]+$`)
 )
 
 // errDBXOnlyPAT is the message of the error for a JDBC URL with an AuthMech
@@ -435,13 +441,12 @@ func shortDatabricks(u *url.URL) string {
 	}
 
 	// Work on the escaped path, so that an encoded "/" or "?" inside a
-	// segment doesn't move the segment boundary.
-	p := strings.TrimRight(u.EscapedPath(), "/")
+	// segment doesn't move the segment boundary. Strip the workspace-ID
+	// suffix before trimming slashes: sq stores ".../<id>/?o=<wsid>" as
+	// ".../<id>/%3Fo%3D<wsid>".
+	p := dbxShortOSuffixRe.ReplaceAllString(u.EscapedPath(), "")
+	p = strings.TrimRight(p, "/")
 	seg := p[strings.LastIndex(p, "/")+1:]
-	if i := strings.LastIndex(strings.ToUpper(seg), strings.ToUpper(dbxOSuffix)); i >= 0 &&
-		dbxWorkspaceIDRe.MatchString(seg[i+len(dbxOSuffix):]) {
-		seg = seg[:i]
-	}
 	if id, err := url.PathUnescape(seg); err == nil && id != "" {
 		sb.WriteString("/")
 		sb.WriteString(url.PathEscape(id))
