@@ -172,8 +172,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   "chosen as the deadlock victim" (error 1205) while another session was creating or dropping
   tables. These catalog reads are now retried, as the per-table metadata reads already were.
 - [#1795]: On ClickHouse, `sq inspect` could list a table with no columns when another session
-  dropped the table while `sq` was reading the schema. Such a table is now left out, and
-  `sq inspect @source.table` reports that the table wasn't found.
+  dropped the table, or dropped and re-created it, while `sq` was reading the schema. A dropped
+  table is now left out, and `sq inspect @source.table` reports that it wasn't found. A
+  re-created table is listed with its new columns.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/clickhouse"
@@ -927,72 +928,138 @@ func TestClickHouse_Layout(t *testing.T) {
 	}}, md.Layout)
 }
 
-// columnsHookDB wraps a sqlz.DB. It passes the args of each query of
-// system.columns to hook, and runs the query with the args that hook returns.
-type columnsHookDB struct {
+// hookDB wraps a sqlz.DB. It passes each query, with its args, to hook, and
+// runs the query and args that hook returns in its place.
+type hookDB struct {
 	sqlz.DB
-	hook func(ctx context.Context, args []any) []any
+	hook func(query string, args []any) (string, []any)
 }
 
 // QueryContext implements sqlz.DB.
-func (d columnsHookDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if strings.Contains(query, "FROM system.columns") {
-		args = d.hook(ctx, args)
-	}
+func (d hookDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	query, args = d.hook(query, args)
 	return d.DB.QueryContext(ctx, query, args...)
+}
+
+// QueryRowContext implements sqlz.DB.
+func (d hookDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	query, args = d.hook(query, args)
+	return d.DB.QueryRowContext(ctx, query, args...)
 }
 
 // TestMetadata_TableVanished tests the metadata of a table that's dropped
 // during a metadata scan, after the scan found the table in system.tables,
-// but before it read the table's columns from system.columns. The source's
-// tables omit it, and a lookup of the table itself reports that it doesn't
-// exist. Neither returns the table with no columns.
+// but before it read the table's columns from system.columns. The scan finds
+// no columns, and reads the table again, once.
 //
-// A table that still exists, but whose columns system.columns doesn't show,
-// is kept, with no columns: that's what a user sees who can see the table
-// but none of its columns.
+//   - dropped: the table is gone. The source's tables omit it, and a lookup
+//     of the table itself reports that it doesn't exist. Neither returns the
+//     table with no columns.
+//   - recreated: the table is back, under the same name, with another engine
+//     and other columns. It's returned as it now is.
+//   - columns_hidden: the table still exists, but system.columns doesn't show
+//     its columns, as for a user who can see the table but none of its
+//     columns. It's kept, with no columns.
+//   - second_read_fails: the second read's error is returned. It isn't taken
+//     to mean that the table is gone.
+//
+// Each case runs for the source's tables, and for a lookup of the table
+// itself. All of them run on a source with the default settings, and on one
+// with empty_result_for_aggregation_by_empty_set, under which an aggregate
+// over no rows, such as a count of the rows of system.tables that match a
+// dropped table, returns no row.
+//
+// The tables are in a database other than the source's own, so that every
+// query has to use the database it's given.
 func TestMetadata_TableVanished(t *testing.T) {
-	th := testh.New(t)
-	src := th.Source(sakila.CH)
-	db := th.OpenDB(src)
-	const dbName = "sakila"
+	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
+	ctx := th.Context
 
-	// newTable creates a table, and returns its name.
+	dbName := "test_vanished_" + stringz.Uniq8()
+	require.NoError(t, drvr.CreateSchema(ctx, db, dbName))
+	t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(ctx, db, dbName)) })
+
+	exec := func(t *testing.T, stmt string) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	// newTable creates a table in dbName, and returns its name.
 	newTable := func(t *testing.T) string {
 		t.Helper()
 		tblName := stringz.UniqTableName("test_vanished")
-		th.ExecSQL(src, "CREATE TABLE "+tblName+" (id Int64) ENGINE = MergeTree ORDER BY id")
-		t.Cleanup(func() { th.ExecSQL(src, "DROP TABLE IF EXISTS "+tblName) })
+		exec(t, "CREATE TABLE "+dbName+"."+tblName+" (id Int64) ENGINE = MergeTree ORDER BY id")
 		return tblName
 	}
 
-	// dropper returns a DB that drops table tblName just before the first
-	// query for the table's columns, and reports whether it has.
-	dropper := func(t *testing.T, tblName string) (hookDB sqlz.DB, dropped func() bool) {
-		t.Helper()
-		var done bool
-		return columnsHookDB{DB: db, hook: func(ctx context.Context, args []any) []any {
-			if !done && slices.Contains(args, any(tblName)) {
-				done = true
-				_, err := db.ExecContext(ctx, "DROP TABLE "+tblName)
-				require.NoError(t, err)
-			}
-			return args
-		}}, func() bool { return done }
+	// other is a table that nothing happens to: every scan of the source's
+	// tables returns it.
+	other := newTable(t)
+
+	// names reports whether query, with args, reads the row of system.tables
+	// for table tblName, or the table's columns, per catalog.
+	names := func(query string, args []any, catalog, tblName string) bool {
+		return strings.Contains(query, "FROM "+catalog) && slices.Contains(args, any(tblName))
 	}
 
-	// hider returns a DB whose queries for the columns of table tblName
-	// find none, and reports whether there was such a query.
-	hider := func(tblName string) (hookDB sqlz.DB, hidden func() bool) {
-		var done bool
-		return columnsHookDB{DB: db, hook: func(_ context.Context, args []any) []any {
-			if i := slices.Index(args, any(tblName)); i >= 0 {
-				done = true
-				args = slices.Clone(args)
-				args[i] = tblName + "_no_such_table"
+	// scan is what a case's hook saw of a scan.
+	type scan struct {
+		// colReads is the number of reads of the table's columns, and
+		// lookups the number of reads of its row of system.tables.
+		colReads, lookups int
+
+		// otherLookups is the number of reads of the row of system.tables
+		// for the table other.
+		otherLookups int
+	}
+
+	// hooked returns a DB for a scan that involves table tblName, and what
+	// it saw of the scan. It calls onColRead before each read of the table's
+	// columns, and onLookup before each read of its row of system.tables,
+	// each with the number of such reads so far. Either can be nil. Each
+	// returns the query and args to run.
+	type onQuery func(n int, query string, args []any) (string, []any)
+	hooked := func(scanDB sqlz.DB, tblName string, onColRead, onLookup onQuery) (sqlz.DB, *scan) {
+		seen := &scan{}
+		return hookDB{DB: scanDB, hook: func(query string, args []any) (string, []any) {
+			switch {
+			case names(query, args, "system.columns", tblName):
+				seen.colReads++
+				if onColRead != nil {
+					return onColRead(seen.colReads-1, query, args)
+				}
+			case names(query, args, "system.tables", tblName):
+				seen.lookups++
+				if onLookup != nil {
+					return onLookup(seen.lookups-1, query, args)
+				}
+			case names(query, args, "system.tables", other):
+				seen.otherLookups++
 			}
-			return args
-		}}, func() bool { return done }
+			return query, args
+		}}, seen
+	}
+
+	// dropOnColRead drops table tblName just before the first read of its
+	// columns.
+	dropOnColRead := func(t *testing.T, tblName string) onQuery {
+		t.Helper()
+		return func(n int, query string, args []any) (string, []any) {
+			if n == 0 {
+				exec(t, "DROP TABLE "+dbName+"."+tblName)
+			}
+			return query, args
+		}
+	}
+
+	// hideColumns makes each read of the columns of table tblName find none.
+	hideColumns := func(tblName string) onQuery {
+		return func(_ int, query string, args []any) (string, []any) {
+			args = slices.Clone(args)
+			args[slices.Index(args, any(tblName))] = tblName + "_no_such_table"
+			return query, args
+		}
 	}
 
 	tableNames := func(tbls []*metadata.Table) []string {
@@ -1003,48 +1070,170 @@ func TestMetadata_TableVanished(t *testing.T) {
 		return names
 	}
 
-	t.Run("source/dropped", func(t *testing.T) {
-		tblName := newTable(t)
-		hookDB, dropped := dropper(t, tblName)
+	colNames := func(tbl *metadata.Table) []string {
+		names := make([]string, len(tbl.Columns))
+		for i, col := range tbl.Columns {
+			names[i] = col.Name
+		}
+		return names
+	}
 
-		tbls, err := clickhouse.GetTablesMetadata(th.Context, hookDB, dbName)
-		require.NoError(t, err)
-		require.True(t, dropped(), "the scan should have listed the table, and asked for its columns")
-		require.NotContains(t, tableNames(tbls), tblName)
-		require.Contains(t, tableNames(tbls), sakila.TblActor)
-	})
+	testCases := []struct {
+		name string
 
-	t.Run("table/dropped", func(t *testing.T) {
-		tblName := newTable(t)
-		hookDB, dropped := dropper(t, tblName)
+		// dsnParams is added to the source's location.
+		dsnParams string
+	}{
+		{name: "default"},
+		{name: "empty_aggregation", dsnParams: "empty_result_for_aggregation_by_empty_set=1"},
+	}
 
-		md, err := clickhouse.GetTableMetadata(th.Context, hookDB, dbName, tblName)
-		require.Error(t, err)
-		require.True(t, dropped(), "the lookup should have found the table, and asked for its columns")
-		require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
-		require.Nil(t, md)
-	})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// scanDB is the DB that the scans run on.
+			var scanDB sqlz.DB = db
+			if tc.dsnParams != "" {
+				scanSrc := src.Clone()
+				scanSrc.Handle += "_" + tc.name
+				sep := "?"
+				if strings.Contains(scanSrc.Location, "?") {
+					sep = "&"
+				}
+				scanSrc.Location += sep + tc.dsnParams
+				scanDB = th.OpenDB(scanSrc)
+			}
 
-	t.Run("source/columns_hidden", func(t *testing.T) {
-		tblName := newTable(t)
-		hookDB, hidden := hider(tblName)
+			// Under the setting, a count of no rows returns no row.
+			var n int
+			err := scanDB.QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM system.tables WHERE database = 'sq_no_such_database'").Scan(&n)
+			if tc.dsnParams == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, sql.ErrNoRows, "the setting should be in effect")
+			}
 
-		tbls, err := clickhouse.GetTablesMetadata(th.Context, hookDB, dbName)
-		require.NoError(t, err)
-		require.True(t, hidden())
-		i := slices.Index(tableNames(tbls), tblName)
-		require.GreaterOrEqual(t, i, 0, "a table that still exists should be kept")
-		require.Empty(t, tbls[i].Columns)
-	})
+			t.Run("source/dropped", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, seen := hooked(scanDB, tblName, dropOnColRead(t, tblName), nil)
 
-	t.Run("table/columns_hidden", func(t *testing.T) {
-		tblName := newTable(t)
-		hookDB, hidden := hider(tblName)
+				tbls, err := clickhouse.GetTablesMetadata(ctx, hookedDB, dbName)
+				require.NoError(t, err)
+				require.Equal(t, &scan{colReads: 1, lookups: 1}, seen,
+					"the scan should have listed the table, read its columns, and looked it up again")
+				require.NotContains(t, tableNames(tbls), tblName)
 
-		md, err := clickhouse.GetTableMetadata(th.Context, hookDB, dbName, tblName)
-		require.NoError(t, err)
-		require.True(t, hidden())
-		require.Equal(t, tblName, md.Name)
-		require.Empty(t, md.Columns)
-	})
+				// A table that has columns isn't read again.
+				i := slices.Index(tableNames(tbls), other)
+				require.GreaterOrEqual(t, i, 0)
+				require.Equal(t, []string{"id"}, colNames(tbls[i]))
+			})
+
+			t.Run("table/dropped", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, seen := hooked(scanDB, tblName, dropOnColRead(t, tblName), nil)
+
+				md, err := clickhouse.GetTableMetadata(ctx, hookedDB, dbName, tblName)
+				require.Error(t, err)
+				require.Equal(t, &scan{colReads: 1, lookups: 2}, seen,
+					"the lookup should have found the table, read its columns, and looked it up again")
+				require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+				require.Nil(t, md)
+			})
+
+			// recreate re-creates table tblName, which dropOnColRead dropped,
+			// just before the next read of its row of system.tables. For a
+			// lookup of the table itself, that's the second such read.
+			recreate := func(t *testing.T, tblName string, lookup int) onQuery {
+				t.Helper()
+				return func(n int, query string, args []any) (string, []any) {
+					if n == lookup {
+						exec(t, "CREATE TABLE "+dbName+"."+tblName+" (a String, b String) ENGINE = Memory")
+					}
+					return query, args
+				}
+			}
+
+			t.Run("source/recreated", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, seen := hooked(scanDB, tblName, dropOnColRead(t, tblName), recreate(t, tblName, 0))
+
+				tbls, err := clickhouse.GetTablesMetadata(ctx, hookedDB, dbName)
+				require.NoError(t, err)
+				require.Equal(t, &scan{colReads: 2, lookups: 1}, seen)
+				i := slices.Index(tableNames(tbls), tblName)
+				require.GreaterOrEqual(t, i, 0, "a table that exists again should be kept")
+				require.Equal(t, "Memory", tbls[i].DBTableType)
+				require.Equal(t, []string{"a", "b"}, colNames(tbls[i]))
+			})
+
+			t.Run("table/recreated", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, seen := hooked(scanDB, tblName, dropOnColRead(t, tblName), recreate(t, tblName, 1))
+
+				md, err := clickhouse.GetTableMetadata(ctx, hookedDB, dbName, tblName)
+				require.NoError(t, err)
+				require.Equal(t, 2, seen.colReads)
+				require.Equal(t, tblName, md.Name)
+				require.Equal(t, "Memory", md.DBTableType)
+				require.Equal(t, []string{"a", "b"}, colNames(md))
+			})
+
+			t.Run("source/columns_hidden", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, seen := hooked(scanDB, tblName, hideColumns(tblName), nil)
+
+				tbls, err := clickhouse.GetTablesMetadata(ctx, hookedDB, dbName)
+				require.NoError(t, err)
+				require.Equal(t, &scan{colReads: 2, lookups: 1}, seen, "the table should be read again, once")
+				i := slices.Index(tableNames(tbls), tblName)
+				require.GreaterOrEqual(t, i, 0, "a table that still exists should be kept")
+				require.Equal(t, "MergeTree", tbls[i].DBTableType)
+				require.Empty(t, tbls[i].Columns)
+			})
+
+			t.Run("table/columns_hidden", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, seen := hooked(scanDB, tblName, hideColumns(tblName), nil)
+
+				md, err := clickhouse.GetTableMetadata(ctx, hookedDB, dbName, tblName)
+				require.NoError(t, err)
+				require.Equal(t, 2, seen.colReads, "the table should be read again, once")
+				require.Equal(t, tblName, md.Name)
+				require.Equal(t, "MergeTree", md.DBTableType)
+				require.Empty(t, md.Columns)
+			})
+
+			// failLookup makes the given read of the table's row of
+			// system.tables fail.
+			const lookupErrMsg = "sq test: lookup failed"
+			failLookup := func(lookup int) onQuery {
+				return func(n int, query string, args []any) (string, []any) {
+					if n == lookup {
+						return "SELECT throwIf(1, '" + lookupErrMsg + "')", nil
+					}
+					return query, args
+				}
+			}
+
+			t.Run("source/second_read_fails", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, _ := hooked(scanDB, tblName, hideColumns(tblName), failLookup(0))
+
+				tbls, err := clickhouse.GetTablesMetadata(ctx, hookedDB, dbName)
+				require.ErrorContains(t, err, lookupErrMsg)
+				require.Nil(t, tbls)
+			})
+
+			t.Run("table/second_read_fails", func(t *testing.T) {
+				tblName := newTable(t)
+				hookedDB, _ := hooked(scanDB, tblName, hideColumns(tblName), failLookup(1))
+
+				md, err := clickhouse.GetTableMetadata(ctx, hookedDB, dbName, tblName)
+				require.ErrorContains(t, err, lookupErrMsg)
+				require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+				require.Nil(t, md)
+			})
+		})
+	}
 }

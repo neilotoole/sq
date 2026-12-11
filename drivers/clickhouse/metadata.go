@@ -126,36 +126,72 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	return md, nil
 }
 
-// getTablesMetadata returns metadata for all tables and views in the specified
-// database by querying the system.tables catalog table.
-//
-// For each table/view, it retrieves:
+// tableRow is a row of system.tables, as a metadata scan reads it: the values
+// of tableRowCols.
+type tableRow struct {
+	name         string
+	engine       string
+	sortingKey   string
+	partitionKey string
+	engineFull   string
+	totalRows    sql.NullInt64
+	totalBytes   sql.NullInt64
+}
+
+// tableRowCols is the columns of system.tables that a tableRow holds, in the
+// order of tableRow.dest:
 //   - name: Table name
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
 //   - total_rows: Row count (may be approximate for some engines)
 //   - total_bytes: Storage size in bytes
 //   - sorting_key, partition_key, engine_full: the table's layout (see
 //     buildLayout)
+const tableRowCols = `name, engine, total_rows, total_bytes, sorting_key, partition_key, engine_full`
+
+// dest returns the destinations of a scan of tableRowCols into r.
+func (r *tableRow) dest() []any {
+	return []any{
+		&r.name, &r.engine, &r.totalRows, &r.totalBytes,
+		&r.sortingKey, &r.partitionKey, &r.engineFull,
+	}
+}
+
+// table returns the metadata of the table that r lists in database dbName,
+// with its columns, which it reads from system.columns, and its layout.
 //
-// Views (engine "View" or "MaterializedView") are included with TableType set
-// to sqlz.TableTypeView. All other engines are considered tables.
+// Views (engine "View" or "MaterializedView") have TableType set to
+// sqlz.TableTypeView. All other engines are considered tables.
+func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metadata.Table, error) {
+	tbl := &metadata.Table{
+		Name:        r.name,
+		FQName:      dbName + "." + r.name,
+		DBTableType: r.engine,
+		TableType:   tableTypeFromEngine(r.engine),
+		RowCount:    r.totalRows.Int64,
+	}
+
+	if r.totalBytes.Valid {
+		bytes := r.totalBytes.Int64
+		tbl.Size = &bytes
+	}
+
+	cols, err := getColumnsMetadata(ctx, db, dbName, r.name)
+	if err != nil {
+		return nil, err
+	}
+	tbl.Columns = cols
+	tbl.Layout = buildLayout(lg.FromContext(ctx), r.name, r.sortingKey, r.partitionKey, r.engineFull, cols)
+	return tbl, nil
+}
+
+// getTablesMetadata returns metadata for all tables and views in the specified
+// database, including their columns, by querying the system.tables and
+// system.columns catalog tables.
 //
 // A table that's dropped during the scan, after the listing read it, is
-// omitted: see tableVanished.
+// omitted: see readListedTable.
 func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
-	const query = `
-		SELECT
-			name,
-			engine,
-			total_rows,
-			total_bytes,
-			sorting_key,
-			partition_key,
-			engine_full
-		FROM system.tables
-		WHERE database = ?
-		ORDER BY name
-	`
+	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? ORDER BY name`
 
 	rows, err := db.QueryContext(ctx, query, dbName)
 	if err != nil {
@@ -165,42 +201,19 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 
 	var tables []*metadata.Table
 	for rows.Next() {
-		var tblName, engine, sortingKey, partitionKey, engineFull string
-		var totalRows, totalBytes sql.NullInt64
-
-		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes,
-			&sortingKey, &partitionKey, &engineFull); err != nil {
+		var row tableRow
+		if err = rows.Scan(row.dest()...); err != nil {
 			return nil, errw(err)
 		}
 
-		tblMeta := &metadata.Table{
-			Name:        tblName,
-			FQName:      dbName + "." + tblName,
-			DBTableType: engine,
-			TableType:   tableTypeFromEngine(engine),
-			RowCount:    totalRows.Int64,
+		tblMeta, ok, tblErr := readListedTable(ctx, db, dbName, row)
+		if tblErr != nil {
+			return nil, errz.Wrapf(tblErr, "get column metadata for %s.%s", dbName, row.name)
 		}
-
-		if totalBytes.Valid {
-			bytes := totalBytes.Int64
-			tblMeta.Size = &bytes
-		}
-
-		// Get column metadata for this table.
-		cols, colErr := getColumnsMetadata(ctx, db, dbName, tblName)
-		if colErr != nil {
-			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tblName)
-		}
-		vanished, vanishedErr := tableVanished(ctx, db, dbName, tblName, cols)
-		if vanishedErr != nil {
-			return nil, vanishedErr
-		}
-		if vanished {
-			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting", lga.Table, tblName)
+		if !ok {
+			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting", lga.Table, row.name)
 			continue
 		}
-		tblMeta.Columns = cols
-		tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
 
 		tables = append(tables, tblMeta)
 	}
@@ -221,7 +234,7 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 //
 // Returns an error if the table does not exist or cannot be queried. The error
 // is a driver.NotExistError if the table doesn't exist, including when it's
-// dropped after the lookup found it: see tableVanished.
+// dropped after the lookup found it: see readListedTable.
 func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (*metadata.Table, error) {
 	// If dbName is empty, use currentDatabase().
 	if dbName == "" {
@@ -231,61 +244,21 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 		}
 	}
 
-	const queryTable = `
-		SELECT
-			name,
-			engine,
-			total_rows,
-			total_bytes,
-			sorting_key,
-			partition_key,
-			engine_full
-		FROM system.tables
-		WHERE database = ? AND name = ?
-	`
-
-	var tableName, engine, sortingKey, partitionKey, engineFull string
-	var totalRows, totalBytes sql.NullInt64
-
-	err := db.QueryRowContext(ctx, queryTable, dbName, tblName).Scan(
-		&tableName, &engine, &totalRows, &totalBytes,
-		&sortingKey, &partitionKey, &engineFull,
-	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			// The lookup matches the name exactly, as ClickHouse resolves it.
-			return nil, errTableNotFound(dbName, tblName)
-		}
-		return nil, errw(err)
-	}
-
-	tblMeta := &metadata.Table{
-		Name:        tblName,
-		FQName:      dbName + "." + tblName,
-		DBTableType: engine,
-		TableType:   tableTypeFromEngine(engine),
-		RowCount:    totalRows.Int64,
-	}
-
-	if totalBytes.Valid {
-		bytes := totalBytes.Int64
-		tblMeta.Size = &bytes
-	}
-
-	// Get column metadata.
-	cols, err := getColumnsMetadata(ctx, db, dbName, tblName)
+	row, ok, err := readTableRow(ctx, db, dbName, tblName)
 	if err != nil {
 		return nil, err
 	}
-	vanished, err := tableVanished(ctx, db, dbName, tblName, cols)
-	if err != nil {
-		return nil, err
-	}
-	if vanished {
+	if !ok {
 		return nil, errTableNotFound(dbName, tblName)
 	}
-	tblMeta.Columns = cols
-	tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
+
+	tblMeta, ok, err := readListedTable(ctx, db, dbName, row)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errTableNotFound(dbName, tblName)
+	}
 
 	// Enrich with view definition or check constraints.
 	if tblMeta.TableType == sqlz.TableTypeView {
@@ -313,33 +286,67 @@ func errTableNotFound(dbName, tblName string) error {
 	)
 }
 
-// tableVanished reports whether table tblName of database dbName was dropped
-// after system.tables listed it. The arg cols is what getColumnsMetadata
-// then returned for the table.
+// readTableRow returns the row of system.tables for table tblName of database
+// dbName. It reports ok false, and no error, if there's none. The lookup
+// matches the name exactly, as ClickHouse resolves it.
+func readTableRow(ctx context.Context, db sqlz.DB, dbName, tblName string,
+) (row tableRow, ok bool, err error) {
+	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? AND name = ?`
+
+	err = db.QueryRowContext(ctx, query, dbName, tblName).Scan(row.dest()...)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return tableRow{}, false, nil
+	case err != nil:
+		return tableRow{}, false, errw(err)
+	}
+	return row, true, nil
+}
+
+// readListedTable returns the metadata of the table that row lists in
+// database dbName, with its columns. It reports ok false, and no error, if
+// the table was dropped after row was read.
 //
 // A metadata scan reads system.tables and system.columns in separate queries,
 // so another session can drop the table between the two. system.columns then
 // has no rows for it, and the scan would return a table with no columns. A
-// table that exists has at least one column, so tableVanished looks the table
-// up again if cols is empty, and reports whether it's gone.
+// table that exists has at least one column, so if readListedTable finds no
+// columns, it reads the table again, once: its row of system.tables, and then
+// its columns.
 //
-// A table that's still listed is kept, with no columns. system.tables lists
-// a table that the user has any privilege on, but system.columns lists only
-// the columns that the user has a privilege on: a user granted only SHOW
-// TABLES on a table sees the table and none of its columns.
-func tableVanished(ctx context.Context, db sqlz.DB, dbName, tblName string, cols []*metadata.Column,
-) (bool, error) {
-	if len(cols) > 0 {
-		return false, nil
+//   - If system.tables no longer lists the table, it was dropped.
+//   - Otherwise the table is returned as the second read found it. A table
+//     that was dropped and re-created under the same name, as by DROP TABLE IF
+//     EXISTS followed by CREATE TABLE, has the new table's engine and columns,
+//     rather than the old table's engine and no columns.
+//   - If the second read finds no columns either, the table is returned with
+//     none. A table can be listed and have no rows in system.columns. For
+//     example, system.tables lists a table that the user has any privilege
+//     on, but system.columns lists only the columns that the user has a
+//     privilege on, so a user granted only SHOW TABLES on a table sees the
+//     table and none of its columns.
+//
+// The queries aren't atomic, so the second read narrows the gap, but doesn't
+// close it. A table that's dropped and re-created before its columns are
+// first read is returned with the new table's columns, but with row's engine,
+// row count and layout. A table that's dropped again between the queries of
+// the second read is returned with no columns.
+func readListedTable(ctx context.Context, db sqlz.DB, dbName string, row tableRow,
+) (tbl *metadata.Table, ok bool, err error) {
+	if tbl, err = row.table(ctx, db, dbName); err != nil {
+		return nil, false, err
+	}
+	if len(tbl.Columns) > 0 {
+		return tbl, true, nil
 	}
 
-	const query = `SELECT COUNT(*) FROM system.tables WHERE database = ? AND name = ?`
-
-	var count int64
-	if err := db.QueryRowContext(ctx, query, dbName, tblName).Scan(&count); err != nil {
-		return false, errw(err)
+	if row, ok, err = readTableRow(ctx, db, dbName, row.name); err != nil || !ok {
+		return nil, false, err
 	}
-	return count == 0, nil
+	if tbl, err = row.table(ctx, db, dbName); err != nil {
+		return nil, false, err
+	}
+	return tbl, true, nil
 }
 
 // getTableColumnNames returns the names of the table's columns in ordinal
