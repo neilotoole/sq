@@ -40,12 +40,12 @@ catalogs, such as SQLite, return an error.
 
 ## Catalog
 
-#### `catalog` {#catalog-catalog}
+### `catalog` {#catalog-catalog}
 
 The catalog's name, such as `sakila`. Always present. On MySQL, the only catalog is `def`. On
 Oracle, the only catalog is the database name, such as `SAKILA`.
 
-#### `active` {#catalog-active}
+### `active` {#catalog-active}
 
 `true` on the catalog the source is connected to, which is the
 [`catalog`](/docs/inspect/source#source-catalog) field of

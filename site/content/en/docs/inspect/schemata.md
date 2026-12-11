@@ -48,11 +48,11 @@ The output is a list, with one entry per schema.
 
 ## Schema
 
-#### `schema` {#schema-schema}
+### `schema` {#schema-schema}
 
 The schema's name, such as `public`. Always present.
 
-#### `catalog` {#schema-catalog}
+### `catalog` {#schema-catalog}
 
 The [catalog](/docs/concepts#schema--catalog) the schema is in, which on most databases is the
 database itself. Always present.
@@ -62,7 +62,7 @@ the catalog is always `def`. On ClickHouse, each database is both a schema and a
 two names are the same. On Oracle, the catalog is the database name, such as `SAKILA`, for every
 schema.
 
-#### `owner` {#schema-owner}
+### `owner` {#schema-owner}
 
 The user or role that owns the schema, such as `sakila` or `dbo`. Not present when the database
 doesn't report owners, as on MySQL, ClickHouse, Oracle and SQLite.
@@ -85,7 +85,7 @@ $ sq inspect @sakila_my --schemata --yaml
   catalog: def
 ```
 
-#### `active` {#schema-active}
+### `active` {#schema-active}
 
 `true` on the source's active schema: the one `sq` reads tables from, and the
 [`schema`](/docs/inspect/source#source-schema) field of

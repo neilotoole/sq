@@ -156,26 +156,26 @@ indexes:
 
 These fields are at the top level of the output, and describe the table as a whole.
 
-#### `name` {#table-name}
+### `name` {#table-name}
 
 The table's name, such as `film`. Always present.
 
-#### `name_fq` {#table-name_fq}
+### `name_fq` {#table-name_fq}
 
 The table's fully qualified name. Its parts depend on the database: `sakila.public.film` on
 Postgres is catalog, schema and table, while `sakila.film` on MySQL is database and table.
 
-#### `table_type` {#table-table_type}
+### `table_type` {#table-table_type}
 
 What kind of table this is, in terms that are the same for every database: `table`, `view`,
 `materialized_view` or `virtual`.
 
-#### `table_type_db` {#table-table_type_db}
+### `table_type_db` {#table-table_type_db}
 
 The database's own name for the table's type, such as `BASE TABLE` or `VIEW` on Postgres, or
 `MergeTree` on ClickHouse. Use [`table_type`](#table-table_type) to compare across databases.
 
-#### `view_definition` {#table-view_definition}
+### `view_definition` {#table-view_definition}
 
 For a view, the query that defines it, as the database reports it. The text is
 database-specific: it can differ from the `CREATE VIEW` statement that made the view, and it can't
@@ -196,45 +196,45 @@ columns:
 # ...
 ```
 
-#### `row_count` {#table-row_count}
+### `row_count` {#table-row_count}
 
 The number of rows in the table or view. Always present.
 
-#### `size` {#table-size}
+### `size` {#table-size}
 
 The table's size on disk, in bytes. Not present when the database doesn't report it, as for a
 view.
 
-#### `comment` {#table-comment}
+### `comment` {#table-comment}
 
 The table's comment, where the database supports comments and the table has one.
 
-#### `columns` {#table-columns}
+### `columns` {#table-columns}
 
 The table's columns, in table order. See [Column](#column). Always present.
 
-#### `fk` {#table-fk}
+### `fk` {#table-fk}
 
 The foreign keys that connect this table to other tables, in both directions. See
 [Foreign keys](#foreign-keys).
 
-#### `unique_constraints` {#table-unique_constraints}
+### `unique_constraints` {#table-unique_constraints}
 
 The table's unique constraints. See [Unique constraints](#unique-constraints).
 
-#### `check_constraints` {#table-check_constraints}
+### `check_constraints` {#table-check_constraints}
 
 The table's `CHECK` constraints. See [Check constraints](#check-constraints).
 
-#### `triggers` {#table-triggers}
+### `triggers` {#table-triggers}
 
 The triggers attached to the table. See [Triggers](#triggers).
 
-#### `indexes` {#table-indexes}
+### `indexes` {#table-indexes}
 
 The table's indexes. See [Indexes](#indexes).
 
-#### `layout` {#table-layout}
+### `layout` {#table-layout}
 
 How the database arranges the table's rows: their sort order, and the table's partitioning. See
 [Layout](#layout).
@@ -243,23 +243,23 @@ How the database arranges the table's rows: their sort order, and the table's pa
 
 Each entry in [`columns`](#table-columns) describes one column.
 
-#### `name` {#column-name}
+### `name` {#column-name}
 
 The column's name, unquoted. Always present.
 
-#### `position` {#column-position}
+### `position` {#column-position}
 
 The column's position in the table. It counts from 1, except on SQLite and rqlite, where it counts
 from 0. A [document source](/docs/concepts#document-source), such as CSV or Excel, gets the
 positions of the database it's ingested into, which is SQLite by default. Always present.
 
-#### `primary_key` {#column-primary_key}
+### `primary_key` {#column-primary_key}
 
 `true` if the column is part of the table's primary key. Each column of a composite primary key has
 it set. On ClickHouse it is always `false`, because a ClickHouse primary key doesn't enforce
 uniqueness. Always present.
 
-#### `base_type` {#column-base_type}
+### `base_type` {#column-base_type}
 
 The database's bare name for the column's type, with no parameters or modifiers, spelled the same
 way as in [`column_type`](#column-column_type). For a user-defined type, it's the type's own name.
@@ -273,12 +273,12 @@ Always present.
 | ClickHouse | `LowCardinality(String)` | `String`    |
 | Postgres   | `public.year`            | `year`      |
 
-#### `type_schema` {#column-type_schema}
+### `type_schema` {#column-type_schema}
 
 For a user-defined type, the schema the type belongs to, such as `public`. Not present for a
 built-in type.
 
-#### `column_type` {#column-column_type}
+### `column_type` {#column-column_type}
 
 The column's full type, as you'd write it in a `CREATE TABLE` statement for that database, with its
 parameters and modifiers. It's spelled the way the database's own DDL export spells it. A
@@ -292,13 +292,13 @@ user-defined type is qualified with its schema, such as `public.year`. Always pr
 | SQL Server | `varchar(max)`                     |
 | ClickHouse | `LowCardinality(Nullable(String))` |
 
-#### `type_params` {#column-type_params}
+### `type_params` {#column-type_params}
 
 The parameters and modifiers of the column's type, as separate fields, so you don't need to parse
 [`column_type`](#column-column_type) to get them. Not present when the type has none, such as
 Postgres `integer`. See [Type parameters](#type-parameters).
 
-#### `underlying_type` {#column-underlying_type}
+### `underlying_type` {#column-underlying_type}
 
 For a user-defined type that's based on a built-in type, such as a Postgres domain or a SQL Server
 alias type, that built-in type. If the type is based on another user-defined type, this is the
@@ -315,32 +315,32 @@ use this `jq` expression:
 $ sq inspect @sakila_pg.film -j | jq -r '.columns[] | "\(.name) \(.underlying_type.base_type // .base_type)"'
 ```
 
-#### `kind` {#column-kind}
+### `kind` {#column-kind}
 
 The `sq` [kind](/docs/detect#kinds) of the column's data, such as `int`, `text` or `datetime`.
 Unlike the type fields above, kinds are the same for every database. A column whose type `sq`
 doesn't map to a kind is `unknown`. Always present.
 
-#### `nullable` {#column-nullable}
+### `nullable` {#column-nullable}
 
 `true` if the column accepts `NULL`. Always present.
 
-#### `default_value` {#column-default_value}
+### `default_value` {#column-default_value}
 
 The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. MySQL
 reports a string default without quotes, as `G` for `DEFAULT 'G'`. Not present when the column has
 no default.
 
-#### `comment` {#column-comment}
+### `comment` {#column-comment}
 
 The column's comment, where the database supports comments and the column has one.
 
-#### `identity` {#column-identity}
+### `identity` {#column-identity}
 
 `true` for an identity column: a Postgres or Oracle `GENERATED ... AS IDENTITY` column, or a SQL
 Server `IDENTITY` column.
 
-#### `auto_increment` {#column-auto_increment}
+### `auto_increment` {#column-auto_increment}
 
 `true` for a MySQL `AUTO_INCREMENT` column, or a SQLite or rqlite column declared with
 `AUTOINCREMENT`.
@@ -363,21 +363,21 @@ columns:
   # ...
 ```
 
-#### `generated` {#column-generated}
+### `generated` {#column-generated}
 
 `true` for a generated (computed) column, whose value the database computes from an expression.
 
-#### `generated_expr` {#column-generated_expr}
+### `generated_expr` {#column-generated_expr}
 
 The expression of a generated column, as SQL text, where the database reports it. It can be
 missing even when [`generated`](#column-generated) is `true`.
 
-#### `collation` {#column-collation}
+### `collation` {#column-collation}
 
 The column's collation, such as `utf8mb4_0900_ai_ci`, where the database reports one. SQLite and
 rqlite don't, even for a column declared with `COLLATE`.
 
-### Type parameters
+## Type parameters
 
 The fields of [`type_params`](#column-type_params). Each is present only when the type has it.
 
