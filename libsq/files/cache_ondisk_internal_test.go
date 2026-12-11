@@ -4,11 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
@@ -107,46 +110,82 @@ func TestFilesize_downloadOnDisk(t *testing.T) {
 // TestFilesize_downloadPutInPlace verifies that when Filesize doesn't find a
 // remote source's download on disk, it waits for the download lock, and
 // looks again: a download in another process may be putting the file in
-// place. That process may hold the lock for longer than Filesize waits, as
-// an ingest with the ingest cache disabled does, so Filesize also looks
-// again if the lock stays busy. It doesn't look again if the wait fails for
-// another reason, such as a canceled context.
+// place. That goes too for a download that this process has on record. The
+// other process may hold the lock for longer than Filesize waits, as an
+// ingest with the ingest cache disabled does, so Filesize also looks again
+// if the lock stays busy. It doesn't look again if the wait fails for
+// another reason, or once the context is canceled.
 func TestFilesize_downloadPutInPlace(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		// remembered is whether this process has the download on record,
+		// as it does once it has checked the download against the server.
+		remembered bool
+
+		// noWait is whether the lock timeout is zero. Filesize then makes
+		// a single attempt at the lock, which doesn't consult the context.
+		noWait bool
+
+		// lockFails is whether the download lock can't be taken, although
+		// no process holds it: there's a dir where the lock file goes.
+		lockFails bool
 
 		// releases is whether the other process releases the download lock
 		// once the download is in place.
 		releases bool
 
 		// cancels is whether the context is canceled once the download is
-		// in place.
+		// in place. If so, cause is what it's canceled with, if that isn't
+		// context.Canceled.
 		cancels bool
+		cause   error
 
-		// wantErr is the error that Filesize returns, if any.
+		// wantErr is an error that the error from Filesize matches, if
+		// Filesize is to fail.
 		wantErr error
 	}{
 		{name: "lock_released", releases: true},
+		{name: "lock_released_remembered", remembered: true, releases: true},
 		{name: "lock_stays_busy"},
+		{name: "lock_fails", lockFails: true, wantErr: syscall.EISDIR},
 		{name: "canceled", cancels: true, wantErr: context.Canceled},
+		{name: "canceled_no_wait", noWait: true, cancels: true, wantErr: lockfile.ErrBusy},
+		// The context's cause is itself a busy lock, as when an errgroup
+		// cancels its context because a lock that another of its
+		// goroutines waited for stayed busy.
+		{name: "canceled_busy_cause", cancels: true, cause: lockfile.ErrBusy, wantErr: lockfile.ErrBusy},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := newInternalFiles(t)
-			ctx, cancel := context.WithCancel(lg.NewContext(context.Background(), lgt.New(t)))
-			t.Cleanup(cancel)
-			ctx = options.NewContext(ctx, options.Options{OptCacheLockTimeout.Key(): "25ms"})
+			ctx, cancel := context.WithCancelCause(lg.NewContext(context.Background(), lgt.New(t)))
+			t.Cleanup(func() { cancel(nil) })
+			timeout := 25 * time.Millisecond
+			if tc.noWait {
+				timeout = 0
+			}
+			ctx = options.NewContext(ctx, options.Options{OptCacheLockTimeout.Key(): timeout.String()})
 			src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/data.csv"}
 
 			dlDir, dlFile, err := fs.downloadPaths(src)
 			require.NoError(t, err)
 			require.NoFileExists(t, dlFile)
+			if tc.remembered {
+				fs.downloadedFiles[src.Handle] = dlFile
+			}
 
 			// Another process holds the download lock. Filesize looks for
 			// the download, and doesn't find it. Just as Filesize goes to
 			// wait for the lock, that process puts the download in place.
-			release := lockfiletest.Hold(t, filepath.Join(filepath.Dir(dlDir), cacheLockName))
+			lockPath := filepath.Join(filepath.Dir(dlDir), cacheLockName)
+			release := func() {}
+			if tc.lockFails {
+				require.NoError(t, os.MkdirAll(lockPath, 0o700))
+			} else {
+				release = lockfiletest.Hold(t, lockPath)
+			}
 			downloadLockHook = func() {
 				require.NoError(t, os.MkdirAll(filepath.Dir(dlFile), 0o700))
 				require.NoError(t, os.WriteFile(dlFile, []byte(onDiskBody), 0o600))
@@ -154,7 +193,7 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 					release()
 				}
 				if tc.cancels {
-					cancel()
+					cancel(tc.cause)
 				}
 			}
 			t.Cleanup(func() { downloadLockHook = nil })

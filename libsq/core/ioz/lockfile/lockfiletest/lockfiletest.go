@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -31,7 +32,7 @@ func HoldShared(tb testing.TB, path string) (release func()) {
 func hold(tb testing.TB, path string, lockFn func(*os.File) error) (release func()) {
 	tb.Helper()
 	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o700))
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := open(path)
 	require.NoError(tb, err)
 	if err = lockFn(f); err != nil {
 		_ = f.Close()
@@ -46,6 +47,26 @@ func hold(tb testing.TB, path string, lockFn func(*os.File) error) (release func
 	}
 	tb.Cleanup(release)
 	return release
+}
+
+// openTimeout is how long open waits for a releasing holder to finish
+// removing the lock file.
+const openTimeout = 5 * time.Second
+
+// open opens the lock file at path, creating it if need be. On Windows, a
+// holder that releases the lock removes the lock file last, and for the
+// moments that takes, an open of the file fails: see oslock.IsBusyOpen and
+// isRemovingOpen. A test that takes the lock as soon as it's released can
+// land there, so open tries again until the removal is done, or openTimeout
+// expires.
+func open(path string) (f *os.File, err error) {
+	for deadline := time.Now().Add(openTimeout); ; time.Sleep(time.Millisecond) {
+		f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+		removing := oslock.IsBusyOpen(err) || isRemovingOpen(err)
+		if !removing || time.Now().After(deadline) {
+			return f, err
+		}
+	}
 }
 
 // Held reports whether any file handle, in this process or another, holds

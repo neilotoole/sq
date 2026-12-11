@@ -182,7 +182,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		if ok {
 			// The file is already downloaded.
 			defer fs.mu.Unlock()
-			return ioz.Filesize(dlFile)
+			return fs.downloadFilesize(ctx, src, dlFile)
 		}
 
 		// It's not in the list of downloaded files, so
@@ -209,37 +209,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		if _, dlFile, err = fs.downloadPaths(src); err != nil {
 			return 0, err
 		}
-		if size, err = ioz.Filesize(dlFile); err == nil || !errors.Is(err, os.ErrNotExist) {
-			return size, err
-		}
-
-		// The file isn't there. A download in another process may be putting
-		// a new one in place, which takes two renames: wait for it, by
-		// taking the download lock, and look again. The lock isn't taken
-		// for the first look: that would wait for any download of src in
-		// another process to complete, for as long as the lock timeout,
-		// when the size of the download on disk is there to be had.
-		var unlock func()
-		if unlock, err = fs.DownloadLockAcquire(ctx, src); err != nil {
-			if !errors.Is(err, lockfile.ErrBusy) {
-				// The wait failed for another reason, such as a canceled
-				// context, which a size found now mustn't hide.
-				return 0, err
-			}
-
-			// The lock stayed busy. Its holder may be an ingest with the
-			// ingest cache disabled, which holds it for the whole ingest,
-			// and may long since have put the file in place: look once more
-			// before giving up.
-			var errStat error
-			if size, errStat = ioz.Filesize(dlFile); errStat == nil {
-				return size, nil
-			}
-			return 0, err
-		}
-		defer unlock()
-
-		return ioz.Filesize(dlFile)
+		return fs.downloadFilesize(ctx, src, dlFile)
 
 	case location.TypeSQL:
 		// Should be impossible.
@@ -249,6 +219,47 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		// Should be impossible.
 		return 0, errz.Errorf("unknown source location type: %s", src)
 	}
+}
+
+// downloadFilesize returns the size of dlFile, the download of src on disk.
+//
+// Unless this process holds src's download lock, a download in another
+// process may be putting a new file in place, which takes two renames, with
+// no file there in between. So if the file isn't there, downloadFilesize
+// waits for such a download, by taking the download lock, and looks again.
+// The lock isn't taken for the first look: that would wait for any download
+// of src in another process to complete, for as long as the lock timeout,
+// when the size of the download on disk is there to be had.
+func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source, dlFile string) (size int64, err error) {
+	if size, err = ioz.Filesize(dlFile); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return size, err
+	}
+
+	unlock, err := fs.DownloadLockAcquire(ctx, src)
+	if err != nil {
+		if ctx.Err() != nil || !errors.Is(err, lockfile.ErrBusy) {
+			// The wait failed for another reason, such as a canceled
+			// context, which a size found now mustn't hide. The context
+			// is checked too, because the error can be a busy lock
+			// although the context is canceled: a zero lock timeout makes
+			// a single attempt at the lock, without consulting the
+			// context, and the context's cause may itself be a busy lock.
+			return 0, err
+		}
+
+		// The lock stayed busy. Its holder may be an ingest with the
+		// ingest cache disabled, which holds it for the whole ingest,
+		// and may long since have put the file in place: look once more
+		// before giving up.
+		var errStat error
+		if size, errStat = ioz.Filesize(dlFile); errStat == nil {
+			return size, nil
+		}
+		return 0, err
+	}
+	defer unlock()
+
+	return ioz.Filesize(dlFile)
 }
 
 // AddStdin copies f to fs's cache: the stdin data in f
