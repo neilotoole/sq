@@ -199,8 +199,9 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 
 // downloadFilesize finds the size of the download of src, a remote source.
 // It returns the size of the download on disk, or else dlStream, a download
-// stream of src that fs has on record, whose total is then the size. See
-// downloadOnRecord for which of the two it is.
+// stream of src that fs has on record, whose total is then the size. It
+// consults the record first (see downloadOnRecord), and looks on disk unless
+// the record has a stream.
 //
 // Unless this process holds src's download lock, a download in another
 // process may be putting a new file in place, which takes two renames, with
@@ -214,14 +215,17 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 // putting it in place, but fs may be: a download that fs started after its
 // record was consulted. The lock doesn't keep that out, being a
 // process-level lock. So downloadFilesize consults the record again, and
-// returns the stream of such a download.
+// returns the stream of such a download. Only when there's none does it
+// report that the file isn't there, so that report waits for fs.mu a second
+// time.
 //
 // The caller mustn't hold fs.mu, which downloadFilesize takes only to
 // consult the record. It doesn't hold fs.mu while it waits for the download
 // lock, which would hold up everything else that takes fs.mu. Nor does it
-// hold the download lock while it waits for fs.mu: maybeStartDownload holds
-// fs.mu while it waits for the download lock of another source, and the
-// process that holds that lock may be waiting for this one.
+// keep its hold on the download lock while it waits for fs.mu: a caller of
+// maybeStartDownload holds fs.mu while that waits for the download lock of
+// another source, and the process that holds that lock may be waiting for
+// this one.
 func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size int64,
 	dlStream *streamcache.Stream, err error,
 ) {
@@ -276,9 +280,12 @@ func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size
 // download of src in another process goes. A file whose path is returned
 // isn't guaranteed to exist.
 func (fs *Files) downloadOnRecord(src *source.Source) (dlFile string, dlStream *streamcache.Stream, err error) {
-	// First check if the file is already downloaded and in File's list
+	// First check if the file is already downloaded and in Files' list
 	// of downloaded files. If it's not, check if there's a download stream.
 	fs.mu.Lock()
+	if downloadRecordHook != nil {
+		downloadRecordHook()
+	}
 	dlFile, ok := fs.downloadedFiles[src.Handle]
 	if !ok {
 		dlStream = fs.streams[src.Handle]
@@ -288,15 +295,21 @@ func (fs *Files) downloadOnRecord(src *source.Source) (dlFile string, dlStream *
 		return dlFile, dlStream, nil
 	}
 
-	// Finally, we turn to the download on disk. This process has neither
-	// downloaded src, nor started a download of it: it may be reading
-	// src's ingest cache, which another process wrote, having checked it
-	// against that process's download (see CachedBackingSourceOnDisk).
-	// The downloader can't be asked for the file: it only knows of its
-	// cache once it has been asked for the download.
+	// Finally, we turn to the download on disk. When the record was read,
+	// fs had neither downloaded src, nor started a download of it: this
+	// process may be reading src's ingest cache, which another process
+	// wrote, having checked it against that process's download (see
+	// CachedBackingSourceOnDisk). The downloader can't be asked for the
+	// file: it only knows of its cache once it has been asked for the
+	// download.
 	_, dlFile, err = fs.downloadPaths(src)
 	return dlFile, nil, err
 }
+
+// downloadRecordHook, if non-nil, is called by downloadOnRecord once it has
+// taken fs.mu. Tests use it to check what is held as the record is
+// consulted; it is always nil otherwise.
+var downloadRecordHook func()
 
 // AddStdin copies f to fs's cache: the stdin data in f
 // is later accessible via Files.NewReader(src) where src.Handle

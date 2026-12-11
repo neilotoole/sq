@@ -3,9 +3,12 @@ package files
 import (
 	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/neilotoole/streamcache"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
@@ -100,6 +104,23 @@ func TestCachedBackingSourceOnDisk_downloadCacheOff(t *testing.T) {
 	require.False(t, ok)
 }
 
+// countRecordConsults makes t fail if fs consults its record of downloads
+// without holding its mutex. It returns the count of the times that fs has
+// consulted the record.
+func countRecordConsults(t *testing.T, fs *Files) (consults *int) {
+	t.Helper()
+	consults = new(int)
+	downloadRecordHook = func() {
+		*consults++
+		if fs.mu.TryLock() {
+			fs.mu.Unlock()
+			t.Error("Filesize consulted fs's record of downloads without holding fs.mu")
+		}
+	}
+	t.Cleanup(func() { downloadRecordHook = nil })
+	return consults
+}
+
 // newFilledStream returns a stream of body that has been read to its end, as
 // the stream of a completed download has.
 func newFilledStream(t *testing.T, body string) *streamcache.Stream {
@@ -143,8 +164,7 @@ func TestFilesize_downloadStatFails(t *testing.T) {
 	t.Cleanup(func() { downloadLockHook = nil })
 
 	_, err := fs.Filesize(ctx, src)
-	require.Error(t, err)
-	require.NotErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, syscall.EINVAL)
 }
 
 // TestFilesize_downloadStream verifies that Filesize gets the size of a
@@ -163,6 +183,37 @@ func TestFilesize_downloadStream(t *testing.T) {
 	require.Equal(t, int64(len(streamBody)), size)
 }
 
+// TestFilesize_streamFails verifies that when the stream that Filesize gets
+// a size from fails to give it, as when the wait for it is canceled,
+// Filesize returns that error with a stack trace.
+func TestFilesize_streamFails(t *testing.T) {
+	testCases := []struct {
+		name string
+
+		// handle and loc are the handle and location of the source.
+		handle, loc string
+	}{
+		{name: "stdin", handle: source.StdinHandle, loc: source.StdinHandle},
+		{name: "remote", handle: "@remote", loc: "http://127.0.0.1:1/data.csv"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newInternalFiles(t)
+			ctx, cancel := context.WithCancel(lg.NewContext(context.Background(), lgt.New(t)))
+			cancel()
+			src := &source.Source{Handle: tc.handle, Type: drivertype.CSV, Location: tc.loc}
+
+			// The stream is never read, so its total never arrives.
+			fs.streams[src.Handle] = streamcache.New(strings.NewReader(streamBody))
+
+			_, err := fs.Filesize(ctx, src)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotEmpty(t, errz.Stacks(err))
+		})
+	}
+}
+
 // TestFilesize_downloadPutInPlace verifies that when Filesize doesn't find a
 // remote source's download on disk, it waits for the download lock, and
 // looks again: a download in another process may be putting the file in
@@ -170,14 +221,14 @@ func TestFilesize_downloadStream(t *testing.T) {
 // other process may hold the lock for longer than Filesize waits, as an
 // ingest with the ingest cache disabled does, so Filesize also looks again
 // if the lock stays busy. If the wait fails for another reason, or fails
-// with the context canceled, it doesn't look again.
+// with the context canceled, it doesn't look again. If it looks again and
+// fails for a reason other than that the download isn't there, it returns
+// that error.
 //
 // Filesize doesn't hold fs's mutex while it waits, which would hold up
 // everything else that takes the mutex, and it releases the download lock
-// if it took it. If the download isn't there once Filesize has the lock,
-// it may be fs itself that is putting it in place: Filesize consults fs's
-// record of downloads again, and the size is that of a download stream that
-// fs has started in the meantime.
+// if it took it. In none of these cases does it consult fs's record of
+// downloads a second time.
 func TestFilesize_downloadPutInPlace(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -194,15 +245,14 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 		// no process holds it: there's a dir where the lock file goes.
 		lockFails bool
 
+		// putsDir is whether what the other process puts where the
+		// download goes is a dir, rather than a file. putsNothing is
+		// whether it puts nothing there at all.
+		putsDir, putsNothing bool
+
 		// releases is whether the other process releases the download lock
 		// once the download is in place.
 		releases bool
-
-		// downloads is whether it's fs that downloads the source while
-		// Filesize waits, rather than another process: there's no file on
-		// disk when Filesize looks again, and fs has the download's stream
-		// on record.
-		downloads bool
 
 		// cancels is whether the context is canceled once the download is
 		// in place. If so, cause is what it's canceled with, if that isn't
@@ -210,14 +260,17 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 		cancels bool
 		cause   error
 
-		// wantErr is an error that the error from Filesize matches, if
-		// Filesize is to fail.
-		wantErr error
+		// wantErr is an error that the error from Filesize matches, and
+		// wantErrContains is text that its message contains, if Filesize
+		// is to fail.
+		wantErr         error
+		wantErrContains string
 	}{
 		{name: "lock_released", releases: true},
 		{name: "lock_released_remembered", remembered: true, releases: true},
-		{name: "lock_released_downloads", releases: true, downloads: true},
+		{name: "lock_released_not_a_file", putsDir: true, releases: true, wantErrContains: "not a file"},
 		{name: "lock_stays_busy"},
+		{name: "lock_stays_busy_nothing_put", putsNothing: true, wantErr: lockfile.ErrBusy},
 		{name: "lock_fails", lockFails: true, wantErr: syscall.EISDIR},
 		{name: "canceled", cancels: true, wantErr: context.Canceled},
 		{name: "canceled_no_wait", noWait: true, cancels: true, wantErr: lockfile.ErrBusy},
@@ -249,7 +302,7 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 			// Another process holds the download lock, or the lock can't
 			// be taken at all. Filesize looks for the download, and doesn't
 			// find it. Just as Filesize goes to wait for the lock, another
-			// process puts the download in place, or fs starts a download.
+			// process puts the download in place, as a rule.
 			lockPath := filepath.Join(filepath.Dir(dlDir), cacheLockName)
 			release := func() {}
 			if tc.lockFails {
@@ -265,12 +318,11 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 					return
 				}
 				fs.mu.Unlock()
-				if tc.downloads {
-					stream := newFilledStream(t, streamBody)
-					fs.mu.Lock()
-					fs.streams[src.Handle] = stream
-					fs.mu.Unlock()
-				} else {
+				switch {
+				case tc.putsNothing:
+				case tc.putsDir:
+					require.NoError(t, os.MkdirAll(dlFile, 0o700))
+				default:
 					require.NoError(t, os.MkdirAll(filepath.Dir(dlFile), 0o700))
 					require.NoError(t, os.WriteFile(dlFile, []byte(onDiskBody), 0o600))
 				}
@@ -282,30 +334,37 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 				}
 			}
 			t.Cleanup(func() { downloadLockHook = nil })
+			consults := countRecordConsults(t, fs)
 
 			size, err := fs.Filesize(ctx, src)
 			lock, errLock := lockfile.New(lockPath)
 			require.NoError(t, errLock)
 			require.False(t, lock.HeldByProcess(), "Filesize left the download lock held")
-			if tc.wantErr != nil {
+			require.Equal(t, 1, *consults)
+			switch {
+			case tc.wantErr != nil:
 				require.ErrorIs(t, err, tc.wantErr)
-				return
+			case tc.wantErrContains != "":
+				require.ErrorContains(t, err, tc.wantErrContains)
+				require.NotErrorIs(t, err, os.ErrNotExist)
+			default:
+				require.NoError(t, err)
+				require.Equal(t, int64(len(onDiskBody)), size)
 			}
-			require.NoError(t, err)
-			wantSize := len(onDiskBody)
-			if tc.downloads {
-				wantSize = len(streamBody)
-			}
-			require.Equal(t, int64(wantSize), size)
 		})
 	}
 }
 
-// TestFilesize_downloadLockNotHeldForMutex verifies that Filesize doesn't
-// hold a remote source's download lock while it waits for fs's mutex. The
-// holder of the mutex may itself be waiting for the download lock of another
-// source, and the process that holds that lock for this one.
-func TestFilesize_downloadLockNotHeldForMutex(t *testing.T) {
+// TestFilesize_downloadNotThere verifies that when Filesize doesn't find a
+// remote source's download on disk, even with the download lock held, it
+// consults fs's record of downloads a second time, in case fs has started a
+// download of the source, before it reports that the download isn't there.
+//
+// Filesize has released the download lock when it takes fs's mutex to do
+// so. Had it not, it would have held the lock while it waited for the mutex,
+// and the holder of the mutex may itself be waiting for the download lock of
+// another source, and the process that holds that lock for this one.
+func TestFilesize_downloadNotThere(t *testing.T) {
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/data.csv"}
@@ -316,39 +375,97 @@ func TestFilesize_downloadLockNotHeldForMutex(t *testing.T) {
 	lock, err := lockfile.New(filepath.Join(filepath.Dir(dlDir), cacheLockName))
 	require.NoError(t, err)
 
-	// Filesize looks for the download, and doesn't find it. Just as it goes
-	// to take the download lock, something else takes fs's mutex, and keeps
-	// it. Filesize takes the lock, still doesn't find the download, and
-	// goes to consult fs's record of downloads, which needs the mutex.
-	downloadLockHook = fs.mu.Lock
+	lockTaken := false
+	downloadLockHook = func() { lockTaken = true }
 	t.Cleanup(func() { downloadLockHook = nil })
-
-	errCh := make(chan error, 1)
-	go func() {
-		_, errFilesize := fs.Filesize(ctx, src)
-		errCh <- errFilesize
-	}()
-
-	// Give Filesize ample time to take the lock, and to get to the mutex.
-	// Should it take longer, the test passes regardless: Filesize doesn't
-	// hold the lock before it takes it.
-	select {
-	case err = <-errCh:
-		fs.mu.Unlock()
-		require.FailNow(t, "Filesize returned without consulting the record again", "error: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	// Filesize holds the lock for a moment, to look for the download: it's
-	// a failure only if the lock stays held. The mutex is released before
-	// the test can fail, or the cleanup that closes fs would hang.
-	held := true
-	for deadline := time.Now().Add(2 * time.Second); held && time.Now().Before(deadline); {
-		if held = lock.HeldByProcess(); held {
-			time.Sleep(5 * time.Millisecond)
+	consults := countRecordConsults(t, fs)
+	consult := downloadRecordHook
+	downloadRecordHook = func() {
+		consult()
+		if lock.HeldByProcess() {
+			t.Error("Filesize holds the download lock as it takes fs.mu")
 		}
 	}
-	fs.mu.Unlock()
-	require.False(t, held, "Filesize holds the download lock while it waits for fs.mu")
-	require.ErrorIs(t, <-errCh, os.ErrNotExist)
+
+	_, err = fs.Filesize(ctx, src)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.True(t, lockTaken)
+	require.Equal(t, 2, *consults)
+}
+
+// TestFilesize_downloadStarted verifies that when fs starts a download of a
+// remote source just after Filesize has consulted fs's record of downloads,
+// Filesize gets the size from that download's stream, once the download
+// completes. Filesize doesn't find the download on disk, with or without the
+// download lock, which doesn't keep out a download in the same process. It
+// then consults the record a second time, and finds the stream.
+func TestFilesize_downloadStarted(t *testing.T) {
+	const body = "a,b\n1,2\n3,4\n5,6\n"
+
+	// The server sends the start of the body, and holds back the rest
+	// until the test lets it go.
+	rest := make(chan struct{})
+	sendRest := sync.OnceFunc(func() { close(rest) })
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(body[:4]))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		select {
+		case <-rest:
+		case <-r.Context().Done():
+		}
+		_, _ = w.Write([]byte(body[4:]))
+	}))
+	t.Cleanup(srvr.Close)
+	t.Cleanup(sendRest)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	// Filesize consults the record, and doesn't find the download on disk.
+	// Just as it goes to take the download lock, fs starts a download of
+	// the source, which takes the lock too: that's the hook's second call.
+	var r io.ReadCloser
+	lockCalls := 0
+	downloadLockHook = func() {
+		if lockCalls++; lockCalls > 1 {
+			return
+		}
+		if !fs.mu.TryLock() {
+			// NewReader takes fs.mu, so it would never return.
+			t.Error("Filesize holds fs.mu while it waits for the download lock")
+			return
+		}
+		fs.mu.Unlock()
+		var errReader error
+		r, errReader = fs.NewReader(ctx, src, true)
+		require.NoError(t, errReader)
+		t.Cleanup(func() { _ = r.Close() })
+	}
+	t.Cleanup(func() { downloadLockHook = nil })
+
+	// When Filesize consults the record the second time, the download is
+	// still in progress. Only then is it read to its end.
+	consults := countRecordConsults(t, fs)
+	consult := downloadRecordHook
+	readErr := make(chan error, 1)
+	downloadRecordHook = func() {
+		if consult(); *consults != 2 {
+			return
+		}
+		go func() {
+			sendRest()
+			_, errCopy := io.Copy(io.Discard, r)
+			readErr <- errCopy
+		}()
+	}
+
+	size, err := fs.Filesize(ctx, src)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(body)), size)
+	require.Equal(t, 2, *consults)
+	require.NoError(t, <-readErr)
 }
