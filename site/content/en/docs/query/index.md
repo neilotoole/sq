@@ -401,6 +401,8 @@ $ sq '.actor | .first_name | unique'
 SELECT DISTINCT "first_name" FROM "actor"
 ```
 
+A segment after `unique` works on the distinct rows: see [segment order](#segment-order).
+
 {{< alert icon="👉" >}}
 You can also use the `uniq` synonym:
 
@@ -427,6 +429,9 @@ At the backend, a row range becomes a `LIMIT x OFFSET y` clause:
 ```sql
 SELECT * FROM "actor" LIMIT 3 OFFSET 2
 ```
+
+A segment after a row range works on the rows of that range: see
+[segment order](#segment-order).
 
 ## Column aliases
 
@@ -952,6 +957,170 @@ $ sq '.actor | fojoin(.film_actor, .actor_id)'
 # CROSS JOIN
 $ sq '.actor | xjoin(.film_actor)'
 ```
+
+## Segment order
+
+A query's segments apply in the order that they're written. That matters most after
+[`unique`](#unique) or a [row range](#row-range): a segment that follows one of them
+works on its result.
+
+```shell
+# Count the distinct first names.
+$ sq '.actor | .first_name | unique | count'
+count
+128
+```
+
+```shell
+# Take the first five actors, then filter those five.
+$ sq '.actor | .[0:5] | where(.actor_id > 3)'
+actor_id  first_name  last_name     last_update
+4         JENNIFER    DAVIS         2006-02-15T04:34:33Z
+5         JOHNNY      LOLLOBRIGIDA  2006-02-15T04:34:33Z
+```
+
+Swap the last two segments, and the query filters the table before it takes five rows:
+
+```shell
+$ sq '.actor | where(.actor_id > 3) | .[0:5]'
+actor_id  first_name  last_name     last_update
+4         JENNIFER    DAVIS         2006-02-15T04:34:33Z
+5         JOHNNY      LOLLOBRIGIDA  2006-02-15T04:34:33Z
+6         BETTE       NICHOLSON     2006-02-15T04:34:33Z
+7         GRACE       MOSTEL        2006-02-15T04:34:33Z
+8         MATTHEW     JOHANSSON     2006-02-15T04:34:33Z
+```
+
+### Subqueries
+
+SQL evaluates the clauses of a `SELECT` in a fixed order, however a query is written:
+`WHERE`, `GROUP BY`, `HAVING`, the columns, `DISTINCT`, `ORDER BY`, and then `LIMIT`.
+So where a segment follows `unique` or a row range, and SQL would apply it before them,
+`sq` renders the segments up to that point as a subquery. The first two queries above
+become:
+
+```sql
+SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
+```
+
+```sql
+SELECT * FROM (SELECT * FROM "actor" LIMIT 5 OFFSET 0) "actor" WHERE "actor"."actor_id" > 3
+```
+
+Segments that SQL applies in the order written anyway share a `SELECT`. An `order_by`
+and a row range after `unique` need no subquery:
+
+```shell
+$ sq '.actor | .first_name | unique | order_by(.first_name-) | .[0:3]'
+first_name
+ZERO
+WOODY
+WILLIAM
+```
+
+```sql
+SELECT DISTINCT "first_name" FROM "actor" ORDER BY "first_name" DESC LIMIT 3 OFFSET 0
+```
+
+{{< alert icon="👉" >}}
+Add the [`--render-sql`](/docs/cmd/sq#render-sql) flag to see how `sq` renders a query.
+{{< /alert >}}
+
+### Columns of a subquery
+
+A segment that reads from a subquery sees only the columns that the subquery selects.
+Any other column is an error:
+
+```shell
+$ sq '.actor | .first_name | unique | .actor_id'
+sq: invalid query: column {.actor_id} isn't selected by the subquery
+```
+
+That includes a `where` or an `order_by` after `unique` that reads a column the `unique`
+didn't keep:
+
+```shell
+$ sq '.payment | .customer_id | unique | where(.amount > 10)'
+sq: invalid query: column {.amount} isn't selected by the subquery
+```
+
+To filter the payments, write the `where` before the columns:
+
+```shell
+$ sq '.payment | where(.amount > 10) | .customer_id | unique | count'
+count
+107
+```
+
+### Sorting
+
+A row range takes its rows in the order of the [`order_by`](#order_by) before it, and
+the segments after the range keep that order:
+
+```shell
+$ sq '.actor | .first_name, .last_name | unique | order_by(.first_name-) | .[0:3] | .last_name'
+last_name
+CAGE
+HOFFMAN
+JOLIE
+```
+
+The order can only reach a row range, or [`rownum`](#rownum), through segments that
+select the sort columns. If a segment between them drops one, the query is an error,
+rather than a range over rows in no particular order:
+
+```shell
+$ sq '.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]'
+sq: invalid query: the ordering of {order_by(.length)} can't reach the row range {.[0:3]}: a segment between them doesn't select its columns
+```
+
+Where a column and a result column share a name, an `order_by` written before the
+columns sorts on the table's column, and one written after them sorts on the result
+column:
+
+```shell
+$ sq '.actor | order_by(.actor_id) | 1000-.actor_id:actor_id | .[0:3]'
+actor_id
+999
+998
+997
+```
+
+```shell
+$ sq '.actor | 1000-.actor_id:actor_id | order_by(.actor_id) | .[0:3]'
+actor_id
+800
+801
+802
+```
+
+A name that only the columns define, such as an aggregate's [alias](#column-aliases),
+is that result column wherever the `order_by` is written:
+
+```shell
+$ sq '.payment | order_by(.n-) | .customer_id, count:n | group_by(.customer_id) | .[0:3]'
+customer_id  n
+148          46
+526          45
+144          42
+```
+
+### Limitations
+
+- Only `unique` and a row range are handled this way. A query that has neither renders
+  as a single `SELECT`, in which SQL applies the clauses in its own order, wherever the
+  segments are written. For example, the `where` in
+  `.actor | .first_name | where(.actor_id < 3)` filters on the table's `actor_id`,
+  though it follows the columns. See
+  [#1622](https://github.com/neilotoole/sq/issues/1622).
+- A [cross-source join](#cross-source-joins) can't follow a subquery.
+- If a subquery selects every column of a join, a later segment can't name a column of
+  a joined table with its table, as in
+  `.actor | join(.film_actor, .actor_id) | .[0:5] | where(.film_actor.film_id > 20)`.
+  Select the join's columns first:
+  `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | where(.film_id > 20)`.
+- MySQL, MariaDB and SQL Server reject a subquery that selects every column of a join
+  whose tables share a column name. Selecting the join's columns first avoids that too.
 
 ## Functions
 
