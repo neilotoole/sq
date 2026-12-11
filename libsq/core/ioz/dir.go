@@ -209,8 +209,8 @@ func DirSize(path string) (int64, error) {
 
 // PruneEmptyDirTree prunes empty dirs, and dirs that contain only
 // other empty dirs, from the directory tree rooted at dir. If a dir
-// contains at least one non-dir entry, that dir is spared. Arg dir
-// must be an absolute path.
+// contains at least one non-dir entry, that dir is spared, but its
+// subdirs are still pruned. Arg dir must be an absolute path.
 func PruneEmptyDirTree(ctx context.Context, dir string) (count int, err error) {
 	count, _, err = doPruneEmptyDirTree(ctx, dir, true)
 	return count, err
@@ -275,18 +275,23 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 		return 0, false, errz.Err(err)
 	}
 
-	// If any entry is a non-dir, this dir holds real content and is spared (as
-	// are its descendants). Note that countNonDirs treats a symlink, including a
-	// symlink to a dir, as a non-dir, so a dir containing one is never pruned.
-	if countNonDirs(entries) != 0 {
-		return 0, false, nil
-	}
+	// If any entry is a non-dir, this dir holds real content and is spared, but
+	// its subdirs are still visited: a file in the cache root, such as the
+	// update check's cache file, must not stop the sweep of the dirs beside it.
+	// Note that countNonDirs treats a symlink, including a symlink to a dir, as a
+	// non-dir, so a dir containing one is never pruned, and the walk doesn't
+	// follow it.
+	holdsNonDirs := countNonDirs(entries) != 0
 
-	// Every entry (if any) is a dir. Recursively prune each, tracking whether
-	// they all removed themselves. With no entries, the dir is already empty and
+	// Recursively prune each subdir, tracking whether they all removed
+	// themselves. With no entries, the dir is already empty and
 	// allChildrenRemoved stays true.
 	allChildrenRemoved := true
 	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
 		select {
 		case <-ctx.Done():
 			return count, false, errz.Err(ctx.Err())
@@ -307,9 +312,10 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 		}
 	}
 
-	// dir is now empty iff every child removed itself (or it had no children).
-	// Prune it too, unless it's the root, which is never removed.
-	if !isRoot && allChildrenRemoved {
+	// dir is now empty iff it holds no non-dir and every subdir removed itself
+	// (or it had none). Prune it too, unless it's the root, which is never
+	// removed.
+	if !isRoot && !holdsNonDirs && allChildrenRemoved {
 		var (
 			n    int
 			gone bool

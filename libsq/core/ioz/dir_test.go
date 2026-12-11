@@ -258,6 +258,31 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		require.True(t, ioz.DirExists(root), "the root itself is never pruned")
 	})
 
+	// A file in a dir spares that dir, but not the empty dirs beside the file:
+	// the cache root holds the update check's file, and the sweep must still
+	// prune the empty dirs below it. See #1789.
+	t.Run("file_spares_its_dir_not_its_subdirs", func(t *testing.T) {
+		root := tu.TempDir(t)
+		// root/update-check.json  (a file in the root)
+		// root/sources/x/y        (empty chain beside it)
+		// root/d/file             (d holds a file, spared)
+		// root/d/e                (empty dir beside d's file)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "update-check.json"), []byte("{}"), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "sources", "x", "y"), 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "d", "e"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "d", "file"), []byte("x"), 0o600))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 4, count, "y, x, sources and e should be pruned")
+
+		require.False(t, ioz.DirExists(filepath.Join(root, "sources")))
+		require.False(t, ioz.DirExists(filepath.Join(root, "d", "e")))
+		require.True(t, ioz.DirExists(filepath.Join(root, "d")), "dir with a file must be spared")
+		require.True(t, ioz.FileAccessible(filepath.Join(root, "d", "file")))
+		require.True(t, ioz.FileAccessible(filepath.Join(root, "update-check.json")))
+	})
+
 	// A file created in a dir after the dir was read as empty, such as a
 	// lock file that another process now holds, must not be removed.
 	t.Run("file_created_after_read", func(t *testing.T) {
