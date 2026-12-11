@@ -59,6 +59,10 @@ var (
 	GetTableMetadata           = getTableMetadata
 )
 
+// TableRowCols is the column list of the queries that read a table's row of
+// system.tables.
+const TableRowCols = tableRowCols
+
 // wantConstraint holds the expected name and clause for a CHECK constraint.
 type wantConstraint struct{ name, clause string }
 

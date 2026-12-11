@@ -145,7 +145,7 @@ type tableRow struct {
 //   - total_rows: Row count (may be approximate for some engines)
 //   - total_bytes: Storage size in bytes
 //   - sorting_key, partition_key, engine_full: the table's layout (see
-//     buildLayout)
+//     buildLayout).
 const tableRowCols = `name, engine, total_rows, total_bytes, sorting_key, partition_key, engine_full`
 
 // dest returns the destinations of a scan of tableRowCols into r.
@@ -188,8 +188,8 @@ func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metad
 // database, including their columns, by querying the system.tables and
 // system.columns catalog tables.
 //
-// A table that's dropped during the scan, after the listing read it, is
-// omitted: see readListedTable.
+// A table that's dropped during the scan, after the listing read it and
+// before its columns are read, is omitted: see readListedTable.
 func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
 	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? ORDER BY name`
 
@@ -208,7 +208,7 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 
 		tblMeta, ok, tblErr := readListedTable(ctx, db, dbName, row)
 		if tblErr != nil {
-			return nil, errz.Wrapf(tblErr, "get column metadata for %s.%s", dbName, row.name)
+			return nil, errz.Wrapf(tblErr, "get metadata for table %s.%s", dbName, row.name)
 		}
 		if !ok {
 			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting", lga.Table, row.name)
@@ -234,7 +234,8 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 //
 // Returns an error if the table does not exist or cannot be queried. The error
 // is a driver.NotExistError if the table doesn't exist, including when it's
-// dropped after the lookup found it: see readListedTable.
+// dropped after the lookup found it and before its columns are read: see
+// readListedTable.
 func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (*metadata.Table, error) {
 	// If dbName is empty, use currentDatabase().
 	if dbName == "" {
@@ -305,7 +306,8 @@ func readTableRow(ctx context.Context, db sqlz.DB, dbName, tblName string,
 
 // readListedTable returns the metadata of the table that row lists in
 // database dbName, with its columns. It reports ok false, and no error, if
-// the table was dropped after row was read.
+// system.tables stopped listing the table after row was read, and before its
+// columns were.
 //
 // A metadata scan reads system.tables and system.columns in separate queries,
 // so another session can drop the table between the two. system.columns then
@@ -314,7 +316,9 @@ func readTableRow(ctx context.Context, db sqlz.DB, dbName, tblName string,
 // columns, it reads the table again, once: its row of system.tables, and then
 // its columns.
 //
-//   - If system.tables no longer lists the table, it was dropped.
+//   - If system.tables no longer lists the table, it's gone: it was dropped,
+//     or it was renamed or detached, which take its name out of system.tables
+//     as a drop does.
 //   - Otherwise the table is returned as the second read found it. A table
 //     that was dropped and re-created under the same name, as by DROP TABLE IF
 //     EXISTS followed by CREATE TABLE, has the new table's engine and columns,
@@ -329,8 +333,10 @@ func readTableRow(ctx context.Context, db sqlz.DB, dbName, tblName string,
 // The queries aren't atomic, so the second read narrows the gap, but doesn't
 // close it. A table that's dropped and re-created before its columns are
 // first read is returned with the new table's columns, but with row's engine,
-// row count and layout. A table that's dropped again between the queries of
-// the second read is returned with no columns.
+// row count, size and layout. The second read has the same gap between its
+// two queries: a table that's dropped in it is returned with no columns, and
+// one that's dropped and re-created in it, with the columns of a table newer
+// than its row.
 func readListedTable(ctx context.Context, db sqlz.DB, dbName string, row tableRow,
 ) (tbl *metadata.Table, ok bool, err error) {
 	if tbl, err = row.table(ctx, db, dbName); err != nil {
