@@ -141,13 +141,13 @@ These parameters configure the driver itself:
 
 These five are session settings, passed to the warehouse:
 
-| Parameter           | Value                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `timezone`          | The session [time zone](https://docs.databricks.com/aws/en/sql/language-manual/parameters/timezone). See [Time zone](#time-zone).                                              |
-| `ansi_mode`         | `true` only, the warehouse default. With [`ansi_mode`](https://docs.databricks.com/aws/en/sql/language-manual/parameters/ansi_mode) off, a failed `CAST` silently yields NULL. |
-| `statement_timeout` | [Statement timeout](https://docs.databricks.com/aws/en/sql/language-manual/parameters/statement_timeout), in seconds.                                                          |
-| `use_cached_result` | `true` or `false`. Whether the warehouse may [reuse cached results](https://docs.databricks.com/aws/en/sql/language-manual/parameters/use_cached_result).                      |
-| `query_tags`        | Tags to attach to each query. See [configuration parameters](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-parameters).                                       |
+| Parameter           | Value                                                                                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timezone`          | The session [time zone](https://docs.databricks.com/aws/en/sql/language-manual/parameters/timezone). See [Time zone](#time-zone).                         |
+| `ansi_mode`         | `true` (the default) or `false`. See [ANSI mode](#ansi-mode).                                                                                             |
+| `statement_timeout` | [Statement timeout](https://docs.databricks.com/aws/en/sql/language-manual/parameters/statement_timeout), in seconds.                                     |
+| `use_cached_result` | `true` or `false`. Whether the warehouse may [reuse cached results](https://docs.databricks.com/aws/en/sql/language-manual/parameters/use_cached_result). |
+| `query_tags`        | Tags to attach to each query. See [configuration parameters](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-parameters).                  |
 
 Any other parameter is an error. The error doesn't name an unknown parameter:
 
@@ -155,7 +155,7 @@ Any other parameter is an error. The error doesn't name an unknown parameter:
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila&cache=true'
 sq: databricks: unknown parameter
 
-$ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila&ansi_mode=false'
+$ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila&ansi_mode=maybe'
 sq: databricks: parameter ansi_mode has an invalid value
 ```
 
@@ -319,9 +319,24 @@ amount
 9.99
 ```
 
-`sq` sets [`ansi_mode`](https://docs.databricks.com/aws/en/sql/language-manual/parameters/ansi_mode)
-to `true` for every session, so a value the warehouse can't cast to its column's type is an
-error, never a silent NULL.
+### ANSI mode
+
+`sq` turns on [`ansi_mode`](https://docs.databricks.com/aws/en/sql/language-manual/parameters/ansi_mode)
+for every session by default, so a value the warehouse can't cast to its column's type is an
+error, never a silent NULL. That's also the warehouse default.
+
+To turn it off, set the [`driver.databricks.ansi-mode`](/docs/config#driverdatabricksansi-mode)
+option to `false`, for one source, all sources, or one command, or add `ansi_mode=false` to the
+location. If the option is set, it overrides the location. With `ansi_mode` off, a value that
+doesn't fit its type becomes NULL, so `--insert` can write NULL in its place:
+
+```shell
+$ sq sql --src @sakila_dbx "SELECT CAST('abc' AS INT) AS v" --driver.databricks.ansi-mode=false
+v
+NULL
+
+$ sq config set --src @sakila_dbx driver.databricks.ansi-mode false
+```
 
 ### `sq tbl copy`
 

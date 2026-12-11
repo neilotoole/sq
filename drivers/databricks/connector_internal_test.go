@@ -111,7 +111,7 @@ func TestNewConnector_MalformedDSN(t *testing.T) {
 // TestNewConnector_ValidDSN checks that a valid DSN yields a scrubbing
 // connector. Nothing here touches the network.
 func TestNewConnector_ValidDSN(t *testing.T) {
-	dsn, err := buildDSN(base+"?catalog=c", "", "")
+	dsn, err := buildDSN(base+"?catalog=c", "", "", nil)
 	require.NoError(t, err)
 	c, err := newConnector(dsn, secretForms(pat))
 	require.NoError(t, err)

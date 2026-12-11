@@ -600,3 +600,7 @@ It is possible (and normal) to use both options.
 ### `driver.csv.empty-as-null`
 
 {{< readfile file="../cmd/options/driver.csv.empty-as-null.help.txt" code="true" lang="text" >}}
+
+### `driver.databricks.ansi-mode`
+
+{{< readfile file="../cmd/options/driver.databricks.ansi-mode.help.txt" code="true" lang="text" >}}

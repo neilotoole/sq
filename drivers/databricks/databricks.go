@@ -179,9 +179,10 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // location's access token and of URL queries and userinfo. The returned error
 // never includes the location's credentials.
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+	o := options.Merge(options.FromContext(ctx), src.Options)
 	ctx = options.NewContext(ctx, src.Options)
 
-	dsn, err := buildDSN(src.Location, src.Catalog, src.Schema)
+	dsn, err := buildDSN(src.Location, src.Catalog, src.Schema, o)
 	if err != nil {
 		return nil, err
 	}

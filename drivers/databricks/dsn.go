@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 )
 
@@ -42,13 +43,6 @@ func validTimezone(v string) bool {
 	return err == nil
 }
 
-// validTrue accepts only a true boolean. With ansi_mode false, a failed CAST
-// would silently yield NULL.
-func validTrue(v string) bool {
-	b, err := strconv.ParseBool(v)
-	return err == nil && b
-}
-
 // allowedParams is the allowlist of location query parameters, mapping each
 // exact key to its value validator. The keys are the ones the driver extracts
 // for PAT auth, plus the supported session settings. Key "timezone" is also
@@ -68,7 +62,7 @@ var allowedParams = map[string]paramValidator{
 
 	// Session settings.
 	"timezone":          validTimezone,
-	"ansi_mode":         validTrue,
+	"ansi_mode":         validBool,
 	"statement_timeout": validNonNegInt,
 	"use_cached_result": validBool,
 	"query_tags":        validAny,
@@ -81,7 +75,7 @@ var paramValues = map[string][]string{
 	"enableTelemetry":          {"false", "true"},
 	"useArrowNativeDecimal":    {"true", "false"},
 	"enableMetricViewMetadata": {"true", "false"},
-	"ansi_mode":                {"true"},
+	"ansi_mode":                {"true", "false"},
 	"use_cached_result":        {"true", "false"},
 }
 
@@ -109,12 +103,11 @@ func isTimezoneKey(k string) bool { return strings.EqualFold(k, "timezone") }
 // buildDSN returns the databricks-sql-go DSN for the sq location loc: loc
 // without its "databricks://" prefix, after validateLocation. Unless loc sets
 // them, the DSN sets enableTelemetry to false and userAgentEntry to "sq".
-// It always sets ansi_mode to "true" (the location may set only a true
-// value, such as "1", which is normalized), so that a CAST that fails is an
-// error rather than a NULL. A non-empty catalog or schema overrides the
-// location's own. The returned error never includes any part of the
-// location.
-func buildDSN(loc, catalog, schema string) (string, error) {
+// It always sets ansi_mode, normalized to "true" or "false": from
+// OptAnsiMode if o sets it, else from the location, else "true". A non-empty
+// catalog or schema overrides the location's own. The returned error never
+// includes any part of the location.
+func buildDSN(loc, catalog, schema string, o options.Options) (string, error) {
 	u, q, err := parseLocation(loc, true)
 	if err != nil {
 		return "", err
@@ -126,7 +119,7 @@ func buildDSN(loc, catalog, schema string) (string, error) {
 	if !q.Has("userAgentEntry") {
 		q.Set("userAgentEntry", "sq")
 	}
-	q.Set("ansi_mode", "true")
+	q.Set("ansi_mode", strconv.FormatBool(ansiMode(q, o)))
 	if catalog != "" {
 		q.Set("catalog", catalog)
 	}
@@ -136,6 +129,23 @@ func buildDSN(loc, catalog, schema string) (string, error) {
 
 	u.RawQuery = q.Encode()
 	return strings.TrimPrefix(u.String(), locPrefix), nil
+}
+
+// ansiMode returns the ansi_mode session setting for a location with query
+// values q and options o. An OptAnsiMode set in o, at any level, wins over
+// the location's ansi_mode parameter, which wins over the default, true. The
+// location's value is already validated as a boolean.
+func ansiMode(q url.Values, o options.Options) bool {
+	if OptAnsiMode.IsSet(o) {
+		return OptAnsiMode.Get(o)
+	}
+	if v := q.Get("ansi_mode"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err == nil {
+			return b
+		}
+	}
+	return true
 }
 
 // validateLocation checks the structure of loc (including a numeric port),

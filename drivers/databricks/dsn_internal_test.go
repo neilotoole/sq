@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -26,7 +27,7 @@ func dsnQuery(t *testing.T, dsn string) url.Values {
 }
 
 func TestBuildDSN_Defaults(t *testing.T) {
-	dsn, err := buildDSN(base+"?catalog=c", "", "")
+	dsn, err := buildDSN(base+"?catalog=c", "", "", nil)
 	require.NoError(t, err)
 	require.False(t, strings.HasPrefix(dsn, locPrefix))
 	require.True(t, strings.HasPrefix(dsn, "token:"+pat+"@h.cloud.databricks.com:443/sql/1.0/warehouses/abc?"))
@@ -37,7 +38,7 @@ func TestBuildDSN_Defaults(t *testing.T) {
 	require.Equal(t, "true", q.Get("ansi_mode"))
 	require.Len(t, q, 4)
 
-	dsn, err = buildDSN(base+"?catalog=c&enableTelemetry=true&userAgentEntry=x", "", "")
+	dsn, err = buildDSN(base+"?catalog=c&enableTelemetry=true&userAgentEntry=x", "", "", nil)
 	require.NoError(t, err)
 	q = dsnQuery(t, dsn)
 	require.Equal(t, "true", q.Get("enableTelemetry"))
@@ -45,13 +46,13 @@ func TestBuildDSN_Defaults(t *testing.T) {
 }
 
 func TestBuildDSN_Namespace(t *testing.T) {
-	dsn, err := buildDSN(base+"?catalog=c&schema=s", "c2", "s2")
+	dsn, err := buildDSN(base+"?catalog=c&schema=s", "c2", "s2", nil)
 	require.NoError(t, err)
 	q := dsnQuery(t, dsn)
 	require.Equal(t, "c2", q.Get("catalog"))
 	require.Equal(t, "s2", q.Get("schema"))
 
-	dsn, err = buildDSN(base+"?catalog=c&schema=s", "", "")
+	dsn, err = buildDSN(base+"?catalog=c&schema=s", "", "", nil)
 	require.NoError(t, err)
 	q = dsnQuery(t, dsn)
 	require.Equal(t, "c", q.Get("catalog"))
@@ -59,13 +60,13 @@ func TestBuildDSN_Namespace(t *testing.T) {
 }
 
 func TestBuildDSN_Timezone(t *testing.T) {
-	dsn, err := buildDSN(base+"?TimeZone=Asia/Tokyo", "", "")
+	dsn, err := buildDSN(base+"?TimeZone=Asia/Tokyo", "", "", nil)
 	require.NoError(t, err)
 	q := dsnQuery(t, dsn)
 	require.Equal(t, "Asia/Tokyo", q.Get("timezone"))
 	require.False(t, q.Has("TimeZone"))
 
-	_, err = buildDSN(base+"?timezone=UTC&TIMEZONE=UTC", "", "")
+	_, err = buildDSN(base+"?timezone=UTC&TIMEZONE=UTC", "", "", nil)
 	require.Error(t, err)
 }
 
@@ -81,7 +82,7 @@ var acceptedParams = []string{
 func TestBuildDSN_Accepts(t *testing.T) {
 	for _, p := range acceptedParams {
 		t.Run(p, func(t *testing.T) {
-			dsn, err := buildDSN(base+"?"+p, "", "")
+			dsn, err := buildDSN(base+"?"+p, "", "", nil)
 			require.NoError(t, err)
 			k, v, _ := strings.Cut(p, "=")
 			require.Equal(t, v, dsnQuery(t, dsn).Get(k))
@@ -105,7 +106,7 @@ var rejectedLocations = []string{
 	base + "?schema=",
 	base + "?catalog=a&catalog=b",
 	base + "?SENTINEL",
-	base + "?ansi_mode=false",
+	base + "?ansi_mode=SENTINEL",
 	base + "?maxRows=SENTINEL",
 	base + "?useCloudFetch=SENTINEL",
 	base + "?telemetry_flush_interval=SENTINEL",
@@ -124,21 +125,21 @@ var rejectedLocations = []string{
 func TestBuildDSN_Rejects(t *testing.T) {
 	for _, loc := range rejectedLocations {
 		t.Run(loc, func(t *testing.T) {
-			_, err := buildDSN(loc, "", "")
+			_, err := buildDSN(loc, "", "", nil)
 			require.Error(t, err)
 			require.Error(t, validateLocation(loc))
 		})
 	}
 
 	for _, k := range []string{"authType", "clientId", "clientID", "clientSecret", "accessToken"} {
-		_, err := buildDSN(base+"?"+k+"=SENTINEL", "", "")
+		_, err := buildDSN(base+"?"+k+"=SENTINEL", "", "", nil)
 		require.ErrorContains(t, err, "only personal access token (PAT) authentication is supported")
 	}
 }
 
 func TestBuildDSN_NoEcho(t *testing.T) {
 	for _, loc := range rejectedLocations {
-		_, err := buildDSN(loc, "", "")
+		_, err := buildDSN(loc, "", "", nil)
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), "SENTINEL")
 		require.NotContains(t, err.Error(), pat)
@@ -148,7 +149,7 @@ func TestBuildDSN_NoEcho(t *testing.T) {
 
 func TestBuildDSN_ForwardsOnlyAllowlisted(t *testing.T) {
 	loc := base + "?" + strings.Join(acceptedParams, "&") + "&TimeZone=UTC"
-	dsn, err := buildDSN(loc, "c2", "s2")
+	dsn, err := buildDSN(loc, "c2", "s2", nil)
 	require.NoError(t, err)
 
 	var keys []string
@@ -186,7 +187,7 @@ func TestValidateSource_Placeholders(t *testing.T) {
 // built as databricks-sql-go builds it (the DSN's decoded path appended to
 // the host and port), carries "o" as a query parameter.
 func TestBuildDSN_ORouting(t *testing.T) {
-	dsn, err := buildDSN(base+"%3Fo%3D7474651956624955?catalog=c", "", "")
+	dsn, err := buildDSN(base+"%3Fo%3D7474651956624955?catalog=c", "", "", nil)
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(dsn,
 		"token:"+pat+"@h.cloud.databricks.com:443/sql/1.0/warehouses/abc%3Fo%3D7474651956624955?"), dsn)
@@ -211,28 +212,60 @@ func TestConnParams(t *testing.T) {
 			require.True(t, validate(v), "%s=%s", k, v)
 		}
 	}
-	require.Equal(t, []string{"true"}, params["ansi_mode"])
+	require.Equal(t, []string{"true", "false"}, params["ansi_mode"])
 	require.Equal(t, []string{"true", "false"}, params["useCloudFetch"])
 }
 
 func TestBuildDSN_AnsiModeDefault(t *testing.T) {
-	dsn, err := buildDSN(base+"?catalog=c", "", "")
+	dsn, err := buildDSN(base+"?catalog=c", "", "", nil)
 	require.NoError(t, err)
 	q := dsnQuery(t, dsn)
 	require.Equal(t, []string{"true"}, q["ansi_mode"])
 
-	dsn, err = buildDSN(base+"?ansi_mode=true", "", "")
+	dsn, err = buildDSN(base+"?ansi_mode=true", "", "", nil)
 	require.NoError(t, err)
 	q = dsnQuery(t, dsn)
 	require.Equal(t, []string{"true"}, q["ansi_mode"])
 
-	dsn, err = buildDSN(base+"?ansi_mode=1", "", "")
+	dsn, err = buildDSN(base+"?ansi_mode=1", "", "", nil)
 	require.NoError(t, err)
 	q = dsnQuery(t, dsn)
 	require.Equal(t, []string{"true"}, q["ansi_mode"], "a true value is normalized")
 
-	dsn, err = buildDSN(base+"?ansi_mode=TRUE", "", "")
+	dsn, err = buildDSN(base+"?ansi_mode=TRUE", "", "", nil)
 	require.NoError(t, err)
 	q = dsnQuery(t, dsn)
 	require.Equal(t, []string{"true"}, q["ansi_mode"], "a true value is normalized")
+}
+
+// TestBuildDSN_AnsiModePrecedence verifies the ansi_mode precedence: an
+// OptAnsiMode set in the options wins over the location's ansi_mode, which
+// wins over the default, true.
+func TestBuildDSN_AnsiModePrecedence(t *testing.T) {
+	optTrue := options.Options{OptAnsiMode.Key(): true}
+	optFalse := options.Options{OptAnsiMode.Key(): false}
+
+	testCases := []struct {
+		name  string
+		query string
+		o     options.Options
+		want  string
+	}{
+		{name: "default", query: "?catalog=c", want: "true"},
+		{name: "location_false", query: "?ansi_mode=false", want: "false"},
+		{name: "location_zero_normalized", query: "?ansi_mode=0", want: "false"},
+		{name: "location_true", query: "?ansi_mode=true", want: "true"},
+		{name: "option_false_no_location", query: "?catalog=c", o: optFalse, want: "false"},
+		{name: "option_false_beats_location_true", query: "?ansi_mode=true", o: optFalse, want: "false"},
+		{name: "option_true_beats_location_false", query: "?ansi_mode=false", o: optTrue, want: "true"},
+		{name: "unrelated_option", query: "?ansi_mode=false", o: options.Options{"conn.max-open": 3}, want: "false"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn, err := buildDSN(base+tc.query, "", "", tc.o)
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.want}, dsnQuery(t, dsn)["ansi_mode"])
+		})
+	}
 }
