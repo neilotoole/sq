@@ -36,7 +36,8 @@ sends the statement to the warehouse as is, DDL and DML included.
   so a NULL in a `NOT NULL` column is the warehouse's error. A date-time into a `STRING` column is
   written as UTC RFC 3339 text, whatever the session `timezone`. `ansi_mode` is on by default,
   so a failed cast is an error; turn it off with the `driver.databricks.ansi-mode` option (which
-  overrides the location) or `ansi_mode=false` in the location, and a failed cast becomes NULL.
+  overrides the location) or `ansi_mode=false` in the location; then an invalid cast gives NULL and an integer overflow
+  wraps, though sq still refuses a `DECIMAL` that doesn't fit.
 - **`sq tbl copy`** uses `CREATE TABLE ... LIKE` (types, `NOT NULL`, comments, constraints,
   defaults, table properties, column mapping, identity columns with their counter), then
   `INSERT ... SELECT`; if the `INSERT` fails, it drops the copy. Copying rows into a

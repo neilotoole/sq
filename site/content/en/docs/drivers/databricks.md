@@ -327,16 +327,23 @@ error, never a silent NULL. That's also the warehouse default.
 
 To turn it off, set the [`driver.databricks.ansi-mode`](/docs/config#driverdatabricksansi-mode)
 option to `false`, for one source, all sources, or one command, or add `ansi_mode=false` to the
-location. If the option is set, it overrides the location. With `ansi_mode` off, a value that
-doesn't fit its type becomes NULL, so `--insert` can write NULL in its place:
+location. If the option is set, it overrides the location. With `ansi_mode` off, the warehouse
+returns NULL for an invalid cast, and lets an integer overflow wrap around, in a query or an
+`--insert`:
 
 ```shell
 $ sq sql --src @sakila_dbx "SELECT CAST('abc' AS INT) AS v" --driver.databricks.ansi-mode=false
 v
 NULL
 
+$ sq sql --src @sakila_dbx "SELECT CAST(12345 AS TINYINT) AS v" --driver.databricks.ansi-mode=false
+v
+57
+
 $ sq config set --src @sakila_dbx driver.databricks.ansi-mode false
 ```
+
+Either way, `sq` itself refuses a `DECIMAL` value that doesn't fit its column.
 
 ### `sq tbl copy`
 

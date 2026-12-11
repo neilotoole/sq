@@ -1,6 +1,7 @@
 package databricks
 
 import (
+	"context"
 	"net/url"
 	"sort"
 	"strings"
@@ -259,11 +260,52 @@ func TestBuildDSN_AnsiModePrecedence(t *testing.T) {
 		{name: "option_false_beats_location_true", query: "?ansi_mode=true", o: optFalse, want: "false"},
 		{name: "option_true_beats_location_false", query: "?ansi_mode=false", o: optTrue, want: "true"},
 		{name: "unrelated_option", query: "?ansi_mode=false", o: options.Options{"conn.max-open": 3}, want: "false"},
+		{
+			name: "null_option_falls_through", query: "?ansi_mode=false",
+			o: options.Options{OptAnsiMode.Key(): nil}, want: "false",
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dsn, err := buildDSN(base+tc.query, "", "", tc.o)
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.want}, dsnQuery(t, dsn)["ansi_mode"])
+		})
+	}
+}
+
+// TestSrcDSN_AnsiModeLayers verifies that srcDSN merges the options in ctx
+// (the global config) under the source's own options (source config and
+// command flags) before applying the ansi_mode precedence.
+func TestSrcDSN_AnsiModeLayers(t *testing.T) {
+	key := OptAnsiMode.Key()
+
+	testCases := []struct {
+		name    string
+		global  options.Options
+		srcOpts options.Options
+		query   string
+		want    string
+	}{
+		{name: "none", query: "?catalog=c", want: "true"},
+		{name: "global_only", global: options.Options{key: false}, query: "?catalog=c", want: "false"},
+		{name: "global_beats_location", global: options.Options{key: true}, query: "?ansi_mode=false", want: "true"},
+		{
+			name: "source_beats_global", global: options.Options{key: false},
+			srcOpts: options.Options{key: true}, query: "?catalog=c", want: "true",
+		},
+		{name: "location_only", query: "?ansi_mode=false", want: "false"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tc.global != nil {
+				ctx = options.NewContext(ctx, tc.global)
+			}
+			src := &source.Source{Handle: "@dbx", Location: base + tc.query, Options: tc.srcOpts}
+			dsn, err := srcDSN(ctx, src)
 			require.NoError(t, err)
 			require.Equal(t, []string{tc.want}, dsnQuery(t, dsn)["ansi_mode"])
 		})

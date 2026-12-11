@@ -9,11 +9,11 @@ var OptAnsiMode = options.NewBool(
 	nil,
 	true,
 	"Set the Databricks ansi_mode session setting",
-	`Set the Databricks ansi_mode session setting. When true, the default, a
-value that can't be cast to its type, such as a value too large for its
-column, is an error. When false, the value becomes NULL, so --insert can
-write NULL in place of a value that doesn't fit. If this option is set, it
-overrides an ansi_mode parameter in the source location.`,
+	`Set the Databricks ansi_mode session setting. When true, the default, an
+invalid cast or an arithmetic overflow is an error. When false, the warehouse
+returns NULL for an invalid cast, such as CAST('abc' AS INT), and lets an
+integer overflow wrap around. If this option is set, it overrides an
+ansi_mode parameter in the source location.`,
 	options.TagSource,
 	"databricks",
 )

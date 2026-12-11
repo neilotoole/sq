@@ -179,13 +179,11 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 // location's access token and of URL queries and userinfo. The returned error
 // never includes the location's credentials.
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
-	o := options.Merge(options.FromContext(ctx), src.Options)
-	ctx = options.NewContext(ctx, src.Options)
-
-	dsn, err := buildDSN(src.Location, src.Catalog, src.Schema, o)
+	dsn, err := srcDSN(ctx, src)
 	if err != nil {
 		return nil, err
 	}
+	ctx = options.NewContext(ctx, src.Options)
 
 	connector, err := newConnector(dsn, locationSecrets(src.Location))
 	if err != nil {
@@ -195,6 +193,14 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
+}
+
+// srcDSN returns the databricks-sql-go DSN for src. The options in ctx (the
+// global config) are merged under src.Options (the source config and command
+// flags), so that an option set at any level reaches buildDSN.
+func srcDSN(ctx context.Context, src *source.Source) (string, error) {
+	o := options.Merge(options.FromContext(ctx), src.Options)
+	return buildDSN(src.Location, src.Catalog, src.Schema, o)
 }
 
 // ValidateSource implements driver.Driver.

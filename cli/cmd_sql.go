@@ -162,6 +162,14 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// The command's option flags apply to the destination too, as they do
+	// for the query command, which applies them to every source.
+	if destSrc.Handle != activeSrc.Handle {
+		if err = applySourceOptions(cmd, destSrc); err != nil {
+			return err
+		}
+	}
+
 	return execSQLInsert(ctx, ru, activeSrc, destSrc, destTbl, readOnlySrc)
 }
 

@@ -111,9 +111,6 @@ func TestCmdAdd_DatabricksForms(t *testing.T) {
 	}
 }
 
-// TestCmdAdd_DatabricksPlaceholderHandle verifies that sq add infers the
-// handle of a Databricks location whose token is a ${...} placeholder,
-// which net/url rejects in the userinfo, and stores the placeholder as is.
 // TestCmdAdd_DatabricksAnsiModeOption verifies that the
 // driver.databricks.ansi-mode flag on sq add is stored as a source option,
 // and that sq config set can set it on a Databricks source.
@@ -133,9 +130,13 @@ func TestCmdAdd_DatabricksAnsiModeOption(t *testing.T) {
 	require.NoError(t, tr.Exec("config", "set", "--src", "@dbx", key, "true"))
 	src, err = tr.Run.Config.Collection.Get("@dbx")
 	require.NoError(t, err)
+	require.True(t, databricks.OptAnsiMode.IsSet(src.Options))
 	require.True(t, databricks.OptAnsiMode.Get(src.Options))
 }
 
+// TestCmdAdd_DatabricksPlaceholderHandle verifies that sq add infers the
+// handle of a Databricks location whose token is a ${...} placeholder,
+// which net/url rejects in the userinfo, and stores the placeholder as is.
 func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
 	t.Setenv("SQ_TEST_DBX_PAT", dbxTestPAT)
 

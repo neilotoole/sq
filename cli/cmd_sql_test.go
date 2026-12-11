@@ -613,6 +613,25 @@ func TestCmdSQL_Insert(t *testing.T) {
 	}
 }
 
+// TestCmdSQL_Insert_DestGetsFlagOptions verifies that sq sql applies the
+// command's option flags to the --insert destination, not only to the source
+// it queries.
+func TestCmdSQL_Insert_DestGetsFlagOptions(t *testing.T) {
+	th := testh.New(t)
+	originSrc, destSrc := th.Source(sakila.SL3), th.Source(sakila.Duck)
+	destTbl := th.CopyTable(true, destSrc, tablefq.From(sakila.TblActor), tablefq.T{}, false)
+
+	tr := testrun.New(th.Context, t, nil).Add(*originSrc).Add(*destSrc)
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(sakila.TblActorCols(), ", "), sakila.TblActor)
+	require.NoError(t, tr.Exec("sql", "--src", originSrc.Handle, "--insert="+destSrc.Handle+"."+destTbl,
+		"--"+driver.OptIngestHeader.Key()+"=true", query))
+
+	gotDest, err := tr.Run.Config.Collection.Get(destSrc.Handle)
+	require.NoError(t, err)
+	require.True(t, driver.OptIngestHeader.IsSet(gotDest.Options))
+	require.True(t, driver.OptIngestHeader.Get(gotDest.Options))
+}
+
 func TestCmdSQL_SelectFromUserDriver(t *testing.T) {
 	t.Parallel()
 
