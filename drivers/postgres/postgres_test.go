@@ -430,13 +430,27 @@ WHERE name IN ('synchronize_seqscans', 'max_parallel_workers_per_gather')`)
 		return vals
 	}
 
-	before := settings(conn)
-	require.Contains(t, before, "synchronize_seqscans")
+	// The connection starts with values other than those of the stable read,
+	// whatever the server's own are, so that the statements have something
+	// to change. A plain SET lasts for the session, so each setting is reset
+	// before the connection goes back to the pool.
+	server := settings(conn)
+	require.Contains(t, server, "synchronize_seqscans")
+	before := map[string]string{"synchronize_seqscans": "on"}
 	want := map[string]string{"synchronize_seqscans": "off"}
-	if _, ok := before["max_parallel_workers_per_gather"]; ok {
+	if _, ok := server["max_parallel_workers_per_gather"]; ok {
+		before["max_parallel_workers_per_gather"] = "2"
 		want["max_parallel_workers_per_gather"] = "0"
 	}
-	require.NotEqual(t, want, before, "the server's settings must differ from those of the stable read")
+	for name, val := range before {
+		_, err = conn.ExecContext(th.Context, "SET "+name+" = "+val)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := conn.ExecContext(th.Context, "RESET "+name)
+			assert.NoError(t, err)
+		})
+	}
+	require.Equal(t, before, settings(conn))
 
 	tx, err := conn.BeginTx(th.Context, nil)
 	require.NoError(t, err)

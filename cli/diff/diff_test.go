@@ -891,7 +891,7 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 		{
 			// SELECT * returns none of these columns, and an EPHEMERAL column,
 			// which isn't stored, can't be ordered by.
-			name:  "invisible_columns",
+			name:  "columns_not_returned",
 			left:  "tuple()",
 			right: "tuple()",
 			cols:  ", e UInt8 EPHEMERAL, m String MATERIALIZED upper(v), al UInt64 ALIAS id * 2",
@@ -993,13 +993,7 @@ func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
 		th.ExecSQL(src, "INSERT INTO `"+tbl+"` SELECT number, toString(number) FROM numbers(1000)")
 	}
 
-	limited := src.Clone()
-	limited.Handle = "@sq1598_sort_limit"
-	sep := "?"
-	if strings.Contains(limited.Location, "?") {
-		sep = "&"
-	}
-	limited.Location += sep + "max_rows_to_sort=10"
+	limited := withDSNParams(src, "@sq1598_sort_limit", "max_rows_to_sort=10")
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(*limited)
 	err := tr.Exec("diff", "--data", limited.Handle+"."+left, limited.Handle+"."+right)
@@ -1093,9 +1087,11 @@ func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
 //   - In renamed_and_retyped, the column also has a different name in each
 //     table.
 //
-// In the nullable, low_cardinality and int_widths cases, both types sort the
-// same values in the same order, so the diff still orders by the column: the
-// rows tie on the other column, and would otherwise come out in any order.
+// In the nullable, low_cardinality, int_widths, date_widths,
+// datetime_precisions and decimal_precisions cases, both types sort the same
+// values in the same order, so the diff still orders by the column: the rows
+// tie on the other column, and would otherwise come back in each table's
+// stored order, which differs.
 //
 // In fixed_string_only_column, the diff doesn't know that the types sort
 // alike. A Log table has no stored order to read it in, and the diff has no
@@ -1212,6 +1208,29 @@ func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
 			rows:   []string{"('x', 1)", "('x', 2)", "('x', 3)"},
 		},
 		{
+			name:   "date_widths",
+			left:   "v Date, id UInt32",
+			right:  "v Date32, id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('2024-01-01', 1)", "('2024-01-02', 1)", "('2024-01-03', 1)"},
+		},
+		{
+			name:   "datetime_precisions",
+			left:   "v DateTime('UTC'), id UInt32",
+			right:  "v DateTime64(3, 'UTC'), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows: []string{
+				"('2024-01-01 00:00:00', 1)", "('2024-01-01 00:00:01', 1)", "('2024-01-02 00:00:00', 1)",
+			},
+		},
+		{
+			name:   "decimal_precisions",
+			left:   "v Decimal(9, 2), id UInt32",
+			right:  "v Decimal(18, 4), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"(1.5, 1)", "(2.25, 1)", "(10, 1)"},
+		},
+		{
 			name:   "fixed_string_only_column",
 			left:   "v String",
 			right:  "v FixedString(1)",
@@ -1313,13 +1332,7 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 		"throwIf(id > 0, 'sq1598 read fails') AS t FROM `"+left+"`")
 	t.Cleanup(func() { th.ExecSQL(src, "DROP VIEW IF EXISTS `"+failing+"`") })
 
-	limited := src.Clone()
-	limited.Handle = "@sq1598_query_size"
-	sep := "?"
-	if strings.Contains(limited.Location, "?") {
-		sep = "&"
-	}
-	limited.Location += sep + "max_query_size=100"
+	limited := withDSNParams(src, "@sq1598_query_size", "max_query_size=100")
 
 	// The skipping source also skips the first row of every query's result,
 	// so that a table with one row reads as having none, if the side's
@@ -1376,10 +1389,10 @@ func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
 			right: limited.Handle + "." + empty2,
 		},
 		{
-			// The metadata of a missing ClickHouse table fails to fetch, but
-			// the table needs no order, and the other side is still sorted:
-			// its rows are stored in descending order, one part each. The
-			// default --stop shows only the first three.
+			// A missing table has no metadata, and needs no order, and the
+			// other side is still sorted: its rows are stored in descending
+			// order, one part each. The default --stop shows only the first
+			// three.
 			name:     "missing_table",
 			left:     src.Handle + "." + right,
 			right:    src.Handle + "." + missing,
@@ -1489,18 +1502,102 @@ func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
 
 			diffSrc := src
 			if tc.dsnParams != "" {
-				diffSrc = src.Clone()
-				diffSrc.Handle = "@sq1598_dsn_params"
-				sep := "?"
-				if strings.Contains(diffSrc.Location, "?") {
-					sep = "&"
-				}
-				diffSrc.Location += sep + tc.dsnParams
+				diffSrc = withDSNParams(src, "@sq1598_dsn_params", tc.dsnParams)
 			}
 
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*diffSrc)
 			err := tr.Exec("diff", "--data", "--stop", "0", diffSrc.Handle+"."+left, diffSrc.Handle+"."+right)
 			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
+// withDSNParams returns a copy of src, with the handle handle, whose location
+// also has the query parameters params, such as "max_rows_to_sort=10".
+func withDSNParams(src *source.Source, handle, params string) *source.Source {
+	src = src.Clone()
+	src.Handle = handle
+	sep := "?"
+	if strings.Contains(src.Location, "?") {
+		sep = "&"
+	}
+	src.Location += sep + params
+	return src
+}
+
+// TestDiff_Data_StableRead_ClickHouse_ResultColumnOrder verifies that the
+// stable reads of two keyless ClickHouse tables are ordered by the columns
+// that each read returns, in the order it returns them, which isn't always
+// the order in which the table declares them (sq#1598). With
+// asterisk_include_alias_columns set on the source, SELECT * returns an ALIAS
+// column after the table's other columns, wherever the table declares it. The
+// left table declares its ALIAS column a first, but its read returns (b, a),
+// as the right table's does. So the diff compares each table's b with the
+// other's, and both reads must be ordered by b, then a. Ordered by its first
+// declared column, a, the left table's rows would come back in the opposite
+// order from the right table's.
+func TestDiff_Data_StableRead_ClickHouse_ResultColumnOrder(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	diffSrc := withDSNParams(src, "@sq1598_dsn_params", "asterisk_include_alias_columns=1")
+
+	// Each case is the ORDER BY clause of both tables.
+	for _, orderBy := range []string{"b", "tuple()"} {
+		t.Run(orderBy, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			th.ExecSQL(src, "CREATE TABLE `"+left+"` (a UInt8 ALIAS 3 - b, b UInt8)"+
+				" ENGINE = MergeTree ORDER BY "+orderBy)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+			th.ExecSQL(src, "CREATE TABLE `"+right+"` (b UInt8, a UInt8)"+
+				" ENGINE = MergeTree ORDER BY "+orderBy)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+			th.ExecSQL(src, "INSERT INTO `"+left+"` (b) VALUES (1), (2)")
+			th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES (1, 2), (2, 1)")
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*diffSrc)
+			err := tr.Exec("diff", "--data", "--stop", "0", diffSrc.Handle+"."+left, diffSrc.Handle+"."+right)
+			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse_ResultColumnsFail verifies that a data
+// diff fails, naming the side, if it can't get the columns that the sorted
+// read of a ClickHouse table returns, which give the read its order, instead
+// of reading the table unordered (sq#1598). The view has metadata, but can't
+// be read, even for no rows: the column v of its underlying table was dropped
+// after the view was created.
+func TestDiff_Data_StableRead_ClickHouse_ResultColumnsFail(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	base := stringz.UniqTableName("sq1598_base")
+	broken := stringz.UniqTableName("sq1598_broken")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{base, right} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES (1, 'a'), (2, 'b')")
+	}
+	th.ExecSQL(src, "CREATE VIEW `"+broken+"` AS SELECT id, v FROM `"+base+"`")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP VIEW IF EXISTS `"+broken+"`") })
+	th.ExecSQL(src, "ALTER TABLE `"+base+"` DROP COLUMN v")
+
+	for _, stopArgs := range [][]string{nil, {"--stop", "0"}} {
+		name := "stop_default"
+		if stopArgs != nil {
+			name = "stop_0"
+		}
+		t.Run(name, func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			args := append(append([]string{"diff", "--data"}, stopArgs...),
+				src.Handle+"."+broken, src.Handle+"."+right)
+			err := tr.Exec(args...)
+			require.Error(t, err)
+			require.Equal(t, 2, errz.ExitCode(err))
+			require.ErrorContains(t, err, "read "+src.Handle+"."+broken+" in sorted order: get result columns")
+			// ClickHouse's own error says what failed: UNKNOWN_IDENTIFIER.
+			require.ErrorContains(t, err, "code: 47")
 		})
 	}
 }

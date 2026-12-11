@@ -112,12 +112,13 @@ columns in the same order: `sq` sorts each one by its columns before comparing, 
 line up whatever order they're stored in. A column of a type ClickHouse can't sort by is left out
 of the sort. So is a column whose type differs between the two tables, such as `Enum8` in one and
 `String` in the other, because the two types can sort the same values in a different order. A
-column whose types differ only by `Nullable` or `LowCardinality`, or that holds integers in both
-tables, or floating-point numbers in both, is still sorted. Rows that differ only in a column left
-out of the sort stay in the order a MergeTree table stores them, so they line up only if both
-tables store them in the same order. Rows that differ only in values that ClickHouse sorts as
-equal, such as `[-0]` and `[0]` in an `Array(Float64)` column, can come out in any order. When
-tables compared by position differ, and both have rows, the output ends with a note:
+column whose types differ only by `Nullable` or `LowCardinality` is still sorted, and so is one that
+holds integers in both tables, or floating-point numbers, decimals, dates, or dates with times in
+both. Rows that differ only in a column left out of the sort stay in the order a MergeTree table
+stores them, so they line up only if both tables store them in the same order. Rows that differ
+only in values that ClickHouse sorts as equal, such as `[-0]` and `[0]` in an `Array(Float64)`
+column, can come out in any order. When tables compared by position differ, and both have rows, the
+output ends with a note:
 
 ```text
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)

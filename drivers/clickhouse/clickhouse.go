@@ -319,22 +319,38 @@ var sortWrappers = map[string]struct{}{
 	"Nullable":       {},
 }
 
-// sortTypeClasses maps a ClickHouse type name to the name of the types that
-// sort its values in the same order. Every integer type sorts by numeric
-// value, and so does every floating-point type.
+// sortTypeClasses maps a ClickHouse type name, as system.columns.type has
+// it, to the name of the types that sort its values in the same order. Every
+// integer type sorts by numeric value, and so do every floating-point type
+// and every Decimal type. Both date types sort by date, and both
+// date-and-time types by point in time.
 var sortTypeClasses = map[string]string{
 	"Int8": "Int", "Int16": "Int", "Int32": "Int", "Int64": "Int", "Int128": "Int", "Int256": "Int",
 	"UInt8": "Int", "UInt16": "Int", "UInt32": "Int", "UInt64": "Int", "UInt128": "Int", "UInt256": "Int",
 	"BFloat16": "Float", "Float32": "Float", "Float64": "Float",
+	"Date": "Date", "Date32": "Date",
+	"DateTime": "DateTime", "DateTime64": "DateTime",
+	"Decimal": "Decimal",
+}
+
+// sortClassesNoArgs are the classes of sortTypeClasses whose types take
+// arguments that don't change how the type sorts its values: the precision
+// and scale of a Decimal, and the precision and time zone of a DateTime or
+// DateTime64, which changes only how a value is shown.
+var sortClassesNoArgs = map[string]struct{}{
+	"DateTime": {},
+	"Decimal":  {},
 }
 
 // sortType returns the type that a column of ClickHouse type colType, as in
 // system.columns.type, sorts like, so that two types that sort the same
 // values in the same order give the same result. It drops the sortWrappers,
-// at any depth, and renames each type in sortTypeClasses to its class, so
-// "Array(Nullable(UInt32))" gives "Array(Int)". Quoted text, such as an Enum
-// label or a quoted Tuple field name, is kept as it is (see quotedEnd). It
-// implements dialect.StableRead.SortType.
+// at any depth, and renames each type in sortTypeClasses to its class,
+// without its arguments if the class is in sortClassesNoArgs. So
+// "Array(Nullable(UInt32))" gives "Array(Int)", and "DateTime64(3, 'UTC')"
+// gives "DateTime". Quoted text, such as an Enum label or a quoted Tuple
+// field name, is kept as it is (see quotedEnd). It implements
+// dialect.StableRead.SortType.
 //
 // Any other two types that differ are taken to sort differently. Some do:
 // ClickHouse sorts an Enum by its numbers rather than its labels, and a UUID
@@ -366,6 +382,9 @@ func sortType(colType string) string {
 			}
 			if class, ok := sortTypeClasses[name]; ok {
 				name = class
+				if _, noArgs := sortClassesNoArgs[class]; noArgs && j < len(colType) && colType[j] == '(' {
+					j = parenEnd(colType, j)
+				}
 			}
 			sb.WriteString(name)
 			i = j
@@ -390,6 +409,30 @@ func sortType(colType string) string {
 	return sb.String()
 }
 
+// parenEnd returns the index just after the parenthesized text in a
+// ClickHouse type that starts at s[i], which is its opening parenthesis, such
+// as a type's arguments: the index just after the matching closing
+// parenthesis. A parenthesis in quoted text doesn't count (see quotedEnd). It
+// returns len(s) if the text has no matching closing parenthesis.
+func parenEnd(s string, i int) int {
+	depth := 0
+	for i < len(s) {
+		switch s[i] {
+		case '\'', '`':
+			i = quotedEnd(s, i)
+			continue
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+		i++
+	}
+	return len(s)
+}
+
 // storedOrder returns the virtual columns that give the position at which a
 // table of the given engine, as in system.tables.engine, stores each row, or
 // nil if the engine has none. It implements dialect.StableRead.StoredOrder.
@@ -398,10 +441,11 @@ func sortType(colType string) string {
 // ReplicatedMergeTree, has _part_index, the index of the row's part among the
 // parts that the query reads, and _part_offset, the row's offset in that
 // part. Ordered by them, the rows come back as a read on one thread returns
-// them: part by part, in the order of the parts' block numbers, and within a
-// part in the order it stores them. A merge of parts keeps rows that tie on
-// the sorting key in that order, so the order of such rows doesn't change
-// when parts are merged.
+// them: part by part, and within a part in the order it stores them. The
+// parts come in the order of their partition IDs, as text, so partition 10
+// comes before partition 2, and within a partition in the order of their
+// block numbers. A merge of parts keeps rows that tie on the sorting key in
+// that order, so the order of such rows doesn't change when parts are merged.
 //
 // The order doesn't use _part, the part's name, because it sorts as text:
 // all_10_10_0 sorts before all_2_2_0, though the table stores it after.

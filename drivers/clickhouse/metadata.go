@@ -318,8 +318,7 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 	return names, nil
 }
 
-// getColumnsMetadata returns the metadata of the columns of table tblName in
-// database dbName, from the system.columns catalog table.
+// the system.columns catalog table.
 //
 // For each column, it retrieves:
 //   - name: Column name
@@ -328,12 +327,6 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 //   - default_kind: Type of default (e.g., "DEFAULT", "MATERIALIZED")
 //   - default_expression: Default value expression
 //   - comment: Column comment
-//   - invisible: Whether SELECT * doesn't return the column. That's always
-//     so for an EPHEMERAL column, and for a MATERIALIZED or ALIAS column
-//     unless the session's asterisk_include_materialized_columns or
-//     asterisk_include_alias_columns setting is on. getSetting reads the
-//     setting as it applies to this connection, as it would to a query of the
-//     table.
 //
 // The Kind field is derived from the ClickHouse type using kindFromClickHouseType.
 // The Nullable field is determined using isNullableType, which checks if the
@@ -350,11 +343,7 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			position,
 			default_kind,
 			default_expression,
-			comment,
-			default_kind = 'EPHEMERAL'
-				OR (default_kind = 'MATERIALIZED' AND NOT getSetting('asterisk_include_materialized_columns'))
-				OR (default_kind = 'ALIAS' AND NOT getSetting('asterisk_include_alias_columns'))
-				AS invisible
+			comment
 		FROM system.columns
 		WHERE database = ? AND table = ?
 		ORDER BY position
@@ -371,9 +360,8 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 		var colName, colType string
 		var position int
 		var defaultKind, defaultExpression, comment sql.NullString
-		var invisible bool
 
-		err = rows.Scan(&colName, &colType, &position, &defaultKind, &defaultExpression, &comment, &invisible)
+		err = rows.Scan(&colName, &colType, &position, &defaultKind, &defaultExpression, &comment)
 		if err != nil {
 			return nil, errw(err)
 		}
@@ -389,9 +377,8 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			// reports the declared type directly. If a column is declared as
 			// LowCardinality(Nullable(T)), that's what we get, and the column metadata
 			// should reflect the declared nullability, not the unwrapped form.
-			Nullable:  isNullableType(colType),
-			Comment:   comment.String,
-			Invisible: invisible,
+			Nullable: isNullableType(colType),
+			Comment:  comment.String,
 		}
 
 		// ClickHouse doesn't have traditional primary keys in the SQL sense

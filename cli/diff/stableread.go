@@ -62,8 +62,10 @@ type keyTerm struct {
 }
 
 // stableOrders returns the order_by terms of the stable reads of md1 and md2,
-// the two sides of a positional diff, per sr1 and sr2. A side whose
-// StableRead doesn't set OrderByColumns, or that has no metadata, gets nil.
+// the two sides of a positional diff, per sr1 and sr2. The names of the
+// columns that a read of each table returns, in the order it returns them,
+// are names1 and names2 (see resultColumns). A side whose StableRead doesn't
+// set OrderByColumns, or that has no metadata or no names (nil), gets nil.
 //
 // If only one side is ordered, it's ordered by its own columns (see
 // sideOrder). If both are, both must be read in the same order for their rows
@@ -71,32 +73,32 @@ type keyTerm struct {
 // reads are ordered by every column the diff compares, and each column sorts
 // the same way in both tables. Then two tables that hold the same rows line
 // up, whatever order they store them in.
-func stableOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1, terms2 []orderTerm,
-	sameOrder bool,
-) {
-	ordered1 := sr1.OrderByColumns && md1 != nil
-	ordered2 := sr2.OrderByColumns && md2 != nil
+func stableOrders(md1, md2 *metadata.Table, names1, names2 []string, sr1, sr2 dialect.StableRead,
+) (terms1, terms2 []orderTerm, sameOrder bool) {
+	ordered1 := sr1.OrderByColumns && md1 != nil && names1 != nil
+	ordered2 := sr2.OrderByColumns && md2 != nil && names2 != nil
 
 	switch {
 	case ordered1 && ordered2:
-		return pairedOrders(md1, md2, sr1, sr2)
+		return pairedOrders(md1, md2, names1, names2, sr1, sr2)
 	case ordered1:
-		terms1 = sideOrder(md1, sr1)
+		terms1 = sideOrder(md1, names1, sr1)
 	case ordered2:
-		terms2 = sideOrder(md2, sr2)
+		terms2 = sideOrder(md2, names2, sr2)
 	}
 	return terms1, terms2, false
 }
 
-// sideOrder returns the order_by terms of the stable read of md, when the
-// other side of the diff isn't ordered. The read is ordered by the table's
-// sort order first (see sortPrefix), which makes it cheap on ClickHouse,
-// because each part of a table is stored sorted by its sorting key. Every
-// other column that the diff compares, and that sr can order by (see
-// sortable), follows, in column order. If that leaves out a compared column,
-// the table's stored order comes last (see storedOrder).
-func sideOrder(md *metadata.Table, sr dialect.StableRead) []orderTerm {
-	cols := comparedColumns(md)
+// sideOrder returns the order_by terms of the stable read of md, whose read
+// returns the columns named names, when the other side of the diff isn't
+// ordered. The read is ordered by the table's sort order first (see
+// sortPrefix), which makes it cheap on ClickHouse, because each part of a
+// table is stored sorted by its sorting key. Every other column that the diff
+// compares, and that sr can order by (see sortable), follows, in the order
+// the read returns them. If that leaves out a compared column, the table's
+// stored order comes last (see storedOrder).
+func sideOrder(md *metadata.Table, names []string, sr dialect.StableRead) []orderTerm {
+	cols := comparedColumns(md, names)
 	order := sortPrefix(md, sr, cols)
 	for i, col := range cols {
 		if sortable(sr, col) && !hasPos(order, i) {
@@ -111,12 +113,12 @@ func sideOrder(md *metadata.Table, sr dialect.StableRead) []orderTerm {
 // order for their rows to line up. See stableOrders for sameOrder.
 //
 // The diff compares the two tables' rows column by column, by position: the
-// first column that SELECT * returns from md1 with the first from md2,
-// whatever their names. So the two orders are built from positions among the
-// compared columns (see comparedColumns), and each side orders by its own
-// column at each position. A column renamed in one table is still ordered
-// with its counterpart, and a column isn't ordered with a column of the
-// other table that only shares its name.
+// first column that a read of md1 returns with the first that a read of md2
+// returns, whatever their names. So the two orders are built from positions
+// among the compared columns (see comparedColumns), which names1 and names2
+// name, and each side orders by its own column at each position. A column
+// renamed in one table is still ordered with its counterpart, and a column
+// isn't ordered with a column of the other table that only shares its name.
 //
 // The order starts with the positions that the two tables' sort orders share
 // at their start, in the same direction (see sortPrefix), then every other
@@ -152,10 +154,9 @@ func sideOrder(md *metadata.Table, sr dialect.StableRead) []orderTerm {
 // A column past the last position that both tables have is ordered by after
 // the shared positions. No row of the two tables compares as equal then, but
 // each read still repeats.
-func pairedOrders(md1, md2 *metadata.Table, sr1, sr2 dialect.StableRead) (terms1, terms2 []orderTerm,
-	sameOrder bool,
-) {
-	cols1, cols2 := comparedColumns(md1), comparedColumns(md2)
+func pairedOrders(md1, md2 *metadata.Table, names1, names2 []string, sr1, sr2 dialect.StableRead,
+) (terms1, terms2 []orderTerm, sameOrder bool) {
+	cols1, cols2 := comparedColumns(md1, names1), comparedColumns(md2, names2)
 	n := min(len(cols1), len(cols2))
 
 	// alike[i] reports whether both sides can order by their column at
@@ -223,25 +224,36 @@ func hasPos(order []keyTerm, pos int) bool {
 	return slices.ContainsFunc(order, func(k keyTerm) bool { return k.pos == pos })
 }
 
-// comparedColumns returns the columns of md that SELECT * returns, in column
-// order: those for which metadata.Column.Invisible is false. They are the
-// columns that the diff compares, each with the column at the same index in
-// the other table.
+// comparedColumns returns the columns that the diff compares of the table
+// whose metadata is md: the columns that a read of the table returns, in the
+// order it returns them, which names names (see resultColumns). The diff
+// compares each with the column at the same index in the other table.
 //
-// A column that SELECT * doesn't return, such as a ClickHouse EPHEMERAL
-// column, or a MATERIALIZED or ALIAS column by default, is never ordered by.
-// The diff doesn't need it: rows that tie on every column it compares look
-// the same to it, in any order. Ordering by it would also bring in values
-// the diff can't see, and can fail where SELECT * doesn't: ClickHouse rejects
+// The names come from the database, because md can't give them. A read
+// doesn't return every column: SELECT * leaves out a ClickHouse EPHEMERAL
+// column, and a MATERIALIZED or ALIAS column unless a source setting such as
+// asterisk_include_alias_columns includes it. And it doesn't always return
+// them in the table's column order: ClickHouse returns an ALIAS column that
+// the setting includes after the table's other columns, wherever the table
+// declares it.
+//
+// A column that the read doesn't return is never ordered by. The diff
+// doesn't need it: rows that tie on every column it compares look the same
+// to it, in any order. Ordering by it would also bring in values the diff
+// can't see, and can fail where the read doesn't: ClickHouse rejects
 // ordering by an EPHEMERAL column, which has no value, and computes an ALIAS
 // column, or a MATERIALIZED column that ALTER TABLE added after a part was
 // written, for every row, which fails if the expression does, as toDate does
 // on a string that isn't a date.
-func comparedColumns(md *metadata.Table) []*metadata.Column {
-	cols := make([]*metadata.Column, 0, len(md.Columns))
-	for _, col := range md.Columns {
-		if col != nil && !col.Invisible {
-			cols = append(cols, col)
+//
+// A name that md has no column for, as when the table changed after its
+// metadata was fetched, gets a column with no name and no type, which keeps
+// its position, and which no read is ordered by (see sortable).
+func comparedColumns(md *metadata.Table, names []string) []*metadata.Column {
+	cols := make([]*metadata.Column, len(names))
+	for i, name := range names {
+		if cols[i] = md.Column(name); cols[i] == nil {
+			cols[i] = &metadata.Column{}
 		}
 	}
 	return cols
@@ -268,10 +280,10 @@ func sortTypeOf(sr dialect.StableRead, colType string) string {
 // the rows come back in the order the table stores them. It returns nil if
 // the table has no such columns.
 //
-// The columns aren't ones that SELECT * returns: on ClickHouse they are
-// virtual columns of a MergeTree table. If md has a column of its own with
-// the name of one of them, the name refers to that column instead, and
-// storedOrder returns nil.
+// The columns aren't ones that a read of the table returns: on ClickHouse
+// they are virtual columns of a MergeTree table. If md has a column of its
+// own with the name of one of them, the name refers to that column instead,
+// and storedOrder returns nil.
 func storedOrder(md *metadata.Table, sr dialect.StableRead) []orderTerm {
 	if sr.StoredOrder == nil {
 		return nil
@@ -290,9 +302,9 @@ func storedOrder(md *metadata.Table, sr dialect.StableRead) []orderTerm {
 // md has no sort order. It stops at the first position that is any of:
 //
 //   - An expression, because SLQ order_by takes only columns.
-//   - A column that isn't in cols, which SELECT * doesn't return. The diff
-//     doesn't compare such a column, so the two tables can hold different
-//     values in it for the same compared row, such as a ClickHouse
+//   - A column that isn't in cols, which a read of md doesn't return. The
+//     diff doesn't compare such a column, so the two tables can hold
+//     different values in it for the same compared row, such as a ClickHouse
 //     MATERIALIZED column whose value was set on insert.
 //   - A column that sr can't order by (see sortable).
 //   - A column that an earlier position of the sort order already has.

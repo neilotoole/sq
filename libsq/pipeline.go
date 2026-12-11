@@ -129,9 +129,9 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 	switch {
 	case len(p.qc.TxStmts) > 0:
 		// The TxStmts, any PreExecStmts and PostExecStmts, and the query all
-		// run in one transaction, which is rolled back when execute returns.
-		// If ctx is canceled, such as when sq diff stops early, database/sql
-		// rolls the transaction back itself.
+		// run in one transaction, which is rolled back when execute returns
+		// (see rollbackQueryTx). If ctx is canceled, such as when sq diff
+		// stops early, database/sql rolls the transaction back itself.
 		db, err := p.targetGrip.DB(ctx)
 		if err != nil {
 			return errw(err)
@@ -153,15 +153,13 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 		if err != nil {
 			return errw(err)
 		}
-		defer func() {
-			if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
-				log.Warn("Failed to roll back transaction", lga.Err, rbErr)
-			}
-		}()
+		defer func() { rollbackQueryTx(log, tx, retErr) }()
 
+		// The caller chose the TxStmts, not the user, so an error says which
+		// statement failed, as the error of ExecSQL does.
 		for _, stmt := range slices.Concat(p.qc.TxStmts, p.qc.PreExecStmts) {
 			if _, err = tx.ExecContext(ctx, stmt); err != nil {
-				return errw(err)
+				return errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", p.targetGrip.Source().Handle, stmt)
 			}
 		}
 		conn = tx
@@ -221,6 +219,20 @@ func closeQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
 		return
 	}
 	lg.WarnIfCloseError(log, lgm.CloseConn, conn)
+}
+
+// rollbackQueryTx rolls back tx, the transaction that QuerySQL ran in, unless
+// queryErr contains a *RowsLeakedError. Then the query's rows were left open
+// on tx's connection, and tx.Rollback would block forever, so tx isn't rolled
+// back.
+func rollbackQueryTx(log *slog.Logger, tx *sql.Tx, queryErr error) {
+	if errz.Has[*RowsLeakedError](queryErr) {
+		log.Warn("Not rolling back transaction: query left rows open")
+		return
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		log.Warn("Failed to roll back transaction", lga.Err, err)
+	}
 }
 
 // executeTasks executes any tasks in pipeline.tasks.

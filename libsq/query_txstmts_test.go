@@ -36,6 +36,23 @@ func TestExecSLQ_TxStmts(t *testing.T) {
 		require.Error(t, err, "the temp view must not outlive the transaction")
 	})
 
+	t.Run("stmt_fails", func(t *testing.T) {
+		// The caller chose the statement, so the error says which one failed,
+		// and the query doesn't run.
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+
+		qc := &libsq.QueryContext{
+			Collection: th.NewCollection(sakila.SL3),
+			Grips:      th.Grips(),
+			TxStmts:    []string{`SELECT 1`, `SELECT x FROM sq_no_such_table`},
+		}
+		_, err := execSLQ(th, qc, src.Handle+"."+sakila.TblActor)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "SQL stmt against "+src.Handle+" failed: SELECT x FROM sq_no_such_table: ")
+		require.ErrorContains(t, err, "no such table")
+	})
+
 	t.Run("postgres", func(t *testing.T) {
 		// SET LOCAL lasts until the end of the transaction. If the query ran
 		// outside it, the search_path change wouldn't hide the actor table.

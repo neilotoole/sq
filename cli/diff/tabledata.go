@@ -274,12 +274,25 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// sort exceeds a server limit, the diff fails. Reading the table unordered
 	// instead could pair unrelated rows, and report differences between
 	// identical tables. For the same reason, a side whose read would be sorted,
-	// but that has no metadata to give the order, fails if its table has any
-	// rows (see unsortedReadErr).
+	// but that has no metadata or no result columns to give the order, fails
+	// if its table has any rows (see unsortedReadErr and sortedColumns).
 	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
 	var sorted1, sorted2, sameOrder bool
 	var txStmts1, txStmts2 []string
 	var unsortedErr1, unsortedErr2 error
+
+	// Each query gets its own QueryContext: the query pipeline appends to the
+	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
+	// so sharing one between two concurrent queries is a data race.
+	newQC := func(txStmts []string) *libsq.QueryContext {
+		qc := run.NewQueryContext(cfg.Run, nil)
+		// diff only reads source data; open the source grips read-only so the
+		// pipeline's opens don't take a write lock (e.g. on DuckDB files).
+		qc.AccessMode = driver.ModeReadOnly
+		qc.TxStmts = txStmts
+		return qc
+	}
+
 	if pkColNames == nil {
 		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
 		var mdErr1, mdErr2 error
@@ -303,8 +316,19 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 		unsortedErr1 = unsortedReadErr(td1, sr1, md1, mdErr1)
 		unsortedErr2 = unsortedReadErr(td2, sr2, md2, mdErr2)
+
+		// A sorted read is ordered by the columns that it returns, which only
+		// the database can tell: see resultColumns.
+		var names1, names2 []string
+		if sr1.OrderByColumns && md1 != nil {
+			names1, unsortedErr1 = sortedColumns(ctx, newQC(nil), td1)
+		}
+		if sr2.OrderByColumns && md2 != nil {
+			names2, unsortedErr2 = sortedColumns(ctx, newQC(nil), td2)
+		}
+
 		var terms1, terms2 []orderTerm
-		terms1, terms2, sameOrder = stableOrders(md1, md2, sr1, sr2)
+		terms1, terms2, sameOrder = stableOrders(md1, md2, names1, names2, sr1, sr2)
 		if len(terms1) > 0 {
 			query1, sorted1 = orderedDataQuery(td1, terms1), true
 		}
@@ -345,18 +369,6 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 
 	// Now we'll start two goroutines to execute the DB queries. The resulting
 	// records from the DB queries will be sent to each dbResults.recCh.
-
-	// Each query gets its own QueryContext: the query pipeline appends to the
-	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
-	// so sharing one between the two concurrent queries is a data race.
-	newQC := func(txStmts []string) *libsq.QueryContext {
-		qc := run.NewQueryContext(cfg.Run, nil)
-		// diff only reads source data; open the source grips read-only so the
-		// pipeline's opens don't take a write lock (e.g. on DuckDB files).
-		qc.AccessMode = driver.ModeReadOnly
-		qc.TxStmts = txStmts
-		return qc
-	}
 
 	// We give the DB query goroutines their own context, dbCtx. This is so that
 	// we can explicitly stop the queries using dbCancel(errz.ErrStop) if we reach
@@ -1268,14 +1280,73 @@ func unsortedReadErr(td source.Table, sr dialect.StableRead, md *metadata.Table,
 	return errz.Errorf("read %s in sorted order: no table metadata", td.String())
 }
 
+// sortedColumns returns the names of the columns that the sorted read of td
+// returns (see resultColumns), for the side of a table-data diff that reads
+// td, whose read is sorted by the table's columns. If the names can't be
+// had, the read has no order, as when the table has no metadata (see
+// unsortedReadErr), and sortedColumns returns unsortedErr, the error that the
+// side fails with if td has a row (see readUnsorted).
+//
+// unsortedErr has the message of the error that resultColumns returned, but
+// doesn't wrap it. If it did, an error that says td doesn't exist would mark
+// the side's failure as that of a table that doesn't exist, which the diff
+// treats as a table with no rows (see notFoundAbsent). The read of td is what
+// reports that td doesn't exist.
+func sortedColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) (names []string,
+	unsortedErr error,
+) {
+	names, err := resultColumns(ctx, qc, td)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Diff: could not get the columns of the sorted read",
+			lga.Table, td.String(), lga.Err, err)
+		return nil, errz.Errorf("read %s in sorted order: get result columns: %v", td.String(), err)
+	}
+	return names, nil
+}
+
+// resultColumns returns the names of the columns that a read of td returns,
+// in the order it returns them. Those are the columns that a table-data diff
+// compares, each with the column at the same index in the other table, and
+// so the columns that a sorted read is ordered by (see comparedColumns).
+//
+// The names come from the database, by way of a read of td that returns no
+// rows: its result has the columns of the diff's own read of td, in the same
+// order. The table's metadata can't give them, because which of a table's
+// columns a read returns, and in what order, can depend on the settings of
+// td's source. With no row to return, the database needn't read the table's
+// data: ClickHouse, the one database whose reads are sorted, doesn't.
+func resultColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) ([]string, error) {
+	// The read returns no rows, but stop it if it does, so that it can't
+	// become a read of the whole table.
+	readCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	probe := newRowProbe(stop)
+	err := libsq.ExecSLQ(readCtx, qc, dataQuery(td, nil)+" | .[0:0]", probe)
+	// The query engine closes the probe's record channel before ExecSLQ
+	// returns, so hasRow doesn't block.
+	switch {
+	case probe.hasRow():
+		return nil, errz.Errorf("read of no rows of %s returned a row", td.String())
+	case err != nil:
+		return nil, err
+	}
+
+	names := probe.recMeta.Names()
+	if len(names) == 0 {
+		return nil, errz.Errorf("read of %s returned no columns", td.String())
+	}
+	return names, nil
+}
+
 // readUnsorted is the read of td, for a side of a table-data diff whose read
-// has no order (see unsortedReadErr). The side can't be compared unordered,
-// but a table with no rows needs no order, so readUnsorted runs query, the
-// side's read of td, and stops it at the first row, with unsortedErr as the
-// side's error: it's reported at once, without a full read of td that the
-// diff would only cancel. If the read returns no rows, rs gets the empty
-// result, as from any read. The check for a row is the read itself, run once,
-// so that it finds a row exactly when the read does.
+// has no order (see unsortedReadErr and sortedColumns). The side can't be
+// compared unordered, but a table with no rows needs no order, so
+// readUnsorted runs query, the side's read of td, and stops it at the first
+// row, with unsortedErr as the side's error: it's reported at once, without a
+// full read of td that the diff would only cancel. If the read returns no
+// rows, rs gets the empty result, as from any read. The check for a row is
+// the read itself, run once, so that it finds a row exactly when the read
+// does.
 //
 // If the read fails before its first row, other than because td doesn't
 // exist, the error includes unsortedErr: the read only ran to check for rows,
@@ -1311,10 +1382,10 @@ func readUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, td 
 	}
 }
 
-// rowProbe is the libsq.RecordWriter of readUnsorted. It reports whether its
-// query returned a record, and stops the query, with errz.ErrStop, at the
-// first record. It reads every record it's sent until the query returns, so
-// that the query never blocks on it, but keeps none.
+// rowProbe is the libsq.RecordWriter of readUnsorted and resultColumns. It
+// reports whether its query returned a record, and stops the query, with
+// errz.ErrStop, at the first record. It reads every record it's sent until
+// the query returns, so that the query never blocks on it, but keeps none.
 type rowProbe struct {
 	stop  context.CancelCauseFunc
 	recCh chan record.Record

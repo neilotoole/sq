@@ -139,31 +139,34 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   statement sets its setting with `set_config`, from the setting's row in `pg_settings`
   (`stableReadSetting`), so on a server that doesn't have the setting it does nothing. `SET LOCAL`
   fails there: PostgreSQL 9.5 has no `max_parallel_workers_per_gather`, and with `SET LOCAL` a diff
-  of keyless tables failed on it with `unrecognized configuration parameter`. The settings end with
-  the transaction, so they can't stay on a pooled connection or reach another client behind a pooler
-  such as PgBouncer. A pooler in statement mode rejects the transaction: through PgBouncer with
-  `pool_mode = statement`, the diff fails with `transaction blocks not allowed in statement pooling
-  mode`. The rollback also undoes a write the query makes, such as an audit row inserted by a
-  function that a view calls, which a read outside a transaction keeps. It doesn't undo everything:
-  a sequence that `nextval` advanced stays advanced. The settings cover a sequential scan of a
-  table, not every query. They don't choose the plan: if the planner reads the table another way,
-  the rows come back in that plan's order. With `enable_seqscan` off, for example, a table that has
-  an index on all its columns is read by an index-only scan, in the index's order. A view can still
-  return its rows in a different order each time: a `UNION ALL` over `postgres_fdw` foreign tables
-  on different foreign servers, with `async_capable` set, returns each table's rows as they arrive,
-  and a diff of such a view against itself, with 20,000 rows in each table, reported differences in
-  8 of 8 runs, with or without the settings. The two statements took 0.8 ms together on PostgreSQL
-  18.7, once for each read. Ordering the query instead would cost a full sort of the table before
-  the first row arrives: on 5M rows, an early `--stop` took 1.4 s with an integer first column and
-  about 9 s with a text first column, against 0.2 to 0.5 s unordered.
-- **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except
-  those whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit`
-  and `Geometry`, alone or nested). The columns of the table's sorting key come first, as
-  `sq inspect` reports it in `layout.sort_order`, and the other columns follow in column order.
-  Each part is stored sorted by the sorting key, so ClickHouse merges the sorted parts, and usually
-  sorts only the rows that share a key value. Ordered by the columns in column order instead,
-  unless that order starts with the sorting key, it sorts the whole table before it returns the
-  first row. On a 50M-row table whose sorting key is its second column, an early `--stop` read
+  of keyless tables failed on it with `unrecognized configuration parameter`. The statements read
+  `pg_settings`, which every role can by default. On a server where `SELECT` on `pg_settings` is
+  revoked from `PUBLIC`, the diff fails with `permission denied for view pg_settings`, and the error
+  gives the statement that failed. The settings end with the transaction, so they can't stay on a
+  pooled connection or reach another client behind a pooler such as PgBouncer. A pooler in statement
+  mode rejects the transaction: through PgBouncer with `pool_mode = statement`, the diff fails with
+  `transaction blocks not allowed in statement pooling mode`. The rollback also undoes a write the
+  query makes, such as an audit row inserted by a function that a view calls, which a read outside a
+  transaction keeps. It doesn't undo everything: a sequence that `nextval` advanced stays advanced.
+  The settings cover a sequential scan of a table, not every query. They don't choose the plan: if
+  the planner reads the table another way, the rows come back in that plan's order. With
+  `enable_seqscan` off, for example, a table that has an index on all its columns is read by an
+  index-only scan, in the index's order. A view can still return its rows in a different order each
+  time: a `UNION ALL` over `postgres_fdw` foreign tables on different foreign servers, with
+  `async_capable` set, returns each table's rows as they arrive, and a diff of such a view against
+  itself, with 20,000 rows in each table, reported differences in 8 of 8 runs, with or without the
+  settings. Each read runs the two statements first, and each statement looks up one row of
+  `pg_settings`. Ordering the query instead would cost a full sort of the table before the first row
+  arrives: on 5M rows, an early `--stop` took 1.4 s with an integer first column and about 9 s with
+  a text first column, against 0.2 to 0.5 s unordered.
+- **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except those
+  whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit` and
+  `Geometry`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
+  reports it in `layout.sort_order`, and the other columns follow, in the order the read returns
+  them. Each part is stored sorted by the sorting key, so ClickHouse merges the sorted parts, and
+  usually sorts only the rows that share a key value. Ordered by the columns in column order
+  instead, unless that order starts with the sorting key, it sorts the whole table before it returns
+  the first row. On a 50M-row table whose sorting key is its second column, an early `--stop` read
   about 2.5M rows of each table and used 60 MiB of server memory, against all 50M rows and 1.2 GiB
   ordered by the columns in column order.
   - The sorting key is used up to its first expression, such as `toDate(ts)`, because SLQ's
@@ -176,14 +179,19 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   - Only the columns that `SELECT *` returns, which the diff compares, are ordered by. It doesn't
     return EPHEMERAL columns, and by default doesn't return MATERIALIZED and ALIAS columns; the
     source settings `asterisk_include_materialized_columns` and `asterisk_include_alias_columns`
-    make it return those. The metadata query reads the settings with `getSetting`, and
-    `metadata.Column.Invisible` marks the columns that `SELECT *` doesn't return on that source.
-    The order doesn't need a hidden column: rows that tie on every column the diff compares look
-    the same to the diff, in any order. Ordering by a hidden column would also bring in values the
-    diff can't see, and can fail where `SELECT *` doesn't: ClickHouse rejects an `ORDER BY` on an
-    EPHEMERAL column, which has no value, and computes an ALIAS column, or a MATERIALIZED column
-    that `ALTER TABLE` added after a part was written, for every row, which fails if its expression
-    does, as `toDate(s)` does on a string that isn't a date.
+    make it return those. It doesn't always return the columns in the table's column order, either:
+    an ALIAS column that the setting includes comes after the table's other columns, wherever the
+    table declares it. The table's metadata doesn't say any of that, so the diff asks ClickHouse.
+    Before a sorted read of a table, it runs the read for no rows (`resultColumns`, which adds
+    `LIMIT 0`), and takes the columns, and their order, from the result. With no row to return,
+    ClickHouse doesn't read the table's data: on a 20M-row table, and on a view that aggregates it
+    and a view that sorts it, the query read 0 rows. The order doesn't need a hidden column: rows
+    that tie on every column the diff compares look the same to the diff, in any order. Ordering by
+    a hidden column would also bring in values the diff can't see, and can fail where `SELECT *`
+    doesn't: ClickHouse rejects an `ORDER BY` on an EPHEMERAL column, which has no value, and
+    computes an ALIAS column, or a MATERIALIZED column that `ALTER TABLE` added after a part was
+    written, for every row, which fails if its expression does, as `toDate(s)` does on a string that
+    isn't a date.
   - Both tables must be read in the same order for their rows to line up. The diff compares the two
     tables' columns by position: the first column that `SELECT *` returns from one table with the
     first from the other, whatever their names. So if both are ClickHouse tables, the two orders are
@@ -201,8 +209,10 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     come out in a different order in the two tables wherever the two types order their values
     differently, and do so every time. `StableRead.SortType` says which types sort alike: on
     ClickHouse, a type sorts like the type it wraps in `Nullable` or `LowCardinality`, every integer
-    type sorts like every other, and so does every floating-point type. Any other two types that
-    differ are taken to sort differently.
+    type sorts like every other, and so do every floating-point type and every `Decimal` type,
+    whatever its precision and scale. `Date` sorts like `Date32`, and `DateTime` like `DateTime64`,
+    at any precision and in any time zone. Any other two types that differ are taken to sort
+    differently.
   - If an order leaves out a column that the diff compares, because of its type, the table's stored
     order comes last (`StableRead.StoredOrder`, `storedOrder`). On a table of the MergeTree family,
     that's the virtual columns `_part_index` and `_part_offset`: the row's part, and its place in
@@ -213,18 +223,24 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
     sort of a `String` column doesn't keep tied rows in order, but its sort of a
     `LowCardinality(String)` column does. A 100-row table of a `LowCardinality(String)` column and
     an `Enum8` column, diffed against its `sq --insert` copy, whose columns are both
-    `Nullable(String)`, then showed 126 changed lines in each of 3 runs. The order doesn't use
+    `Nullable(String)`, then showed differences in each of 3 runs. The order doesn't use
     `_part`, the part's name: it sorts as text, so `all_10_10_0` comes before `all_2_2_0`, and the
     order of tied rows would change when parts are merged. If no compared column is left out, the
     stored order isn't added: rows that tie on every compared column look the same to the diff.
     Sorting by the two columns costs memory. On a 20M-row table of four narrow columns, a full read
     ordered from the sorting key took 3.3 to 3.6 s and 335 MiB of server memory without them, and
     3.5 to 5.4 s and 490 MiB with them. Sorted in full, it took 4.5 s and 345 MiB without them, and
-    4.8 s and 680 MiB with them.
+    4.8 s and 680 MiB with them. The read also needs the `SELECT` privilege on the two columns. A
+    user whose grant lists the table's columns, such as `GRANT SELECT(k, v)`, needs `_part_index`
+    and `_part_offset` in the list too. Without them, the diff fails with ClickHouse's access
+    error, which names the missing grant.
   - If that leaves no column that both tables can be ordered by, such as when every column's type
-    differs, both tables are read in their stored order alone. If either table has none, as a view
-    or a `Log` table doesn't, both reads are ordered by the columns whose types differ after all, so
-    that each read still repeats, and two types that differ but do sort alike still line up.
+    differs, both tables are read in their stored order alone. Their rows then line up only if both
+    tables store them in the same order, which a copy written in another order doesn't: a table in
+    3 parts and its `sq --insert` copy, read that way, showed differences in each of 3 runs. If
+    either table has no stored order, as a view or a `Log` table doesn't, both reads are ordered by
+    the columns whose types differ after all, so that each read still repeats, and two types that
+    differ but do sort alike still line up.
   - A table with no column to order by, and no stored order, is read as it is: for example, a view
     whose only column is a `Variant`. The diff doesn't fail for want of an order. sq can't read a
     `Variant` value yet, though, so the diff of such a view fails at its first row with a scan
@@ -272,15 +288,14 @@ sort puts the rows between its old and new places out of step. If either sort le
 note is the same as on any other driver.
 
 A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
-has no order to read its table in. Its read runs unsorted, and is stopped at its first row
-(`readUnsorted`): if there is one, the side fails, as when the sort itself fails, and the error is
-reported as that side's query error, at once. If the read returns no rows, it's the side's result,
-as from any read. The read is the check for a row, run once, so that the two can't disagree, as
-they could for a view that returns rows at random, or under a source setting such as ClickHouse's
-`offset`. If the read fails before its first row, the error includes the metadata error, which
-names the table. A table that doesn't exist needs no order either, so its diff goes on. That covers
-a missing ClickHouse table, whose metadata fetch fails with `sql: no rows in result set`
-([#1752](https://github.com/neilotoole/sq/issues/1752)). When the fetch of the pair fails, the
+or whose read for no rows fails (`sortedColumns`), has no order to read its table in. Its read runs
+unsorted, and is stopped at its first row (`readUnsorted`): if there is one, the side fails, as
+when the sort itself fails, and the error is reported as that side's query error, at once. If the
+read returns no rows, it's the side's result, as from any read. The read is the check for a row,
+run once, so that the two can't disagree, as they could for a view that returns rows at random, or
+under a source setting such as ClickHouse's `offset`. If the read fails before its first row, the
+error includes the error that left the side without an order, which names the table. A table that
+doesn't exist needs no order either, so its diff goes on. When the fetch of the pair fails, the
 metadata of each sorted side is fetched on its own, so that the error names the side that failed,
 and the other side is still sorted.
 

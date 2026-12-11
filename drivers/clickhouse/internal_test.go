@@ -697,8 +697,26 @@ func TestSortType(t *testing.T) {
 		{colType: "Array(Nullable(UInt64))", want: "Array(Int)"},
 		{colType: "Map(LowCardinality(String), Nullable(Float64))", want: "Map(String, Float)"},
 		{colType: "Tuple(a Nullable(Int16), b String)", want: "Tuple(a Int, b String)"},
-		{colType: "Decimal(10, 2)", want: "Decimal(10, 2)"},
-		{colType: "DateTime64(3, 'UTC')", want: "DateTime64(3, 'UTC')"},
+		// A Decimal sorts by numeric value, whatever its precision and scale.
+		{colType: "Decimal(10, 2)", want: "Decimal"},
+		{colType: "Decimal(76, 20)", want: "Decimal"},
+		{colType: "Array(Nullable(Decimal(9, 2)))", want: "Array(Decimal)"},
+		// A date-and-time type sorts by point in time, whatever its
+		// precision and time zone.
+		{colType: "DateTime", want: "DateTime"},
+		{colType: "DateTime('Asia/Tokyo')", want: "DateTime"},
+		{colType: "DateTime64(3)", want: "DateTime"},
+		{colType: "DateTime64(3, 'UTC')", want: "DateTime"},
+		{colType: "Nullable(DateTime64(6, 'UTC'))", want: "DateTime"},
+		{colType: "Map(String, DateTime64(3, 'UTC'))", want: "Map(String, DateTime)"},
+		{colType: "Tuple(a DateTime64(3, 'UTC'), b UInt8)", want: "Tuple(a DateTime, b Int)"},
+		// A parenthesis in a quoted argument doesn't end the arguments.
+		{colType: "Tuple(a DateTime64(3, 'a)b'), b UInt8)", want: "Tuple(a DateTime, b Int)"},
+		{colType: "DateTime64(3, 'UTC'", want: "DateTime"},
+		{colType: "Date", want: "Date"},
+		{colType: "Date32", want: "Date"},
+		// A Tuple field named for one of the types has no arguments.
+		{colType: "Tuple(Decimal UInt8, DateTime String)", want: "Tuple(Decimal Int, DateTime String)"},
 		{colType: "UUID", want: "UUID"},
 		// Labels stay as they are, even one that names a wrapper or a type.
 		{colType: "Enum8('b' = 1, 'a' = 2)", want: "Enum8('b' = 1, 'a' = 2)"},
@@ -727,6 +745,34 @@ func TestSortType(t *testing.T) {
 	require.NotEqual(t, sortType("Enum8('b' = 1, 'a' = 2)"), sortType("String"))
 	require.NotEqual(t, sortType("UUID"), sortType("String"))
 	require.NotEqual(t, sortType("Int64"), sortType("Float64"))
+	require.NotEqual(t, sortType("Int64"), sortType("Decimal(18, 0)"))
+	require.NotEqual(t, sortType("Date"), sortType("DateTime"))
+	// A FixedString pads its values, and a Time isn't a date.
+	require.NotEqual(t, sortType("FixedString(2)"), sortType("FixedString(3)"))
+	require.NotEqual(t, sortType("Time"), sortType("DateTime"))
+}
+
+func TestParenEnd(t *testing.T) {
+	testCases := []struct {
+		s    string
+		i    int
+		want int
+	}{
+		{s: "(3)", i: 0, want: 3},
+		{s: "DateTime64(3, 'UTC') x", i: 10, want: 20},
+		{s: "(a(b)c)d", i: 0, want: 7},
+		{s: "(a(b)c)d", i: 2, want: 5},
+		{s: "(')', `)`)x", i: 0, want: 10},
+		{s: `('\')')x`, i: 0, want: 7},
+		{s: "(3", i: 0, want: 2},
+		{s: "('3)", i: 0, want: 4},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.s, func(t *testing.T) {
+			require.Equal(t, tc.want, parenEnd(tc.s, tc.i))
+		})
+	}
 }
 
 // TestStoredOrder verifies that storedOrder returns the columns that give a
