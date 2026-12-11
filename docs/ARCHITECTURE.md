@@ -674,8 +674,8 @@ A few fields are set by only a few drivers. They are easy to miss when adding a 
   implements `driver.ExecErrClassifierProvider`; without one, a failure after submission is
   unconfirmed). A failed write isn't rolled back, so its error says what was written:
   `insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been
-  created by this command]: <cause>`. ClickHouse uses its own batch inserter, which counts
-  acknowledged rows only.
+  created by this command]: <cause>`. ClickHouse uses its own batch inserter, which counts a
+  failed send as unconfirmed unless the server rejected it.
 - **`MaxBatchValues`** is a count of values. **Databricks** also caps the combined size of a
   statement's parameters, so its driver implements `driver.BatchByteLimiter`, which
   `DefaultNewBatchInsert` honors by splitting a batch early.

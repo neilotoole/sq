@@ -39,7 +39,8 @@ type BatchInsert struct {
 	acked *atomic.Int64
 
 	// unconfirmed is the row count of a batch whose Exec failed with
-	// ExecErrUnconfirmed.
+	// ExecErrUnconfirmed. For a BatchInsert from NewBatchInsert, it is the
+	// counter set by WithUnconfirmed.
 	unconfirmed *atomic.Int64
 
 	// inFlight is true while a batch's Exec runs.
@@ -76,11 +77,20 @@ func (bi *BatchInsert) Acknowledged() int64 {
 // Unconfirmed returns the number of rows in the batch whose Exec failed in
 // a way that the driver classified as ExecErrUnconfirmed (see
 // ExecErrClassifier): its rows may or may not have been written. It is 0 if
-// no batch failed that way, and always 0 with full transactions or for a
-// BatchInsert from NewBatchInsert. For the final value, invoke it after
-// ErrCh is closed.
+// no batch failed that way, and always 0 with full transactions. For a
+// BatchInsert from NewBatchInsert, it is the counter set by WithUnconfirmed,
+// or else 0. For the final value, invoke it after ErrCh is closed.
 func (bi *BatchInsert) Unconfirmed() int64 {
 	return bi.unconfirmed.Load()
+}
+
+// WithUnconfirmed sets the counter that Unconfirmed reports to unconfirmed,
+// and returns bi. It is for a BatchInsert from NewBatchInsert, whose
+// goroutine stores in unconfirmed the row count of a batch whose outcome is
+// unknown, such as one whose send failed after its rows went out.
+func (bi *BatchInsert) WithUnconfirmed(unconfirmed *atomic.Int64) *BatchInsert {
+	bi.unconfirmed = unconfirmed
+	return bi
 }
 
 // InFlight reports whether a batch's Exec is running. It is always false
@@ -121,7 +131,8 @@ func (bi *BatchInsert) Munge(rec []any) error {
 // goroutine, and returns a ready-to-use BatchInsert.
 //
 // The returned BatchInsert doesn't see the goroutine's batches, so its
-// Acknowledged method reports written, Unconfirmed is always 0, InFlight is
+// Acknowledged method reports written, Unconfirmed is 0 unless the
+// goroutine reports through a counter set by WithUnconfirmed, InFlight is
 // always false, and Cancel is a no-op.
 //
 // See also: DefaultNewBatchInsert, SQLDriver.NewBatchInsert.

@@ -550,7 +550,9 @@ func TestDBWriter_TxFull_Unchanged(t *testing.T) {
 // with the column's zero value.
 //
 // The error states the rows written. ClickHouse's native batch inserter
-// doesn't classify a failed Send, so it reports no unconfirmed rows. rqlite
+// counts a failed Send as unconfirmed unless the server rejected the batch
+// with an exception, as it does for a CHECK violation, so it reports no
+// unconfirmed rows. rqlite
 // uses the default batch inserter with the default classifier, which counts
 // the failed batch, whose statement was submitted, as unconfirmed.
 func TestDBWriter_NoOpPartialFailure(t *testing.T) {
