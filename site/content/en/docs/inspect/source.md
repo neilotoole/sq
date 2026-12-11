@@ -227,20 +227,22 @@ The source's tables and views. Each entry has the same fields as the output of
 #### `db_properties` {#source-db_properties}
 
 Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
-that [`--dbprops`](/docs/inspect#database-properties) prints, and what it holds depends on the
-database: Postgres reports its server settings, hundreds of them, while ClickHouse reports just two
-values:
+that [`--dbprops`](/docs/inspect#database-properties) prints.
 
 ```shell
-$ sq inspect @sakila_ch --yaml --overview --verbose
+$ sq inspect @sakila_pg --yaml --overview --verbose
 ```
 
+<!-- dprint-ignore -->
 ```yaml
 # ...
-size: 852892
+size: 17184447
 db_properties:
-  database: sakila
-  version: 26.11.5.8
+  DateStyle: ISO, MDY
+  IntervalStyle: postgres
+  TimeZone: UTC
+  allow_alter_system: true
+  # ...
 ```
 
 ## Overview
