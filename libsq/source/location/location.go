@@ -126,8 +126,10 @@ func WithPassword(loc, passw string) (string, error) {
 
 // outlineSchemeRx matches a plausible URL scheme, such as "postgres" or
 // "jdbc:databricks". Outline keeps the scheme of a URL that doesn't
-// parse only if it matches.
-var outlineSchemeRx = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.:-]*$`)
+// parse only if it matches. Only a "jdbc:" prefix may contain a colon:
+// any other colon before "://" may separate a username and password, as
+// in "alice:pw://host".
+var outlineSchemeRx = regexp.MustCompile(`^(?i:jdbc:)?[A-Za-z][A-Za-z0-9+.-]*$`)
 
 // outlinePlaceholderRx matches a location that is a single whole
 // placeholder, such as "${env:PG_DSN}" or "${file:///run/secrets/pg.dsn}".

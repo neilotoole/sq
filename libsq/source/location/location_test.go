@@ -902,6 +902,13 @@ func TestOutline(t *testing.T) {
 			loc:  "jdbc:databricks://host:443/default;UID=token;PWD=" + secret,
 			want: "jdbc:databricks://" + location.OutlineHidden,
 		},
+		{
+			// Only "jdbc:" may precede the scheme: anything else before
+			// "://" that contains a colon may be "user:password".
+			loc:  "alice:" + secret + "://host/db",
+			want: location.OutlineHidden,
+		},
+		{loc: "postgres:alice:" + secret + "://host/db", want: location.OutlineHidden},
 		{loc: "token:" + secret + "@host:443/sql/1.0/warehouses/w", want: location.OutlineHidden},
 		{loc: "alice:" + secret + "@tcp(localhost:3306)/db", want: location.OutlineHidden},
 		{loc: "alice:" + secret, want: location.OutlineHidden},
