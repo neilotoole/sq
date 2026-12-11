@@ -388,16 +388,55 @@ func TestDestColsFromDescribe(t *testing.T) {
 	require.Len(t, cols, 1)
 }
 
-func TestNullabilityFromJSON(t *testing.T) {
-	const js = `{"table_name":"p","columns":[{"name":"a","type":{"name":"int"},"nullable":false},` +
+func TestParseDescribeJSON(t *testing.T) {
+	const js = `{"table_name":"p","provider":"delta","columns":[{"name":"a","type":{"name":"int"},"nullable":false},` +
 		`{"name":"b","type":{"name":"decimal","precision":5,"scale":2},"nullable":true},` +
 		`{"name":"c","type":{"name":"struct","fields":[{"name":"x","type":{"name":"int"},"nullable":false}]}}]}`
-	got, err := nullabilityFromJSON(js)
+	nullable, provider, err := parseDescribeJSON(js)
 	require.NoError(t, err)
-	require.Equal(t, map[string]bool{"a": false, "b": true}, got, "c has no nullable field")
+	require.Equal(t, map[string]bool{"a": false, "b": true}, nullable, "c has no nullable field")
+	require.Equal(t, "delta", provider)
 
-	_, err = nullabilityFromJSON("not json")
+	// A view has no provider.
+	_, provider, err = parseDescribeJSON(`{"table_name":"v","type":"VIEW","columns":[]}`)
+	require.NoError(t, err)
+	require.Empty(t, provider)
+
+	_, _, err = parseDescribeJSON("not json")
 	require.Error(t, err)
+}
+
+// TestBatchDriver_ExecErrClassifier checks that a batch insert reports a
+// failed statement as rejected only when the destination is a Delta table,
+// whose failed write commits nothing. For any other table, or one whose
+// format is unknown, such a failure is unconfirmed.
+func TestBatchDriver_ExecErrClassifier(t *testing.T) {
+	rejected := &fakeExecError{msg: failedStateMsg, sqlState: "23502"}
+	bind := newBindError("c", "BINARY", "x")
+	lost := errz.New("connection reset")
+
+	testCases := []struct {
+		name  string
+		err   error
+		delta bool
+		want  driver.ExecErrClass
+	}{
+		{"delta_rejected", rejected, true, driver.ExecErrRejected},
+		{"other_rejected", rejected, false, driver.ExecErrUnconfirmed},
+		{"delta_bind", bind, true, driver.ExecErrLocal},
+		{"other_bind", bind, false, driver.ExecErrLocal},
+		{"delta_lost", lost, true, driver.ExecErrUnconfirmed},
+		{"other_lost", lost, false, driver.ExecErrUnconfirmed},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &batchDriver{driveri: &driveri{}, delta: tc.delta}
+			classify := b.ExecErrClassifier()
+			require.Equal(t, tc.want, classify(tc.err, true))
+			require.Equal(t, driver.ExecErrLocal, classify(tc.err, false))
+		})
+	}
 }
 
 // TestBatchDriver checks the contract of the SQLDriver that a batch insert

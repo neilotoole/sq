@@ -94,41 +94,43 @@ func decimalSize(fullType string) (precision, scale int) {
 }
 
 // destColumns returns the columns of the table tbl of the current schema,
-// in order. The types come from DESCRIBE TABLE, which works in every
-// catalog. The nullability comes from DESCRIBE TABLE EXTENDED ... AS JSON:
-// if that fails, other than for ctx being done, or its output can't be
-// parsed, the nullability is unknown. The server enforces NOT NULL anyway.
-func destColumns(ctx context.Context, db sqlz.DB, tbl string) ([]destCol, error) {
+// in order, and whether tbl is a Delta table. The types come from DESCRIBE
+// TABLE, which works in every catalog. The nullability and the table's
+// format come from DESCRIBE TABLE EXTENDED ... AS JSON: if that fails, other
+// than for ctx being done, or its output can't be parsed, the nullability
+// is unknown and the table isn't known to be Delta. The server enforces NOT
+// NULL anyway.
+func destColumns(ctx context.Context, db sqlz.DB, tbl string) (cols []destCol, delta bool, err error) {
 	tblQuoted := stringz.BacktickQuote(tbl)
 	pairs, err := queryPairs(ctx, db, "DESCRIBE TABLE "+tblQuoted)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	cols := destColsFromDescribe(ctx, pairs)
+	cols = destColsFromDescribe(ctx, pairs)
 	if len(cols) == 0 {
-		return nil, errz.Errorf("databricks: table {%s} has no columns", tbl)
+		return nil, false, errz.Errorf("databricks: table {%s} has no columns", tbl)
 	}
 
 	log := lg.FromContext(ctx)
 	js, err := queryString(ctx, db, "DESCRIBE TABLE EXTENDED "+tblQuoted+" AS JSON")
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, errz.Err(ctxErr)
+			return nil, false, errz.Err(ctxErr)
 		}
 		log.Debug("Databricks: destination column nullability unknown", lga.Table, tbl, lga.Err, err)
-		return cols, nil
+		return cols, false, nil
 	}
-	nullable, err := nullabilityFromJSON(js)
+	nullable, provider, err := parseDescribeJSON(js)
 	if err != nil {
 		log.Warn("Databricks: destination column nullability unknown", lga.Table, tbl, lga.Err, err)
-		return cols, nil
+		return cols, false, nil
 	}
 	for i := range cols {
 		if n, ok := nullable[cols[i].Name]; ok {
 			cols[i].Nullable, cols[i].HasNullable = n, true
 		}
 	}
-	return cols, nil
+	return cols, strings.EqualFold(provider, "delta"), nil
 }
 
 // destColsFromDescribe returns the columns that the DESCRIBE TABLE result
@@ -147,28 +149,31 @@ func destColsFromDescribe(ctx context.Context, pairs [][2]string) []destCol {
 	return cols
 }
 
-// nullabilityFromJSON returns the nullability of each top-level column, by
-// name, in the output js of DESCRIBE TABLE EXTENDED ... AS JSON. A column
-// without a nullable field is omitted.
-func nullabilityFromJSON(js string) (map[string]bool, error) {
+// parseDescribeJSON returns the nullability of each top-level column, by
+// name, and the table's provider (its format, such as "delta"), from the
+// output js of DESCRIBE TABLE EXTENDED ... AS JSON. A column without a
+// nullable field is omitted. The provider is empty if js has none, as for a
+// view.
+func parseDescribeJSON(js string) (nullable map[string]bool, provider string, err error) {
 	type column struct {
 		Nullable *bool  `json:"nullable"`
 		Name     string `json:"name"`
 	}
 	var doc struct {
-		Columns []column `json:"columns"`
+		Provider string   `json:"provider"`
+		Columns  []column `json:"columns"`
 	}
-	if err := json.Unmarshal([]byte(js), &doc); err != nil {
-		return nil, errz.Wrap(err, "databricks: parse DESCRIBE TABLE AS JSON")
+	if err = json.Unmarshal([]byte(js), &doc); err != nil {
+		return nil, "", errz.Wrap(err, "databricks: parse DESCRIBE TABLE AS JSON")
 	}
 
-	nullable := make(map[string]bool, len(doc.Columns))
+	nullable = make(map[string]bool, len(doc.Columns))
 	for _, col := range doc.Columns {
 		if col.Nullable != nil {
 			nullable[col.Name] = *col.Nullable
 		}
 	}
-	return nullable, nil
+	return nullable, doc.Provider, nil
 }
 
 // selectDestCols returns the columns of all named by names, in the order of
@@ -596,7 +601,7 @@ func prepareCols(ctx context.Context, db sqlz.DB, tbl string, colNames []string)
 	if len(colNames) == 0 {
 		return nil, nil, errz.Errorf("databricks: table {%s}: no columns to write", tbl)
 	}
-	all, err := destColumns(ctx, db, tbl)
+	all, _, err := destColumns(ctx, db, tbl)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -646,6 +651,25 @@ type batchDriver struct {
 	// first PrepareInsertStmt call returns before its goroutine starts, and
 	// later calls don't set plan, so ParamSize reads it without a lock.
 	plan bindPlan
+
+	// delta is true if the destination table is known to be a Delta table.
+	// It is set with all, and so, like plan, before the batch inserter's
+	// goroutine starts.
+	delta bool
+}
+
+// ExecErrClassifier implements driver.ExecErrClassifierProvider. It is the
+// driver's classifyExecErr, except that a failed statement is rejected only
+// if the destination is a Delta table, whose failed write commits nothing.
+// For any other table, or one whose format is unknown, it is unconfirmed.
+func (b *batchDriver) ExecErrClassifier() driver.ExecErrClassifier {
+	return func(err error, submitted bool) driver.ExecErrClass {
+		class := classifyExecErr(err, submitted)
+		if class == driver.ExecErrRejected && !b.delta {
+			return driver.ExecErrUnconfirmed
+		}
+		return class
+	}
 }
 
 // MaxBatchParamBytes implements driver.BatchByteLimiter.
@@ -687,11 +711,11 @@ func (b *batchDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl
 		return nil, errz.Errorf("databricks: table {%s}: no columns to write", destTbl)
 	}
 	if b.all == nil {
-		all, err := destColumns(ctx, db, destTbl)
+		all, delta, err := destColumns(ctx, db, destTbl)
 		if err != nil {
 			return nil, err
 		}
-		b.all = all
+		b.all, b.delta = all, delta
 	}
 	cols, plan, err := resolveCols(b.all, destColNames)
 	if err != nil {
@@ -762,8 +786,10 @@ var failedStateText = dbsqlerr.ErrUnexpectedOperationState("ERROR_STATE")
 // which runs before the statement executes), is driver.ExecErrLocal. A
 // statement that the server failed, which databricks-sql-go reports as an
 // execution error with a SQLSTATE for a statement in the ERROR_STATE, is
-// driver.ExecErrRejected: a failed Delta write commits nothing. Any other
-// failure, including a cancellation, is driver.ExecErrUnconfirmed.
+// driver.ExecErrRejected. Any other failure, including a cancellation, is
+// driver.ExecErrUnconfirmed. A batch insert narrows it (see
+// batchDriver.ExecErrClassifier): a failed write commits nothing only on a
+// Delta table.
 func classifyExecErr(err error, submitted bool) driver.ExecErrClass {
 	if !submitted || isBindError(err) {
 		return driver.ExecErrLocal

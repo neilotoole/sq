@@ -205,7 +205,8 @@ count
 The error can say two more things:
 
 - `N rows in an unconfirmed batch`: `sq` sent a batch, but didn't learn whether the warehouse
-  wrote it, for example because the connection failed. Those rows may or may not be in the table.
+  wrote it, for example because the connection failed, or because the batch failed on a table that
+  isn't a Delta table. Those rows may or may not be in the table.
 - `the table may have been created by this command`: `--insert` created the destination table,
   which stays, with whatever rows were written.
 

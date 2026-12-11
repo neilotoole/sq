@@ -376,7 +376,7 @@ unhex('00ff') AS c_bytes FROM range(1003)`,
 	require.NoError(t, err)
 	require.Equal(t, int64(1003), countRows(t, ctx, db, "auto"))
 
-	cols, err := databricks.DestColumns(ctx, db, "auto")
+	cols, _, err := databricks.DestColumns(ctx, db, "auto")
 	require.NoError(t, dbxfixture.Redact(err))
 	got := map[string]string{}
 	for _, col := range cols {

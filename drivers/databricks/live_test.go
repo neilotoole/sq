@@ -326,7 +326,8 @@ func TestLive_SQLCTEInsert(t *testing.T) {
 // TestLive_DestColumns checks the destination metadata of a table created
 // just before: each column's full type, kind, DECIMAL precision and scale,
 // and nullability. The table name is matched case-insensitively. A STRING
-// column with a collation is text, on the write and read sides.
+// column with a collation is text, on the write and read sides. A managed
+// table is reported as Delta, and an Iceberg table isn't.
 func TestLive_DestColumns(t *testing.T) {
 	th, grip, db := scratchGrip(t)
 	const create = "CREATE TABLE dest (c_tinyint TINYINT, c_smallint SMALLINT, c_int INT NOT NULL, " +
@@ -336,8 +337,9 @@ func TestLive_DestColumns(t *testing.T) {
 	_, err := db.ExecContext(th.Context, create)
 	require.NoError(t, dbxfixture.Redact(err))
 
-	cols, err := databricks.DestColumns(th.Context, db, "DEST")
+	cols, delta, err := databricks.DestColumns(th.Context, db, "DEST")
 	require.NoError(t, dbxfixture.Redact(err))
+	require.True(t, delta, "a managed table is a Delta table")
 
 	col := func(name, fullType string, knd kind.Kind) databricks.DestCol {
 		return databricks.DestCol{Name: name, FullType: fullType, Kind: knd, Nullable: true, HasNullable: true}
@@ -374,6 +376,13 @@ func TestLive_DestColumns(t *testing.T) {
 	require.Equal(t, kind.Text, coll.Kind)
 	require.Equal(t, "string", coll.BaseType)
 	require.Equal(t, "string collate UTF8_LCASE", coll.ColumnType)
+
+	// An Iceberg table isn't Delta.
+	_, err = db.ExecContext(th.Context, "CREATE TABLE ice (c INT) USING ICEBERG")
+	require.NoError(t, dbxfixture.Redact(err))
+	_, delta, err = databricks.DestColumns(th.Context, db, "ice")
+	require.NoError(t, dbxfixture.Redact(err))
+	require.False(t, delta, "an Iceberg table isn't a Delta table")
 }
 
 // TestLive_PrepareInsertStmt checks that values written through
