@@ -1,8 +1,9 @@
 {{- /*
-  Lists the pages of the current page's section: the section page itself, then its
-  regular pages by weight. A section opts in with section_nav: true in its _index.md,
-  where section_nav_index sets the label for the section page (default "Overview").
-  The heading is the section's title, and each page is labeled by its linkTitle.
+  Lists the pages of the current page's section as a tree: the section page, with its
+  regular pages nested under it by weight. A section opts in with section_nav: true in
+  its _index.md, where section_nav_index sets the label for the section page (default
+  "Overview"). The heading is the section's title, and each child page is labeled by
+  its linkTitle. The current page is plain text, not a link.
 
   Call with (dict "page" . "variant" "desktop") for the right-hand column, or
   (dict "page" . "variant" "mobile") for the collapsible box above the content on
@@ -11,15 +12,18 @@
 {{ $page := .page -}}
 {{ $sec := $page.CurrentSection -}}
 {{ if $sec.Params.section_nav -}}
-  {{ $links := slice (dict "page" $sec "label" ($sec.Params.section_nav_index | default "Overview")) -}}
+  {{- /* $item formats an entry as a link, $current as plain text for the current page. */ -}}
+  {{ $item := `<a href="%s">%s</a>` -}}
+  {{ $current := `<span class="active" aria-current="page">%s</span>` -}}
+  {{ $label := $sec.Params.section_nav_index | default "Overview" | htmlEscape -}}
+  {{ $parent := cond (eq $sec.RelPermalink $page.RelPermalink) (printf $current $label) (printf $item $sec.RelPermalink $label) -}}
+  {{ $children := "" -}}
   {{ range $sec.RegularPages.ByWeight -}}
-    {{ $links = $links | append (dict "page" . "label" .LinkTitle) -}}
+    {{ $l := .LinkTitle | htmlEscape -}}
+    {{ $entry := cond (eq .RelPermalink $page.RelPermalink) (printf $current $l) (printf $item .RelPermalink $l) -}}
+    {{ $children = printf "%s<li>%s</li>" $children $entry -}}
   {{ end -}}
-  {{ $list := "" -}}
-  {{ range $links -}}
-    {{ $active := eq .page.RelPermalink $page.RelPermalink -}}
-    {{ $list = printf `%s<li><a href="%s"%s>%s</a></li>` $list .page.RelPermalink (cond $active ` class="active" aria-current="page"` "") (.label | htmlEscape) -}}
-  {{ end -}}
+  {{ $list := printf "<li>%s<ul>%s</ul></li>" $parent $children -}}
   {{ if eq .variant "mobile" -}}
   <div class="section-nav d-xl-none mb-2">
     <button class="btn btn-outline-primary btn-sm doks-toc-toggle collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#sectionNav" aria-controls="sectionNav" aria-expanded="false" aria-label="Toggle {{ $sec.Title }} pages">

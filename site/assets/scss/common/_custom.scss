@@ -501,12 +501,21 @@ main > ul > li {
   padding-bottom: 4px;
 }
 
-// Section nav (layouts/partials/sidebar/section-nav.html): mark the current page.
-.section-nav a.active {
+// Section nav (layouts/partials/sidebar/section-nav.html). The list matches the
+// "On this page" TOC: no bullets, flush left. The current page is plain text.
+.section-nav ul {
+  padding-left: 0;
+  list-style: none;
+}
+
+.section-nav span.active {
+  display: block;
+  padding: 0.125rem 0;
+  font-size: $font-size-base * 0.9375;
   color: $link-color;
   font-weight: 500;
 }
 
-[data-dark-mode] .section-nav a.active {
+[data-dark-mode] .section-nav span.active {
   color: $link-color-dark;
 }
