@@ -1027,6 +1027,40 @@ func TestSLQ_DuckDB_DoesNotModifyMtime(t *testing.T) {
 		"DuckDB file mtime must not change after sq slq")
 }
 
+// TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored verifies that a catalog in
+// the source's config doesn't make --src.schema fail on a driver without
+// catalogs (SQLite): SLQ ignores the catalog there, so the validation skips it.
+//
+// See: https://github.com/neilotoole/sq/issues/1777.
+func TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored(t *testing.T) {
+	for _, catalog := range []string{"other", "default"} {
+		t.Run(catalog, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			src.Handle = "@sl3_cat"
+			src.Catalog = catalog
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "main", "--json")
+			require.NoError(t, err)
+			require.Contains(t, tr.Out.String(), "actor_id")
+		})
+	}
+
+	// The schema is still validated when the catalog check is skipped.
+	t.Run("missing_schema", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		src.Handle = "@sl3_cat"
+		src.Catalog = "other"
+
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "does_not_exist", "--json")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "schema {does_not_exist} doesn't exist or not referenceable")
+	})
+}
+
 // TestSLQ_DuckDB_SrcSchema_DoesNotModifyMtime verifies that --src.schema's
 // catalog/schema validation (which pre-opens the source via Grips.Open)
 // happens under the read-only context, not the implicit RW. Without the

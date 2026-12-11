@@ -159,6 +159,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
+  without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
+  "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
+  ignore the config catalog on those drivers, so the flag now skips the catalog check there.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
@@ -2378,6 +2382,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
+[#1777]: https://github.com/neilotoole/sq/issues/1777
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
