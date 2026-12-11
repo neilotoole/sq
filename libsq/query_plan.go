@@ -643,13 +643,22 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 				chunks[projChunk].add(seg, kind)
 			default:
 				// The grouping applies here: with the aggregate projection
-				// after it, if there is one.
-				if cur.narrowed() {
+				// after it, if there is one. That projection would replace
+				// the chunk's, which gives the chunk's order_by its column,
+				// as z in
+				//
+				//	.x, .y:z, .l | order_by(.z) | group_by(.l) | .l, count:z
+				//
+				// So the two read the order_by's SELECT as a subquery, as
+				// the projection does without a group_by before it: see
+				// accepts.
+				groups := nextProjectionAggregates(segs, i)
+				if cur.narrowed() || (groups && cur.readsSubquery && cur.orderBound) {
 					cur = newPlanChunk(chunks)
 					chunks = append(chunks, cur)
 				}
 				cur.add(seg, kind)
-				if nextProjectionAggregates(segs, i) {
+				if groups {
 					groupChunk = len(chunks) - 1
 				}
 			}

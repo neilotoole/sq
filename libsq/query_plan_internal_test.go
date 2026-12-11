@@ -598,6 +598,61 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// As above, where the later projection aggregates, and its
+			// group_by is written before it: the two read the order_by's
+			// SELECT as a subquery.
+			name: "unique-alias-order-by-alias-group-by-aggregate-reuses-alias",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .x) | group_by(.l) | .l, count:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.x,.y:z,.l | order_by(.z-,.x)`,
+				`group_by(.l) | .l,count:z | .[0:3]`,
+			},
+		},
+		{
+			// As above, with the group_by written after its projection.
+			name: "unique-alias-order-by-alias-aggregate-reuses-alias-group-by",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .x) | .l, count:z | group_by(.l) | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.x,.y:z,.l | order_by(.z-,.x)`,
+				`.l,count:z | group_by(.l) | .[0:3]`,
+			},
+		},
+		{
+			// The order_by sorts on a column of the subquery, which has the
+			// same meaning with or without the projection before it: the
+			// group_by and its projection apply with the order_by, as they
+			// always did.
+			name: "unique-projection-order-by-col-group-by-aggregate",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.l-) | group_by(.l) | .l, count:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.x,.y:z,.l | order_by(.l-) | group_by(.l) | .l,count:z | .[0:3]`,
+			},
+		},
+		{
+			// No aggregate projection follows the group_by, so no projection
+			// replaces the one that gives the order_by its column: the
+			// group_by applies at its position.
+			name: "unique-alias-order-by-alias-group-by",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-) | group_by(.z) | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.x,.y:z,.l | order_by(.z-) | group_by(.z) | .[0:3]`,
+			},
+		},
+		{
+			// The segments before a unique or row range combine into one
+			// SELECT, as they always have: the aggregate projection replaces
+			// the one before it.
+			name: "alias-order-by-alias-group-by-aggregate-reuses-alias",
+			in:   `@sakila | .actor | .first_name:z, .last_name:l | order_by(.z-) | group_by(.l) | .l, count:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .first_name:z,.last_name:l | order_by(.z-) | group_by(.l) | .l,count:z | .[0:3]`,
+			},
+		},
+		{
 			// A column that the projection selects under its own name has
 			// the same meaning with or without the projection, so the later
 			// projection replaces it, as it always did.
