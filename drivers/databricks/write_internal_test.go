@@ -317,6 +317,38 @@ func TestMungeFunc(t *testing.T) {
 	require.Contains(t, err.Error(), "insert record has 1 vals but dest table t has 6 cols")
 }
 
+// TestMungeFunc_Binary checks that an empty value for a BINARY column stays
+// empty, to be written as empty bytes, while an empty value for another
+// non-text column, such as an INT, is still NULL.
+func TestMungeFunc_Binary(t *testing.T) {
+	ctx := context.Background()
+	munge := mungeFunc("t", destMeta([]destCol{
+		newDestCol(ctx, "bin", "binary"),
+		newDestCol(ctx, "bin2", "binary"),
+		newDestCol(ctx, "i", "int"),
+	}))
+
+	empty := ""
+	rec := record.Record{"", &empty, ""}
+	require.NoError(t, munge(rec))
+	require.Equal(t, "", rec[0], `"" kept for a BINARY column`)
+	require.Equal(t, &empty, rec[1], `*"" kept for a BINARY column`)
+	require.Nil(t, rec[2], `"" to nil for an INT column`)
+
+	rec = record.Record{[]byte{}, nil, nil}
+	require.NoError(t, munge(rec))
+	require.Equal(t, []byte{}, rec[0])
+	require.Nil(t, rec[1], "nil stays nil")
+
+	// The bind plan writes the empty value as empty bytes: unhex('').
+	plan, err := planFor([]destCol{newDestCol(ctx, "bin", "binary")})
+	require.NoError(t, err)
+	got, err := plan.convert([]any{""})
+	require.NoError(t, err)
+	require.Equal(t, []any{""}, got)
+	require.Equal(t, "unhex(?)", plan[0].placeholder)
+}
+
 // failedStateMsg is the text of an execution error for a statement that
 // ended in the ERROR_STATE.
 var failedStateMsg = "databricks: execution error: failed to execute query: " +

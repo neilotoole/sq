@@ -748,9 +748,10 @@ func newStmtExecFunc(stmt *sql.Stmt, conv func([]any) ([]any, error)) driver.Stm
 // mungeFunc returns the InsertMungeFunc for destMeta, the columns of
 // destTbl. It is driver.DefaultInsertMungeFunc without the zero value for
 // NULL: it checks the record's length, and sets an empty string for a column
-// whose kind isn't kind.Text to nil (as CSV represents NULL), but a nil value
-// stays nil, even for a NOT NULL column, whose NOT NULL violation is the
-// server's error.
+// whose kind is neither kind.Text nor kind.Bytes to nil (as CSV represents
+// NULL), but a nil value stays nil, even for a NOT NULL column, whose NOT
+// NULL violation is the server's error. An empty string for a BINARY column
+// is written as empty bytes.
 func mungeFunc(destTbl string, destMeta record.Meta) driver.InsertMungeFunc {
 	return func(rec record.Record) error {
 		if len(rec) != len(destMeta) {
@@ -759,7 +760,7 @@ func mungeFunc(destTbl string, destMeta record.Meta) driver.InsertMungeFunc {
 		}
 
 		for i := range rec {
-			if destMeta[i].Kind() == kind.Text {
+			if k := destMeta[i].Kind(); k == kind.Text || k == kind.Bytes {
 				continue
 			}
 			switch val := rec[i].(type) {

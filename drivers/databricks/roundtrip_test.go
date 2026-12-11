@@ -254,6 +254,29 @@ func TestRoundTrip_DecimalOverflow(t *testing.T) {
 	require.Zero(t, countRows(t, ctx, db, "dec_ovf"))
 }
 
+// TestRoundTrip_EmptyBinary checks that --insert of an empty string into a
+// BINARY column writes empty bytes, not NULL, while an empty string into an
+// INT column is still NULL.
+func TestRoundTrip_EmptyBinary(t *testing.T) {
+	th, src, db := rtScratch(t)
+	ctx := th.Context
+	execAll(t, ctx, db, "CREATE TABLE eb (id INT, b BINARY, i INT)")
+
+	_, err := rtExec(t, ctx, []string{
+		"sql", "--src", src.Handle, "--insert=" + src.Handle + ".eb", "SELECT 1 AS id, '' AS b, '' AS i",
+	}, *src)
+	require.NoError(t, err)
+
+	var bNull, iNull bool
+	var bLen int64
+	err = db.QueryRowContext(ctx, "SELECT b IS NULL, coalesce(length(b), -1), i IS NULL FROM eb").
+		Scan(&bNull, &bLen, &iNull)
+	require.NoError(t, dbxfixture.Redact(err))
+	require.False(t, bNull, "an empty string is empty bytes in a BINARY column")
+	require.Zero(t, bLen)
+	require.True(t, iNull, "an empty string is NULL in an INT column")
+}
+
 // TestRoundTrip_ComplexRefused checks that --insert into an ARRAY<INT>
 // column fails before submission, naming the column and its type.
 func TestRoundTrip_ComplexRefused(t *testing.T) {

@@ -289,7 +289,7 @@ the feature, but adding a `TIMESTAMP_NTZ` column to a table without the feature 
   [time zone](#time-zone), without an offset.
 - **NULL** is written as NULL. `sq` never replaces it with a zero value, so a NULL in a `NOT NULL`
   column fails with the warehouse's error, which names the column. An empty string is written as
-  NULL to a column that isn't text.
+  NULL to a column that isn't text or `BINARY`, and as empty bytes to a `BINARY` column.
 
 A write into an `ARRAY` column is refused:
 
