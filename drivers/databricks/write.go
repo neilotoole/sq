@@ -430,8 +430,8 @@ func stringConv(v any) (any, error) {
 
 // decimalConv returns the conversion for DECIMAL column col of type typ,
 // with precision and scale: a number as its exact string, checked to fit
-// typ. A string that isn't a number goes as is, for the server's CAST to
-// reject.
+// typ. A string that isn't a number goes as is, for the server's CAST, which
+// rejects it, or gives NULL if ansi_mode is off.
 func decimalConv(col, typ string, precision, scale int) func(any) (any, error) {
 	return func(v any) (any, error) {
 		var (

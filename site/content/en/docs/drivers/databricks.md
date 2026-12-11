@@ -327,7 +327,8 @@ error, never a silent NULL. That's also the warehouse default.
 
 To turn it off, set the [`driver.databricks.ansi-mode`](/docs/config#driverdatabricksansi-mode)
 option to `false`, for one source, all sources, or one command, or add `ansi_mode=false` to the
-location. If the option is set, it overrides the location. With `ansi_mode` off, the warehouse
+location. If the option is set, it overrides the location. With `sq sql --insert`, set it on the
+destination source instead (`sq config set --src`). With `ansi_mode` off, the warehouse
 returns NULL for an invalid cast, and lets an integer overflow wrap around, in a query or an
 `--insert`:
 

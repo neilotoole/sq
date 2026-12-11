@@ -134,8 +134,9 @@ func buildDSN(loc, catalog, schema string, o options.Options) (string, error) {
 // ansiMode returns the ansi_mode session setting for a location with query
 // values q and options o. An OptAnsiMode set in o, at any level, wins over
 // the location's ansi_mode parameter, which wins over the default, true. A
-// null value, as from a hand-edited config, counts as not set. The location's
-// value is already validated as a boolean.
+// null value in o, as from a hand-edited config, counts as not set. o is
+// already merged, so a null at one level hides a value set at a lower level.
+// The location's value is already validated as a boolean.
 func ansiMode(q url.Values, o options.Options) bool {
 	if OptAnsiMode.IsSet(o) && o[OptAnsiMode.Key()] != nil {
 		return OptAnsiMode.Get(o)
