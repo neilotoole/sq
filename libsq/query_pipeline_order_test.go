@@ -1315,7 +1315,8 @@ func (p *orderPipeline) renameKey(proj int, k pipeCol) {
 // include that name. Right after a unique of a table's rows, whose columns
 // aren't known, that name could be a column: the order_by sorts the unique's
 // rows, the groups have no order, and a row range or rownum() that follows
-// them is an error.
+// them is an error. After a projection that follows that unique, that's so
+// only where the group_by follows the aggregate projection.
 func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) bool {
 	if p.hasOrder || p.hasRange {
 		return false
@@ -1356,9 +1357,10 @@ func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) boo
 		o = orders[2+rng.IntN(2)]
 	}
 
-	// The order_by joins the SELECT of the unique before it: n isn't known
-	// not to be a column of that SELECT's table.
-	lost := o.alias && p.readsUnknown()
+	// n isn't known not to be a column of the rows of the unique that the
+	// order_by's SELECT reads.
+	unknown := o.alias && p.readsUnknown()
+	sharesProj := p.projSinceNarrow
 
 	// The aggregate projection may omit the group key that the order_by
 	// sorts on: the groups are still sorted on it.
@@ -1392,11 +1394,21 @@ func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) boo
 	if g.havingSLQ != "" {
 		groupBy = append(groupBy, g.havingSLQ)
 	}
-	if proj == projKey && !aggAsKey && rng.IntN(2) == 0 {
+	projFirst := proj == projKey && !aggAsKey && rng.IntN(2) == 0
+	if projFirst {
 		p.segs = append(append(p.segs, projSLQ), groupBy...)
 	} else {
 		p.segs = append(append(p.segs, groupBy...), projSLQ)
 	}
+
+	// The order_by joins the SELECT of the unique, or shares that of a
+	// projection after it. In the unique's SELECT, it sorts the unique's
+	// rows, which the grouping reads as a subquery. In the projection's, the
+	// aggregate projection that follows the order_by would give n to the
+	// aggregate, so it reads the order_by's SELECT as a subquery too, unless
+	// its group_by precedes it: the two then share the order_by's SELECT, as
+	// they always have, and the order_by sorts on the aggregate.
+	lost := unknown && (projFirst || !sharesProj)
 
 	g.grouped()
 	p.hasOrder = true
