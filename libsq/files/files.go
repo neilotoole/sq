@@ -169,7 +169,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		}
 		var total int
 		if total, err = stdinStream.Total(ctx); err != nil {
-			return 0, err
+			return 0, errz.Err(err)
 		}
 		return int64(total), nil
 
@@ -179,11 +179,11 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 			return size, err
 		}
 
-		// This process is downloading src, or has done so:
+		// There's a download stream of src:
 		// block until the download completes.
 		var total int
 		if total, err = dlStream.Total(ctx); err != nil {
-			return 0, err
+			return 0, errz.Err(err)
 		}
 		return int64(total), nil
 
@@ -198,9 +198,9 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 }
 
 // downloadFilesize finds the size of the download of src, a remote source.
-// It returns the size of the download on disk, or else dlStream, if this
-// process has downloaded src through a stream, or is doing so: the size is
-// then the stream's total. See statDownload, which takes each look.
+// It returns the size of the download on disk, or else dlStream, a download
+// stream of src that fs has on record, whose total is then the size. See
+// downloadOnRecord for which of the two it is.
 //
 // Unless this process holds src's download lock, a download in another
 // process may be putting a new file in place, which takes two renames, with
@@ -210,13 +210,28 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 // of src in another process to complete, for as long as the lock timeout,
 // when the size of the download on disk is there to be had.
 //
-// Each look takes fs.mu, but fs.mu isn't held during the wait for the lock,
-// which would hold up everything else that takes fs.mu.
+// If the file isn't there with the lock held either, no other process was
+// putting it in place, but fs may be: a download that fs started after its
+// record was consulted. The lock doesn't keep that out, being a
+// process-level lock. So downloadFilesize consults the record again, and
+// returns the stream of such a download.
+//
+// The caller mustn't hold fs.mu, which downloadFilesize takes only to
+// consult the record. It doesn't hold fs.mu while it waits for the download
+// lock, which would hold up everything else that takes fs.mu. Nor does it
+// hold the download lock while it waits for fs.mu: maybeStartDownload holds
+// fs.mu while it waits for the download lock of another source, and the
+// process that holds that lock may be waiting for this one.
 func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size int64,
 	dlStream *streamcache.Stream, err error,
 ) {
-	if size, dlStream, err = fs.statDownload(src); !errors.Is(err, os.ErrNotExist) {
-		return size, dlStream, err
+	dlFile, dlStream, err := fs.downloadOnRecord(src)
+	if err != nil || dlStream != nil {
+		return 0, dlStream, err
+	}
+
+	if size, err = ioz.Filesize(dlFile); !errors.Is(err, os.ErrNotExist) {
+		return size, nil, err
 	}
 
 	unlock, errLock := fs.DownloadLockAcquire(ctx, src)
@@ -235,70 +250,53 @@ func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size
 		// ingest cache disabled, which holds it for the whole ingest,
 		// and may long since have put the file in place: look once more
 		// before giving up.
-		if size, dlStream, err = fs.statDownload(src); err == nil {
-			return size, dlStream, nil
+		if size, err = ioz.Filesize(dlFile); err == nil {
+			return size, nil, nil
 		}
 		return 0, nil, errLock
 	}
-	defer unlock()
+	size, err = ioz.Filesize(dlFile)
+	unlock()
+	if !errors.Is(err, os.ErrNotExist) {
+		return size, nil, err
+	}
 
-	// This look takes fs.mu with the download lock held, while
-	// maybeStartDownload takes the two the other way round. That can't
-	// deadlock: the download lock is a process-level lock, which
-	// maybeStartDownload gets at once when this process already holds it.
-	return fs.statDownload(src)
+	// The file isn't there, and no other process was putting it in place:
+	// see whether fs has started a download of src in the meantime.
+	if _, dlStream, _ = fs.downloadOnRecord(src); dlStream != nil {
+		return 0, dlStream, nil
+	}
+	return 0, nil, err
 }
 
-// statDownload looks once for the download of src, a remote source. If this
-// process has a download stream of src on record, it returns that stream.
-// Otherwise it returns the size of the download on disk: the file that this
-// process has on record as downloaded, or failing that, the file where a
-// download of src in another process goes. If that file isn't there, the
-// error matches os.ErrNotExist.
-//
-// The record and the disk are consulted under a single hold of fs.mu. This
-// process replaces a download on disk only in maybeStartDownload, which its
-// caller invokes with fs.mu held, or as a stream is read that
-// maybeStartDownload put on record before fs.mu was released. So with no
-// stream on record, the look can't land between the two renames of a
-// download in this process, which a wait for the download lock wouldn't
-// outlast: this process holds the lock while it downloads.
-func (fs *Files) statDownload(src *source.Source) (size int64, dlStream *streamcache.Stream, err error) {
+// downloadOnRecord consults fs's record of downloads for src, a remote
+// source. It returns the path of the file that fs has on record as
+// downloaded. Failing that, it returns the download stream of src that fs
+// has on record. Failing that, it returns the path of the file where a
+// download of src in another process goes. A file whose path is returned
+// isn't guaranteed to exist.
+func (fs *Files) downloadOnRecord(src *source.Source) (dlFile string, dlStream *streamcache.Stream, err error) {
+	// First check if the file is already downloaded and in File's list
+	// of downloaded files. If it's not, check if there's a download stream.
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	// First check if the file is already downloaded
-	// and in File's list of downloaded files.
 	dlFile, ok := fs.downloadedFiles[src.Handle]
 	if !ok {
-		// It's not in the list of downloaded files, so
-		// check if there's a download stream.
-		if dlStream, ok = fs.streams[src.Handle]; ok {
-			return 0, dlStream, nil
-		}
-
-		// Finally, we turn to the download on disk. This process has neither
-		// downloaded src, nor started a download of it: it may be reading
-		// src's ingest cache, which another process wrote, having checked it
-		// against that process's download (see CachedBackingSourceOnDisk).
-		// The downloader can't be asked for the file: it only knows of its
-		// cache once it has been asked for the download.
-		if _, dlFile, err = fs.downloadPaths(src); err != nil {
-			return 0, nil, err
-		}
+		dlStream = fs.streams[src.Handle]
+	}
+	fs.mu.Unlock()
+	if ok || dlStream != nil {
+		return dlFile, dlStream, nil
 	}
 
-	if downloadStatHook != nil {
-		downloadStatHook()
-	}
-	size, err = ioz.Filesize(dlFile)
-	return size, nil, err
+	// Finally, we turn to the download on disk. This process has neither
+	// downloaded src, nor started a download of it: it may be reading
+	// src's ingest cache, which another process wrote, having checked it
+	// against that process's download (see CachedBackingSourceOnDisk).
+	// The downloader can't be asked for the file: it only knows of its
+	// cache once it has been asked for the download.
+	_, dlFile, err = fs.downloadPaths(src)
+	return dlFile, nil, err
 }
-
-// downloadStatHook, if non-nil, is called by statDownload just before it
-// looks for a download on disk. Tests use it to check that fs.mu is held for
-// the look; it is always nil otherwise.
-var downloadStatHook func()
 
 // AddStdin copies f to fs's cache: the stdin data in f
 // is later accessible via Files.NewReader(src) where src.Handle
