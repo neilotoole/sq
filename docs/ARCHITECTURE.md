@@ -573,8 +573,8 @@ type Dialect struct {
     Joins []jointype.Type
 
     // StableRead describes how to read all of a table's rows in an order
-    // that repeats from one read to the next. The zero value means a plain
-    // read of the table is already stable.
+    // that repeats from one read to the next. The zero value means that
+    // the table is read as is, with a plain read.
     StableRead StableRead
 
     // MaxBatchValues is the maximum number of values in a batch insert.
@@ -614,6 +614,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
 ```

@@ -71,8 +71,8 @@ type Dialect struct {
 	Joins []jointype.Type
 
 	// StableRead describes how to read all of a table's rows in an order that
-	// repeats from one read to the next. The zero value means that a plain read
-	// of the table is already stable on this database. See [StableRead].
+	// repeats from one read to the next. The zero value means that the table
+	// is read as is, with a plain read. See [StableRead].
 	StableRead StableRead
 
 	// MaxBatchValues is the maximum number of values in a batch insert.
@@ -117,7 +117,10 @@ type Dialect struct {
 // earlier scan stopped (synchronize_seqscans), or scan it in parallel, and
 // ClickHouse reads a table's parts in parallel. See [sq#1598].
 //
-// The zero value means a plain read of the table is already stable.
+// The zero value means that the table is read as is, with a plain read. On
+// most databases that read repeats, but the zero value doesn't promise it:
+// DuckDB, for example, returns a table's rows in an order that changes from
+// read to read when its preserve_insertion_order setting is off.
 //
 // [sq#1598]: https://github.com/neilotoole/sq/issues/1598
 type StableRead struct {

@@ -122,9 +122,9 @@ func sideOrder(md *metadata.Table, names []string, sr dialect.StableRead) []orde
 //
 // The order starts with the positions that the two tables' sort orders share
 // at their start, in the same direction (see sortPrefix), then every other
-// position, in the order the reads return the columns. Two tables with
-// different sort orders share none, and are ordered by all their columns, in
-// that order.
+// position that can be ordered by (see below), in the order the reads return
+// the columns. Two tables whose sort orders differ at their first position
+// share none, and are ordered by those other positions alone.
 //
 // A position is ordered by only if both sides can order by their column
 // there (see sortable), and both columns sort the same values in the same
@@ -238,9 +238,10 @@ func hasPos(order []keyTerm, pos int) bool {
 // the setting includes after the table's ordinary columns, wherever the table
 // declares it.
 //
-// A column that the read doesn't return is never ordered by. The diff
-// doesn't need it: rows that tie on every column it compares look the same
-// to it, in any order. Ordering by it would also bring in values the diff
+// A column of the table that the read doesn't return is never ordered by.
+// (The columns of a table's stored order aren't the table's own columns: see
+// storedOrder.) The diff doesn't need it: rows that tie on every column it
+// compares look the same to it, in any order. Ordering by it would also bring in values the diff
 // can't see, and can fail where the read doesn't: ClickHouse rejects
 // ordering by an EPHEMERAL column, which has no value, and computes an ALIAS
 // column, or a MATERIALIZED column that ALTER TABLE added after a part was

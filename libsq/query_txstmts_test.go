@@ -38,7 +38,8 @@ func TestExecSLQ_TxStmts(t *testing.T) {
 
 	t.Run("stmt_fails", func(t *testing.T) {
 		// The caller chose the statement, so the error says which one failed,
-		// and the query doesn't run: the sink of its records is never opened.
+		// and the query's result never reaches the caller: the sink of its
+		// records is never opened.
 		th := testh.New(t)
 		src := th.Source(sakila.SL3)
 
@@ -53,7 +54,7 @@ func TestExecSLQ_TxStmts(t *testing.T) {
 		require.Error(t, err)
 		require.ErrorContains(t, err, "SQL stmt against "+src.Handle+" failed: SELECT x FROM sq_no_such_table: ")
 		require.ErrorContains(t, err, "no such table")
-		require.Nil(t, sink.RecMeta, "the query must not run after a statement fails")
+		require.Nil(t, sink.RecMeta, "the sink must not be opened after a statement fails")
 	})
 
 	t.Run("postgres", func(t *testing.T) {
