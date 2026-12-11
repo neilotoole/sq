@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -537,11 +538,13 @@ func (h *Helper) DBXWritable() {
 func dbxNotWritable(src *source.Source, ensured string) string {
 	catalog := src.Catalog
 	if catalog == "" {
-		cfg, err := dbxfixture.ParseLocation(src.Location)
+		// Not dbxfixture.ParseLocation, which refuses a run catalog in the
+		// location. The url.Parse error isn't shown: it holds the location.
+		u, err := url.Parse(src.Location)
 		if err != nil {
-			return fmt.Sprintf("source %s: can't determine its catalog: %v", sakila.DBX, err)
+			return fmt.Sprintf("source %s: invalid location", sakila.DBX)
 		}
-		catalog = cfg.Catalog
+		catalog = u.Query().Get("catalog")
 	}
 
 	switch {

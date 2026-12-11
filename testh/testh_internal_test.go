@@ -347,3 +347,42 @@ func TestHelper_WritesSkipReadOnly(t *testing.T) {
 
 	requireHelpersSkip(t, writeHelpers(), roSrc, "is read-only")
 }
+
+// TestDBXNotWritable verifies the catalog check behind Helper.DBXWritable:
+// a write may go ahead only when sakila.DBX connects to the run catalog that
+// the fixture built, whether the location or the source's own catalog names
+// it.
+func TestDBXNotWritable(t *testing.T) {
+	const location = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
+	const pinned, run, otherRun = "sq_test_pinned", "sq_test_run_5515c87b_445019570", "sq_test_run_b2"
+
+	testCases := []struct {
+		name                   string
+		locCatalog, srcCatalog string
+		wantMsg                string // Empty if the write may go ahead.
+	}{
+		{name: "location_run", locCatalog: run},
+		{name: "source_run", locCatalog: pinned, srcCatalog: run},
+		{name: "location_pinned", locCatalog: pinned, wantMsg: "{" + pinned + "}, which isn't a run catalog"},
+		{name: "source_pinned", locCatalog: run, srcCatalog: pinned, wantMsg: "which isn't a run catalog"},
+		{name: "source_other_run", locCatalog: run, srcCatalog: otherRun, wantMsg: "not the run catalog"},
+		{name: "no_catalog", wantMsg: "{}, which isn't a run catalog"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			loc := location
+			if tc.locCatalog != "" {
+				loc += "?catalog=" + tc.locCatalog
+			}
+			src := &source.Source{Handle: sakila.DBX, Type: drivertype.Databricks, Location: loc, Catalog: tc.srcCatalog}
+			got := dbxNotWritable(src, run)
+			if tc.wantMsg == "" {
+				require.Empty(t, got)
+				return
+			}
+			require.Contains(t, got, tc.wantMsg)
+			require.NotContains(t, got, "fake", "the message must not echo the location")
+		})
+	}
+}
