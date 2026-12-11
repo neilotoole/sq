@@ -245,7 +245,9 @@ Every docs page shows the right-hand "On this page" TOC, so the layout is the sa
 page to page. Set `toc: true` in the front matter of a new page, even a short one such as a
 command page whose only heading is "Reference". Don't set `toc: false`.
 
-Section pages (`_index.md`) render through `layouts/docs/list.html`, which has no TOC.
+Section pages (`_index.md`) render through `layouts/docs/list.html`, which shows the TOC only
+when the page sets `toc: true`. Set it on any section page with headings, such as
+`/docs/drivers`.
 
 ### Asciinema Terminal Recordings
 
