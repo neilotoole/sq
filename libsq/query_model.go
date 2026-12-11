@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/langz"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 // queryModel is a model of an SLQ query built from the AST.
@@ -799,6 +800,10 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	if qm.Joins, err = insp.FindJoins(); err != nil {
 		return nil, err
 	}
+	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
+		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
+	}
+
 	// A query that reads from a subquery has no table of its own: its leftmost
 	// table is the one that the innermost subquery reads from.
 	leftTbl := qm.sourceTable()
@@ -811,10 +816,6 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 		if err = specifyTableFully(qc, join.Table()); err != nil {
 			return nil, err
 		}
-	}
-
-	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
-		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
 	}
 
 	if qm.Range, err = insp.FindRowRangeNode(); err != nil {
@@ -918,7 +919,17 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 
 		tfq := tbl.Table()
 		if src.Catalog != "" {
-			tfq.Catalog = src.Catalog
+			// Only some drivers (e.g. Postgres) can qualify a table name
+			// with a catalog. On the others (e.g. MySQL, Oracle) the
+			// catalog would render as part of the name, and the query
+			// would fail or read the wrong table, so it's dropped.
+			drvr, err := qc.Grips.DriverFor(src.Type)
+			if err != nil {
+				return err
+			}
+			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok && sqlDrvr.Dialect().Catalog {
+				tfq.Catalog = src.Catalog
+			}
 		}
 		if src.Schema != "" {
 			tfq.Schema = src.Schema

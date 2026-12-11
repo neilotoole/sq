@@ -1627,8 +1627,8 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 			}
 
 			// A catalog override without a schema override. A query names
-			// the table as catalog.table, which is a schema and table on a
-			// driver without catalogs.
+			// the table as catalog.table on a driver with catalogs, and
+			// leaves the catalog out on a driver without them.
 			catalog := current
 			if grip.SQLDriver().Dialect().Catalog {
 				catalog, err = grip.SQLDriver().CurrentCatalog(th.Context, db)
@@ -1721,6 +1721,48 @@ func TestSQLDriver_TableMetadata_SchemaOverrideFound(t *testing.T) {
 	md, err := th.Open(src).TableMetadata(th.Context, "one")
 	require.NoError(t, err)
 	require.Equal(t, "system.one", md.FQName)
+}
+
+// TestConfirmNotExist_catalogUnsupported verifies that ConfirmNotExist
+// leaves the source's catalog out of the table name on a driver whose SQL
+// can't qualify a name with a catalog, as a query against the source does.
+// See #1748.
+func TestConfirmNotExist_catalogUnsupported(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.SL3).Clone()
+	src.Catalog = "fake_catalog"
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
+	err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+	require.Error(t, err)
+	require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+	require.Contains(t, err.Error(), "can be queried")
+}
+
+// TestSQLDriver_TableMetadata_CatalogIgnored verifies that, on ClickHouse,
+// whose SQL can't qualify a table name with a catalog, TableMetadata and a
+// query agree that a table outside the source's database doesn't exist, when
+// the source's catalog names that database. See #1748.
+func TestSQLDriver_TableMetadata_CatalogIgnored(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_catalog"
+	src.Catalog = "system"
+	th.Add(src)
+
+	// "one" is in ClickHouse's system database, not the sakila database.
+	_, err := th.Open(src).TableMetadata(th.Context, "one")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+	_, err = th.QuerySLQ(src.Handle+".one", nil)
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 }
 
 func TestMungeColNames(t *testing.T) {
