@@ -297,7 +297,9 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 // name is none of them, nor a result column of qm. It's the error that
 // rendering qm's ORDER BY returns.
 func (qm *queryModel) checkOrderNames() error {
-	if qm.OrderBy == nil || qm.Inner == nil {
+	if qm.OrderBy == nil || qm.Inner == nil || qm.orderFromInner {
+		// An ordering that moved out of the subquery names the columns of
+		// the query that its order_by is written in, which had them.
 		return nil
 	}
 

@@ -3087,6 +3087,16 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The ordering moves out of each subquery that selects its column,
+			// under whatever name: x, then z, w and v. The last unique doesn't
+			// select it, so its rows have no order. The order_by's column x is
+			// a column of the SELECT that the order_by is written in: it isn't
+			// looked up in the later ones, which don't have that name.
+			name:         "unique-order-by-renamed-thrice-then-dropped",
+			in:           `@sakila | .actor | .actor_id:x, .first_name:y | unique | order_by(.x-) | .[0:3] | .x:z, .y | unique | .z:w, .y | unique | .w:v, .y | unique | .y | unique`,
+			wantRecCount: 3,
+		},
+		{
 			// A column that the order_by names twice.
 			name:    "unique-order-by-repeated-col",
 			in:      `@sakila | .actor | .actor_id:x, .first_name:y | unique | order_by(.x-, .x) | .[0:3]`,
