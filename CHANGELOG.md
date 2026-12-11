@@ -53,8 +53,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#698]: A failed `--insert` into ClickHouse or rqlite, which have no real transactions, now says
   how many rows were written before the failure, as
   `insert into <table>: N rows written: <cause>`. Neither database rolls those rows back, and the
-  error didn't mention them before. On rqlite, the rows of the failed batch are reported as
-  `in an unconfirmed batch`, since `sq` can't tell whether the server wrote them. When the
+  error didn't mention them before. When `sq` can't tell whether the server wrote the failed batch,
+  its rows are reported as `in an unconfirmed batch`: on rqlite always, and on ClickHouse when the
+  send fails without an error from the server. When the
   `--insert` created the destination table, the error also says that the table may have been
   created by this command.
 - ☢️ [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
