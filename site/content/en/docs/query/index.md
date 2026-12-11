@@ -973,7 +973,7 @@ count
 
 ```shell
 # Take the first five actors, then filter those five.
-$ sq '.actor | .[0:5] | where(.actor_id > 3)'
+$ sq '.actor | order_by(.actor_id) | .[0:5] | where(.actor_id > 3)'
 actor_id  first_name  last_name     last_update
 4         JENNIFER    DAVIS         2006-02-15T04:34:33Z
 5         JOHNNY      LOLLOBRIGIDA  2006-02-15T04:34:33Z
@@ -982,7 +982,7 @@ actor_id  first_name  last_name     last_update
 Swap the last two segments, and the query filters the table before it takes five rows:
 
 ```shell
-$ sq '.actor | where(.actor_id > 3) | .[0:5]'
+$ sq '.actor | order_by(.actor_id) | where(.actor_id > 3) | .[0:5]'
 actor_id  first_name  last_name     last_update
 4         JENNIFER    DAVIS         2006-02-15T04:34:33Z
 5         JOHNNY      LOLLOBRIGIDA  2006-02-15T04:34:33Z
@@ -1004,7 +1004,7 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 ```
 
 ```sql
-SELECT * FROM (SELECT * FROM "actor" LIMIT 5 OFFSET 0) "actor" WHERE "actor"."actor_id" > 3
+SELECT * FROM (SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 5 OFFSET 0) "actor" WHERE "actor"."actor_id" > 3 ORDER BY "actor"."actor_id"
 ```
 
 Segments that SQL applies in the order written anyway share a `SELECT`. An `order_by`
@@ -1058,7 +1058,7 @@ A row range takes its rows in the order of the [`order_by`](#order_by) before it
 the segments after the range keep that order:
 
 ```shell
-$ sq '.actor | .first_name, .last_name | unique | order_by(.first_name-) | .[0:3] | .last_name'
+$ sq '.actor | .first_name, .last_name | unique | order_by(.first_name-, .last_name) | .[0:3] | .last_name'
 last_name
 CAGE
 HOFFMAN
@@ -1095,10 +1095,10 @@ actor_id
 ```
 
 A name that only the columns define, such as an aggregate's [alias](#column-aliases),
-is that result column wherever the `order_by` is written:
+is that result column, though the `order_by` is written first:
 
 ```shell
-$ sq '.payment | order_by(.n-) | .customer_id, count:n | group_by(.customer_id) | .[0:3]'
+$ sq '.payment | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | .[0:3]'
 customer_id  n
 148          46
 526          45

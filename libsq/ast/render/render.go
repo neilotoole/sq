@@ -123,6 +123,12 @@ type SubqueryCols struct {
 	// the column, in the projection's order.
 	SourceCols map[string][]string
 
+	// TblCols maps a table-qualified selector of the subquery's projection,
+	// "tbl.col", to the names of the subquery's columns that it selects, in
+	// the projection's order: more than one, if the projection selects the
+	// table's column more than once.
+	TblCols map[string][]string
+
 	// Inner describes the columns of the subquery that this subquery reads
 	// from, if those columns are known. A selector that names a table inside
 	// Inner, such as ".actor.first_name", is then traced through it: to
@@ -149,9 +155,9 @@ type SubqueryCols struct {
 	RowNumOrder string
 
 	// SelectsJoin is true if the subquery selects all the columns of a join.
-	// Then a selector of a table other than LeftTable can't be resolved: it
-	// would refer to the left table's column of the same name, if there's
-	// one.
+	// Then a selector of a table that it joins can't be resolved: it would
+	// refer to the left table's column of the same name, if there's one. A
+	// selector of LeftTable can, or of a table inside Inner.
 	SelectsJoin bool
 
 	// PreferAliases, if true, resolves an unqualified selector that names
@@ -189,27 +195,37 @@ type SubqueryCols struct {
 // but to the outer query's result column col, or to a joined table's
 // column: see SubqueryCols.Aliases and SubqueryCols.Joined.
 func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, outer bool, err error) {
+	name, outer, _, err = sc.traceCol(sel, tbl, col)
+	return name, outer, err
+}
+
+// traceCol implements resolveCol. If it traced the selector through
+// sc.Inner, it also returns ins: the names of Inner's columns that hold the
+// selector's column (see holders). It's nil otherwise. A caller that needs
+// those names takes them from here: tracing through Inner a second time, at
+// each level, would double the work with every level of nesting.
+func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, outer bool, ins []string, err error) {
 	if tbl == "" && sc.PreferAliases {
 		if _, ok := sc.Aliases[col]; ok {
-			return col, true, nil
+			return col, true, nil, nil
 		}
 	}
 
-	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable {
-		return "", false, errz.Errorf(
+	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable && !sc.TracesInner(tbl) {
+		return "", false, nil, errz.Errorf(
 			"invalid query: column {%s} is ambiguous: the subquery selects all columns of a join",
 			sel.Text(),
 		)
 	}
 
 	if sc.Cols == nil {
-		if tbl != "" && sc.tracesInner(tbl) {
+		if tbl != "" && sc.TracesInner(tbl) {
 			// A join that selects every column of the subquery that it
 			// reads holds that subquery's columns under their own names.
 			name, err = sc.Inner.Resolve(sel, tbl, col)
-			return name, false, err
+			return name, false, nil, err
 		}
-		return col, false, nil
+		return col, false, nil, nil
 	}
 
 	var out string
@@ -221,14 +237,13 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 	}
 	switch {
 	case ok || tbl == "":
-	case sc.tracesInner(tbl):
+	case sc.TracesInner(tbl):
 		// The table is inside the subquery that this one reads from, whose
 		// columns have names of their own: this subquery's projection names
 		// those, not the table's columns. If more than one of them holds
 		// the table's column, the first that this subquery selects is it.
-		ins, err := sc.Inner.holders(sel, tbl, col)
-		if err != nil {
-			return "", false, err
+		if ins, err = sc.Inner.holders(sel, tbl, col); err != nil {
+			return "", false, nil, err
 		}
 		for _, in := range ins {
 			if held := sc.InnerCols[in]; len(held) > 0 {
@@ -245,24 +260,33 @@ func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, 
 
 	switch {
 	case !ok && tbl == "" && sc.Joined:
-		return col, true, nil
+		return col, true, nil, nil
 	case !ok:
-		return "", false, errz.Errorf("invalid query: column {%s} isn't selected by the subquery",
+		return "", false, nil, errz.Errorf("invalid query: column {%s} isn't selected by the subquery",
 			sel.Text())
 	case out == "":
-		return "", false, errz.Errorf("invalid query: column {%s} is ambiguous in the subquery",
+		return "", false, nil, errz.Errorf("invalid query: column {%s} is ambiguous in the subquery",
 			sel.Text())
 	default:
-		return out, false, nil
+		return out, false, ins, nil
 	}
 }
 
-// tracesInner returns true if a selector of the table tbl is traced through
-// sc.Inner: the table is inside it. A selector of a table that Inner joins,
-// where Inner selects every column of the join, isn't: see SelectsJoin.
-func (sc *SubqueryCols) tracesInner(tbl string) bool {
+// TracesInner returns true if a selector of the table tbl is traced through
+// sc.Inner: the table is inside it. If Inner selects every column of a join
+// (see SelectsJoin), that's its left table, or a table inside the subquery
+// that it reads, whose columns are known. A selector of a table that Inner
+// joins isn't traced: that table's columns aren't known.
+func (sc *SubqueryCols) TracesInner(tbl string) bool {
 	in := sc.Inner
-	return in != nil && in.Tables[tbl] && (!in.SelectsJoin || tbl == in.LeftTable)
+	switch {
+	case in == nil || !in.Tables[tbl]:
+		return false
+	case !in.SelectsJoin:
+		return true
+	default:
+		return tbl == in.LeftTable || in.TracesInner(tbl)
+	}
 }
 
 // holders returns the names of the subquery's columns that hold the column
@@ -273,31 +297,39 @@ func (sc *SubqueryCols) tracesInner(tbl string) bool {
 //
 // A query that reads from the subquery may select any of them.
 func (sc *SubqueryCols) holders(sel ast.Node, tbl, col string) ([]string, error) {
-	if sc.Cols == nil && tbl != "" && sc.tracesInner(tbl) {
+	if sc.Cols == nil && tbl != "" && sc.TracesInner(tbl) {
 		// A join that selects every column of the subquery that it reads
 		// holds each of that subquery's columns, under its own name.
 		return sc.Inner.holders(sel, tbl, col)
 	}
 
-	first, err := sc.Resolve(sel, tbl, col)
+	first, ins, err := sc.resolve(sel, tbl, col)
 	if err != nil {
 		return nil, err
 	}
 
 	names := []string{first}
-	var more []string
+	if sc.Cols == nil || tbl == "" {
+		return names, nil
+	}
+
+	// The projection's selectors of the table's column, as sel is written,
+	// and then its other selectors of it.
+	more := slices.Clone(sc.TblCols[tbl+"."+col])
 	switch {
-	case sc.Cols == nil || tbl == "":
-	case sc.tracesInner(tbl):
-		ins, err := sc.Inner.holders(sel, tbl, col)
-		if err != nil {
-			return names, nil //nolint:nilerr // Resolve found the column.
+	case sc.TracesInner(tbl):
+		if ins == nil {
+			// The projection selects the table's column as sel is written,
+			// so resolving it didn't trace it through Inner.
+			if ins, err = sc.Inner.holders(sel, tbl, col); err != nil {
+				return names, nil //nolint:nilerr // Resolve found the column.
+			}
 		}
 		for _, in := range ins {
 			more = append(more, sc.InnerCols[in]...)
 		}
 	case sc.SingleTable:
-		more = sc.SourceCols[col]
+		more = append(more, sc.SourceCols[col]...)
 	}
 	for _, name := range more {
 		if !slices.Contains(names, name) {
@@ -311,11 +343,19 @@ func (sc *SubqueryCols) holders(sel ast.Node, tbl, col string) ([]string, error)
 // .tbl.col, refers to, or an error if the subquery doesn't select it. If
 // tbl is empty, the selector is unqualified.
 func (sc *SubqueryCols) Resolve(sel ast.Node, tbl, col string) (string, error) {
-	name, outer, err := sc.resolveCol(sel, tbl, col)
-	if err == nil && outer {
-		return "", errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
-	}
+	name, _, err := sc.resolve(sel, tbl, col)
 	return name, err
+}
+
+// resolve implements Resolve. It also returns the names of sc.Inner's
+// columns that hold the selector's column, if it traced the selector through
+// Inner: see traceCol.
+func (sc *SubqueryCols) resolve(sel ast.Node, tbl, col string) (name string, ins []string, err error) {
+	name, outer, ins, err := sc.traceCol(sel, tbl, col)
+	if err == nil && outer {
+		return "", nil, errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
+	}
+	return name, ins, err
 }
 
 // inFuncArgs returns true if node is inside a function's arguments.

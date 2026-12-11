@@ -755,7 +755,8 @@ func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
 // as a subquery. It gives the alias's name to the unique column, renames the
 // alias, or drops it. The rows stay sorted on the first projection's btw. A
 // second projection that selects btw's column again, the same way, does take
-// the first one's place, which leaves the rows in the same order.
+// the first one's place, which leaves the rows in the same order. It can't if
+// it also reads another alias of the first projection, here btw2.
 //
 // A pipeline that has no unique or row range gets a projection and a unique
 // first: see narrowKnown.
@@ -785,14 +786,24 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 	}
 
 	selU, selV := p.sel(rng, u), p.sel(rng, v)
-	p.segs = append(p.segs, fmt.Sprintf("%s, %s:btw", selU, selV),
+	variant := rng.IntN(5)
+
+	// also is a second alias of the first projection, for the unique column.
+	also, alsoSQL := "", ""
+	if variant == 3 {
+		also, alsoSQL = fmt.Sprintf(", %s:btw2", selU), fmt.Sprintf(", %s AS btw2", u.name)
+	}
+	p.segs = append(p.segs, fmt.Sprintf("%s, %s:btw%s", selU, selV, also),
 		fmt.Sprintf("order_by(.btw%s, .%s)", dir, u.name))
-	p.wrap(fmt.Sprintf("SELECT %s, %s AS btw, __ord FROM ({R})", u.name, v.name))
-	p.wrap(fmt.Sprintf("SELECT %s, btw, row_number() OVER (ORDER BY btw%s, %s) AS __ord FROM ({R})",
-		u.name, desc, u.name))
+	p.wrap(fmt.Sprintf("SELECT %s, %s AS btw%s, __ord FROM ({R})", u.name, v.name, alsoSQL))
+	if variant == 3 {
+		alsoSQL = ", btw2"
+	}
+	p.wrap(fmt.Sprintf("SELECT %s, btw%s, row_number() OVER (ORDER BY btw%s, %s) AS __ord FROM ({R})",
+		u.name, alsoSQL, desc, u.name))
 
 	btw := pipeCol{name: "btw", table: v.table, base: v.base, alias: true}
-	switch rng.IntN(4) {
+	switch variant {
 	case 0:
 		// The unique column takes the alias's name.
 		p.segs = append(p.segs, "."+u.name+":btw")
@@ -816,6 +827,14 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 		p.cols = []pipeCol{btw, u}
 		p.numeric = map[string]bool{"btw": p.numeric[v.name], u.name: p.numeric[u.name]}
 		p.sortCols, p.projNonPlain = []string{"btw", u.name}, true
+	case 3:
+		// As above, and the projection reads btw2, which only the first
+		// projection defines: it can't take that projection's place.
+		p.segs = append(p.segs, selV+":btw, .btw2")
+		p.wrap("SELECT btw, btw2, __ord FROM ({R})")
+		p.cols = []pipeCol{btw, {name: "btw2", table: u.table, base: u.base, alias: true}}
+		p.numeric = map[string]bool{"btw": p.numeric[v.name], "btw2": p.numeric[u.name]}
+		p.unique, p.sortCols, p.projNonPlain = "btw2", []string{"btw", "btw2"}, true
 	default:
 		// The projection drops the alias.
 		p.segs = append(p.segs, "."+u.name)

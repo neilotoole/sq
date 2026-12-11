@@ -251,11 +251,21 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
 	if qm.sortsOnInnerCols() {
 		for _, oc := range qm.orderCols {
-			name, ok := qm.resultColOf(oc.Name)
-			if !ok {
+			// qm sorts on the subquery's column, which it needn't select. A
+			// copy of the column that it does select holds the ordering too.
+			name := ""
+			for _, c := range qm.Inner.copiesOf(oc.Name) {
+				if got, ok := qm.resultColOf(c); ok {
+					name = got
+					break
+				}
+			}
+			if name == "" {
 				return nil, false
 			}
-			cols = append(cols, render.OrderCol{Name: name, Direction: oc.Direction})
+			if !slices.ContainsFunc(cols, func(c render.OrderCol) bool { return c.Name == name }) {
+				cols = append(cols, render.OrderCol{Name: name, Direction: oc.Direction})
+			}
 		}
 		return cols, true
 	}
@@ -316,16 +326,17 @@ func (qm *queryModel) checkOrderNames() error {
 	}
 
 	r := qm.resolver()
-	if r.sc.Cols == nil {
-		return nil
-	}
 
+	// The subquery's columns aren't known if it selects every column of a
+	// table, or of a join. A join's columns that come from the subquery that
+	// it reads are still known: see render.SubqueryCols.TracesInner.
+	known := r.sc.Cols != nil
 	for _, term := range qm.OrderBy.Terms() {
 		var tbl, col string
 		switch sel := term.Selector().(type) {
 		case *ast.ColSelectorNode:
 			col = sel.ColName()
-			if r.resultNamed(col) >= 0 || len(qm.Joins) > 0 {
+			if !known || r.resultNamed(col) >= 0 || len(qm.Joins) > 0 {
 				// A result column, or possibly a joined table's column.
 				continue
 			}
@@ -337,9 +348,10 @@ func (qm *queryModel) checkOrderNames() error {
 		case *ast.TblColSelectorNode:
 			tbl, col = sel.TblName(), sel.ColName()
 			switch {
-			case r.sc.Tables[tbl]:
-			case qm.joinsTable(tbl):
-				// A joined table's column, which the database checks.
+			case r.sc.Tables[tbl] && (known || r.sc.TracesInner(tbl)):
+			case !known, qm.joinsTable(tbl):
+				// A column that isn't known, or a joined table's column,
+				// which the database checks.
 				continue
 			default:
 				return errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
@@ -544,26 +556,69 @@ func (qm *queryModel) resultColOf(name string) (string, bool) {
 	return "", false
 }
 
-// keepsOrderOn returns true if qm's ORDER BY can sort on each of qm.Inner's
-// columns cols, so that qm keeps the subquery's ordering. A SELECT DISTINCT
-// can only sort on columns that it selects. A query that aggregates can only
-// sort on columns that it selects or groups by: it then sorts its groups, as
-// a single SELECT does.
-func (qm *queryModel) keepsOrderOn(cols []render.OrderCol) bool {
+// copiesOf returns the names of qm's result columns that hold the values of
+// its result column name: name itself, and then any other that selects the
+// same column, as b does in
+//
+//	.actor_id:a, .actor_id:b
+func (qm *queryModel) copiesOf(name string) []string {
+	names := []string{name}
+	proj := qm.projection()
+	if proj == nil {
+		return names
+	}
+
+	r := proj.resolver()
+	i := slices.Index(r.names, name)
+	if i < 0 {
+		return names
+	}
+	col, ok := r.inputOfResult(i)
+	if !ok {
+		return names
+	}
+	for j, other := range r.names {
+		if j == i || other == "" {
+			continue
+		}
+		if got, ok := r.inputOfResult(j); ok && got == col {
+			names = append(names, other)
+		}
+	}
+	return names
+}
+
+// keptOrderCols returns the columns of qm.Inner that qm's ORDER BY sorts on,
+// so that qm keeps the subquery's ordering, which is on cols, or false if it
+// can't keep it. A SELECT DISTINCT can only sort on columns that it selects.
+// A query that aggregates can only sort on columns that it selects or groups
+// by: it then sorts its groups, as a single SELECT does. Such a query sorts
+// on a copy of a column that it can't sort on, if it can sort on the copy:
+// see copiesOf.
+func (qm *queryModel) keptOrderCols(cols []render.OrderCol) ([]render.OrderCol, bool) {
 	if qm.Distinct == nil && !qm.aggregates() {
-		return true
+		return cols, true
 	}
 
 	r := qm.resolver()
+	kept := make([]render.OrderCol, 0, len(cols))
 	for _, col := range cols {
-		if _, ok := qm.resultColOf(col.Name); ok {
-			continue
+		copies := qm.Inner.copiesOf(col.Name)
+		i := slices.IndexFunc(copies, func(name string) bool {
+			if _, ok := qm.resultColOf(name); ok {
+				return true
+			}
+			return qm.Distinct == nil && r.groupsBySubqueryCol(name)
+		})
+		if i < 0 {
+			return nil, false
 		}
-		if qm.Distinct != nil || !r.groupsBySubqueryCol(col.Name) {
-			return false
+		if !slices.ContainsFunc(kept, func(c render.OrderCol) bool { return c.Name == copies[i] }) {
+			// SQL Server rejects a column that's repeated in ORDER BY.
+			kept = append(kept, render.OrderCol{Name: copies[i], Direction: col.Direction})
 		}
 	}
-	return true
+	return kept, true
 }
 
 // renamedResultCols returns the aliases, by position, that qm's result
@@ -659,6 +714,7 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	bare := map[string]bool{}
 	sources := map[string]string{}
 	sourceCols := map[string][]string{}
+	tblCols := map[string][]string{}
 	for i, col := range qm.Cols {
 		if src := selectorColName(col); src != "" {
 			if _, ok := sources[src]; !ok {
@@ -676,17 +732,21 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 			}
 			bare[col.ColName()] = true
 		case *ast.TblColSelectorNode:
+			// The first result column that selects the table's column is
+			// it. Any other holds the same values: see TblCols.
 			key := col.TblName() + "." + col.ColName()
-			if prev, ok := cols[key]; ok && prev != names[i] {
-				cols[key] = "" // Ambiguous.
-			} else {
+			if _, ok := cols[key]; !ok {
 				cols[key] = names[i]
+			}
+			if names[i] != "" {
+				tblCols[key] = append(tblCols[key], names[i])
 			}
 		}
 	}
 
 	sc := &render.SubqueryCols{
-		Cols: cols, Bare: bare, Sources: sources, SourceCols: sourceCols, SingleTable: !qm.joins(),
+		Cols: cols, Bare: bare, Sources: sources, SourceCols: sourceCols, TblCols: tblCols,
+		SingleTable: !qm.joins(),
 	}
 	if qm.Inner == nil {
 		return sc
@@ -765,11 +825,12 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 			// them, its rownum() still numbers the subquery's rows in their
 			// order.
 			if cols, ok := inner.orderResultCols(); ok && outer.OrderBy == nil {
+				kept, keeps := outer.keptOrderCols(cols)
 				switch {
-				case outer.keepsOrderOn(cols):
+				case keeps:
 					outer.OrderBy = inner.OrderBy
 					outer.orderFromInner = true
-					outer.orderCols = cols
+					outer.orderCols = kept
 				case !outer.aggregates():
 					outer.rowNumCols = cols
 				}

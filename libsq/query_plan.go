@@ -509,20 +509,66 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 //	.x, .y:z | order_by(.z, .w) | .x, .l:w, .y:z
 //
 // where the order_by sorts on w too, which only that projection defines.
-func (c *planChunk) unbindsOrderKey(seg *ast.SegmentNode) bool {
-	return slices.ContainsFunc(c.orderBinds, func(name string) bool {
-		return !slices.Equal(colsNamed(c.projSeg, name), colsNamed(seg, name))
-	})
+//
+// The projection seg can't replace the chunk's either if it, or one of
+// clauses, the group_by and having that are written before it, reads another
+// name that only the chunk's projection gives its meaning: see readsBound.
+func (c *planChunk) unbindsOrderKey(seg *ast.SegmentNode, clauses ...*ast.SegmentNode) bool {
+	if len(c.orderBinds) == 0 {
+		return false
+	}
+	if slices.ContainsFunc(c.orderBinds, func(name string) bool { return !c.keepsBound(seg, name) }) {
+		return true
+	}
+	return c.readsBound(seg, clauses)
+}
+
+// keepsBound returns true if the projection seg selects the result columns
+// named name as c's projection does: they're written the same way.
+func (c *planChunk) keepsBound(seg *ast.SegmentNode, name string) bool {
+	return slices.Equal(colsNamed(c.projSeg, name), colsNamed(seg, name))
+}
+
+// readsBound returns true if the projection seg, or one of clauses, the
+// group_by and having that are written before it, reads a name that only c's
+// projection gives its meaning (see projBinds). If seg replaced that
+// projection, the name would be another column, or none, as l would be in
+//
+//	.x, .y:z, 1000-.x:l | order_by(.z) | .x, .y:z, .l
+//
+// where the first projection's l is computed, and the l that it reads is
+// another column. A group_by or a having can also name a result column of
+// seg: a name that seg selects as c's projection does is the same column
+// either way, as z is in
+//
+//	.x, .y:z | order_by(.z) | group_by(.z) | .y:z, count
+//
+// A function's arguments read the rows' columns, as seg does.
+func (c *planChunk) readsBound(seg *ast.SegmentNode, clauses []*ast.SegmentNode) bool {
+	bound := func(sel *ast.ColSelectorNode) bool { return c.projBinds[sel.ColName()] }
+	if slices.ContainsFunc(colSelectors(seg), bound) {
+		return true
+	}
+
+	for _, clause := range clauses {
+		named := bareSelectors(clause)
+		for _, sel := range colSelectors(clause) {
+			if bound(sel) && (!slices.Contains(named, sel) || !c.keepsBound(seg, sel.ColName())) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // displacesOrder returns true if the aggregate projection seg, whose group_by
 // is written before it, and after c's order_by, would change the column that
 // the order_by sorts on, if the two shared c's SELECT: see unbindsOrderKey
-// and shadowsOrderKey. Where the columns that the chunk reads aren't known,
-// a group_by and its projection share the order_by's SELECT, as they always
-// have.
-func (c *planChunk) displacesOrder(seg *ast.SegmentNode) bool {
-	if c.unbindsOrderKey(seg) {
+// and shadowsOrderKey. The group_by and any having are clauses. Where the
+// columns that the chunk reads aren't known, a group_by and its projection
+// share the order_by's SELECT, as they always have.
+func (c *planChunk) displacesOrder(seg *ast.SegmentNode, clauses []*ast.SegmentNode) bool {
+	if c.unbindsOrderKey(seg, clauses...) {
 		return true
 	}
 	return c.inputNames != nil && !c.has[segJoin] && c.shadowsOrderKey(seg)
@@ -711,7 +757,9 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 				//
 				//	.x, .y, .l | order_by(.y) | group_by(.l) | .l:y, count
 				groups := nextProjectionAggregates(segs, i)
-				if cur.narrowed() || (groups && cur.readsSubquery && cur.displacesOrder(nextProjection(segs, i))) {
+				displaces := groups && cur.readsSubquery &&
+					cur.displacesOrder(nextProjection(segs, i), groupClauses(segs, i))
+				if cur.narrowed() || displaces {
 					cur = newPlanChunk(chunks)
 					chunks = append(chunks, cur)
 				}
@@ -838,6 +886,17 @@ func nextProjection(segs []*ast.SegmentNode, i int) *ast.SegmentNode {
 	return nil
 }
 
+// groupClauses returns segs[i], a group_by that groups the aggregate
+// projection after it, and the having that follows it, if any: see
+// alignGroupBy.
+func groupClauses(segs []*ast.SegmentNode, i int) []*ast.SegmentNode {
+	end := i
+	for end < len(segs) && classifySegment(segs[end]) == segGroup {
+		end++
+	}
+	return segs[i:end]
+}
+
 // nextProjectionAggregates returns true if the next projection after
 // segs[i] aggregates.
 func nextProjectionAggregates(segs []*ast.SegmentNode, i int) bool {
@@ -859,6 +918,19 @@ func refersToAny(seg *ast.SegmentNode, names map[string][]string) bool {
 		return nil
 	}).Walk()
 	return found
+}
+
+// colSelectors returns the column selectors without a table in node, at any
+// depth.
+func colSelectors(node ast.Node) []*ast.ColSelectorNode {
+	var sels []*ast.ColSelectorNode
+	_ = ast.NewWalker(node).AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+		if sel, ok := n.(*ast.ColSelectorNode); ok {
+			sels = append(sels, sel)
+		}
+		return nil
+	}).Walk()
+	return sels
 }
 
 // readColNames returns the column names of the column selectors, at any

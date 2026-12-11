@@ -2,10 +2,13 @@ package libsq_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -3431,6 +3434,126 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// As above, where the later projection also reads l, which only
+			// the first projection defines, as a computed column. Replacing
+			// the first projection would have it read the subquery's l, the
+			// last name, so it reads the order_by's SELECT as a subquery.
+			name:    "unique-alias-order-by-alias-projection-keeps-alias-reads-another",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .actor.first_name:z, 1000-.x:l | order_by(.z-, .x) | .x, .actor.first_name:z, .l | .[0:3]`,
+			wantSQL: `SELECT "x", "actor"."z" AS "z", "l" FROM (SELECT "x", "actor"."y" AS "z", 1000-"x" AS "l" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" ORDER BY "actor"."z" DESC, "actor"."x" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `x`, `actor`.`z` AS `z`, `l` FROM (SELECT `x`, `actor`.`y` AS `z`, 1000-`x` AS `l` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` ORDER BY `actor`.`z` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `x`, `actor`.`z` AS `z`, `l` FROM (SELECT `x`, `actor`.`y` AS `z`, 1000-`x` AS `l` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` ORDER BY `actor`.`z` DESC, `actor`.`x` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "x", "actor"."z" AS "z", "l" FROM (SELECT "x", "actor"."y" AS "z", 1000-"x" AS "l" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" ORDER BY "actor"."z" DESC, "actor"."x" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "X", "ACTOR"."Z" AS "Z", "L" FROM (SELECT "X", "ACTOR"."Y" AS "Z", 1000-"X" AS "L" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR") "ACTOR" ORDER BY "ACTOR"."Z" DESC, "ACTOR"."X" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "11"), assertSinkCellValue(0, 1, "ZERO"), assertSinkCellString(0, 2, "989"),
+				assertSinkCellString(1, 0, "28"), assertSinkCellValue(1, 1, "WOODY"), assertSinkCellString(1, 2, "972"),
+				assertSinkCellString(2, 0, "82"), assertSinkCellValue(2, 1, "WOODY"), assertSinkCellString(2, 2, "918"),
+			},
+		},
+		{
+			// As above, for an aggregate projection whose group_by is written
+			// before it: the two read q, which only the first projection
+			// defines.
+			name:    "unique-alias-order-by-alias-group-by-aggregate-keeps-alias-reads-another",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l:q | order_by(.z-, .actor.last_name) | group_by(.z, .q) | .y:z, .q, count:n | .[0:3]`,
+			wantSQL: `SELECT "z" AS "z", "q", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z", "actor"."q" ORDER BY "actor"."z" DESC, "actor"."q" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `z` AS `z`, `q`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z`, `actor`.`q` ORDER BY `actor`.`z` DESC, `actor`.`q` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `z` AS `z`, `q`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z`, `actor`.`q` ORDER BY `actor`.`z` DESC, `actor`.`q` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "z" AS "z", "q", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z", "actor"."q" ORDER BY "actor"."z" DESC, "actor"."q" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "Z" AS "Z", "Q", count(*) AS "N" FROM (SELECT "X", "Y" AS "Z", "L" AS "Q" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR") "ACTOR" GROUP BY "ACTOR"."Z", "ACTOR"."Q" ORDER BY "ACTOR"."Z" DESC, "ACTOR"."Q" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "ZERO"), assertSinkCellValue(0, 1, "CAGE"), assertSinkCellString(0, 2, "1"),
+				assertSinkCellValue(1, 0, "WOODY"), assertSinkCellValue(1, 1, "HOFFMAN"), assertSinkCellString(1, 2, "1"),
+				assertSinkCellValue(2, 0, "WOODY"), assertSinkCellValue(2, 1, "JOLIE"), assertSinkCellString(2, 2, "1"),
+			},
+		},
+		{
+			// As above, where only the group_by reads q.
+			name:    "unique-alias-order-by-alias-group-by-reads-another-aggregate-keeps-alias",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l:q | order_by(.z-) | group_by(.z, .q) | .y:z, count:n | .[0:3]`,
+			wantSQL: `SELECT "z" AS "z", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z", "actor"."q" ORDER BY "actor"."z" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `z` AS `z`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z`, `actor`.`q` ORDER BY `actor`.`z` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `z` AS `z`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z`, `actor`.`q` ORDER BY `actor`.`z` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "z" AS "z", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z", "actor"."q" ORDER BY "actor"."z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "Z" AS "Z", count(*) AS "N" FROM (SELECT "X", "Y" AS "Z", "L" AS "Q" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR") "ACTOR" GROUP BY "ACTOR"."Z", "ACTOR"."Q" ORDER BY "ACTOR"."Z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "ZERO"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellValue(1, 0, "WOODY"), assertSinkCellString(1, 1, "1"),
+				assertSinkCellValue(2, 0, "WOODY"), assertSinkCellString(2, 1, "1"),
+			},
+		},
+		{
+			// As above, where only the having reads q, in a function's
+			// arguments.
+			name:    "unique-alias-order-by-alias-group-by-having-reads-another-aggregate-keeps-alias",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l:q | order_by(.z-) | group_by(.z) | having(max(.q) > "D") | .y:z, count:n | .[0:3]`,
+			wantSQL: `SELECT "z" AS "z", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z" HAVING max("actor"."q") > 'D' ORDER BY "actor"."z" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `z` AS `z`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z` HAVING max(`actor`.`q`) > 'D' ORDER BY `actor`.`z` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `z` AS `z`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z` HAVING max(`actor`.`q`) > 'D' ORDER BY `actor`.`z` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "z" AS "z", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z" HAVING max("actor"."q") > 'D' ORDER BY "actor"."z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "Z" AS "Z", count(*) AS "N" FROM (SELECT "X", "Y" AS "Z", "L" AS "Q" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR") "ACTOR" GROUP BY "ACTOR"."Z" HAVING max("ACTOR"."Q") > 'D' ORDER BY "ACTOR"."Z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "WOODY"), assertSinkCellString(0, 1, "2"),
+				assertSinkCellValue(1, 0, "WILLIAM"), assertSinkCellString(1, 1, "1"),
+				assertSinkCellValue(2, 0, "WILL"), assertSinkCellString(2, 1, "1"),
+			},
+		},
+		{
+			// As above, where the having reads z in a function's arguments:
+			// the rows' column, which only the first projection defines,
+			// though the aggregate projection selects it the same way.
+			name:    "unique-alias-order-by-alias-group-by-having-reads-alias-aggregate-keeps-alias",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l:q | order_by(.z-) | group_by(.z) | having(max(.z) > "W") | .y:z, count:n | .[0:3]`,
+			wantSQL: `SELECT "z" AS "z", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z" HAVING max("actor"."z") > 'W' ORDER BY "actor"."z" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `z` AS `z`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z` HAVING max(`actor`.`z`) > 'W' ORDER BY `actor`.`z` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `z` AS `z`, count(*) AS `n` FROM (SELECT `x`, `y` AS `z`, `l` AS `q` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor`) `actor` GROUP BY `actor`.`z` HAVING max(`actor`.`z`) > 'W' ORDER BY `actor`.`z` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "z" AS "z", count(*) AS "n" FROM (SELECT "x", "y" AS "z", "l" AS "q" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor") "actor" GROUP BY "actor"."z" HAVING max("actor"."z") > 'W' ORDER BY "actor"."z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "Z" AS "Z", count(*) AS "N" FROM (SELECT "X", "Y" AS "Z", "L" AS "Q" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR") "ACTOR" GROUP BY "ACTOR"."Z" HAVING max("ACTOR"."Z") > 'W' ORDER BY "ACTOR"."Z" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "ZERO"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellValue(1, 0, "WOODY"), assertSinkCellString(1, 1, "2"),
+				assertSinkCellValue(2, 0, "WILLIAM"), assertSinkCellString(2, 1, "1"),
+			},
+		},
+		{
+			// The group_by names z, which the aggregate projection gives to
+			// the same column as the first projection does, and the order_by
+			// sorts on n too, which only the aggregate projection defines.
+			// Nothing reads another name of the first projection's, so the
+			// two share the order_by's SELECT.
+			name:    "unique-alias-order-by-alias-and-count-group-by-alias-aggregate-keeps-alias",
+			in:      `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.n-, .z) | group_by(.z) | .y:z, count:n | .[0:3]`,
+			wantSQL: `SELECT "y" AS "z", count(*) AS "n" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" GROUP BY "actor"."y" ORDER BY "n" DESC, "actor"."y" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `y` AS `z`, count(*) AS `n` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` GROUP BY `actor`.`y` ORDER BY `n` DESC, `actor`.`y` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `y` AS `z`, count(*) AS `n` FROM (SELECT DISTINCT `actor_id` AS `x`, `first_name` AS `y`, `last_name` AS `l` FROM `actor`) `actor` GROUP BY `actor`.`y` ORDER BY `n` DESC, `actor`.`y` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "y" AS "z", count(*) AS "n" FROM (SELECT DISTINCT "actor_id" AS "x", "first_name" AS "y", "last_name" AS "l" FROM "actor") "actor" GROUP BY "actor"."y" ORDER BY "n" DESC, "actor"."y" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "Y" AS "Z", count(*) AS "N" FROM (SELECT DISTINCT "ACTOR_ID" AS "X", "FIRST_NAME" AS "Y", "LAST_NAME" AS "L" FROM "ACTOR") "ACTOR" GROUP BY "ACTOR"."Y" ORDER BY "N" DESC, "ACTOR"."Y" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "JULIA"), assertSinkCellString(0, 1, "4"),
+				assertSinkCellValue(1, 0, "KENNETH"), assertSinkCellString(1, 1, "4"),
+				assertSinkCellValue(2, 0, "PENELOPE"), assertSinkCellString(2, 1, "4"),
+			},
+		},
+		{
 			// As above, where the group key takes the alias: in one SELECT
 			// with the order_by, the groups would be sorted on the last name.
 			name:            "unique-alias-order-by-alias-group-by-key-reuses-alias",
@@ -3823,6 +3946,236 @@ func TestQuery_subquery(t *testing.T) {
 				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
 			},
 		},
+		{
+			// The first join's projection holds the customer's first name as
+			// cn, and the second join brings in the actor's first_name, which
+			// the next projection selects without its table, as sn. A
+			// selector of the customer's column is traced to cn, through the
+			// join that selects every column: the customer table is inside
+			// the subquery that the join reads. A selector of the actor's
+			// column is the one that the projection selected by that name.
+			name:    "join-projection-unique-join-unique-projection-unique-table-selectors",
+			in:      `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .cn, .first_name:sn, .id | unique | .c.first_name:cname, .t.first_name:aname, .id | order_by(.id) | .[0:3]`,
+			wantSQL: `SELECT "p"."cn" AS "cname", "p"."sn" AS "aname", "id" FROM (SELECT DISTINCT "cn", "first_name" AS "sn", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p") "p" ORDER BY "id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `p`.`cn` AS `cname`, `p`.`sn` AS `aname`, `id` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `p`.`cn` AS `cname`, `p`.`sn` AS `aname`, `id` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "p"."cn" AS "cname", "p"."sn" AS "aname", "id" FROM (SELECT DISTINCT "cn", "first_name" AS "sn", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p") "p" ORDER BY "id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "P"."CN" AS "CNAME", "P"."SN" AS "ANAME", "ID" FROM (SELECT DISTINCT "CN", "FIRST_NAME" AS "SN", "ID" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "P"."PAYMENT_ID" AS "ID", "P"."STAFF_ID" AS "S", "C"."FIRST_NAME" AS "CN" FROM "PAYMENT" "P" INNER JOIN "CUSTOMER" "C" ON "P"."CUSTOMER_ID" = "C"."CUSTOMER_ID") "P" INNER JOIN "ACTOR" "T" ON "P"."S" = "T"."ACTOR_ID") "P") "P" ORDER BY "ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "MARY"), assertSinkCellValue(0, 1, "PENELOPE"), assertSinkCellString(0, 2, "1"),
+				assertSinkCellValue(1, 0, "MARY"), assertSinkCellValue(1, 1, "PENELOPE"), assertSinkCellString(1, 2, "2"),
+				assertSinkCellValue(2, 0, "MARY"), assertSinkCellValue(2, 1, "PENELOPE"), assertSinkCellString(2, 2, "3"),
+			},
+		},
+		{
+			// As above, for a where.
+			name:    "join-projection-unique-join-unique-projection-unique-where-table-selector-count",
+			in:      `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .cn, .first_name:sn, .id | unique | where(.c.first_name == "MARY") | count`,
+			wantSQL: `SELECT count(*) AS "count" FROM (SELECT DISTINCT "cn", "first_name" AS "sn", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p") "p" WHERE "p"."cn" = 'MARY'`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT count(*) AS `count` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` WHERE `p`.`cn` = 'MARY'",
+				drivertype.ClickHouse: "SELECT count(*) AS `count` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` WHERE `p`.`cn` = 'MARY'",
+				drivertype.Oracle:     `SELECT count(*) AS "COUNT" FROM (SELECT DISTINCT "CN", "FIRST_NAME" AS "SN", "ID" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "P"."PAYMENT_ID" AS "ID", "P"."STAFF_ID" AS "S", "C"."FIRST_NAME" AS "CN" FROM "PAYMENT" "P" INNER JOIN "CUSTOMER" "C" ON "P"."CUSTOMER_ID" = "C"."CUSTOMER_ID") "P" INNER JOIN "ACTOR" "T" ON "P"."S" = "T"."ACTOR_ID") "P") "P" WHERE "P"."CN" = 'MARY'`,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "32")},
+		},
+		{
+			// As above, for a query that reads the second join itself.
+			name:    "join-projection-unique-join-unique-inner-table-selector",
+			in:      `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .c.first_name:cname, .id | order_by(.id) | .[0:3]`,
+			wantSQL: `SELECT "p"."cn" AS "cname", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p" ORDER BY "id" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `p`.`cn` AS `cname`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `p`.`cn` AS `cname`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "p"."cn" AS "cname", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p" ORDER BY "id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "P"."CN" AS "CNAME", "ID" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "P"."PAYMENT_ID" AS "ID", "P"."STAFF_ID" AS "S", "C"."FIRST_NAME" AS "CN" FROM "PAYMENT" "P" INNER JOIN "CUSTOMER" "C" ON "P"."CUSTOMER_ID" = "C"."CUSTOMER_ID") "P" INNER JOIN "ACTOR" "T" ON "P"."S" = "T"."ACTOR_ID") "P" ORDER BY "ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "MARY"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellValue(1, 0, "MARY"), assertSinkCellString(1, 1, "2"),
+				assertSinkCellValue(2, 0, "MARY"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
+			// The customer table is inside the subquery that the second join
+			// reads, whose projection doesn't select the customer's
+			// last_name. The last_name that a later projection selects
+			// without a table is the actor's.
+			name:            "join-projection-unique-join-unique-projection-unique-unselected-table-selector",
+			in:              `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .cn, .last_name:ln, .id | unique | .c.last_name`,
+			wantErrContains: "column {.c.last_name} isn't selected by the subquery",
+		},
+		{
+			// The grouped query is a subquery, which gives its result columns
+			// k and K distinct names, k and K_1. So the HAVING can name the
+			// alias on MySQL and MariaDB, which match an alias in any case.
+			name:    "unique-group-by-having-expr-alias-of-another-case-range-where",
+			in:      `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | .staff_id+10:k, .staff_id+20:K, count:n | group_by(.k, .K) | having(.K > 21) | order_by(.k) | .[0:2] | where(.n > 0)`,
+			wantSQL: `SELECT * FROM (SELECT "staff_id"+10 AS "k", "staff_id"+20 AS "K_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY ("payment"."staff_id"+10), ("payment"."staff_id"+20) HAVING ("payment"."staff_id"+20) > 21 ORDER BY "k" LIMIT 2 OFFSET 0) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."k"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM (SELECT `staff_id`+10 AS `k`, `staff_id`+20 AS `K_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10), (`payment`.`staff_id`+20) HAVING `K_1` > 21 ORDER BY `k` LIMIT 2 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`k`",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT `staff_id`+10 AS `k`, `staff_id`+20 AS `K_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY (`payment`.`staff_id`+10), (`payment`.`staff_id`+20) HAVING (`payment`.`staff_id`+20) > 21 ORDER BY `k` LIMIT 2 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`k`",
+				drivertype.MSSQL:      `SELECT * FROM (SELECT "staff_id"+10 AS "k", "staff_id"+20 AS "K_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY ("payment"."staff_id"+10), ("payment"."staff_id"+20) HAVING ("payment"."staff_id"+20) > 21 ORDER BY "k" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."k"`,
+				drivertype.Oracle:     `SELECT * FROM (SELECT "STAFF_ID"+10 AS "K", "STAFF_ID"+20 AS "K_1", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY ("PAYMENT"."STAFF_ID"+10), ("PAYMENT"."STAFF_ID"+20) HAVING ("PAYMENT"."STAFF_ID"+20) > 21 ORDER BY "K" OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."N" > 0 ORDER BY "PAYMENT"."K"`,
+			},
+			wantRecCount: 1,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "12"), assertSinkCellString(0, 1, "22"), assertSinkCellString(0, 2, "7992"),
+			},
+		},
+		{
+			// As above, where the expression's alias has the name of the
+			// group key customer_id in another case. The subquery names the
+			// column CUSTOMER_ID_1, which the HAVING names on MySQL and
+			// MariaDB: no GROUP BY column has that name.
+			name:    "unique-group-by-having-expr-alias-of-key-in-another-case-range-where",
+			in:      `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | .customer_id, .staff_id+10:CUSTOMER_ID, count:n | group_by(.customer_id, .CUSTOMER_ID) | having(.CUSTOMER_ID > 11) | order_by(.customer_id) | .[0:3] | where(.n > 0)`,
+			wantSQL: `SELECT * FROM (SELECT "customer_id", "staff_id"+10 AS "CUSTOMER_ID_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY "payment"."customer_id", ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10) > 11 ORDER BY "customer_id" LIMIT 3 OFFSET 0) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."customer_id"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING `CUSTOMER_ID_1` > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`customer_id`",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT `customer_id`, `staff_id`+10 AS `CUSTOMER_ID_1`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `staff_id`, `customer_id` FROM `payment`) `payment` GROUP BY `payment`.`customer_id`, (`payment`.`staff_id`+10) HAVING (`payment`.`staff_id`+10) > 11 ORDER BY `customer_id` LIMIT 3 OFFSET 0) `payment` WHERE `payment`.`n` > 0 ORDER BY `payment`.`customer_id`",
+				drivertype.MSSQL:      `SELECT * FROM (SELECT "customer_id", "staff_id"+10 AS "CUSTOMER_ID_1", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "staff_id", "customer_id" FROM "payment") "payment" GROUP BY "payment"."customer_id", ("payment"."staff_id"+10) HAVING ("payment"."staff_id"+10) > 11 ORDER BY "customer_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "payment" WHERE "payment"."n" > 0 ORDER BY "payment"."customer_id"`,
+				drivertype.Oracle:     `SELECT * FROM (SELECT "CUSTOMER_ID", "STAFF_ID"+10 AS "CUSTOMER_ID_1", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."CUSTOMER_ID", ("PAYMENT"."STAFF_ID"+10) HAVING ("PAYMENT"."STAFF_ID"+10) > 11 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" WHERE "PAYMENT"."N" > 0 ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "12"), assertSinkCellString(0, 2, "15"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "12"), assertSinkCellString(1, 2, "12"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "12"), assertSinkCellString(2, 2, "12"),
+			},
+		},
+		{
+			// The columns a and b both hold the actor_id, and the order_by
+			// sorts on a. The later projection selects b alone, which holds
+			// the same values, so the ordering reaches the row range on it.
+			name:    "order-by-col-under-two-aliases-unique-projection-of-other-unique-range",
+			in:      `@sakila | .actor | .actor_id:a, .actor_id:b, .first_name:n | order_by(.a-, .b) | unique | .b, .n | unique | .[0:3]`,
+			wantSQL: `SELECT DISTINCT "b", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor" ORDER BY "actor"."b" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT DISTINCT `b`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor` ORDER BY `actor`.`b` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT DISTINCT `b`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor` ORDER BY `actor`.`b` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT DISTINCT "b", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor" ORDER BY "actor"."b" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT DISTINCT "B", "N" FROM (SELECT DISTINCT "ACTOR_ID" AS "A", "ACTOR_ID" AS "B", "FIRST_NAME" AS "N" FROM "ACTOR") "ACTOR" ORDER BY "ACTOR"."B" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "THORA"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// As above, where the order_by names a alone.
+			name:    "order-by-col-alias-unique-projection-of-its-copy-unique-range",
+			in:      `@sakila | .actor | .actor_id:a, .actor_id:b, .first_name:n | order_by(.a-) | unique | .b, .n | unique | .[0:3]`,
+			wantSQL: `SELECT DISTINCT "b", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor" ORDER BY "actor"."b" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT DISTINCT `b`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor` ORDER BY `actor`.`b` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT DISTINCT `b`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor` ORDER BY `actor`.`b` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT DISTINCT "b", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor" ORDER BY "actor"."b" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT DISTINCT "B", "N" FROM (SELECT DISTINCT "ACTOR_ID" AS "A", "ACTOR_ID" AS "B", "FIRST_NAME" AS "N" FROM "ACTOR") "ACTOR" ORDER BY "ACTOR"."B" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "THORA"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// As above, where the projection renames b, and the where reads
+			// it as a subquery. That projection isn't a SELECT DISTINCT, so it
+			// could sort on a, which it doesn't select. The ordering reaches
+			// the row range on c, which holds a's values.
+			name:    "order-by-col-alias-unique-projection-of-its-copy-where-unique-range",
+			in:      `@sakila | .actor | .actor_id:a, .actor_id:b, .first_name:n | order_by(.a-) | unique | .b:c, .n | where(.c > 100) | unique | .[0:3]`,
+			wantSQL: `SELECT DISTINCT * FROM (SELECT "b" AS "c", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor") "actor" WHERE "actor"."c" > 100 ORDER BY "actor"."c" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT DISTINCT * FROM (SELECT `b` AS `c`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor`) `actor` WHERE `actor`.`c` > 100 ORDER BY `actor`.`c` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT DISTINCT * FROM (SELECT `b` AS `c`, `n` FROM (SELECT DISTINCT `actor_id` AS `a`, `actor_id` AS `b`, `first_name` AS `n` FROM `actor`) `actor`) `actor` WHERE `actor`.`c` > 100 ORDER BY `actor`.`c` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT DISTINCT * FROM (SELECT "b" AS "c", "n" FROM (SELECT DISTINCT "actor_id" AS "a", "actor_id" AS "b", "first_name" AS "n" FROM "actor") "actor") "actor" WHERE "actor"."c" > 100 ORDER BY "actor"."c" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT DISTINCT * FROM (SELECT "B" AS "C", "N" FROM (SELECT DISTINCT "ACTOR_ID" AS "A", "ACTOR_ID" AS "B", "FIRST_NAME" AS "N" FROM "ACTOR") "ACTOR") "ACTOR" WHERE "ACTOR"."C" > 100 ORDER BY "ACTOR"."C" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "THORA"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// Both copies of the actor_id are selected with the table's
+			// alias. A selector of the table's column is either of them: the
+			// one that the later projection keeps.
+			name:    "unique-table-col-selected-twice-projection-unique-table-selector",
+			in:      `@sakila | .actor:p | .p.actor_id:a, .p.actor_id:b, .p.first_name:n | unique | .b, .n | unique | .p.actor_id, .n | order_by(.p.actor_id-) | .[0:3]`,
+			wantSQL: `SELECT "p"."b" AS "actor_id", "n" FROM (SELECT DISTINCT "b", "n" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "p"."first_name" AS "n" FROM "actor" AS "p") "p") "p" ORDER BY "p"."b" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `p`.`b` AS `actor_id`, `n` FROM (SELECT DISTINCT `b`, `n` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `p`.`first_name` AS `n` FROM `actor` AS `p`) `p`) `p` ORDER BY `p`.`b` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `p`.`b` AS `actor_id`, `n` FROM (SELECT DISTINCT `b`, `n` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `p`.`first_name` AS `n` FROM `actor` AS `p`) `p`) `p` ORDER BY `p`.`b` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "p"."b" AS "actor_id", "n" FROM (SELECT DISTINCT "b", "n" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "p"."first_name" AS "n" FROM "actor" AS "p") "p") "p" ORDER BY "p"."b" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "P"."B" AS "ACTOR_ID", "N" FROM (SELECT DISTINCT "B", "N" FROM (SELECT DISTINCT "P"."ACTOR_ID" AS "A", "P"."ACTOR_ID" AS "B", "P"."FIRST_NAME" AS "N" FROM "ACTOR" "P") "P") "P" ORDER BY "P"."B" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "THORA"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// As above, where the selector directly follows the unique: it's
+			// the first copy.
+			name:    "unique-table-col-selected-twice-table-selector",
+			in:      `@sakila | .actor:p | .p.actor_id:a, .p.actor_id:b, .p.first_name:n | unique | .p.actor_id, .n | order_by(.p.actor_id-) | .[0:3]`,
+			wantSQL: `SELECT "p"."a" AS "actor_id", "n" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "p"."first_name" AS "n" FROM "actor" AS "p") "p" ORDER BY "p"."a" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `p`.`a` AS `actor_id`, `n` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `p`.`first_name` AS `n` FROM `actor` AS `p`) `p` ORDER BY `p`.`a` DESC LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `p`.`a` AS `actor_id`, `n` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `p`.`first_name` AS `n` FROM `actor` AS `p`) `p` ORDER BY `p`.`a` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "p"."a" AS "actor_id", "n" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "p"."first_name" AS "n" FROM "actor" AS "p") "p" ORDER BY "p"."a" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "P"."A" AS "ACTOR_ID", "N" FROM (SELECT DISTINCT "P"."ACTOR_ID" AS "A", "P"."ACTOR_ID" AS "B", "P"."FIRST_NAME" AS "N" FROM "ACTOR" "P") "P" ORDER BY "P"."A" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "THORA"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// As above, for a join's projection.
+			name:    "join-table-col-selected-twice-unique-projection-unique-table-selector",
+			in:      `@sakila | .actor:p | join(.film_actor:fa, .p.actor_id == .fa.actor_id) | .p.actor_id:a, .p.actor_id:b, .fa.film_id | unique | .b, .film_id | unique | .p.actor_id | unique | order_by(.p.actor_id) | .[0:3]`,
+			wantSQL: `SELECT DISTINCT "p"."b" AS "actor_id" FROM (SELECT DISTINCT "b", "film_id" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "fa"."film_id" AS "film_id" FROM "actor" AS "p" INNER JOIN "film_actor" AS "fa" ON "p"."actor_id" = "fa"."actor_id") "p") "p" ORDER BY "p"."b" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT DISTINCT `p`.`b` AS `actor_id` FROM (SELECT DISTINCT `b`, `film_id` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `fa`.`film_id` AS `film_id` FROM `actor` AS `p` INNER JOIN `film_actor` AS `fa` ON `p`.`actor_id` = `fa`.`actor_id`) `p`) `p` ORDER BY `p`.`b` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT DISTINCT `p`.`b` AS `actor_id` FROM (SELECT DISTINCT `b`, `film_id` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `fa`.`film_id` AS `film_id` FROM `actor` AS `p` INNER JOIN `film_actor` AS `fa` ON `p`.`actor_id` = `fa`.`actor_id`) `p`) `p` ORDER BY `p`.`b` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT DISTINCT "p"."b" AS "actor_id" FROM (SELECT DISTINCT "b", "film_id" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "fa"."film_id" AS "film_id" FROM "actor" AS "p" INNER JOIN "film_actor" AS "fa" ON "p"."actor_id" = "fa"."actor_id") "p") "p" ORDER BY "p"."b" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT DISTINCT "P"."B" AS "ACTOR_ID" FROM (SELECT DISTINCT "B", "FILM_ID" FROM (SELECT DISTINCT "P"."ACTOR_ID" AS "A", "P"."ACTOR_ID" AS "B", "FA"."FILM_ID" AS "FILM_ID" FROM "ACTOR" "P" INNER JOIN "FILM_ACTOR" "FA" ON "P"."ACTOR_ID" = "FA"."ACTOR_ID") "P") "P" ORDER BY "P"."B" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
+			},
+		},
+		{
+			// The order_by isn't rendered: the projection after it doesn't
+			// select the alias z that it sorts on, so it reads the order_by's
+			// SELECT as a subquery, which has no row range. Its second term
+			// names the left table of the join, whose columns are known: the
+			// subquery that the join reads selects i and f.
+			name:            "unique-join-unique-projection-order-by-unselected-left-table-col-projection",
+			in:              `@sakila | .actor:a | .a.actor_id:i, .a.first_name:f | unique | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | unique | .a.actor_id:z, .film_id | order_by(.z, .a.bogus) | .film_id:u`,
+			wantErrContains: "column {.a.bogus} isn't selected by the subquery",
+		},
+		{
+			// As above, where the order_by names a column that the subquery
+			// does select: there's no error.
+			name:         "unique-join-unique-projection-order-by-left-table-col-projection",
+			in:           `@sakila | .actor:a | .a.actor_id:i, .a.first_name:f | unique | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | unique | .a.actor_id:z, .film_id | order_by(.z, .a.first_name) | .film_id:u | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "5462")},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -3862,4 +4215,37 @@ func TestQuery_subquery_crossSourceJoin(t *testing.T) {
 	_, err := th.QuerySLQ(query, nil)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "can't follow a subquery")
+}
+
+// TestQuery_subquery_deepTableSelector verifies that the work to trace a
+// table selector through the levels of a subquery grows with the number of
+// levels, and not exponentially with it. Tracing the selector twice at each
+// level takes 2^levels steps, which doesn't finish at this depth.
+func TestQuery_subquery_deepTableSelector(t *testing.T) {
+	const levels = 40
+
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	query := src.Handle + ".actor | .actor_id:a, .first_name:f | unique" +
+		strings.Repeat(" | .a, .f | unique", levels) +
+		" | where(.actor.actor_id == 7) | .actor.actor_id"
+
+	qc := &libsq.QueryContext{Collection: th.NewCollection(src.Handle), Grips: th.Grips()}
+	done := make(chan error, 1)
+	go func() {
+		_, err := libsq.SLQ2SQL(th.Context, qc, query)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(time.Minute):
+		t.Fatalf("rendering a table selector through %d levels of subquery didn't finish in a minute", levels)
+	}
+
+	sink, err := th.QuerySLQ(query, nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, "7", fmt.Sprintf("%v", sink.Recs[0][0]))
 }

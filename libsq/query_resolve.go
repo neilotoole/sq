@@ -611,19 +611,27 @@ func (r *resolver) havingKeyRef(name string) (colRef, bool) {
 // another result column has its name in another case, as k has K's in
 //
 //	.staff_id+10:k, .staff_id+20:K, count | group_by(.k, .K) | having(.K > 21)
-func (r *resolver) havingByAlias(i int) bool {
+//
+// If isInner is true, the query renders as a subquery, which gives its result
+// columns distinct names (see queryModel.resultNames): k and K_1. The HAVING
+// names the column by that name, which no other result column has.
+func (r *resolver) havingByAlias(i int, isInner bool) bool {
 	col := r.qm.Cols[i]
 	if col.Alias() == "" || selectorColName(col) != "" || aggregates(col) || isConstant(col) {
 		return false
 	}
-	if r.collides(i) {
+
+	name := naturalName(col)
+	switch {
+	case isInner:
+		name = r.names[i]
+	case r.collides(i):
 		return false
 	}
 	if r.qm.GroupBy == nil {
 		return true
 	}
 
-	name := naturalName(col)
 	return !slices.ContainsFunc(r.qm.GroupBy.Children(), func(key ast.Node) bool {
 		if in, ok := r.groupKeyInput(key); ok && strings.EqualFold(in.name, name) {
 			return true

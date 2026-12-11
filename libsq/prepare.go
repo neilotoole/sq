@@ -394,7 +394,7 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			}
 			return p.inputRef(in), true, nil
 		}
-		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result) {
+		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result, isInner) {
 			return enquote(alias), true, nil
 		}
 		expr, err := p.colExpr(col)
