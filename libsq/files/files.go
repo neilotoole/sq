@@ -181,7 +181,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		dlFile, ok := fs.downloadedFiles[src.Handle]
 		if ok {
 			// The file is already downloaded.
-			defer fs.mu.Unlock()
+			fs.mu.Unlock()
 			return fs.downloadFilesize(ctx, src, dlFile)
 		}
 
@@ -205,7 +205,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		// against that process's download (see CachedBackingSourceOnDisk).
 		// The downloader can't be asked for the file: it only knows of its
 		// cache once it has been asked for the download.
-		defer fs.mu.Unlock()
+		fs.mu.Unlock()
 		if _, dlFile, err = fs.downloadPaths(src); err != nil {
 			return 0, err
 		}
@@ -230,6 +230,9 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 // The lock isn't taken for the first look: that would wait for any download
 // of src in another process to complete, for as long as the lock timeout,
 // when the size of the download on disk is there to be had.
+//
+// The caller mustn't hold fs.mu: the wait for the lock would hold up every
+// other use of fs.
 func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source, dlFile string) (size int64, err error) {
 	if size, err = ioz.Filesize(dlFile); err == nil || !errors.Is(err, os.ErrNotExist) {
 		return size, err

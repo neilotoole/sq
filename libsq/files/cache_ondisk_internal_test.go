@@ -113,8 +113,9 @@ func TestFilesize_downloadOnDisk(t *testing.T) {
 // place. That goes too for a download that this process has on record. The
 // other process may hold the lock for longer than Filesize waits, as an
 // ingest with the ingest cache disabled does, so Filesize also looks again
-// if the lock stays busy. It doesn't look again if the wait fails for
-// another reason, or once the context is canceled.
+// if the lock stays busy. If the wait fails for another reason, or fails
+// with the context canceled, it doesn't look again. Filesize doesn't hold
+// fs's mutex while it waits, which would hold up every other use of fs.
 func TestFilesize_downloadPutInPlace(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -176,9 +177,10 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 				fs.downloadedFiles[src.Handle] = dlFile
 			}
 
-			// Another process holds the download lock. Filesize looks for
-			// the download, and doesn't find it. Just as Filesize goes to
-			// wait for the lock, that process puts the download in place.
+			// Another process holds the download lock, or the lock can't
+			// be taken at all. Filesize looks for the download, and doesn't
+			// find it. Just as Filesize goes to wait for the lock, another
+			// process puts the download in place.
 			lockPath := filepath.Join(filepath.Dir(dlDir), cacheLockName)
 			release := func() {}
 			if tc.lockFails {
@@ -187,6 +189,8 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 				release = lockfiletest.Hold(t, lockPath)
 			}
 			downloadLockHook = func() {
+				require.True(t, fs.mu.TryLock(), "Filesize holds fs.mu while it waits for the download lock")
+				fs.mu.Unlock()
 				require.NoError(t, os.MkdirAll(filepath.Dir(dlFile), 0o700))
 				require.NoError(t, os.WriteFile(dlFile, []byte(onDiskBody), 0o600))
 				if tc.releases {
