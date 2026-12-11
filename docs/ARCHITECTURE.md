@@ -1078,7 +1078,11 @@ table:
 SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
 ```
 
-`render.SubqueryCols` maps the outer query's selectors to the subquery's columns, and an
+`render.SubqueryCols` maps the outer query's selectors to the subquery's columns. A selector that
+names its table, such as `.actor.first_name`, is the table's column, whatever the subqueries name
+it: it's traced through each subquery whose columns are known, to the column that holds it and
+then to the column of the next subquery that selects that one (`SubqueryCols.Inner`). A column
+that a subquery drops isn't selected, which is an error. An
 `ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns under
 any name. An outer query that is a `SELECT DISTINCT` or that aggregates must select them too, or
 group by them: a grouped outer query then sorts its groups. The moved `ORDER BY` sorts on the
@@ -1113,7 +1117,13 @@ of its result columns, and `pipeline.clauseRefs` renders a reference that SQL ca
 way (`render.Context.ColRefs`). A column that the query reads is named in full, with its table or
 the subquery's alias, where a result column's name would shadow it, and in a join, where another
 table could have a column of that name. A result column is named by its alias in `ORDER BY`, and
-by its expression elsewhere.
+by its expression elsewhere. MySQL and MariaDB are the exception for `HAVING`, which there reads
+only result columns, aggregate functions and the columns that the `GROUP BY` names: it names the
+alias of an expression that isn't an aggregate (`render.Renderer.HavingAlias`), unless the
+`GROUP BY` names a column of that name, which those databases bind the name to first. An
+`ORDER BY`, and the window of `rownum()`, leave out a term that sorts on a column that an earlier
+term sorts on (`pipeline.skipRepeatedOrderTerms`): it can't change the order of the rows, and SQL
+Server rejects a repeated column.
 `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` renders `ORDER BY "actor"."actor_id"`,
 and `.actor | 1000-.actor_id:k, rownum() | order_by(.k)` numbers its rows over
 `ORDER BY (1000-"actor_id")`. If two result columns' names differ only in case, a clause that
@@ -1129,7 +1139,10 @@ its rows if it has a `GROUP BY`, which then names the constant's alias.
 A query can't group by an aggregate, so a `group_by` name that's an aggregate's alias, as in
 `count:customer_id | group_by(.customer_id)`, is a column that the query reads
 (`resolver.groupRef`). An `order_by` that precedes that projection then sorts on the key, not on
-the count. And in a query that reads from tables, a `group_by` that precedes the projection leaves
+the count. So is a name that no result column has as it's written, and that only aggregates have
+in another case, as in `group_by(.customer_id) | count:CUSTOMER_ID`: an `order_by(.customer_id)`
+sorts on the key wherever it's written (`resolver.orderRef`), though databases that match names
+case-insensitively would sort on the count. And in a query that reads from tables, a `group_by` that precedes the projection leaves
 its name to the database, which binds it to a table's column first, though a result column takes
 that name.
 
@@ -1159,6 +1172,10 @@ only that projection defines, as in `order_by(.x, .z) | .x:x, .y:z`: the two the
 `order_by` doesn't qualify is the column of the table that the projection qualifies it with. So a
 projection after a row range that would qualify it otherwise, and replace the projection that the
 `order_by` sorted, reads the range's `SELECT` as a subquery (`planChunk.rebindsOrderKey`).
+Likewise, an `order_by` that follows a projection can sort on a name that only that projection
+gives its meaning (`planChunk.projBinds`): an alias, or a column that the projection selects with
+its table, where the subquery could hold another column under that name. A later projection can't
+replace that one, so it reads the `order_by`'s `SELECT` as a subquery.
 
 An `order_by` that the plan moves after an aggregate projection, because it's written between that
 projection and its `group_by`, is still one that precedes the projection (`queryModel.orderMoved`).
@@ -1174,13 +1191,18 @@ is that column, unless it's known to be another, such as a joined table's
 (`resolver.groupsBySubqueryCol`). An ordering whose columns a later `SELECT` doesn't select can't
 reach a row range or a `rownum()` after it: that's an error, since either would otherwise take the
 rows in another order. That includes an ordering that a row range has already taken rows in: a
-subquery renders its `ORDER BY` for its own row range only.
+subquery renders its `ORDER BY` for its own row range only. An `ORDER BY` that isn't rendered
+doesn't report a column that the query doesn't have, so the names of an `order_by` whose ordering
+doesn't move out are checked against the subquery's columns, where those are known
+(`queryModel.checkOrderNames`).
 
 `TestQuery_pipelineOrder`
 ([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the
 planner against reference SQL that applies each segment in pipeline order, for generated
 pipelines that hold `unique` or a row range, or an `order_by` before a projection that swaps two
-columns' names, or that defines an alias that the `order_by` sorts on. `TestQuery_groupedJoinNames`
+columns' names, or that defines an alias that the `order_by` sorts on. Where a segment reads
+sorted rows as a subquery that doesn't select the sort column, it compares the results as a
+multiset, and expects the error from a row range that follows. `TestQuery_groupedJoinNames`
 ([`libsq/query_group_join_test.go`](../libsq/query_group_join_test.go)) does the same for the
 names of a `group_by`, a `having` and an `order_by` in a query that groups the rows of a join
 whose tables share a column name.

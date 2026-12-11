@@ -146,6 +146,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.payment | group_by(.customer_id) | order_by(.customer_id-) | count:customer_id` sorted on the
   count, and returned 46, 45, 42 first. It now sorts on `customer_id`, and returns 19, 22, 25
   first. To sort on the count, write the `order_by` after the projection.
+- ☢️ [#1606]: An SLQ `order_by` on a group key sorts on the key, where an aggregate's alias differs
+  from the key's name only in case, wherever the `order_by` is written. For example,
+  `.payment | group_by(.customer_id) | count:CUSTOMER_ID | order_by(.customer_id-)` sorted on the
+  count on SQLite, MySQL, SQL Server, Oracle and DuckDB, and returned 46, 45, 42 first. It now
+  sorts on `customer_id` on every database, as it did on Postgres and ClickHouse, and returns 19,
+  22, 25 first. To sort on the count, write `order_by(.CUSTOMER_ID-)`.
 - [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
   schema. It used to query every table at once, so diffing two 100-table sources ran about 200
   queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
@@ -209,6 +215,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | .actor_id, count_unique(.first_name):actor_id | group_by(.actor_id) | order_by(.actor_id-)`,
   failed as ambiguous on Postgres, SQL Server, ClickHouse and Oracle. It now sorts on the first of
   the two.
+- [#1606]: An SLQ `order_by` that sorts on a column twice, as in
+  `.actor | order_by(.actor_id-, .actor_id)` or `.actor | .actor_id:z | order_by(.z-, .actor_id)`,
+  failed on SQL Server with `A column has been specified more than once in the order by list`.
+  The later term can't change the order of the rows, so it's now left out of the `ORDER BY`.
 - [#1606]: In a join, an SLQ `order_by`, `group_by` or `having` that named a column without its
   table failed as ambiguous, if more than one of the tables has a column of that name. Where the
   projection or the `group_by` names that column with one table, as in
