@@ -70,3 +70,31 @@ func TestRecordWriter_EscapeColumnName(t *testing.T) {
 	require.Contains(t, got, `<th scope="col">`+escaped+`</th>`)
 	require.Contains(t, got, `<td>`+escaped+`</td>`)
 }
+
+// TestRecordWriter_NullAfterValue verifies that a NULL cell is rendered
+// empty, and not with the value of the cell before it in the same row.
+func TestRecordWriter_NullAfterValue(t *testing.T) {
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "a", Kind: kind.Text}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "b", Kind: kind.Text}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "c", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "d", Kind: kind.Int}, ""),
+	}
+	recs := []record.Record{{"x", nil, int64(7), nil}}
+
+	buf := &bytes.Buffer{}
+	w := htmlw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, recs))
+	require.NoError(t, w.Close(ctx))
+
+	const wantRow = `    <tr>
+      <td>x</td>
+      <td></td>
+      <td>7</td>
+      <td></td>
+    </tr>
+`
+	require.Contains(t, buf.String(), wantRow)
+}
