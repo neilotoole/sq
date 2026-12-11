@@ -500,3 +500,13 @@ main > ul > li {
   padding-top: 4px;
   padding-bottom: 4px;
 }
+
+// Section nav (layouts/partials/sidebar/section-nav.html): mark the current page.
+.section-nav a.active {
+  color: $link-color;
+  font-weight: 500;
+}
+
+[data-dark-mode] .section-nav a.active {
+  color: $link-color-dark;
+}

@@ -1,5 +1,6 @@
 ---
 title: Inspect source output
+linkTitle: Source output
 description: The fields of sq inspect output for a source
 lead: ""
 draft: false

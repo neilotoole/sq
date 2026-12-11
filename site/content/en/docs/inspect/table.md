@@ -1,5 +1,6 @@
 ---
 title: Inspect table output
+linkTitle: Table output
 description: The fields of sq inspect output for a table
 lead: ""
 draft: false

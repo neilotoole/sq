@@ -1,5 +1,6 @@
 ---
 title: Inspect schemata output
+linkTitle: Schemata output
 description: The fields of sq inspect --schemata output
 lead: ""
 draft: false

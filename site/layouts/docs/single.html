@@ -7,6 +7,7 @@
 		</div>
 		{{ if ne .Params.toc false -}}
 		<nav class="docs-toc{{ if ne .Site.Params.options.navbarSticky true }} docs-toc-top{{ end }} d-none d-xl-block col-xl-3" aria-label="Secondary navigation">
+			{{ partial "sidebar/section-nav.html" (dict "page" . "variant" "desktop") }}
 			{{ partial "sidebar/docs-toc.html" . }}
 		</nav>
 		{{ end -}}
@@ -28,6 +29,7 @@
 			<p class="lead">{{ .Params.lead | safeHTML }}</p>
 			{{ if ne .Params.toc false -}}
 			<nav class="d-xl-none" aria-label="Quaternary navigation">
+				{{ partial "sidebar/section-nav.html" (dict "page" . "variant" "mobile") }}
 				{{ partial "sidebar/docs-toc.html" . }}
 			</nav>
 			{{ end -}}

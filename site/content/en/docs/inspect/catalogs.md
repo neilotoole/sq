@@ -1,5 +1,6 @@
 ---
 title: Inspect catalogs output
+linkTitle: Catalogs output
 description: The fields of sq inspect --catalogs output
 lead: ""
 draft: false

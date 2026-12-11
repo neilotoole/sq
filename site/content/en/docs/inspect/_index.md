@@ -9,11 +9,18 @@ toc: true
 url: /docs/inspect
 sidebar_skip: true
 docs_navigation: true
+section_nav: true
+section_nav_index: Guide
 ---
 
 [`sq inspect`](/docs/cmd/inspect) inspects metadata (schema/structure, tables, columns) for a source,
 or for an individual table. When used with `--json`, the output of `sq inspect` can
 be fed into other tools such as [jq](https://jqlang.github.io/jq/) to enable complex data pipelines.
+
+This page is a guide to `sq inspect`. For what each field of the output means, see the output
+reference for [source](/docs/inspect/source), [table](/docs/inspect/table),
+[database properties](/docs/inspect/dbprops), [catalogs](/docs/inspect/catalogs) and
+[schemata](/docs/inspect/schemata).
 
 Let's start off with a single source, a Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database:
 

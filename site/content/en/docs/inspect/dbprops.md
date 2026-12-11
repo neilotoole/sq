@@ -1,5 +1,6 @@
 ---
 title: Inspect database properties output
+linkTitle: Database properties output
 description: The fields of sq inspect --dbprops output
 lead: ""
 draft: false
