@@ -409,6 +409,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   location to the log file, such as one in a query parameter that `sq` doesn't recognize as secret.
   They now log only the location's scheme, host and path. The query parameters `clientSecret`,
   `accessToken` and `OAuth2Secret` are now masked like a password in redacted output.
+- [#1561]: With logging enabled, `sq` wrote the full URL of a remote file source to the log file,
+  including a password and query values such as a presigned URL's signature. The log now masks
+  them, and so does the error shown when `sq` can't determine a remote file's type.
 - [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
   location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
   resolves the reference first, as the other commands do.
