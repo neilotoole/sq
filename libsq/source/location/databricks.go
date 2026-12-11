@@ -413,8 +413,9 @@ func hasPrefixFold(s, prefix string) bool {
 // ID is the last segment of the HTTP path: the warehouse ID, or the cluster ID.
 // The user is shown only if it isn't the PAT user "token", and the port only if
 // it isn't the default 443. Of the query parameters, only catalog and schema
-// are shown, unescaped so that placeholders stay readable. The workspace ID
-// ("?o=" suffix or cluster path segment) is routing detail and isn't shown.
+// are shown, query-escaped, so that a value containing "&", "=" or a control
+// character can't be misread. The workspace ID ("?o=" suffix or cluster path
+// segment) is routing detail and isn't shown.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
@@ -430,28 +431,49 @@ func shortDatabricks(u *url.URL) string {
 		sb.WriteString(u.Host)
 	}
 
-	if u.Path != "" && u.Path != "/" {
-		// The last path segment may carry a "?o=<workspace-id>" routing
-		// suffix, which isn't part of the compute ID.
-		id := u.Path[strings.LastIndex(u.Path, "/")+1:]
-		id, _, _ = strings.Cut(id, "?")
-		if id != "" {
-			sb.WriteString("/")
-			sb.WriteString(id)
-		}
+	// The decoded path may end in a "?o=<workspace-id>" routing suffix, which
+	// isn't part of the compute ID.
+	p, _, _ := strings.Cut(u.Path, "?")
+	p = strings.TrimRight(p, "/")
+	if id := p[strings.LastIndex(p, "/")+1:]; id != "" {
+		sb.WriteString("/")
+		sb.WriteString(id)
 	}
 
 	sep := "?"
-	q := u.Query()
+	q := shortDBXQuery(u.RawQuery)
 	for _, key := range []string{"catalog", "schema"} {
-		if v := q.Get(key); v != "" {
+		if v := q[key]; v != "" {
 			sb.WriteString(sep)
 			sb.WriteString(key)
 			sb.WriteString("=")
-			sb.WriteString(v)
+			sb.WriteString(url.QueryEscape(v))
 			sep = "&"
 		}
 	}
 
 	return sb.String()
+}
+
+// shortDBXQuery returns the first value of each key in rawQuery. Like the
+// Databricks driver's own parser, it splits only on "&", so a raw ";" in a
+// value is kept, unlike url.ParseQuery, which drops the whole pair. Pairs that
+// don't unescape are skipped.
+func shortDBXQuery(rawQuery string) map[string]string {
+	m := map[string]string{}
+	for _, pair := range strings.Split(rawQuery, "&") {
+		rawK, rawV, _ := strings.Cut(pair, "=")
+		k, err := url.QueryUnescape(rawK)
+		if err != nil {
+			continue
+		}
+		v, err := url.QueryUnescape(rawV)
+		if err != nil {
+			continue
+		}
+		if _, ok := m[k]; !ok {
+			m[k] = v
+		}
+	}
+	return m
 }

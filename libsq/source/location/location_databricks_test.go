@@ -121,9 +121,50 @@ func TestShort_Databricks(t *testing.T) {
 			want: host + "/0123456789abcdef?catalog=cat1",
 		},
 		{
-			name: "placeholder_catalog",
-			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=${env:CAT}",
-			want: host + "/0123456789abcdef?catalog=${env:CAT}",
+			name: "raw_semicolon",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=main&schema=qa;east",
+			want: host + "/0123456789abcdef?catalog=main&schema=qa%3Beast",
+		},
+		{
+			name: "reserved_chars_escaped",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=r%26d&schema=a%3Db",
+			want: host + "/0123456789abcdef?catalog=r%26d&schema=a%3Db",
+		},
+		{
+			name: "newline_escaped",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=x%0A%40fake&schema=s",
+			want: host + "/0123456789abcdef?catalog=x%0A%40fake&schema=s",
+		},
+		{
+			name: "space_and_plus",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=a+b&schema=c%2Bd",
+			want: host + "/0123456789abcdef?catalog=a+b&schema=c%2Bd",
+		},
+		{
+			name: "underscore_hyphen_unchanged",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=sq_test-1&schema=sakila_dev",
+			want: host + "/0123456789abcdef?catalog=sq_test-1&schema=sakila_dev",
+		},
+		{
+			name: "needless_escape_decoded",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=m%61in&schema=qa%5Feast",
+			want: host + "/0123456789abcdef?catalog=main&schema=qa_east",
+		},
+		{
+			name: "duplicate_key_first_wins",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=c1&catalog=c2",
+			want: host + "/0123456789abcdef?catalog=c1",
+		},
+		{
+			name: "trailing_slash_warehouse",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "/?catalog=c",
+			want: host + "/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "trailing_slash_cluster",
+			loc: "databricks://token:dapiSECRET@" + host +
+				":443/sql/protocolv1/o/7474651956624955/0123-456789-abcdefgh/?catalog=c",
+			want: host + "/0123-456789-abcdefgh?catalog=c",
 		},
 	}
 
