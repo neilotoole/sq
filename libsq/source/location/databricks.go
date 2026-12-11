@@ -38,11 +38,10 @@ var (
 	// key.
 	dbxWorkspaceIDRe = regexp.MustCompile(`^[0-9]+$`)
 
-	// dbxShortOSuffixRe matches the "%3Fo%3D<workspace-id>" suffix at the end
-	// of an escaped path. The hex escapes match in either case, but the key
-	// is only a lowercase "o", the only form the driver reads as the
-	// workspace ID.
-	dbxShortOSuffixRe = regexp.MustCompile(`%3[fF]o%3[dD][0-9]+$`)
+	// dbxDecodedOSuffixRe matches the "?o=<workspace-id>" routing suffix at
+	// the end of a decoded path segment. The key is only a lowercase "o",
+	// the only form the driver reads as the workspace ID.
+	dbxDecodedOSuffixRe = regexp.MustCompile(`\?o=[0-9]+$`)
 )
 
 // errDBXOnlyPAT is the message of the error for a JDBC URL with an AuthMech
@@ -415,14 +414,15 @@ func hasPrefixFold(s, prefix string) bool {
 }
 
 // shortDatabricks returns the short form of a parsed databricks:// location:
-// host[:port]/<compute-id>[?catalog=<catalog>][&schema=<schema>]. The compute
-// ID is the last non-empty segment of the HTTP path: the warehouse ID, or the
-// cluster ID. The user is shown only if it isn't the PAT user "token", and the
-// port only if it isn't the default 443. Of the query parameters, only catalog
-// and schema are shown. The compute ID is path-escaped and the values are
-// query-escaped, so that a "/", "?", "&", "=" or control character in them
-// can't be misread or split the line. The workspace ID ("%3Fo%3D<id>" suffix
-// or cluster path segment) is routing detail and isn't shown.
+// the host, with the port unless it's the default 443; the compute ID, which is
+// the last non-empty segment of the HTTP path (the warehouse ID, or the cluster
+// ID); then the catalog and schema parameters, whichever are set, as a query
+// string. The user is shown only if it isn't the PAT user "token". Other query
+// parameters aren't shown, and neither is the workspace ID (a "?o=<id>" suffix
+// or cluster path segment), which is routing detail. The compute ID is
+// path-escaped and the values are query-escaped, so a "/", "?" or control
+// character in the compute ID, or a reserved or control character in a value,
+// can't move a boundary or split the line.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
@@ -440,16 +440,24 @@ func shortDatabricks(u *url.URL) string {
 		sb.WriteString(u.Host)
 	}
 
-	// Work on the escaped path, so that an encoded "/" or "?" inside a
-	// segment doesn't move the segment boundary. Strip the workspace-ID
-	// suffix before trimming slashes: sq stores ".../<id>/?o=<wsid>" as
-	// ".../<id>/%3Fo%3D<wsid>".
-	p := dbxShortOSuffixRe.ReplaceAllString(u.EscapedPath(), "")
-	p = strings.TrimRight(p, "/")
-	seg := p[strings.LastIndex(p, "/")+1:]
-	if id, err := url.PathUnescape(seg); err == nil && id != "" {
+	// Split the escaped path, so that an encoded "/" inside a segment doesn't
+	// move a segment boundary, then decode each segment. Strip the
+	// workspace-ID suffix from the last segment before dropping empty ones:
+	// sq stores ".../<id>/?o=<wsid>" as ".../<id>/%3Fo%3D<wsid>", and the
+	// driver decodes any other encoding of "?o=" to the same routing suffix.
+	segs := strings.Split(u.EscapedPath(), "/")
+	for i, seg := range segs {
+		if dec, err := url.PathUnescape(seg); err == nil {
+			segs[i] = dec
+		}
+	}
+	segs[len(segs)-1] = dbxDecodedOSuffixRe.ReplaceAllString(segs[len(segs)-1], "")
+	for len(segs) > 0 && segs[len(segs)-1] == "" {
+		segs = segs[:len(segs)-1]
+	}
+	if len(segs) > 0 {
 		sb.WriteString("/")
-		sb.WriteString(url.PathEscape(id))
+		sb.WriteString(url.PathEscape(segs[len(segs)-1]))
 	}
 
 	sep := "?"

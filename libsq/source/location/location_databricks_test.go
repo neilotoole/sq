@@ -34,6 +34,13 @@ func TestParse_DatabricksRawSemicolonCatalog(t *testing.T) {
 	require.Equal(t, "qa;east", fields.Name)
 }
 
+func TestParse_DatabricksEscapedCatalogKey(t *testing.T) {
+	fields, err := location.Parse("databricks://token:dapiSECRET@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
+		"/sql/1.0/warehouses/0123456789abcdef?%63atalog=qa;east&%73chema=a=b")
+	require.NoError(t, err)
+	require.Equal(t, "qa;east", fields.Name)
+}
+
 func TestParse_DatabricksMalformedRedaction(t *testing.T) {
 	_, err := location.Parse("databricks://token:dapiSECRET@ho st/x")
 	require.Error(t, err)
@@ -189,6 +196,41 @@ func TestShort_Databricks(t *testing.T) {
 			name: "uppercase_o_not_workspace_suffix",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc%3FO%3D123?catalog=c",
 			want: host + "/abc%3FO=123?catalog=c",
+		},
+		{
+			name: "workspace_suffix_partly_encoded",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3Fo=123?catalog=c",
+			want: host + "/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "workspace_suffix_fully_encoded",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3F%6F%3D123?catalog=c",
+			want: host + "/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "workspace_suffix_placeholder",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "%3Fo=${env:WS}?catalog=c",
+			want: host + "/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "id_ampersand_equals",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443/sql/1.0/warehouses/abc&catalog=evil",
+			want: host + "/abc&catalog=evil",
+		},
+		{
+			name: "escaped_keys_raw_equals_in_value",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?%63atalog=qa;east&%73chema=a=b",
+			want: host + "/0123456789abcdef?catalog=qa%3Beast&schema=a%3Db",
+		},
+		{
+			name: "placeholder_host",
+			loc:  "databricks://token:dapiSECRET@${env:H}:443" + wh + "?catalog=c",
+			want: "${env:H}/0123456789abcdef?catalog=c",
+		},
+		{
+			name: "placeholder_host_no_port",
+			loc:  "databricks://token:dapiSECRET@${env:H}" + wh + "?catalog=c",
+			want: "${env:H}/0123456789abcdef?catalog=c",
 		},
 		{
 			name: "placeholder_password",

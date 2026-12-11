@@ -326,6 +326,17 @@ func TestClassifyDatabricks_ORoutingTrailingSlash(t *testing.T) {
 	require.Equal(t, dbxHost+"/0123456789abcdef?catalog=cat1", location.Short(got))
 }
 
+// TestClassifyDatabricks_ORoutingPlaceholder verifies that a placeholder
+// workspace ID is hidden in the short form, like a numeric one.
+func TestClassifyDatabricks_ORoutingPlaceholder(t *testing.T) {
+	const in = dbxCanon + "/?o=${env:WS}&catalog=cat1"
+
+	got, ok, err := location.ClassifyDatabricks(in, false)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, dbxHost+"/0123456789abcdef?catalog=cat1", location.Short(got))
+}
+
 func TestDatabricksWithTokenUser(t *testing.T) {
 	testCases := []struct {
 		in   string
