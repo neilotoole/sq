@@ -288,8 +288,8 @@ CREATE TABLE all_typed (id INTEGER, name TEXT);`)
 }
 
 // dropBeforeTypeofDB is a sqlz.DB that runs dropStmt just before the first
-// SELECT typeof(...) query on table tblName, as concurrent DDL from another
-// session could.
+// SELECT typeof(...) query on table tblName, as another process or connection
+// writing to the database file could.
 type dropBeforeTypeofDB struct {
 	sqlz.DB
 	dropErr  error

@@ -179,9 +179,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   dropped the table, or dropped and re-created it, while `sq` was reading the schema. A dropped
   table is now left out, and `sq inspect @source.table` reports that it wasn't found. A
   re-created table is listed with its new columns.
-- [#1815]: On SQLite, `sq inspect` of a source could fail with "no such table" when another session
-  dropped a table with an untyped column while `sq` was reading the schema. The dropped table is
-  now left out.
+- [#1815]: On SQLite, `sq inspect` of a source could fail with "no such table" when another process
+  or connection dropped a table with an untyped column while `sq` was reading the schema. The
+  dropped table is now left out.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
