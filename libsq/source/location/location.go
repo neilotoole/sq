@@ -125,20 +125,29 @@ func WithPassword(loc, passw string) (string, error) {
 }
 
 // Scheme returns the URL scheme of loc, such as "postgres" or "https",
-// for logging a location that hasn't been validated. It returns "" if
-// loc has no "://", or if the text before it isn't a plain scheme:
-// letters, digits and "+.-", starting with a letter. Scheme returns no
-// other part of loc, so its result can't hold a secret from loc's
-// userinfo, host, path or query.
+// for logging a location that hasn't been validated. It returns the text
+// before "://" only if that's a scheme sq knows, ignoring case: one of
+// the SQL driver schemes, "sqlite", "http" or "https". Otherwise, it
+// returns "". Scheme returns no other part of loc, so its result can't
+// hold a secret, even one typed where a scheme goes, as in
+// "AccessToken123://pw@tcp(host)/db".
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func Scheme(loc string) string {
 	scheme, _, ok := strings.Cut(loc, "://")
-	if !ok || scheme == "" || !urlSchemePattern.MatchString(scheme) {
+	if !ok {
 		return ""
 	}
-	return scheme
+	for _, known := range knownSchemes {
+		if strings.EqualFold(scheme, known) {
+			return scheme
+		}
+	}
+	return ""
 }
+
+// knownSchemes are the URL schemes that Scheme returns.
+var knownSchemes = append([]string{"sqlite", "http", "https"}, dbSchemes...)
 
 // Short returns a short location string. For example, the
 // base name (data.xlsx) for a file, or for a DSN, user@host[:port]/db.

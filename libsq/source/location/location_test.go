@@ -852,7 +852,7 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 	}
 }
 
-// TestScheme verifies that Scheme returns only a plain URL scheme, and
+// TestScheme verifies that Scheme returns only a scheme sq knows, and
 // nothing else from a location, valid or not.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
@@ -870,7 +870,11 @@ func TestScheme(t *testing.T) {
 		{loc: "https://example.com/data.csv?sig=" + secret, want: "https"},
 		{loc: "HTTPS://example.com/data.csv", want: "HTTPS"},
 		{loc: "sqlite3:///C:/data/sakila.db", want: "sqlite3"},
-		{loc: "git+ssh://host/repo", want: "git+ssh"},
+		{loc: "sqlite://sakila.db", want: "sqlite"},
+		{loc: "clickhouse://alice:" + secret + "@db:9000/sakila", want: "clickhouse"},
+		{loc: "git+ssh://host/repo", want: ""},
+		{loc: "AccessToken" + secret + "://pw@tcp(localhost:3306)/db", want: ""},
+		{loc: secret + "://host/db", want: ""},
 		{loc: "/path/to/sakila.db", want: ""},
 		{loc: `C:\data\sakila.db`, want: ""},
 		{loc: "sqlite3:sakila.db", want: ""},
