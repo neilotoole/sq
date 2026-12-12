@@ -308,3 +308,43 @@ func TestLazyDBWriter_nilGrip(t *testing.T) {
 	_, err = w.Wait()
 	require.NoError(t, err)
 }
+
+// TestDBWriter_batchFailureStopsBlockedQuery verifies that when an insert batch
+// fails while the source query is waiting for its next row, the DBWriter
+// reports the failure and cancels the query, instead of waiting for a row that
+// may never arrive (gh1841).
+func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+
+	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	require.NoError(t, err)
+	destDB, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	_, err = destDB.ExecContext(ctx, `CREATE TABLE dest (x INTEGER CHECK (x < 0))`)
+	require.NoError(t, err)
+
+	// The query returns 2000 rows, more than one SQLite batch, all of which
+	// the CHECK constraint rejects. Its last row never arrives: SQLite counts
+	// an endless series until the query is canceled.
+	const query = `SELECT x FROM (WITH RECURSIVE c(x) AS
+(SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 2000) SELECT x FROM c)
+UNION ALL SELECT count(*) FROM
+(WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM d) SELECT n FROM d)`
+
+	w := libsq.NewDBWriter("test", destGrip, "dest", 16)
+	errCh := make(chan error, 1)
+	go func() { errCh <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, query) }()
+
+	select {
+	case err = <-errCh:
+		require.ErrorContains(t, err, "CHECK constraint failed")
+	case <-time.After(time.Minute):
+		require.FailNow(t, "query was not stopped after the insert failed")
+	}
+
+	_, err = w.Wait()
+	require.ErrorContains(t, err, "CHECK constraint failed")
+}

@@ -212,6 +212,17 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 				w.rollback(ctx, tx, ctx.Err())
 				return
 
+			case err = <-w.bi.ErrCh:
+				// The batch inserter stops before recordCh is closed only if
+				// it fails, e.g. on a constraint violation. Without this case,
+				// the failure isn't seen until the next record arrives, and
+				// the source query may never produce one (gh1841).
+				if err == nil {
+					err = errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
+				}
+				w.fail(ctx, tx, err)
+				return
+
 			case rec := <-w.recordCh:
 				if rec == nil {
 					// No more results on recordCh, it has been closed.
@@ -266,7 +277,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 				// rec is not nil, therefore we write it to the db
 				err = w.doInsert(ctx, rec)
 				if err != nil {
-					w.rollback(ctx, tx, err)
+					w.fail(ctx, tx, err)
 					return
 				}
 
@@ -303,6 +314,18 @@ func (w *DBWriter) addErrs(errs ...error) {
 			w.errs = append(w.errs, err)
 			w.errCh <- err
 		}
+	}
+}
+
+// fail rolls back tx for the insert error err, then cancels the source query
+// that feeds w, via the cancelFn passed to Open. The query may be blocked
+// waiting for its next row, and so wouldn't otherwise see err until that row
+// arrives, if ever (gh1841). rollback sends err on errCh before the cancel, so
+// that QuerySQL reports err rather than the cancellation.
+func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
+	w.rollback(ctx, tx, err)
+	if w.cancelFn != nil {
+		w.cancelFn()
 	}
 }
 
