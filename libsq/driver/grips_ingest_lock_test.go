@@ -3,6 +3,7 @@ package driver_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -593,4 +594,214 @@ func TestGrips_OpenIngest_failedIngestReleasesLock(t *testing.T) {
 			require.NoError(t, g.Close())
 		})
 	}
+}
+
+// TestGrips_OpenIngest_downloadCacheOff verifies that with download caching
+// disabled, an ingest of a remote source goes into a private dir, as with
+// the ingest cache disabled. There's no download on disk then, to check the
+// ingest cache against, or to compute the ingest cache's checksum from. So
+// each sq process downloads and ingests the source again, whether or not an
+// earlier process, with download caching enabled, left a download and an
+// ingest cache behind.
+func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
+	var body atomic.Value
+	body.Store("a,b\n1,2\n")
+	var requests atomic.Int32
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	t.Cleanup(srvr.Close)
+	src := remoteSource(srvr.URL)
+	cacheDir := tu.TempDir(t, "cache")
+
+	// ingest opens src as a new sq process does, with download caching on or
+	// off, and the ingest cache enabled. It returns the data that the ingest
+	// read, and the path of the cache DB it ingested into: both are empty if
+	// the ingest cache was valid, and src wasn't ingested.
+	ingest := func(dlCache bool) (data, dbPath string) {
+		t.Helper()
+		ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, dlCache, func(name string) { dbPath = name })
+		g, err := gs.OpenIngest(ctx, src, true, func(ctx context.Context, _ driver.Grip) error {
+			r, errReader := fs.NewReader(ctx, src, true)
+			if errReader != nil {
+				return errReader
+			}
+			b, errRead := io.ReadAll(r)
+			data = string(b)
+			if errClose := r.Close(); errRead == nil {
+				errRead = errClose
+			}
+			return errRead
+		})
+		require.NoError(t, err)
+		require.NoError(t, g.Close())
+		return data, dbPath
+	}
+
+	isPrivate := func(dbPath string) bool {
+		t.Helper()
+		require.NotEmpty(t, dbPath, "src wasn't ingested")
+		rel, err := filepath.Rel(cacheDir, filepath.Dir(dbPath))
+		require.NoError(t, err)
+		return strings.HasPrefix(rel, "private"+string(filepath.Separator))
+	}
+	requirePrivate := func(dbPath string) {
+		t.Helper()
+		require.True(t, isPrivate(dbPath), dbPath)
+	}
+
+	// Download caching is off from the start.
+	data, dbPath := ingest(false)
+	require.Equal(t, "a,b\n1,2\n", data)
+	requirePrivate(dbPath)
+	data, dbPath = ingest(false)
+	require.Equal(t, "a,b\n1,2\n", data)
+	requirePrivate(dbPath)
+	require.Equal(t, int32(2), requests.Load())
+
+	// A process with download caching on leaves a download and an ingest
+	// cache behind. Then the source changes.
+	data, cacheDB := ingest(true)
+	require.Equal(t, "a,b\n1,2\n", data)
+	require.False(t, isPrivate(cacheDB), cacheDB)
+	cacheFiles := dirFiles(t, filepath.Dir(cacheDB))
+	require.NotEmpty(t, cacheFiles)
+	body.Store("a,b\n1,2\n3,4\n")
+
+	data, dbPath = ingest(false)
+	require.Equal(t, "a,b\n1,2\n3,4\n", data)
+	requirePrivate(dbPath)
+	require.Equal(t, int32(4), requests.Load())
+	require.Equal(t, cacheFiles, dirFiles(t, filepath.Dir(cacheDB)),
+		"the ingest cache DB and its checksum are left alone")
+}
+
+// dirFiles returns the name, modification time and content of each file in
+// dir, not counting subdirs, or the cache lock file.
+func dirFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var got []string
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Name() == "pid.lock" {
+			continue
+		}
+		info, err := entry.Info()
+		require.NoError(t, err)
+		b, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		require.NoError(t, err)
+		got = append(got, fmt.Sprintf("%s %s %q", entry.Name(), info.ModTime().Format(time.RFC3339Nano), b))
+	}
+	return got
+}
+
+// newDownloadCacheIngester returns a ctx, Files and Grips over cacheDir, as a
+// new sq process has, with download caching on or off. Its cache DBs are
+// reported to onCreate. The Files and Grips are closed when t ends.
+func newDownloadCacheIngester(t *testing.T, cacheDir string, dlCache bool, onCreate func(name string),
+) (context.Context, *files.Files, *driver.Grips) {
+	t.Helper()
+	optReg := &options.Registry{}
+	optReg.Add(files.OptCacheLockTimeout)
+	ctx := options.NewContext(context.Background(), options.Options{
+		files.OptCacheLockTimeout.Key(): "5s",
+		files.OptDownloadCache.Key():    dlCache,
+	})
+	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+	fs, err := files.New(ctx, optReg, noopLock, tu.TempDir(t, "temp"), cacheDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchSrcFn(onCreate))
+	t.Cleanup(func() { require.NoError(t, gs.Close()) })
+	return ctx, fs, gs
+}
+
+// TestGrips_OpenIngest_downloadCacheSourceOption verifies that a source's
+// own download.cache option overrides the context's, both for whether the
+// ingest goes into the ingest cache, and for whether the downloader keeps
+// the download on disk. If the two disagreed, the ingest could go into the
+// ingest cache while the download isn't kept on disk, and the ingest would
+// then fail to compute the ingest cache's checksum.
+func TestGrips_OpenIngest_downloadCacheSourceOption(t *testing.T) {
+	testCases := []struct {
+		name         string
+		ctxOn, srcOn bool
+	}{
+		{name: "ctx_off_src_on", ctxOn: false, srcOn: true},
+		{name: "ctx_on_src_off", ctxOn: true, srcOn: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/csv")
+				_, _ = w.Write([]byte("a,b\n1,2\n"))
+			}))
+			t.Cleanup(srvr.Close)
+
+			cacheDir := tu.TempDir(t, "cache")
+			var dbPath string
+			ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, tc.ctxOn, func(name string) { dbPath = name })
+			src := remoteSource(srvr.URL)
+			src.Options = options.Options{files.OptDownloadCache.Key(): tc.srcOn}
+
+			g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
+			require.NoError(t, err)
+			require.NoError(t, g.Close())
+
+			rel, err := filepath.Rel(cacheDir, filepath.Dir(dbPath))
+			require.NoError(t, err)
+			isPrivate := strings.HasPrefix(rel, "private"+string(filepath.Separator))
+			require.Equal(t, !tc.srcOn, isPrivate, dbPath)
+
+			srcCacheDir, err := fs.CacheDirFor(src)
+			require.NoError(t, err)
+			require.Equal(t, tc.srcOn, hasDownloadBody(t, srcCacheDir),
+				"whether the download is kept on disk")
+		})
+	}
+}
+
+// hasDownloadBody returns true if there's a download body, kept on disk by
+// the downloader, below srcCacheDir.
+func hasDownloadBody(t *testing.T, srcCacheDir string) bool {
+	t.Helper()
+	var found bool
+	err := filepath.WalkDir(filepath.Join(srcCacheDir, "download"), func(path string, d os.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			return filepath.SkipDir
+		}
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Name() == "body" && filepath.Base(filepath.Dir(path)) == "main" {
+			found = true
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return found
+}
+
+// TestGrips_OpenIngest_downloadCacheOffLocalFile verifies that download
+// caching being disabled doesn't affect a source that isn't remote: its
+// ingest cache is still used.
+func TestGrips_OpenIngest_downloadCacheOffLocalFile(t *testing.T) {
+	it := newIngestTester(t)
+	it.ctx = options.NewContext(it.ctx, options.Merge(options.FromContext(it.ctx),
+		options.Options{files.OptDownloadCache.Key(): false}))
+
+	for range 2 {
+		g, err := it.open(it.src, true)
+		require.NoError(t, err)
+		require.NoError(t, g.Close())
+	}
+	require.Equal(t, 1, it.ingests)
+	require.Len(t, it.dbPaths, 1)
+	dir, err := it.fs.CacheDirFor(it.src)
+	require.NoError(t, err)
+	require.Equal(t, dir, filepath.Dir(it.dbPaths[0]))
 }
