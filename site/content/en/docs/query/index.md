@@ -1136,6 +1136,9 @@ WOODY  JOLIE
   `.actor | .first_name | where(.actor_id < 3)` filters on the table's `actor_id`,
   though it follows the columns. See
   [#1622](https://github.com/neilotoole/sq/issues/1622).
+- Columns that directly follow other columns replace them, as they do in a query with no
+  subquery: `.actor | .first_name, .last_name | unique | .first_name | .last_name`
+  returns the last names. See [#1616](https://github.com/neilotoole/sq/issues/1616).
 - A subquery's rows keep the order of their `order_by` only through segments that select
   its sort columns. Where a later segment drops one, as the second `unique` does in
   `.film | .title, .length | unique | order_by(.length) | .title | unique`, the rows come
