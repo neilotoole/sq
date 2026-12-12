@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 )
 
@@ -443,7 +444,7 @@ func logResp(log *slog.Logger, req *http.Request, resp *http.Response, elapsed t
 	if req != nil {
 		log = log.With("response_time", elapsed,
 			lga.Method, req.Method,
-			lga.URL, req.URL.Redacted())
+			lga.URL, httpz.RedactURL(req.URL))
 	} else {
 		log = log.With("response_time", elapsed, "no_request", true)
 	}

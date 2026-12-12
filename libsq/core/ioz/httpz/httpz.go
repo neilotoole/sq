@@ -11,14 +11,17 @@ package httpz
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,6 +98,121 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
+// redactMask replaces a secret in the output of RedactURL.
+const redactMask = "xxxxx"
+
+// RedactURL returns u as a string for logging, keeping only its scheme,
+// host and port, as in "https://example.com:8443". The userinfo, path,
+// query and fragment are dropped, since any of them can carry a
+// credential: a password or token in the userinfo, a token in the path,
+// or a presigned URL's signature in the query.
+//
+// If u holds an "@" (or "%40") outside its userinfo, is opaque, or has
+// no host name, RedactURL keeps only the scheme, as in "https://xxxxx",
+// and only if it's "http" or "https"; otherwise it returns "xxxxx". A
+// password holding "/", "?" or "#" ends the authority early, so its "@"
+// lands in the path, query or fragment, and the parser takes part of the
+// password, or the username, for the host and port:
+// "https://alice:1234#pw@example.com" parses as host "alice", port
+// "1234". And a string that isn't a URL, such as "alice:pw@tcp(host)/db",
+// can parse as opaque, with "alice" as its scheme.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func RedactURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	rest := strings.ToLower(u.Host + u.Path + u.RawPath + u.RawQuery + u.Fragment + u.RawFragment)
+	if u.Opaque != "" || u.Hostname() == "" || strings.Contains(rest, "@") || strings.Contains(rest, "%40") {
+		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return redactMask
+		}
+		return u.Scheme + "://" + redactMask
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+}
+
+// RedactURLString is like RedactURL, but for a URL string. If s doesn't
+// parse as a URL, it returns "xxxxx".
+func RedactURLString(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return redactMask
+	}
+	return RedactURL(u)
+}
+
+// RedactURLError masks the URL of err if err is a *url.Error, such as
+// net/http returns for a failed request, and returns err. net/http
+// masks a password in that error's URL, but keeps the rest of it, and
+// url.Parse's error keeps the whole URL.
+//
+// It also masks the error's cause, whose text can quote a URL or other
+// input: a parse error quotes part of the URL, as in
+// `invalid port ":S3CRET" after host`, and net/http quotes a redirect's
+// Location header that doesn't parse, or a response header line that's
+// malformed. Each double-quoted part of the cause text is replaced with
+// "xxxxx", and if the text still holds a quote or "://", the whole text
+// is replaced. The masked cause still matches the original for errors.Is,
+// such as for context.DeadlineExceeded, and for a timeout check, but not
+// for errors.As.
+//
+// RedactURLError changes the *url.Error in place, so call it on the
+// error as net/http or net/url returns it, before anything wraps it: a
+// wrapper such as fmt.Errorf's has already formatted the URL into its
+// own message.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func RedactURLError(err error) error {
+	ue, ok := err.(*url.Error) //nolint:errorlint // Only an unwrapped error can be fixed in place.
+	if !ok || ue == nil {
+		return err
+	}
+	ue.URL = RedactURLString(ue.URL)
+	if ue.Err == nil {
+		return err
+	}
+
+	msg := ue.Err.Error()
+	masked := quotedRx.ReplaceAllString(msg, `"`+redactMask+`"`)
+	if strings.Count(masked, `"`) != strings.Count(masked, `"`+redactMask+`"`)*2 ||
+		strings.Contains(masked, "://") {
+		masked = "request failed"
+	}
+	if masked != msg {
+		ue.Err = &maskedCauseError{msg: masked, cause: ue.Err}
+	}
+	return err
+}
+
+// quotedRx matches a double-quoted string, as formatted by %q.
+var quotedRx = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// maskedCauseError is an error whose text replaces that of cause, but which
+// matches cause for errors.Is and a timeout check. It deliberately has no
+// Unwrap method, so that nothing formats cause's text.
+type maskedCauseError struct {
+	cause error
+	msg   string
+}
+
+// Error implements error.
+func (e *maskedCauseError) Error() string {
+	return e.msg
+}
+
+// Is reports whether cause matches target, for errors.Is.
+func (e *maskedCauseError) Is(target error) bool {
+	return errors.Is(e.cause, target)
+}
+
+// Timeout reports whether cause is a timeout, as *url.Error.Timeout
+// checks it: on cause itself, not its chain.
+func (e *maskedCauseError) Timeout() bool {
+	t, ok := e.cause.(interface{ Timeout() bool })
+	return ok && t.Timeout()
+}
+
 // ResponseLogValue implements slog.LogValuer for http.Response.
 func ResponseLogValue(resp *http.Response) slog.Value {
 	if resp == nil {
@@ -105,12 +223,14 @@ func ResponseLogValue(resp *http.Response) slog.Value {
 	if resp.Request != nil {
 		attrs = append(attrs, slog.String("method", resp.Request.Method))
 		if resp.Request.URL != nil {
-			attrs = append(attrs, slog.String("url", resp.Request.URL.String()))
+			attrs = append(attrs, slog.String("url", RedactURL(resp.Request.URL)))
 		}
 	}
 	attrs = append(attrs,
 		slog.String("proto", resp.Proto),
-		slog.String("status", resp.Status))
+		// Not resp.Status, which holds the server's reason phrase, and
+		// that can be any text.
+		slog.String("status", StatusText(resp.StatusCode)))
 
 	if hAttrs := headerLogAttrs(resp.Header); len(hAttrs) > 0 {
 		attrs = append(attrs, slog.Any("headers", slog.GroupValue(hAttrs...)))
@@ -130,23 +250,55 @@ var sensitiveHeaders = map[string]bool{
 	"Proxy-Authenticate":  true,
 }
 
-// headerLogAttrs returns slog attrs for h. Credential-bearing headers (see
-// sensitiveHeaders) are redacted; a single-value header is logged as a plain
-// string, and a multi-value header logs all of its values.
-func headerLogAttrs(h http.Header) []slog.Attr {
-	var attrs []slog.Attr
-	for k := range h {
-		if sensitiveHeaders[http.CanonicalHeaderKey(k)] {
-			attrs = append(attrs, slog.String(k, stringz.Redacted))
-			continue
-		}
+// urlHeaders are header names whose values hold URLs, which are logged via
+// RedactURLString: a redirect's Location, for example, can be a presigned
+// URL (gh1561). A value that isn't a bare URL, such as a Link value
+// "<https://...>; rel=next", has no URL host, and is logged as "xxxxx".
+var urlHeaders = map[string]bool{
+	"Location":         true,
+	"Content-Location": true,
+	"Referer":          true,
+	"Link":             true,
+	"Refresh":          true,
+}
 
-		vals := h.Values(k)
+// RedactHeader returns a copy of h for logging. Credential-bearing headers
+// (see sensitiveHeaders) are replaced with "xxxxx", and URL-valued headers
+// (see urlHeaders) are passed through RedactURLString. Other headers are
+// copied as is. h itself is not changed.
+func RedactHeader(h http.Header) http.Header {
+	if h == nil {
+		return nil
+	}
+	h2 := make(http.Header, len(h))
+	for k, vals := range h {
+		vals = slices.Clone(vals)
+		switch ck := http.CanonicalHeaderKey(k); {
+		case sensitiveHeaders[ck]:
+			for i := range vals {
+				vals[i] = stringz.Redacted
+			}
+		case urlHeaders[ck]:
+			for i := range vals {
+				vals[i] = RedactURLString(vals[i])
+			}
+		}
+		h2[k] = vals
+	}
+	return h2
+}
+
+// headerLogAttrs returns slog attrs for h, via RedactHeader. A
+// single-value header is logged as a plain string, and a multi-value
+// header logs all of its values.
+func headerLogAttrs(h http.Header) []slog.Attr {
+	h = RedactHeader(h)
+	var attrs []slog.Attr
+	for k, vals := range h {
 		if len(vals) == 1 {
 			attrs = append(attrs, slog.String(k, vals[0]))
 			continue
 		}
-
 		attrs = append(attrs, slog.Any(k, vals))
 	}
 	return attrs
@@ -158,24 +310,13 @@ func RequestLogValue(req *http.Request) slog.Value {
 		return slog.Value{}
 	}
 
-	var p string
-	if req.URL != nil {
-		p = req.URL.Path
-		if p == "" {
-			p = req.URL.RawPath
-		}
-	}
-
 	attrs := []slog.Attr{
 		slog.String("method", req.Method),
-		slog.String("path", p),
+		slog.String("url", RedactURL(req.URL)),
 	}
 
 	if req.Proto != "" {
 		attrs = append(attrs, slog.String("proto", req.Proto))
-	}
-	if req.Host != "" {
-		attrs = append(attrs, slog.String("host", req.Host))
 	}
 
 	attrs = append(attrs, headerLogAttrs(req.Header)...)
@@ -279,7 +420,11 @@ func fixPragmaCacheControl(header http.Header) {
 
 func badStringError(what, val string) error { return fmt.Errorf("%s %q", what, val) }
 
-// StatusText is like http.StatusText, but also includes the code, e.g. "200 OK".
+// StatusText is like http.StatusText, but also includes the code, e.g.
+// "200 OK". For a code with no standard text, it returns just the code.
 func StatusText(code int) string {
-	return strconv.Itoa(code) + " " + http.StatusText(code)
+	if text := http.StatusText(code); text != "" {
+		return strconv.Itoa(code) + " " + text
+	}
+	return strconv.Itoa(code)
 }

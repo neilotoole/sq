@@ -79,6 +79,7 @@ func TestStatusText(t *testing.T) {
 	require.Equal(t, "200 OK", httpz.StatusText(http.StatusOK))
 	require.Equal(t, "404 Not Found", httpz.StatusText(http.StatusNotFound))
 	require.Equal(t, "418 I'm a teapot", httpz.StatusText(http.StatusTeapot))
+	require.Equal(t, "599", httpz.StatusText(599))
 }
 
 func TestNopTripFunc(t *testing.T) {
@@ -148,10 +149,11 @@ func TestResponseLogValue(t *testing.T) {
 		req, err := http.NewRequest(http.MethodGet, "https://example.com/x", nil)
 		require.NoError(t, err)
 		resp := &http.Response{
-			Request: req,
-			Proto:   "HTTP/1.1",
-			Status:  "200 OK",
-			Header:  http.Header{},
+			Request:    req,
+			Proto:      "HTTP/1.1",
+			Status:     "200 OK",
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
 		}
 		resp.Header.Set("Content-Type", "text/plain") // single value
 		resp.Header.Add("X-Multi", "a")               // multi value
@@ -160,7 +162,7 @@ func TestResponseLogValue(t *testing.T) {
 		v := httpz.ResponseLogValue(resp)
 		s := v.String()
 		require.Contains(t, s, "GET")
-		require.Contains(t, s, "example.com/x")
+		require.Contains(t, s, "url=https://example.com")
 		require.Contains(t, s, "200 OK")
 		// Multi-value header logs all values (regression for the h.Get-only bug).
 		require.Contains(t, s, "[a b]")
@@ -182,15 +184,23 @@ func TestRequestLogValue(t *testing.T) {
 	})
 
 	t.Run("full", func(t *testing.T) {
-		req, err := http.NewRequest(http.MethodPost, "https://example.com/api", nil)
+		req, err := http.NewRequest(http.MethodPost, "https://example.com/api?sig=S3CRET", nil)
 		require.NoError(t, err)
+		req.Header.Set("Referer", "https://example.com/page?sig=S3CRET")
 		req.Header.Add("X-Multi", "a")
 		req.Header.Add("X-Multi", "b")
 		req.Header.Set("X-Single", "one")
 		v := httpz.RequestLogValue(req)
 		s := v.String()
 		require.Contains(t, s, "POST")
-		require.Contains(t, s, "/api")
+		require.Contains(t, s, "url=https://example.com")
+		require.NotContains(t, s, "S3CRET")
+
+		// A password holding "/" puts part of the userinfo in req.Host.
+		req, err = http.NewRequest(http.MethodGet, "https://S3CRET:1/x@example.com/data.csv", nil)
+		require.NoError(t, err)
+		require.Equal(t, "S3CRET:1", req.Host, "precondition")
+		require.NotContains(t, httpz.RequestLogValue(req).String(), "S3CRET")
 	})
 
 	t.Run("nil_url", func(t *testing.T) {

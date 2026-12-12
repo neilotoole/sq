@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -43,7 +44,9 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 // DetectType returns the driver type of loc.
 // This may result in loading files into the cache.
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
-	log := lg.FromContext(ctx).With(lga.Loc, location.Redact(loc))
+	// loc can be unvalidated user input, such as a mistyped DSN that
+	// reached file detection: log only its scheme (gh1561).
+	log := lg.FromContext(ctx).With(lga.Handle, handle, lga.Scheme, location.Scheme(loc))
 	fields, err := location.Parse(loc)
 	if err != nil {
 		return drivertype.None, err
@@ -82,7 +85,12 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 	}
 
 	if !ok {
-		return drivertype.None, errz.Errorf("unable to determine driver type: %s", location.Redact(loc))
+		shown := loc
+		if location.TypeOf(loc) == location.TypeHTTP {
+			// A remote file's URL may carry credentials (gh1561).
+			shown = httpz.RedactURLString(loc)
+		}
+		return drivertype.None, errz.Errorf("unable to determine driver type: %s", shown)
 	}
 
 	return typ, nil
@@ -119,7 +127,9 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	if len(fs.detectFns) == 0 {
 		return drivertype.None, false, nil
 	}
-	log := lg.FromContext(ctx).With(lga.Loc, location.Redact(loc))
+	// loc can be unvalidated user input, such as a mistyped DSN that
+	// reached file detection: log only its scheme (gh1561).
+	log := lg.FromContext(ctx).With(lga.Handle, handle, lga.Scheme, location.Scheme(loc))
 	start := time.Now()
 
 	var newRdrFn NewReaderFunc
@@ -180,7 +190,17 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	// goroutines).
 
 	if err = g.Wait(); err != nil {
-		log.Error(err.Error())
+		switch location.TypeOf(loc) {
+		case location.TypeHTTP, location.TypeStdin:
+			// The downloader masks a remote file's URL in its errors.
+			log.Error("Failed to detect driver type", lga.Err, err)
+		default:
+			// Don't log err: for a file, it's os.Open's error, which holds
+			// the whole location, such as a mistyped DSN, or a DSN
+			// resolved from a secret placeholder. Errors for other types
+			// can hold the location too (gh1561).
+			log.Error("Failed to detect driver type")
+		}
 		return drivertype.None, false, err
 	}
 	close(resultCh)

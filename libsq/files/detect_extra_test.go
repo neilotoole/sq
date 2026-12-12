@@ -250,3 +250,21 @@ func TestFiles_DetectType_HTTPNoTokenEcho(t *testing.T) {
 		})
 	}
 }
+
+// TestFiles_DetectType_LogOmitsLocation verifies that type detection
+// doesn't log the location, which can be a mistyped DSN, or a DSN
+// resolved from a secret placeholder, that reached file detection.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestFiles_DetectType_LogOmitsLocation(t *testing.T) {
+	const secret = "S3CRET"
+	buf := &bytes.Buffer{}
+	ctx := lg.NewContext(context.Background(),
+		slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	fs := testh.New(t).Files()
+
+	_, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), "alice:"+secret+"@tcp(localhost:3306)/db")
+	require.Error(t, err)
+	require.Contains(t, buf.String(), "Failed to detect driver type")
+	require.NotContains(t, buf.String(), secret)
+}

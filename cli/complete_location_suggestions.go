@@ -168,13 +168,11 @@ func (s *locSuggestions) Locations() []string {
 		}
 		loc := location.StripSecrets(src.Location)
 		if _, err := parseSourceLoc(loc, s.typ); err != nil {
-			// Log the stripped value, not Redact(src.Location): the
-			// stripped value is the actual completion candidate that
-			// failed to parse, so it's what the warning should show.
-			// (Redact now masks secret query params too, so this is a
-			// relevance choice, not a leak-avoidance one.)
+			// Log the handle, not the location: the location failed to
+			// parse, and both Redact and StripSecrets keep a secret under
+			// a query key they don't recognize (gh1561).
 			s.log.Warn("Parse source location",
-				lga.Loc, loc, lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, location.Scheme(loc), lga.Err, err)
 			return nil
 		}
 		locs = append(locs, loc)
@@ -194,7 +192,7 @@ func (s *locSuggestions) usernames() []string {
 		du, err := parseSourceLoc(src.Location, s.typ)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Loc, location.Redact(src.Location), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location), lga.Err, err)
 			return nil
 		}
 		if du.User != nil {
@@ -218,7 +216,7 @@ func (s *locSuggestions) hosts() []string {
 		du, err := parseSourceLoc(src.Location, s.typ)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Loc, location.Redact(src.Location), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location), lga.Err, err)
 			return nil
 		}
 		hosts = append(hosts, du.Host)
@@ -238,7 +236,7 @@ func (s *locSuggestions) pathNames() []string {
 		du, err := parseSourceLoc(src.Location, s.typ)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Loc, location.Redact(src.Location), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location), lga.Err, err)
 			return nil
 		}
 		if s.typ == drivertype.MSSQL && du.RawQuery != "" {
@@ -271,7 +269,7 @@ func (s *locSuggestions) pathFiles() []string {
 		du, err := parseSourceLoc(src.Location, s.typ)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Loc, location.Redact(src.Location), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location), lga.Err, err)
 			return nil
 		}
 		if du.Path != "" {
@@ -293,7 +291,7 @@ func (s *locSuggestions) hostsWithPathAndQuery() []string {
 		du, err := parseSourceLoc(src.Location, s.typ)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Loc, location.Redact(src.Location), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location), lga.Err, err)
 			return nil
 		}
 		v := stripSchemeAndUser(du.URL)
@@ -316,7 +314,7 @@ func (s *locSuggestions) pathsWithQueries() []string {
 		du, err := parseSourceLoc(src.Location, s.typ)
 		if err != nil {
 			s.log.Warn("Parse source location",
-				lga.Loc, location.Redact(src.Location), lga.Err, err)
+				lga.Handle, src.Handle, lga.Scheme, location.Scheme(src.Location), lga.Err, err)
 			return nil
 		}
 		v := du.Path
