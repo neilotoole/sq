@@ -318,18 +318,29 @@ func (w *DBWriter) addErrs(errs ...error) {
 	}
 }
 
-// fail rolls back tx for the insert error err, then cancels the source query
-// that feeds w, via the cancelFn passed to Open. The query may be blocked
-// waiting for its next row, and so wouldn't otherwise see err until that row
-// arrives, if ever (gh1841). rollback sends err on errCh before the cancel, so
-// that QuerySQL reports err rather than the cancellation. Other code that
-// sends records to w should report Wait's error in place of a cancellation,
-// via PreferWriterErr.
+// fail handles err, an insert error: it reports err, cancels the source query
+// that feeds w via the cancelFn passed to Open, and then rolls back tx. The
+// query may be blocked waiting for its next row, and so wouldn't otherwise
+// see err until that row arrives, if ever (gh1841).
+//
+// err is sent on errCh before the cancel, so that QuerySQL reports err rather
+// than the cancellation. Other code that sends records to w should report
+// Wait's error in place of a cancellation, via PreferWriterErr. The rollback
+// comes last: it waits for any insert statement that is still running, and
+// the cancel stops that statement too.
 func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
-	w.rollback(ctx, tx, err)
+	lg.FromContext(ctx).Error("failed to insert data: tx will rollback",
+		lga.Target, w.destGrip.Source().Handle+"."+w.destTbl,
+		lga.Err, err)
+	w.addErrs(err)
+
 	if w.cancelFn != nil {
 		w.cancelFn()
 	}
+
+	rollbackErr := errz.Err(tx.Rollback())
+	lg.WarnIfError(lg.FromContext(ctx), lgm.TxRollback, rollbackErr)
+	w.addErrs(rollbackErr)
 }
 
 // rollback rolls back tx. Note that rollback or commit of the tx
