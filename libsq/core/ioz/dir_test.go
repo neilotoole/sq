@@ -258,6 +258,47 @@ func TestPruneEmptyDirTree(t *testing.T) {
 		require.True(t, ioz.DirExists(root), "the root itself is never pruned")
 	})
 
+	// The root is never pruned, so a file in it doesn't spare its subdirs.
+	t.Run("file_in_root", func(t *testing.T) {
+		root := tu.TempDir(t)
+		// root/file         (spared)
+		// root/a            (empty leaf)
+		// root/b/c          (b holds only the empty dir c)
+		// root/d/file       (d holds a file, spared)
+		// root/d/e          (spared with d)
+		rootFile := filepath.Join(root, "file")
+		require.NoError(t, os.WriteFile(rootFile, []byte("x"), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "a"), 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "b", "c"), 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "d", "e"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "d", "file"), []byte("x"), 0o600))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 3, count, "a, c, and (now-empty) b should all be pruned")
+
+		require.False(t, ioz.DirExists(filepath.Join(root, "a")))
+		require.False(t, ioz.DirExists(filepath.Join(root, "b")))
+		require.True(t, ioz.FileAccessible(rootFile), "a file in the root must be spared")
+		require.True(t, ioz.DirExists(filepath.Join(root, "d", "e")), "a dir with a file spares its subdirs")
+	})
+
+	t.Run("symlink_in_root_not_followed", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks are unreliable on Windows")
+		}
+		root := tu.TempDir(t)
+		emptyOutside := filepath.Join(tu.TempDir(t), "real", "empty")
+		require.NoError(t, os.MkdirAll(emptyOutside, 0o700))
+		require.NoError(t, os.Symlink(filepath.Dir(emptyOutside), filepath.Join(root, "link")))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "a"), 0o700))
+
+		count, err := ioz.PruneEmptyDirTree(context.Background(), root)
+		require.NoError(t, err)
+		require.Equal(t, 1, count, "only a is pruned")
+		require.True(t, ioz.DirExists(emptyOutside), "the walk must not follow a symlink in the root")
+	})
+
 	// A file created in a dir after the dir was read as empty, such as a
 	// lock file that another process now holds, must not be removed.
 	t.Run("file_created_after_read", func(t *testing.T) {

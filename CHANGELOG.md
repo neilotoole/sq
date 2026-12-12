@@ -492,6 +492,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
   response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
   response other than `200` that an earlier version cached is no longer used.
+- [#1789]: Once [`sq version`](https://sq.io/docs/cmd/version) had run, `sq` stopped removing empty
+  dirs from its cache dir, so they piled up until the next `sq cache clear`. For example, after
+  `sq cache clear @grp/data`, the empty dir of the `grp` group stayed. `sq` now removes them again.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -2469,6 +2472,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
+[#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815

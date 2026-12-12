@@ -209,8 +209,10 @@ func DirSize(path string) (int64, error) {
 
 // PruneEmptyDirTree prunes empty dirs, and dirs that contain only
 // other empty dirs, from the directory tree rooted at dir. If a dir
-// contains at least one non-dir entry, that dir is spared. Arg dir
-// must be an absolute path.
+// contains at least one non-dir entry, that dir is spared, along with
+// its descendants. The root dir itself is never pruned, and a non-dir
+// entry in it doesn't spare its subdirs. Arg dir must be an absolute
+// path.
 func PruneEmptyDirTree(ctx context.Context, dir string) (count int, err error) {
 	count, _, err = doPruneEmptyDirTree(ctx, dir, true)
 	return count, err
@@ -278,15 +280,21 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 	// If any entry is a non-dir, this dir holds real content and is spared (as
 	// are its descendants). Note that countNonDirs treats a symlink, including a
 	// symlink to a dir, as a non-dir, so a dir containing one is never pruned.
-	if countNonDirs(entries) != 0 {
+	// The root is never pruned anyway, so a non-dir in it doesn't spare its
+	// subdirs: the walk goes on to them.
+	if !isRoot && countNonDirs(entries) != 0 {
 		return 0, false, nil
 	}
 
-	// Every entry (if any) is a dir. Recursively prune each, tracking whether
-	// they all removed themselves. With no entries, the dir is already empty and
-	// allChildrenRemoved stays true.
+	// Every entry (if any) is a dir, except in the root. Recursively prune each
+	// dir, tracking whether they all removed themselves. With no entries, the
+	// dir is already empty and allChildrenRemoved stays true.
 	allChildrenRemoved := true
 	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
 		select {
 		case <-ctx.Done():
 			return count, false, errz.Err(ctx.Err())
