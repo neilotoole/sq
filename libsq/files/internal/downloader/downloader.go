@@ -357,7 +357,7 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 				// cached body (cache.get requires the caller to close it).
 				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
 				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
-				err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
+				err = dl.errUnexpectedStatus(resp)
 				if fp := dl.cacheFileOnError(req, err); fp != "" {
 					return fp, nil, nil
 				}
@@ -386,7 +386,7 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 			// does when a cached download is refreshed. It mustn't be cached,
 			// or ingested as the source's data.
 			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
-			err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
+			err = dl.errUnexpectedStatus(resp)
 			if fp := dl.cacheFileOnError(req, err); fp != "" {
 				return fp, nil, nil
 			}
@@ -474,6 +474,12 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	dlStream = streamcache.New(resp.Body)
 	resp.Body = nil // Unnecessary, but just to be explicit.
 	return "", dlStream, nil
+}
+
+// errUnexpectedStatus returns the error for resp, a response whose status
+// isn't 200, naming the download, such as a source handle like @data.
+func (dl *Downloader) errUnexpectedStatus(resp *http.Response) error {
+	return errz.Errorf("download: %s: unexpected HTTP status: %s", dl.name, httpz.StatusText(resp.StatusCode))
 }
 
 // closeUnusedCachedResp closes the body of cachedResp, the cached response,

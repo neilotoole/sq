@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/contextio"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 )
@@ -172,7 +173,32 @@ func (c *cache) clearIfInconsistent(req *http.Request) error {
 		lg.FromContext(req.Context()).Warn("Deleting inconsistent cache", lga.Dir, c.dir)
 		return c.clear(req.Context())
 	}
+
+	if status := c.storedStatus(req, fpHeader); status != http.StatusOK {
+		// The cache never stores a response whose status isn't 200, but an
+		// earlier version of sq did, such as a 404 page on a first download.
+		// Serving it would ingest the page as the source's data.
+		lg.FromContext(req.Context()).Warn("Deleting cached response with unexpected HTTP status",
+			lga.Dir, c.dir, lga.Status, status)
+		return c.clear(req.Context())
+	}
 	return nil
+}
+
+// storedStatus returns the status of the response stored in fpHeader, the
+// cache's header file, or zero if it can't be read.
+func (c *cache) storedStatus(req *http.Request, fpHeader string) int {
+	f, err := os.Open(fpHeader)
+	if err != nil {
+		return 0
+	}
+	defer lg.WarnIfCloseError(lg.FromContext(req.Context()), msgCloseCacheHeaderFile, f)
+
+	resp, err := httpz.ReadResponseHeader(bufio.NewReader(f), req) //nolint:bodyclose // No body is read.
+	if err != nil {
+		return 0
+	}
+	return resp.StatusCode
 }
 
 // get retrieves a cached HTTP response for the given request, if available.

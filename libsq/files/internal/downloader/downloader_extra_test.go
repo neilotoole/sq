@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -412,13 +414,71 @@ func TestGet_firstDownloadNon200Fails(t *testing.T) {
 					gotStream.Seal()
 					t.Cleanup(func() { _, _ = ioz.DrainClose(r) })
 				}
-				require.EqualError(t, gotErr, "download: unexpected HTTP status: "+httpz.StatusText(status))
+				require.EqualError(t, gotErr, "download: "+t.Name()+": unexpected HTTP status: "+httpz.StatusText(status))
 				require.Empty(t, gotFile)
 				require.Nil(t, gotStream)
 				require.True(t, tracker.lastClosed(t), "the body of the response is closed")
 				require.Empty(t, regularFiles(t, dlDir), "nothing is written to the download dir")
 			})
 		}
+	}
+}
+
+// TestGet_cachedNon200Cleared verifies that a cached response whose stored
+// status isn't 200, as an earlier version of sq could cache from a first
+// download, is never served: neither as a fresh cached download, nor, when
+// stale, as the fallback for a refresh that fails (OptContinueOnError is on,
+// as by default). It's cleared, and the download fails with the status of
+// the server's response.
+func TestGet_cachedNon200Cleared(t *testing.T) {
+	for _, cacheControl := range []string{"max-age=300", "max-age=0"} {
+		t.Run(cacheControl, func(t *testing.T) {
+			ctx := options.NewContext(newDownloaderTestCtx(t), options.Options{
+				downloader.OptContinueOnError.Key(): true,
+			})
+
+			const page = "<html><body>404 page</body></html>"
+			var gone atomic.Bool
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if gone.Load() {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(page))
+					return
+				}
+				w.Header().Set("Cache-Control", cacheControl)
+				w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+				w.Header().Set("Content-Length", strconv.Itoa(len(page)))
+				_, _ = w.Write([]byte(page))
+			}))
+			t.Cleanup(srvr.Close)
+
+			dlDir := tu.TempDir(t)
+			dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), srvr.URL, dlDir)
+			require.NoError(t, err)
+			require.NoError(t, dl.Clear(ctx))
+
+			// Cache the page, and then make the stored response a 404, as an
+			// earlier version of sq would have stored it.
+			_, stream, err := dl.Get(ctx)
+			require.NoError(t, err)
+			r := stream.NewReader(ctx)
+			stream.Seal()
+			_, err = ioz.DrainClose(r)
+			require.NoError(t, err)
+			fpHeader := filepath.Join(dlDir, "main", "header")
+			header := tu.ReadFileToString(t, fpHeader)
+			require.True(t, strings.HasPrefix(header, "HTTP/1.1 200 OK"), header)
+			header = strings.Replace(header, "HTTP/1.1 200 OK", "HTTP/1.1 404 Not Found", 1)
+			require.NoError(t, os.WriteFile(fpHeader, []byte(header), 0o600))
+			gone.Store(true)
+
+			gotFile, gotStream, gotErr := dl.Get(ctx)
+			require.EqualError(t, gotErr, "download: "+t.Name()+": unexpected HTTP status: 404 Not Found")
+			require.Empty(t, gotFile)
+			require.Nil(t, gotStream)
+			require.Equal(t, downloader.Uncached, dl.State(ctx))
+			require.Empty(t, regularFiles(t, dlDir))
+		})
 	}
 }
 
