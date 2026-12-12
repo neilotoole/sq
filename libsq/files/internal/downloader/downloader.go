@@ -452,9 +452,38 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 
 	// The response is not cacheable, so we can just wrap resp.Body in a
 	// streamcache and return it.
+	closeUnusedCachedResp(ctx, cachedResp, resp)
 	dlStream = streamcache.New(resp.Body)
 	resp.Body = nil // Unnecessary, but just to be explicit.
 	return "", dlStream, nil
+}
+
+// closeUnusedCachedResp closes the body of cachedResp, the cached response,
+// which is the open cached body file, when resp, the response being
+// returned as a stream, is another response. It does nothing if there's no
+// cached response, or if resp is the cached response itself, as for a 304
+// whose headers now forbid storing it: then the stream reads that body.
+func closeUnusedCachedResp(ctx context.Context, cachedResp, resp *http.Response) {
+	if cachedResp != nil && cachedResp != resp && cachedResp.Body != nil {
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseHTTPResponseBody, cachedResp.Body)
+	}
+}
+
+// CacheFileOf returns the path of the file in the download cache that
+// dlStream, a stream returned by [Downloader.Get], writes the download to as
+// it's read, and true. Once a reader of the stream receives io.EOF, the
+// complete download is in that file. If dlStream doesn't write the download
+// to the cache, CacheFileOf returns false: a stream of a response that isn't
+// cacheable, such as one with "Cache-Control: no-store", or a stream
+// returned with caching disabled ([OptCache]), writes the download nowhere,
+// and if the cache holds a download, it's an earlier one.
+func CacheFileOf(dlStream *streamcache.Stream) (fp string, ok bool) {
+	rc, ok := dlStream.Source().(*responseCacher)
+	if !ok {
+		return "", false
+	}
+	// The body file of a GET, as cache.paths names it.
+	return filepath.Join(rc.mainDir, "body"), true
 }
 
 // do executes the request.

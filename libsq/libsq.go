@@ -64,6 +64,17 @@ type QueryContext struct {
 	// See also: QueryContext.PreExecStmts.
 	PostExecStmts []string
 
+	// TxStmts, if non-empty, are statements that are executed in a
+	// transaction before the query, which then runs in the same transaction.
+	// sq doesn't make the transaction read-only, so that the query can do
+	// what it could do outside a transaction, and rolls it back after the
+	// query, which also undoes a write the query made, such as a row it
+	// inserted, though not everything: a sequence that nextval advanced
+	// stays advanced. Unlike PreExecStmts, which come from rendering the
+	// query, TxStmts are set by the caller. For example, sq diff sets them
+	// from dialect.StableRead.TxStmts.
+	TxStmts []string
+
 	// AccessMode controls how source grips are opened during query
 	// execution. The zero value (ModeReadWrite) is the read-write default;
 	// read-only commands (print, render, diff) set ModeReadOnly. It is the

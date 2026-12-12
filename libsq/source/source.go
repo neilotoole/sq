@@ -4,6 +4,7 @@ package source
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -47,6 +48,15 @@ func ReservedHandles() []string {
 		ScratchHandle,
 		JoinHandle,
 	}
+}
+
+// IsReservedHandle returns true if handle is one of ReservedHandles, or if
+// handle's top-level group has the name of one, as in @stdin/archive. A
+// group named "stdin" clashes with the @stdin source that sq adds for piped
+// input.
+func IsReservedHandle(handle string) bool {
+	top, _, _ := strings.Cut(handle, "/")
+	return slices.Contains(ReservedHandles(), top)
 }
 
 var _ slog.LogValuer = (*Source)(nil)

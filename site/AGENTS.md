@@ -74,7 +74,16 @@ bun run gen:cmd-help
 
 # Regenerate syntax highlighting CSS (Chroma themes)
 bun run gen:syntax-css
+
+# Regenerate the full sq inspect output in examples/inspect/
+# Requires sq and the sakiladb containers
+bun run gen:inspect-examples
 ```
+
+The `/docs/inspect/*` output reference pages link each YAML example to the full output it was
+trimmed from, in [`examples/inspect/`](examples/inspect/). Regenerate those files in the same PR as
+any change to what `sq inspect` outputs, then update any page snippet whose values changed. dprint
+skips `examples/`, so the files stay byte-for-byte `sq` output.
 
 ## Architecture
 
@@ -104,9 +113,13 @@ The `content/en/docs/cmd/` directory contains auto-generated help text for sq co
    - Outputs to `.help.txt` files (e.g., `add.help.txt`, `driver-ls.help.txt`)
    - Also generates config option help in `./options/*.help.txt`
 
-2. **Markdown integration:** Corresponding `.md` files include the help text via Hugo shortcodes
+2. **Markdown integration:** Corresponding `.md` files include the help text via Hugo shortcodes.
+   Each page opens with a short intro (what the command does, with a link to the guide that
+   covers it), followed by any sections of its own, and ends with `## Reference` holding the
+   help text.
 
-3. **Regeneration:** Run `bun run gen:cmd-help` when sq commands change (requires sq installed)
+3. **Regeneration:** Run `bun run gen:cmd-help` in the same PR as any change to a command's flags,
+   usage or help text (requires sq installed)
 
 ### Layouts and Templates
 
@@ -235,6 +248,16 @@ The plugin's `full-config` is not a distinct configuration: in 9.6.8 it is
 already matches it.
 
 ## Content Style Guide
+
+### Right-hand TOC
+
+Every docs page shows the right-hand "On this page" TOC, so the layout is the same from
+page to page. Set `toc: true` in the front matter of a new page, even a short one such as a
+command page whose only heading is "Reference". Don't set `toc: false`.
+
+Section pages (`_index.md`) render through `layouts/docs/list.html`, which shows the TOC only
+when the page sets `toc: true`. Set it on any section page with headings, such as
+`/docs/drivers`.
 
 ### Asciinema Terminal Recordings
 

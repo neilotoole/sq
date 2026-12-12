@@ -273,6 +273,10 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 		return src, nil
 	}
 
+	if IsReservedHandle(newHandle) {
+		return nil, errz.Errorf("handle reserved for system use: %s", newHandle)
+	}
+
 	if c.isExistingHandle(newHandle) {
 		return nil, errz.Errorf("conflict: new handle %s already exists", newHandle)
 	}

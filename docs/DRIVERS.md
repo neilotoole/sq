@@ -337,6 +337,13 @@ SQL drivers must return a properly configured `dialect.Dialect` from the
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
   time. SQLite sets it; nothing else does.
+- **StableRead**: Set when a plain read of a table can return its rows in a
+  different order each time, as with parallel or shared scans. `sq diff --data`
+  pairs the rows of keyless tables by position, so it needs a repeatable order.
+  PostgreSQL sets `TxStmts`, which turn off `synchronize_seqscans` and parallel
+  scans for the read's transaction, and ClickHouse sets `OrderByColumns`,
+  `Unsortable`, `SortType` and `StoredOrder`. See
+  [#1598](https://github.com/neilotoole/sq/issues/1598).
 
 See the
 [dialect comparison table](./ARCHITECTURE.md#dialect-comparison-table) in

@@ -3,11 +3,14 @@ package duckdb_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -825,4 +828,56 @@ func TestRecordMeta_BasicQuery(t *testing.T) {
 	require.NotNil(t, rec[0])
 	_, ok := rec[0].(int64)
 	require.True(t, ok, "actor_id should be int64, got %T", rec[0])
+}
+
+// TestMetadata_MaxOpenOne verifies that TableMetadata and SourceMetadata do
+// not hang when conn.max-open is 1. Previously, getColumnMetadata opened the
+// duckdb_columns() rows and then ran getPKColumnNames on the same *sql.DB
+// before reading or closing them, deadlocking on a single-connection pool.
+// See #1758.
+func TestMetadata_MaxOpenOne(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@max_open_one_duck",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://:memory:",
+		Options: options.Options{
+			driver.OptConnMaxOpen.Key(): 1,
+		},
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(th.Context, `CREATE TABLE t (id INTEGER PRIMARY KEY, name VARCHAR)`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context, `INSERT INTO t VALUES (1, 'a'), (2, 'b')`)
+	require.NoError(t, err)
+
+	// Each metadata call gets its own deadline, so a hang shows as a
+	// failure of the call that hung.
+	callCtx := func() context.Context {
+		ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
+
+	tblMeta, err := grip.TableMetadata(callCtx(), "t")
+	require.NoError(t, err)
+	require.Equal(t, int64(2), tblMeta.RowCount)
+	require.Len(t, tblMeta.Columns, 2)
+	require.True(t, tblMeta.Column("id").PrimaryKey)
+	require.False(t, tblMeta.Column("name").PrimaryKey)
+
+	srcMeta, err := grip.SourceMetadata(callCtx(), false)
+	require.NoError(t, err)
+	srcTbl := srcMeta.Table("t")
+	require.NotNil(t, srcTbl)
+	require.Equal(t, int64(2), srcTbl.RowCount)
+	require.Len(t, srcTbl.Columns, 2)
+	require.True(t, srcTbl.Column("id").PrimaryKey)
+	require.False(t, srcTbl.Column("name").PrimaryKey)
 }

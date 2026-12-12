@@ -4,7 +4,7 @@ description: Detect driver type, headers, and column kinds
 lead: ""
 draft: false
 images: []
-weight: 1039
+weight: 1045
 toc: true
 url: /docs/detect
 ---
