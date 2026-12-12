@@ -174,7 +174,7 @@ func (c *cache) clearIfInconsistent(req *http.Request) error {
 		return c.clear(req.Context())
 	}
 
-	if status := c.storedStatus(req, fpHeader); status != http.StatusOK {
+	if status, ok := c.storedStatus(req, fpHeader); ok && status != http.StatusOK {
 		// The cache never stores a response whose status isn't 200, but an
 		// earlier version of sq did, such as a 404 page on a first download.
 		// Serving it would ingest the page as the source's data.
@@ -186,19 +186,20 @@ func (c *cache) clearIfInconsistent(req *http.Request) error {
 }
 
 // storedStatus returns the status of the response stored in fpHeader, the
-// cache's header file, or zero if it can't be read.
-func (c *cache) storedStatus(req *http.Request, fpHeader string) int {
+// cache's header file, and true. It returns false if the header can't be
+// read: that's for the reader of the cached response to deal with.
+func (c *cache) storedStatus(req *http.Request, fpHeader string) (status int, ok bool) {
 	f, err := os.Open(fpHeader)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	defer lg.WarnIfCloseError(lg.FromContext(req.Context()), msgCloseCacheHeaderFile, f)
 
 	resp, err := httpz.ReadResponseHeader(bufio.NewReader(f), req) //nolint:bodyclose // No body is read.
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	return resp.StatusCode
+	return resp.StatusCode, true
 }
 
 // get retrieves a cached HTTP response for the given request, if available.
