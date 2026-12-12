@@ -321,7 +321,9 @@ func (w *DBWriter) addErrs(errs ...error) {
 // that feeds w, via the cancelFn passed to Open. The query may be blocked
 // waiting for its next row, and so wouldn't otherwise see err until that row
 // arrives, if ever (gh1841). rollback sends err on errCh before the cancel, so
-// that QuerySQL reports err rather than the cancellation.
+// that QuerySQL reports err rather than the cancellation. Other code that
+// sends records to w should report Wait's error in place of a cancellation,
+// via PreferWriterErr.
 func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
 	w.rollback(ctx, tx, err)
 	if w.cancelFn != nil {

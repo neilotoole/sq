@@ -326,11 +326,13 @@ func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
 	_, err = destDB.ExecContext(ctx, `CREATE TABLE dest (x INTEGER CHECK (x < 0))`)
 	require.NoError(t, err)
 
-	// The query returns 2000 rows, more than one SQLite batch, all of which
-	// the CHECK constraint rejects. Its last row never arrives: SQLite counts
-	// an endless series until the query is canceled.
+	// The query returns 500 rows, exactly one SQLite batch for one column
+	// (MaxBatchValues is 500), all of which the CHECK constraint rejects. Its
+	// next row never arrives: SQLite counts an endless series until the query
+	// is canceled. With exactly one batch, no later record is handed to the
+	// writer, which could otherwise see the failure while handing it over.
 	const query = `SELECT x FROM (WITH RECURSIVE c(x) AS
-(SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 2000) SELECT x FROM c)
+(SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 500) SELECT x FROM c)
 UNION ALL SELECT count(*) FROM
 (WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM d) SELECT n FROM d)`
 
@@ -347,4 +349,35 @@ UNION ALL SELECT count(*) FROM
 
 	_, err = w.Wait()
 	require.ErrorContains(t, err, "CHECK constraint failed")
+}
+
+func TestPreferWriterErr(t *testing.T) {
+	queryErr := errz.New("query failed")
+	writerErr := errz.New("insert failed")
+
+	testCases := []struct {
+		name    string
+		err     error
+		waitErr error
+		want    error
+	}{
+		{name: "canceled_uses_writer_err", err: context.Canceled, waitErr: writerErr, want: writerErr},
+		{
+			name: "wrapped_canceled_uses_writer_err",
+			err:  errz.Wrap(context.Canceled, "send"), waitErr: writerErr, want: writerErr,
+		},
+		{name: "canceled_no_writer_err", err: context.Canceled, waitErr: nil, want: context.Canceled},
+		{name: "real_err_kept", err: queryErr, waitErr: writerErr, want: queryErr},
+		{name: "writer_canceled_too", err: context.Canceled, waitErr: context.Canceled, want: context.Canceled},
+		{
+			name: "writer_deadline",
+			err:  context.Canceled, waitErr: context.DeadlineExceeded, want: context.Canceled,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.ErrorIs(t, libsq.PreferWriterErr(tc.err, tc.waitErr), tc.want)
+		})
+	}
 }

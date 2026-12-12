@@ -3,6 +3,7 @@ package csv_test
 import (
 	stdcsv "encoding/csv"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -77,4 +78,36 @@ func TestExecInsert_MungeError(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM munge_err").Scan(&count))
 	require.Zero(t, count, "the records sent before the error must be rolled back")
+}
+
+// TestExecInsert_InsertError verifies that when the insert fails, execInsert
+// reports the insert error. The writer cancels its ctx when it fails, so the
+// send loop can stop with a cancellation error instead (gh1841). The writer's
+// cancel races the send loop, so the test runs several times.
+func TestExecInsert_InsertError(t *testing.T) {
+	t.Parallel()
+
+	th, _, drvr, grip, db := testh.NewWith(t, testsrc.EmptyDB)
+	ctx := th.Context
+
+	_, err := db.ExecContext(ctx, `CREATE TABLE insert_err (val INTEGER CHECK (val < 0))`)
+	require.NoError(t, err)
+	colTypes, err := drvr.TableColumnTypes(ctx, db, "insert_err", []string{"val"})
+	require.NoError(t, err)
+	recMeta, _, err := drvr.RecordMeta(ctx, colTypes, nil)
+	require.NoError(t, err)
+
+	// Many SQLite batches of values that the CHECK constraint rejects.
+	var sb strings.Builder
+	for i := range 5000 {
+		fmt.Fprintf(&sb, "%d\n", i+1)
+	}
+	data := sb.String()
+
+	for range 30 {
+		w := libsq.NewDBWriter(libsq.MsgIngestRecords, grip, "insert_err", 10)
+		r := stdcsv.NewReader(strings.NewReader(data))
+		_, err = csv.ExecInsert(ctx, w, recMeta, []kind.MungeFunc{nil}, nil, nil, r)
+		require.ErrorContains(t, err, "CHECK constraint failed")
+	}
 }

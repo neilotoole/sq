@@ -621,6 +621,22 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 	}
 }
 
+// PreferWriterErr returns waitErr, the error from a RecordWriter's Wait, in
+// place of err, if err is only a context cancellation and waitErr is a real
+// error. Otherwise it returns err. A RecordWriter may cancel the context it
+// was opened with when it fails (see RecordWriter.Open), so code that sends
+// records to it can stop with a cancellation error, while the writer's error,
+// which is the one to report, is returned by Wait.
+func PreferWriterErr(err, waitErr error) error {
+	if waitErr == nil || !errors.Is(err, context.Canceled) {
+		return err
+	}
+	if errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, context.DeadlineExceeded) {
+		return err
+	}
+	return waitErr
+}
+
 // stopQuery cancels the query's ctx via cancelFn, and returns the error to
 // report for the stopped query. That's err, the query's own error, unless
 // the RecordWriter's failure is what stopped the query: then it's the error

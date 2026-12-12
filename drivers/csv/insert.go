@@ -46,8 +46,8 @@ func execInsert(ctx context.Context, recw libsq.RecordWriter, recMeta record.Met
 		// canceled tells recw to commit.
 		cancelFn()
 		close(recordCh)
-		_, _ = recw.Wait()
-		return 0, err
+		_, waitErr := recw.Wait()
+		return 0, libsq.PreferWriterErr(err, waitErr)
 	}
 
 	close(recordCh)
