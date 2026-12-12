@@ -237,6 +237,7 @@ func newFilesAtDir(t *testing.T, tmpDir, cacheDir string) (context.Context, *fil
 	optReg.Add(files.OptCacheLockTimeout)
 	fs, err := files.New(ctx, optReg, testh.TempLockFunc(t), tmpDir, cacheDir)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	return ctx, fs
 }
 

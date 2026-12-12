@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
@@ -36,6 +37,7 @@ func newTestFiles(t *testing.T) (context.Context, *files.Files) {
 		tu.TempDir(t, "cache"),
 	)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	return ctx, fs
 }
 

@@ -1,6 +1,6 @@
 ---
 title: "sq cache disable"
-description: "Disable the cache"
+description: "Disable the ingest cache"
 group: cache
 draft: false
 images: []
