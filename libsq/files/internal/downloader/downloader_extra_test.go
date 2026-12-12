@@ -785,9 +785,11 @@ func TestClear_afterGet(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestGet_500NoContinueReturnsError verifies that a failed refresh
-// returns the status error when neither stale-if-error nor
-// OptContinueOnError allows the cached download to be served.
+// TestGet_500NoContinueReturnsError covers the get() default-case error return
+// (the resp.StatusCode != http.StatusOK path that yields "", nil, err): a stale
+// cache exists, the refresh returns HTTP 500 with no stale-if-error directive,
+// and OptContinueOnError is false, so no cached file is served and the
+// unexpected-status error is returned.
 func TestGet_500NoContinueReturnsError(t *testing.T) {
 	ctx := newDownloaderTestCtx(t)
 	ctx = options.NewContext(ctx, options.Options{

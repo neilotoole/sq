@@ -379,6 +379,13 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 			resp = newGatewayTimeoutResponse(req) //nolint:bodyclose // A 504: closed by the status check below.
 		} else {
 			resp, err = dl.do(req) //nolint:bodyclose
+			if err != nil {
+				if fp := dl.cacheFileOnError(req, err); fp != "" {
+					return fp, nil, nil
+				}
+
+				return "", nil, err
+			}
 		}
 
 		if resp.StatusCode != http.StatusOK {
@@ -394,28 +401,6 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 
 			return "", nil, err
 		}
-	}
-
-	// A 304 has already been replaced with the cached response. Only a
-	// 200 can supply a new file, whether or not we're using the cache.
-	if resp != nil && resp != cachedResp && resp.StatusCode != http.StatusOK {
-		lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
-		err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
-		if cachedResp == nil {
-			return "", nil, err
-		}
-	}
-	if err != nil {
-		// A transport failure has no response body, but the cached
-		// body is still open until we close it here.
-		if cachedResp != nil {
-			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
-		}
-		if fp := dl.cacheFileOnError(req, err); fp != "" {
-			return fp, nil, nil
-		}
-
-		return "", nil, err
 	}
 
 	if cacheable && canStore(parseCacheControl(req.Header), parseCacheControl(resp.Header)) {

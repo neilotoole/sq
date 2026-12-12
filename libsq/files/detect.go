@@ -133,11 +133,30 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	start := time.Now()
 
 	var newRdrFn NewReaderFunc
-	if location.TypeOf(loc) == location.TypeFile {
+	locType := location.TypeOf(loc)
+	switch locType {
+	case location.TypeHTTP:
+		// Resolve the download once, before the detectors run concurrently.
+		// If the first GET fails there's no stream for them to share, and
+		// each would start a new download into the same directory (gh1797).
+		src := &source.Source{Handle: handle, Location: loc}
+		file, stream, dlErr := fs.maybeStartDownload(ctx, src, false)
+		if dlErr != nil {
+			err = errz.Wrap(dlErr, "detect")
+			log.Error("Failed to detect driver type", lga.Err, err)
+			return drivertype.None, false, err
+		}
+		newRdrFn = func(ctx context.Context) (io.ReadCloser, error) {
+			if stream != nil {
+				return stream.NewReader(ctx), nil
+			}
+			return errz.Return(os.Open(file))
+		}
+	case location.TypeFile:
 		newRdrFn = func(_ context.Context) (io.ReadCloser, error) {
 			return errz.Return(os.Open(loc))
 		}
-	} else {
+	default:
 		newRdrFn = func(ctx context.Context) (io.ReadCloser, error) {
 			src := &source.Source{Handle: handle, Location: loc}
 			return fs.newReader(ctx, src, false)
@@ -190,7 +209,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	// goroutines).
 
 	if err = g.Wait(); err != nil {
-		switch location.TypeOf(loc) {
+		switch locType {
 		case location.TypeHTTP, location.TypeStdin:
 			// The downloader masks a remote file's URL in its errors.
 			log.Error("Failed to detect driver type", lga.Err, err)
