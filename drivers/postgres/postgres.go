@@ -133,6 +133,15 @@ func (d *driveri) Dialect() dialect.Dialect {
 // the server has it (see stableReadSetting). See dialect.StableRead and
 // sq#1598.
 //
+// DISCARD PLANS then makes the server plan the query under the settings. The
+// driver keeps each query as a prepared statement on its connection, and the
+// server keeps the plan of a prepared statement that has no parameters, even
+// when a setting changes. Without DISCARD PLANS, a connection that read the
+// table before, outside the transaction, would read it again with that plan,
+// parallel workers included. The plan made under the settings stays cached
+// after the transaction ends: a later read of the table on the connection
+// can run without parallel workers, until the server plans it again.
+//
 // The settings cover a sequential scan of a table, not every query:
 //
 //   - They don't choose the plan. If the planner reads the table another way,
@@ -145,6 +154,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 var stableReadTxStmts = []string{
 	stableReadSetting("synchronize_seqscans", "off"),
 	stableReadSetting("max_parallel_workers_per_gather", "0"),
+	"DISCARD PLANS",
 }
 
 // stableReadSetting returns a statement that sets the server setting name to

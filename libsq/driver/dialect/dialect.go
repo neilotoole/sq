@@ -154,11 +154,13 @@ type StableRead struct {
 	StoredOrder func(dbTableType string) []string
 
 	// TxStmts are statements to execute in a transaction before the query,
-	// which then runs in the same transaction. They must be scoped to the
-	// transaction (for example, SET LOCAL on PostgreSQL, or set_config with
-	// is_local true), so that the setting ends with the transaction: it must
-	// not stay on a pooled connection, or reach another client behind a
-	// connection pooler such as PgBouncer.
+	// which then runs in the same transaction. A statement that changes a
+	// setting must scope it to the transaction (for example, SET LOCAL on
+	// PostgreSQL, or set_config with is_local true), so that the setting ends
+	// with the transaction: it must not stay on a pooled connection, or reach
+	// another client behind a connection pooler such as PgBouncer. A
+	// statement that has no setting to scope, such as PostgreSQL's DISCARD
+	// PLANS, must leave the connection as usable as it found it.
 	TxStmts []string
 
 	// OrderByColumns indicates that the read must be ordered by the table's

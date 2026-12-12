@@ -143,8 +143,17 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   `pg_settings`, which every role can by default. On a server where `SELECT` on `pg_settings` is
   revoked from `PUBLIC`, the diff fails with `permission denied for view pg_settings`, and the error
   gives the statement that failed. The settings end with the transaction, so they can't stay on a
-  pooled connection or reach another client behind a pooler such as PgBouncer. A pooler in statement
-  mode rejects the transaction: through PgBouncer with `pool_mode = statement`, the diff fails with
+  pooled connection or reach another client behind a pooler such as PgBouncer. A third statement,
+  `DISCARD PLANS`, makes the server plan the query under the settings. The driver keeps each query
+  as a prepared statement on its connection, and the server keeps the plan of a prepared statement
+  that has no parameters, even when a setting changes. Without `DISCARD PLANS`, a connection that
+  had read the table before, outside the transaction, read it again with that plan, parallel
+  workers included: on a pool of one connection that had read the left table once, with parallel
+  scans favored, a diff of two identical 450,000-row tables reported differences in 6 of 6 runs on
+  PostgreSQL 9.6 and on 18, and with `DISCARD PLANS`, in none. The plan made under the settings
+  stays cached after the transaction ends: a later read of the table on that connection can run
+  without parallel workers, until the server plans it again. A pooler in statement mode rejects the
+  transaction: through PgBouncer with `pool_mode = statement`, the diff fails with
   `transaction blocks not allowed in statement pooling mode`. The rollback also undoes a write the
   query makes, such as an audit row inserted by a function that a view calls, which a read outside a
   transaction keeps. It doesn't undo everything: a sequence that `nextval` advanced stays advanced.
@@ -155,10 +164,11 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   time: a `UNION ALL` over `postgres_fdw` foreign tables on different foreign servers, with
   `async_capable` set, returns each table's rows as they arrive, and a diff of such a view against
   itself, with 20,000 rows in each table, reported differences in 8 of 8 runs, with or without the
-  settings. Each read runs the two statements first, and each statement looks up one row of
-  `pg_settings`. Ordering the query instead would cost a full sort of the table before the first row
-  arrives: on 5M rows, an early `--stop` took 1.4 s with an integer first column and about 9 s with
-  a text first column, against 0.2 to 0.5 s unordered.
+  settings. Each read runs the three statements first: each of the first two looks up one row of
+  `pg_settings`, and `DISCARD PLANS` makes the server plan each prepared statement on the
+  connection again the next time it runs. Ordering the query instead would cost a full sort of the
+  table before the first row arrives: on 5M rows, an early `--stop` took 1.4 s with an integer
+  first column and about 9 s with a text first column, against 0.2 to 0.5 s unordered.
 - **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except those
   whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit` and
   `Geometry`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
