@@ -4,7 +4,7 @@ description: "MySQL driver"
 draft: false
 images: []
 weight: 4010
-toc: false
+toc: true
 url: /docs/drivers/mysql
 ---
 

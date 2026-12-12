@@ -7,7 +7,7 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/config-keyring
 ---
 
@@ -44,6 +44,8 @@ on its own, it just prints help. Use one of its subcommands:
 | [`sq config keyring get`](/docs/cmd/config-keyring-get)         | Check an entry exists; with `--reveal`, print its value.       |
 | [`sq config keyring rm`](/docs/cmd/config-keyring-rm)           | Delete an entry. Does not touch sources that reference it.     |
 | [`sq config keyring migrate`](/docs/cmd/config-keyring-migrate) | Move inline-password sources to the keyring in bulk.           |
+
+## Orphaned and missing entries
 
 `sq config keyring ls` reconciles the keyring against your config: it tags each
 entry a source references as `referenced`, each entry no source uses as
