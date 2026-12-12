@@ -329,3 +329,57 @@ func TestLazyDBWriter_nilGrip(t *testing.T) {
 	_, err = w.Wait()
 	require.NoError(t, err)
 }
+
+// TestDBWriter_batchFailureStopsBlockedQuery verifies that when an insert batch
+// fails while the source query is waiting for its next row, the DBWriter
+// reports the failure and cancels the query, instead of waiting for a row that
+// may never arrive (gh1841).
+func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+
+	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	require.NoError(t, err)
+	destDB, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	_, err = destDB.ExecContext(ctx, `CREATE TABLE dest (x INTEGER CHECK (x < 0))`)
+	require.NoError(t, err)
+
+	// The query returns 500 rows, exactly one SQLite batch for one column
+	// (MaxBatchValues is 500), all of which the CHECK constraint rejects. Its
+	// next row never arrives: SQLite counts an endless series until the query
+	// is canceled. With exactly one batch, no later record is handed to the
+	// writer, which could otherwise see the failure while handing it over.
+	const query = `SELECT x FROM (WITH RECURSIVE c(x) AS
+(SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 500) SELECT x FROM c)
+UNION ALL SELECT count(*) FROM
+(WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM d) SELECT n FROM d)`
+
+	// The hook inserts a valid row in the writer's tx, so the table is empty
+	// afterward only if the tx is rolled back, not committed.
+	validRow := func(ctx context.Context, _ record.Meta, _ driver.Grip, tx sqlz.DB) (bool, error) {
+		_, err := tx.ExecContext(ctx, `INSERT INTO dest VALUES (-1)`)
+		return false, err
+	}
+
+	w := libsq.NewDBWriter("test", destGrip, "dest", 16, validRow)
+	errCh := make(chan error, 1)
+	go func() { errCh <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, query) }()
+
+	select {
+	case err = <-errCh:
+		require.ErrorContains(t, err, "CHECK constraint failed")
+	case <-time.After(time.Minute):
+		require.FailNow(t, "query was not stopped after the insert failed")
+	}
+
+	_, err = w.Wait()
+	require.ErrorContains(t, err, "CHECK constraint failed")
+
+	// The tx was rolled back: the hook's valid row is gone too.
+	var count int
+	require.NoError(t, destDB.QueryRowContext(ctx, `SELECT count(*) FROM dest`).Scan(&count))
+	require.Zero(t, count)
+}

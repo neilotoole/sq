@@ -324,8 +324,9 @@ func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) er
 	// closes) or something fails.
 	if err = forwardRecords(wCtx, buf.recCh, destCh, dbErrCh); err != nil {
 		wCancel()
-		_, _ = inserter.Wait()
-		return errz.Wrapf(err, "insert %s.%s failed", task.toGrip.Source().Handle, task.toTbl)
+		_, waitErr := inserter.Wait()
+		return errz.Wrapf(PreferWriterErr(err, waitErr), "insert %s.%s failed",
+			task.toGrip.Source().Handle, task.toTbl)
 	}
 
 	// recCh drained. Confirm the source read actually succeeded before
