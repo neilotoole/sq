@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
@@ -281,4 +284,76 @@ CREATE TABLE all_typed (id INTEGER, name TEXT);`)
 	}
 	require.NoError(t, populateUntypedColumns(ctx, cdb, typedMeta))
 	require.Equal(t, 0, cdb.queryRowCalls, "expected no query when all columns have declared types")
+}
+
+// dropBeforeTypeofDB is a sqlz.DB that runs dropStmt just before the first
+// SELECT typeof(...) query on table tblName, as concurrent DDL from another
+// session could.
+type dropBeforeTypeofDB struct {
+	sqlz.DB
+	tblName  string
+	dropStmt string
+	dropped  bool
+}
+
+func (d *dropBeforeTypeofDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if !d.dropped && strings.HasPrefix(query, "SELECT typeof(") &&
+		strings.HasSuffix(query, ` FROM "`+d.tblName+`" LIMIT 1`) {
+		d.dropped = true
+		if _, err := d.ExecContext(ctx, d.dropStmt); err != nil {
+			panic(err)
+		}
+	}
+	return d.DB.QueryRowContext(ctx, query, args...)
+}
+
+// TestGetAllTableMetadata_VanishedBeforeTypeof verifies that
+// getAllTableMetadata omits a table that's dropped after its row count and
+// before the types of its untyped columns are read, rather than failing the
+// whole scan. A view whose query reads a table that's dropped at that point
+// still fails: the view itself exists.
+func TestGetAllTableMetadata_VanishedBeforeTypeof(t *testing.T) {
+	const ddl = `
+CREATE TABLE base (x INTEGER);
+INSERT INTO base VALUES (1);
+CREATE TABLE gone (a);
+INSERT INTO gone VALUES (1);
+CREATE TABLE keep (b);
+INSERT INTO keep VALUES ('k');
+CREATE VIEW vb AS SELECT x + 0 AS y FROM base;`
+
+	openDB := func(t *testing.T) *sql.DB {
+		t.Helper()
+		db, err := sql.Open(dbDrvr, filepath.Join(tu.TempDir(t), "vanish.db"))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, db.Close()) })
+		db.SetMaxOpenConns(1)
+		_, err = db.ExecContext(context.Background(), ddl)
+		require.NoError(t, err)
+		return db
+	}
+
+	t.Run("dropped_table_omitted", func(t *testing.T) {
+		db := &dropBeforeTypeofDB{DB: openDB(t), tblName: "gone", dropStmt: `DROP TABLE gone`}
+		tbls, err := getAllTableMetadata(context.Background(), db, "main")
+		require.NoError(t, err)
+		require.True(t, db.dropped)
+
+		var names []string
+		for _, tbl := range tbls {
+			names = append(names, tbl.Name)
+		}
+		require.Equal(t, []string{"base", "keep", "vb"}, names)
+		require.Equal(t, "text", tbls[1].Columns[0].BaseType)
+		require.Equal(t, kind.Text, tbls[1].Columns[0].Kind)
+	})
+
+	t.Run("view_of_dropped_table_fails", func(t *testing.T) {
+		db := &dropBeforeTypeofDB{DB: openDB(t), tblName: "vb", dropStmt: `DROP TABLE base`}
+		_, err := getAllTableMetadata(context.Background(), db, "main")
+		require.True(t, db.dropped)
+		require.Error(t, err)
+		require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
+		require.False(t, isNotExistFor(err, "vb"), "%v", err)
+	})
 }
