@@ -184,9 +184,17 @@ type Downloader struct {
 // Arg name is a user-friendly label, such as a source handle like @data.
 // The name may show up in logs, or progress indicators etc.
 func New(name string, c *http.Client, dlURL, dlDir string) (*Downloader, error) {
+	// Check with url.Parse too: http.NewRequest uses it, and it rejects
+	// some URLs that url.ParseRequestURI accepts, such as one with a bad
+	// escape in its fragment.
 	_, err := url.ParseRequestURI(dlURL)
+	if err == nil {
+		_, err = url.Parse(dlURL)
+	}
 	if err != nil {
-		return nil, errz.Wrap(err, "invalid download URL")
+		// Don't wrap err: its message holds the whole URL, which may
+		// carry credentials (gh1561).
+		return nil, errz.New("invalid download URL")
 	}
 
 	if dlDir, err = filepath.Abs(dlDir); err != nil {
@@ -237,12 +245,12 @@ func (dl *Downloader) Get(ctx context.Context) (dlFile string, dlStream *streamc
 	}
 
 	req := dl.mustRequest(ctx)
-	lg.FromContext(ctx).Debug("Get download", lga.URL, dl.url)
+	lg.FromContext(ctx).Debug("Get download", lga.URL, httpz.RedactURLString(dl.url))
 	return dl.get(req)
 }
 
 // get contains the main logic for getting the download.
-func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,cyclop
+func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,cyclop,gocyclo
 	dlStream *streamcache.Stream, err error,
 ) {
 	ctx := req.Context()
@@ -314,8 +322,12 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 		case fpBody != "" && (err != nil || resp.StatusCode >= 500) &&
 			req.Method == http.MethodGet && canStaleOnError(cachedResp.Header, req.Header):
 			// In case of transport failure canStaleOnError returns true,
-			// return the stale cached download.
+			// return the stale cached download. On a transport failure, resp
+			// is nil; on a 5xx, its body is open, and must be closed too.
 			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
+			if resp != nil {
+				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
+			}
 			log.Warn("Returning cached response due to transport failure", lga.Err, err)
 			return fpBody, nil, nil
 
@@ -353,7 +365,7 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 				// cached body (cache.get requires the caller to close it).
 				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
 				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
-				err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
+				err = dl.errUnexpectedStatus(resp)
 				if fp := dl.cacheFileOnError(req, err); fp != "" {
 					return fp, nil, nil
 				}
@@ -364,7 +376,7 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	} else {
 		reqCacheControl := parseCacheControl(req.Header)
 		if _, ok := reqCacheControl["only-if-cached"]; ok {
-			resp = newGatewayTimeoutResponse(req)
+			resp = newGatewayTimeoutResponse(req) //nolint:bodyclose // A 504: closed by the status check below.
 		} else {
 			resp, err = dl.do(req) //nolint:bodyclose
 			if err != nil {
@@ -374,6 +386,20 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 
 				return "", nil, err
 			}
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			// There's no cached response to serve instead, so a response
+			// other than 200, such as a 404 page, fails the download, as it
+			// does when a cached download is refreshed. It mustn't be cached,
+			// or ingested as the source's data.
+			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
+			err = dl.errUnexpectedStatus(resp)
+			if fp := dl.cacheFileOnError(req, err); fp != "" {
+				return fp, nil, nil
+			}
+
+			return "", nil, err
 		}
 	}
 
@@ -458,6 +484,12 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	return "", dlStream, nil
 }
 
+// errUnexpectedStatus returns the error for resp, a response whose status
+// isn't 200, naming the download, such as a source handle like @data.
+func (dl *Downloader) errUnexpectedStatus(resp *http.Response) error {
+	return errz.Errorf("download: %s: unexpected HTTP status: %s", dl.name, httpz.StatusText(resp.StatusCode))
+}
+
 // closeUnusedCachedResp closes the body of cachedResp, the cached response,
 // which is the open cached body file, when resp, the response being
 // returned as a stream, is another response. It does nothing if there's no
@@ -493,6 +525,8 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 	bar := progress.FromContext(ctx).NewWaiter(dl.name + ": start download")
 	start := time.Now()
 	resp, err := dl.c.Do(req)
+	// The *url.Error from Do keeps the URL's query (gh1561).
+	err = httpz.RedactURLError(err)
 	logResp(log, req, resp, time.Since(start), err)
 	bar.Stop()
 	if err != nil {
@@ -525,7 +559,8 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 func (dl *Downloader) mustRequest(ctx context.Context) *http.Request {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.url, nil)
 	if err != nil {
-		lg.FromContext(ctx).Error("Failed to create request", lga.URL, dl.url, lga.Err, err)
+		err = httpz.RedactURLError(err)
+		lg.FromContext(ctx).Error("Failed to create request", lga.URL, httpz.RedactURLString(dl.url), lga.Err, err)
 		panic(err)
 	}
 	return req
@@ -594,12 +629,12 @@ func (dl *Downloader) CacheFile(ctx context.Context) (fp string, err error) {
 	defer dl.mu.Unlock()
 
 	if dl.cache == nil {
-		return "", errz.Errorf("cache doesn't exist for: %s", dl.url)
+		return "", errz.Errorf("cache doesn't exist for: %s", httpz.RedactURLString(dl.url))
 	}
 
 	req := dl.mustRequest(ctx)
 	if !dl.cache.exists(req) {
-		return "", errz.Errorf("no cache for: %s", dl.url)
+		return "", errz.Errorf("no cache for: %s", httpz.RedactURLString(dl.url))
 	}
 	_, fp, _ = dl.cache.paths(req)
 	return fp, nil

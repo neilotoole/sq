@@ -204,9 +204,21 @@ func (c Case) WithWantRebuiltColumnType(s string) Case {
 
 // WithRebuildExempt returns a copy of c whose columns are exempt from the
 // rebuild check, for the reason given: a type outside the type_params
-// vocabulary. See Want.RebuildExempt.
+// vocabulary. The reason must cite the issue that tracks the gap, such as
+// "interval fields have no type_params field (#681)". See
+// Want.RebuildExempt.
 func (c Case) WithRebuildExempt(reason string) Case {
 	c.Want.RebuildExempt = Is(reason)
+	return c
+}
+
+// WithKnownKindMismatch returns a copy of c expecting every variant's query
+// result column to be queryKind, which differs from the inspect kind, as
+// tracked by issue, such as "#1388". For one variant only, set
+// Want.KindMismatch in PerVariant with KnownKindMismatch. See
+// Want.KindMismatch.
+func (c Case) WithKnownKindMismatch(queryKind kind.Kind, issue string) Case {
+	c.Want.KindMismatch = KnownKindMismatch(queryKind, issue)
 	return c
 }
 

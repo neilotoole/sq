@@ -215,8 +215,16 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 				tblH.drvr.DriverMetadata().Type, tblH.src.Handle)
 		}
 
+		// Truncate takes the source, not a grip, so resolve any secret
+		// placeholders in its location first, as Grips.Open does for the
+		// other commands.
+		var src *source.Source
+		if src, err = driver.ResolveSourceSecrets(ctx, ru.SecretRegistry, tblH.src); err != nil {
+			return err
+		}
+
 		bar := progress.FromContext(ctx).NewWaiter("Truncate table")
-		affected, err = tblH.drvr.(driver.SQLDriver).Truncate(ctx, tblH.src, tblH.tbl, true)
+		affected, err = tblH.drvr.(driver.SQLDriver).Truncate(ctx, src, tblH.tbl, true)
 		bar.Stop()
 		if err != nil {
 			return err
