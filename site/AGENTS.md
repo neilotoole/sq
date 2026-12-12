@@ -74,7 +74,16 @@ bun run gen:cmd-help
 
 # Regenerate syntax highlighting CSS (Chroma themes)
 bun run gen:syntax-css
+
+# Regenerate the full sq inspect output in examples/inspect/
+# Requires sq and the sakiladb containers
+bun run gen:inspect-examples
 ```
+
+The `/docs/inspect/*` output reference pages link each YAML example to the full output it was
+trimmed from, in [`examples/inspect/`](examples/inspect/). Regenerate those files in the same PR as
+any change to what `sq inspect` outputs, then update any page snippet whose values changed. dprint
+skips `examples/`, so the files stay byte-for-byte `sq` output.
 
 ## Architecture
 
@@ -109,7 +118,8 @@ The `content/en/docs/cmd/` directory contains auto-generated help text for sq co
    covers it), followed by any sections of its own, and ends with `## Reference` holding the
    help text.
 
-3. **Regeneration:** Run `bun run gen:cmd-help` when sq commands change (requires sq installed)
+3. **Regeneration:** Run `bun run gen:cmd-help` in the same PR as any change to a command's flags,
+   usage or help text (requires sq installed)
 
 ### Layouts and Templates
 
