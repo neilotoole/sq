@@ -123,6 +123,12 @@ type planChunk struct {
 	// chunk isn't one of them: see rebindsOrderKey.
 	projBinds map[string]bool
 
+	// beforeRange is the chunk as it was when its row range was added, or
+	// nil if it has none. The range's rows have the columns of the
+	// projection that the chunk had then: a projection after the range
+	// replaces that one, and any other after the range.
+	beforeRange *planChunk
+
 	// orderBinds holds the names of projBinds that the chunk's order_by,
 	// which follows its projection, sorts on.
 	orderBinds []string
@@ -131,12 +137,6 @@ type planChunk struct {
 
 	// rangeOffset is the offset of the chunk's row range, if any.
 	rangeOffset int
-
-	// beforeRange is the chunk as it was when its row range was added, or
-	// nil if it has none. The range's rows have the columns of the
-	// projection that the chunk had then: a projection after the range
-	// replaces that one, and any other after the range.
-	beforeRange *planChunk
 
 	// has records which kinds of segment the chunk holds.
 	has [segRange + 1]bool
