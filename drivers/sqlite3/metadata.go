@@ -950,10 +950,15 @@ ORDER BY m.name, p.cid
 
 // isNotExistFor reports whether err is a driver.NotExistError for table
 // tblName itself. A view whose query reads a missing table fails with a
-// NotExistError for that other table, which isn't a vanished tblName.
+// NotExistError for that other table, which isn't a vanished tblName. SQLite
+// names that table with its schema, for which the error's Name is empty, so an
+// empty Name never matches, even for a table or view named "".
+//
+// The match is exact: the query names tblName as sqlite_master spells it, and
+// SQLite's error repeats the name as the query spells it.
 func isNotExistFor(err error, tblName string) bool {
 	nfe, ok := errz.As[*driver.NotExistError](err)
-	return ok && strings.EqualFold(nfe.Name, tblName)
+	return ok && nfe.Name != "" && nfe.Name == tblName
 }
 
 // getTblRowCounts returns the number of rows in each table. If a table named
