@@ -518,11 +518,13 @@ func (c *planChunk) readsProjAlias(seg *ast.SegmentNode) bool {
 	return c.has[segProject] && refersToAny(seg, c.projAliases)
 }
 
-// replacedBy returns true if the projection seg, which can't share c's
-// SELECT, takes the place of the projections that c holds after its row
-// range: see dropProjectionsAfterRange. One that aggregates, or numbers the
-// rows, reads the rows of the projection before it instead, as it always
-// has. So does one that refers to an alias of that projection.
+// replacedBy returns true if the projection seg takes the place of c's
+// projection, which it directly follows, as columns that directly follow
+// other columns always have: the query is then planned as it is without that
+// projection. See planQuery and dropProjectionsAfterRange. One that
+// aggregates, or numbers the rows, reads the rows of the projection before
+// it instead, as it always has. So does one that refers to an alias of that
+// projection.
 //
 // In a join of tables, the name of a column that the projection selects with
 // its table counts as its alias (see renames), so that
@@ -545,6 +547,13 @@ func (c *planChunk) replacedBy(seg *ast.SegmentNode) bool {
 	default:
 		return !refersToAny(seg, c.projOwnAliases) && !c.keeps(seg)
 	}
+}
+
+// onlyProjections returns true if c holds projections, and no other segment.
+func (c *planChunk) onlyProjections() bool {
+	return len(c.segs) > 0 && !slices.ContainsFunc(c.segs, func(seg *ast.SegmentNode) bool {
+		return classifySegment(seg) != segProject
+	})
 }
 
 // misreadsRanged returns true if the projection seg, which follows c's row
@@ -873,6 +882,15 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 				continue
 			}
 		case segJoin, segWhere, segUnique, segOrderBy, segRange:
+		}
+
+		for kind == segProject && len(chunks) > 1 && cur.onlyProjections() && cur.replacedBy(seg) {
+			// The projection replaces the ones that it directly follows,
+			// which are all that cur holds: it's placed as it is without
+			// them, in the chunk before cur if it can share that one's
+			// SELECT.
+			chunks = chunks[:len(chunks)-1]
+			cur = chunks[len(chunks)-1]
 		}
 
 		if !cur.accepts(seg, kind) || (kind == segJoin && cur.joinReadsOrdered(projectionAfterJoin(segs, i))) {

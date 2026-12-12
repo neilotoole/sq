@@ -4965,6 +4965,17 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkColValue(1, "PENELOPE")},
 		},
 		{
+			// The second projection reads the first one's rows, and the third
+			// replaces it: the query is the one without the second, in which the
+			// third replaces the first.
+			name:         "join-range-projection-projection-of-its-col-projection-more-cols",
+			in:           `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .fa.film_id) | .[0:4] | .actor.actor_id, .actor.last_name | .last_name | .fa.actor_id, .actor.first_name, .last_name`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkColValue(1, "PENELOPE"), assertSinkColValue(2, "GUINESS"),
+			},
+		},
+		{
 			// A selector that names a table finds only a column that the join's
 			// projection selected with that table. It selected film_id without
 			// one.
