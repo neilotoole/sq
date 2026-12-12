@@ -202,13 +202,11 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	// This is a query, use QuerySQL
 	recw := output.NewRecordWriterAdapter(ctx, ru.Writers.Record)
 	err = libsq.QuerySQL(ctx, grip, nil, recw, nil, sql)
-	// Wait for the writer even if the query failed: it may still be writing,
-	// and the caller checks what was written to stdout.
-	_, waitErr := recw.Wait()
 	if err != nil {
 		return err
 	}
-	return waitErr
+	_, err = recw.Wait() // Stop for the writer to finish processing
+	return err
 }
 
 // execSQLInsert executes the SQL and inserts resulting records

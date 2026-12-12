@@ -536,6 +536,9 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	// We use cancelFn to stop recw if a problem happens in this function.
 	recordCh, errCh, err := recw.Open(ctx, cancelFn, recMeta)
 	if err != nil {
+		// Cancel the query before the deferred rows.Close, which could
+		// otherwise wait for the driver to read the rest of the rows.
+		cancelFn()
 		return errw(err)
 	}
 	recwOpened = true
@@ -558,8 +561,7 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 				// No need to log if it's errz.ErrStop, as it's a sentinel.
 				lg.WarnIfError(log, lgm.CtxDone, ctx.Err())
 			}
-			cancelFn()
-			return orRecordWriterErr(errCh, errw, ctx.Err())
+			return stopQuery(ctx, cancelFn, errCh, errw, ctx.Err())
 
 		// If there's an err from the record writer, we
 		// return that error and we're done. Note that the error
@@ -577,13 +579,11 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 
 		if hasNext, err = nextRow(); err != nil {
-			cancelFn()
-			return orRecordWriterErr(errCh, errw, err)
+			return stopQuery(ctx, cancelFn, errCh, errw, err)
 		}
 		if hasNext {
 			if err = scanCurrent(); err != nil {
-				cancelFn()
-				return orRecordWriterErr(errCh, errw, err)
+				return stopQuery(ctx, cancelFn, errCh, errw, err)
 			}
 		}
 	}
@@ -591,8 +591,7 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	// For extra safety, check rows.Err.
 	if rows.Err() != nil {
 		lg.WarnIfError(log, lgm.ReadDBRows, err)
-		cancelFn()
-		return orRecordWriterErr(errCh, errw, errw(rows.Err()))
+		return stopQuery(ctx, cancelFn, errCh, errw, errw(rows.Err()))
 	}
 
 	return nil
@@ -622,15 +621,34 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 	}
 }
 
-// orRecordWriterErr returns the error that a RecordWriter sent on errCh,
-// wrapped by errw, instead of err, if it sent one. When the writer fails, it
-// sends its error and then cancels the query, so a query that then stops with
-// a cancellation error stopped because of the writer, whose error is the one
-// to report.
-func orRecordWriterErr(errCh <-chan error, errw func(error) error, err error) error {
+// stopQuery cancels the query's ctx via cancelFn, and returns the error to
+// report: err, the error that stopped the query, or the error that the RecordWriter sent on errCh, wrapped
+// by errw, if the writer's failure is what stopped the query. When the writer
+// fails, as when the reader of sq's stdout goes away, it sends its error and
+// then cancels ctx, which stops a query that may be blocked waiting for its
+// next row. So the writer's error is used only if ctx was canceled before
+// this call.
+//
+// err is kept if it contains a *RowsLeakedError: the caller needs that to
+// avoid a cleanup that would block forever.
+func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan error,
+	errw func(error) error, err error,
+) error {
+	defer cancelFn()
+
+	if ctx.Err() == nil {
+		return err
+	}
+	if _, ok := errors.AsType[*RowsLeakedError](err); ok {
+		return err
+	}
+
 	select {
 	case writerErr := <-errCh:
-		if writerErr != nil {
+		// When ctx is canceled from elsewhere, the writer reports that too,
+		// which isn't the cause.
+		if writerErr != nil && !errors.Is(writerErr, context.Canceled) &&
+			!errors.Is(writerErr, context.DeadlineExceeded) {
 			return errw(writerErr)
 		}
 	default:

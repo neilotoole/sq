@@ -731,11 +731,13 @@ func outWriteErr(ru *run.Run, rootCmd *cobra.Command) error {
 // errRecorder is an io.Writer that records the first error from writing to
 // w. After that, every write returns the error without writing. Some writers
 // ignore write errors, so the recorded error is checked once the command is
-// done. It is safe for concurrent use.
+// done. It is safe for concurrent use: writes are serialized, and Err doesn't
+// wait for a write that is blocked, as on a full pipe.
 type errRecorder struct {
-	w   io.Writer
-	err error
-	mu  sync.Mutex
+	w       io.Writer
+	err     error
+	writeMu sync.Mutex
+	errMu   sync.Mutex
 }
 
 func newErrRecorder(w io.Writer) *errRecorder {
@@ -744,6 +746,9 @@ func newErrRecorder(w io.Writer) *errRecorder {
 
 // Write implements io.Writer.
 func (r *errRecorder) Write(p []byte) (int, error) {
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+
 	if err := r.Err(); err != nil {
 		return 0, err
 	}
@@ -753,19 +758,17 @@ func (r *errRecorder) Write(p []byte) (int, error) {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		r.mu.Lock()
-		if r.err == nil {
-			r.err = err
-		}
-		r.mu.Unlock()
+		r.errMu.Lock()
+		r.err = err
+		r.errMu.Unlock()
 	}
 	return n, err
 }
 
 // Err returns the first error from writing to w, if any.
 func (r *errRecorder) Err() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.errMu.Lock()
+	defer r.errMu.Unlock()
 	return r.err
 }
 

@@ -241,3 +241,27 @@ func TestRecordWriterAdapter_WriteErrorCancelsQuery(t *testing.T) {
 	_, err := recw.Wait()
 	require.ErrorIs(t, err, wantErr)
 }
+
+// TestRecordWriterAdapter_QueryErrorKept verifies that when the query fails
+// while the record writer is healthy, the query's error is returned, not the
+// cancellation that follows it.
+func TestRecordWriterAdapter_QueryErrorKept(t *testing.T) {
+	t.Parallel()
+
+	// The second row overflows in SQLite.
+	const query = `SELECT 1 AS x UNION ALL SELECT abs(-9223372036854775808)`
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.SL3))
+
+	// A cancellation that wins the race against the query's error shows up
+	// only in some runs, so run it many times.
+	for range 300 {
+		recw := output.NewRecordWriterAdapter(th.Context, &testh.RecordSink{})
+		err := libsq.QuerySQL(th.Context, grip, nil, recw, nil, query)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, context.Canceled)
+		require.ErrorContains(t, err, "integer overflow")
+		_, _ = recw.Wait()
+	}
+}
