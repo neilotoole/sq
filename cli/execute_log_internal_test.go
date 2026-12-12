@@ -84,7 +84,7 @@ func TestLogCommand(t *testing.T) {
 		},
 		{
 			name: "arg_flag_before_cmd",
-			args: []string{"--arg", "name", secret, "slq", ".actor"},
+			args: []string{"--arg", "name", secret, "inspect", "@sakila"},
 			want: "slq",
 		},
 		{

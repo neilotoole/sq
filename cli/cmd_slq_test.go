@@ -464,6 +464,7 @@ func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
 		err := tr.Exec("--"+flag.Arg, "name", "PENELOPE", "inspect", src.Handle)
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), "unknown command")
+		require.Contains(t, err.Error(), "unexpected 'inspect'")
 	})
 }
 
