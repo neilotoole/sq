@@ -763,7 +763,7 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 			// read as a subquery. The leftmost table is the one that the
 			// subquery reads from. The first five actors have 117 films.
 			name: "after-subquery",
-			in:   sakila.Duck + `.actor | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | .first_name`,
+			in:   sakila.Duck + `.actor | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | .actor.first_name`,
 			want: 117,
 		},
 	}
@@ -807,7 +807,7 @@ func TestQuery_join_unqualified_inherits_leftmost_schema(t *testing.T) {
 	queries := []string{
 		`.actor | join(.film_actor, .actor_id) | .first_name`,
 		// The join follows a row range, so it joins a subquery.
-		`.actor | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | .first_name`,
+		`.actor | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | .actor.first_name`,
 	}
 	for _, q := range queries {
 		res, err := libsq.SLQ2SQL(th.Context, qc, sakila.Duck+q)

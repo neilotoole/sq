@@ -133,9 +133,6 @@ type planChunk struct {
 	// which follows its projection, sorts on.
 	orderBinds []string
 
-	// joined holds the names or aliases of the tables that the chunk joins.
-	joined map[string]bool
-
 	segs []*ast.SegmentNode
 
 	// rangeOffset is the offset of the chunk's row range, if any.
@@ -202,14 +199,7 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
 			c.addOrderBy(ob)
 		}
-	case segJoin:
-		if join, ok := seg.Children()[0].(*ast.JoinNode); ok {
-			if c.joined == nil {
-				c.joined = map[string]bool{}
-			}
-			c.joined[join.Table().TblAliasOrName().Table] = true
-		}
-	case segOther, segSource, segWhere, segGroup, segUnique:
+	case segOther, segSource, segJoin, segWhere, segGroup, segUnique:
 	}
 	c.segs = append(c.segs, seg)
 	c.has[kind] = true
@@ -548,7 +538,9 @@ func (c *planChunk) misreadsRanged(seg *ast.SegmentNode) bool {
 //
 // the last projection reads the range's store_id, the customer's. A
 // projection that aggregates, or numbers the rows, doesn't replace the one
-// before it: it reads that one's rows, as it always has.
+// before it: it reads that one's rows, as it always has. Nor does one that
+// follows the projection of a row range over a join that selected no columns:
+// it reads that projection's columns.
 func (c *planChunk) dropProjectionsAfterRange() {
 	if c.beforeRange == nil {
 		return
@@ -556,6 +548,12 @@ func (c *planChunk) dropProjectionsAfterRange() {
 
 	at := len(c.beforeRange.segs) // The index of the row range.
 	if len(c.segs) < at+2 {
+		return
+	}
+	if c.beforeRange.has[segJoin] && !c.beforeRange.has[segProject] {
+		// The range's rows have every column of a join, which a query that
+		// reads them as a subquery can't tell apart: the projection reads
+		// the columns of the one that it follows instead.
 		return
 	}
 	for _, seg := range c.segs[at+1:] {
@@ -728,11 +726,7 @@ func (c *planChunk) orderNeeds(seg *ast.SegmentNode) bool {
 // name with another table, or with none, would replace the chunk's
 // projection, and so have the ORDER BY name another column: it reads the
 // chunk as a subquery instead. So does any projection, if the chunk's
-// projection qualifies the name with more than one table. And so does any
-// projection, if the chunk's projection qualifies the name with a table that
-// the chunk joins, and the subquery that the chunk reads is known to have a
-// column of that name too: before a projection, the name is the subquery's
-// column.
+// projection qualifies the name with more than one table.
 func (c *planChunk) rebindsOrderKey(seg *ast.SegmentNode) bool {
 	if !c.has[segJoin] || c.projSeg == nil {
 		return false
@@ -744,8 +738,6 @@ func (c *planChunk) rebindsOrderKey(seg *ast.SegmentNode) bool {
 			switch {
 			case len(tbls) == 0:
 			case len(tbls) > 1, !slices.Equal(tbls, tablesNaming(seg, name)):
-				return true
-			case c.joined[tbls[0]] && c.inputExact[name]:
 				return true
 			}
 		}
@@ -866,12 +858,198 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 	}
 
 	asts := make([]*ast.AST, 0, len(chunks))
-	for _, c := range chunks {
-		if len(c.segs) > 0 {
-			asts = append(asts, a.WithSegments(c.segs))
+	for i, c := range chunks {
+		if len(c.segs) == 0 {
+			continue
 		}
+
+		var reader *ast.SegmentNode
+		if i < len(chunks)-1 && len(chunks[i+1].segs) > 0 {
+			reader = chunks[i+1].segs[0]
+		}
+		if err := c.checkJoin(reader); err != nil {
+			return nil, err
+		}
+		asts = append(asts, a.WithSegments(c.segs))
 	}
 	return asts, nil
+}
+
+// checkJoin returns an error if c joins a table to the subquery that it
+// reads, and a column selector of c doesn't say which of the two has its
+// column. sq doesn't look up a table's columns, so it can't tell whether the
+// joined table has a column of a name that the subquery has, or which of the
+// two a name means that the subquery isn't known to have. So in a join that
+// follows a unique or a row range:
+//
+//   - A selector without a table, such as ".amount", is a column of the
+//     subquery: of the rows before the join. It's an error if the subquery
+//     isn't known to select a column of that name, as it's written. A
+//     subquery that selects every column of a table isn't known to select
+//     any.
+//   - A column of the joined table names its table: ".customer.first_name".
+//   - In an order_by, group_by or having, a selector without a table can also
+//     be an alias of c's projection. It's an error if the name could be more
+//     than one column: the subquery's, an alias, or a column that a selector
+//     in c names with its table. See joinNames.
+//
+// The one column of a join such as "join(.film_actor, .actor_id)" is a column
+// of both.
+//
+// If reader isn't nil, it's the segment that reads c as a subquery: c then has
+// to select its columns, before the unique or row range that ends it. A
+// join's columns can share their names, and a query that reads them all can't
+// tell them apart.
+func (c *planChunk) checkJoin(reader *ast.SegmentNode) error {
+	if !c.readsSubquery || !c.has[segJoin] {
+		return nil
+	}
+	if reader != nil && !c.has[segProject] {
+		if sel := c.shadowedOrderSel(reader); sel != nil {
+			return errz.Errorf("invalid query: column {%s} is ambiguous, in a join after unique or a row range",
+				sel.Text())
+		}
+
+		// The unique or row range that ends c's SELECT, if it has one.
+		for _, seg := range c.segs {
+			if kind := classifySegment(seg); kind == segUnique || kind == segRange {
+				reader = seg
+				break
+			}
+		}
+		return errz.Errorf("invalid query: a join after unique or a row range selects no columns before {%s}",
+			reader.Text())
+	}
+
+	for _, seg := range c.segs {
+		kind := classifySegment(seg)
+		if err := c.checkJoinCols(seg, kind == segOrderBy || kind == segGroup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// shadowedOrderSel returns the selector of c's order_by, without a table,
+// whose name the projection seg gives to a result column, or nil. The
+// order_by precedes the projection, so it could name a column of the join, or
+// that result column: see shadowsOrderKey.
+func (c *planChunk) shadowedOrderSel(seg *ast.SegmentNode) *ast.ColSelectorNode {
+	if classifySegment(seg) != segProject || !c.shadowsOrderKey(seg) {
+		return nil
+	}
+
+	var found *ast.ColSelectorNode
+	for _, ob := range c.segs {
+		if classifySegment(ob) != segOrderBy {
+			continue
+		}
+
+		_ = ast.NewWalker(ob).AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+			sel := n.(*ast.ColSelectorNode)
+			for _, child := range seg.Children() {
+				col, ok := child.(ast.ResultColumn)
+				if ok && found == nil && strings.EqualFold(col.Alias(), sel.ColName()) && !c.selfAlias(col) {
+					found = sel
+				}
+			}
+			return nil
+		}).Walk()
+	}
+	return found
+}
+
+// checkJoinCols implements checkJoin for the column selectors in node. If
+// byAlias is true, a selector can name an alias of c's projection: a
+// function's arguments read the rows' columns, so a selector in them can't.
+func (c *planChunk) checkJoinCols(node ast.Node, byAlias bool) error {
+	switch node := node.(type) {
+	case *ast.JoinNode:
+		if pred := node.Predicate(); pred != nil && len(pred.Children()) == 1 {
+			if _, ok := pred.Children()[0].(*ast.ColSelectorNode); ok {
+				// The column is the subquery's and the joined table's.
+				return nil
+			}
+		}
+	case *ast.FuncNode:
+		byAlias = false
+	case *ast.ColSelectorNode:
+		return c.checkJoinCol(node, byAlias)
+	}
+
+	for _, child := range node.Children() {
+		if err := c.checkJoinCols(child, byAlias); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkJoinCol implements checkJoin for sel, a selector without a table.
+func (c *planChunk) checkJoinCol(sel *ast.ColSelectorNode, byAlias bool) error {
+	name := sel.ColName()
+	if byAlias {
+		// What the name could be: a column of the subquery, an alias of a
+		// projection, or a column that a selector names with its table.
+		isAlias, aliased, qualified := c.joinNames(name)
+		inSubquery := c.inputNames[strings.ToLower(name)]
+		switch {
+		case inSubquery && (aliased || qualified), aliased && qualified:
+			return errz.Errorf("invalid query: column {%s} is ambiguous, in a join after unique or a row range",
+				sel.Text())
+		case isAlias && !inSubquery:
+			return nil
+		}
+	}
+
+	if !c.inputExact[name] {
+		return errz.Errorf("invalid query: column {%s} doesn't name its table, in a join after unique or a row range",
+			sel.Text())
+	}
+	return nil
+}
+
+// joinNames returns what name, the name of a selector without a table, could
+// be in c, other than a column of the subquery:
+//
+//   - isAlias is true if it's an alias of c's projection, as it's written.
+//   - aliased is true if it's an alias of a projection in c, in any case,
+//     other than the alias of the subquery's column of that name, as in
+//     ".amount:amount". Databases such as SQLite match names
+//     case-insensitively. A projection that a later one replaced counts: an
+//     order_by that follows it could name its column.
+//   - qualified is true if a selector of a projection, group_by or having in
+//     c names a column of that name with its table, in any case, as in
+//     ".customer.store_id".
+func (c *planChunk) joinNames(name string) (isAlias, aliased, qualified bool) {
+	for _, seg := range c.segs {
+		kind := classifySegment(seg)
+		if kind != segProject && kind != segGroup {
+			continue
+		}
+
+		_ = ast.NewWalker(seg).AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+			qualified = qualified || strings.EqualFold(n.(*ast.TblColSelectorNode).ColName(), name)
+			return nil
+		}).Walk()
+		if kind != segProject {
+			continue
+		}
+
+		for _, child := range seg.Children() {
+			col, ok := child.(ast.ResultColumn)
+			if !ok || col.Alias() == "" {
+				continue
+			}
+
+			isAlias = isAlias || (seg == c.projSeg && col.Alias() == name)
+			if bare, isBare := child.(*ast.ColSelectorNode); isBare && col.Alias() == bare.ColName() {
+				continue
+			}
+			aliased = aliased || strings.EqualFold(col.Alias(), name)
+		}
+	}
+	return isAlias, aliased, qualified
 }
 
 // alignGroupBy returns segs with each group_by that groups the aggregate

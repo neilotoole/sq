@@ -734,8 +734,6 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	}
 
 	// A selector can also name the source column of a result column.
-	bare := map[string]bool{}
-	bareSources := map[string]string{}
 	sources := map[string]string{}
 	sourceCols := map[string][]string{}
 	tblCols := map[string][]string{}
@@ -752,8 +750,6 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 			if _, ok := cols["."+col.ColName()]; !ok {
 				cols["."+col.ColName()] = names[i]
 			}
-			bare[col.ColName()] = true
-			setIfAbsent(bareSources, col.ColName(), names[i])
 		case *ast.TblColSelectorNode:
 			// The first result column that selects the table's column is
 			// it. Any other holds the same values: see TblCols.
@@ -768,7 +764,7 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	}
 
 	sc := &render.SubqueryCols{
-		Cols: cols, Bare: bare, BareSources: bareSources, Sources: sources, SourceCols: sourceCols, TblCols: tblCols,
+		Cols: cols, Sources: sources, SourceCols: sourceCols, TblCols: tblCols,
 		SingleTable: !qm.joins(),
 	}
 	if qm.Inner == nil {

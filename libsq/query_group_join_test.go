@@ -37,6 +37,10 @@ import (
 // order if the grouping is on that column. If it's on the customer table's
 // column, they don't, and the row range is an error.
 //
+// A join that follows a unique reads the unique's rows as a subquery. There,
+// a name without a table could be either table's column, so each way of
+// writing the query that names the key so, at or after the join, is an error.
+//
 // The pipelines run against SQLite, and against Postgres, which rejects a
 // name that SQLite binds leniently, if it's available. Under -short, the test
 // runs every fifth query: the number of queries in each of the nested loops
@@ -234,9 +238,28 @@ func (s groupedJoinSpec) query() (groupedJoinQuery, bool) {
 	if beforeJoin && s.tbl == "customer" {
 		q.wantErr = "can't reach the row range"
 	}
+	if s.head.sub && s.namesKeyWithoutTable() {
+		q.wantErr = "in a join after unique or a row range"
+	}
 
 	q.slq = strings.Join(segs, " | ")
 	return q, true
+}
+
+// namesKeyWithoutTable returns true if a segment of the query that s
+// specifies, at or after the join, names the group key without its table. An
+// order_by after a projection that gives the key an alias names the alias.
+func (s groupedJoinSpec) namesKeyWithoutTable() bool {
+	const bare = ".customer_id"
+	switch s.order {
+	case orderAfterJoin, orderBeforeProj:
+		return true
+	case orderAfterProj:
+		if s.alias == "" {
+			return true
+		}
+	}
+	return s.groupKey == bare || s.havingKey == bare
 }
 
 // groupedJoinQueries returns the queries of TestQuery_groupedJoinNames.

@@ -109,23 +109,11 @@ type SubqueryCols struct {
 	// PreferAliases.
 	Aliases map[string]string
 
-	// Bare holds the names of subquery columns that the subquery's
-	// projection selects with unqualified selectors, such as ".film_id".
-	Bare map[string]bool
-
 	// Sources maps the name of a column that the subquery's projection
 	// selects, such as first_name in ".first_name:fn", to the name of the
 	// subquery's column that holds it, fn: the first one, if the projection
 	// selects the column more than once.
 	Sources map[string]string
-
-	// BareSources is as Sources, for the columns that the subquery's
-	// projection selects with unqualified selectors: see Bare. After
-	//
-	//	.c.first_name:cn, .first_name:an
-	//
-	// the first_name of Sources is cn, and that of BareSources is an.
-	BareSources map[string]string
 
 	// SourceCols is as Sources, with every column of the subquery that holds
 	// the column, in the projection's order.
@@ -259,26 +247,13 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 				break
 			}
 		}
-	case sc.SingleTable || sc.Bare[col]:
-		// The subquery's column that the projection selected by that
-		// column name is the table's: the subquery reads only that table,
-		// or selected the column without qualifying it. In a join, a
-		// column that's selected so, and that's known to be a column of
-		// the subquery that the join reads, isn't the column of a table
-		// that the join adds: one that isn't inside that subquery. Nor is
-		// it the column of a table that a join inside that subquery adds,
-		// if the join selects every column, and its left side is known to
-		// have the column: see holdsLeft. A join's projection can also
-		// select a column of that name with its table, which is another
-		// column: see BareSources.
-		if sc.SingleTable {
-			out, ok = sc.Sources[col]
-			break
-		}
-		out, ok = sc.BareSources[col]
-		if in, held := sc.innerOf(out); ok && held && (!sc.Inner.Tables[tbl] || sc.Inner.holdsLeft(in)) {
-			ok = false
-		}
+	case sc.SingleTable:
+		// The subquery reads only that table, so the column that its
+		// projection selected by that name is the table's. A subquery that
+		// joins tables holds a table's column only where its projection
+		// selected the column with that table: a column that it selected
+		// without one could be any table's.
+		out, ok = sc.Sources[col]
 	}
 
 	switch {
@@ -293,35 +268,6 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 	default:
 		return out, false, ins, nil
 	}
-}
-
-// innerOf returns the name of Inner's column that the subquery's column name
-// is known to select, or false: see InnerCols.
-func (sc *SubqueryCols) innerOf(name string) (string, bool) {
-	for in, held := range sc.InnerCols {
-		if slices.Contains(held, name) {
-			return in, true
-		}
-	}
-	return "", false
-}
-
-// holdsLeft returns true if the subquery selects every column of a join (see
-// SelectsJoin), and its column name is known to be a column of the join's
-// left side, Inner, and so not a column of a table that the join adds. In
-//
-//	.payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique
-//
-// staff_id is the payment's. It still is after another join that selects
-// every column, whose left side is that one.
-func (sc *SubqueryCols) holdsLeft(name string) bool {
-	if !sc.SelectsJoin || sc.Inner == nil {
-		return false
-	}
-	if sc.Inner.Cols == nil {
-		return sc.Inner.holdsLeft(name)
-	}
-	return sc.Inner.Cols["."+name] == name
 }
 
 // TracesInner returns true if a selector of the table tbl is traced through
@@ -706,7 +652,10 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 
 		if ok {
 			sc := rc.SubqueryCols
-			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify {
+			// A selector without a table, in a query that joins a table to a
+			// subquery whose columns are known, is the subquery's column,
+			// whether or not the joined table has one of that name.
+			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) {
 				return d.Enquote(sc.Alias) + "." + d.Enquote(name), nil
 			}
 			return d.Enquote(name), nil

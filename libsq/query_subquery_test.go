@@ -130,7 +130,7 @@ func TestQuery_subquery(t *testing.T) {
 			// MySQL and SQL Server reject the duplicate column names of
 			// "SELECT *" in a subquery.
 			name:         "join-range-count-qualified",
-			in:           `@sakila | .actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count(.film_actor.film_id)`,
+			in:           `@sakila | .actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_actor.film_id | .[0:5] | count(.film_actor.film_id)`,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(5))},
 		},
@@ -466,10 +466,11 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1))},
 		},
 		{
-			// .film_id is the joined table's column, not the subquery's.
-			name:         "unique-join-unqualified-column",
-			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor, .actor_id) | where(.film_id < 3) | .first_name`,
-			wantRecCount: 14,
+			// In a join after a unique, .film_id doesn't name its table: it's the
+			// joined table's column, and not one of the subquery's.
+			name:            "unique-join-unqualified-column",
+			in:              `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor, .actor_id) | where(.film_id < 3) | .first_name`,
+			wantErrContains: "column {.film_id} doesn't name its table, in a join after unique or a row range",
 		},
 		{
 			// The subquery doesn't select the order_by column, so its rows
@@ -800,12 +801,12 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "DAVIS")},
 		},
 		{
-			// The order_by precedes the projection: it sorts on the actor's
-			// last_name, not the projection's last_name, the customer's.
-			name:         "unique-join-order-by-before-renamed-col",
-			in:           `@sakila | .actor | join(.customer, .first_name) | .actor.last_name, .customer.last_name, .actor.actor_id | unique | join(.film_actor, .actor_id) | order_by(.last_name, .film_actor.film_id) | .customer.last_name, .film_actor.film_id | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "REYES"), assertSinkCellValue(1, 0, "JUNG")},
+			// The subquery has a last_name, the actor's, and the join's projection
+			// selects the customer's, under the same name: the order_by's
+			// last_name could be either, though it precedes the projection.
+			name:            "unique-join-order-by-before-renamed-col",
+			in:              `@sakila | .actor | join(.customer, .first_name) | .actor.last_name, .customer.last_name, .actor.actor_id | unique | join(.film_actor, .actor_id) | order_by(.last_name, .film_actor.film_id) | .customer.last_name, .film_actor.film_id | .[0:3]`,
+			wantErrContains: "column {.last_name} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// No subquery column is named c, so the group_by groups by the
@@ -819,7 +820,7 @@ func TestQuery_subquery(t *testing.T) {
 			// The group_by groups the joined rows, with the aggregate
 			// projection after the join. The rows' order isn't defined.
 			name:         "range-group-by-join-aggregate",
-			in:           `@sakila | .payment | order_by(.payment_id) | .[0:40] | group_by(.payment.customer_id) | join(.customer, .customer_id) | .payment.customer_id, sum(.amount):s`,
+			in:           `@sakila | .payment | order_by(.payment_id) | .[0:40] | group_by(.payment.customer_id) | join(.customer, .customer_id) | .payment.customer_id, sum(.payment.amount):s`,
 			wantRecCount: 2,
 			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
 				tb.Helper()
@@ -839,7 +840,7 @@ func TestQuery_subquery(t *testing.T) {
 			// The window sorts on the joined table's film_id. MySQL's
 			// rownum() doesn't follow the query's order: see #1652.
 			name: "unique-join-rownum-order-by",
-			in:   `@sakila | .actor | unique | join(.film_actor, .actor_id) | rownum():rn, .film_actor.film_id, .actor.actor_id | order_by(.film_id, .actor.actor_id) | .[0:3]`,
+			in:   `@sakila | .actor | unique | join(.film_actor, .actor_id) | rownum():rn, .film_actor.film_id, .actor.actor_id | order_by(.film_actor.film_id, .actor.actor_id) | .[0:3]`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
 				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
@@ -1098,11 +1099,10 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "2"), assertSinkCellString(2, 0, "597")},
 		},
 		{
-			// The order_by names the joined table's store_id with its table,
-			// and the projection before it selects it without: the ordering
-			// reaches the last projection.
+			// The order_by names the joined table's store_id with its table, as the
+			// projection before it does: the ordering reaches the last projection.
 			name:         "unique-join-order-by-qualified-joined-col-project",
-			in:           `@sakila | .payment | .customer_id, .staff_id | unique | join(.customer, .customer_id) | .store_id, .staff_id | unique | order_by(.customer.store_id-, .staff_id-) | .store_id:s, .staff_id`,
+			in:           `@sakila | .payment | .customer_id, .staff_id | unique | join(.customer, .customer_id) | .customer.store_id, .staff_id | unique | order_by(.customer.store_id-, .staff_id-) | .store_id:s, .staff_id`,
 			wantRecCount: 4,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "2"),
@@ -1113,7 +1113,7 @@ func TestQuery_subquery(t *testing.T) {
 			// The same, with the order_by before a projection that names
 			// the joined table: the ordering reaches the row range.
 			name:         "unique-join-order-by-joined-col-qualified-project-range",
-			in:           `@sakila | .payment | .customer_id, .staff_id | unique | join(.customer, .customer_id) | order_by(.store_id-, .staff_id-) | .customer.store_id:s, .staff_id | unique | .s, .staff_id:t | .[0:3]`,
+			in:           `@sakila | .payment | .customer_id, .staff_id | unique | join(.customer, .customer_id) | order_by(.customer.store_id-, .staff_id-) | .customer.store_id:s, .staff_id | unique | .s, .staff_id:t | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "2"), assertSinkCellString(2, 0, "1")},
 		},
@@ -1352,20 +1352,12 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// As above, with a join after the subquery. The GROUP BY names
-			// the subquery's column too: ClickHouse would otherwise group by
-			// the amount alias.
-			name:    "unique-join-group-by-order-by-key-before-shadowing-alias-range",
-			in:      `@sakila | .payment | .customer_id, .amount | unique | join(.customer, .customer_id) | group_by(.amount) | order_by(.amount) | 100-.amount:amount, count:n | .[0:3]`,
-			wantSQL: `SELECT 100-"amount" AS "amount", count(*) AS "n" FROM (SELECT DISTINCT "customer_id", "amount" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id" GROUP BY "payment"."amount" ORDER BY "payment"."amount" LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ 100-`amount` AS `amount`, count(*) AS `n` FROM (SELECT DISTINCT `customer_id`, `amount` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id` GROUP BY `payment`.`amount` ORDER BY `payment`.`amount` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT 100-`amount` AS `amount`, count(*) AS `n` FROM (SELECT DISTINCT `customer_id`, `amount` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id` GROUP BY `payment`.`amount` ORDER BY `payment`.`amount` LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT 100-"amount" AS "amount", count(*) AS "n" FROM (SELECT DISTINCT "customer_id", "amount" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id" GROUP BY "payment"."amount" ORDER BY "payment"."amount" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT 100-"AMOUNT" AS "AMOUNT", count(*) AS "N" FROM (SELECT DISTINCT "CUSTOMER_ID", "AMOUNT" FROM "PAYMENT") "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."CUSTOMER_ID" = "CUSTOMER"."CUSTOMER_ID" GROUP BY "PAYMENT"."AMOUNT" ORDER BY "PAYMENT"."AMOUNT" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			wantRecCount: 3,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "23"), assertSinkCellString(1, 1, "596"), assertSinkCellString(2, 1, "1")},
+			// The subquery has a column amount, and the join's projection gives
+			// that name to an expression: the amount of the group_by, and of the
+			// order_by, could be either.
+			name:            "unique-join-group-by-order-by-key-before-shadowing-alias-range",
+			in:              `@sakila | .payment | .customer_id, .amount | unique | join(.customer, .customer_id) | group_by(.amount) | order_by(.amount) | 100-.amount:amount, count:n | .[0:3]`,
+			wantErrContains: "column {.amount} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// The where reads the range's rows as a subquery, which keeps
@@ -1647,7 +1639,7 @@ func TestQuery_subquery(t *testing.T) {
 			// the group key, film_actor's film_id, which the projection reads
 			// with its table: not on the film_id alias.
 			name:         "unique-join-group-by-order-by-joined-key-shadowing-alias-range",
-			in:           `@sakila | .actor | .actor_id | unique | join(.film_actor, .actor_id) | group_by(.film_actor.film_id) | order_by(.film_id-) | .film_actor.film_id:orig, 1000-.film_actor.film_id:film_id, count:n | .[0:3]`,
+			in:           `@sakila | .actor | .actor_id | unique | join(.film_actor, .actor_id) | group_by(.film_actor.film_id) | order_by(.film_actor.film_id-) | .film_actor.film_id:orig, 1000-.film_actor.film_id:film_id, count:n | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "1000"), assertSinkCellString(0, 1, "0"), assertSinkCellString(0, 2, "3"),
@@ -1655,11 +1647,11 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// As above, for a group key that's a column of the subquery,
-			// whose columns aren't known: the projection names it with its
-			// table.
+			// A group key that's a column of the subquery, whose columns aren't
+			// known: the group_by, the order_by and the projection name it with
+			// its table. The order_by sorts on it, and not on the alias staff_id.
 			name:         "unique-group-by-join-order-by-key-shadowing-alias-range",
-			in:           `@sakila | .payment | unique | group_by(.staff_id) | join(.customer, .customer_id) | order_by(.staff_id-) | 10-.payment.staff_id:staff_id, count:n | .[0:3]`,
+			in:           `@sakila | .payment | unique | group_by(.payment.staff_id) | join(.customer, .customer_id) | order_by(.payment.staff_id-) | 10-.payment.staff_id:staff_id, count:n | .[0:3]`,
 			wantRecCount: 2,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "8"), assertSinkCellString(0, 1, "7992"),
@@ -1670,7 +1662,7 @@ func TestQuery_subquery(t *testing.T) {
 			// The outer query keeps the groups' order: it sorts on k, the
 			// result column that selects the group key.
 			name:         "unique-group-by-join-order-by-key-shadowing-alias-range-where",
-			in:           `@sakila | .payment | unique | group_by(.staff_id) | join(.customer, .customer_id) | order_by(.staff_id-) | .payment.staff_id:k, 10-.payment.staff_id:staff_id, count:n | .[0:3] | where(.n > 0)`,
+			in:           `@sakila | .payment | unique | group_by(.payment.staff_id) | join(.customer, .customer_id) | order_by(.payment.staff_id-) | .payment.staff_id:k, 10-.payment.staff_id:staff_id, count:n | .[0:3] | where(.n > 0)`,
 			wantRecCount: 2,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "8"),
@@ -1896,18 +1888,13 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.bogus.first_name} isn't selected by the subquery",
 		},
 		{
-			// As above, with a table that the query joins: its column is the
-			// database's to check. MySQL, MariaDB and SQL Server reject a
-			// subquery that selects every column of this join, which has two
-			// named actor_id.
-			name: "unique-join-order-by-joined-table-col-unique-count",
-			in:   `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id) | unique | count`,
-			onlyFor: []drivertype.Type{
-				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.ClickHouse, drivertype.Oracle,
-			},
-			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "5462")},
+			// A join that follows a unique selects every column of the subquery and
+			// of the joined table, unless a projection follows it. A query can't
+			// read those as a subquery: two of them can share a name. So the join
+			// has to select its columns before a unique.
+			name:            "unique-join-order-by-joined-table-col-unique-count",
+			in:              `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id) | unique | count`,
+			wantErrContains: "a join after unique or a row range selects no columns before {unique}",
 		},
 		{
 			// The subquery's columns aren't known, and the projection reads
@@ -1954,7 +1941,7 @@ func TestQuery_subquery(t *testing.T) {
 			// film_actor's film_id: the order_by sorts on that column, not on
 			// the computed film_id. SQL Server can't group by an alias.
 			name: "unique-join-group-by-alias-order-by-joined-key-shadowing-alias-range",
-			in:   `@sakila | .actor | .actor_id | unique | join(.film_actor, .actor_id) | group_by(.mykey) | order_by(.film_id-) | .film_actor.film_id:mykey, 1000-.film_actor.film_id:film_id, count:n | .[0:3]`,
+			in:   `@sakila | .actor | .actor_id | unique | join(.film_actor, .actor_id) | group_by(.mykey) | order_by(.film_actor.film_id-) | .film_actor.film_id:mykey, 1000-.film_actor.film_id:film_id, count:n | .[0:3]`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
 				drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
@@ -2068,18 +2055,18 @@ func TestQuery_subquery(t *testing.T) {
 		},
 		{
 			// A query that groups its rows sorts on its group keys: the
-			// order_by's store_id is the key, customer's store_id, not the
-			// count that takes its name. Store 2's customers made 7,301
-			// payments.
+			// order_by names the key, customer's store_id, with its table,
+			// and not the count that takes its name. Store 2's customers made
+			// 7,301 payments.
 			name:         "unique-join-order-by-group-by-joined-key-aggregate-alias-range",
-			in:           `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | order_by(.store_id-) | group_by(.customer.store_id) | .customer.store_id:n, count:store_id | .[0:1]`,
+			in:           `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | order_by(.customer.store_id-) | group_by(.customer.store_id) | .customer.store_id:n, count:store_id | .[0:1]`,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7301")},
 		},
 		{
 			// As above, with the order_by after the group_by.
 			name:         "unique-join-group-by-order-by-joined-key-aggregate-alias-range",
-			in:           `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | group_by(.customer.store_id) | order_by(.store_id-) | .customer.store_id:n, count:store_id | .[0:1]`,
+			in:           `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | group_by(.customer.store_id) | order_by(.customer.store_id-) | .customer.store_id:n, count:store_id | .[0:1]`,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7301")},
 		},
@@ -2091,22 +2078,18 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7301")},
 		},
 		{
-			// Both the subquery and the joined table have a customer_id
-			// column. The order_by's customer_id is the group key, customer's
-			// customer_id, not the subquery's column of that name, and not
-			// the computed customer_id.
-			name:         "unique-join-group-by-order-by-shared-name-key-shadowing-alias-range",
-			in:           `@sakila | .payment | .customer_id, .amount | unique | join(.customer, .customer_id) | group_by(.customer.customer_id) | order_by(.customer_id-) | .customer.customer_id:k, 1000-.customer.customer_id:customer_id, count:n | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "401"), assertSinkCellString(0, 2, "8"),
-				assertSinkCellString(2, 0, "597"), assertSinkCellString(2, 1, "403"), assertSinkCellString(2, 2, "7"),
-			},
+			// The subquery has a customer_id, and the join's projection gives that
+			// name to an expression: the order_by's customer_id could be either.
+			name:            "unique-join-group-by-order-by-shared-name-key-shadowing-alias-range",
+			in:              `@sakila | .payment | .customer_id, .amount | unique | join(.customer, .customer_id) | group_by(.customer.customer_id) | order_by(.customer_id-) | .customer.customer_id:k, 1000-.customer.customer_id:customer_id, count:n | .[0:3]`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// As above, after a unique that selects every column.
+			// Both the subquery and the joined table have a customer_id column, and
+			// the projection gives that name to an expression. The order_by names
+			// the group key with its table, customer's customer_id.
 			name:         "unique-all-join-group-by-order-by-shared-name-key-shadowing-alias-range",
-			in:           `@sakila | .payment | unique | join(.customer, .customer_id) | group_by(.customer.customer_id) | order_by(.customer_id-) | .customer.customer_id:k, 1000-.customer.customer_id:customer_id, count:n | .[0:3]`,
+			in:           `@sakila | .payment | unique | join(.customer, .customer_id) | group_by(.customer.customer_id) | order_by(.customer.customer_id-) | .customer.customer_id:k, 1000-.customer.customer_id:customer_id, count:n | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "401"), assertSinkCellString(0, 2, "19"),
@@ -2204,7 +2187,7 @@ func TestQuery_subquery(t *testing.T) {
 			// on payment's payment_id, and the projection shares its SELECT,
 			// which would otherwise select every column of the join.
 			name:         "unique-join-order-by-swapped-col-names-range",
-			in:           `@sakila | .payment | unique | join(.customer, .customer_id) | order_by(.payment_id-) | .payment.payment_id:staff_id, .payment.staff_id:payment_id, .customer.store_id | .[0:3]`,
+			in:           `@sakila | .payment | unique | join(.customer, .customer_id) | order_by(.payment.payment_id-) | .payment.payment_id:staff_id, .payment.staff_id:payment_id, .customer.store_id | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "16049"), assertSinkCellString(0, 1, "2"), assertSinkCellString(0, 2, "2"),
@@ -2294,29 +2277,20 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "the ordering of {order_by(.btw,.fw)} can't reach the row range {.[0:3]}",
 		},
 		{
-			// The order_by sorts the customer rows on their address_id, and the
-			// grouping is on the staff table's column of that name: the groups
-			// aren't sorted on it.
+			// In a join after a unique, a column without a table is a column of the
+			// subquery, whose columns aren't known here: it selects every column of
+			// customer. So the order_by's address_id has to name its table.
 			name:            "order-by-join-group-by-other-table-col-range",
 			in:              `@sakila | .customer | unique | order_by(.address_id-) | join(.staff, .store_id) | group_by(.address_id) | .staff.address_id, count:n | .[0:1]`,
-			wantErrContains: "can't reach the row range",
+			wantErrContains: "column {.address_id} doesn't name its table, in a join after unique or a row range",
 		},
 		{
 			// The subquery has a customer_id column, and so does the customer
-			// table, which the grouping is on. The having names the group key
-			// without its table.
-			name:    "unique-join-having-group-key-without-table",
-			in:      `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | group_by(.customer.customer_id) | having(.customer_id == 2) | .customer.customer_id:k, count:n`,
-			wantSQL: `SELECT "customer"."customer_id" AS "k", count(*) AS "n" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id" GROUP BY "customer"."customer_id" HAVING "customer"."customer_id" = 2`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT `customer`.`customer_id` AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` GROUP BY `customer`.`customer_id` HAVING `customer`.`customer_id` = 2",
-				drivertype.ClickHouse: "SELECT `customer`.`customer_id` AS `k`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id` GROUP BY `customer`.`customer_id` HAVING `customer`.`customer_id` = 2",
-				drivertype.Oracle:     `SELECT "CUSTOMER"."CUSTOMER_ID" AS "K", count(*) AS "N" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID", "STAFF_ID" FROM "PAYMENT") "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."STAFF_ID" = "CUSTOMER"."CUSTOMER_ID" GROUP BY "CUSTOMER"."CUSTOMER_ID" HAVING "CUSTOMER"."CUSTOMER_ID" = 2`,
-			},
-			wantRecCount: 1,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
-			},
+			// table, which the grouping is on: a having that names the group key
+			// without its table could mean either.
+			name:            "unique-join-having-group-key-without-table",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | group_by(.customer.customer_id) | having(.customer_id == 2) | .customer.customer_id:k, count:n`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// The group_by names the alias of a constant, which doesn't split
@@ -2960,23 +2934,11 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// The order_by sorts on customer's customer_id, the first result
-			// column of that name. The projection after it selects payment's,
-			// which the subquery holds as customer_id_1, and which takes the
-			// name customer_id, though it has no alias. So the ORDER BY names
-			// the subquery's customer_id in full, and MySQL gets its hint.
-			name:    "unique-join-order-by-projection-other-table",
-			in:      `@sakila | .payment | where(.payment_id <= 20) | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .payment.customer_id, .payment.payment_id`,
-			wantSQL: `SELECT "payment"."customer_id_1" AS "customer_id", "payment"."payment_id" FROM (SELECT "customer"."customer_id" AS "customer_id", "payment"."customer_id" AS "customer_id_1", "payment"."payment_id" AS "payment_id" FROM (SELECT DISTINCT "payment_id", "customer_id", "staff_id" FROM "payment" WHERE "payment_id" <= 20) "payment" INNER JOIN "customer" ON "payment"."staff_id" = "customer"."customer_id") "payment" ORDER BY "payment"."customer_id" DESC, "payment"."payment_id"`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT /*+ NO_MERGE(`payment`) */ `payment`.`customer_id_1` AS `customer_id`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
-				drivertype.ClickHouse: "SELECT `payment`.`customer_id_1` AS `customer_id`, `payment`.`payment_id` FROM (SELECT `customer`.`customer_id` AS `customer_id`, `payment`.`customer_id` AS `customer_id_1`, `payment`.`payment_id` AS `payment_id` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `staff_id` FROM `payment` WHERE `payment_id` <= 20) `payment` INNER JOIN `customer` ON `payment`.`staff_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`customer_id` DESC, `payment`.`payment_id`",
-			},
-			wantRecCount: 20,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 1, "4"), assertSinkCellString(1, 1, "5"),
-				assertSinkCellString(2, 1, "8"), assertSinkCellString(19, 1, "18"),
-			},
+			// The first projection selects both tables' customer_id, and the
+			// order_by after it names neither table.
+			name:            "unique-join-order-by-projection-other-table",
+			in:              `@sakila | .payment | where(.payment_id <= 20) | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment_id) | .payment.customer_id, .payment.payment_id`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// The projection after the order_by has two columns named
@@ -3203,22 +3165,16 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: sakila.TblActorCount,
 		},
 		{
-			// The order_by's SELECT joins customer, and sorts on that table's
-			// store_id, which isn't a column of the subquery. The where names
-			// an alias, so it reads that SELECT as a subquery, whose ORDER BY
-			// isn't rendered. sq doesn't know the joined table's columns, so
-			// the check of the order_by's names leaves the name alone.
-			name:    "unique-join-order-by-joined-col-where-alias",
-			in:      `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | order_by(.store_id) | .payment.payment_id:pid, .customer.first_name:fn | where(.fn == "MARY")`,
-			wantSQL: `SELECT * FROM (SELECT "payment"."payment_id" AS "pid", "customer"."first_name" AS "fn" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" WHERE "payment"."fn" = 'MARY'`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT * FROM (SELECT `payment`.`payment_id` AS `pid`, `customer`.`first_name` AS `fn` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` WHERE `payment`.`fn` = 'MARY'",
-				drivertype.ClickHouse: "SELECT * FROM (SELECT `payment`.`payment_id` AS `pid`, `customer`.`first_name` AS `fn` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` WHERE `payment`.`fn` = 'MARY'",
-			},
-			wantRecCount: 32,
+			// The order_by's store_id is the joined table's column, and not one of
+			// the subquery's: it has to name its table.
+			name:            "unique-join-order-by-joined-col-where-alias",
+			in:              `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | order_by(.store_id) | .payment.payment_id:pid, .customer.first_name:fn | where(.fn == "MARY")`,
+			wantErrContains: "column {.store_id} doesn't name its table, in a join after unique or a row range",
 		},
 		{
-			// As above, where the order_by names the joined table.
+			// The order_by's SELECT joins customer, and sorts on that table's
+			// store_id. The where names an alias, so it reads that SELECT as a
+			// subquery, whose ORDER BY isn't rendered.
 			name:    "unique-join-order-by-joined-table-col-where-alias",
 			in:      `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | order_by(.customer.store_id) | .payment.payment_id:pid, .customer.first_name:fn | where(.fn == "MARY")`,
 			wantSQL: `SELECT * FROM (SELECT "payment"."payment_id" AS "pid", "customer"."first_name" AS "fn" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" WHERE "payment"."fn" = 'MARY'`,
@@ -3229,14 +3185,12 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 32,
 		},
 		{
-			// The order_by sorts on pid, a column of the subquery. The
-			// projection after it gives that name to the joined table's
-			// store_id, so it reads the order_by's SELECT as a subquery,
-			// which selects every column of the join: sq can't tell which of
-			// them a selector that names the joined table is. See #1618.
+			// The order_by sorts on pid, a column of the subquery. The projection
+			// after it gives that name to the joined table's store_id: the
+			// order_by's pid could be either.
 			name:            "unique-join-order-by-projection-swaps-alias-joined-table-col",
 			in:              `@sakila | .payment | .payment_id:pid, .payment.customer_id | unique | join(.customer, .payment.customer_id == .customer.customer_id) | order_by(.pid-) | .pid:store_id, .customer.store_id:pid`,
-			wantErrContains: "column {.customer.store_id} is ambiguous: the subquery selects all columns of a join",
+			wantErrContains: "column {.pid} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// z is the later projection's alias of x, so the order_by names
@@ -3769,7 +3723,7 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// So does the predicate of a join to the subquery.
 			name:         "unique-renamed-cols-twice-join-table-selectors",
-			in:           `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | .actor.last_name, .film_actor.film_id | order_by(.film_id, .last_name) | .[0:3]`,
+			in:           `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | .actor.last_name, .film_actor.film_id | order_by(.film_actor.film_id, .actor.last_name) | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "CAGE"), assertSinkCellString(0, 1, "1"),
@@ -3806,12 +3760,12 @@ func TestQuery_subquery(t *testing.T) {
 			// selector of each table's column finds it through all three.
 			name:    "unique-renamed-col-join-unique-unique-table-selectors",
 			in:      `@sakila | .actor | .actor_id:film_id, .last_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | .film_actor.film_id:fid, .actor.actor_id:aid, .x | unique | .fid, .aid, .x | unique | .actor.actor_id, .film_actor.film_id, .actor.last_name | order_by(.actor_id, .film_id) | .[0:3]`,
-			wantSQL: `SELECT "actor"."aid" AS "actor_id", "actor"."fid" AS "film_id", "actor"."x" AS "last_name" FROM (SELECT DISTINCT "fid", "aid", "x" FROM (SELECT DISTINCT "film_actor"."film_id" AS "fid", "actor"."film_id" AS "aid", "x" FROM (SELECT DISTINCT "actor_id" AS "film_id", "last_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."film_id" = "film_actor"."actor_id") "actor") "actor" ORDER BY "actor_id", "film_id" LIMIT 3 OFFSET 0`,
+			wantSQL: `SELECT "actor"."aid" AS "actor_id", "actor"."fid" AS "film_id", "actor"."x" AS "last_name" FROM (SELECT DISTINCT "fid", "aid", "x" FROM (SELECT DISTINCT "film_actor"."film_id" AS "fid", "actor"."film_id" AS "aid", "actor"."x" FROM (SELECT DISTINCT "actor_id" AS "film_id", "last_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."film_id" = "film_actor"."actor_id") "actor") "actor" ORDER BY "actor_id", "film_id" LIMIT 3 OFFSET 0`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT `actor`.`aid` AS `actor_id`, `actor`.`fid` AS `film_id`, `actor`.`x` AS `last_name` FROM (SELECT DISTINCT `fid`, `aid`, `x` FROM (SELECT DISTINCT `film_actor`.`film_id` AS `fid`, `actor`.`film_id` AS `aid`, `x` FROM (SELECT DISTINCT `actor_id` AS `film_id`, `last_name` AS `x` FROM `actor`) `actor` INNER JOIN `film_actor` ON `actor`.`film_id` = `film_actor`.`actor_id`) `actor`) `actor` ORDER BY `actor_id`, `film_id` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `actor`.`aid` AS `actor_id`, `actor`.`fid` AS `film_id`, `actor`.`x` AS `last_name` FROM (SELECT DISTINCT `fid`, `aid`, `x` FROM (SELECT DISTINCT `film_actor`.`film_id` AS `fid`, `actor`.`film_id` AS `aid`, `x` FROM (SELECT DISTINCT `actor_id` AS `film_id`, `last_name` AS `x` FROM `actor`) `actor` INNER JOIN `film_actor` ON `actor`.`film_id` = `film_actor`.`actor_id`) `actor`) `actor` ORDER BY `actor_id`, `film_id` LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT "actor"."aid" AS "actor_id", "actor"."fid" AS "film_id", "actor"."x" AS "last_name" FROM (SELECT DISTINCT "fid", "aid", "x" FROM (SELECT DISTINCT "film_actor"."film_id" AS "fid", "actor"."film_id" AS "aid", "x" FROM (SELECT DISTINCT "actor_id" AS "film_id", "last_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."film_id" = "film_actor"."actor_id") "actor") "actor" ORDER BY "actor_id", "film_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT "ACTOR"."AID" AS "ACTOR_ID", "ACTOR"."FID" AS "FILM_ID", "ACTOR"."X" AS "LAST_NAME" FROM (SELECT DISTINCT "FID", "AID", "X" FROM (SELECT DISTINCT "FILM_ACTOR"."FILM_ID" AS "FID", "ACTOR"."FILM_ID" AS "AID", "X" FROM (SELECT DISTINCT "ACTOR_ID" AS "FILM_ID", "LAST_NAME" AS "X" FROM "ACTOR") "ACTOR" INNER JOIN "FILM_ACTOR" ON "ACTOR"."FILM_ID" = "FILM_ACTOR"."ACTOR_ID") "ACTOR") "ACTOR" ORDER BY "ACTOR_ID", "FILM_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.MySQL:      "SELECT `actor`.`aid` AS `actor_id`, `actor`.`fid` AS `film_id`, `actor`.`x` AS `last_name` FROM (SELECT DISTINCT `fid`, `aid`, `x` FROM (SELECT DISTINCT `film_actor`.`film_id` AS `fid`, `actor`.`film_id` AS `aid`, `actor`.`x` FROM (SELECT DISTINCT `actor_id` AS `film_id`, `last_name` AS `x` FROM `actor`) `actor` INNER JOIN `film_actor` ON `actor`.`film_id` = `film_actor`.`actor_id`) `actor`) `actor` ORDER BY `actor_id`, `film_id` LIMIT 3 OFFSET 0",
+				drivertype.ClickHouse: "SELECT `actor`.`aid` AS `actor_id`, `actor`.`fid` AS `film_id`, `actor`.`x` AS `last_name` FROM (SELECT DISTINCT `fid`, `aid`, `x` FROM (SELECT DISTINCT `film_actor`.`film_id` AS `fid`, `actor`.`film_id` AS `aid`, `actor`.`x` FROM (SELECT DISTINCT `actor_id` AS `film_id`, `last_name` AS `x` FROM `actor`) `actor` INNER JOIN `film_actor` ON `actor`.`film_id` = `film_actor`.`actor_id`) `actor`) `actor` ORDER BY `actor_id`, `film_id` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor"."aid" AS "actor_id", "actor"."fid" AS "film_id", "actor"."x" AS "last_name" FROM (SELECT DISTINCT "fid", "aid", "x" FROM (SELECT DISTINCT "film_actor"."film_id" AS "fid", "actor"."film_id" AS "aid", "actor"."x" FROM (SELECT DISTINCT "actor_id" AS "film_id", "last_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."film_id" = "film_actor"."actor_id") "actor") "actor" ORDER BY "actor_id", "film_id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR"."AID" AS "ACTOR_ID", "ACTOR"."FID" AS "FILM_ID", "ACTOR"."X" AS "LAST_NAME" FROM (SELECT DISTINCT "FID", "AID", "X" FROM (SELECT DISTINCT "FILM_ACTOR"."FILM_ID" AS "FID", "ACTOR"."FILM_ID" AS "AID", "ACTOR"."X" FROM (SELECT DISTINCT "ACTOR_ID" AS "FILM_ID", "LAST_NAME" AS "X" FROM "ACTOR") "ACTOR" INNER JOIN "FILM_ACTOR" ON "ACTOR"."FILM_ID" = "FILM_ACTOR"."ACTOR_ID") "ACTOR") "ACTOR" ORDER BY "ACTOR_ID", "FILM_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
@@ -3881,144 +3835,18 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 2,
 		},
 		{
-			// The join selects every column of the subquery that it reads,
-			// and of film_actor. A selector of the subquery's table is still
-			// the table's column: the subquery holds the actor's first name
-			// as x, and the actor's id as first_name. ClickHouse binds x's
-			// first_name to the id's alias: see #1635.
-			name:    "unique-renamed-cols-join-unique-table-selector",
-			in:      `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .actor.first_name | unique | order_by(.actor.first_name) | .[0:3]`,
-			wantSQL: `SELECT DISTINCT "actor"."x" AS "first_name" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "actor_id" AS "first_name", "first_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."first_name" = "film_actor"."actor_id") "actor" ORDER BY "actor"."x" LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:  "SELECT DISTINCT `actor`.`x` AS `first_name` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `actor_id` AS `first_name`, `first_name` AS `x` FROM `actor`) `actor` INNER JOIN `film_actor` ON `actor`.`first_name` = `film_actor`.`actor_id`) `actor` ORDER BY `actor`.`x` LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:  `SELECT DISTINCT "actor"."x" AS "first_name" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "actor_id" AS "first_name", "first_name" AS "x" FROM "actor") "actor" INNER JOIN "film_actor" ON "actor"."first_name" = "film_actor"."actor_id") "actor" ORDER BY "actor"."x" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle: `SELECT DISTINCT "ACTOR"."X" AS "FIRST_NAME" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "ACTOR_ID" AS "FIRST_NAME", "FIRST_NAME" AS "X" FROM "ACTOR") "ACTOR" INNER JOIN "FILM_ACTOR" ON "ACTOR"."FIRST_NAME" = "FILM_ACTOR"."ACTOR_ID") "ACTOR" ORDER BY "ACTOR"."X" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			onlyFor: []drivertype.Type{
-				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
-			},
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "ADAM"), assertSinkCellString(1, 0, "AL"), assertSinkCellString(2, 0, "ALAN"),
-			},
+			// A projection after the unique doesn't select the join's columns for
+			// it: the unique applies to every column of the join.
+			name:            "unique-renamed-cols-join-unique-table-selector",
+			in:              `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .actor.first_name | unique | order_by(.actor.first_name) | .[0:3]`,
+			wantErrContains: "a join after unique or a row range selects no columns before {unique}",
 		},
 		{
-			// As above, for a where after the join's row range. The first
-			// five rows are film 1's actors 1, 10, 20, 30 and 40.
-			name:         "unique-renamed-cols-join-range-where-table-selector",
-			in:           `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id, .film_actor.actor_id) | .[0:5] | where(.actor.last_name == "TRACY")`,
-			wantRecCount: 1,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "20"), assertSinkCellString(0, 1, "TRACY"),
-			},
-		},
-		{
-			// As above, for the actor's first name, which the subquery
-			// doesn't select: its first_name column, the actor's id, isn't
-			// read in its place.
-			name:            "unique-renamed-cols-join-range-where-table-selector-of-dropped-col",
-			in:              `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id, .film_actor.actor_id) | .[0:5] | where(.actor.first_name > 15)`,
-			wantErrContains: "column {.actor.first_name} isn't selected by the subquery",
-		},
-		{
-			// As above, through a projection of the join's columns: the
-			// selector is traced through it, and through the join.
-			name: "unique-renamed-cols-join-unique-projection-unique-table-selector",
-			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .x, .film_id | unique | .actor.first_name | unique | order_by(.actor.first_name) | .[0:3]`,
-			onlyFor: []drivertype.Type{
-				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MySQL, drivertype.MSSQL, drivertype.Oracle,
-			},
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "ADAM"), assertSinkCellString(1, 0, "AL"), assertSinkCellString(2, 0, "ALAN"),
-			},
-		},
-		{
-			// The subquery selects the actor's id twice, as a and as b. The
-			// join holds both, and the projection after it selects b: the
-			// table's column is reached through that copy.
-			name:         "unique-col-selected-twice-join-unique-projection-unique-table-selector",
-			in:           `@sakila | .actor | .actor_id:a, .actor_id:b | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .b, .film_id | unique | .actor.actor_id | unique | order_by(.actor.actor_id) | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
-			},
-		},
-		{
-			// As above, for the joined table's column, which the projection
-			// selects without its table.
-			name:         "unique-renamed-cols-join-unique-projection-unique-joined-table-selector",
-			in:           `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .x, .film_id | unique | .film_actor.film_id | unique | order_by(.film_id) | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
-			},
-		},
-		{
-			// The first join's projection holds the customer's first name as
-			// cn, and the second join brings in the actor's first_name, which
-			// the next projection selects without its table, as sn. A
-			// selector of the customer's column is traced to cn, through the
-			// join that selects every column: the customer table is inside
-			// the subquery that the join reads. A selector of the actor's
-			// column is the one that the projection selected by that name.
-			name:    "join-projection-unique-join-unique-projection-unique-table-selectors",
-			in:      `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .cn, .first_name:sn, .id | unique | .c.first_name:cname, .t.first_name:aname, .id | order_by(.id) | .[0:3]`,
-			wantSQL: `SELECT "p"."cn" AS "cname", "p"."sn" AS "aname", "id" FROM (SELECT DISTINCT "cn", "first_name" AS "sn", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p") "p" ORDER BY "id" LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT `p`.`cn` AS `cname`, `p`.`sn` AS `aname`, `id` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `p`.`cn` AS `cname`, `p`.`sn` AS `aname`, `id` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT "p"."cn" AS "cname", "p"."sn" AS "aname", "id" FROM (SELECT DISTINCT "cn", "first_name" AS "sn", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p") "p" ORDER BY "id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT "P"."CN" AS "CNAME", "P"."SN" AS "ANAME", "ID" FROM (SELECT DISTINCT "CN", "FIRST_NAME" AS "SN", "ID" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "P"."PAYMENT_ID" AS "ID", "P"."STAFF_ID" AS "S", "C"."FIRST_NAME" AS "CN" FROM "PAYMENT" "P" INNER JOIN "CUSTOMER" "C" ON "P"."CUSTOMER_ID" = "C"."CUSTOMER_ID") "P" INNER JOIN "ACTOR" "T" ON "P"."S" = "T"."ACTOR_ID") "P") "P" ORDER BY "ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellValue(0, 0, "MARY"), assertSinkCellValue(0, 1, "PENELOPE"), assertSinkCellString(0, 2, "1"),
-				assertSinkCellValue(1, 0, "MARY"), assertSinkCellValue(1, 1, "PENELOPE"), assertSinkCellString(1, 2, "2"),
-				assertSinkCellValue(2, 0, "MARY"), assertSinkCellValue(2, 1, "PENELOPE"), assertSinkCellString(2, 2, "3"),
-			},
-		},
-		{
-			// As above, for a where.
-			name:    "join-projection-unique-join-unique-projection-unique-where-table-selector-count",
-			in:      `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .cn, .first_name:sn, .id | unique | where(.c.first_name == "MARY") | count`,
-			wantSQL: `SELECT count(*) AS "count" FROM (SELECT DISTINCT "cn", "first_name" AS "sn", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p") "p" WHERE "p"."cn" = 'MARY'`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT count(*) AS `count` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` WHERE `p`.`cn` = 'MARY'",
-				drivertype.ClickHouse: "SELECT count(*) AS `count` FROM (SELECT DISTINCT `cn`, `first_name` AS `sn`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p`) `p` WHERE `p`.`cn` = 'MARY'",
-				drivertype.Oracle:     `SELECT count(*) AS "COUNT" FROM (SELECT DISTINCT "CN", "FIRST_NAME" AS "SN", "ID" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "P"."PAYMENT_ID" AS "ID", "P"."STAFF_ID" AS "S", "C"."FIRST_NAME" AS "CN" FROM "PAYMENT" "P" INNER JOIN "CUSTOMER" "C" ON "P"."CUSTOMER_ID" = "C"."CUSTOMER_ID") "P" INNER JOIN "ACTOR" "T" ON "P"."S" = "T"."ACTOR_ID") "P") "P" WHERE "P"."CN" = 'MARY'`,
-			},
-			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "32")},
-		},
-		{
-			// As above, for a query that reads the second join itself.
-			name:    "join-projection-unique-join-unique-inner-table-selector",
-			in:      `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .c.first_name:cname, .id | order_by(.id) | .[0:3]`,
-			wantSQL: `SELECT "p"."cn" AS "cname", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p" ORDER BY "id" LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT `p`.`cn` AS `cname`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `p`.`cn` AS `cname`, `id` FROM (SELECT DISTINCT * FROM (SELECT DISTINCT `p`.`payment_id` AS `id`, `p`.`staff_id` AS `s`, `c`.`first_name` AS `cn` FROM `payment` AS `p` INNER JOIN `customer` AS `c` ON `p`.`customer_id` = `c`.`customer_id`) `p` INNER JOIN `actor` AS `t` ON `p`.`s` = `t`.`actor_id`) `p` ORDER BY `id` LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT "p"."cn" AS "cname", "id" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "p"."payment_id" AS "id", "p"."staff_id" AS "s", "c"."first_name" AS "cn" FROM "payment" AS "p" INNER JOIN "customer" AS "c" ON "p"."customer_id" = "c"."customer_id") "p" INNER JOIN "actor" AS "t" ON "p"."s" = "t"."actor_id") "p" ORDER BY "id" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT "P"."CN" AS "CNAME", "ID" FROM (SELECT DISTINCT * FROM (SELECT DISTINCT "P"."PAYMENT_ID" AS "ID", "P"."STAFF_ID" AS "S", "C"."FIRST_NAME" AS "CN" FROM "PAYMENT" "P" INNER JOIN "CUSTOMER" "C" ON "P"."CUSTOMER_ID" = "C"."CUSTOMER_ID") "P" INNER JOIN "ACTOR" "T" ON "P"."S" = "T"."ACTOR_ID") "P" ORDER BY "ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellValue(0, 0, "MARY"), assertSinkCellString(0, 1, "1"),
-				assertSinkCellValue(1, 0, "MARY"), assertSinkCellString(1, 1, "2"),
-				assertSinkCellValue(2, 0, "MARY"), assertSinkCellString(2, 1, "3"),
-			},
-		},
-		{
-			// The customer table is inside the subquery that the second join
-			// reads, whose projection doesn't select the customer's
-			// last_name. The last_name that a later projection selects
-			// without a table is the actor's.
-			name:            "join-projection-unique-join-unique-projection-unique-unselected-table-selector",
-			in:              `@sakila | .payment:p | join(.customer:c, .p.customer_id == .c.customer_id) | .p.payment_id:id, .p.staff_id:s, .c.first_name:cn | unique | join(.actor:t, .p.staff_id == .t.actor_id) | unique | .cn, .last_name:ln, .id | unique | .c.last_name`,
-			wantErrContains: "column {.c.last_name} isn't selected by the subquery",
+			// A join that follows a unique has to select its columns before a row
+			// range too: the where would read the range's rows as a subquery.
+			name:            "unique-renamed-cols-join-range-where-table-selector",
+			in:              `@sakila | .actor | .actor_id:first_name, .last_name:x | unique | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | order_by(.film_actor.film_id, .film_actor.actor_id) | .[0:5] | where(.actor.last_name == "TRACY")`,
+			wantErrContains: "a join after unique or a row range selects no columns before {.[0:5]}",
 		},
 		{
 			// The grouped query is a subquery, which gives its result columns
@@ -4169,24 +3997,6 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// The order_by isn't rendered: the projection after it doesn't
-			// select the alias z that it sorts on, so it reads the order_by's
-			// SELECT as a subquery, which has no row range. Its second term
-			// names the left table of the join, whose columns are known: the
-			// subquery that the join reads selects i and f.
-			name:            "unique-join-unique-projection-order-by-unselected-left-table-col-projection",
-			in:              `@sakila | .actor:a | .a.actor_id:i, .a.first_name:f | unique | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | unique | .a.actor_id:z, .film_id | order_by(.z, .a.bogus) | .film_id:u`,
-			wantErrContains: "column {.a.bogus} isn't selected by the subquery",
-		},
-		{
-			// As above, where the order_by names a column that the subquery
-			// does select: there's no error.
-			name:         "unique-join-unique-projection-order-by-left-table-col-projection",
-			in:           `@sakila | .actor:a | .a.actor_id:i, .a.first_name:f | unique | join(.film_actor:fa, .a.actor_id == .fa.actor_id) | unique | .a.actor_id:z, .film_id | order_by(.z, .a.first_name) | .film_id:u | count`,
-			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "5462")},
-		},
-		{
 			// The subquery holds the IDs as first_name, and the first names
 			// as x. The first projection's first_name is the table's, and the
 			// order_by sorts on that. The second projection selects it again,
@@ -4247,75 +4057,37 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.w} isn't selected by the subquery",
 		},
 		{
-			// In a join, the first projection gives the name amount to the
-			// customer's first name, and the order_by sorts on that. An
-			// order_by that's written before the second projection would
-			// sort on the payment table's amount, which that projection
-			// selects with its table. So the second projection reads the
-			// order_by's SELECT as a subquery.
-			name:    "unique-join-alias-of-table-col-name-order-by-alias-same-projection-range",
-			in:      `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount | order_by(.amount-) | .payment.amount:x, .customer.first_name:amount | .[0:3]`,
-			wantSQL: `SELECT "payment"."x" AS "x", "payment"."amount" AS "amount" FROM (SELECT "payment"."amount" AS "x", "customer"."first_name" AS "amount" FROM (SELECT DISTINCT "payment_id", "customer_id", "amount" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" ORDER BY "payment"."amount" DESC LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT `payment`.`x` AS `x`, `payment`.`amount` AS `amount` FROM (SELECT `payment`.`amount` AS `x`, `customer`.`first_name` AS `amount` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `amount` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`amount` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `payment`.`x` AS `x`, `payment`.`amount` AS `amount` FROM (SELECT `payment`.`amount` AS `x`, `customer`.`first_name` AS `amount` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `amount` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`amount` DESC LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT "payment"."x" AS "x", "payment"."amount" AS "amount" FROM (SELECT "payment"."amount" AS "x", "customer"."first_name" AS "amount" FROM (SELECT DISTINCT "payment_id", "customer_id", "amount" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" ORDER BY "payment"."amount" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT "PAYMENT"."X" AS "X", "PAYMENT"."AMOUNT" AS "AMOUNT" FROM (SELECT "PAYMENT"."AMOUNT" AS "X", "CUSTOMER"."FIRST_NAME" AS "AMOUNT" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID", "AMOUNT" FROM "PAYMENT") "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."CUSTOMER_ID" = "CUSTOMER"."CUSTOMER_ID") "PAYMENT" ORDER BY "PAYMENT"."AMOUNT" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			wantRecCount: 3,
-			sinkFns:      []SinkTestFunc{assertSinkColValue(1, "ZACHARY")},
+			// The subquery has a column amount, and the join's projection gives
+			// that name to the customer's first name: the order_by's amount could
+			// be either.
+			name:            "unique-join-alias-of-table-col-name-order-by-alias-same-projection-range",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount | order_by(.amount-) | .payment.amount:x, .customer.first_name:amount | .[0:3]`,
+			wantErrContains: "column {.amount} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// As above, for an aggregate projection whose group_by, written
-			// before it, names the payment table's amount.
-			name:    "unique-join-alias-of-table-col-name-order-by-alias-group-by-table-col-aggregate-range",
-			in:      `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount | order_by(.amount-) | group_by(.payment.amount, .customer.first_name) | .customer.first_name:amount, count:n | .[0:3]`,
-			wantSQL: `SELECT "payment"."amount" AS "amount", count(*) AS "n" FROM (SELECT "payment"."amount" AS "x", "customer"."first_name" AS "amount" FROM (SELECT DISTINCT "payment_id", "customer_id", "amount" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" GROUP BY "payment"."x", "payment"."amount" ORDER BY "payment"."amount" DESC LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT `payment`.`amount` AS `amount`, count(*) AS `n` FROM (SELECT `payment`.`amount` AS `x`, `customer`.`first_name` AS `amount` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `amount` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` GROUP BY `payment`.`x`, `payment`.`amount` ORDER BY `payment`.`amount` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `payment`.`amount` AS `amount`, count(*) AS `n` FROM (SELECT `payment`.`amount` AS `x`, `customer`.`first_name` AS `amount` FROM (SELECT DISTINCT `payment_id`, `customer_id`, `amount` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` GROUP BY `payment`.`x`, `payment`.`amount` ORDER BY `payment`.`amount` DESC LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT "payment"."amount" AS "amount", count(*) AS "n" FROM (SELECT "payment"."amount" AS "x", "customer"."first_name" AS "amount" FROM (SELECT DISTINCT "payment_id", "customer_id", "amount" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" GROUP BY "payment"."x", "payment"."amount" ORDER BY "payment"."amount" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT "PAYMENT"."AMOUNT" AS "AMOUNT", count(*) AS "N" FROM (SELECT "PAYMENT"."AMOUNT" AS "X", "CUSTOMER"."FIRST_NAME" AS "AMOUNT" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID", "AMOUNT" FROM "PAYMENT") "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."CUSTOMER_ID" = "CUSTOMER"."CUSTOMER_ID") "PAYMENT" GROUP BY "PAYMENT"."X", "PAYMENT"."AMOUNT" ORDER BY "PAYMENT"."AMOUNT" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			wantRecCount: 3,
-			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "ZACHARY")},
+			// The subquery has a column amount, and the join's projection gives
+			// that name to the customer's first name: the order_by's amount could
+			// be either. Its group_by, which is written before a second
+			// projection, doesn't change that.
+			name:            "unique-join-alias-of-table-col-name-order-by-alias-group-by-table-col-aggregate-range",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount | order_by(.amount-) | group_by(.payment.amount, .customer.first_name) | .customer.first_name:amount, count:n | .[0:3]`,
+			wantErrContains: "column {.amount} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// As above, where the alias has the name of a column of the
-			// joined table, which the subquery doesn't have: the first
-			// projection gives the name first_name to the payment's ID.
-			name:    "unique-join-alias-of-joined-col-name-order-by-alias-same-projection-range",
-			in:      `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | .customer.first_name:x, .payment.payment_id:first_name | order_by(.first_name-) | .customer.first_name:x, .payment.payment_id:first_name | .[0:3]`,
-			wantSQL: `SELECT "payment"."x" AS "x", "payment"."first_name" AS "first_name" FROM (SELECT "customer"."first_name" AS "x", "payment"."payment_id" AS "first_name" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" ORDER BY "payment"."first_name" DESC LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT `payment`.`x` AS `x`, `payment`.`first_name` AS `first_name` FROM (SELECT `customer`.`first_name` AS `x`, `payment`.`payment_id` AS `first_name` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`first_name` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `payment`.`x` AS `x`, `payment`.`first_name` AS `first_name` FROM (SELECT `customer`.`first_name` AS `x`, `payment`.`payment_id` AS `first_name` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` ORDER BY `payment`.`first_name` DESC LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT "payment"."x" AS "x", "payment"."first_name" AS "first_name" FROM (SELECT "customer"."first_name" AS "x", "payment"."payment_id" AS "first_name" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" ORDER BY "payment"."first_name" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT "PAYMENT"."X" AS "X", "PAYMENT"."FIRST_NAME" AS "FIRST_NAME" FROM (SELECT "CUSTOMER"."FIRST_NAME" AS "X", "PAYMENT"."PAYMENT_ID" AS "FIRST_NAME" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."CUSTOMER_ID" = "CUSTOMER"."CUSTOMER_ID") "PAYMENT" ORDER BY "PAYMENT"."FIRST_NAME" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellValue(0, 0, "AUSTIN"), assertSinkCellString(0, 1, "16049"),
-				assertSinkCellString(1, 1, "16048"), assertSinkCellString(2, 1, "16047"),
-			},
+			// The join's projection gives the name first_name to the payment's ID,
+			// and selects the customer table's first_name with its table: the
+			// order_by's first_name could be either, though the subquery has no
+			// such column.
+			name:            "unique-join-alias-of-joined-col-name-order-by-alias-same-projection-range",
+			in:              `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | .customer.first_name:x, .payment.payment_id:first_name | order_by(.first_name-) | .customer.first_name:x, .payment.payment_id:first_name | .[0:3]`,
+			wantErrContains: "column {.first_name} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// As above, where only the group_by before an aggregate
-			// projection selects the joined table's first_name.
-			name:    "unique-join-alias-of-joined-col-name-order-by-alias-group-by-table-col-aggregate-range",
-			in:      `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | .customer.first_name:x, .payment.payment_id:first_name | order_by(.first_name-) | group_by(.customer.first_name, .payment.payment_id) | .payment.payment_id:first_name, count:n | .[0:3]`,
-			wantSQL: `SELECT "payment"."first_name" AS "first_name", count(*) AS "n" FROM (SELECT "customer"."first_name" AS "x", "payment"."payment_id" AS "first_name" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" GROUP BY "payment"."x", "payment"."first_name" ORDER BY "payment"."first_name" DESC LIMIT 3 OFFSET 0`,
-			override: driverMap{
-				drivertype.MySQL:      "SELECT `payment`.`first_name` AS `first_name`, count(*) AS `n` FROM (SELECT `customer`.`first_name` AS `x`, `payment`.`payment_id` AS `first_name` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` GROUP BY `payment`.`x`, `payment`.`first_name` ORDER BY `payment`.`first_name` DESC LIMIT 3 OFFSET 0",
-				drivertype.ClickHouse: "SELECT `payment`.`first_name` AS `first_name`, count(*) AS `n` FROM (SELECT `customer`.`first_name` AS `x`, `payment`.`payment_id` AS `first_name` FROM (SELECT DISTINCT `payment_id`, `customer_id` FROM `payment`) `payment` INNER JOIN `customer` ON `payment`.`customer_id` = `customer`.`customer_id`) `payment` GROUP BY `payment`.`x`, `payment`.`first_name` ORDER BY `payment`.`first_name` DESC LIMIT 3 OFFSET 0",
-				drivertype.MSSQL:      `SELECT "payment"."first_name" AS "first_name", count(*) AS "n" FROM (SELECT "customer"."first_name" AS "x", "payment"."payment_id" AS "first_name" FROM (SELECT DISTINCT "payment_id", "customer_id" FROM "payment") "payment" INNER JOIN "customer" ON "payment"."customer_id" = "customer"."customer_id") "payment" GROUP BY "payment"."x", "payment"."first_name" ORDER BY "payment"."first_name" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-				drivertype.Oracle:     `SELECT "PAYMENT"."FIRST_NAME" AS "FIRST_NAME", count(*) AS "N" FROM (SELECT "CUSTOMER"."FIRST_NAME" AS "X", "PAYMENT"."PAYMENT_ID" AS "FIRST_NAME" FROM (SELECT DISTINCT "PAYMENT_ID", "CUSTOMER_ID" FROM "PAYMENT") "PAYMENT" INNER JOIN "CUSTOMER" ON "PAYMENT"."CUSTOMER_ID" = "CUSTOMER"."CUSTOMER_ID") "PAYMENT" GROUP BY "PAYMENT"."X", "PAYMENT"."FIRST_NAME" ORDER BY "PAYMENT"."FIRST_NAME" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
-			},
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "16049"), assertSinkCellString(0, 1, "1"),
-				assertSinkCellString(1, 0, "16048"), assertSinkCellString(2, 0, "16047"),
-			},
+			// As above, where only the group_by before an aggregate projection
+			// selects the joined table's first_name with its table.
+			name:            "unique-join-alias-of-joined-col-name-order-by-alias-group-by-table-col-aggregate-range",
+			in:              `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer, .customer_id) | .customer.first_name:x, .payment.payment_id:first_name | order_by(.first_name-) | group_by(.customer.first_name, .payment.payment_id) | .payment.payment_id:first_name, count:n | .[0:3]`,
+			wantErrContains: "column {.first_name} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// The projection after the row range reads first_name and
@@ -4365,19 +4137,11 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// The join's table has the name of the subquery's left table. In
-			// the join's SELECT, .actor is the joined table. A SELECT that
-			// reads that one as a subquery, which selects every column of the
-			// join, can't name a joined table's column.
+			// The join's table has the name of the subquery's left table. The join
+			// selects no columns before its unique.
 			name:            "unique-self-join-unique-table-selector",
 			in:              `@sakila | .actor | .actor_id, .last_name:first_name | unique | join(.actor, .actor_id) | unique | .actor.first_name | unique | order_by(.actor.first_name-) | .[0:3]`,
-			wantErrContains: "column {.actor.first_name} is ambiguous: the subquery selects all columns of a join",
-		},
-		{
-			// As above, for a where after a row range.
-			name:            "unique-self-join-range-where-table-selector",
-			in:              `@sakila | .actor | .actor_id, .last_name:first_name | unique | join(.actor, .actor_id) | order_by(.actor.actor_id) | .[0:5] | where(.actor.first_name == "PENELOPE")`,
-			wantErrContains: "column {.actor.first_name} is ambiguous: the subquery selects all columns of a join",
+			wantErrContains: "a join after unique or a row range selects no columns before {unique}",
 		},
 		{
 			// A group_by that's written after its aggregate projection reads
@@ -4465,22 +4229,6 @@ func TestQuery_subquery(t *testing.T) {
 			name:            "project-order-by-range-projection-of-dropped-col",
 			in:              `@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3] | .last_name`,
 			wantErrContains: "column {.last_name} isn't selected by the subquery",
-		},
-		{
-			// The join's table has the alias of the subquery's left table, so
-			// a selector of that name is the joined table's: an error, also
-			// for a query that reads the join through a SELECT that selects
-			// every column of it.
-			name:            "unique-join-left-alias-range-where-unique-table-selector",
-			in:              `@sakila | .actor:a | .actor_id:i, .last_name:first_name | unique | join(.film_actor:a, .i == .a.actor_id) | order_by(.i, .a.film_id) | .[0:5] | where(.i > 0) | unique | .a.first_name`,
-			wantErrContains: "column {.a.first_name} is ambiguous: the subquery selects all columns of a join",
-		},
-		{
-			// As above, for a query that reads the join through another join
-			// that selects every column.
-			name:            "unique-self-join-unique-join-unique-table-selector",
-			in:              `@sakila | .actor | .actor_id:aid, .last_name:first_name | unique | join(.actor, .aid == .actor.actor_id) | unique | join(.store:st, .aid == .st.store_id) | unique | .actor.first_name | unique | order_by(.actor.first_name-)`,
-			wantErrContains: "column {.actor.first_name} is ambiguous: the subquery selects all columns of a join",
 		},
 		{
 			// An alias that's the name of the table's column that it
@@ -4696,42 +4444,12 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// The projection names the customer table's customer_id, so the
-			// order_by sorts on that column. A group_by and its aggregate
-			// projection, which names no customer_id, don't take the
-			// projection's place, where the name would be the subquery's
-			// column, the payment's: they read the order_by's SELECT as a
-			// subquery. Every payment's staff_id is 1 or 2, so the join has
-			// two customers.
-			name:         "unique-join-projection-order-by-group-by-aggregate",
-			in:           `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id) | group_by(.customer_id) | count:n | .[0:3]`,
-			wantRecCount: 2,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "8057"), assertSinkCellString(1, 0, "7992")},
-		},
-		{
-			// As above, with the group_by written after its projection.
-			name:         "unique-join-projection-order-by-aggregate-group-by",
-			in:           `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id) | count:n | group_by(.customer_id) | .[0:3]`,
-			wantRecCount: 2,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "8057"), assertSinkCellString(1, 0, "7992")},
-		},
-		{
-			// As above, where the aggregate projection selects the key.
-			name:         "unique-join-projection-order-by-group-by-key-aggregate",
-			in:           `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-) | group_by(.customer_id) | .customer_id, count:n | .[0:3]`,
-			wantRecCount: 2,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
-				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "8057"),
-			},
-		},
-		{
-			// As above, for a group_by on the payment table's customer_id,
-			// which the projection before the order_by doesn't select: the
-			// groups can't be sorted on the customer table's.
-			name:            "unique-join-projection-order-by-group-by-other-table-key",
-			in:              `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id) | group_by(.payment.customer_id) | .payment.customer_id, count:n | .[0:3]`,
-			wantErrContains: "the ordering of {order_by(.customer_id)} can't reach the row range {.[0:3]}",
+			// The order_by follows a projection that selects the customer table's
+			// customer_id, and the subquery has a customer_id too: the name
+			// could be either, for the order_by, and for the group_by after it.
+			name:            "unique-join-projection-order-by-group-by-aggregate",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id) | group_by(.customer_id) | count:n | .[0:3]`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// The order_by sorts on k, which only the projection before it
@@ -4786,15 +4504,12 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.customer.first_name} isn't selected by the subquery",
 		},
 		{
-			// A column that the projection selects without a table, and that
-			// the subquery doesn't have, is the joined table's.
-			name:         "unique-join-bare-joined-col-order-by-range-projection-of-joined-table",
-			in:           `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .email, .payment_id | order_by(.payment_id-) | .[0:3] | .customer.email`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellValue(0, 0, "PATRICIA.JOHNSON@sakilacustomer.org"),
-				assertSinkCellValue(2, 0, "PATRICIA.JOHNSON@sakilacustomer.org"),
-			},
+			// In a join after a unique, a column that the projection selects
+			// without a table is the subquery's, which has no email: the joined
+			// table's column has to name its table.
+			name:            "unique-join-bare-joined-col-order-by-range-projection-of-joined-table",
+			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .email, .payment_id | order_by(.payment_id-) | .[0:3] | .customer.email`,
+			wantErrContains: "column {.email} doesn't name its table, in a join after unique or a row range",
 		},
 		{
 			// The projection before the row range selects the customer
@@ -4816,38 +4531,28 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// An order_by before the projection, on a name that the subquery
-			// has, sorts on the subquery's column, the payment's customer_id,
-			// though the projection selects the customer table's.
-			name:         "unique-join-order-by-projection-of-joined-table-col",
-			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "16031"),
-				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "16032"),
-				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "16033"),
-			},
+			// An order_by before the projection, on a name that the subquery has,
+			// and that the projection selects from the joined table: it could be
+			// either column.
+			name:            "unique-join-order-by-projection-of-joined-table-col",
+			in:              `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// As above, where the order_by also precedes the join, and
-			// follows a projection of the subquery's columns: only the
-			// payment's customer_id is there to sort on.
-			name:         "unique-projection-order-by-join-projection-of-joined-table-col",
-			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | .customer_id, .staff_id, .payment_id | order_by(.customer_id-, .payment_id) | join(.customer:c, .payment.staff_id == .c.customer_id) | .c.customer_id, .payment_id | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "16031"),
-				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "16032"),
-				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "16033"),
-			},
+			// As above, where the order_by precedes the join, and follows a
+			// projection of the subquery's columns. The join shares its SELECT, so
+			// the name could still be either column.
+			name:            "unique-projection-order-by-join-projection-of-joined-table-col",
+			in:              `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | .customer_id, .staff_id, .payment_id | order_by(.customer_id-, .payment_id) | join(.customer:c, .payment.staff_id == .c.customer_id) | .c.customer_id, .payment_id | .[0:3]`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// The projection selects customer_id without a table, the
-			// subquery's column q, and the customer table's under an alias.
-			// The order_by after it sorts on the former, and still does when
-			// the same projection follows it.
+			// The projection selects customer_id without a table, the subquery's
+			// column q, and the customer table's under an alias. The order_by
+			// after it names the payment table's, which is the former, and still
+			// sorts on it when the same projection follows it.
 			name:         "unique-join-bare-and-joined-table-col-order-by-same-projection",
-			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer:c, .payment.staff_id == .c.customer_id) | .customer_id, .c.customer_id:joined, .payment_id | order_by(.customer_id-, .payment_id) | .customer_id, .c.customer_id:joined, .payment_id | .[0:3]`,
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer:c, .payment.staff_id == .c.customer_id) | .customer_id, .c.customer_id:joined, .payment_id | order_by(.payment.customer_id-, .payment_id) | .customer_id, .c.customer_id:joined, .payment_id | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "2"), assertSinkCellString(0, 2, "16031"),
@@ -4883,33 +4588,12 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "can't reach {rownum()}",
 		},
 		{
-			// The order_by follows a projection that names the customer
-			// table's customer_id, so it sorts on that column. A later
-			// projection that names it so too doesn't replace that one,
-			// where the name would be the subquery's column: it reads the
-			// order_by's SELECT as a subquery.
-			name:         "unique-join-projection-order-by-projection-of-joined-table-col",
-			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "4"),
-				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "5"),
-				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "8"),
-			},
-		},
-		{
-			// As above, where the subquery holds the payment's customer_id
-			// as q, and a group_by that names both tables' columns groups
-			// the later projection: the projection names the customer
-			// table's, which the order_by sorts on.
-			name:         "unique-join-projection-order-by-group-by-both-tables-aggregate",
-			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .q, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | group_by(.payment.customer_id, .customer.customer_id, .payment.payment_id) | .customer.customer_id, .payment.payment_id, count:n | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "4"), assertSinkCellString(0, 2, "1"),
-				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "5"), assertSinkCellString(1, 2, "1"),
-				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "8"), assertSinkCellString(2, 2, "1"),
-			},
+			// The order_by follows a projection that selects the customer table's
+			// customer_id, and the subquery has a customer_id too, the payment's:
+			// the order_by's name could be either.
+			name:            "unique-join-projection-order-by-projection-of-joined-table-col",
+			in:              `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
 			// The projection before the row range selects first_name twice:
@@ -4921,18 +4605,12 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.s.first_name} isn't selected by the subquery",
 		},
 		{
-			// The subquery selects the actor's first_name with its table, as
-			// n, so it has no first_name: the one that the projection selects
-			// without a table, as cn, is the customer's, though the
-			// projection first selects the actor's as an.
-			name:         "unique-join-table-col-and-bare-joined-col-order-by-range-projection-of-joined-table",
-			in:           `@sakila | .actor | .actor_id, .actor.first_name:n | unique | join(.customer, .actor.actor_id == .customer.customer_id) | .actor.first_name:an, .first_name:cn, .actor.actor_id | order_by(.actor.actor_id-) | .[0:3] | .actor.actor_id, .customer.first_name`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "JEANNE"),
-				assertSinkCellString(1, 0, "199"), assertSinkCellValue(1, 1, "BETH"),
-				assertSinkCellString(2, 0, "198"), assertSinkCellValue(2, 1, "ELSIE"),
-			},
+			// The subquery selects the actor's first_name as n, so it has no
+			// first_name: the one that the join's projection selects without a
+			// table would be the customer's, which has to name its table.
+			name:            "unique-join-table-col-and-bare-joined-col-order-by-range-projection-of-joined-table",
+			in:              `@sakila | .actor | .actor_id, .actor.first_name:n | unique | join(.customer, .actor.actor_id == .customer.customer_id) | .actor.first_name:an, .first_name:cn, .actor.actor_id | order_by(.actor.actor_id-) | .[0:3] | .actor.actor_id, .customer.first_name`,
+			wantErrContains: "column {.first_name} doesn't name its table, in a join after unique or a row range",
 		},
 		{
 			// Two projections after a row range that a projection precedes:
@@ -4960,55 +4638,28 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// The projection names both tables' customer_id, so an order_by
-			// on that name doesn't sort on the joined table's: the name is
-			// the subquery's column, the payment's.
-			name:         "unique-join-order-by-projection-of-both-tables-col",
-			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | order_by(.customer_id-, .payment_id) | .customer.customer_id:c, .payment.customer_id, .payment_id | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "599"), assertSinkCellString(0, 2, "16031"),
-				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "599"), assertSinkCellString(1, 2, "16032"),
-				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "599"), assertSinkCellString(2, 2, "16033"),
-			},
+			// The order_by's customer_id is a column of the subquery, and the name
+			// of a column that the projection selects with its table. That's the
+			// same column here, the payment's, which sq doesn't work out: the
+			// order_by has to name the table too.
+			name:            "unique-join-order-by-projection-of-both-tables-col",
+			in:              `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | order_by(.customer_id-, .payment_id) | .customer.customer_id:c, .payment.customer_id, .payment_id | .[0:3]`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// A unique directly after the join selects every column of the
-			// join, and the projection after it selects staff_id without a
-			// table: a column of the subquery that the join reads, the
-			// payment's. The customer table has no such column, so its
-			// selector doesn't name that result column.
+			// The projection after the join's unique selects staff_id without a
+			// table, and a later one names the customer table's, which has no such
+			// column. The join selects no columns before its unique.
 			name:            "unique-join-unique-bare-col-order-by-range-projection-of-joined-table",
 			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique | .staff_id, .payment_id | order_by(.payment_id-) | .[0:3] | .customer.staff_id`,
-			wantErrContains: "column {.customer.staff_id} isn't selected by the subquery",
+			wantErrContains: "a join after unique or a row range selects no columns before {unique}",
 		},
 		{
-			// As above, for a where after a unique.
-			name:            "unique-join-unique-bare-col-unique-where-of-joined-table",
-			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique | .staff_id, .payment_id | unique | where(.customer.staff_id > 1) | count`,
-			wantErrContains: "column {.customer.staff_id} isn't selected by the subquery",
-		},
-		{
-			// As above, through two joins that each select every column: the
-			// staff_id is still the payment's, and the actor table, which the
-			// second join adds, has no such column.
+			// The second join reads the first, which selects no columns before its
+			// unique.
 			name:            "unique-join-unique-join-unique-bare-col-order-by-range-projection-of-joined-table",
 			in:              `@sakila | .payment | where(.payment_id <= 8) | .payment_id, .staff_id | unique | join(.language:l, .payment.staff_id == .l.language_id) | unique | join(.actor:i, .payment.staff_id == .i.actor_id) | unique | .staff_id, .payment_id | order_by(.payment_id-) | .[0:3] | .i.staff_id`,
-			wantErrContains: "column {.i.staff_id} isn't selected by the subquery",
-		},
-		{
-			// As above, where the subquery that the join reads holds the
-			// actor's first_name as n: it has no column first_name, so the
-			// one that the projection selects without a table, as cn, is
-			// the customer's.
-			name:         "unique-renamed-col-join-unique-bare-joined-col-unique-projection-of-joined-table",
-			in:           `@sakila | .actor | .actor_id, .first_name:n | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | unique | .first_name:cn, .actor_id | unique | .c.first_name, .actor_id | order_by(.actor_id-) | .[0:3]`,
-			wantRecCount: 3,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellValue(0, 0, "JEANNE"), assertSinkCellString(0, 1, "200"),
-				assertSinkCellValue(1, 0, "BETH"), assertSinkCellString(1, 1, "199"),
-				assertSinkCellValue(2, 0, "ELSIE"), assertSinkCellString(2, 1, "198"),
-			},
+			wantErrContains: "a join after unique or a row range selects no columns before {unique}",
 		},
 		{
 			// A unique follows the join, so it applies to the columns of the
@@ -5028,6 +4679,110 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | count`,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200")},
+		},
+		{
+			// In a join after a unique, a column without a table is a column of
+			// the unique's rows, and a column of the joined table names its
+			// table.
+			name:         "unique-join-where-joined-table-col-bare-subquery-col-count",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor, .actor_id) | where(.film_actor.film_id < 3) | .first_name | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "14")},
+		},
+		{
+			// The five customers who paid the most, joined to their names. Both
+			// the row range's rows and the customer table have a customer_id:
+			// without a table, it's the range's, and so is total.
+			name:         "aggregate-range-join-where-bare-subquery-cols",
+			in:           `@sakila | .payment | .customer_id, sum(.amount):total | group_by(.customer_id) | order_by(.total-) | .[0:5] | join(.customer:c, .customer_id) | where(.total > 220) | .c.first_name, .customer_id, .total`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "KARL"), assertSinkCellString(0, 1, "526")},
+		},
+		{
+			// An order_by after the join's projection can name its alias, fn,
+			// which is no column of the unique's rows.
+			name:         "unique-join-alias-order-by-alias-range",
+			in:           `@sakila | .payment | .payment_id, .customer_id | unique | join(.customer:c, .customer_id) | .payment_id, .c.first_name:fn | order_by(.fn-, .payment_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkColValue(1, "ZACHARY"), assertSinkCellString(0, 0, "12926"),
+				assertSinkCellString(1, 0, "12927"), assertSinkCellString(2, 0, "12928"),
+			},
+		},
+		{
+			// A function's arguments read the rows' columns, so t can't be the
+			// projection's alias there: it would have to be a column of the
+			// unique's rows, which it isn't.
+			name:            "unique-join-having-alias-in-function",
+			in:              `@sakila | .payment | .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.store_id:s, sum(.amount):t | group_by(.s) | having(max(.t) > 5)`,
+			wantErrContains: "column {.t} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The projection's alias differs from the unique's amount column only
+			// in case, which databases such as SQLite ignore: the order_by's
+			// amount could be either.
+			name:            "unique-join-alias-differs-in-case-order-by",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.first_name:AMOUNT, .payment_id | order_by(.amount)`,
+			wantErrContains: "column {.amount} is ambiguous, in a join after unique or a row range",
+		},
+		{
+			// As above, for an alias of a projection that the next one replaces.
+			name:            "unique-join-replaced-alias-order-by",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.first_name:amount | .payment_id, .amount | order_by(.amount)`,
+			wantErrContains: "column {.amount} is ambiguous, in a join after unique or a row range",
+		},
+		{
+			// film_id is a column of the joined table, which the selector has to
+			// name: the row range's rows have no such column.
+			name:            "range-join-bare-joined-col",
+			in:              `@sakila | .actor | .actor_id, .first_name | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | .first_name, .film_id`,
+			wantErrContains: "column {.film_id} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The join's predicate reads the rows' columns, as a where does. k is
+			// an alias of the projection that the join shares a SELECT with, and
+			// no column of the unique's rows.
+			name:            "unique-alias-order-by-alias-join-on-alias",
+			in:              `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.customer:c, .k == .c.customer_id) | unique | count`,
+			wantErrContains: "column {.k} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The where reads the alias k, so it can't share the SELECT of the
+			// projection that defines it. The join then shares the where's
+			// SELECT, which selects no columns: its unique would apply to every
+			// column of the join, and count the actors' film_actor rows.
+			name:            "unique-alias-order-by-where-alias-join-unique-count",
+			in:              `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | where(.k > 198) | join(.film_actor:f, .actor.actor_id == .f.actor_id) | unique | count`,
+			wantErrContains: "a join after unique or a row range selects no columns before {unique}",
+		},
+		{
+			// As above, with a where that reads the actor's column: it shares the
+			// projection's SELECT, and so does the join, whose unique applies to
+			// the projection's column.
+			name:         "unique-alias-order-by-where-table-col-join-unique-count",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | where(.actor.actor_id > 198) | join(.film_actor:f, .actor.actor_id == .f.actor_id) | unique | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2")},
+		},
+		{
+			// The join reads the tables, and not a subquery. Its row range's
+			// SELECT selects every column of the join, so the projection after
+			// the range shares that SELECT, and the last projection reads the
+			// columns that it selects with their tables.
+			name:         "join-order-by-range-projection-projection-of-joined-table",
+			in:           `@sakila | .actor | join(.customer:c, .actor.actor_id == .c.customer_id) | order_by(.actor_id) | .[0:3] | .actor.actor_id, .c.first_name | .c.first_name`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "MARY"), assertSinkCellString(1, 0, "PATRICIA"), assertSinkCellString(2, 0, "LINDA"),
+			},
+		},
+		{
+			// A selector that names a table finds only a column that the join's
+			// projection selected with that table. It selected film_id without
+			// one.
+			name:            "join-projection-bare-col-range-count-table-selector",
+			in:              `@sakila | .actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count(.film_actor.film_id)`,
+			wantErrContains: "column {.film_actor.film_id} isn't selected by the subquery",
 		},
 	}
 

@@ -34,9 +34,13 @@ import (
 //
 // The pipelines read the payment table, and may join the customer table,
 // at the start or after a unique or a row range. Selectors may be qualified
-// with the table's name or alias. A unique may select every column of the
-// table. An order_by may follow the join, before the projection that selects
-// the join's columns.
+// with the table's name or alias. From a join on, they all are: a selector
+// that names a table finds only a column that a join's projection selected
+// with that table. In a pipeline that joins after a unique, a row range or a
+// projection, they all are from the start: there, a selector without a table
+// names a column of the rows before the join. A unique may select every
+// column of the table. An order_by may follow the join, before the projection
+// that selects the join's columns.
 //
 // A group_by may precede the aggregate projection that it groups, with a
 // where, a join, a unique, an order_by or a row range between the two: the
@@ -87,9 +91,8 @@ import (
 //
 // Right after a join that reads a subquery, an order_by may sort on a column
 // of the subquery that the projection can't name with its table: an alias.
-// A projection that gives that name to another column reads the join as a
-// subquery, which selects every column of the join. There, a selector that
-// names the joined table is an error (#1618), which the test expects.
+// A projection that gives that name to another column makes the order_by's
+// name ambiguous: an error, which the test expects.
 //
 // Shapes whose meaning is still open (#1616) aren't generated: a projection
 // after a projection with aliases or functions, before any unique or row
@@ -191,8 +194,8 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		"of a group key and its aggregate, %d give the key's name to an expression, %d filter the groups "+
 		"on their key, %d group by a joined table's column, %d give the key's name to the aggregate, "+
 		"%d sort on a later alias and a column that it shadows, %d sort on an alias between two "+
-		"projections, %d read sorted rows as a subquery that doesn't select the sort column, %d name "+
-		"the joined table after a join that's read as a subquery, %d select a column that an earlier "+
+		"projections, %d read sorted rows as a subquery that doesn't select the sort column, %d give "+
+		"another column the name that an order_by sorts on after a join, %d select a column that an earlier "+
 		"projection dropped, and %d are errors (%d more weren't valid SLQ), %d mismatches",
 		checked, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, forward, between,
 		orderLost, joinSplit, dropped, wantErrs, parseErrs, len(failures))
@@ -330,9 +333,18 @@ type orderPipeline struct {
 
 	// orderLost is true if a segment read sorted rows as a subquery that
 	// doesn't select a column that they're sorted on, and joinSplit is true
-	// if a projection named the joined table after a join that it reads as
-	// a subquery, which is an error.
+	// if a projection gave another column the name that an order_by sorts
+	// on, right after a join, in a way that's an error: see stepProject.
 	orderLost, joinSplit bool
+
+	// subJoin is true if the pipeline's join follows a unique or a row
+	// range: it joins the customer table to a subquery. There, a selector
+	// names its table, unless it names an alias.
+	subJoin bool
+
+	// qualifyAll is true if every selector of a table's column names its
+	// table: see sel.
+	qualifyAll bool
 
 	narrowed, joined, hasWhere, hasOrder, hasRange, hasRowNum bool
 }
@@ -388,7 +400,14 @@ func (p *orderPipeline) clearAliases() {
 }
 
 // sel returns an SLQ selector for c: qualified with its table, at random,
-// or always if both tables have a column of that name.
+// or always if both tables have a column of that name, or if p.qualifyAll
+// is true. It's true from a pipeline's join on: a selector that names a
+// table finds only a column that a join's projection selected with that
+// table, so the projections after a join all name it. It's true from the
+// start of a pipeline that may join after a unique, a row range or a
+// projection: there, a column that's written without its table is one of
+// the subquery that the join reads, and the join's projection may not find
+// it otherwise. See mayJoin.
 func (p *orderPipeline) sel(rng *rand.Rand, c pipeCol) string {
 	if c.table == "" || c.name != c.base {
 		return "." + c.name
@@ -398,7 +417,7 @@ func (p *orderPipeline) sel(rng *rand.Rand, c pipeCol) string {
 	if c.table == "customer" {
 		tbl = p.customer
 	}
-	if c.base == "customer_id" || c.base == "last_update" || rng.IntN(2) == 0 {
+	if c.base == "customer_id" || c.base == "last_update" || p.qualifyAll || rng.IntN(2) == 0 {
 		return "." + tbl + "." + c.base
 	}
 	return "." + c.base
@@ -416,10 +435,11 @@ func genPipeline(rng *rand.Rand) *orderPipeline {
 		numeric: map[string]bool{
 			"payment_id": true, "customer_id": true, "staff_id": true, "rental_id": true, "amount": true,
 		},
-		unique:   "payment_id",
-		ref:      "SELECT *, row_number() OVER (ORDER BY payment_id) AS __ord FROM payment",
-		payment:  "payment",
-		customer: "customer",
+		unique:     "payment_id",
+		qualifyAll: rng.IntN(2) == 0,
+		ref:        "SELECT *, row_number() OVER (ORDER BY payment_id) AS __ord FROM payment",
+		payment:    "payment",
+		customer:   "customer",
 	}
 	for _, c := range []string{
 		"payment_id", "customer_id", "staff_id", "rental_id", "amount", "payment_date", "last_update",
@@ -550,6 +570,9 @@ func (p *orderPipeline) stepKind(rng *rand.Rand) bool {
 }
 
 func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
+	if !p.mayJoin() {
+		return false
+	}
 	if p.joined || p.projNonPlain || (p.agg && !p.narrowedSinceAgg && !p.aggAfterNarrow) {
 		// A join after an aggregation in the first SELECT joins before
 		// aggregating, as on master: a question for #1616.
@@ -566,6 +589,7 @@ func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
 	}
 	p.numeric["store_id"], p.numeric["address_id"] = true, true
 	p.joined, p.mustProject = true, true
+	p.subJoin, p.qualifyAll = p.narrowed, true
 	if p.rangeHere && p.sortDropped() {
 		// The join reads the row range's SELECT as a subquery, which doesn't
 		// select the column that its rows are sorted on.
@@ -573,6 +597,11 @@ func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
 	}
 	p.rangeHere = false
 	return true
+}
+
+// mayJoin returns true if a join can be added to p: see sel.
+func (p *orderPipeline) mayJoin() bool {
+	return p.qualifyAll || (!p.narrowed && !p.projected)
 }
 
 // joinSeg returns an SLQ segment that joins the customer table.
@@ -1073,9 +1102,11 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	// them, a where after such an alias reads the column, as on master
 	// (#1613). The column isn't one that both tables have, unless the
 	// pipeline has joined them: a later join would make the alias's selector
-	// ambiguous.
+	// ambiguous. After a join to a subquery, an alias doesn't take such a
+	// name: an order_by on it could name the subquery's column or the alias,
+	// which is an error.
 	shadow := ""
-	if aliasIdx >= 0 && p.narrowed && rng.IntN(2) == 0 {
+	if aliasIdx >= 0 && p.narrowed && !p.subJoin && rng.IntN(2) == 0 {
 		for _, c := range p.cols {
 			shared := c.name == "customer_id" || c.name == "last_update"
 			if (!shared || p.joined) && c.name != picked[aliasIdx].base &&
@@ -1137,8 +1168,10 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	// unless the projection names the column's table. An alias of the
 	// subquery that the join reads has no table to name. The projection
 	// gives that name to another column, so it can't share the order_by's
-	// SELECT: it reads the join as a subquery, which selects every column of
-	// the join. A selector there that names the joined table is an error.
+	// SELECT. After a join to a subquery, that's an error: the order_by's
+	// name is ambiguous. Otherwise the projection reads the join as a
+	// subquery, which selects every column of the join: a selector there that
+	// names the joined table is an error.
 	splitJoin := swapA >= 0 && p.mustProject && p.orderAfterJoin &&
 		!strings.HasPrefix(p.tableSel(picked[swapA], ""), ".")
 
@@ -1149,9 +1182,11 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 	p.projNonPlain = aliasIdx >= 0 || swapA >= 0
 	p.swapped = p.swapped || swapA >= 0
 	p.mustProject = false
-	if splitJoin && slices.ContainsFunc(slqCols, func(sel string) bool {
-		return strings.HasPrefix(sel, "."+p.customer+".")
-	}) {
+	switch {
+	case !splitJoin:
+	case p.subJoin:
+		p.wantErr, p.joinSplit = "is ambiguous, in a join after unique or a row range", true
+	case slices.ContainsFunc(slqCols, func(sel string) bool { return strings.HasPrefix(sel, "."+p.customer+".") }):
 		p.wantErr, p.joinSplit = "the subquery selects all columns of a join", true
 	}
 	return true
@@ -1511,7 +1546,7 @@ func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) boo
 	ko := p.sel(rng, k)
 	if !favorAlias && rng.IntN(2) == 0 {
 		proj = projSwap + rng.IntN(2)
-		if rng.IntN(2) == 0 {
+		if !p.subJoin && rng.IntN(2) == 0 {
 			ko = "." + k.name
 		}
 	}
@@ -1675,12 +1710,14 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 			},
 		})
 	}
-	if c, ok := p.find("customer_id"); ok && c.table == "payment" && !p.joined && rng.IntN(3) == 0 {
+	subJoin := p.subJoin
+	if c, ok := p.find("customer_id"); ok && c.table == "payment" && !p.joined && p.mayJoin() && rng.IntN(3) == 0 {
+		subJoin = p.narrowed
 		before = append(before, seg{
 			slq: p.joinSeg(rng),
 			ref: func() {
 				p.wrapJoin()
-				p.joined = true
+				p.joined, p.subJoin, p.qualifyAll = true, subJoin, true
 			},
 		})
 	}
@@ -1707,7 +1744,7 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 	// or without its table, whatever the projection does.
 	proj := rng.IntN(3)
 	ko := p.sel(rng, k)
-	if proj != projKey && rng.IntN(2) == 0 {
+	if proj != projKey && !subJoin && rng.IntN(2) == 0 {
 		ko = "." + k.name
 	}
 
@@ -1771,7 +1808,9 @@ func (p *orderPipeline) stepGroupBetween(rng *rand.Rand, g groupBetween) bool {
 	for _, s := range before {
 		s.ref()
 	}
-	p.segs = append(p.segs, keyProj(proj, k, ks, p.tableSel(k, ks), g.aggSLQ))
+	// After a join, the projection names the key's table.
+	kp := p.tableSel(k, ks)
+	p.segs = append(p.segs, keyProj(proj, k, kp, kp, g.aggSLQ))
 	p.agg, p.narrowedSinceAgg = true, false
 	g.grouped()
 	for _, s := range groups {
