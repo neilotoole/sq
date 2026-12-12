@@ -4976,6 +4976,28 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// A projection that reads an alias of the projection before it
+			// reads that projection's rows, which don't have last_name.
+			name:            "range-aliased-projection-projection-of-alias-and-other-col",
+			in:              `@sakila | .actor | order_by(.actor_id) | .[0:3] | .first_name:f | .f, .last_name`,
+			wantErrContains: "column {.last_name} isn't selected by the subquery",
+		},
+		{
+			// The same, after a join.
+			name:            "join-range-aliased-projection-projection-of-alias-and-other-col",
+			in:              `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .fa.film_id) | .[0:3] | .actor.first_name:fn | .fn, .fa.film_id`,
+			wantErrContains: "column {.fa.film_id} isn't selected by the subquery",
+		},
+		{
+			// In a join after a unique, the name of a column that a projection
+			// selects with its table is a name that the projection gives it: the
+			// last projection reads the rows of the one before it, which don't
+			// have the actor's first_name.
+			name:            "unique-join-range-projection-with-table-projection-more-cols",
+			in:              `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor:fa, .actor_id) | .actor.first_name, .fa.film_id, .actor.actor_id | order_by(.actor.actor_id, .fa.film_id) | .[0:3] | .fa.film_id | .film_id, .actor.first_name`,
+			wantErrContains: "column {.actor.first_name} isn't selected by the subquery",
+		},
+		{
 			// A selector that names a table finds only a column that the join's
 			// projection selected with that table. It selected film_id without
 			// one.

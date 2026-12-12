@@ -113,7 +113,7 @@ func TestQuery_pipelineOrder(t *testing.T) {
 	seen := map[string]bool{}
 	var failures []string
 	var checked, parseErrs, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, forward, wantErrs int
-	var orderLost, joinSplit, between, dropped int
+	var orderLost, joinSplit, joinWhere, between, dropped int
 
 	for attempts := 0; checked < pipelines && attempts < pipelines*50; attempts++ {
 		p := genPipeline(rng)
@@ -156,6 +156,9 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		if p.joinSplit {
 			joinSplit++
 		}
+		if p.joinWhere {
+			joinWhere++
+		}
 		if p.between {
 			between++
 		}
@@ -195,10 +198,11 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		"on their key, %d group by a joined table's column, %d give the key's name to the aggregate, "+
 		"%d sort on a later alias and a column that it shadows, %d sort on an alias between two "+
 		"projections, %d read sorted rows as a subquery that doesn't select the sort column, %d give "+
-		"another column the name that an order_by sorts on after a join, %d select a column that an earlier "+
+		"another column the name that an order_by sorts on after a join, %d filter on an alias of a join's "+
+		"projection that the subquery before the join has a column of, %d select a column that an earlier "+
 		"projection dropped, and %d are errors (%d more weren't valid SLQ), %d mismatches",
 		checked, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, forward, between,
-		orderLost, joinSplit, dropped, wantErrs, parseErrs, len(failures))
+		orderLost, joinSplit, joinWhere, dropped, wantErrs, parseErrs, len(failures))
 	for i, f := range failures {
 		if i == 30 {
 			t.Errorf("... and %d more", len(failures)-i)
@@ -335,12 +339,29 @@ type orderPipeline struct {
 	// doesn't select a column that they're sorted on, and joinSplit is true
 	// if a projection gave another column the name that an order_by sorts
 	// on, right after a join, in a way that's an error: see stepProject.
-	orderLost, joinSplit bool
+	// joinWhere is true if a where names an alias of a join's projection
+	// that could also be a column of the subquery before the join, which is
+	// an error: see stepWhere.
+	orderLost, joinSplit, joinWhere bool
 
 	// subJoin is true if the pipeline's join follows a unique or a row
 	// range: it joins the customer table to a subquery. There, a selector
 	// names its table, unless it names an alias.
 	subJoin bool
+
+	// subNames holds the names of the columns of the subquery that the
+	// pipeline's join reads, if stepJoin added the join after a unique or a
+	// row range, unless that subquery selects every column of the table: its
+	// columns aren't known then. subKnown is true if its columns are sure to
+	// be known: a projection after the unique or the row range may share the
+	// join's SELECT, which then reads rows whose columns aren't known.
+	// joinProjSeg is the number of the pipeline's segments up to the
+	// projection that selects that join's columns, or zero. A where that
+	// directly follows that projection, on an alias of it that's also a
+	// name of the subquery's columns, is an error: see stepWhere.
+	subNames    map[string]bool
+	subKnown    bool
+	joinProjSeg int
 
 	// qualifyAll is true if every selector of a table's column names its
 	// table: see sel.
@@ -584,6 +605,12 @@ func (p *orderPipeline) stepJoin(rng *rand.Rand) bool {
 
 	p.segs = append(p.segs, p.joinSeg(rng))
 	p.wrapJoin()
+	if p.narrowed && (p.projected || p.agg) {
+		p.subNames, p.subKnown = map[string]bool{}, p.knownInput || p.agg
+		for _, name := range p.names() {
+			p.subNames[name] = true
+		}
+	}
 	for _, c := range []string{"store_id", "address_id", "first_name"} {
 		p.cols = append(p.cols, pipeCol{name: c, table: "customer", base: c})
 	}
@@ -660,7 +687,17 @@ func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 		return false
 	}
 
+	// After the projection of a join to a subquery, an alias that has the
+	// name of one of the subquery's columns could be either. A where that
+	// directly follows the projection is then an error, if the subquery's
+	// columns are known. Such a where isn't generated where they may not
+	// be, nor later in the pipeline: there it's an error too, unless a
+	// unique or a row range has since taken the projection's rows.
+	ambiguous := func(c pipeCol) bool { return c.alias && p.subNames[c.name] }
 	candidates := p.whereCandidates()
+	if !p.subKnown || p.joinProjSeg != len(p.segs) {
+		candidates = slices.DeleteFunc(candidates, ambiguous)
+	}
 	if len(candidates) == 0 {
 		return false
 	}
@@ -669,6 +706,12 @@ func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 	threshold := orderThresholds[c.base]
 	if threshold == "" {
 		threshold = orderThresholds[c.name]
+	}
+	if ambiguous(c) {
+		p.segs = append(p.segs, fmt.Sprintf("where(.%s > %s)", c.name, threshold))
+		p.wantErr = fmt.Sprintf("column {.%s} is ambiguous, in a join after unique or a row range", c.name)
+		p.hasWhere, p.joinWhere = true, true
+		return true
 	}
 	p.segs = append(p.segs, fmt.Sprintf("where(%s > %s)", p.sel(rng, c), threshold))
 	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) WHERE %s > %s", c.name, threshold))
@@ -1176,6 +1219,9 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 		!strings.HasPrefix(p.tableSel(picked[swapA], ""), ".")
 
 	p.segs = append(p.segs, strings.Join(slqCols, ", "))
+	if p.mustProject && p.subNames != nil {
+		p.joinProjSeg = len(p.segs)
+	}
 	p.wrap(fmt.Sprintf("SELECT %s, __ord FROM ({R})", strings.Join(refCols, ", ")))
 	p.cols, p.numeric, p.unique, p.sortCols = newCols, numeric, unique, sortCols
 	p.projected, p.projSinceNarrow = true, true

@@ -991,13 +991,8 @@ func (c *planChunk) checkJoin(readers []*ast.SegmentNode) error {
 		// which have the projection's columns only.
 		return nil
 	}
-	for _, seg := range readers {
-		if classifySegment(seg) != segWhere {
-			break
-		}
-		if err := c.checkJoinReader(seg); err != nil {
-			return err
-		}
+	if len(readers) > 0 && classifySegment(readers[0]) == segWhere {
+		return c.checkJoinReader(readers[0])
 	}
 	return nil
 }
