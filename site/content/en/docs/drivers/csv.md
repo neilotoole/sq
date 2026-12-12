@@ -150,3 +150,27 @@ becomes a date in the backing DB, a number string becomes an int or float,
 and various date & time values are parsed
 into an appropriate DB type. See the [column kind section](/docs/detect/#column-kind)
 for more on this mechanism.
+
+If you plan to join on an ID, check whether `sq` preserves leading zeros.
+For example, save these five rows as `inventory.csv`.
+
+```csv
+ExternalID,Quantity,Item
+001,6,Bolt
+1,14,Nut
+010,6,Washer
+10,14,Screw
+9876543210987654,8,Pin
+```
+
+Inspect the column kinds, then query the rows to see the values after ingest.
+
+```shell
+sq inspect --json < inventory.csv
+sq --json '.data' < inventory.csv
+```
+
+`sq inspect` reports `int` for both `ExternalID` and `Quantity`. The quantities
+are unchanged, but `001` and `1` both become `1`, and `010` and `10` both become
+`10`. That leaves only three distinct IDs across five rows. A join on `ExternalID`
+would match both the bolt and the nut for ID `1`.
