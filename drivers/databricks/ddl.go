@@ -171,7 +171,8 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 }
 
 // AlterTableAddColumn implements driver.SQLDriver. The column's type is
-// dbTypeForKind's.
+// dbTypeForKind's. Databricks adds a TIME or TIMESTAMP_NTZ column only to a
+// table that has the timeType or timestampNtz feature; sq doesn't enable it.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	stmt := "ALTER TABLE " + tblfmt(tbl) + " ADD COLUMN " + stringz.BacktickQuote(col) + " " + dbTypeForKind(knd)
 	_, err := db.ExecContext(ctx, stmt)

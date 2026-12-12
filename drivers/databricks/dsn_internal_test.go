@@ -82,9 +82,10 @@ var acceptedParams = []string{
 
 // TestBuildDSN_AcceptsBounds checks the bounds of the numeric parameters
 // that the driver range-checks: a timeout up to the largest number of
-// seconds a time.Duration holds, and at least one download thread.
+// seconds a time.Duration holds, and a download thread count of 0, which the
+// driver reads as its default.
 func TestBuildDSN_AcceptsBounds(t *testing.T) {
-	for _, p := range []string{"timeout=0", "timeout=9223372036", "maxDownloadThreads=1"} {
+	for _, p := range []string{"timeout=0", "timeout=9223372036", "maxDownloadThreads=0"} {
 		t.Run(p, func(t *testing.T) {
 			_, err := buildDSN(base+"?"+p, "", "", nil)
 			require.NoError(t, err)
@@ -127,7 +128,7 @@ var rejectedLocations = []string{
 	base + "?TimeZone=SENTINEL/Zone",
 	base + "?timeout=9223372037",
 	base + "?timeout=-1",
-	base + "?maxDownloadThreads=0",
+	base + "?maxDownloadThreads=-1",
 	"databricks://token:" + pat + "@h.cloud.databricks.com/sql/1.0/warehouses/abc",
 	"databricks://token:" + pat + "@h.cloud.databricks.com:/sql/1.0/warehouses/abc",
 	"databricks://token:" + pat + "@h.cloud.databricks.com:99999999999999999999/sql/1.0/warehouses/abc",

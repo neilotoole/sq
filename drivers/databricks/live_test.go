@@ -398,6 +398,8 @@ func TestLive_PrepareInsertStmt(t *testing.T) {
 	tokyo, err := time.LoadLocation("Asia/Tokyo")
 	require.NoError(t, err)
 	tm := time.Date(2024, 3, 5, 1, 2, 3, 123456000, tokyo)
+	// .123789 truncates to .123 and rounds to .124.
+	tm3 := time.Date(2024, 3, 5, 1, 2, 3, 123789000, tokyo)
 
 	drvr := grip.SQLDriver()
 	colNames := []string{"ID", "d", "b", "ntz", "ts", "dt", "tod", "tod3", "s"}
@@ -405,7 +407,7 @@ func TestLive_PrepareInsertStmt(t *testing.T) {
 	require.NoError(t, dbxfixture.Redact(err))
 	t.Cleanup(func() { require.NoError(t, execer.Close()) })
 
-	row1 := []any{int64(1), decimal.RequireFromString("123.45"), []byte{0, 0xff}, tm, tm, tm, tm, tm, []byte("héllo")}
+	row1 := []any{int64(1), decimal.RequireFromString("123.45"), []byte{0, 0xff}, tm, tm, tm, tm, tm3, []byte("héllo")}
 	row2 := []any{int64(2), "", nil, nil, nil, "", nil, nil, nil}
 	require.NoError(t, execer.Munge(row1))
 	require.NoError(t, execer.Munge(row2))

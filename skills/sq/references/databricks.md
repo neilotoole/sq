@@ -25,11 +25,12 @@ sends the statement to the warehouse as is, DDL and DML included.
   warehouse's 1,048,576-character limit on a statement's parameters. A single row too large for
   one statement fails before `sq` sends it, with `row <n> exceeds the server's parameter size
   limit`.
-- **Tables `--insert` creates** are typed by kind: `text`, `uuid`, `null` and `unknown` as
-  `STRING`; `int` `BIGINT`; `float` `DOUBLE`; `decimal` `DECIMAL(38,9)`; `bool` `BOOLEAN`;
-  `datetime` `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks); `bytes` `BINARY`. No constraints, defaults, table
-  properties or column mapping, so the warehouse won't rename their columns. To keep native types,
-  create the table first (e.g. `sq tbl copy --data=false`).
+- **Tables `--insert` creates** are typed by kind: `text`, `uuid`, `null` and `unknown` as `STRING`;
+  `int` `BIGINT`; `float` `DOUBLE`; `decimal` `DECIMAL(38,9)`; `bool` `BOOLEAN`; `datetime`
+  `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks, needs Databricks SQL or Runtime
+  18+); `bytes` `BINARY`. No constraints, defaults, table properties or column mapping, so the
+  warehouse won't rename their columns. To keep native types, create the table first (e.g.
+  `sq tbl copy --data=false`).
 - **Values:** writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns are refused (write JSON
   text to a `STRING` column instead). A `DECIMAL` that doesn't fit after rounding half up to the
   column's scale is refused. `BINARY` takes bytes or text. NULL stays NULL (never a zero value),
@@ -92,10 +93,9 @@ connects to verify the source (starting a stopped warehouse); `--skip-verify` sk
   `--src.schema catalog.schema` overrides for one command. `sq inspect --catalogs` and
   `--schemata` list them. Table names are stored lowercase.
 - **`hive_metastore`:** listing and queries work; inspecting a table or schema fails.
-- **Types:** `ARRAY`, `MAP`, `STRUCT` and `VARIANT` read as JSON text; `GEOMETRY` and `GEOGRAPHY`
-  as WKT text; `INTERVAL` and collated
-  `STRING` as text; `DECIMAL` as `decimal`; `TIME` as `time`; `TIMESTAMP` and `TIMESTAMP_NTZ` as
-  `datetime`.
+- **Types:** `ARRAY`, `MAP`, `STRUCT` and `VARIANT` read as JSON text; `GEOMETRY` and `GEOGRAPHY` as
+  WKT or EWKT text; `INTERVAL` and collated `STRING` as text; `DECIMAL` as `decimal`; `TIME` as
+  `time`; `TIMESTAMP` and `TIMESTAMP_NTZ` as `datetime`.
 - **`timezone`** (default UTC) sets how `TIMESTAMP` values are returned. `DATE` and
   `TIMESTAMP_NTZ` read back as stored.
 - **Row counts:** Delta tables only. Views and other tables show an empty `ROWS` cell (`-1` in JSON

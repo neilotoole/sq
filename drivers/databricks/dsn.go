@@ -39,11 +39,6 @@ func validTimeout(v string) bool {
 	return err == nil && n >= 0 && n <= maxTimeoutSeconds
 }
 
-func validPosInt(v string) bool {
-	n, err := strconv.Atoi(v)
-	return err == nil && n > 0
-}
-
 func validDuration(v string) bool {
 	_, err := time.ParseDuration(v)
 	return err == nil
@@ -69,7 +64,7 @@ var allowedParams = map[string]paramValidator{
 	"maxRows":                  validNonNegInt,
 	"userAgentEntry":           validAny,
 	"useCloudFetch":            validBool,
-	"maxDownloadThreads":       validPosInt,
+	"maxDownloadThreads":       validNonNegInt,
 	"enableTelemetry":          validBool,
 	"telemetry_flush_interval": validDuration,
 	"useArrowNativeDecimal":    validBool,

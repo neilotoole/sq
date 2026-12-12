@@ -287,8 +287,7 @@ Databricks Runtime 18 or later.
 - **`BINARY`** takes bytes, or text, written as its bytes. A value of any other type is refused.
 - **`TIMESTAMP`** gets the value's instant, **`TIMESTAMP_NTZ`** its wall-clock time, without an
   offset, **`DATE`** its date, and **`TIME`** its time of day, truncated to the column's precision
-  (at most microseconds). Text goes to the
-  warehouse to parse, and text it can't parse is an error.
+  (at most microseconds). Text goes to the warehouse to parse, and text it can't parse is an error.
 - **`STRING`**: a date-time value is written as UTC text in RFC 3339 format, such as
   `2005-05-24T22:53:30Z`, whatever the session's [time zone](#time-zone).
 - **NULL** is written as NULL. `sq` never replaces it with a zero value, so a NULL in a `NOT NULL`
