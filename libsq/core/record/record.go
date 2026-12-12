@@ -52,8 +52,9 @@ func Valid(rec Record) (i int, err error) {
 }
 
 // Equal returns true if each element of a and b are equal values. Note that
-// [time.Time] values compare both time and location components, and that two
-// NaN float64 values are equal, so that identical records are equal.
+// [time.Time] values compare the instant, the UTC offset and the location,
+// and that two NaN float64 values are equal, so that identical records are
+// equal.
 func Equal(a, b Record) bool {
 	switch {
 	case a == nil && b == nil:
@@ -120,7 +121,8 @@ func Equal(a, b Record) bool {
 	return true
 }
 
-// equalTimes returns true if a and b have the same time value and location.
+// equalTimes returns true if a and b have the same instant, UTC offset and
+// location.
 //
 // We don't use [time.Time.Equal] directly because it doesn't compare locations.
 // And using a == b alone is not reliable because of monotonic clock issues. See
@@ -133,6 +135,16 @@ func equalTimes(a, b time.Time) bool {
 	}
 
 	if !a.Equal(b) {
+		return false
+	}
+
+	// The same instant at a different UTC offset prints differently, so it's
+	// a different value. Compare the offsets as well as the locations: a
+	// fixed offset parsed from text, such as +01:00, is an unnamed location,
+	// so any two such locations have the same name.
+	_, offA := a.Zone()
+	_, offB := b.Zone()
+	if offA != offB {
 		return false
 	}
 

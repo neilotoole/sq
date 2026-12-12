@@ -794,6 +794,41 @@ func TestDiff_Data_ChangeAfterTimeOrDecimal(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_TimeOffsetChange verifies that a time value whose UTC offset
+// changed, at the same instant, is reported. The two values print differently,
+// but record.Equal compared only the instant and the location name, and a
+// fixed offset parsed from text has no name, so the diff reported no change
+// and exited 0. See #1843.
+func TestDiff_Data_TimeOffsetChange(t *testing.T) {
+	want := []string{"-1,2024-01-01T12:00:00+01:00", "+1,2024-01-01T13:00:00+02:00"}
+	testCases := []struct {
+		name       string
+		ddl        string
+		positional bool
+	}{
+		{name: "keyed", ddl: `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`},
+		{name: "positional", ddl: `CREATE TABLE t (id INTEGER, ts DATETIME)`, positional: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, tc.ddl, tc.ddl,
+				`INSERT INTO t VALUES (1, '2024-01-01T12:00:00+01:00')`,
+				`INSERT INTO t VALUES (1, '2024-01-01T13:00:00+02:00')`,
+				"--unified", "0", "--stop", "0", "--format", "csv",
+			)
+			require.Error(t, err, "the diff must report the change in ts")
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Equal(t, want, diffDataLines(got))
+			if tc.positional {
+				require.Contains(t, got, "aligned by position")
+			} else {
+				require.NotContains(t, got, "aligned by position")
+			}
+		})
+	}
+}
+
 // TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name
 // contains `"` or `\` falls back to positional alignment. The SLQ order_by
 // that sorts the rows can't carry such a name to the SQL renderer intact, and
