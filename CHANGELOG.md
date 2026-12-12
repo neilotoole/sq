@@ -163,7 +163,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   Server failed with an error such as `relation "sakila.actor" does not exist`, because the table
   was named `"catalog"."table"`, which those databases read as `schema.table`. The table is now
   read from the catalog's default schema, as `sq sql` does.
-
 - [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error, such
   as `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so
   `sq` now rejects the flag with an error that names the source, such as
