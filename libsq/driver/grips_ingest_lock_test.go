@@ -681,3 +681,23 @@ func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
 	requirePrivate(dbPath)
 	require.Equal(t, int32(4), requests.Load())
 }
+
+// TestGrips_OpenIngest_downloadCacheOffLocalFile verifies that download
+// caching being disabled doesn't affect a source that isn't remote: its
+// ingest cache is still used.
+func TestGrips_OpenIngest_downloadCacheOffLocalFile(t *testing.T) {
+	it := newIngestTester(t)
+	it.ctx = options.NewContext(it.ctx, options.Merge(options.FromContext(it.ctx),
+		options.Options{files.OptDownloadCache.Key(): false}))
+
+	for range 2 {
+		g, err := it.open(it.src, true)
+		require.NoError(t, err)
+		require.NoError(t, g.Close())
+	}
+	require.Equal(t, 1, it.ingests)
+	require.Len(t, it.dbPaths, 1)
+	dir, err := it.fs.CacheDirFor(it.src)
+	require.NoError(t, err)
+	require.Equal(t, dir, filepath.Dir(it.dbPaths[0]))
+}
