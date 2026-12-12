@@ -80,8 +80,8 @@ func Equal(a, b Record) bool {
 				return false
 			}
 		case float64:
-			vb, isFloat := b[i].(float64)
-			if !isFloat {
+			var vb float64
+			if vb, ok = b[i].(float64); !ok {
 				return false
 			}
 			if va != vb && !(math.IsNaN(va) && math.IsNaN(vb)) {

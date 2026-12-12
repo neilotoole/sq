@@ -63,10 +63,13 @@ func TestEqual(t *testing.T) {
 		// reported as changed by sq diff. NaN is not equal to a number.
 		{record.Record{math.NaN()}, record.Record{math.NaN()}, true},
 		{record.Record{mar1UTC, math.NaN(), "a"}, record.Record{mar1UTC, math.NaN(), "a"}, true},
+		{record.Record{math.NaN(), "a"}, record.Record{math.NaN(), "b"}, false},
 		{record.Record{math.NaN()}, record.Record{1.1}, false},
 		{record.Record{1.1}, record.Record{math.NaN()}, false},
 		{record.Record{math.Inf(1)}, record.Record{math.Inf(1)}, true},
 		{record.Record{float64(1)}, record.Record{int64(1)}, false},
+		{record.Record{int64(1)}, record.Record{float64(1)}, false},
+		{record.Record{math.Copysign(0, -1)}, record.Record{0.0}, true},
 	}
 
 	for i, tc := range testCases {

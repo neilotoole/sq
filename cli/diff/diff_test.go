@@ -783,10 +783,12 @@ func TestDiff_Data_ChangeAfterTimeOrDecimal(t *testing.T) {
 			require.Error(t, err, "the diff must report the change in v")
 			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
 			require.Equal(t, tc.want, diffDataLines(got))
+			// "aligned by position" matches both positional notes, with and
+			// without the rows sorted first.
 			if tc.positional {
-				require.Contains(t, got, "rows aligned by position")
+				require.Contains(t, got, "aligned by position")
 			} else {
-				require.NotContains(t, got, "rows aligned by position")
+				require.NotContains(t, got, "aligned by position")
 			}
 		})
 	}
