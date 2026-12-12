@@ -4740,6 +4740,29 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
+			// The projection after the order_by gives pid to another column, so
+			// the order_by's pid is the ambiguous name. Its amount isn't: the
+			// alias amount names the unique's own amount column.
+			name:            "unique-join-order-by-projection-self-alias-and-swapped-alias",
+			in:              `@sakila | .payment | .payment_id:pid, .customer_id, .amount | unique | join(.customer:c, .customer_id) | order_by(.amount, .pid) | .amount:amount, .c.first_name:pid | .[0:3]`,
+			wantErrContains: "column {.pid} is ambiguous, in a join after unique or a row range",
+		},
+		{
+			// As above, for an alias that differs from the order_by's name in its
+			// case only.
+			name:            "unique-join-order-by-projection-swapped-alias-in-another-case",
+			in:              `@sakila | .payment | .payment_id:pid, .customer_id, .amount | unique | join(.customer:c, .customer_id) | order_by(.pid) | .c.first_name:PID, .amount | .[0:3]`,
+			wantErrContains: "column {.pid} is ambiguous, in a join after unique or a row range",
+		},
+		{
+			// The group_by names the customer table's customer_id in another
+			// case, and the order_by's customer_id is still ambiguous: databases
+			// such as SQLite match names case-insensitively.
+			name:            "unique-join-group-by-joined-table-col-in-another-case-order-by-bare-name",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer:c, .payment.staff_id == .c.customer_id) | group_by(.c.CUSTOMER_ID) | order_by(.customer_id) | count:n`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
+		},
+		{
 			// A column of the unique's rows is named in its exact case, as it is
 			// where no join follows the unique: AMOUNT could be a column of the
 			// joined table.
