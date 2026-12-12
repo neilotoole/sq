@@ -4,6 +4,7 @@ package dialect
 import (
 	"log/slog"
 	"maps"
+	"strconv"
 	"strings"
 
 	udrivers "github.com/xo/usql/drivers"
@@ -114,6 +115,22 @@ type Dialect struct {
 	// so that the zero value (false) represents the common case where rows
 	// ARE reported, following Go idioms for sensible zero values.
 	IsRowsAffectedUnsupported bool
+
+	// CountSubmittedRows indicates that the driver reports a missing affected
+	// count for an INSERT as 0, so driver.DefaultNewBatchInsert counts the
+	// rows of each batch whose Exec succeeded as written, rather than the
+	// affected count that the driver reports. Databricks sets it. The zero
+	// value (false) counts the reported affected rows.
+	CountSubmittedRows bool
+
+	// TxSupport indicates whether the database driver supports transactions.
+	// The zero value, TxFull, is real database/sql transactions, as for
+	// Postgres, MySQL, SQL Server, Oracle, SQLite and DuckDB. TxNoOp means
+	// that the client fakes them, so writes aren't atomic (ClickHouse,
+	// rqlite). TxNone means that BeginTx fails (Databricks). For TxNoOp and
+	// TxNone, sq writes records without a transaction, so a failed write can
+	// leave rows already written.
+	TxSupport TxSupport
 }
 
 // StableRead describes how a database reads all of a table's rows in an order
@@ -187,6 +204,36 @@ type StableRead struct {
 // String returns a log/debug-friendly representation.
 func (d Dialect) String() string {
 	return d.Type.String()
+}
+
+// TxSupport is the level of transaction support of a database driver. See
+// Dialect.TxSupport.
+type TxSupport int
+
+const (
+	// TxFull is real database/sql transactions. It is the zero value.
+	TxFull TxSupport = iota
+
+	// TxNoOp is transactions that the client fakes: begin, commit and
+	// rollback do nothing, so writes aren't atomic.
+	TxNoOp
+
+	// TxNone is no transactions: BeginTx fails.
+	TxNone
+)
+
+// String implements fmt.Stringer.
+func (t TxSupport) String() string {
+	switch t {
+	case TxFull:
+		return "full"
+	case TxNoOp:
+		return "noop"
+	case TxNone:
+		return "none"
+	default:
+		return "TxSupport(" + strconv.Itoa(int(t)) + ")"
+	}
 }
 
 // defaultOps is a map of SLQ operator (e.g. "==" or "!=") to

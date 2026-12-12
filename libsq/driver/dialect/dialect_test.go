@@ -155,3 +155,13 @@ func TestDefaultExecModeFor_Errors(t *testing.T) {
 		})
 	}
 }
+
+// TestTxSupport verifies that TxFull is the zero value, and the String
+// method of each TxSupport value.
+func TestTxSupport(t *testing.T) {
+	require.Equal(t, TxFull, Dialect{}.TxSupport)
+	require.Equal(t, "full", TxFull.String())
+	require.Equal(t, "noop", TxNoOp.String())
+	require.Equal(t, "none", TxNone.String())
+	require.Equal(t, "TxSupport(7)", TxSupport(7).String())
+}

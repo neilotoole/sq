@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -17,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -44,6 +47,13 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 
 	if errors.Is(err, errz.ErrNoMsg) {
 		// errNoMsg is a sentinel err that sq doesn't want to print
+		return
+	}
+
+	if IsStdoutBrokenPipe(err) {
+		// The reader of stdout went away, as in "sq ... | head". That's not
+		// something to report: the user closed the pipe on purpose.
+		log.Info("Stdout closed by reader", lga.Err, err)
 		return
 	}
 
@@ -210,6 +220,9 @@ func humanizeError(err error) error {
 			err.Error(),
 			scannerz.OptScanBufLimit.Key(),
 		)
+	case errors.Is(err, context.Canceled) && keepCanceledErr(err):
+		// A canceled write that may have changed the destination keeps its
+		// message, which says what was written.
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -233,4 +246,41 @@ func humanizeError(err error) error {
 	}
 
 	return err
+}
+
+// keepCanceledErr reports whether humanizeError keeps a canceled err as is,
+// rather than printing "canceled": err holds a libsq.PartialWriteError, and
+// either that write may have changed the destination, or err also holds an
+// error other than a cancellation, such as the source's error.
+func keepCanceledErr(err error) bool {
+	pwe, ok := errors.AsType[*libsq.PartialWriteError](err)
+	if !ok {
+		return false
+	}
+	return pwe.MayHaveChanged() || hasNonCancelErr(err)
+}
+
+// hasNonCancelErr reports whether err, or any error that it combines, is
+// other than a context cancellation.
+func hasNonCancelErr(err error) bool {
+	for err != nil {
+		if multi, ok := err.(interface{ Unwrap() []error }); ok {
+			return slices.ContainsFunc(multi.Unwrap(), hasNonCancelErr)
+		}
+		if !errors.Is(err, context.Canceled) {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
+
+// IsStdoutBrokenPipe returns true if err is a failed write to stdout because
+// the reader of the pipe went away, as in "sq ... | head" once head exits.
+// A broken pipe on any other file, or on a network connection, is not
+// matched: that's a real error.
+func IsStdoutBrokenPipe(err error) bool {
+	pathErr, ok := errors.AsType[*fs.PathError](err)
+	return ok && pathErr.Op == "write" && pathErr.Path == os.Stdout.Name() &&
+		isBrokenPipeErrno(pathErr.Err)
 }

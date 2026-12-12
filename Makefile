@@ -140,8 +140,10 @@ install: ## Build and install sq into the Go bin dir (GOBIN/GOPATH/bin).
 deps: ## Install dev dependencies: bun packages (dprint, biome) + Go modules.
 	@# bun provides the formatting/lint tooling used by fmt, lint, and the site.
 	@bun install --frozen-lockfile
-	@# Pre-fetch Go module deps; go build/test would fetch them lazily otherwise.
-	@go mod download
+	@# Pre-fetch Go module deps (including test-only ones); go build/test would
+	@# fetch them lazily otherwise. Unlike go mod download, this pulls only
+	@# what the build graph needs, not every module in go.sum.
+	@go list -deps -test ./... > /dev/null
 
 .PHONY: init
 init: deps ## One-time clone setup: install deps and activate the git hooks.
@@ -197,12 +199,13 @@ lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/test-install-sh.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh scripts/repology-check.sh scripts/repology-check_test.sh
+	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/test-install-sh.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh scripts/repology-check.sh scripts/repology-check_test.sh scripts/assert-go-test-leaves.sh scripts/assert-go-test-leaves_test.sh
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh
 	@bash scripts/docker-publish_test.sh
 	@bash scripts/repology-check_test.sh
+	@bash scripts/assert-go-test-leaves_test.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
 	@# Static analysis for site JS (replaces eslint).

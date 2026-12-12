@@ -19,3 +19,51 @@ func TestRenderSourceMeta2YAML_DBSemver(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, got2, "db_semver")
 }
+
+// TestDiff_UnknownRowCount checks that when either table of a pair has a row
+// count of -1, which means unknown, row_count is omitted from both sides'
+// renders, and that a known zero is kept.
+func TestDiff_UnknownRowCount(t *testing.T) {
+	newTbl := func(rowCount int64) *metadata.Table {
+		return &metadata.Table{
+			Name: "actor", TableType: "table", RowCount: rowCount,
+			Columns: []*metadata.Column{{Name: "a", ColumnType: "int"}},
+		}
+	}
+
+	testCases := []struct {
+		name       string
+		md1, md2   *metadata.Table
+		show       bool
+		wantCounts bool
+	}{
+		{name: "left_unknown", md1: newTbl(-1), md2: newTbl(200), show: true, wantCounts: false},
+		{name: "right_unknown", md1: newTbl(200), md2: newTbl(-1), show: true, wantCounts: false},
+		{name: "both_unknown", md1: newTbl(-1), md2: newTbl(-1), show: true, wantCounts: false},
+		{name: "known_zero", md1: newTbl(0), md2: newTbl(200), show: true, wantCounts: true},
+		{name: "right_absent", md1: newTbl(0), md2: nil, show: true, wantCounts: true},
+		{name: "left_absent_right_unknown", md1: nil, md2: newTbl(-1), show: true, wantCounts: false},
+		{name: "counts_off", md1: newTbl(0), md2: newTbl(200), show: false, wantCounts: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			body1, body2, err := renderTableMetaPair2YAML(tc.show, tc.md1, tc.md2)
+			require.NoError(t, err)
+			for i, body := range []string{body1, body2} {
+				if body == "" {
+					continue // An absent table renders as empty.
+				}
+				require.NotContains(t, body, "row_count: -1", "side %d", i+1)
+				if tc.wantCounts {
+					require.Contains(t, body, "row_count:", "side %d", i+1)
+				} else {
+					require.NotContains(t, body, "row_count", "side %d", i+1)
+				}
+			}
+			if tc.wantCounts && tc.md1 != nil && tc.md1.RowCount == 0 {
+				require.Contains(t, body1, "row_count: 0")
+			}
+		})
+	}
+}

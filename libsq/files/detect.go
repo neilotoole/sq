@@ -85,9 +85,10 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 	}
 
 	if !ok {
-		shown := loc
+		// The location may carry credentials (gh1561): a remote file's URL,
+		// or a mistyped DSN that reached file detection.
+		shown := location.Redact(loc)
 		if location.TypeOf(loc) == location.TypeHTTP {
-			// A remote file's URL may carry credentials (gh1561).
 			shown = httpz.RedactURLString(loc)
 		}
 		return drivertype.None, errz.Errorf("unable to determine driver type: %s", shown)

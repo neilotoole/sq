@@ -3,8 +3,9 @@
 This document describes how `sq` is put together, with particular attention to SQL dialects and
 the type system, which are the primary extension points for adding new database support.
 
-`sq` supports eight SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle`) and six document types (`csv`, `tsv`, `json`, `jsona`, `jsonl`, `xlsx`).
+`sq` supports nine SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
+`clickhouse`, `oracle`, `databricks`) and six document types (`csv`, `tsv`, `json`, `jsona`,
+`jsonl`, `xlsx`).
 The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
@@ -152,6 +153,7 @@ classDiagram
             +bool Catalog
             +StableRead StableRead
             +bool IsRowsAffectedUnsupported
+            +TxSupport TxSupport
         }
     }
 
@@ -178,6 +180,9 @@ classDiagram
             <<SQLDriver>>
         }
         class `oracle.driveri` {
+            <<SQLDriver>>
+        }
+        class `databricks.driveri` {
             <<SQLDriver>>
         }
         class `csv.driveri` {
@@ -395,6 +400,7 @@ classDiagram
     `mysql.driveri` ..|> `driver.SQLDriver` : implements
     `clickhouse.driveri` ..|> `driver.SQLDriver` : implements
     `oracle.driveri` ..|> `driver.SQLDriver` : implements
+    `databricks.driveri` ..|> `driver.SQLDriver` : implements
     `csv.driveri` ..|> `driver.Driver` : implements
     `json.driveri` ..|> `driver.Driver` : implements
     `xlsx.Driver` ..|> `driver.Driver` : implements
@@ -521,6 +527,14 @@ sq/
 │   │   ├── render.go             # Both type mappings & SQL rendering
 │   │   └── metadata.go           # Schema extraction (data dictionary queries)
 │   │
+│   ├── databricks/               # Databricks driver (hosted; no transactions)
+│   │   ├── databricks.go         # Provider, driver & Dialect
+│   │   ├── dsn.go                # Location parameter allowlist, DSN
+│   │   ├── connector.go          # Error-scrubbing connector
+│   │   ├── metadata.go           # DBType→Kind (kindFromDBTypeName), information_schema
+│   │   ├── ddl.go                # Kind→DBType (dbTypeForKind), CREATE/COPY/TRUNCATE/ALTER
+│   │   └── write.go              # Insert bind plan, batch error classification
+│   │
 │   ├── csv/                      # CSV/TSV driver (document)
 │   ├── json/                     # JSON/JSONA/JSONL driver (document)
 │   ├── xlsx/                     # Excel driver (document)
@@ -532,7 +546,10 @@ sq/
 
 > [!NOTE]
 > SQLite and DuckDB are the two embedded SQL drivers: they read a local file and need no server.
-> rqlite executes SQLite SQL but is a network service, so it is a client/server driver. See
+> rqlite executes SQLite SQL but is a network service, so it is a client/server driver.
+> Databricks is a hosted service: there is no container to test it against, and it has no
+> transactions (its dialect's `TxSupport` is `TxNone`). Its `AlterTableColumnKinds` returns an
+> unsupported-operation error, since Delta tables can't change a column's type in place. See
 > [DRIVERS.md](./DRIVERS.md).
 
 ---
@@ -594,6 +611,11 @@ type Dialect struct {
     // IsRowsAffectedUnsupported indicates that this dialect does not
     // reliably report rows affected via sql.Result.RowsAffected().
     IsRowsAffectedUnsupported bool
+
+    // TxSupport indicates whether the database driver supports
+    // transactions: TxFull (the zero value), TxNoOp (the client fakes
+    // them) or TxNone (BeginTx fails).
+    TxSupport TxSupport
 }
 ```
 
@@ -619,21 +641,22 @@ func (d *driveri) Dialect() dialect.Dialect {
 }
 ```
 
-The other seven follow the same shape; read them in `drivers/{driver}/`. The table below is the
+The other eight follow the same shape; read them in `drivers/{driver}/`. The table below is the
 authoritative cross-driver comparison.
 
 ### Dialect Comparison Table
 
-| Driver     | Package               | Type Const              | Placeholders  | Enquote | Max Batch | IntBool | Catalog | Full Outer Join |
-| ---------- | --------------------- | ----------------------- | ------------- | ------- | --------- | ------- | ------- | --------------- |
-| SQLite     | `drivers/sqlite3/`    | `drivertype.SQLite`     | `?`           | `"`     | 500       | No      | No      | Yes             |
-| rqlite     | `drivers/rqlite/`     | `drivertype.Rqlite`     | `?`           | `"`     | 500       | No      | No      | Yes             |
-| DuckDB     | `drivers/duckdb/`     | `drivertype.DuckDB`     | `$1, $2...`   | `"`     | 1000      | No      | Yes     | Yes             |
-| PostgreSQL | `drivers/postgres/`   | `drivertype.Pg`         | `$1, $2...`   | `"`     | 1000      | No      | Yes     | Yes             |
-| SQL Server | `drivers/sqlserver/`  | `drivertype.MSSQL`      | `@p1, @p2...` | `"`     | 1000      | No      | Yes     | Yes             |
-| MySQL      | `drivers/mysql/`      | `drivertype.MySQL`      | `?`           | `` ` `` | 250       | Yes     | No      | No              |
-| ClickHouse | `drivers/clickhouse/` | `drivertype.ClickHouse` | `?`           | `` ` `` | 10000     | No      | No      | Yes             |
-| Oracle     | `drivers/oracle/`     | `drivertype.Oracle`     | `:1, :2...`   | `"`     | 1000      | Yes     | No      | Yes             |
+| Driver     | Package               | Type Const              | Placeholders  | Enquote | Max Batch | IntBool | Catalog | Full Outer Join | TxSupport |
+| ---------- | --------------------- | ----------------------- | ------------- | ------- | --------- | ------- | ------- | --------------- | --------- |
+| SQLite     | `drivers/sqlite3/`    | `drivertype.SQLite`     | `?`           | `"`     | 500       | No      | No      | Yes             | `TxFull`  |
+| rqlite     | `drivers/rqlite/`     | `drivertype.Rqlite`     | `?`           | `"`     | 500       | No      | No      | Yes             | `TxNoOp`  |
+| DuckDB     | `drivers/duckdb/`     | `drivertype.DuckDB`     | `$1, $2...`   | `"`     | 1000      | No      | Yes     | Yes             | `TxFull`  |
+| PostgreSQL | `drivers/postgres/`   | `drivertype.Pg`         | `$1, $2...`   | `"`     | 1000      | No      | Yes     | Yes             | `TxFull`  |
+| SQL Server | `drivers/sqlserver/`  | `drivertype.MSSQL`      | `@p1, @p2...` | `"`     | 1000      | No      | Yes     | Yes             | `TxFull`  |
+| MySQL      | `drivers/mysql/`      | `drivertype.MySQL`      | `?`           | `` ` `` | 250       | Yes     | No      | No              | `TxFull`  |
+| ClickHouse | `drivers/clickhouse/` | `drivertype.ClickHouse` | `?`           | `` ` `` | 10000     | No      | No      | Yes             | `TxNoOp`  |
+| Oracle     | `drivers/oracle/`     | `drivertype.Oracle`     | `:1, :2...`   | `"`     | 1000      | Yes     | No      | Yes             | `TxFull`  |
+| Databricks | `drivers/databricks/` | `drivertype.Databricks` | `?`           | `` ` `` | 10000     | No      | Yes     | Yes             | `TxNone`  |
 
 #### Dialect outliers
 
@@ -647,14 +670,14 @@ driver whose plain table read can come back in a different order (parallel or sh
 set it.
 See the [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
-`CatalogConnect` is set only by **PostgreSQL** and **SQL Server**. Both open the connection to the
-source's catalog override (`--src.schema CATALOG.` or `CATALOG.SCHEMA`), so an unqualified table
-name already resolves in the override's default schema. When there is a catalog override but no
+`CatalogConnect` is set by **PostgreSQL**, **SQL Server** and **Databricks**. Each opens the
+connection to the source's catalog override (`--src.schema CATALOG.` or `CATALOG.SCHEMA`), so an
+unqualified table name already resolves in the override's default schema. When there is a catalog override but no
 schema override, the table name leaves the catalog off, because those databases read a two-part
 `catalog.table` name as `schema.table` ([#1840](https://github.com/neilotoole/sq/issues/1840)).
 DuckDB sets `Catalog` but stays in the source's database, so it keeps the catalog.
 
-Three fields are set by exactly one driver each. They are easy to miss when adding a driver:
+A few fields are set by only a few drivers. They are easy to miss when adding a driver:
 
 - **`SingleWriter`** is true only for **SQLite**. Its rollback journal serializes writers, so
   concurrent table copies (such as those populating a cross-source join DB) otherwise contend on
@@ -662,10 +685,30 @@ Three fields are set by exactly one driver each. They are easy to miss when addi
 - **`IsRowsAffectedUnsupported`** is true only for **ClickHouse**, which always returns 0 from
   `sql.Result.RowsAffected()` for INSERT, UPDATE and DELETE because of protocol-level limits.
   Callers must read a 0 from `ExecSQL` as "unknown", not "zero rows".
-- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL (backtick),
-  **ClickHouse**, which backtick-quotes and also doubles backslashes because it reads backslash
-  escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_ uppercases, because
-  Oracle stores quoted identifiers case-sensitively while folding unquoted ones to uppercase.
+- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL and Databricks
+  (backtick), **ClickHouse**, which backtick-quotes and also doubles backslashes because it reads
+  backslash escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_
+  uppercases, because Oracle stores quoted identifiers case-sensitively while folding unquoted ones
+  to uppercase.
+- **`TxSupport`** is `TxFull` (real transactions) for every driver except **ClickHouse** and
+  **rqlite** (`TxNoOp`: the client fakes transactions) and **Databricks** (`TxNone`: `BeginTx`
+  fails). For those three, `libsq.DBWriter` writes through one pinned connection without a
+  transaction. `driver.DefaultNewBatchInsert` counts the affected rows the driver reports, or, for
+  a dialect that sets `CountSubmittedRows` (Databricks, whose driver reports a missing count as
+  0), the rows of each batch the server acknowledged. A driver can classify a failed batch's
+  error as rejected, unconfirmed or local (Databricks implements
+  `driver.ExecErrClassifierProvider`; without one, a failure after submission is unconfirmed). A
+  failed write isn't rolled back, so its error says what was written:
+  `insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been
+  created by this command]: <cause>`. ClickHouse uses its own batch inserter, which counts a
+  failed send as unconfirmed unless the server rejected it.
+- **`MaxBatchValues`** is a count of values. **Databricks** also caps the combined size of a
+  statement's parameters, so its driver implements `driver.BatchByteLimiter`, which
+  `DefaultNewBatchInsert` honors by splitting a batch early.
+- **`ExecModeFor`** is `dialect.DefaultExecModeFor` for every driver except **Databricks**, whose
+  `execModeFor` (`drivers/databricks/exec.go`) sends statements that return rows on Databricks,
+  such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode. It classifies a statement
+  after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its literal statement.
 
 ---
 
@@ -704,9 +747,9 @@ Each SQL driver implements **bidirectional type mapping**:
 1. **DB Type → Kind**: used during schema inspection, typically `kindFromDBTypeName`.
 2. **Kind → DB Type**: used during table creation, typically `dbTypeNameFromKind`.
 
-Two drivers deviate from those names: ClickHouse uses `kindFromClickHouseType`, and SQLite and
-rqlite both export `DBTypeForKind` (the sqlite3 one is called by other packages). See the
-[file reference](#file-reference) for where each lives.
+Three drivers deviate from those names: ClickHouse uses `kindFromClickHouseType`, SQLite and
+rqlite both export `DBTypeForKind` (the sqlite3 one is called by other packages), and Databricks
+uses `dbTypeForKind`. See the [file reference](#file-reference) for where each lives.
 
 #### Worked example: PostgreSQL
 
@@ -768,20 +811,21 @@ for `kind.Date`; Oracle cannot use `EMPTY_BLOB()` as a default at all).
 
 #### Kind → native type, all drivers
 
-This is what `dbTypeNameFromKind` (or `DBTypeForKind`) returns for each `Kind`:
+This is what `dbTypeNameFromKind` (or `DBTypeForKind`, or `dbTypeForKind`) returns for each
+`Kind`:
 
-| Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           |
-| ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- |
-| `Text`     | `TEXT`          | `TEXT`          | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`    | `TEXT`       | `String`        | `VARCHAR2(4000)` |
-| `Int`      | `INTEGER`       | `INTEGER`       | `BIGINT`        | `BIGINT`           | `BIGINT`           | `INT`        | `Int64`         | `NUMBER(19,0)`   |
-| `Float`    | `REAL`          | `REAL`          | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`            | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  |
-| `Decimal`  | `NUMERIC`       | `NUMERIC`       | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`          | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         |
-| `Bool`     | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`          | `BIT`              | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    |
-| `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           |
-| `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      |
-| `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           |
-| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      |
-| `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   |
+| Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           | Databricks      |
+| ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- | --------------- |
+| `Text`     | `TEXT`          | `TEXT`          | `VARCHAR`       | `TEXT`             | `NVARCHAR(MAX)`    | `TEXT`       | `String`        | `VARCHAR2(4000)` | `STRING`        |
+| `Int`      | `INTEGER`       | `INTEGER`       | `BIGINT`        | `BIGINT`           | `BIGINT`           | `INT`        | `Int64`         | `NUMBER(19,0)`   | `BIGINT`        |
+| `Float`    | `REAL`          | `REAL`          | `DOUBLE`        | `DOUBLE PRECISION` | `FLOAT`            | `DOUBLE`     | `Float64`       | `BINARY_DOUBLE`  | `DOUBLE`        |
+| `Decimal`  | `NUMERIC`       | `NUMERIC`       | `DECIMAL(38,9)` | `DECIMAL`          | `DECIMAL`          | `DECIMAL`    | `Decimal(18,4)` | `NUMBER`         | `DECIMAL(38,9)` |
+| `Bool`     | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`       | `BOOLEAN`          | `BIT`              | `TINYINT(1)` | `Bool`          | `NUMBER(1,0)`    | `BOOLEAN`       |
+| `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           | `BINARY`        |
+| `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      | `TIMESTAMP_NTZ` |
+| `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           | `DATE`          |
+| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      | `STRING`        |
+| `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   | `STRING`        |
 
 [^1]: The CREATE TABLE builders, `AlterTableAddColumn` and the `AlterTableColumnKinds` rebuild
     of SQLite and rqlite append `COLLATE NOCASE`, so the column is declared
@@ -794,17 +838,20 @@ Notes on the gaps that table papers over:
 
 - **No native `Time`.** ClickHouse and Oracle have no standalone time type, so both widen
   `kind.Time` to a datetime. Round-tripping a time-only value through either engine is lossy.
+  Databricks has none either, and stores `kind.Time` as `STRING`, so it reads back as text.
 - **No native `Bool`.** SQL Server uses `BIT`; MySQL uses `TINYINT(1)`; Oracle emulates with
   `NUMBER(1,0)`. MySQL and Oracle therefore set `IntBool: true` in their dialect so that value
   scanning reads the column as an integer.
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
 - **No native `UUID`.** SQLite and rqlite declare the column `UUID TEXT` (TEXT affinity, with
-  `COLLATE NOCASE`); MySQL uses `CHAR(36)`; Oracle uses `VARCHAR2(36)`. MariaDB has a native
-  `UUID` type, but sq doesn't use it when creating a table: it uses `CHAR(36)`, as for MySQL.
+  `COLLATE NOCASE`); MySQL uses `CHAR(36)`; Oracle uses `VARCHAR2(36)`; Databricks uses `STRING`.
+  MariaDB has a native `UUID` type, but sq doesn't use it when creating a table: it uses
+  `CHAR(36)`, as for MySQL.
 - **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB,
-  ClickHouse and Oracle fall back to their text type; PostgreSQL and SQL Server map `Unknown` to
-  text but panic on `Null`; MySQL panics on both. A driver only meets `Null` or `Unknown` here if
-  an earlier stage failed to resolve a column's kind, so the panic is a deliberate assertion.
+  ClickHouse, Oracle and Databricks fall back to their text type; PostgreSQL and SQL Server map
+  `Unknown` to text but panic on `Null`; MySQL panics on both. A driver only meets `Null` or
+  `Unknown` here if an earlier stage failed to resolve a column's kind, so the panic is a
+  deliberate assertion.
 - **Oracle `NUMBER`** is ambiguous on the wire: a computed `NUMBER` carries no precision or scale,
   so `kindFromDBTypeName` cannot tell an integer from a fractional value and returns
   `kind.Decimal`. See `kindFromOracleNumber` and
@@ -923,6 +970,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log})
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
+	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
 
 	// Document drivers. Note that one provider can serve several types,
 	// and that each registers a detector so that `sq add` can infer the
@@ -1423,9 +1471,9 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 ```
 
 Repeat for every SQL driver: `sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse` and `oracle`. A new `Kind` is only as good as its least-complete driver, so an engine
-with no native equivalent still needs a deliberate substitution (as Oracle does for `kind.Bool`)
-rather than being skipped.
+`clickhouse`, `oracle` and `databricks`. A new `Kind` is only as good as its least-complete driver,
+so an engine with no native equivalent still needs a deliberate substitution (as Oracle does for
+`kind.Bool`) rather than being skipped.
 
 #### Step 3: Update Value Scanning
 
@@ -1466,7 +1514,9 @@ A new kind reaches further than the drivers. Check each of these:
   `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 - **Insert munging:** `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
   `libsq/driver/record.go`. The MySQL driver has its own copies, `newInsertMungeFunc` and
-  `mungeSetZeroValue` in `drivers/mysql/metadata.go`, which need the same change.
+  `mungeSetZeroValue` in `drivers/mysql/metadata.go`, which need the same change. The Databricks
+  driver's `mungeFunc` never substitutes zero values, and its bind plan (`bindFor`, both in
+  `drivers/databricks/write.go`) keys on the destination column's native type, not its kind.
 - **Column defaults:** the `createTblKindDefaults` map of each driver that has one.
 - **SQLite and rqlite table rebuild:** `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
   `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
@@ -1679,6 +1729,7 @@ Symbol names are given instead of line numbers, because line numbers go stale on
 | MySQL      | `drivers/mysql/mysql.go`           | `metadata.go`, `kindFromDBTypeName`     | `render.go`, `dbTypeNameFromKind` |
 | ClickHouse | `drivers/clickhouse/clickhouse.go` | `metadata.go`, `kindFromClickHouseType` | `render.go`, `dbTypeNameFromKind` |
 | Oracle     | `drivers/oracle/oracle.go`         | `render.go`, `kindFromDBTypeName`       | `render.go`, `dbTypeNameFromKind` |
+| Databricks | `drivers/databricks/databricks.go` | `metadata.go`, `kindFromDBTypeName`     | `ddl.go`, `dbTypeForKind`         |
 
 Paths in the last two columns are relative to the driver's own package directory.
 

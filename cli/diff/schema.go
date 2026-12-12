@@ -83,10 +83,7 @@ func diffTableSchema(ctx context.Context, cfg *Config, showRowCounts bool,
 		}
 	}
 
-	if body1, err = renderTableMeta2YAML(showRowCounts, md1); err != nil {
-		return
-	}
-	if body2, err = renderTableMeta2YAML(showRowCounts, md2); err != nil {
+	if body1, body2, err = renderTableMetaPair2YAML(showRowCounts, md1, md2); err != nil {
 		return
 	}
 
