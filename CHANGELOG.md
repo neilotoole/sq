@@ -156,6 +156,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `*` for emphasis, is not escaped, and a renderer such as GitHub's can still show a bare URL as a
   link. The raw Markdown has the extra backslashes. For example, a DuckDB `--dbprops` value of
   `[]` is now written as `\[\]`.
+- [#1830]: `sq` handles SIGTERM, as sent by `kill`, `timeout` or `docker stop`, the same as Ctrl-C:
+  it cancels the command, removes its temp files, prints `sq: canceled` and exits 1. It previously
+  exited at once, without a message.
 
 ### Fixed
 
@@ -229,6 +232,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1643]: Two `sq` commands running at the same time with the same config shared a temp dir, and
   the first to exit deleted it, so the other could fail with `no such file or directory`, for
   example in a cross-source join. Each `sq` process now uses its own temp dir.
+- [#1830]: When the reader of `sq`'s output exited early, as in `sq ... | head`, `sq` exited
+  without removing its temp files. It now removes them, and still exits with status 141, with no
+  message.
+- [#1830]: With `--text` or `--raw` output, a failed write of the output, such as to a full disk
+  with `--output`, was ignored, and `sq` exited 0. The command now fails.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2438,6 +2446,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815
+[#1830]: https://github.com/neilotoole/sq/pull/1830
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
