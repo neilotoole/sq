@@ -123,6 +123,15 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		optReg = &options.Registry{}
 	}
 
+	// Each instance gets its own temp dir, which is removed by Close.
+	if err := ioz.RequireDir(tmpDir); err != nil {
+		return nil, err
+	}
+	tmpDir, err := os.MkdirTemp(tmpDir, fmt.Sprintf("files_%d_*", os.Getpid()))
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+
 	fs := &Files{
 		log:             lg.FromContext(ctx),
 		optRegistry:     optReg,
@@ -136,7 +145,6 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		closed:          make(chan struct{}),
 	}
 
-	var err error
 	if fs.fileBufs, err = ioz.NewBuffers(
 		filepath.Join(tmpDir, fmt.Sprintf("filebuf_%d_%s", os.Getpid(), stringz.Uniq8())),
 		int(tuning.OptBufSpillLimit.Get(options.FromContext(ctx)).Bytes()), //nolint:gosec // ignore overflow concern

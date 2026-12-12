@@ -226,6 +226,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   from the schema named by the catalog. On those drivers, the catalog no longer appears in table
   names. On ClickHouse, a `catalog` that named a database other than the source's no longer selects
   that database; use `--src.schema` instead.
+- [#1643]: Two `sq` commands running at the same time with the same config shared a temp dir, and
+  the first to exit deleted it, so the other could fail with `no such file or directory`, for
+  example in a cross-source join. Each `sq` process now uses its own temp dir.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2401,6 +2404,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1602]: https://github.com/neilotoole/sq/issues/1602
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
+[#1643]: https://github.com/neilotoole/sq/issues/1643
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
 [#1654]: https://github.com/neilotoole/sq/issues/1654
