@@ -98,6 +98,14 @@ type Dialect struct {
 	// (sakila.actor).
 	Catalog bool
 
+	// CatalogConnect indicates that the driver connects to the source's
+	// catalog override, when one is set: the connection's current catalog
+	// is then the override, and an unqualified table name resolves in the
+	// override's default schema. For example, the PostgreSQL and SQL Server
+	// drivers open the connection to that database, whereas DuckDB stays in
+	// the source's own database. It applies only when Catalog is true.
+	CatalogConnect bool
+
 	// IsRowsAffectedUnsupported indicates that this dialect does not reliably
 	// report rows affected for DML operations via sql.Result.RowsAffected().
 	// When true, callers should treat a 0 return from ExecSQL as "unknown"

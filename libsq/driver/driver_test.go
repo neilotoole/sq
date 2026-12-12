@@ -1692,8 +1692,9 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 			}
 
 			// A catalog override without a schema override. A query names
-			// the table as catalog.table on a driver with catalogs, and
-			// leaves the catalog out on a driver without them.
+			// the table as catalog.table on a driver with catalogs that
+			// stays in the source's database, and leaves the catalog out on
+			// a driver without catalogs or one that connects to the catalog.
 			catalog := current
 			if grip.SQLDriver().Dialect().Catalog {
 				catalog, err = grip.SQLDriver().CurrentCatalog(th.Context, db)
@@ -1807,6 +1808,37 @@ func TestConfirmNotExist_catalogUnsupported(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 	require.Contains(t, err.Error(), "can be queried")
+}
+
+// TestConfirmNotExist_catalogConnect verifies that, on Postgres and SQL
+// Server, which connect to the source's catalog override, ConfirmNotExist
+// leaves a catalog with no schema out of the table name, as a query against
+// the source does. Otherwise it would name the table catalog.table, which
+// those databases read as schema.table. See #1840.
+func TestConfirmNotExist_catalogConnect(t *testing.T) {
+	for _, h := range []string{sakila.Pg, sakila.MS} {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h).Clone()
+			db, err := th.Open(src).DB(th.Context)
+			require.NoError(t, err)
+			catalog, err := th.SQLDriverFor(src).CurrentCatalog(th.Context, db)
+			require.NoError(t, err)
+
+			src.Handle += "_catalog_only"
+			src.Catalog = catalog
+			th.Add(src)
+			grip := th.Open(src)
+			db, err = grip.DB(th.Context)
+			require.NoError(t, err)
+
+			lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
+			err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+			require.Contains(t, err.Error(), "can be queried")
+		})
+	}
 }
 
 // TestSQLDriver_TableMetadata_CatalogIgnored verifies that, on ClickHouse,

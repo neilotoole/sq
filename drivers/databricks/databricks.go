@@ -115,6 +115,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Ops:            dialect.DefaultOps(),
 		Joins:          jointype.All(),
 		Catalog:        true,
+		CatalogConnect: true,
 		TxSupport:      dialect.TxNone,
 
 		// databricks-sql-go reports a missing affected count as 0.
