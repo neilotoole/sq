@@ -148,15 +148,90 @@ func TestResolve_VersionOverridesFirstMatchWins(t *testing.T) {
 	}
 }
 
-func TestResolve_QueryKindUnknown(t *testing.T) {
+func TestResolve_KindMismatch(t *testing.T) {
 	c := intCase("x")
 	c.Want.Kind = typetest.Is(kind.Text)
-	c.Want.QueryKind = typetest.Is(kind.Unknown)
+	c = c.WithKnownKindMismatch(kind.Unknown, "#1388")
 
 	cols, err := typetest.Resolve([]typetest.Case{c}, "v9.1.0")
 	require.NoError(t, err)
-	require.Equal(t, kind.Text, cols[0].Kind)
-	require.Equal(t, kind.Unknown, cols[0].QueryKind)
+	for _, col := range cols {
+		require.Equal(t, kind.Text, col.Kind)
+		require.Equal(t, kind.Unknown, col.QueryKind)
+	}
+
+	// A mismatch set for one variant applies to that variant only, and one
+	// in another repository's issue is accepted.
+	c = intCase("x").WithPerVariant(typetest.PerVariant{
+		Nullable: typetest.Want{KindMismatch: typetest.KnownKindMismatch(kind.Text, "duckdb/duckdb#123")},
+	})
+	cols = mustResolve(t, c)
+	require.Equal(t, kind.Int, cols[0].QueryKind)
+	require.Equal(t, kind.Text, cols[1].QueryKind)
+
+	// A version override's mismatch applies on older servers only.
+	c = intCase("x").WithVersionOverrides(typetest.Override{
+		Before: "v8.0.0",
+		Want:   typetest.Want{KindMismatch: typetest.KnownKindMismatch(kind.Decimal, "#1388")},
+	})
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v7.0.0")
+	require.NoError(t, err)
+	require.Equal(t, kind.Decimal, cols[0].QueryKind)
+	cols, err = typetest.Resolve([]typetest.Case{c}, "v8.0.0")
+	require.NoError(t, err)
+	require.Equal(t, kind.Int, cols[0].QueryKind)
+}
+
+func TestResolve_KindMismatchErrors(t *testing.T) {
+	testCases := []struct {
+		name    string
+		c       typetest.Case
+		wantErr string
+	}{
+		{
+			name:    "no_issue",
+			c:       intCase("x").WithKnownKindMismatch(kind.Text, ""),
+			wantErr: "KindMismatch issue {} must be an issue reference",
+		},
+		{
+			name:    "issue_in_prose",
+			c:       intCase("x").WithKnownKindMismatch(kind.Text, "see #1388"),
+			wantErr: "KindMismatch issue {see #1388} must be an issue reference",
+		},
+		{
+			name:    "bare_number",
+			c:       intCase("x").WithKnownKindMismatch(kind.Text, "1388"),
+			wantErr: "must be an issue reference",
+		},
+		{
+			name:    "no_mismatch",
+			c:       intCase("x").WithKnownKindMismatch(kind.Int, "#1388"),
+			wantErr: "KindMismatch query kind {int} is the inspect kind",
+		},
+		{
+			// The inspect kind changed in a later layer, and the mismatch
+			// recorded for the old one is now no mismatch.
+			name: "stale_in_override",
+			c: intCase("x").WithKnownKindMismatch(kind.Text, "#1388").WithVersionOverrides(typetest.Override{
+				Before: "v99.0.0",
+				Want:   typetest.Want{Kind: typetest.Is(kind.Text)},
+			}),
+			wantErr: "is the inspect kind",
+		},
+		{
+			name: "per_variant",
+			c: intCase("x").WithPerVariant(typetest.PerVariant{
+				Nullable: typetest.Want{KindMismatch: typetest.Is(typetest.KindMismatch{QueryKind: kind.Text})},
+			}),
+			wantErr: "variant {nullable}: KindMismatch issue {} must be an issue reference",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := typetest.Resolve([]typetest.Case{tc.c}, "v9.1.0")
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 func TestResolve_WantNull(t *testing.T) {
@@ -306,7 +381,7 @@ func TestResolve_TypeFields(t *testing.T) {
 		WithWantTypeSchema("dbo").
 		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(2))}).
 		WithWantUnderlyingType(underlying).
-		WithRebuildExempt("not in the vocabulary").
+		WithRebuildExempt("not in the vocabulary (#681)").
 		WithVersionOverrides(typetest.Override{
 			Before: "v8.0.0",
 			Want:   typetest.Want{TypeParams: typetest.Is(sqlz.TypeParams{Precision: new(int64(10))})},
@@ -325,7 +400,7 @@ func TestResolve_TypeFields(t *testing.T) {
 	require.Equal(t, int64(10), *cols[0].TypeParams.Precision)
 	require.Equal(t, int64(2), *cols[0].TypeParams.Scale)
 	require.Equal(t, "varchar(11)", cols[0].UnderlyingType.ColumnType)
-	require.Equal(t, "not in the vocabulary", cols[1].RebuildExempt)
+	require.Equal(t, "not in the vocabulary (#681)", cols[1].RebuildExempt)
 
 	// A resolved column's TypeParams shares no memory with the case's.
 	*cols[0].TypeParams.Precision = 99
@@ -345,10 +420,23 @@ func TestResolve_RebuildExemptErrors(t *testing.T) {
 	_, err := typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("")}, "v9.1.0")
 	require.ErrorContains(t, err, "RebuildExempt is set but empty")
 
+	// The reason must cite an issue, in any layer.
+	_, err = typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("an interval")}, "v9.1.0")
+	require.ErrorContains(t, err, "RebuildExempt {an interval} cites no issue")
+	_, err = typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("an interval, 681")}, "v9.1.0")
+	require.ErrorContains(t, err, "cites no issue")
+	c := intCase("int").WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{RebuildExempt: typetest.Is("x")}})
+	_, err = typetest.Resolve([]typetest.Case{c}, "v9.1.0")
+	require.ErrorContains(t, err, "variant {nullable}: RebuildExempt {x} cites no issue")
+	for _, reason := range []string{"#681", "interval fields (#681)", "see duckdb/duckdb#12 and #681."} {
+		_, err = typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt(reason)}, "v9.1.0")
+		require.NoError(t, err, reason)
+	}
+
 	_, err = typetest.Resolve([]typetest.Case{intCase("int").WithWantRebuiltColumnType("")}, "v9.1.0")
 	require.ErrorContains(t, err, "RebuiltColumnType is set but empty")
 
-	c := intCase("int").WithRebuildExempt("free-form").WithWantRebuiltColumnType("int")
+	c = intCase("int").WithRebuildExempt("free-form (#1365)").WithWantRebuiltColumnType("int")
 	_, err = typetest.Resolve([]typetest.Case{c}, "v9.1.0")
 	require.ErrorContains(t, err, "RebuiltColumnType is set on a column exempt from the rebuild check")
 }
@@ -958,10 +1046,10 @@ func TestResolve_RebuildLayers(t *testing.T) {
 	// RebuildExempt and RebuiltColumnType are read from the resolved
 	// layers, not only from the case's Want.
 	c := intCase("int")
-	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{RebuildExempt: typetest.Is("nullable only")}}
+	c.PerVariant = typetest.PerVariant{Nullable: typetest.Want{RebuildExempt: typetest.Is("nullable only (#1)")}}
 	cols := mustResolve(t, c)
 	require.Empty(t, cols[0].RebuildExempt)
-	require.Equal(t, "nullable only", cols[1].RebuildExempt)
+	require.Equal(t, "nullable only (#1)", cols[1].RebuildExempt)
 
 	c = intCase("int").WithVersionOverrides(typetest.Override{
 		Before: "v8.0.0",

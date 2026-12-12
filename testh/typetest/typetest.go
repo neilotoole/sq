@@ -19,6 +19,17 @@
 // vocabulary is exempt, with Want.RebuildExempt saying why. See DiffRebuild
 // and #1365's spec, D7.
 //
+// # Query kinds and the default round trip
+//
+// A column's query result kind is expected to be its inspect kind. A known
+// difference is recorded with Want.KindMismatch, which must cite the issue
+// that tracks it, so that a new mismatch fails and a tolerated one is listed.
+//
+// A driver that sets Config.DefaultRoundTrip also has each Defaulted
+// column's default_value checked as DDL-ready (the spec's D18): declared
+// again as DEFAULT followed by that default_value, in a table of its own,
+// the column must report the same default_value.
+//
 // Expectations record what sq does today, including values known to be
 // wrong. A known-wrong expectation carries the issue that tracks it in
 // Case.Issue, so that fixing the issue shows up as a reviewed change to the
@@ -119,6 +130,8 @@
 package typetest
 
 import (
+	"regexp"
+
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
@@ -238,6 +251,35 @@ func WantNull() Opt[any] {
 	return Opt[any]{Set: true, Val: nil}
 }
 
+// KindMismatch is a known difference between a column's inspect kind and
+// the kind of its query result column. See Want.KindMismatch.
+type KindMismatch struct {
+	// Issue is the issue that tracks the mismatch, such as "#1388", or
+	// "owner/repo#123" for an issue in another repository.
+	Issue string
+
+	// QueryKind is the kind of the query result column.
+	QueryKind kind.Kind
+}
+
+// KnownKindMismatch returns a Want.KindMismatch: the query result column is
+// queryKind, which differs from the inspect kind, as tracked by issue, such
+// as "#1388". For example, where only the Defaulted column's query kind
+// differs:
+//
+//	PerVariant{Defaulted: Want{KindMismatch: KnownKindMismatch(kind.Text, "#1388")}}
+func KnownKindMismatch(queryKind kind.Kind, issue string) Opt[KindMismatch] {
+	return Is(KindMismatch{QueryKind: queryKind, Issue: issue})
+}
+
+// issueRefRx matches a reference to one issue: "#1388", or "owner/repo#123"
+// for another repository.
+var issueRefRx = regexp.MustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9][0-9]*$`)
+
+// citedIssueRx matches an issue reference within text, such as a
+// Want.RebuildExempt reason.
+var citedIssueRx = regexp.MustCompile(`#[1-9][0-9]*\b`)
+
 // SQL is a raw SQL expression used as an input in place of a bound
 // parameter, for values a driver can't bind, e.g.
 // SQL("ST_GeomFromText('POINT(1 1)')"). A SQL input always needs an explicit
@@ -296,8 +338,10 @@ type Want struct {
 	// on its underlying_type: an enum, array, composite or interval (the
 	// spec's D7), or a free-form SQLite name such as WHATEVER(7, 2). An
 	// exempt column needn't fail the rebuild: a bare Postgres interval, for
-	// one, rebuilds anyway. It must not be empty, and can't be set with
-	// RebuiltColumnType. See DiffRebuild.
+	// one, rebuilds anyway. It must cite the issue that tracks the gap, such
+	// as #681 for intervals, so that the exempt list stays tied to work that
+	// would remove it, and can't be set with RebuiltColumnType. See
+	// DiffRebuild.
 	RebuildExempt Opt[string]
 
 	// Default is the expected default_value. Defaults to "" (no default).
@@ -324,12 +368,17 @@ type Want struct {
 	// query text, or only this text if set by UnnamedQueryErr.
 	QueryErr Opt[string]
 
+	// KindMismatch records a known difference between Kind and the kind of
+	// the query result column, which is otherwise expected to be Kind. Set it
+	// with KnownKindMismatch or Case.WithKnownKindMismatch. It must cite the
+	// issue that tracks the difference, so that a tolerated mismatch can't be
+	// mistaken for one added to hide a new bug. Resolve rejects one that
+	// cites none, and one whose query kind is Kind, since that records no
+	// mismatch.
+	KindMismatch Opt[KindMismatch]
+
 	// Kind is the expected inspect kind. Required after resolution.
 	Kind Opt[kind.Kind]
-
-	// QueryKind is the expected kind of the query result column. Defaults to
-	// Kind.
-	QueryKind Opt[kind.Kind]
 
 	// Nullable is the expected nullable. Defaults to what the variant
 	// declares: false for NotNull, Defaulted and Identity, true for Nullable

@@ -80,7 +80,7 @@ var duckCases = []typetest.Case{
 			BaseType:      typetest.Is("ENUM('x', 'y')"),
 			ColumnType:    typetest.Is("ENUM('x', 'y')"),
 			Kind:          typetest.Is(kind.Text),
-			RebuildExempt: typetest.Is("enum"),
+			RebuildExempt: typetest.Is("enum labels have no type_params field (#1365)"),
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'y'")}},
 	},
@@ -118,7 +118,9 @@ func seqIntCase() typetest.Case {
 // base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
 // counts its calls: Run must pass the rule on, and rebuild every column on
 // both inspect paths, except the exempt enum, on which the rule fails.
-// Test_diffColumns tests that a failing rule is reported.
+// Test_diffColumns tests that a failing rule is reported. It also sets
+// DefaultRoundTrip, so the default round trip runs on DuckDB's defaults;
+// roundtrip_internal_test.go tests that a failing one is reported.
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
 
@@ -148,9 +150,10 @@ func TestRun_DuckDB(t *testing.T) {
 	})
 
 	typetest.Run(t, typetest.Config{
-		Handle:    sakila.Duck,
-		RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
-		Cases:     duckCases,
+		Handle:           sakila.Duck,
+		RowIDDecl:        "INTEGER NOT NULL PRIMARY KEY",
+		Cases:            duckCases,
+		DefaultRoundTrip: true,
 		Rebuild: func(f typetest.TypeFields) string {
 			rebuilds.Add(1)
 			if strings.HasPrefix(f.BaseType, "ENUM") {

@@ -40,7 +40,7 @@ var mariadbUUIDCase = typetest.NewCase("uuid", "UUID", uuidz.Nil,
 	"77777777-7777-7777-7777-777777777777", "uuid", "uuid", kind.UUID).
 	WithMinVer("v10.7.0").
 	WithWantDefault("'77777777-7777-7777-7777-777777777777'").
-	WithWant(typetest.Want{QueryKind: typetest.Is(kind.Text)})
+	WithKnownKindMismatch(kind.Text, "#1429")
 
 // mariadbUUIDv7Case is UUID_v7(), added in MariaDB 11.7, as the default of a
 // UUID column. Inspect and query kinds are as for mariadbUUIDCase.
@@ -48,7 +48,7 @@ var mariadbUUIDv7Case = typetest.NewExprCase("expr_uuid_v7", "UUID", "(UUID_v7()
 	"uuid", "uuid", kind.UUID).
 	WithMinVer("v11.7.0").
 	WithWantDefault("uuid_v7()").
-	WithWant(typetest.Want{QueryKind: typetest.Is(kind.Text)})
+	WithKnownKindMismatch(kind.Text, "#1429")
 
 // mariadbTimestamp6Config is the typetest configuration for
 // TestColumnTypes_TIMESTAMP6 on MariaDB.

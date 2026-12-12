@@ -32,8 +32,10 @@ For each column, on the server version under test, a run checks:
   (`Config.ImplicitChecks`, such as MariaDB's `json_valid` on a `JSON` column).
 - **The query result**, read through `sq`'s query pipeline (`libsq.QuerySQL`,
   as `sq sql` does), one query per column and then all columns in one query:
-  the kind of the result column, which can differ from the inspect kind, and
-  the Go type and value read back in each row. Every query orders by `row_id`,
+  the kind of the result column, which must be the inspect kind unless the
+  case records a known mismatch (see
+  [Inspect and query kinds](#inspect-and-query-kinds)), and the Go type and
+  value read back in each row. Every query orders by `row_id`,
   and `row_id` must read back 1, 2 and 3, so a value failure is about the
   value, not the row order. Where querying a column fails today, the expected
   error is checked instead.
@@ -42,6 +44,9 @@ For each column, on the server version under test, a run checks:
   expects (see [Type fields and the rebuild rule](#type-fields-and-the-rebuild-rule)).
 - **Declared defaults**: the value the database fills in for a column left out
   of the `INSERT`.
+- **The default round trip**, for a driver that sets `Config.DefaultRoundTrip`:
+  each reported `default_value` is DDL-ready, and declaring a column with it
+  reports it again (see [Declared defaults](#declared-defaults)).
 - **SQL literals**: the `ddl` subtest creates the tables again from the
   generated DDL's literals, on a session in an odd time zone, and checks that
   they read back the same as the bound inputs.
@@ -118,6 +123,29 @@ executing the query, before any row is scanned, nothing adds the name, and
 `UnnamedQueryErr` checks the text only, outside the query text. Say why on the
 case.
 
+### Inspect and query kinds
+
+A column's query result kind is expected to be its inspect kind, as
+[#1365](https://github.com/neilotoole/sq/issues/1365)'s spec requires (D8): a
+difference is a bug. Where one is known, record it with
+`WithKnownKindMismatch`, citing the issue that tracks it, and say what differs
+in a comment on the case:
+
+```go
+// candidate issue (#1388): MONEY is kind decimal in inspect, but its query result
+// kind is unknown, and its values come back as formatted text.
+typetest.NewCase("money", "MONEY", fixt.MoneyZ, fixt.Money, "money", "money", kind.Decimal).
+	WithKnownKindMismatch(kind.Unknown, "#1388").
+```
+
+Where only one variant differs, set `KindMismatch` in its `PerVariant`, with
+`typetest.KnownKindMismatch(kind.Text, "#1388")`. `Resolve` rejects a mismatch
+that doesn't cite one issue (`#1388`, or `owner/repo#123`), and one whose query
+kind is the inspect kind, so a mismatch that's fixed has its record removed.
+There's no other way to expect a different query kind, so every tolerated
+mismatch is listed with its issue, and a new one fails the test. Phase A of
+#1365 ships only with no new mismatch on any driver.
+
 ### Server versions and settings
 
 - `MinVer` excludes a case on servers that don't have the type, or can't create
@@ -163,7 +191,22 @@ parentheses around an expression), and `WithDefaultExpr` replaces it for one
 case. Every case states the `default_value` the driver reports for it, with
 `WithWantDefault`, written out even where the text follows a pattern, so a
 change in what the driver reports shows up as a changed expectation. Dump mode
-drafts them. A type that can't take a default leaves `Defaulted` out with
+drafts them.
+
+#1365's spec (D18) makes `default_value` DDL-ready: `DEFAULT` followed by it
+is valid in a column definition, and the column it creates reports the same
+`default_value`. A driver that sets `Config.DefaultRoundTrip` has that checked.
+After the other checks, `Run` creates one more table, declaring each Defaulted
+column as its type with `DEFAULT` and the `default_value` that column reports,
+and requires each to report the same `default_value` again, from both
+`TableMetadata` and `SourceMetadata`. A failure names the column and shows its
+declaration, the reported `default_value` and the one read back. Generated
+columns, which have no default, and Identity columns, whose default names a
+sequence created for their own table, aren't redeclared. The cases should
+cover the defaults D18 names: general expressions, `CURRENT_TIMESTAMP` or the
+engine's equivalent, and string literals that are empty, contain a quote, or
+contain a backslash. A driver whose `default_value` isn't DDL-ready yet leaves
+`DefaultRoundTrip` false; its phase A change turns it on. A type that can't take a default leaves `Defaulted` out with
 `WithVariants`; one that can't on older servers lists the variants to create
 there in its version override, for example
 `typetest.Override{Before: "v8.0.13", Variants: []typetest.Variant{typetest.NotNull, typetest.Nullable}}`.
@@ -266,7 +309,11 @@ form with `WithWantRebuiltColumnType`.
 A column whose type is outside the `type_params` vocabulary is exempt from the
 rebuild rule, and so is its `underlying_type`: the types #1365's spec lists in
 D7 (enums, arrays, composites and intervals), and free-form SQLite type names
-such as `WHATEVER(7, 2)`. Exempt it with `WithRebuildExempt`, giving the reason.
+such as `WHATEVER(7, 2)`. Exempt it with `WithRebuildExempt`, giving the reason,
+which must cite the issue that tracks the gap, such as
+`"interval fields have no type_params field (#681)"`; `Resolve` rejects a
+reason that cites none. The spec's out-of-scope types have theirs: intervals
+(#681), arrays (#545), composites (#609) and vectors (#1309).
 An exempt column isn't required to fail the rebuild: some such types rebuild
 anyway, such as a bare Postgres `interval`. A driver that doesn't report
 `type_params` yet leaves `Config.Rebuild` nil, and nothing is rebuilt.

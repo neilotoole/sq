@@ -125,7 +125,7 @@ var sl3TypeCases = []typetest.Case{
 	// candidate issue (#1388): JSON has no kind in inspect, but its query result kind
 	// is text.
 	typetest.NewCase("json", "JSON", fixt.JSONZ, fixt.JSON, "JSON", "JSON", kind.Unknown).
-		WithWant(typetest.Want{QueryKind: typetest.Is(kind.Text)}).
+		WithKnownKindMismatch(kind.Text, "#1388").
 		WithWantDefault("'{\"val\": 7}'"),
 
 	// A column declared with no type, and one with a type name SQLite doesn't
@@ -146,9 +146,11 @@ var sl3TypeCases = []typetest.Case{
 			BaseType: typetest.Is("text"), ColumnType: typetest.Is("text"), Kind: typetest.Is(kind.Text),
 		}}),
 	typetest.NewCase("widget", "WIDGET", fixt.IntZ, fixt.Text, "WIDGET", "WIDGET", kind.Unknown).
-		WithWant(typetest.Want{QueryKind: typetest.Is(kind.Int)}).
+		WithKnownKindMismatch(kind.Int, "#1388").
 		WithWantDefault("'seven'").
-		WithPerVariant(typetest.PerVariant{Defaulted: typetest.Want{QueryKind: typetest.Is(kind.Text)}}),
+		WithPerVariant(typetest.PerVariant{
+			Defaulted: typetest.Want{KindMismatch: typetest.KnownKindMismatch(kind.Text, "#1388")},
+		}),
 
 	// A value that doesn't match the declared type: SQLite stores the text
 	// "seven" in an INTEGER column as text, and querying the column then
