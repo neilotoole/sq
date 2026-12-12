@@ -421,8 +421,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   resolves the reference first, as the other commands do.
 - [#1740]: The `SQ_LOG_LEVEL` envar had no effect. A valid level, such as `debug`, was reported in
   the log as invalid, and the level from config was used instead. An invalid level set the level
-  to `info`, without reporting it. A valid level now applies, and an invalid one is reported, with
-  the level from config used instead.
+  to `info`, without reporting it. A valid level now applies, and an invalid one is reported in the
+  log, with the level from config used instead.
 
 ## [v0.56.1] - 2026-12-10
 

@@ -109,9 +109,9 @@ const redactMask = "xxxxx"
 //
 // If u holds an "@" (or "%40") outside its userinfo, is opaque, or has
 // no host name, RedactURL keeps only the scheme, as in "https://xxxxx",
-// and only if it's "http" or "https"; otherwise it returns "xxxxx". A password
-// holding "/", "?" or "#" ends the authority early, so its "@" lands in
-// the path, query or fragment, and the parser takes part of the
+// and only if it's "http" or "https"; otherwise it returns "xxxxx". A
+// password holding "/", "?" or "#" ends the authority early, so its "@"
+// lands in the path, query or fragment, and the parser takes part of the
 // password, or the username, for the host and port:
 // "https://alice:1234#pw@example.com" parses as host "alice", port
 // "1234". And a string that isn't a URL, such as "alice:pw@tcp(host)/db",
@@ -143,8 +143,9 @@ func RedactURLString(s string) string {
 }
 
 // RedactURLError masks the URL of err if err is a *url.Error, such as
-// net/http returns for a failed request, and returns err. That error
-// masks a password itself, but keeps the rest of the URL.
+// net/http returns for a failed request, and returns err. net/http
+// masks a password in that error's URL, but keeps the rest of it, and
+// url.Parse's error keeps the whole URL.
 //
 // It also masks the error's cause, whose text can quote a URL or other
 // input: a parse error quotes part of the URL, as in
@@ -252,7 +253,7 @@ var sensitiveHeaders = map[string]bool{
 // urlHeaders are header names whose values hold URLs, which are logged via
 // RedactURLString: a redirect's Location, for example, can be a presigned
 // URL (gh1561). A value that isn't a bare URL, such as a Link value
-// "<https://...>; rel=next", doesn't parse, and is logged as "xxxxx".
+// "<https://...>; rel=next", has no URL host, and is logged as "xxxxx".
 var urlHeaders = map[string]bool{
 	"Location":         true,
 	"Content-Location": true,

@@ -318,7 +318,9 @@ func (h *handler) handleHTTPResponse(buf *buffer, resps []*http.Response) {
 		// Dump a copy with masked headers: a header such as Set-Cookie or
 		// a redirect's Location can carry a credential (gh1561).
 		// The reason phrase in Status is the server's text, so it's
-		// dropped: DumpResponse then writes the standard one.
+		// dropped: DumpResponse then writes net/http's text for the code,
+		// such as "Not Found", or "status code 599" for a code it has no
+		// text for.
 		resp2 := *resp
 		resp2.Header = httpz.RedactHeader(resp.Header)
 		resp2.Trailer = httpz.RedactHeader(resp.Trailer)

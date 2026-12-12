@@ -195,6 +195,12 @@ func TestRequestLogValue(t *testing.T) {
 		require.Contains(t, s, "POST")
 		require.Contains(t, s, "url=https://example.com")
 		require.NotContains(t, s, "S3CRET")
+
+		// A password holding "/" puts part of the userinfo in req.Host.
+		req, err = http.NewRequest(http.MethodGet, "https://S3CRET:1/x@example.com/data.csv", nil)
+		require.NoError(t, err)
+		require.Equal(t, "S3CRET:1", req.Host, "precondition")
+		require.NotContains(t, httpz.RequestLogValue(req).String(), "S3CRET")
 	})
 
 	t.Run("nil_url", func(t *testing.T) {

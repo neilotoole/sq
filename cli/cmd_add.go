@@ -665,7 +665,7 @@ func driverTypeFromResolved(
 ) (drivertype.Type, error) {
 	fields, err := location.Parse(resolved)
 	if err != nil {
-		// Don't propagate err — it may contain the resolved DSN.
+		// Don't propagate err: it may contain the resolved DSN.
 		return drivertype.None, errz.New("could not parse resolved location")
 	}
 	if fields.DriverType != drivertype.None {

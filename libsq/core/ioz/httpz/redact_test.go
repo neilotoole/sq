@@ -3,6 +3,7 @@ package httpz_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -67,8 +68,9 @@ func TestRedactURL(t *testing.T) {
 	u, err := url.Parse("https://alice:" + secret + "@example.com/x.csv?sig=" + secret)
 	require.NoError(t, err)
 	resp := &http.Response{
-		Request: &http.Request{Method: http.MethodGet, URL: u},
-		Status:  "302 Found",
+		Request:    &http.Request{Method: http.MethodGet, URL: u},
+		Status:     "302 See https://example.com/p?sig=" + secret,
+		StatusCode: http.StatusFound,
 		Header: http.Header{
 			"Location":         []string{"https://example.com/y.csv?sig=" + secret},
 			"Content-Location": []string{"https://example.com/z.csv?sig=" + secret},
@@ -79,6 +81,7 @@ func TestRedactURL(t *testing.T) {
 	}
 	got := httpz.ResponseLogValue(resp).String()
 	require.NotContains(t, got, secret)
+	require.Contains(t, got, "status=302 Found")
 	require.Contains(t, got, "Location=https://example.com")
 	require.Equal(t, "https://example.com/y.csv?sig="+secret, resp.Header.Get("Location"),
 		"the response's own header must not change")
@@ -171,6 +174,15 @@ func TestRedactURLError(t *testing.T) {
 	var netErr interface{ Timeout() bool }
 	require.ErrorAs(t, err, &netErr)
 	require.True(t, netErr.Timeout())
+
+	// As with url.Error itself, only a timeout cause counts, not one that
+	// wraps a timeout.
+	wrapped := &url.Error{Op: "Get", URL: "https://example.com", Err: fmt.Errorf("x %q: %w", secret, cause)}
+	require.False(t, wrapped.Timeout(), "precondition")
+	err = httpz.RedactURLError(wrapped)
+	require.NotContains(t, err.Error(), secret)
+	require.False(t, wrapped.Timeout())
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 
 	// The masked cause doesn't unwrap to the original, so nothing that
 	// walks the chain, such as an error stack printer, formats its text.
