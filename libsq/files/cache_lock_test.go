@@ -656,4 +656,31 @@ func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
 	require.True(t, ioz.FileAccessible(newDB), "a new private dir is left alone")
 }
 
+// TestFiles_Close_prunesEmptyDirs verifies that closing Files prunes the empty
+// dirs in the cache dir, including when the cache dir holds a file, such as
+// the update-check.json that "sq version" writes there. A leaf with a cache
+// DB is left alone.
+func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
+	for _, topFile := range []bool{false, true} {
+		t.Run(tu.Name("top_file", topFile), func(t *testing.T) {
+			_, fs := newTestFiles(t)
+			sources := filepath.Join(fs.CacheDir(), "sources")
+			// The dir of the grp group, as left by "sq cache clear @grp/data".
+			emptyDir := filepath.Join(sources, "grp")
+			require.NoError(t, os.MkdirAll(emptyDir, 0o700))
+			leafDB := populateLeaf(t, filepath.Join(sources, "prod", "abcd1234"))
+
+			topFilePath := filepath.Join(fs.CacheDir(), "update-check.json")
+			if topFile {
+				require.NoError(t, os.WriteFile(topFilePath, []byte("{}"), 0o600))
+			}
+
+			require.NoError(t, fs.Close())
+			require.False(t, ioz.DirExists(emptyDir), "the empty dir is pruned")
+			require.True(t, ioz.FileAccessible(leafDB), "a leaf with a cache DB is left alone")
+			require.Equal(t, topFile, ioz.FileAccessible(topFilePath))
+		})
+	}
+}
+
 var _ io.Closer = (*files.Files)(nil)
