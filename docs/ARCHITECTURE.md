@@ -1132,13 +1132,14 @@ known to select it. A column of the joined table names its table (`planChunk.che
 column of a join such as `join(.film_actor, .actor_id)` is the exception: it's a column of both. In
 an `order_by`, a `group_by` or a `having`, the name can also be an alias of the chunk's projection,
 and it's an error if it could be more than one of a column of the subquery, an alias, and a column
-that a selector names with its table (`planChunk.joinNames`). A `group_by` name is never an
-aggregate's alias: a query can't group by an aggregate. So is an `order_by` name that the
-projection after it gives to another column (`planChunk.shadowedOrderSel`), and a name in a `where`
-that reads the chunk's projection as a subquery, if it's a column of the subquery that the chunk
-reads, and the projection gives that name to another column (`planChunk.checkJoinReader`). A
-column that the projection selects with the subquery's table, where the subquery kept the table's
-column under that name, is the same column. A selector that's a column of the subquery renders with
+that a selector names with its table (`planChunk.joinNames`), though a `group_by` name is never
+the alias of an aggregate or of `rownum()`, which a query can't group by. So is an `order_by` name
+that the projection after it gives to another column (`planChunk.shadowedOrderSel`), and a name in
+a `where` that reads the chunk's projection as a subquery, if it's a column of the subquery that
+the chunk reads, and the projection gives that name to another column
+(`planChunk.checkJoinReader`). A column that the projection selects with the subquery's table is
+the same column, where the subquery reads one table and kept the table's column under that name
+(`planChunk.selectsOwn`). A selector that's a column of the subquery renders with
 the subquery's alias, so that the database doesn't find the name in the joined table too. Such a
 chunk also needs a projection if a later chunk reads it: a subquery that selects every column of a
 join can hold two columns of one name.
@@ -1217,8 +1218,11 @@ as it is without them (`planChunk.replacedBy`, `planChunk.dropProjectionsAfterRa
 aggregates, numbers the rows, or refers to an alias that the projection before it gives reads that
 projection's rows instead. A later projection replaces the two only if it refers to none of the
 aliases that the first of them gives (`planChunk.replacesAll`). In a `SELECT` that joins, the name
-of a column that a projection selects with its table, as in `.actor.first_name`, isn't such an
-alias: a `.first_name` after it replaces it, as it does without the row range.
+of a column that a projection selects with its table, as in `.c.first_name`, counts as its alias
+if the next projection reads no column that it doesn't select: a `.first_name` after it reads its
+rows, and so the customer's column, whichever columns of that name the range's rows have. A
+`SELECT` that has no `unique` or row range of its own renders only its last projection, as a query
+with no subquery does, so `.[2:5] | count | count` counts the range's rows once.
 Likewise, an `order_by` that follows a projection can sort on a name that only that projection
 gives its meaning (`planChunk.projBinds`): an alias, or a column that the projection selects with
 its table, where the subquery could hold another column under that name. A later projection can't

@@ -5009,27 +5009,6 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkColValue(1, "PENELOPE")},
 		},
 		{
-			// The last projection names a column that the one before it selects
-			// with its table, and replaces that projection, as it does without
-			// the row range. Both tables have the actor_id that the replaced
-			// projection selects without a table.
-			name:         "join-range-projection-with-col-of-both-projection-of-table-col",
-			in:           `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .fa.film_id) | .[0:4] | .actor.first_name, .actor_id | .first_name`,
-			wantRecCount: 4,
-			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "PENELOPE")},
-		},
-		{
-			// The same, where both tables have the last_name that the replaced
-			// projection selects without a table.
-			name:         "join-range-projection-with-col-of-both-projection-of-key",
-			in:           `@sakila | .actor | join(.customer:c, .actor.actor_id == .c.customer_id) | order_by(.actor.actor_id) | .[0:4] | .actor.actor_id, .last_name | .actor_id`,
-			wantRecCount: 4,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"),
-				assertSinkCellString(2, 0, "3"), assertSinkCellString(3, 0, "4"),
-			},
-		},
-		{
 			// The second projection reads the first one's rows, and the third
 			// replaces it: the query is the one without the second, in which the
 			// third replaces the first.
@@ -5073,6 +5052,85 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The projections before the row range, of which the second reads
+			// the first one's alias, have nothing to do with the ones after
+			// it: the last projection replaces the one before it, and reads
+			// the range's actor_id.
+			name:         "join-alias-chain-range-projection-projection-of-chain-alias",
+			in:           `@sakila | .actor:a | join(.customer:c, .a.actor_id == .c.customer_id) | .a.actor_id:actor_id | .actor_id | .a.actor_id, .a.first_name, .c.first_name | order_by(.a.actor_id) | .[2:5] | .c.first_name | .actor_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "3"), assertSinkCellString(1, 0, "4"), assertSinkCellString(2, 0, "5"),
+			},
+		},
+		{
+			// The last projection names the column that the one before it
+			// selects with its table, and reads that projection's rows: the
+			// customer's first_name, though the range's rows have the actor's
+			// under that name.
+			name:         "join-alias-chain-range-projection-with-table-projection",
+			in:           `@sakila | .actor:a | join(.customer:c, .a.actor_id == .c.customer_id) | .a.first_name:first_name | .first_name | .a.actor_id, .a.first_name, .c.first_name | order_by(.a.actor_id) | .[2:5] | .c.first_name | .first_name`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "LINDA"), assertSinkCellString(1, 0, "BARBARA"), assertSinkCellString(2, 0, "ELIZABETH"),
+			},
+		},
+		{
+			// The same, without the projections that are replaced before the
+			// row range.
+			name:         "join-projection-range-projection-with-table-projection",
+			in:           `@sakila | .actor | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.first_name, .c.first_name, .actor.actor_id | order_by(.actor.actor_id) | .[0:4] | .c.first_name | .first_name`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "MARY"), assertSinkCellString(1, 0, "PATRICIA"),
+				assertSinkCellString(2, 0, "LINDA"), assertSinkCellString(3, 0, "BARBARA"),
+			},
+		},
+		{
+			// The same, in a join after a unique, where a first_name without
+			// a table is the unique's column.
+			name:         "unique-join-range-projection-with-joined-table-projection",
+			in:           `@sakila | .actor | .actor_id, .first_name, .last_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | order_by(.actor.actor_id) | .[0:4] | .c.first_name | .first_name`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "MARY"), assertSinkCellString(1, 0, "PATRICIA"),
+				assertSinkCellString(2, 0, "LINDA"), assertSinkCellString(3, 0, "BARBARA"),
+			},
+		},
+		{
+			// The second projection replaces the first, so the third doesn't
+			// read the first one's alias: it replaces both, and reads the
+			// table's last_name. The order_by sorts on the table's actor_id.
+			name:         "range-aliased-projection-projection-projection-of-col-as-sort-col",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[2:5] | .first_name:last_name | .actor_id | .last_name:actor_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "CHASE"), assertSinkCellString(1, 0, "DAVIS"), assertSinkCellString(2, 0, "LOLLOBRIGIDA"),
+			},
+		},
+		{
+			// The subquery joins two tables, and holds the customer's
+			// customer_id as j: the projection's customer_id is that column,
+			// and not the subquery's customer_id, the payment's.
+			name:            "join-unique-join-projection-where-col-of-both",
+			in:              `@sakila | .payment | join(.customer:c, .payment.staff_id == .c.customer_id) | .payment.payment_id, .payment.customer_id, .c.customer_id:j, .payment.staff_id | unique | join(.staff:s, .staff_id == .s.staff_id) | .c.customer_id, .payment_id | where(.customer_id == 2) | count`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
+		},
+		{
+			// The projection selects the subquery's actor_id with its table,
+			// under its own name: the where's actor_id is that column.
+			name:         "unique-join-left-table-self-alias-projection-where",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.actor_id:actor_id | order_by(.actor.actor_id) | where(.actor_id > 198)`,
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "199"), assertSinkCellString(1, 0, "200")},
+		},
+		{
+			// rownum() can't be a group key, so first_name isn't its alias.
+			name:            "unique-join-group-by-rownum-alias",
+			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer:c, .staff_id == .c.customer_id) | group_by(.first_name) | rownum():first_name, count:n | order_by(.n-)`,
+			wantErrContains: "column {.first_name} doesn't name its table, in a join after unique or a row range",
+		},
+		{
 			// A projection that reads an alias of the projection before it
 			// reads that projection's rows, which don't have last_name.
 			name:            "range-aliased-projection-projection-of-alias-and-other-col",
@@ -5099,8 +5157,7 @@ func TestQuery_subquery(t *testing.T) {
 		},
 		{
 			// The same, where the last projection reads only that column: it
-			// replaces that projection too, and reads the range's rows, which the
-			// first projection gave that column.
+			// reads the rows of the projection before it.
 			name:         "unique-join-range-projection-with-table-projection-same-col",
 			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor:fa, .actor_id) | .actor.first_name, .fa.film_id, .actor.actor_id | order_by(.actor.actor_id, .fa.film_id) | .[0:3] | .fa.film_id | .film_id`,
 			wantRecCount: 3,
