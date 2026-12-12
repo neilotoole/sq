@@ -716,13 +716,6 @@ func enableCompletionLog(ctx context.Context) context.Context {
 func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
 	t.Parallel()
 
-	th := testh.New(t)
-	tr := testrun.New(th.Context, t, nil)
-	setCompletionTimeout(t, tr)
-	// SL3 is the active source. It offers no catalog, so the case fails if
-	// the query is ignored.
-	tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
-
 	testCases := []struct {
 		name string
 		args []string
@@ -735,7 +728,16 @@ func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := append(tc.args, "--"+flag.ActiveSchema, "sak")
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			setCompletionTimeout(t, tr)
+			// SL3 is the active source. It offers no catalog, so the case
+			// fails if the query is ignored.
+			tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
+
+			args := append(slices.Clone(tc.args), "--"+flag.ActiveSchema, "sak")
 			got := testComplete(t, tr, args...)
 			require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
 				cobra.ShellCompDirectiveNoSpace, got.result)
