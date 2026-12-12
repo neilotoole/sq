@@ -19,20 +19,22 @@ connection options, and quirks.
 network. SQLite and DuckDB are embedded: the database engine is built into `sq`, and the database is
 usually a local file.
 
-| Driver                                 | Versions                        |
-| -------------------------------------- | ------------------------------- |
-| [Postgres](/docs/drivers/postgres)     | `18` - `10`, `9.6`              |
-| [MySQL](/docs/drivers/mysql)           | `9.7`, `8.4`, `5.7`, `5.6`      |
-| [MariaDB](/docs/drivers/mysql#mariadb) | `12`, `11.8`, `10.11`           |
-| [SQL Server](/docs/drivers/sqlserver)  | `2022`, `2019`, `2017`          |
-| [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8` |
-| [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c` |
-| [rqlite](/docs/drivers/rqlite)         | `10`                            |
-| [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)             |
-| [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)              |
+| Driver                                 | Versions                          |
+| -------------------------------------- | --------------------------------- |
+| [Postgres](/docs/drivers/postgres)     | `18` - `10`, `9.6`                |
+| [MySQL](/docs/drivers/mysql)           | `9.7`, `8.4`, `5.7`, `5.6`        |
+| [MariaDB](/docs/drivers/mysql#mariadb) | `12`, `11.8`, `10.11`             |
+| [SQL Server](/docs/drivers/sqlserver)  | `2022`, `2019`, `2017`            |
+| [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8`   |
+| [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c`   |
+| [Databricks](/docs/drivers/databricks) | Databricks SQL `2026.48` (hosted) |
+| [rqlite](/docs/drivers/rqlite)         | `10`                              |
+| [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)               |
+| [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)                |
 
 For a database server, the versions are the ones CI runs the driver's test suite against, using
-the [`sakiladb`](https://github.com/sakiladb) images. Other versions may work, but aren't tested.
+the [`sakiladb`](https://github.com/sakiladb) images. Databricks is hosted, so CI runs against a
+serverless SQL warehouse instead. Other versions may work, but aren't tested.
 A version given as a major release only, such as PostgreSQL 18, is tested at the newest release
 in that series when its test image was built.
 
@@ -66,6 +68,7 @@ _Catalog_ is what the database has at the level above schema, and _Switch catalo
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | [Postgres](/docs/drivers/postgres)                                                | `public`                                                                        | Database                                                                                                                      | Yes             |
 | [SQL Server](/docs/drivers/sqlserver)                                             | `dbo`                                                                           | Database                                                                                                                      | Yes             |
+| [Databricks](/docs/drivers/databricks)                                            | `default`                                                                       | [Unity Catalog](https://docs.databricks.com/aws/en/data-governance/unity-catalog/) catalog                                    | Yes             |
 | [DuckDB](/docs/drivers/duckdb)                                                    | `main`                                                                          | Database (the file, or `memory`)                                                                                              | No              |
 | [Oracle](/docs/drivers/oracle)                                                    | Connected user                                                                  | Pluggable database ([details](/docs/drivers/oracle#schema-and-catalog))                                                       | No              |
 | [ClickHouse](/docs/drivers/clickhouse)                                            | The database named in the location, else the user's default (usually `default`) | Same as schema: a database                                                                                                    | N/A             |

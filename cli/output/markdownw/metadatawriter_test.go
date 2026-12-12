@@ -804,3 +804,34 @@ func TestMetadataWriter_inlineSyntaxEscaped(t *testing.T) {
 	require.Contains(t, out, "\n_!\\[i\\](u) \\`c\\` \\\\_\n", "table comment")
 	require.Contains(t, out, "| `ck` | (\\[amount\\]&gt;(0)) |\n", "check clause")
 }
+
+// TestMarkdown_UnknownRowCount checks that a row count of -1, which means
+// unknown, omits the row-count phrase from the table summary, while a known
+// zero is still shown.
+func TestMarkdown_UnknownRowCount(t *testing.T) {
+	var size int64 = 2048
+	tbl := &metadata.Table{
+		Name: "t", TableType: "table", RowCount: -1,
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "int"}},
+	}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.TableMetadata(tbl))
+	out := buf.String()
+	require.NotContains(t, out, "rows")
+	require.NotContains(t, out, "-1")
+	require.Contains(t, out, "\ntable\n")
+
+	buf.Reset()
+	tbl.Size = &size
+	require.NoError(t, w.TableMetadata(tbl))
+	out = buf.String()
+	require.NotContains(t, out, "rows")
+	require.Contains(t, out, "\ntable · 2.0KB\n")
+
+	buf.Reset()
+	tbl.Size, tbl.RowCount = nil, 0
+	require.NoError(t, w.TableMetadata(tbl))
+	require.Contains(t, buf.String(), "table · 0 rows")
+}

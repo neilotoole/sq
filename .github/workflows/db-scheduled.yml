@@ -36,3 +36,13 @@ jobs:
     # Reusable workflows get no secrets unless the caller passes them.
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # Databricks is hosted, not a sakiladb container, so it is not in the matrix
+  # above. Its own workflow also runs nightly; the weekly call keeps it on the
+  # same Monday cadence as the other engines. A mode=all dispatch does not call
+  # it; db-databricks.yml has its own workflow_dispatch.
+  databricks:
+    if: github.event.schedule == '0 5 * * 1'
+    uses: ./.github/workflows/db-databricks.yml
+    secrets:
+      SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}

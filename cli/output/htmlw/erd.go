@@ -183,7 +183,11 @@ func (w *metadataWriter) writeTableHeading(buf *bytes.Buffer, tbl *metadata.Tabl
 	if typ == "" {
 		typ = "table"
 	}
-	summary := fmt.Sprintf("%s · %s rows", typ, strconv.FormatInt(tbl.RowCount, 10))
+	summary := typ
+	if tbl.RowCount >= 0 {
+		// A count of -1 is unknown, and is omitted.
+		summary += " · " + strconv.FormatInt(tbl.RowCount, 10) + " rows"
+	}
 	if tbl.Size != nil {
 		summary += " · " + stringz.ByteSized(*tbl.Size, 1, "")
 	}

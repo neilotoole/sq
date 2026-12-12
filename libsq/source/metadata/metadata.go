@@ -237,7 +237,11 @@ type Table struct { //nolint:govet // field alignment
 	// comparable across engines. Empty for tables.
 	ViewDefinition string `json:"view_definition,omitempty" yaml:"view_definition,omitempty"`
 
-	// RowCount is the number of rows in the table.
+	// RowCount is the number of rows in the table. A value of -1 means
+	// the count is unknown: the driver didn't count the rows, for example
+	// because counting them would be too costly, or the count failed. The
+	// text table output shows an unknown count as an empty cell, the
+	// Markdown and HTML summaries omit it, and JSON and YAML output -1.
 	RowCount int64 `json:"row_count" yaml:"row_count"`
 
 	// Size is the physical size of the table in bytes. For a view, this

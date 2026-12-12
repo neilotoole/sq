@@ -136,8 +136,8 @@ func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table 
 
 // tableNameListed reports whether names, the table names of a source of driver
 // type typ, include table, matched the way a query against the source
-// resolves it. On SQLite, rqlite and DuckDB, the match ignores ASCII case (see
-// [foldsTableNameCase]). sq's Oracle driver uppercases a table name in a
+// resolves it. On SQLite, rqlite, DuckDB and Databricks, the match ignores
+// ASCII case (see [foldsTableNameCase]). sq's Oracle driver uppercases a table name in a
 // query, so "actor" queries ACTOR, and the match is against the uppercased
 // name. Elsewhere, the name must match exactly.
 func tableNameListed(typ drivertype.Type, names []string, table string) bool {
@@ -155,7 +155,9 @@ func tableNameListed(typ drivertype.Type, names []string, table string) bool {
 // table name ignoring ASCII case, even when the name is quoted. SQLite, rqlite
 // and DuckDB do, so "broken" names a listed view "Broken", and a table diff
 // matches the name against the source's table names ignoring ASCII case (see
-// [equalFoldASCII]).
+// [equalFoldASCII]). Databricks does too: Unity Catalog stores table names in
+// lower case, and resolves a quoted name ignoring case, so "ACTOR" names the
+// listed table "actor".
 //
 // Other engines resolve a quoted name exactly (Postgres, Oracle, ClickHouse),
 // or depend on server configuration (MySQL, SQL Server), so the name must
@@ -165,7 +167,7 @@ func tableNameListed(typ drivertype.Type, names []string, table string) bool {
 // matched is the uppercased name that sq queries: see [tableNameListed].
 func foldsTableNameCase(typ drivertype.Type) bool {
 	switch typ { //nolint:exhaustive
-	case drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB:
+	case drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Databricks:
 		return true
 	default:
 		return false

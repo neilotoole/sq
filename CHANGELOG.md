@@ -37,9 +37,27 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1701]: [`sq inspect`](https://sq.io/docs/inspect) accepts `--ingest.driver`, which sets the
   format of data piped on stdin when `sq` can't detect it, or detects the wrong format. The query
   command and [`sq sql`](https://sq.io/docs/cmd/sql) already had this flag.
+- 🐥 [#698]: New [driver](https://sq.io/docs/drivers/databricks) for
+  [Databricks SQL](https://www.databricks.com/product/databricks-sql) warehouses. The driver is in
+  beta. You can query, join, inspect, diff and export Databricks data,
+  [`--insert`](https://sq.io/docs/output#insert) into a Databricks table, and use
+  [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy), `truncate` and `drop` on one.
+  [`sq sql`](https://sq.io/docs/cmd/sql) runs any statement. Databricks has no transactions for
+  `sq` to use, so a failed `--insert` keeps the rows written before the failure, and the error says
+  how many. Writes into `ARRAY`, `MAP`, `STRUCT`, `VARIANT`, `GEOMETRY` and `GEOGRAPHY` columns
+  aren't supported. It connects with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) also accepts a
+  warehouse's connection details as Databricks shows them: the Go driver's DSN, or a JDBC URL.
 
 ### Changed
 
+- [#698]: A failed `--insert` into ClickHouse or rqlite, which have no real transactions, now says
+  how many rows were written before the failure, as
+  `insert into <table>: N rows written: <cause>`. Neither database rolls those rows back, and the
+  error didn't mention them before. When `sq` can't tell whether the server wrote the failed batch,
+  its rows are reported as `in an unconfirmed batch`: on rqlite always, and on ClickHouse when the
+  send fails without an error from the server. When the
+  `--insert` created the destination table, the error also says that the table may have been
+  created by this command.
 - ☢️ [#1701]: In an SLQ join, a table without a handle, such as `.film_actor` in
   `@sakila_pg.actor | join(.film_actor, .actor_id)`, now comes from the source of the leftmost
   table, as [documented](https://sq.io/docs/query#cross-source-joins). It came from the active
@@ -162,6 +180,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#698]: `sq add` without `--handle` failed with `unable to suggest a handle` for a location whose
+  password is a `${...}` placeholder, such as `postgres://alice:${env:PGPASS}@localhost/sakila`. It
+  now suggests a handle, as it does for a literal password.
 - [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error, such
   as `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so
   `sq` now rejects the flag with an error that names the source, such as
@@ -2366,6 +2387,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#444]: https://github.com/neilotoole/sq/issues/444
 [#660]: https://github.com/neilotoole/sq/issues/660
 [#692]: https://github.com/neilotoole/sq/issues/692
+[#698]: https://github.com/neilotoole/sq/issues/698
 [#699]: https://github.com/neilotoole/sq/issues/699
 [#716]: https://github.com/neilotoole/sq/issues/716
 [#717]: https://github.com/neilotoole/sq/issues/717

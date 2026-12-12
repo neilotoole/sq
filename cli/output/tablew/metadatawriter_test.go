@@ -2,6 +2,7 @@ package tablew
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -544,4 +545,80 @@ func TestPrintTablesVerbose_GoldenLayout(t *testing.T) {
 	// the INDEXES cell, and once bare in the UNIQUE CONSTRAINTS cell.
 	require.GreaterOrEqual(t, strings.Count(emailRow, "demo_email_key"), 2,
 		"the UC name must appear in both the INDEXES (wrapped) and UNIQUE CONSTRAINTS (bare) cells")
+}
+
+// TestTableWriter_UnknownRowCount checks that a row count of -1, which means
+// unknown, renders as an empty ROWS cell in every table layout, while a known
+// zero still renders as "0".
+func TestTableWriter_UnknownRowCount(t *testing.T) {
+	newTables := func() []*metadata.Table {
+		return []*metadata.Table{
+			{
+				Name: "unk_tbl", TableType: "table", RowCount: -1,
+				Columns: []*metadata.Column{{Name: "a", ColumnType: "int", BaseType: "int"}},
+			},
+			{
+				Name: "zero_tbl", TableType: "table", RowCount: 0,
+				Columns: []*metadata.Column{{Name: "b", ColumnType: "int", BaseType: "int"}},
+			},
+			{Name: "empty_tbl", TableType: "table", RowCount: -1, Columns: []*metadata.Column{}},
+		}
+	}
+
+	// fieldsOf returns the whitespace-separated fields of the line of out
+	// that starts with name.
+	fieldsOf := func(t *testing.T, out, name string) []string {
+		t.Helper()
+		for line := range strings.SplitSeq(out, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && fields[0] == name {
+				return fields
+			}
+		}
+		require.Fail(t, "row not found", "%s not in output:\n%s", name, out)
+		return nil
+	}
+
+	for _, verbose := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verbose_%v", verbose), func(t *testing.T) {
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.Verbose = verbose
+
+			// Single-table inspect.
+			buf := &bytes.Buffer{}
+			require.NoError(t, NewMetadataWriter(buf, pr).TableMetadata(newTables()[0]))
+			got := fieldsOf(t, buf.String(), "unk_tbl")
+			require.NotContains(t, got, "-1")
+			// The ROWS cell is empty, so COLS follows TYPE.
+			if verbose {
+				require.Equal(t, []string{"unk_tbl", "table", "1", "a"}, got[:4])
+			} else {
+				require.Equal(t, []string{"unk_tbl", "table", "a"}, got)
+			}
+
+			// Source inspect.
+			buf.Reset()
+			src := &metadata.Source{
+				Handle: "@test", Driver: drivertype.SQLite, Name: "testdb", FQName: "testdb",
+				Location: "sqlite3:///tmp/testdb.db", TableCount: 3, Tables: newTables(),
+			}
+			require.NoError(t, NewMetadataWriter(buf, pr).SourceMetadata(src, true))
+			out := buf.String()
+
+			got = fieldsOf(t, out, "unk_tbl")
+			require.NotContains(t, got, "-1")
+			if verbose {
+				require.Equal(t, []string{"unk_tbl", "table", "1", "a"}, got[:4])
+			} else {
+				require.Equal(t, []string{"unk_tbl", "table", "a"}, got)
+			}
+
+			got = fieldsOf(t, out, "zero_tbl")
+			require.Equal(t, "0", got[2], "a known zero row count is shown")
+
+			got = fieldsOf(t, out, "empty_tbl")
+			require.NotContains(t, got, "-1")
+		})
+	}
 }
