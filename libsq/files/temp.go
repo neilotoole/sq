@@ -29,8 +29,9 @@ const tempLockName = "pid.lock"
 // remove it.
 const tempDirMinSweepAge = time.Minute
 
-// newTempDirAttempts is how many dirs newTempDir creates before it gives up,
-// when a sweep in another process takes the lock of each one first.
+// newTempDirAttempts is how many dirs newTempDir tries to lock, when a
+// sweep in another process takes the lock of each one first, before it goes
+// on with an unlocked dir.
 const newTempDirAttempts = 3
 
 // newTempDir creates a new, unique dir in parent for a Files instance, and
@@ -39,13 +40,19 @@ const newTempDirAttempts = 3
 // and without a lock file: sweepTempDirs never removes a dir that has no lock
 // file.
 func newTempDir(ctx context.Context, parent string) (dir string, lock lockfile.Lockfile, err error) {
+	log := lg.FromContext(ctx)
 	if err = ioz.RequireDir(parent); err != nil {
 		return "", "", err
 	}
 
+	mkdir := func() (string, error) {
+		d, errMk := os.MkdirTemp(parent, fmt.Sprintf("%s%d_*", tempDirPrefix, os.Getpid()))
+		return d, errz.Err(errMk)
+	}
+
 	for range newTempDirAttempts {
-		if dir, err = os.MkdirTemp(parent, fmt.Sprintf("%s%d_*", tempDirPrefix, os.Getpid())); err != nil {
-			return "", "", errz.Err(err)
+		if dir, err = mkdir(); err != nil {
+			return "", "", err
 		}
 
 		lockPath := filepath.Join(dir, tempLockName)
@@ -56,23 +63,30 @@ func newTempDir(ctx context.Context, parent string) (dir string, lock lockfile.L
 		case err == nil:
 			return dir, lock, nil
 		case errors.Is(err, lockfile.ErrBusy):
-			// A sweep in another process took the lock between MkdirTemp and
-			// Lock, which takes the sweep's age check failing, as when this
-			// process was suspended in between. The sweep is removing the
-			// dir: leave it to the sweep, and create another.
+			// A sweep in another process took the lock after Lock created
+			// the lock file, and before Lock locked it. That requires the
+			// sweep's age check to fail, as when this process was suspended
+			// for over a minute in between. The sweep is removing the dir:
+			// leave it to the sweep, and create another.
+			log.Warn("Temp dir is being swept: creating another", lga.Dir, dir, lga.Err, err)
 			continue
 		default:
 			// A failed Lock can leave the lock file behind, unlocked. Remove
 			// it, or else sweepTempDirs could remove the dir while it's in
 			// use.
-			lg.FromContext(ctx).Warn("Failed to lock temp dir: it won't be protected from sweeps",
-				lga.Dir, dir, lga.Err, err)
+			log.Warn("Failed to lock temp dir: it won't be protected from sweeps", lga.Dir, dir, lga.Err, err)
 			_ = os.Remove(lockPath)
 			return dir, "", nil
 		}
 	}
 
-	return "", "", errz.Wrapf(err, "lock temp dir in: %s", parent)
+	// Rather than fail over housekeeping, go on with a dir that has no lock
+	// file, which no sweep removes.
+	if dir, err = mkdir(); err != nil {
+		return "", "", err
+	}
+	log.Warn("Failed to lock temp dir: it won't be protected from sweeps", lga.Dir, dir)
+	return dir, "", nil
 }
 
 // removeTempDir removes fs's temp dir. It first empties the dir while still
@@ -88,17 +102,22 @@ func (fs *Files) removeTempDir() error {
 		}
 		fs.tempLock = ""
 	}
-	return errz.Wrap(removeUnlockedDir(fs.tempDir), "remove files temp dir")
+	return errz.Wrap(removeUnlockedDir(fs.tempDir, true), "remove files temp dir")
 }
 
-// removeUnlockedDir removes dir, a temp dir whose lock has been released. If
-// the removal fails, as on Windows while another program has a file in dir
-// open, it puts back an empty lock file, if dir still exists, so that a
-// later sweepTempDirs tries again. Without the lock file, sweepTempDirs
-// would never remove the dir.
-func removeUnlockedDir(dir string) error {
-	err := os.RemoveAll(dir)
-	if err == nil {
+// removeUnlockedDir removes dir, a temp dir whose lock has been released:
+// with its contents if all is true, and only if it's empty otherwise. If the
+// removal fails, as on Windows while another program has a file in dir open,
+// it puts back an empty lock file, if dir still exists, so that a later
+// sweepTempDirs tries again. Without the lock file, sweepTempDirs would
+// never remove the dir.
+func removeUnlockedDir(dir string, all bool) error {
+	remove := os.Remove
+	if all {
+		remove = os.RemoveAll
+	}
+	err := remove(dir)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if _, errStat := os.Lstat(dir); errStat == nil {
@@ -160,11 +179,15 @@ func (fs *Files) sweepTempDirs(ctx context.Context) {
 		}
 
 		// An error here is reported by removeUnlockedDir, which tries again.
+		// Once the lock is released, the dir is removed only if it's empty:
+		// if this sweep got in ahead of an owner that was suspended at
+		// startup (see newTempDir), the owner may have locked it again
+		// and gone on to use it.
 		_ = removeAllExcept(dir, tempLockName)
 		if err = lock.Unlock(); err != nil {
 			log.Debug("Sweep temp dir: unlock", lga.Path, dir, lga.Err, err)
 		}
-		if err = removeUnlockedDir(dir); err != nil {
+		if err = removeUnlockedDir(dir, false); err != nil {
 			log.Debug("Sweep temp dir: skipped", lga.Path, dir, lga.Err, err)
 			continue
 		}
