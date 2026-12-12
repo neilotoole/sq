@@ -4732,6 +4732,47 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.amount} is ambiguous, in a join after unique or a row range",
 		},
 		{
+			// The unique's rows have a customer_id, and the group_by names the
+			// customer table's: the order_by's customer_id could be either,
+			// though the projection selects neither.
+			name:            "unique-join-group-by-joined-table-col-order-by-bare-name",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer:c, .payment.staff_id == .c.customer_id) | group_by(.c.customer_id) | order_by(.customer_id) | count:n`,
+			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
+		},
+		{
+			// A column of the unique's rows is named in its exact case, as it is
+			// where no join follows the unique: AMOUNT could be a column of the
+			// joined table.
+			name:            "unique-join-bare-subquery-col-in-another-case",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer:c, .customer_id) | .AMOUNT, .c.first_name`,
+			wantErrContains: "column {.AMOUNT} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// An alias is named in its exact case too: FN isn't the alias fn, so
+			// it would have to be a column of the unique's rows.
+			name:            "unique-join-alias-order-by-alias-in-another-case",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer:c, .customer_id) | .payment_id, .c.first_name:fn | order_by(.FN-, .payment_id) | .[0:3]`,
+			wantErrContains: "column {.FN} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// fn is an alias of a projection that the next one replaced, so the
+			// order_by can't name it.
+			name:            "unique-join-replaced-alias-order-by-unknown-name",
+			in:              `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer:c, .customer_id) | .payment_id, .c.first_name:fn | .payment_id, .c.last_name:ln | order_by(.fn) | .[0:3]`,
+			wantErrContains: "column {.fn} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The alias amount names the unique's own amount column, so the
+			// order_by's amount is that column either way.
+			name:         "unique-join-self-alias-order-by-range",
+			in:           `@sakila | .payment | .payment_id, .customer_id, .amount | unique | join(.customer:c, .customer_id) | .amount:amount, .payment_id, .c.first_name | order_by(.amount-, .payment_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 1, "342"), assertSinkCellString(0, 2, "KAREN"),
+				assertSinkCellString(1, 1, "3146"), assertSinkCellString(2, 1, "5280"),
+			},
+		},
+		{
 			// film_id is a column of the joined table, which the selector has to
 			// name: the row range's rows have no such column.
 			name:            "range-join-bare-joined-col",
