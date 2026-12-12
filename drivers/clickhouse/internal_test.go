@@ -622,3 +622,184 @@ func TestParenListBreak(t *testing.T) {
 		})
 	}
 }
+
+// TestUnsortableType verifies the column types that unsortableType reports.
+// Each case was checked against ClickHouse 26.11 with "SELECT 1 FROM t ORDER BY
+// col": the unsortable types fail with code 44 (ILLEGAL_COLUMN), including when
+// they're nested in another type, and the others succeed.
+func TestUnsortableType(t *testing.T) {
+	testCases := []struct {
+		colType string
+		want    bool
+	}{
+		{colType: "UInt32", want: false},
+		{colType: "String", want: false},
+		{colType: "Nullable(Decimal(10, 2))", want: false},
+		{colType: "LowCardinality(Nullable(String))", want: false},
+		{colType: "Array(UInt8)", want: false},
+		{colType: "Tuple(UInt8, String)", want: false},
+		{colType: "Map(String, UInt8)", want: false},
+		{colType: "JSON", want: false},
+		{colType: "JSON(a UInt8)", want: false},
+		{colType: "SimpleAggregateFunction(sum, UInt64)", want: false},
+		{colType: "Enum8('a' = 1)", want: false},
+		{colType: "Enum8('Dynamic' = 1, 'Variant' = 2)", want: false},
+		{colType: "Point", want: false},
+		{colType: "UUID", want: false},
+		{colType: "Variant(String, UInt8)", want: true},
+		{colType: "Dynamic", want: true},
+		{colType: "AggregateFunction(sum, UInt64)", want: true},
+		{colType: "AggregateFunction(1, uniq, String)", want: true},
+		{colType: "QBit(Float32, 4)", want: true},
+		{colType: "Geometry", want: true},
+		{colType: "Array(Geometry)", want: true},
+		{colType: "Array(Variant(String, UInt8))", want: true},
+		{colType: "Array(Dynamic)", want: true},
+		{colType: "Tuple(UInt8, Dynamic)", want: true},
+		{colType: "Map(String, Dynamic)", want: true},
+		{colType: "JSON(a Dynamic)", want: true},
+		// A quoted Tuple field name isn't a type, and a quote inside it
+		// doesn't hide the types after it.
+		{colType: "Tuple(`Variant(x)` Int32)", want: false},
+		{colType: "Tuple(`a\\`b Dynamic` Int32)", want: false},
+		{colType: "Tuple(`it's` Int32, v Variant(String, UInt8))", want: true},
+		{colType: "Tuple(`a\\`b` Dynamic)", want: true},
+		{
+			colType: "Tuple(`it's` Int32, `Nullable(` Nullable(UInt32), `a\\`b` UInt8, `c\\\\d` UInt8, " +
+				"plain UInt8, v Variant(String, UInt8))",
+			want: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.colType, func(t *testing.T) {
+			require.Equal(t, tc.want, unsortableType(tc.colType))
+		})
+	}
+}
+
+// TestSortType verifies the type that sortType says each column type sorts
+// like: it drops the Nullable and LowCardinality wrappers, gives every integer
+// type one name and every floating-point type another, and keeps quoted text
+// as it is.
+func TestSortType(t *testing.T) {
+	testCases := []struct {
+		colType string
+		want    string
+	}{
+		{colType: "String", want: "String"},
+		{colType: "Nullable(String)", want: "String"},
+		{colType: "LowCardinality(String)", want: "String"},
+		{colType: "LowCardinality(Nullable(String))", want: "String"},
+		{colType: "UInt32", want: "Int"},
+		{colType: "Nullable(Int8)", want: "Int"},
+		{colType: "Float32", want: "Float"},
+		{colType: "Array(Nullable(UInt64))", want: "Array(Int)"},
+		{colType: "Map(LowCardinality(String), Nullable(Float64))", want: "Map(String, Float)"},
+		{colType: "Tuple(a Nullable(Int16), b String)", want: "Tuple(a Int, b String)"},
+		// A Decimal sorts by numeric value, whatever its precision and scale.
+		{colType: "Decimal(10, 2)", want: "Decimal"},
+		{colType: "Decimal(76, 20)", want: "Decimal"},
+		{colType: "Array(Nullable(Decimal(9, 2)))", want: "Array(Decimal)"},
+		// A date-and-time type sorts by point in time, whatever its
+		// precision and time zone.
+		{colType: "DateTime", want: "DateTime"},
+		{colType: "DateTime('Asia/Tokyo')", want: "DateTime"},
+		{colType: "DateTime64(3)", want: "DateTime"},
+		{colType: "DateTime64(3, 'UTC')", want: "DateTime"},
+		{colType: "Nullable(DateTime64(6, 'UTC'))", want: "DateTime"},
+		{colType: "Map(String, DateTime64(3, 'UTC'))", want: "Map(String, DateTime)"},
+		{colType: "Tuple(a DateTime64(3, 'UTC'), b UInt8)", want: "Tuple(a DateTime, b Int)"},
+		// A parenthesis in a quoted argument doesn't end the arguments.
+		{colType: "Tuple(a DateTime64(3, 'a)b'), b UInt8)", want: "Tuple(a DateTime, b Int)"},
+		{colType: "DateTime64(3, 'UTC'", want: "DateTime"},
+		{colType: "Date", want: "Date"},
+		{colType: "Date32", want: "Date"},
+		// A Tuple field named for one of the types has no arguments.
+		{colType: "Tuple(Decimal UInt8, DateTime String)", want: "Tuple(Decimal Int, DateTime String)"},
+		{colType: "UUID", want: "UUID"},
+		// Labels stay as they are, even one that names a wrapper or a type.
+		{colType: "Enum8('b' = 1, 'a' = 2)", want: "Enum8('b' = 1, 'a' = 2)"},
+		{colType: "Enum8('Nullable(' = 1, 'UInt8' = 2)", want: "Enum8('Nullable(' = 1, 'UInt8' = 2)"},
+		{colType: `Enum8('it\'s Nullable(' = 1)`, want: `Enum8('it\'s Nullable(' = 1)`},
+		{colType: "Nullable(Enum8('a' = 1))", want: "Enum8('a' = 1)"},
+		// A quoted Tuple field name stays as it is too, and a quote inside
+		// it doesn't hide the types after it.
+		{colType: "Tuple(`it's` Nullable(UInt32))", want: "Tuple(`it's` Int)"},
+		{
+			colType: "Tuple(`Nullable(` Nullable(UInt32), `a\\`b` UInt8, `c\\\\d` LowCardinality(String))",
+			want:    "Tuple(`Nullable(` Int, `a\\`b` Int, `c\\\\d` String)",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.colType, func(t *testing.T) {
+			require.Equal(t, tc.want, sortType(tc.colType))
+		})
+	}
+
+	sr := (&driveri{}).Dialect().StableRead
+	require.NotNil(t, sr.SortType)
+	require.Equal(t, "String", sr.SortType("Nullable(String)"))
+
+	require.NotEqual(t, sortType("Enum8('b' = 1, 'a' = 2)"), sortType("String"))
+	require.NotEqual(t, sortType("UUID"), sortType("String"))
+	require.NotEqual(t, sortType("Int64"), sortType("Float64"))
+	require.NotEqual(t, sortType("Int64"), sortType("Decimal(18, 0)"))
+	require.NotEqual(t, sortType("Date"), sortType("DateTime"))
+	// A FixedString pads its values, and a Time isn't a date.
+	require.NotEqual(t, sortType("FixedString(2)"), sortType("FixedString(3)"))
+	require.NotEqual(t, sortType("Time"), sortType("DateTime"))
+}
+
+func TestParenEnd(t *testing.T) {
+	testCases := []struct {
+		s    string
+		i    int
+		want int
+	}{
+		{s: "(3)", i: 0, want: 3},
+		{s: "DateTime64(3, 'UTC') x", i: 10, want: 20},
+		{s: "(a(b)c)d", i: 0, want: 7},
+		{s: "(a(b)c)d", i: 2, want: 5},
+		{s: "(')', `)`)x", i: 0, want: 10},
+		{s: `('\')')x`, i: 0, want: 7},
+		{s: "(3", i: 0, want: 2},
+		{s: "('3)", i: 0, want: 4},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.s, func(t *testing.T) {
+			require.Equal(t, tc.want, parenEnd(tc.s, tc.i))
+		})
+	}
+}
+
+// TestStoredOrder verifies that storedOrder returns the columns that give a
+// row's stored position for the engines of the MergeTree family, and for no
+// other engine. TestStableRead_StoredOrder checks the columns against
+// ClickHouse.
+func TestStoredOrder(t *testing.T) {
+	want := []string{"_part_index", "_part_offset"}
+	for _, engine := range []string{
+		"MergeTree", "ReplacingMergeTree", "SummingMergeTree", "AggregatingMergeTree",
+		"CollapsingMergeTree", "VersionedCollapsingMergeTree", "GraphiteMergeTree",
+		"CoalescingMergeTree", "ReplicatedMergeTree", "ReplicatedReplacingMergeTree",
+		"SharedMergeTree", "SharedReplacingMergeTree",
+	} {
+		require.Equal(t, want, storedOrder(engine), engine)
+	}
+
+	// A Merge table reads from other tables, and a view or a Distributed
+	// table over a MergeTree table isn't one itself.
+	for _, engine := range []string{
+		"", "Merge", "Memory", "Log", "TinyLog", "StripeLog", "View", "MaterializedView",
+		"Distributed", "Buffer", "Dictionary",
+	} {
+		require.Nil(t, storedOrder(engine), engine)
+	}
+
+	sr := (&driveri{}).Dialect().StableRead
+	require.NotNil(t, sr.StoredOrder)
+	require.Equal(t, want, sr.StoredOrder("MergeTree"))
+}

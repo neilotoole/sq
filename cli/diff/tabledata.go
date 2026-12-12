@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/neilotoole/tailbuf"
 
@@ -22,8 +23,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 // differsForAllTableData returns a slice containing a *diffdoc.Differ for the
@@ -246,15 +249,93 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// PK-ordered, and collation aligns rows by key. Otherwise pkColNames is nil
 	// and we fall back to the legacy positional alignment.
 	var pkColNames []string
-	if r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2); mdErr == nil {
-		if names, ok := pkMergeKey(r1.Meta, r2.Meta); ok {
+	var md1, md2 *metadata.Table
+	r1, r2, mdErr := cfg.Run.MDCache.TableMetaPair(ctx, td1, td2)
+	if mdErr == nil {
+		md1, md2 = r1.Meta, r2.Meta
+		if names, ok := pkMergeKey(md1, md2); ok {
 			pkColNames = names
 		}
 	} else {
 		// Metadata fetch failed; fall back to positional alignment rather than
-		// failing the whole diff. The bare query path is unaffected.
+		// failing the whole diff. A side whose stable read needs the metadata
+		// is handled below.
 		log.Warn("Diff: could not fetch table metadata; using positional alignment",
 			lga.Err, mdErr)
+	}
+
+	// Positional alignment pairs the rows in the order each query returns
+	// them, so each side reads its table in an order that repeats from one
+	// read to the next, as its database's dialect.StableRead describes: some
+	// databases otherwise return the rows in a different order each time. The
+	// key-aware path is already ordered by the key. See sq#1598.
+	//
+	// If the database rejects the ORDER BY of a stable read, such as when the
+	// sort exceeds a server limit, the diff fails. Reading the table unordered
+	// instead could pair unrelated rows, and report differences between
+	// identical tables. For the same reason, a side whose read would be sorted,
+	// but that has no metadata or no result columns to give the order, fails
+	// if its table has any rows (see unsortedReadErr and sortedColumns).
+	query1, query2 := dataQuery(td1, pkColNames), dataQuery(td2, pkColNames)
+	var sorted1, sorted2, sameOrder bool
+	var txStmts1, txStmts2 []string
+	var unsortedErr1, unsortedErr2 error
+
+	// Each query gets its own QueryContext: the query pipeline appends to the
+	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
+	// so sharing one between two concurrent queries is a data race.
+	newQC := func(txStmts []string) *libsq.QueryContext {
+		qc := run.NewQueryContext(cfg.Run, nil)
+		// diff only reads source data; open the source grips read-only so the
+		// pipeline's opens don't take a write lock (e.g. on DuckDB files).
+		qc.AccessMode = driver.ModeReadOnly
+		qc.TxStmts = txStmts
+		return qc
+	}
+
+	if pkColNames == nil {
+		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
+		var mdErr1, mdErr2 error
+		if mdErr != nil {
+			// The pair's error doesn't say which side's fetch failed, so get
+			// each sorted side's metadata on its own. The cache returns a
+			// fetch that succeeded, and the first fetch that failed, with its
+			// error; it repeats only the other side's fetch, if that failed
+			// too, such as when the first failure canceled it. A side that
+			// isn't sorted doesn't need its metadata.
+			tableMeta := func(td source.Table) (*metadata.Table, error) {
+				r, err := cfg.Run.MDCache.TableMeta(ctx, td)
+				return r.Meta, err
+			}
+			if sr1.OrderByColumns {
+				md1, mdErr1 = tableMeta(td1)
+			}
+			if sr2.OrderByColumns {
+				md2, mdErr2 = tableMeta(td2)
+			}
+		}
+		unsortedErr1 = unsortedReadErr(td1, sr1, md1, mdErr1)
+		unsortedErr2 = unsortedReadErr(td2, sr2, md2, mdErr2)
+
+		// A sorted read is ordered by the columns that it returns, which only
+		// the database can tell: see resultColumns.
+		var names1, names2 []string
+		if sr1.OrderByColumns && md1 != nil {
+			names1, unsortedErr1 = sortedColumns(ctx, newQC(nil), td1)
+		}
+		if sr2.OrderByColumns && md2 != nil {
+			names2, unsortedErr2 = sortedColumns(ctx, newQC(nil), td2)
+		}
+
+		var terms1, terms2 []orderTerm
+		terms1, terms2, sameOrder = stableOrders(md1, md2, names1, names2, sr1, sr2)
+		if len(terms1) > 0 {
+			query1, sorted1 = orderedDataQuery(td1, terms1), true
+		}
+		if len(terms2) > 0 {
+			query2, sorted2 = orderedDataQuery(td2, terms2), true
+		}
+		txStmts1, txStmts2 = sr1.TxStmts, sr2.TxStmts
 	}
 
 	bar := progress.FromContext(ctx).NewUnitCounter(
@@ -289,17 +370,6 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// Now we'll start two goroutines to execute the DB queries. The resulting
 	// records from the DB queries will be sent to each dbResults.recCh.
 
-	// Each query gets its own QueryContext: the query pipeline appends to the
-	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
-	// so sharing one between the two concurrent queries is a data race.
-	newQC := func() *libsq.QueryContext {
-		qc := run.NewQueryContext(cfg.Run, nil)
-		// diff only reads source data; open the source grips read-only so the
-		// pipeline's opens don't take a write lock (e.g. on DuckDB files).
-		qc.AccessMode = driver.ModeReadOnly
-		return qc
-	}
-
 	// We give the DB query goroutines their own context, dbCtx. This is so that
 	// we can explicitly stop the queries using dbCancel(errz.ErrStop) if we reach
 	// the diff stop-after limit.
@@ -317,8 +387,18 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// be reported, and the query cancels the diff at once. Otherwise, while the
 	// collation is blocked handing a pair to the exec goroutine, as when the hunk
 	// writer is slow, the error would wait for it.
-	query := func(td source.Table, rs *dbResults, side *sideListing) {
-		err := libsq.ExecSLQ(dbCtx, newQC(), dataQuery(td, pkColNames), rs)
+	//
+	// If unsortedErr isn't nil, the read has no order, and fails with
+	// unsortedErr if td has a row: see readUnsorted.
+	query := func(td source.Table, q string, sorted bool, txStmts []string, unsortedErr error,
+		rs *dbResults, side *sideListing,
+	) {
+		var err error
+		if unsortedErr != nil {
+			err = readUnsorted(dbCtx, newQC(txStmts), q, td, unsortedErr, rs)
+		} else {
+			err = execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
+		}
 		switch {
 		case err == nil:
 		case notFoundAbsent(ctx, err, td, side):
@@ -359,8 +439,8 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 	}
 
-	wg.Go(func() { query(td1, rs1, listed.left) })
-	wg.Go(func() { query(td2, rs2, listed.right) })
+	wg.Go(func() { query(td1, query1, sorted1, txStmts1, unsortedErr1, rs1, listed.left) })
+	wg.Go(func() { query(td2, query2, sorted2, txStmts2, unsortedErr2, rs2, listed.right) })
 
 	// At this point, both of our DB query goroutines have kicked off. This next
 	// goroutine collates the records from rs1 and rs2 into record.Pair instances,
@@ -401,6 +481,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			td1:        td1,
 			td2:        td2,
 			pkColNames: pkColNames,
+			sorted:     sameOrder,
 			cancelFn:   cancelFn,
 			recMetaFn: func() (meta1, meta2 record.Meta) {
 				return rs1.recMeta, rs2.recMeta
@@ -865,10 +946,26 @@ type recordDiffer struct {
 	// to positional (ordinal) alignment because no usable integer PK was found.
 	pkColNames []string
 
+	// sorted is true if both tables were read sorted by every column the diff
+	// compares, each sorted the same way in both (see stableOrders), so that
+	// two tables that store the same rows in a different order line up. It
+	// picks the positional note.
+	sorted bool
+
 	// hadDiffs is set to true by exec the first time a differing hunk is
 	// created. execAndSeal uses it to decide whether to emit the positional
 	// fallback note.
 	hadDiffs bool
+
+	// rows1 and rows2 are set to true by exec when it gets a record of td1 or
+	// td2. execAndSeal omits the positional fallback note if either is false.
+	rows1, rows2 bool
+}
+
+// sawRecords sets rd.rows1 and rd.rows2 for the records of rp.
+func (rd *recordDiffer) sawRecords(rp record.Pair) {
+	rd.rows1 = rd.rows1 || rp.Rec1() != nil
+	rd.rows2 = rd.rows2 || rp.Rec2() != nil
 }
 
 // exec compares the record pairs from recPairsCh, writing the diff results to
@@ -917,6 +1014,7 @@ LOOP:
 
 		// We've got a record pair. We add it to the tailbuf.
 		tb.Write(rp)
+		rd.sawRecords(rp)
 
 		if rp.Equal() {
 			// The record pair is equal, so we loop until we find a differing pair.
@@ -991,6 +1089,7 @@ LOOP:
 
 			row++
 			tb.Write(rp)
+			rd.sawRecords(rp)
 			hunkPairs = append(hunkPairs, rp)
 			if rp.Equal() {
 				// Yay, we've found another matching record pair for our sequence.
@@ -1120,12 +1219,19 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	}
 
 	// If there were differences and no usable primary key was found, note that
-	// rows were aligned by position (inserts/deletes may cascade in the output).
-	// If one side's table doesn't exist, every row is one-sided and nothing can
-	// cascade, so the note is omitted.
-	if rd.pkColNames == nil && rd.hadDiffs && !notExist1 && !notExist2 {
+	// rows were aligned by position: an inserted or deleted row puts the rows
+	// after it out of step, and, unless both tables were sorted by every
+	// column the diff compares (rd.sorted), the same rows in a different order
+	// don't line up. If one side has no rows, as when its table doesn't exist,
+	// every row is one-sided and nothing can be out of step, so the note is
+	// omitted.
+	if rd.pkColNames == nil && rd.hadDiffs && rd.rows1 && rd.rows2 {
 		if h, hErr := doc.NewHunk(0); hErr == nil {
-			_, _ = io.WriteString(h, "… (no usable primary key; rows aligned by position — inserts/deletes may cascade)\n")
+			note := positionalNote
+			if rd.sorted {
+				note = positionalNoteSorted
+			}
+			_, _ = io.WriteString(h, note)
 			h.Seal(nil, nil)
 		}
 	}
@@ -1139,6 +1245,227 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 	}
 	doc.Seal(err)
 }
+
+// execDataQuery executes query, one side of a table-data diff of table td,
+// sending its records to rs. If sorted is true, query orders the read of td
+// for a stable order (see stableRead), and an error is wrapped to say so: the
+// user didn't write that ORDER BY, and the database's error, such as a sort
+// that exceeds a server limit, may not name the table.
+func execDataQuery(ctx context.Context, qc *libsq.QueryContext, query string, sorted bool,
+	td source.Table, rs *dbResults,
+) error {
+	err := libsq.ExecSLQ(ctx, qc, query, rs)
+	if err == nil || !sorted || errors.Is(err, errz.ErrStop) || errz.IsContextStop(ctx) ||
+		errz.Has[*driver.NotExistError](err) {
+		return err
+	}
+	return errz.Wrapf(err, "read %s in sorted order", td.String())
+}
+
+// unsortedReadErr returns the error of the side of a table-data diff that
+// reads td, if sr sorts the read by the table's columns (OrderByColumns), but
+// there's no metadata md to give the order: its fetch failed with mdErr, or
+// the metadata reported that the table doesn't exist. Then td would be read
+// unordered, which could pair unrelated rows, so the side fails with the
+// error if td has a row (see readUnsorted). A table that doesn't exist, or
+// has no rows, needs no order, and the diff goes on. It returns nil if sr
+// doesn't sort the read, or md isn't nil.
+func unsortedReadErr(td source.Table, sr dialect.StableRead, md *metadata.Table, mdErr error) error {
+	if !sr.OrderByColumns || md != nil {
+		return nil
+	}
+	if mdErr != nil {
+		return errz.Wrapf(mdErr, "read %s in sorted order: fetch table metadata", td.String())
+	}
+	return errz.Errorf("read %s in sorted order: no table metadata", td.String())
+}
+
+// sortedColumns returns the names of the columns that the sorted read of td
+// returns (see resultColumns), for the side of a table-data diff that reads
+// td, whose read is sorted by the table's columns. If the names can't be
+// had, the read has no order, as when the table has no metadata (see
+// unsortedReadErr), and sortedColumns returns unsortedErr, the error that the
+// side fails with if td has a row (see readUnsorted).
+//
+// unsortedErr has the message of the error that resultColumns returned, but
+// doesn't wrap it. If it did, an error that says td doesn't exist would mark
+// the side's failure as that of a table that doesn't exist, which the diff
+// treats as a table with no rows (see notFoundAbsent). The read of td is what
+// reports that td doesn't exist.
+func sortedColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) (names []string,
+	unsortedErr error,
+) {
+	names, err := resultColumns(ctx, qc, td)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Diff: could not get the columns of the sorted read",
+			lga.Table, td.String(), lga.Err, err)
+		return nil, errz.Errorf("read %s in sorted order: get result columns: %v", td.String(), err)
+	}
+	return names, nil
+}
+
+// resultColumns returns the names of the columns that a read of td returns,
+// in the order it returns them. Those are the columns that a table-data diff
+// compares, each with the column at the same index in the other table, and
+// so the columns that a sorted read is ordered by (see comparedColumns).
+//
+// The names come from the database, by way of a read of td that returns no
+// rows: its result has the columns of the diff's own read of td, in the same
+// order. The table's metadata can't give them, because which of a table's
+// columns a read returns, and in what order, can depend on the settings of
+// td's source. With no row to return, the database needn't read the table's
+// data, and ClickHouse, the one database whose reads are sorted, usually
+// doesn't. Some views do make it read rows: one with a scalar subquery, or
+// with an IN subquery in its WHERE, reads the rows that the subquery reads.
+func resultColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) ([]string, error) {
+	// The read returns no rows, but stop it if it does, so that it can't
+	// become a read of the whole table.
+	readCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	probe := newRowProbe(stop)
+	err := libsq.ExecSLQ(readCtx, qc, dataQuery(td, nil)+" | .[0:0]", probe)
+	// The query engine closes the probe's record channel before ExecSLQ
+	// returns, so hasRow doesn't block.
+	switch {
+	case probe.hasRow():
+		return nil, errz.Errorf("read of no rows of %s returned a row", td.String())
+	case err != nil:
+		return nil, err
+	}
+
+	names := probe.recMeta.Names()
+	if len(names) == 0 {
+		return nil, errz.Errorf("read of %s returned no columns", td.String())
+	}
+	return names, nil
+}
+
+// readUnsorted is the read of td, for a side of a table-data diff whose read
+// has no order (see unsortedReadErr and sortedColumns). The side can't be
+// compared unordered, but a table with no rows needs no order, so
+// readUnsorted runs query, the side's read of td, and stops it at the first
+// row, with unsortedErr as the side's error: it's reported at once, without a
+// full read of td that the diff would only cancel. If the read returns no
+// rows, rs gets the empty result, as from any read. The check for a row is
+// the read itself, run once, so that it finds a row exactly when the read
+// does.
+//
+// If the read fails before its first row, other than because td doesn't
+// exist, the error includes unsortedErr: the read only ran to check for rows,
+// and its own error may not name td. A table that doesn't exist needs no
+// order either, so its error is returned as is, as from any read.
+func readUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, td source.Table,
+	unsortedErr error, rs *dbResults,
+) error {
+	readCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	probe := newRowProbe(stop)
+	err := libsq.ExecSLQ(readCtx, qc, query, probe)
+	// The query engine closes the probe's record channel before ExecSLQ
+	// returns, so hasRow doesn't block.
+	switch {
+	case probe.hasRow():
+		// An error after the stop is usually the stop's, but the read could
+		// have failed on its own first. If the server fails the read just as
+		// it's stopped, the stop's error can win, and then only unsortedErr is
+		// reported: it's the cause of the side's failure either way.
+		if err != nil && !errz.IsErrContext(err) {
+			return errz.Append(unsortedErr, errz.Wrapf(err, "read %s", td.String()))
+		}
+		return unsortedErr
+	case err == nil:
+		recCh, _, _ := rs.Open(ctx, nil, probe.recMeta)
+		close(recCh)
+		return nil
+	case errz.Has[*driver.NotExistError](err) || errz.IsContextStop(ctx):
+		return err
+	default:
+		return errz.Append(unsortedErr, errz.Wrapf(err, "read %s", td.String()))
+	}
+}
+
+// rowProbe is the libsq.RecordWriter of readUnsorted and resultColumns. It
+// reports whether its query returned a record, and stops the query, with
+// errz.ErrStop, at the first record. It reads every record it's sent until
+// the query returns, so that the query never blocks on it, but keeps none.
+type rowProbe struct {
+	stop  context.CancelCauseFunc
+	recCh chan record.Record
+	errCh chan error
+	done  chan struct{}
+
+	// recMeta is set by Open. Open is invoked by the goroutine that runs the
+	// query, so recMeta is safe to read once the query returns.
+	recMeta record.Meta
+
+	// n is the number of records received. It's safe to read after done is
+	// closed.
+	n int64
+
+	opened atomic.Bool
+}
+
+func newRowProbe(stop context.CancelCauseFunc) *rowProbe {
+	return &rowProbe{
+		stop:  stop,
+		recCh: make(chan record.Record, 1),
+		errCh: make(chan error),
+		done:  make(chan struct{}),
+	}
+}
+
+// Open implements libsq.RecordWriter.
+func (p *rowProbe) Open(_ context.Context, _ context.CancelFunc, recMeta record.Meta,
+) (recCh chan<- record.Record, errCh <-chan error, err error) {
+	if p.opened.CompareAndSwap(false, true) {
+		p.recMeta = recMeta
+		go func() {
+			defer close(p.done)
+			for range p.recCh {
+				if p.n++; p.n == 1 {
+					p.stop(errz.ErrStop)
+				}
+			}
+		}()
+	}
+	return p.recCh, p.errCh, nil
+}
+
+// Wait implements libsq.RecordWriter. It isn't invoked.
+func (p *rowProbe) Wait() (written int64, err error) {
+	return 0, nil
+}
+
+// hasRow reports whether the query returned a record. It must be called only
+// after the query returned, by which time the query engine has closed the
+// record channel.
+func (p *rowProbe) hasRow() bool {
+	if !p.opened.Load() {
+		return false
+	}
+	<-p.done
+	return p.n > 0
+}
+
+// positionalNote is the trailer of a data diff whose rows were aligned by
+// position, because the tables have no usable primary key. The rows of each
+// table are read in an order that repeats from one read to the next (see
+// stableRead), but rows are still paired by position: an insert or a delete
+// shifts the rows after it, and two tables that store the same rows in a
+// different order don't line up.
+const positionalNote = "… (no usable primary key; rows aligned by position, " +
+	"so an insert, a delete, or the same rows in a different order show as changes)\n"
+
+// positionalNoteSorted is positionalNote for a diff whose tables were both
+// read sorted by every column the diff compares, each sorted the same way in
+// both, such as two ClickHouse tables with the same column types: the same
+// rows in a different order line up, but an insert or a delete still shifts
+// the rows after it, and so does a changed value that moves its row to
+// another place in the sort. If a column was left out of the sort, rows that
+// differ only in that column can still come out in a different order, so the
+// diff ends with positionalNote instead.
+const positionalNoteSorted = "… (no usable primary key; rows sorted, then aligned by position, " +
+	"so an insert, a delete, or a changed value that moves a row shows as changes)\n"
 
 // stopTrailer returns the trailer line written when the diff stopped after
 // stopAfter differences: either because a further difference was found, or,

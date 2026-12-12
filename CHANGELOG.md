@@ -337,6 +337,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
   partway through, after the rows read so far had matched: for example, a SQLite view whose second
   row fails to compute. It now reports the error and exits 2.
+- [#1598]: `sq diff --data` could report differences between identical tables, or pair unrelated
+  rows, when the tables have no usable primary key and their rows are compared by position. On
+  Postgres, this happened with a table larger than a quarter of `shared_buffers` (32 MB by default)
+  after an earlier read of the table stopped partway, such as a `sq diff` that stopped at `--stop`,
+  and on a server set up to read tables with parallel scans. On ClickHouse, it happened with any
+  table stored in more than one part, or in one large part. `sq diff` now reads such tables in an
+  order that repeats from one read to the next. On ClickHouse, that means sorting the table, so a
+  diff of a large table can now fail with an error from ClickHouse, such as when the sort exceeds
+  the server's memory limit, and two ClickHouse tables with the same columns in the same order
+  now line up when they hold the same rows in a different order, apart from rows that differ only
+  in a column left out of the sort, such as one whose type differs between the tables. On other
+  databases, such tables are still reported as different.
 - [#1602]: `sq diff --data` could report a failed table read as a stopped diff: it took the row that
   failed to read for a missing row, reported a difference, and exited 1. This could happen whenever
   the diff reached its [`--stop`](https://sq.io/docs/diff#--stop) limit, which is 3 by default. It
@@ -2358,6 +2370,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1592]: https://github.com/neilotoole/sq/issues/1592
+[#1598]: https://github.com/neilotoole/sq/issues/1598
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1602]: https://github.com/neilotoole/sq/issues/1602
