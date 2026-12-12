@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -722,8 +723,80 @@ func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
 	// the query is ignored.
 	tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
 
-	got := testComplete(t, tr, "slq", sakila.Duck+".actor", "--"+flag.ActiveSchema, "sak")
-	require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
-		cobra.ShellCompDirectiveNoSpace, got.result)
-	require.Contains(t, got.values, "sakila.")
+	testCases := []struct {
+		name string
+		args []string
+	}{
+		{name: "slq", args: []string{"slq", sakila.Duck + ".actor"}},
+		{name: "no_slq", args: []string{sakila.Duck + ".actor"}},
+		// Regression test for https://github.com/neilotoole/sq/issues/1834.
+		{name: "leading_flag", args: []string{"--monochrome", "slq", sakila.Duck + ".actor"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append(tc.args, "--"+flag.ActiveSchema, "sak")
+			got := testComplete(t, tr, args...)
+			require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
+				cobra.ShellCompDirectiveNoSpace, got.result)
+			require.Contains(t, got.values, "sakila.")
+		})
+	}
+}
+
+// TestComplete_leadingFlags is a regression test for
+// https://github.com/neilotoole/sq/issues/1834: completion must find the
+// subcommand when flags come before it, as in "sq --config X inspect @". For
+// each case, completion with flags before the args must give the same result
+// as completion without them.
+func TestComplete_leadingFlags(t *testing.T) {
+	t.Parallel()
+
+	leadingFlags := [][]string{
+		{"--monochrome"},
+		{"-M"},
+		{"--error.format", "text"},
+		{"--error.format=text"},
+		{"--monochrome", "--error.format", "text"},
+	}
+
+	testCases := []struct {
+		name string
+		args []string
+		// wantPrefixes holds a prefix for each value that must be present.
+		wantPrefixes []string
+	}{
+		{name: "inspect", args: []string{"inspect", "@"}, wantPrefixes: []string{sakila.SL3}},
+		{name: "nested_cmd", args: []string{"config", "get", "error.f"}, wantPrefixes: []string{"error.format"}},
+		{name: "cmd_name", args: []string{"insp"}, wantPrefixes: []string{"inspect"}},
+		{name: "cmd_name_empty", args: []string{""}, wantPrefixes: []string{"inspect", "ls"}},
+		{name: "completion_cmd", args: []string{"completion", ""}, wantPrefixes: []string{"bash", "zsh"}},
+		{name: "slq_handle", args: []string{"@"}, wantPrefixes: []string{source.ActiveHandle, sakila.SL3}},
+		{name: "slq_table", args: []string{sakila.SL3 + ".act"}, wantPrefixes: []string{sakila.SL3 + ".actor"}},
+		{name: "slq_second_arg", args: []string{sakila.SL3, ".act"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			tr.Add(*th.Source(sakila.SL3))
+
+			want := testComplete(t, tr, tc.args...)
+			for _, prefix := range tc.wantPrefixes {
+				require.True(t, slices.ContainsFunc(want.values, func(v string) bool {
+					return strings.HasPrefix(v, prefix)
+				}), "want a value with prefix %q, got: %v", prefix, want.values)
+			}
+
+			for _, flags := range leadingFlags {
+				args := append(slices.Clone(flags), tc.args...)
+				got := testComplete(t, tr, args...)
+				require.Equal(t, want.values, got.values, "args: %q", args)
+				require.Equal(t, want.result, got.result, "args: %q", args)
+			}
+		})
+	}
 }

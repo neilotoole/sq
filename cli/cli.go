@@ -144,15 +144,14 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 			ctx = lg.NewContext(ctx, lg.Discard())
 		}
 
-		if hasMatchingChildCommand(rootCmd, args[1]) {
-			// If there is a matching child command, we let rootCmd
-			// handle it, as per normal.
+		if isChildCmdCompletion(rootCmd, args[1:]) {
+			// The completion is for a child command, or for a child
+			// command's name, so we let rootCmd handle it, as per normal.
 			rootCmd.SetArgs(args)
 		} else {
-			// There's no command matching the first argument
-			// to "__complete" / "__completeNoDesc".
-			// Therefore, we assume that we want to perform completion
-			// for the "slq" command (which is the pseudo-root command).
+			// The completion isn't for a child command. Therefore, we
+			// assume that we want to perform completion for the "slq"
+			// command (which is the pseudo-root command).
 			effectiveArgs := append([]string{args[0], "slq"}, args[1:]...)
 			rootCmd.SetArgs(effectiveArgs)
 		}
@@ -314,6 +313,37 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, xCmd, newXProgressCmd())
 
 	return rootCmd
+}
+
+// isChildCmdCompletion reports whether a shell completion request is for one
+// of root's child commands, as opposed to the "slq" pseudo-root command. The
+// args are those that follow "__complete": the last element is the word being
+// completed, and the elements before it can include flags, as in
+// "sq --config X inspect @". Like cobra, it skips flags (and their values) to
+// find the command, so a flag before the subcommand doesn't hide it.
+func isChildCmdCompletion(root *cobra.Command, args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+
+	// Cobra adds its "completion" command when the command executes, so it's
+	// not yet in the tree. Add it now, so that Find can match it.
+	root.InitDefaultCompletionCmd(args...)
+
+	finalArgs, toComplete := args[:len(args)-1], args[len(args)-1]
+	cmd, _, err := root.Find(finalArgs)
+	switch {
+	case err != nil:
+		// An arg before the word being completed isn't a command name,
+		// so the args are an SLQ query, as in "sq @sakila .actor".
+		return false
+	case cmd != root:
+		return true
+	default:
+		// The args before the word being completed are all flags, so the
+		// word is in the command position, as in "sq --config X insp".
+		return hasMatchingChildCommand(root, toComplete)
+	}
 }
 
 // hasMatchingChildCommand returns true if s is a full or prefix
