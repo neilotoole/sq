@@ -82,9 +82,10 @@ func TestExecInsert_MungeError(t *testing.T) {
 }
 
 // cancelingWriter is a libsq.RecordWriter that, like a DBWriter whose insert
-// fails, cancels its ctx after it receives the first record, without sending
-// its error on errCh, and returns err from Wait. It doesn't read any further
-// records, so the sender can only stop on ctx.
+// fails, cancels its ctx after it receives the first record, and returns err
+// from Wait. Unlike a DBWriter, it doesn't send err on errCh first, and it
+// doesn't read any further records, so the sender can only stop on ctx: that's
+// the case where the sender must take the error from Wait.
 type cancelingWriter struct {
 	err  error
 	done chan struct{}

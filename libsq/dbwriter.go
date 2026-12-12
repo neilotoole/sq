@@ -329,34 +329,40 @@ func (w *DBWriter) addErrs(errs ...error) {
 // comes last: it waits for any insert statement that is still running, and
 // the cancel stops that statement too.
 func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
-	lg.FromContext(ctx).Error("failed to insert data: tx will rollback",
-		lga.Target, w.destGrip.Source().Handle+"."+w.destTbl,
-		lga.Err, err)
+	w.logRollback(ctx, err)
 	w.addErrs(err)
 
 	if w.cancelFn != nil {
 		w.cancelFn()
 	}
 
-	rollbackErr := errz.Err(tx.Rollback())
-	lg.WarnIfError(lg.FromContext(ctx), lgm.TxRollback, rollbackErr)
+	w.addErrs(w.rollbackTx(ctx, tx))
+}
+
+// rollback rolls back tx, and then reports causeErrs, of which there's at
+// least one, and any rollback error. Note that rollback or commit of the tx
+// will close each of the tx's prepared statements, so we don't need to close
+// those manually.
+func (w *DBWriter) rollback(ctx context.Context, tx *sql.Tx, causeErrs ...error) {
+	w.logRollback(ctx, causeErrs[0])
+	rollbackErr := w.rollbackTx(ctx, tx)
+	w.addErrs(causeErrs...)
 	w.addErrs(rollbackErr)
 }
 
-// rollback rolls back tx. Note that rollback or commit of the tx
-// will close each of the tx's prepared statements, so we don't
-// need to close those manually.
-func (w *DBWriter) rollback(ctx context.Context, tx *sql.Tx, causeErrs ...error) {
-	// Guaranteed to be at least one causeErr
+// logRollback logs that the insert failed with cause, and that the tx will be
+// rolled back.
+func (w *DBWriter) logRollback(ctx context.Context, cause error) {
 	lg.FromContext(ctx).Error("failed to insert data: tx will rollback",
 		lga.Target, w.destGrip.Source().Handle+"."+w.destTbl,
-		lga.Err, causeErrs[0])
+		lga.Err, cause)
+}
 
+// rollbackTx rolls back tx, and returns any error, which it also logs.
+func (w *DBWriter) rollbackTx(ctx context.Context, tx *sql.Tx) error {
 	rollbackErr := errz.Err(tx.Rollback())
 	lg.WarnIfError(lg.FromContext(ctx), lgm.TxRollback, rollbackErr)
-
-	w.addErrs(causeErrs...)
-	w.addErrs(rollbackErr)
+	return rollbackErr
 }
 
 func (w *DBWriter) doInsert(ctx context.Context, rec record.Record) error {
