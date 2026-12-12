@@ -1086,13 +1086,13 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 							)
 							require.Error(t, err, "the diff must report the change in ts")
 							require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
-							var added string
+							var added []string
 							for _, line := range diffDataLines(got) {
 								if strings.HasPrefix(line, "+") {
-									added += line + "\n"
+									added = append(added, line)
 								}
 							}
-							require.Contains(t, added, wantRight)
+							require.Contains(t, strings.Join(added, "\n"), wantRight)
 						})
 					}
 				})
