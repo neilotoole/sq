@@ -249,6 +249,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1830]: A failed write of the output, such as to a full disk, could be ignored, and `sq` exited
   0: for most output formats when stdout was redirected to a file, and for `--text`, `--raw` and
   `--xlsx` output with `--output`. The command now fails.
+- [#1841]: When inserting query results with `--insert`, a failed insert, such as one that violates
+  a `CHECK` constraint, wasn't reported until the source query returned its next row, so `sq` hung
+  if that row was slow to arrive or never arrived. The insert error is now reported at once.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2509,6 +2512,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1826]: https://github.com/neilotoole/sq/issues/1826
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1832]: https://github.com/neilotoole/sq/issues/1832
+[#1841]: https://github.com/neilotoole/sq/issues/1841
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
