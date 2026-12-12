@@ -1030,6 +1030,18 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// As above, where the group_by follows a later projection, which
+			// gives its alias the name c. That group_by doesn't group the
+			// aggregate projection, which replaces the earlier one.
+			name: "unique-alias-order-by-aggregate-keeps-alias-later-projection-group-by-alias",
+			in:   `@sakila | .payment | .payment_id:id, .staff_id:s, .customer_id:c | unique | .s:z, 1:c | order_by(.z-) | .s:z, count:n | unique | .z:c | group_by(.c)`,
+			want: []string{
+				`@sakila | .payment | .payment_id:id,.staff_id:s,.customer_id:c | unique`,
+				`.s:z,1:c | order_by(.z-) | .s:z,count:n | unique`,
+				`.z:c | group_by(.c)`,
+			},
+		},
+		{
 			// The subquery's columns k and K differ only in case, so it
 			// renders K as K_1, which is a column that the next SELECT reads.
 			// A later projection that kept the alias K_1 would have the

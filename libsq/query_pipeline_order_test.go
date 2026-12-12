@@ -81,6 +81,10 @@ import (
 // and a where or a join after a row range. The test then compares the
 // results as a multiset, and expects an error from a row range that follows.
 //
+// After a unique or a row range that follows a projection, a projection may
+// select a column that the earlier one dropped: an error, which the test
+// expects.
+//
 // Right after a join that reads a subquery, an order_by may sort on a column
 // of the subquery that the projection can't name with its table: an alias.
 // A projection that gives that name to another column reads the join as a
@@ -106,7 +110,7 @@ func TestQuery_pipelineOrder(t *testing.T) {
 	seen := map[string]bool{}
 	var failures []string
 	var checked, parseErrs, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, forward, wantErrs int
-	var orderLost, joinSplit, between int
+	var orderLost, joinSplit, between, dropped int
 
 	for attempts := 0; checked < pipelines && attempts < pipelines*50; attempts++ {
 		p := genPipeline(rng)
@@ -152,6 +156,9 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		if p.between {
 			between++
 		}
+		if p.dropped {
+			dropped++
+		}
 
 		gotSink, err := th.QuerySLQ(slq, nil)
 		if p.wantErr != "" {
@@ -185,10 +192,10 @@ func TestQuery_pipelineOrder(t *testing.T) {
 		"on their key, %d group by a joined table's column, %d give the key's name to the aggregate, "+
 		"%d sort on a later alias and a column that it shadows, %d sort on an alias between two "+
 		"projections, %d read sorted rows as a subquery that doesn't select the sort column, %d name "+
-		"the joined table after a join that's read as a subquery, and %d are errors (%d more weren't "+
-		"valid SLQ), %d mismatches",
+		"the joined table after a join that's read as a subquery, %d select a column that an earlier "+
+		"projection dropped, and %d are errors (%d more weren't valid SLQ), %d mismatches",
 		checked, swapped, keySwapped, keyShadowed, keyHaving, joinedKey, aggAsKey, forward, between,
-		orderLost, joinSplit, wantErrs, parseErrs, len(failures))
+		orderLost, joinSplit, dropped, wantErrs, parseErrs, len(failures))
 	for i, f := range failures {
 		if i == 30 {
 			t.Errorf("... and %d more", len(failures)-i)
@@ -316,6 +323,10 @@ type orderPipeline struct {
 	// between is true if an order_by sorts on an alias of the projection
 	// before it, and another projection follows: see stepOrderBetween.
 	between bool
+
+	// dropped is true if a projection reads a column that the rows no longer
+	// hold: see projectDropped.
+	dropped bool
 
 	// orderLost is true if a segment read sorted rows as a subquery that
 	// doesn't select a column that they're sorted on, and joinSplit is true
@@ -500,6 +511,12 @@ func (p *orderPipeline) stepKind(rng *rand.Rand) bool {
 	if p.unknownInput() && !p.agg && !p.hasOrder && rng.IntN(3) == 0 && p.stepAggregate(rng) {
 		// Favor an aggregation right after a unique of a table's rows: see
 		// stepOrderBeforeGroup.
+		return true
+	}
+
+	if rng.IntN(12) == 0 && p.projectDropped(rng) {
+		// Favor a projection of a dropped column: few pipelines are in a
+		// state that it applies in.
 		return true
 	}
 
@@ -1098,6 +1115,40 @@ func (p *orderPipeline) stepProject(rng *rand.Rand) bool {
 		p.wantErr, p.joinSplit = "the subquery selects all columns of a join", true
 	}
 	return true
+}
+
+// projectDropped adds a projection of a column that the rows no longer hold:
+// a unique or a row range has followed a projection that didn't select it.
+// The projection reads those segments' result, so it's an error, and the
+// pipeline ends there. It returns false if p isn't in such a state, or if a
+// projection has given a column a name that isn't its own: a selector could
+// then name a column otherwise than by its name.
+func (p *orderPipeline) projectDropped(rng *rand.Rand) bool {
+	if !p.narrowed || !p.knownInput || p.projSinceNarrow || p.joined || p.mustProject {
+		return false
+	}
+	if (p.agg && !p.narrowedSinceAgg) || p.projNonPlain {
+		// A projection doesn't follow these: see stepProject.
+		return false
+	}
+	if slices.ContainsFunc(p.cols, func(c pipeCol) bool { return c.table != "payment" || c.name != c.base }) {
+		return false
+	}
+
+	for _, name := range []string{"rental_id", "amount", "staff_id", "customer_id", "payment_id"} {
+		if slices.ContainsFunc(p.cols, func(c pipeCol) bool { return c.name == name }) {
+			continue
+		}
+
+		sel := "." + name
+		if rng.IntN(2) == 0 {
+			sel = "." + p.payment + sel
+		}
+		p.segs = append(p.segs, sel)
+		p.wantErr, p.dropped = fmt.Sprintf("column {%s} isn't selected by the subquery", sel), true
+		return true
+	}
+	return false
 }
 
 // stepAggregate adds an aggregate projection, and the segments that go with
