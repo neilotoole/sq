@@ -16,16 +16,19 @@ import (
 
 // checkDefaultRoundTrip checks that each Defaulted column of cols, in table
 // tbl, reports a default_value that's DDL-ready, as #1365's spec (D18)
-// promises: it creates one more table, declaring each such column as its type
-// with DEFAULT followed by the default_value the column reports, and requires
-// each to report the same default_value on both inspect paths. Run calls it
-// for a driver that sets Config.DefaultRoundTrip.
+// promises: it creates one more table of cols, declaring each Defaulted
+// column as its type with DEFAULT followed by the default_value the column
+// reports, and requires each to report the same default_value on both inspect
+// paths. Run calls it for a driver that sets Config.DefaultRoundTrip.
 //
 // Only Defaulted columns are redeclared. A Generated column has no default,
 // and an Identity column's default (a Postgres nextval('<table>_seq'), for
 // one) names what was created beside its own table, so redeclaring it would
-// test nothing. cols are Resolve's columns for serverVer, so version gating
-// is as for the rest of Run. The table is dropped when the test ends.
+// test nothing. The other columns of cols are declared as before, so that a
+// default that refers to another column still works. cols are Resolve's
+// columns for serverVer, so version gating is as for the rest of Run. The
+// table is created after cfg.CheckSettings, as the tested table is, and
+// dropped when the test ends.
 func checkDefaultRoundTrip(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, serverVer,
 	tbl string, cols []Column,
 ) {
@@ -34,11 +37,11 @@ func checkDefaultRoundTrip(t *testing.T, th *testh.Helper, src *source.Source, c
 
 	tblMeta, err := th.TableMetadata(src, fold(tbl))
 	require.NoError(t, err)
-	rtCols, msgs := roundTripColumns(serverVer, tblMeta, cols, fold)
+	rtCols, checks, msgs := roundTripColumns(serverVer, tblMeta, cols, fold)
 	if len(msgs) > 0 {
 		t.Error(strings.Join(msgs, "\n"))
 	}
-	if len(rtCols) == 0 {
+	if len(checks) == 0 {
 		return
 	}
 
@@ -47,30 +50,14 @@ func checkDefaultRoundTrip(t *testing.T, th *testh.Helper, src *source.Source, c
 		colDecl = DefaultColumnDecl
 	}
 	rtTbl := stringz.UniqTableName("type_test_rt")
-	create := CreateTable(rtTbl, cfg.RowIDDecl, rtCols, colDecl, cfg.TableSuffix)
-	db := th.OpenDB(src)
-	if _, err = db.ExecContext(th.Context, create); err != nil {
-		// Name the columns whose declarations fail, rather than leave the
-		// reader to find them in the statement.
-		t.Errorf("server %s: default round trip: create table: %v\n%s", serverVer, err, create)
-		for _, col := range rtCols {
-			one := stringz.UniqTableName("type_test_rt")
-			stmt := CreateTable(one, cfg.RowIDDecl, []Column{col}, colDecl, cfg.TableSuffix)
-			if _, colErr := db.ExecContext(th.Context, stmt); colErr != nil {
-				t.Errorf("column %s (%s) on server %s: default_value %q isn't DDL-ready: declared %s: %v",
-					col.Name, col.Case.Decl, serverVer, col.DefaultExpr, roundTripDecl(colDecl, col), colErr)
-				continue
-			}
-			th.DropTable(src, tablefq.From(one))
-		}
+	if !createRoundTripTable(t, th, src, cfg, serverVer, rtTbl, rtCols, checks, colDecl) {
 		return
 	}
-	t.Cleanup(func() { th.DropTable(src, tablefq.From(rtTbl)) })
 
 	t.Run("TableMetadata", func(t *testing.T) {
 		rtMeta, err := th.TableMetadata(src, fold(rtTbl))
 		require.NoError(t, err)
-		if msgs := diffDefaultRoundTrip("TableMetadata", serverVer, rtMeta, rtCols, colDecl, fold); len(msgs) > 0 {
+		if msgs := diffDefaultRoundTrip("TableMetadata", serverVer, rtMeta, checks, colDecl, fold); len(msgs) > 0 {
 			t.Error(strings.Join(msgs, "\n"))
 		}
 	})
@@ -80,22 +67,64 @@ func checkDefaultRoundTrip(t *testing.T, th *testh.Helper, src *source.Source, c
 		require.NoError(t, err)
 		rtMeta := srcMeta.Table(fold(rtTbl))
 		require.NotNil(t, rtMeta, "SourceMetadata: table %s not found", fold(rtTbl))
-		if msgs := diffDefaultRoundTrip("SourceMetadata", serverVer, rtMeta, rtCols, colDecl, fold); len(msgs) > 0 {
+		if msgs := diffDefaultRoundTrip("SourceMetadata", serverVer, rtMeta, checks, colDecl, fold); len(msgs) > 0 {
 			t.Error(strings.Join(msgs, "\n"))
 		}
 	})
 }
 
-// roundTripColumns returns the Defaulted columns of cols, each with its
-// DefaultExpr set to the default_value it reports in tblMeta, the metadata of
-// the table that holds them, so that they can be declared again with it. It
-// returns a message for each Defaulted column that tblMeta lacks or that
-// reports no default_value, and leaves that column out.
+// createRoundTripTable creates table rtTbl of rtCols on a connection of its
+// own, after cfg.CheckSettings, and registers its drop. If the table can't be
+// created, it fails t and, to point at the cause, tries each column of checks
+// declared alone in a table of its own, reporting each that fails too. It
+// reports whether rtTbl was created. The connection is closed before it
+// returns, so that inspecting the table can use it, as it must with a pool of
+// one connection (conn.max-open=1).
+func createRoundTripTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, serverVer,
+	rtTbl string, rtCols, checks []Column, colDecl func(decl string, v Variant, expr string) string,
+) bool {
+	t.Helper()
+	conn, err := th.OpenDB(src).Conn(th.Context)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+
+	if cfg.CheckSettings != nil {
+		require.NoError(t, cfg.CheckSettings(th.Context, conn, serverVer))
+	}
+
+	create := CreateTable(rtTbl, cfg.RowIDDecl, rtCols, colDecl, cfg.TableSuffix)
+	if _, err = conn.ExecContext(th.Context, create); err == nil {
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(rtTbl)) })
+		return true
+	}
+
+	t.Errorf("server %s: default round trip: create table: %v\n%s", serverVer, err, create)
+	for _, col := range checks {
+		one := stringz.UniqTableName("type_test_rt")
+		stmt := CreateTable(one, cfg.RowIDDecl, []Column{col}, colDecl, cfg.TableSuffix)
+		if _, colErr := conn.ExecContext(th.Context, stmt); colErr != nil {
+			t.Errorf("column %s (%s) on server %s: default round trip: declared alone with its reported "+
+				"default_value %q, as %s, it fails too: %v", col.Name, col.Case.Decl, serverVer,
+				col.DefaultExpr, roundTripDecl(colDecl, col), colErr)
+			continue
+		}
+		th.DropTable(src, tablefq.From(one))
+	}
+	return false
+}
+
+// roundTripColumns returns the columns of the round-trip table: cols, with
+// each Defaulted column's DefaultExpr set to the default_value it reports in
+// tblMeta, the metadata of the table that holds cols. checks holds those
+// redeclared Defaulted columns, in order. It returns a message for each
+// Defaulted column that tblMeta lacks or that reports no default_value; that
+// column keeps its declared default, and isn't in checks.
 func roundTripColumns(serverVer string, tblMeta *metadata.Table, cols []Column, fold func(string) string) (
-	rtCols []Column, msgs []string,
+	rtCols, checks []Column, msgs []string,
 ) {
 	for _, col := range cols {
 		if col.Variant != Defaulted {
+			rtCols = append(rtCols, col)
 			continue
 		}
 		got := tblMeta.Column(fold(col.Name))
@@ -103,29 +132,29 @@ func roundTripColumns(serverVer string, tblMeta *metadata.Table, cols []Column, 
 		case got == nil:
 			msgs = append(msgs, fmt.Sprintf("column %s (%s) on server %s: default round trip: column not "+
 				"found in table %s", col.Name, col.Case.Decl, serverVer, tblMeta.Name))
-			continue
 		case got.DefaultValue == "":
 			msgs = append(msgs, fmt.Sprintf("column %s (%s) on server %s: default round trip: the column "+
 				"reports no default_value, so it can't be declared again", col.Name, col.Case.Decl, serverVer))
-			continue
+		default:
+			col.DefaultExpr = got.DefaultValue
+			checks = append(checks, col)
 		}
-		col.DefaultExpr = got.DefaultValue
 		rtCols = append(rtCols, col)
 	}
-	return rtCols, msgs
+	return rtCols, checks, msgs
 }
 
-// diffDefaultRoundTrip returns a message for each of rtCols, as returned by
+// diffDefaultRoundTrip returns a message for each of checks, as returned by
 // roundTripColumns, whose default_value in tblMeta, from the inspect path
 // named by path, isn't the one it was declared with: its DefaultExpr, the
 // default_value the original column reported. Each message names the column
 // and shows its declaration, the reported default_value and the one read back
 // (the round-tripped default_value).
-func diffDefaultRoundTrip(path, serverVer string, tblMeta *metadata.Table, rtCols []Column,
+func diffDefaultRoundTrip(path, serverVer string, tblMeta *metadata.Table, checks []Column,
 	colDecl func(decl string, v Variant, expr string) string, fold func(string) string,
 ) []string {
 	var msgs []string
-	for _, col := range rtCols {
+	for _, col := range checks {
 		got := tblMeta.Column(fold(col.Name))
 		if got == nil {
 			msgs = append(msgs, fmt.Sprintf("%s: column %s (%s) on server %s: default round trip: column not "+

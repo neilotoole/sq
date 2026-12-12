@@ -277,8 +277,8 @@ func KnownKindMismatch(queryKind kind.Kind, issue string) Opt[KindMismatch] {
 var issueRefRx = regexp.MustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9][0-9]*$`)
 
 // citedIssueRx matches an issue reference within text, such as a
-// Want.RebuildExempt reason.
-var citedIssueRx = regexp.MustCompile(`#[1-9][0-9]*\b`)
+// Want.RebuildExempt reason: "#681", or "owner/repo#123", but not "##681".
+var citedIssueRx = regexp.MustCompile(`(^|[^#])#[1-9][0-9]*\b`)
 
 // SQL is a raw SQL expression used as an input in place of a bound
 // parameter, for values a driver can't bind, e.g.

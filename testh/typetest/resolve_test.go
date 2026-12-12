@@ -425,6 +425,8 @@ func TestResolve_RebuildExemptErrors(t *testing.T) {
 	require.ErrorContains(t, err, "RebuildExempt {an interval} cites no issue")
 	_, err = typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("an interval, 681")}, "v9.1.0")
 	require.ErrorContains(t, err, "cites no issue")
+	_, err = typetest.Resolve([]typetest.Case{intCase("int").WithRebuildExempt("interval (##681)")}, "v9.1.0")
+	require.ErrorContains(t, err, "cites no issue")
 	c := intCase("int").WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{RebuildExempt: typetest.Is("x")}})
 	_, err = typetest.Resolve([]typetest.Case{c}, "v9.1.0")
 	require.ErrorContains(t, err, "variant {nullable}: RebuildExempt {x} cites no issue")

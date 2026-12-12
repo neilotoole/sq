@@ -41,8 +41,9 @@ func TestRoundTripColumns(t *testing.T) {
 
 	// Only the Defaulted columns are redeclared, with the default_value they
 	// report, which needn't be the expected one: the round trip is of what
-	// the driver reports. The Generated and Identity columns are left out,
-	// although the Identity column reports a default.
+	// the driver reports. The Identity column isn't, although it reports a
+	// default. The other columns are declared as before, so a default can
+	// refer to them.
 	tbl := metaTable("t1",
 		[2]string{"row_id", ""},
 		[2]string{"col_int", ""},
@@ -52,16 +53,22 @@ func TestRoundTripColumns(t *testing.T) {
 		[2]string{"col_gen_g", ""},
 		[2]string{"col_ident_i", "nextval('t1_seq')"},
 	)
-	rtCols, msgs := roundTripColumns("v9.1.0", tbl, cols, id)
+	mainCols, _ := splitTables(cols)
+	rtCols, checks, msgs := roundTripColumns("v9.1.0", tbl, mainCols, id)
 	require.Empty(t, msgs)
-	require.Len(t, rtCols, 2)
-	require.Equal(t, "col_int_d", rtCols[0].Name)
-	require.Equal(t, "((7))", rtCols[0].DefaultExpr)
-	require.Equal(t, "col_expr_d", rtCols[1].Name)
-	require.Equal(t, "((1)+(6))", rtCols[1].DefaultExpr)
+	require.Len(t, checks, 2)
+	require.Equal(t, "col_int_d", checks[0].Name)
+	require.Equal(t, "((7))", checks[0].DefaultExpr)
+	require.Equal(t, "col_expr_d", checks[1].Name)
+	require.Equal(t, "((1)+(6))", checks[1].DefaultExpr)
+	require.Len(t, rtCols, len(mainCols))
+	for i, col := range rtCols {
+		require.Equal(t, mainCols[i].Name, col.Name)
+	}
+	require.Equal(t, "AS (row_id * 2)", rtCols[4].GenClause)
 
 	// The resolved columns are unchanged.
-	for _, col := range cols {
+	for _, col := range mainCols {
 		if col.Name == "col_int_d" {
 			require.Empty(t, col.DefaultExpr)
 		}
@@ -69,9 +76,13 @@ func TestRoundTripColumns(t *testing.T) {
 
 	// A Defaulted column that reports no default, or that's missing, is
 	// reported and left out. Names are looked up folded.
+	require.NoError(t, ResolveDefaultExprs(Config{}, mainCols))
 	tbl = metaTable("T1", [2]string{"COL_INT_D", ""})
-	rtCols, msgs = roundTripColumns("v9.1.0", tbl, cols, strings.ToUpper)
-	require.Empty(t, rtCols)
+	rtCols, checks, msgs = roundTripColumns("v9.1.0", tbl, mainCols, strings.ToUpper)
+	require.Empty(t, checks)
+	require.Len(t, rtCols, len(mainCols))
+	require.Equal(t, "7", rtCols[2].DefaultExpr, "keeps its declared default")
+	require.Equal(t, "(1 + 6)", rtCols[3].DefaultExpr, "keeps its declared default")
 	require.Len(t, msgs, 2)
 	require.Contains(t, msgs[0], "column col_int_d (INT) on server v9.1.0")
 	require.Contains(t, msgs[0], "reports no default_value")
@@ -83,7 +94,7 @@ func TestDiffDefaultRoundTrip(t *testing.T) {
 	cols, err := Resolve(roundTripCases(), "v9.1.0")
 	require.NoError(t, err)
 	id := func(s string) string { return s }
-	rtCols, msgs := roundTripColumns("v9.1.0", metaTable("t1",
+	_, checks, msgs := roundTripColumns("v9.1.0", metaTable("t1",
 		[2]string{"col_int_d", "((7))"},
 		[2]string{"col_expr_d", "((1)+(6))"},
 	), cols, id)
@@ -92,12 +103,12 @@ func TestDiffDefaultRoundTrip(t *testing.T) {
 	// The same default_value read back passes.
 	got := metaTable("rt", [2]string{"row_id", ""}, [2]string{"col_int_d", "((7))"},
 		[2]string{"col_expr_d", "((1)+(6))"})
-	require.Empty(t, diffDefaultRoundTrip("TableMetadata", "v9.1.0", got, rtCols, DefaultColumnDecl, id))
+	require.Empty(t, diffDefaultRoundTrip("TableMetadata", "v9.1.0", got, checks, DefaultColumnDecl, id))
 
 	// A different one names the path, the column, its declaration, and both
 	// default_values. A missing column is reported too.
 	got = metaTable("rt", [2]string{"col_int_d", "(((7)))"})
-	msgs = diffDefaultRoundTrip("SourceMetadata", "v9.1.0", got, rtCols, DefaultColumnDecl, id)
+	msgs = diffDefaultRoundTrip("SourceMetadata", "v9.1.0", got, checks, DefaultColumnDecl, id)
 	require.Equal(t, []string{
 		`SourceMetadata: column col_int_d (INT) on server v9.1.0: default_value doesn't round-trip: ` +
 			`declared col_int_d INT DEFAULT ((7)) NOT NULL: reported "((7))", round-tripped "(((7)))"`,
@@ -107,7 +118,7 @@ func TestDiffDefaultRoundTrip(t *testing.T) {
 
 	// A default dropped on the way back is a mismatch too.
 	got = metaTable("rt", [2]string{"col_int_d", ""}, [2]string{"col_expr_d", "((1)+(6))"})
-	msgs = diffDefaultRoundTrip("TableMetadata", "v9.1.0", got, rtCols, DefaultColumnDecl, id)
+	msgs = diffDefaultRoundTrip("TableMetadata", "v9.1.0", got, checks, DefaultColumnDecl, id)
 	require.Len(t, msgs, 1)
 	require.Contains(t, msgs[0], `reported "((7))", round-tripped ""`)
 }
@@ -126,13 +137,13 @@ func TestRoundTripColumns_VersionGated(t *testing.T) {
 
 	cols, err := Resolve(cases, "v8.0.0")
 	require.NoError(t, err)
-	rtCols, msgs := roundTripColumns("v8.0.0", tbl, cols, id)
+	_, checks, msgs := roundTripColumns("v8.0.0", tbl, cols, id)
 	require.Empty(t, msgs)
-	require.Empty(t, rtCols)
+	require.Empty(t, checks)
 
 	cols, err = Resolve(cases, "v9.0.0")
 	require.NoError(t, err)
-	rtCols, msgs = roundTripColumns("v9.0.0", tbl, cols, id)
+	_, checks, msgs = roundTripColumns("v9.0.0", tbl, cols, id)
 	require.Empty(t, msgs)
-	require.Len(t, rtCols, 2)
+	require.Len(t, checks, 2)
 }
