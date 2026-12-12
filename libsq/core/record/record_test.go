@@ -67,6 +67,8 @@ func TestEqual(t *testing.T) {
 		{record.Record{math.NaN()}, record.Record{1.1}, false},
 		{record.Record{1.1}, record.Record{math.NaN()}, false},
 		{record.Record{math.Inf(1)}, record.Record{math.Inf(1)}, true},
+		// There is no type coercion: a float64 never equals an int64. And -0
+		// equals 0, as with the == operator.
 		{record.Record{float64(1)}, record.Record{int64(1)}, false},
 		{record.Record{int64(1)}, record.Record{float64(1)}, false},
 		{record.Record{math.Copysign(0, -1)}, record.Record{0.0}, true},
