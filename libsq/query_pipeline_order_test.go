@@ -816,7 +816,7 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 		p.orderBetweenRenamed(u, v, selU, selV, dir, desc)
 		return true
 	case variant == 7:
-		p.orderBetweenLaterAlias(selU, selV, dir)
+		p.orderBetweenLaterAlias(rng, u, v, selU, selV, dir)
 		return true
 	case variant >= 5:
 		variant = rng.IntN(5)
@@ -888,12 +888,35 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 // projection defines. That projection selects btw's column again, the same
 // way. It doesn't take the first one's place, so the order_by's SELECT has no
 // fw: an error.
-func (p *orderPipeline) orderBetweenLaterAlias(selU, selV, dir string) {
+//
+// That SELECT may read the rows of a unique of a table, whose columns aren't
+// known: fw may then be one of them, so it's no error. The second projection
+// reads the order_by's SELECT as a subquery that doesn't select that column,
+// so its rows have no order, and a row range can't take them.
+func (p *orderPipeline) orderBetweenLaterAlias(rng *rand.Rand, u, v pipeCol, selU, selV, dir string) {
+	unknown := p.readsUnknown()
 	p.segs = append(p.segs, fmt.Sprintf("%s, %s:btw", selU, selV),
 		fmt.Sprintf("order_by(.btw%s, .fw)", dir),
 		fmt.Sprintf("%s:btw, %s:fw", selV, selU))
-	p.wantErr = "column {.fw} isn't selected by the subquery"
 	p.hasOrder, p.projected, p.projSinceNarrow, p.projNonPlain, p.between = true, true, true, true, true
+	if !unknown {
+		p.wantErr = "column {.fw} isn't selected by the subquery"
+		return
+	}
+
+	p.orderLost = true
+	if rng.IntN(2) == 0 {
+		p.segs = append(p.segs, ".[0:3]")
+		p.wantErr = "can't reach the row range"
+		return
+	}
+	p.wrap(fmt.Sprintf("SELECT %s AS btw, %s AS fw, __ord FROM ({R})", v.name, u.name))
+	p.cols = []pipeCol{
+		{name: "btw", table: v.table, base: v.base, alias: true},
+		{name: "fw", table: u.table, base: u.base, alias: true},
+	}
+	p.numeric = map[string]bool{"btw": p.numeric[v.name], "fw": p.numeric[u.name]}
+	p.unique, p.sortCols, p.sortSet = "fw", nil, true
 }
 
 // orderBetweenInputName implements stepOrderBetween for an alias that has the

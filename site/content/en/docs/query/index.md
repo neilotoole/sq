@@ -1134,6 +1134,12 @@ WOODY  JOLIE
   `.actor | .first_name | where(.actor_id < 3)` filters on the table's `actor_id`,
   though it follows the columns. See
   [#1622](https://github.com/neilotoole/sq/issues/1622).
+- A subquery's rows keep the order of their `order_by` only through segments that select
+  its sort columns. Where a later segment drops one, as the second `unique` does in
+  `.film | .title, .length | unique | order_by(.length) | .title | unique`, the rows come
+  back in no particular order. If a row range or `rownum` follows, that's an error
+  instead: see [Sorting](#sorting). See
+  [#1619](https://github.com/neilotoole/sq/issues/1619).
 - A [cross-source join](#cross-source-joins) can't follow a subquery.
 - If a subquery selects every column of a join, a later segment can't name a column of
   a joined table with its table, as in

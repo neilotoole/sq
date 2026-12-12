@@ -2285,6 +2285,15 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The columns of a unique of a table's rows aren't known, so fw
+			// may be one of them: the order_by sorts on it. The later
+			// projection reads the order_by's SELECT as a subquery, which
+			// doesn't select that column: its rows have no order.
+			name:            "bare-unique-alias-order-by-alias-and-later-alias-projection-range",
+			in:              `@sakila | .payment | unique | .payment_id, .amount:btw | order_by(.btw, .fw) | .amount:btw, .payment_id:fw | .[0:3]`,
+			wantErrContains: "the ordering of {order_by(.btw,.fw)} can't reach the row range {.[0:3]}",
+		},
+		{
 			// The order_by sorts the customer rows on their address_id, and the
 			// grouping is on the staff table's column of that name: the groups
 			// aren't sorted on it.
