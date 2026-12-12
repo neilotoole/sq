@@ -775,7 +775,6 @@ func TestComplete_leadingFlags(t *testing.T) {
 		{name: "completion_cmd", args: []string{"completion", ""}, wantPrefixes: []string{"bash", "zsh"}},
 		{name: "slq_handle", args: []string{"@"}, wantPrefixes: []string{source.ActiveHandle, sakila.SL3}},
 		{name: "slq_table", args: []string{sakila.SL3 + ".act"}, wantPrefixes: []string{sakila.SL3 + ".actor"}},
-		{name: "slq_second_arg", args: []string{sakila.SL3, ".act"}},
 	}
 
 	for _, tc := range testCases {
@@ -800,5 +799,66 @@ func TestComplete_leadingFlags(t *testing.T) {
 				require.Equal(t, want.result, got.result, "args: %q", args)
 			}
 		})
+	}
+}
+
+// TestComplete_leadingQueryFlags verifies that when a query flag, such as
+// --json, or "--" comes before the word being completed, the word completes
+// as part of a query, and not as a command name, because only the query
+// command accepts those flags. The result must be the same as with "slq"
+// written out before the flags. See
+// https://github.com/neilotoole/sq/issues/1834.
+func TestComplete_leadingQueryFlags(t *testing.T) {
+	t.Parallel()
+
+	leadingFlags := [][]string{
+		{"--json"},
+		{"-j"},
+		{"--" + flag.ActiveSchema, "main"},
+		{"--monochrome", "--json"},
+		{"--"},
+		{"--" + flag.Arg, "first"},
+		{"--" + flag.Arg, "first", "TOM"},
+	}
+
+	for _, word := range []string{"", "@", "ins", ".act"} {
+		t.Run(strconv.Quote(word), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			tr.Add(*th.Source(sakila.SL3))
+
+			for _, flags := range leadingFlags {
+				args := append(slices.Clone(flags), word)
+				want := testComplete(t, tr, append([]string{"slq"}, args...)...)
+				got := testComplete(t, tr, args...)
+				require.Equal(t, want.values, got.values, "args: %q", args)
+				require.Equal(t, want.result, got.result, "args: %q", args)
+			}
+		})
+	}
+
+	// Check that the comparison above is with query completion.
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil)
+	tr.Add(*th.Source(sakila.SL3))
+	got := testComplete(t, tr, "--json", "")
+	require.Contains(t, got.values, ".actor")
+	require.NotContains(t, got.values, "inspect")
+}
+
+// TestCompletionCmd_leadingFlags verifies that cobra's built-in "completion"
+// command runs when a flag comes before it.
+func TestCompletionCmd_leadingFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"completion", "bash"},
+		{"--monochrome", "completion", "bash"},
+	} {
+		tr := testrun.New(context.Background(), t, nil)
+		require.NoError(t, tr.Exec(args...), "args: %q", args)
+		require.Contains(t, tr.Out.String(), "bash completion", "args: %q", args)
 	}
 }
