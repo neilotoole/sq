@@ -71,6 +71,25 @@ func gripCacheKey(mode AccessMode, handle string) string {
 	return handle + "\x00" + mode.suffix()
 }
 
+// scratchSrc returns the scratch source from gs.scratchSrcFn, with the
+// secret placeholders in its location resolved, as Open does for any
+// other source. A scratch source configured with "sq scratch @handle"
+// can have a location such as ${env:SCRATCH_DSN}; the default SQLite
+// scratch source is a literal and passes through as is. If err is
+// non-nil, cleanFn is nil.
+func (gs *Grips) scratchSrc(ctx context.Context, name string) (src *source.Source, cleanFn func() error, err error) {
+	if src, cleanFn, err = gs.scratchSrcFn(ctx, name); err != nil {
+		return nil, nil, err
+	}
+
+	resolved, err := ResolveSourceSecrets(ctx, gs.secretReg, src)
+	if err != nil {
+		lg.WarnIfFuncError(lg.FromContext(ctx), "Clean up scratch source", cleanFn)
+		return nil, nil, err
+	}
+	return resolved, cleanFn, nil
+}
+
 // NewGrips returns a Grips instance. secretReg resolves secret
 // placeholders in source Locations at open time; it may be nil if no
 // source uses placeholders.
@@ -285,9 +304,11 @@ func (gs *Grips) OpenEphemeral(ctx context.Context) (Grip, error) {
 	})
 
 	fp := filepath.Join(dir, "ephemeral.sqlite.db")
-	src, cleanFn, err := gs.scratchSrcFn(ctx, fp)
+	src, cleanFn, err := gs.scratchSrc(ctx, fp)
 	if err != nil {
-		// if err is non-nil, cleanup is guaranteed to be nil
+		// if err is non-nil, cleanFn is guaranteed to be nil, but the
+		// dir made above must still go.
+		lg.WarnIfFuncError(log, msgCloseDB, clnup.Run)
 		return nil, err
 	}
 	src.Handle = "@ephemeral_" + stringz.Uniq8()
@@ -333,7 +354,7 @@ func (gs *Grips) openNewCacheGrip(ctx context.Context, src *source.Source, cache
 		return nil, nil, err
 	}
 
-	scratchSrc, cleanFn, err := gs.scratchSrcFn(ctx, srcCacheDBFilepath)
+	scratchSrc, cleanFn, err := gs.scratchSrc(ctx, srcCacheDBFilepath)
 	if err != nil {
 		// if err is non-nil, cleanup is guaranteed to be nil
 		return nil, nil, err
@@ -686,9 +707,11 @@ func (gs *Grips) OpenJoin(ctx context.Context, srcs ...*source.Source) (Grip, er
 	})
 
 	fp := filepath.Join(dir, "join.sqlite.db")
-	joinSrc, cleanFn, err := gs.scratchSrcFn(ctx, fp)
+	joinSrc, cleanFn, err := gs.scratchSrc(ctx, fp)
 	if err != nil {
-		// if err is non-nil, cleanup is guaranteed to be nil
+		// if err is non-nil, cleanFn is guaranteed to be nil, but the
+		// dir made above must still go.
+		lg.WarnIfFuncError(log, msgCloseJoinDB, clnup.Run)
 		return nil, err
 	}
 	joinSrc.Handle = "@join_" + stringz.Uniq8()
