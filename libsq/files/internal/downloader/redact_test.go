@@ -83,12 +83,19 @@ func TestDownloader_ErrorsOmitURLSecrets(t *testing.T) {
 	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), dlURL, tu.TempDir(t))
 	require.NoError(t, err)
 
+	// No download has run, so there's no cache yet.
 	_, err = dl.CacheFile(ctx)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), pwSecret)
 	require.NotContains(t, err.Error(), sigSecret)
 
 	_, _, err = dl.Get(ctx)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), pwSecret)
+	require.NotContains(t, err.Error(), sigSecret)
+
+	// The failed download left nothing in the cache.
+	_, err = dl.CacheFile(ctx)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), pwSecret)
 	require.NotContains(t, err.Error(), sigSecret)
