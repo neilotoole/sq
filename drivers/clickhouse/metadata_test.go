@@ -970,8 +970,9 @@ func (d hookDB) QueryRowContext(ctx context.Context, query string, args ...any) 
 // over no rows, such as a count of the rows of system.tables that match a
 // dropped table, returns no row.
 //
-// The tables are in a database other than the source's own, so that every
-// query has to use the database it's given.
+// The tables are in a database other than the source's own, so that the
+// reads of a table's row and of its columns have to use the database they're
+// given.
 func TestMetadata_TableVanished(t *testing.T) {
 	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
 	ctx := th.Context
@@ -1177,6 +1178,7 @@ func TestMetadata_TableVanished(t *testing.T) {
 				require.GreaterOrEqual(t, i, 0, "a table that exists again should be kept")
 				require.Equal(t, "Memory", tbls[i].DBTableType)
 				require.Equal(t, []string{"a", "b"}, colNames(tbls[i]))
+				require.Nil(t, tbls[i].Layout, "a Memory table has no layout: not the first read's")
 			})
 
 			t.Run("table/recreated", func(t *testing.T) {
@@ -1189,6 +1191,7 @@ func TestMetadata_TableVanished(t *testing.T) {
 				require.Equal(t, tblName, md.Name)
 				require.Equal(t, "Memory", md.DBTableType)
 				require.Equal(t, []string{"a", "b"}, colNames(md))
+				require.Nil(t, md.Layout, "a Memory table has no layout: not the first read's")
 			})
 
 			t.Run("source/columns_hidden", func(t *testing.T) {
