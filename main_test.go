@@ -111,13 +111,19 @@ SELECT count(*) FROM c, data`
 	cmd.Stderr = stderr
 	require.NoError(t, cmd.Start())
 
-	// sq creates its temp dir after it starts listening for signals.
+	// sq creates its temp dir after it starts listening for signals. The
+	// limit is generous: a race-enabled binary on a loaded machine can take
+	// tens of seconds to start.
 	require.Eventually(t, func() bool {
 		return len(sqTempDirs(t, tmpDir)) > 0
-	}, 30*time.Second, 10*time.Millisecond)
+	}, 2*time.Minute, 10*time.Millisecond, "sq did not create its temp dir")
 	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
 
+	// sq gives up on a graceful shutdown after 2s, so log how long it took,
+	// as evidence if this test ever fails with "hard shutdown (timeout)".
+	start := time.Now()
 	err := cmd.Wait()
+	t.Logf("sq exited %s after SIGTERM", time.Since(start))
 	exitErr, ok := errors.AsType[*exec.ExitError](err)
 	require.True(t, ok, "want *exec.ExitError, got: %v", err)
 	require.Equal(t, 1, exitErr.ExitCode(), "stderr: %s", stderr.String())
