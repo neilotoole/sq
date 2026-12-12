@@ -5,7 +5,6 @@ import (
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
 func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
@@ -42,7 +41,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 				// It's an error if the arg is not supplied.
 				return "", errz.Errorf("no --arg value found for query variable %s", child.Text())
 			}
-			val = stringz.SingleQuote(argVal)
+			val = quoteString(rc, argVal)
 		case *ast.ExprNode:
 			val, err = r.Expr(rc, child)
 		case *ast.LiteralNode:

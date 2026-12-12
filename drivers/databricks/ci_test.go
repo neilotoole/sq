@@ -64,9 +64,11 @@ var wantFKs = map[string]string{
 // and that its namespace, data, constraints, views and types match sq's
 // MySQL Sakila. It needs envar SQ_TEST_SRC__SAKILA_DBX.
 //
-// It queries through the fixture's REST client, not a database/sql driver:
-// sq's Databricks driver does not exist yet, and choosing its library is
-// part of that work.
+// It queries through the fixture's REST client, not sq's driver.
+//
+// Other tests write scratch tables to the same schema while it runs (a
+// CopyTable of actor carries actor's primary key), so the constraint checks
+// look only at Sakila's own tables.
 func TestDatabricksSakila(t *testing.T) {
 	tu.SkipShort(t, true)
 	cfg, skip, err := dbxfixture.LoadConfig()
@@ -89,6 +91,7 @@ func TestDatabricksSakila(t *testing.T) {
 	t.Run("primary_keys", func(t *testing.T) { checkPrimaryKeys(t, db) })
 	t.Run("foreign_keys", func(t *testing.T) { checkForeignKeys(t, db) })
 	t.Run("checks", func(t *testing.T) { checkChecks(t, db) })
+	t.Run("check_enforced", func(t *testing.T) { checkCheckEnforced(t, db) })
 	t.Run("views", func(t *testing.T) { checkViews(t, db) })
 	t.Run("types", func(t *testing.T) { checkTypes(t, db) })
 	t.Run("scratch_write", func(t *testing.T) { checkScratchWrite(t, db) })
@@ -143,6 +146,16 @@ func (db *sakilaDB) exec(t *testing.T, q string) error {
 	return dbxfixture.Redact(err)
 }
 
+// requireRunCatalog skips the test unless db's catalog is a run catalog
+// (see dbxfixture.IsRunCatalog). A check that writes scratch tables calls it
+// first, so that it never writes to a pinned catalog.
+func (db *sakilaDB) requireRunCatalog(t *testing.T) {
+	t.Helper()
+	if !dbxfixture.IsRunCatalog(db.catalog) {
+		t.Skipf("catalog {%s} isn't a run catalog", db.catalog)
+	}
+}
+
 // dropOnCleanup drops scratch table tbl when the test ends. Call it before
 // creating tbl: a CREATE whose response is lost may still have committed.
 // The drop runs under its own deadline, so it runs even if db.ctx has
@@ -178,6 +191,12 @@ func checkRowCounts(t *testing.T, db *sakilaDB) {
 	require.Equal(t, want, got)
 }
 
+// sakilaTblList returns Sakila's tables as a SQL list of string literals,
+// for an IN clause.
+func sakilaTblList() string {
+	return "('" + strings.Join(sakila.AllTbls(), "', '") + "')"
+}
+
 func checkPrimaryKeys(t *testing.T, db *sakilaDB) {
 	t.Helper()
 	rows := db.query(t, `SELECT kcu.table_name, kcu.column_name
@@ -185,6 +204,7 @@ FROM information_schema.table_constraints tc
 JOIN information_schema.key_column_usage kcu
   ON kcu.constraint_schema = tc.constraint_schema AND kcu.constraint_name = tc.constraint_name
 WHERE tc.table_schema = 'sakila' AND tc.constraint_type = 'PRIMARY KEY'
+  AND tc.table_name IN `+sakilaTblList()+`
 ORDER BY kcu.table_name, kcu.ordinal_position`)
 	got := map[string]string{}
 	for _, r := range rows {
@@ -208,7 +228,7 @@ JOIN information_schema.key_column_usage pk
   ON pk.constraint_schema = rc.unique_constraint_schema
   AND pk.constraint_name = rc.unique_constraint_name
   AND pk.ordinal_position = fk.position_in_unique_constraint
-WHERE rc.constraint_schema = 'sakila'
+WHERE rc.constraint_schema = 'sakila' AND fk.table_name IN `+sakilaTblList()+`
 ORDER BY rc.constraint_name, fk.ordinal_position`)
 	type fk struct{ child, childCols, parent, parentCols string }
 	fks := map[string]*fk{}
@@ -244,10 +264,20 @@ func checkChecks(t *testing.T, db *sakilaDB) {
 	require.Contains(t, props["delta.constraints.check_special_rating"], "'nc-17'")
 	require.Contains(t, props["delta.constraints.check_special_features"], "forall")
 	require.Contains(t, props["delta.constraints.check_special_features"], "'behind the scenes'")
+	require.NotEmpty(t, raw["delta.constraints.check_special_rating"])
+}
 
-	// Enforcement of the fixture's own rating constraint, copied onto a
-	// scratch table: Sakila's own rows never change.
-	expr := raw["delta.constraints.check_special_rating"]
+// checkCheckEnforced checks the enforcement of the fixture's own rating
+// constraint, copied onto a scratch table: Sakila's own rows never change.
+func checkCheckEnforced(t *testing.T, db *sakilaDB) {
+	t.Helper()
+	db.requireRunCatalog(t)
+	var expr string
+	for _, r := range db.query(t, "SHOW TBLPROPERTIES film") {
+		if r[0] == "delta.constraints.check_special_rating" {
+			expr = r[1]
+		}
+	}
 	require.NotEmpty(t, expr)
 	tbl := stringz.UniqTableName("film")
 	db.dropOnCleanup(t, tbl)
@@ -315,6 +345,7 @@ ORDER BY table_name`)
 
 func checkScratchWrite(t *testing.T, db *sakilaDB) {
 	t.Helper()
+	db.requireRunCatalog(t)
 	tbl := stringz.UniqTableName("actor")
 	db.dropOnCleanup(t, tbl)
 	require.NoError(t, db.exec(t, "CREATE TABLE "+tbl+" AS SELECT * FROM actor"))
@@ -324,4 +355,32 @@ func checkScratchWrite(t *testing.T, db *sakilaDB) {
 	require.Equal(t, [][]string{{"201", "BYRON"}},
 		db.query(t, "SELECT count(*), max(CASE WHEN actor_id = 9001 THEN last_name END) FROM "+tbl))
 	require.Equal(t, [][]string{{strconv.Itoa(sakila.TblActorCount)}}, db.query(t, "SELECT count(*) FROM actor"))
+}
+
+// TestDatabricksSakila_ScratchWritesNeedRunCatalog verifies that the checks
+// of TestDatabricksSakila that write scratch tables skip, before they send
+// anything, when the catalog isn't a run catalog, such as a developer's
+// pinned catalog. The fixture's location names a closed port, so a check
+// that tried to write would fail rather than skip.
+func TestDatabricksSakila_ScratchWritesNeedRunCatalog(t *testing.T) {
+	cfg, err := dbxfixture.ParseLocation("databricks://token:fake@localhost:1/sql/1.0/warehouses/fake")
+	require.NoError(t, err)
+	fx, err := dbxfixture.New(cfg)
+	require.NoError(t, err)
+	db := &sakilaDB{ctx: t.Context(), fx: fx, catalog: "sq_test_pinned"}
+	require.False(t, dbxfixture.IsRunCatalog(db.catalog))
+
+	checks := map[string]func(*testing.T, *sakilaDB){
+		"check_enforced": checkCheckEnforced,
+		"scratch_write":  checkScratchWrite,
+	}
+	for name, check := range checks {
+		var subT *testing.T
+		t.Run(name, func(t *testing.T) {
+			subT = t
+			check(t, db)
+		})
+		require.False(t, subT.Failed(), name)
+		require.True(t, subT.Skipped(), name)
+	}
 }

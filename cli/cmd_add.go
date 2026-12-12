@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -112,6 +113,7 @@ minimum, the following drivers are bundled:
   mysql      MySQL
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
+  databricks Databricks SQL (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -125,6 +127,11 @@ The clickhouse driver will automatically apply a default port if not
 specified: 9000 for non-secure, or 9440 for secure (when "secure=true"
 is in the connection string). This differs from the underlying clickhouse-go
 library, which does not apply a default port.
+
+The databricks driver also accepts a Databricks Go driver DSN, with or
+without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
+with AuthMech=3 or no AuthMech. sq add stores each in "databricks://" form.
+With flag -p, sq prompts for the personal access token.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can
@@ -153,6 +160,9 @@ More examples:
 
   # Add an Oracle source (experimental)
   $ sq add 'oracle://user:pass@localhost:1521/ORCLPDB1'
+
+  # Add a Databricks SQL warehouse (beta), prompting for the token
+  $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
 
   # Add a SQLite DB, and immediately make it the active source
   $ sq add ./testdata/sqlite1.db --active
@@ -196,6 +206,7 @@ More examples:
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Flag().Name, completeStrings(csv.NamedDelims()...)))
+	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
 
 	return cmd
 }
@@ -226,8 +237,13 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 	}()
 
-	loc := location.Abs(strings.TrimSpace(args[0]))
-	loc = wrapBareSecretURI(loc)
+	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
+	// The Databricks classifier runs before location.Abs, which would
+	// otherwise turn a scheme-less DSN into a file path.
+	if loc, err = classifyDatabricksForAdd(cmd, loc); err != nil {
+		return err
+	}
+	loc = location.Abs(loc)
 	var typ drivertype.Type
 
 	var handle string
@@ -317,7 +333,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		// Apply password: store in keyring or inline, per flags and config.
 		// keyringRollbackID is set when --store keyring mints a new entry;
 		// the deferred cleanup at the top of execSrcAdd undoes it on err.
-		if loc, keyringRollbackID, err = applyPassword(ctx, cmd, ru, loc); err != nil {
+		if loc, keyringRollbackID, err = applyPassword(ctx, cmd, ru, typ, loc); err != nil {
 			return err
 		}
 	}
@@ -435,7 +451,7 @@ func resolveSecretStore(cmd *cobra.Command, opts options.Options) (string, error
 // minted; callers must roll it back via keyring.Delete if subsequent
 // steps before the config is persisted fail. For the inline path,
 // keyringID is "" and there is nothing to clean up.
-func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc string) (
+func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ drivertype.Type, loc string) (
 	newLoc, keyringID string, err error,
 ) {
 	var store string
@@ -452,6 +468,13 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc str
 		if passwd, err = readPassword(ctx, ru.Stdin, ru.Out, ru.Writers.PrOut); err != nil {
 			return loc, "", err
 		}
+		if typ == drivertype.Databricks {
+			// A Databricks location without credentials gets user "token",
+			// the user of a personal access token: the password is the
+			// token. The completed location is validated afterwards, by
+			// ValidateSource, or before storage, by applyKeyring.
+			loc = location.DatabricksWithTokenUser(loc)
+		}
 	}
 
 	// Route to keyring only when there's actually a secret to store —
@@ -462,7 +485,7 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc str
 	// fall through to inline. The user's intent is "add this source";
 	// the keyring default shouldn't reject passwordless adds.
 	if useKeyring && (storeExplicit || len(passwd) > 0 || urlHasPassword(loc)) {
-		return applyKeyring(ctx, ru, loc, passwd)
+		return applyKeyring(ctx, ru, typ, loc, passwd)
 	}
 
 	if len(passwd) > 0 {
@@ -482,8 +505,10 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc str
 }
 
 // mungeLocationForType applies driver-specific location munging for
-// the file-based DB types (SQLite, DuckDB); other types pass through
-// unchanged. Only meaningful for non-placeholder locations: a
+// the file-based DB types (SQLite, DuckDB) and Databricks; other types
+// pass through unchanged. A Databricks location is already canonical
+// here (classifyDatabricksForAdd ran first), so it passes through too.
+// Only meaningful for non-placeholder locations: a
 // placeholder location is opaque at add time, and gets the
 // literal-mode munging at connect time via
 // driver.ResolveSourceSecrets. The template variant is used here
@@ -571,6 +596,44 @@ func wrapBareSecretURI(loc string) string {
 		return "${" + loc + "}"
 	}
 	return loc
+}
+
+// classifyDatabricksForAdd returns loc in canonical Databricks form if it is
+// a Databricks location in a form that location.ClassifyDatabricks
+// recognizes, such as a raw DSN or a JDBC URL. Otherwise it returns loc
+// unchanged. The precedence is:
+//
+//   - an explicit --driver naming another type wins: the classifier
+//     doesn't run;
+//   - an input that is an existing local file is a file;
+//   - otherwise the classifier runs.
+//
+// With --driver databricks, the classifier runs strictly, even over an
+// existing file of the same name: an input that isn't a valid Databricks
+// location is an error. A whole-location placeholder is never classified
+// here; its resolved value is canonicalized at connect time.
+func classifyDatabricksForAdd(cmd *cobra.Command, loc string) (string, error) {
+	var strict bool
+	if cmdFlagChanged(cmd, flag.AddDriver) {
+		val, _ := cmd.Flags().GetString(flag.AddDriver)
+		if drivertype.Type(strings.TrimSpace(val)) != drivertype.Databricks {
+			return loc, nil
+		}
+		strict = true
+	}
+
+	if !strict && (ioz.IsPathToRegularFile(loc) || ioz.IsPathToRegularFile(secret.Unescape(loc))) {
+		return loc, nil
+	}
+
+	canonical, ok, err := location.ClassifyDatabricks(loc, strict)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return loc, nil
+	}
+	return canonical, nil
 }
 
 // resolveDriverType determines the driver type for a `sq add` invocation.
@@ -662,6 +725,19 @@ func resolveDriverType(
 func driverTypeFromResolved(
 	ctx context.Context, ru *run.Run, handle, resolved string,
 ) (drivertype.Type, error) {
+	// A Databricks location in a non-canonical form, such as a JDBC URL,
+	// is recognized before Parse and DetectType, which don't know those
+	// forms. The classifier's errors never include the location.
+	if !ioz.IsPathToRegularFile(resolved) {
+		_, ok, err := location.ClassifyDatabricks(resolved, false)
+		if err != nil {
+			return drivertype.None, err
+		}
+		if ok {
+			return drivertype.Databricks, nil
+		}
+	}
+
 	fields, err := location.Parse(resolved)
 	if err != nil {
 		// Don't propagate err: it may contain the resolved DSN.
@@ -701,7 +777,9 @@ func driverTypeFromResolved(
 // any downstream step before the config is persisted fails — leaving
 // the entry behind would orphan it. On error, mintedID is "" and the
 // caller has nothing to clean up.
-func applyKeyring(ctx context.Context, _ *run.Run, loc string, passwd []byte) (newLoc, mintedID string, err error) {
+func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc string, passwd []byte) (
+	newLoc, mintedID string, err error,
+) {
 	if !isURLLocation(loc) {
 		return loc, "", errz.Errorf("--%s %s requires a URL location (got %q)",
 			flag.AddStore, flag.AddStoreKeyring, location.Redact(loc))
@@ -727,6 +805,19 @@ func applyKeyring(ctx context.Context, _ *run.Run, loc string, passwd []byte) (n
 			return loc, "", err
 		}
 		loc = spliced
+	}
+
+	// The stored location is the bare keyring placeholder, which
+	// ValidateSource can't see into, so validate a Databricks location
+	// here, before it is stored.
+	if typ == drivertype.Databricks {
+		var drvr driver.Driver
+		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
+			return loc, "", err
+		}
+		if _, err = drvr.ValidateSource(&source.Source{Type: typ, Location: loc}); err != nil {
+			return loc, "", err
+		}
 	}
 
 	kr := keyring.NewStore()

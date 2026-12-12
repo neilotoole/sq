@@ -11,15 +11,30 @@ name: DB integration (Databricks)
 # SQ_TEST_SRC__SAKILA_DBX, in sq's databricks:// form with no query string.
 # Fork PRs and Dependabot PRs get no Actions secrets, so the job is skipped
 # for them rather than run without credentials.
+#
+# Trigger parity with the other engines: the same PR paths as db-pr.yml's
+# machinery trigger, the weekly run (db-scheduled.yml) and the release gate
+# (main.yml's db-release-databricks) call this workflow.
 
 on:
   schedule:
-    - cron: "30 4 * * *" # Nightly, 04:30 UTC.
+    # Every day except Monday, like db-scheduled.yml: its Monday 05:00 run
+    # calls this workflow, so Monday runs once.
+    - cron: "30 4 * * 0,2-6" # Nightly, 04:30 UTC.
   workflow_dispatch:
+  # Reusable workflows get no secrets unless the caller passes them.
+  workflow_call:
+    secrets:
+      SQ_TEST_SRC__SAKILA_DBX:
+        required: true
   pull_request:
     paths:
       - "drivers/databricks/**"
-      - ".github/workflows/db-databricks.yml"
+      - ".github/workflows/db-*.yml"
+      - ".github/sakila-db.json"
+      - "scripts/*db-matrix*"
+      - "go.mod"
+      - "go.sum"
       # Fixture dependencies that only this workflow exercises against a
       # live workspace.
       - "libsq/core/ioz/lockfile/**"
@@ -27,6 +42,15 @@ on:
 
 permissions:
   contents: read
+
+# One run per ref at a time. A newer push to a PR cancels the running PR
+# run; its teardown step (if: always()) still runs on cancel, so the run's
+# catalog is dropped. Other events wait their turn instead. The group name
+# differs from every caller's group, so a called run never waits on the
+# group of the run that called it.
+concurrency:
+  group: db-databricks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -41,7 +65,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Larger than the sum of the step timeouts, so that a slow step cannot
     # pre-empt the teardown step.
-    timeout-minutes: 50
+    #
+    # The first CI run (2026-12-10) took about 6 minutes for the whole job,
+    # 5 of them in the test step.
+    timeout-minutes: 40
     env:
       CATALOG: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
     steps:
@@ -100,10 +127,34 @@ jobs:
           fi
 
       - name: Test
-        timeout-minutes: 27
+        timeout-minutes: 15
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}?catalog=${{ env.CATALOG }}
-        run: go test -count=1 -timeout 25m ./drivers/databricks/...
+          BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
+        run: |
+          # The shared suites run against the workspace too. test.json holds
+          # test output, so it is never printed or uploaded: only test names
+          # and actions are. The -timeout is about twice the first CI run's
+          # test time (about 5 minutes, build included). The step timeout
+          # covers the compile and catalog build plus the test timeout.
+          set +e
+          go test -json -count=1 -timeout 12m -tags "$BUILD_TAGS" \
+            ./drivers/databricks/... ./libsq/... ./cli/... > test.json
+          rc=$?
+          set -e
+          jq -R -r 'fromjson? // empty | select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' test.json || true
+          # A parent passes when all its children skip, so also require
+          # named leaves to have passed.
+          arc=0
+          scripts/assert-go-test-leaves.sh test.json \
+            drivers/databricks:TestDriverSmoke \
+            'cli:TestCmdSLQ_Join_cross_source/origin_@sakila_dbx/dest_@sakila_dbx' \
+            'libsq/driver:TestGrip_SourceMetadata/@sakila_dbx' \
+            'cli:TestCmdTblCopy/@sakila_dbx' \
+            'cli:TestCmdSLQ_Insert/origin_@sakila_dbx/dest_@sakila_dbx' || arc=$?
+          if [ "$rc" -ne 0 ]; then echo "::error::go test exited $rc"; fi
+          if [ "$arc" -ne 0 ]; then echo "::error::a named leaf test did not pass"; fi
+          [ "$rc" -eq 0 ] && [ "$arc" -eq 0 ]
 
       - name: Drop this run's catalog
         # Always, once the secret is valid: an invalid one is never sent.

@@ -167,6 +167,9 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle) // Will skip test if source not available
+			if handle == sakila.DBX {
+				th.DBXWritable() // The statements below write with raw SQL.
+			}
 
 			// The server-backed sources are shared by every test run on the
 			// machine, so the table gets a unique name: otherwise two runs at
@@ -328,6 +331,11 @@ func TestCmdSQL_MultipleStatements(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle)
+			if handle == sakila.DBX {
+				// The statements below write to actor, if the engine runs
+				// them.
+				th.DBXWritable()
+			}
 			tr := testrun.New(th.Context, t, nil).Hush()
 
 			tr.Add(*src)
@@ -480,6 +488,9 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The statements below write with raw SQL.
+			}
 
 			// Register cleanup before any DDL runs, so the table is dropped
 			// even if an early require.NoError aborts the test. DropTable

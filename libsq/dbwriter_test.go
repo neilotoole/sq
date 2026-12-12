@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -85,10 +86,10 @@ func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	// The hook stops Open before it reaches the stub's nil SQLDriver, should
+	// The hook stops Open before it reaches the stub's batch insert, should
 	// Open only get a connection after the cancel (the bug this test catches).
-	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) error {
-		return ctx.Err()
+	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) (bool, error) {
+		return false, ctx.Err()
 	}
 	w := libsq.NewDBWriter("test", grip, "probe", 0, ctxErrHook)
 	done := make(chan error, 1)
@@ -146,12 +147,23 @@ func newStubGrip(t *testing.T) *stubGrip {
 	db, err := sql.Open("sqlite3", filepath.Join(tu.TempDir(t), "stub.sqlite"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	return &stubGrip{db: db}
+	return &stubGrip{db: db, sqlDriver: writableSQLDriver{}}
 }
 
 func (g *stubGrip) DB(context.Context) (*sql.DB, error) { return g.db, nil }
 func (g *stubGrip) Source() *source.Source              { return &source.Source{Handle: "@stub"} }
 func (g *stubGrip) SQLDriver() driver.SQLDriver         { return g.sqlDriver }
+
+// writableSQLDriver is the default stubGrip driver. It supplies only the
+// metadata that DBWriter.Open consults, and panics on any other method.
+type writableSQLDriver struct {
+	driver.SQLDriver
+}
+
+func (writableSQLDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+// Dialect returns a dialect with full transactions, the zero TxSupport.
+func (writableSQLDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
 // cancelAfterInsertDriver is a driver.SQLDriver whose BatchInsert, once its
 // record channel is closed, inserts one row and then cancels the DBWriter's
@@ -160,6 +172,10 @@ type cancelAfterInsertDriver struct {
 	driver.SQLDriver
 	cancel context.CancelFunc
 }
+
+func (cancelAfterInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+func (cancelAfterInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
 func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, db sqlz.DB,
 	_ *source.Source, _ string, _ []string,
@@ -212,6 +228,10 @@ type failingBatchInsertDriver struct {
 	driver.SQLDriver
 	err error
 }
+
+func (failingBatchInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+func (failingBatchInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
 func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.DB,
 	*source.Source, string, []string,
@@ -276,7 +296,7 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 				return destGrip, nil
 			}
 
-			w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16,
+			w := libsq.NewLazyDBWriter("test", destGrip.Source(), destGrip.SQLDriver(), openDest, "actor_copy", 16,
 				libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
 			err = libsq.QuerySQL(ctx, tc.grip, nil, w, nil, tc.query)
 			if tc.wantErr {
@@ -298,10 +318,11 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 // rather than panicking, when openDest returns neither a grip nor an error.
 func TestLazyDBWriter_nilGrip(t *testing.T) {
 	th := testh.New(t)
-	srcGrip := th.Open(th.Source(sakila.SL3))
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
 
 	openDest := func(context.Context) (driver.Grip, error) { return nil, nil } //nolint:nilnil
-	w := libsq.NewLazyDBWriter("test", openDest, "actor_copy", 16)
+	w := libsq.NewLazyDBWriter("test", src, th.SQLDriverFor(src), openDest, "actor_copy", 16)
 	err := libsq.QuerySQL(th.Context, srcGrip, nil, w, nil, "SELECT * FROM actor LIMIT 1")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no destination grip")

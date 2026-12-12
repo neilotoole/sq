@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"log/slog"
 
 	"go.uber.org/atomic"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
 
 // BatchInsert encapsulates inserting records to a db. The caller sends
@@ -18,9 +20,9 @@ import (
 // the Munge method prior to sending. Records are written to db in
 // batches (the final batch may be smaller). The caller must close recCh
 // to indicate that all records have been sent, or cancel the ctx passed
-// to NewBatchInsert to stop the insertion goroutine. Any error is
-// returned on errCh. Processing is complete when errCh is closed: the
-// caller must select on errCh.
+// to NewBatchInsert (or call Cancel) to stop the insertion goroutine. Any
+// error is returned on errCh. Processing is complete when errCh is closed:
+// the caller must select on errCh.
 type BatchInsert struct {
 	// RecordCh is the channel that the caller sends records on. The
 	// caller must close RecordCh when done.
@@ -32,14 +34,79 @@ type BatchInsert struct {
 
 	written *atomic.Int64
 
+	// acked counts the rows of the batches whose Exec succeeded. For a
+	// BatchInsert from NewBatchInsert, it is written.
+	acked *atomic.Int64
+
+	// unconfirmed is the row count of a batch whose Exec failed with
+	// ExecErrUnconfirmed. For a BatchInsert from NewBatchInsert, it is the
+	// counter set by WithUnconfirmed.
+	unconfirmed *atomic.Int64
+
+	// inFlight is true while a batch's Exec runs.
+	inFlight *atomic.Bool
+
 	mungeFn InsertMungeFunc
+
+	// cancel cancels the insertion goroutine's ctx. It is nil for a
+	// BatchInsert from NewBatchInsert.
+	cancel context.CancelFunc
 }
 
 // Written returns the number of records inserted (at the time of
 // invocation). For the final value, Written should be invoked after
 // ErrCh is closed.
+//
+// DefaultNewBatchInsert counts the affected rows that the driver reports,
+// unless the driver's dialect sets dialect.Dialect.CountSubmittedRows, as a
+// driver that reports a missing affected count as 0 does: then it counts the
+// rows of each batch whose Exec succeeded.
 func (bi *BatchInsert) Written() int64 {
 	return bi.written.Load()
+}
+
+// Acknowledged returns the number of rows in the batches whose Exec
+// succeeded (at the time of invocation). For the final value, invoke it
+// after ErrCh is closed. For a BatchInsert from NewBatchInsert, such as
+// ClickHouse's, it is the same as Written.
+func (bi *BatchInsert) Acknowledged() int64 {
+	return bi.acked.Load()
+}
+
+// Unconfirmed returns the number of rows in the batch whose Exec failed in
+// a way that the driver classified as ExecErrUnconfirmed (see
+// ExecErrClassifier): its rows may or may not have been written. It is 0 if
+// no batch failed that way, and always 0 with full transactions. For a
+// BatchInsert from NewBatchInsert, it is the counter set by WithUnconfirmed,
+// or else 0. For the final value, invoke it after ErrCh is closed.
+func (bi *BatchInsert) Unconfirmed() int64 {
+	return bi.unconfirmed.Load()
+}
+
+// WithUnconfirmed sets the counter that Unconfirmed reports to unconfirmed,
+// and returns bi. It is for a BatchInsert from NewBatchInsert, whose
+// goroutine stores in unconfirmed the row count of a batch whose outcome is
+// unknown, such as one whose send failed after its rows went out.
+func (bi *BatchInsert) WithUnconfirmed(unconfirmed *atomic.Int64) *BatchInsert {
+	bi.unconfirmed = unconfirmed
+	return bi
+}
+
+// InFlight reports whether a batch's Exec is running. It is always false
+// for a BatchInsert from NewBatchInsert.
+func (bi *BatchInsert) InFlight() bool {
+	return bi.inFlight.Load()
+}
+
+// Cancel stops the insertion goroutine, as canceling the ctx passed to
+// DefaultNewBatchInsert does, without canceling that ctx. A running Exec is
+// interrupted, and the error is returned on ErrCh. Cancel is a no-op for a
+// BatchInsert from NewBatchInsert: cancel the ctx that its goroutine
+// watches instead.
+func (bi *BatchInsert) Cancel() {
+	if bi.cancel != nil {
+		bi.cancel()
+	}
 }
 
 // Munge should be invoked on every record before sending
@@ -62,16 +129,148 @@ func (bi *BatchInsert) Munge(rec []any) error {
 // delegate to DefaultNewBatchInsert, which creates the channels, starts the
 // goroutine, and returns a ready-to-use BatchInsert.
 //
+// The returned BatchInsert doesn't see the goroutine's batches, so its
+// Acknowledged method reports written, Unconfirmed is 0 unless the
+// goroutine reports through a counter set by WithUnconfirmed, InFlight is
+// always false, and Cancel is a no-op.
+//
 // See also: DefaultNewBatchInsert, SQLDriver.NewBatchInsert.
 func NewBatchInsert(recCh chan<- []any, errCh <-chan error,
 	written *atomic.Int64, mungeFn InsertMungeFunc,
 ) *BatchInsert {
 	return &BatchInsert{
-		RecordCh: recCh,
-		ErrCh:    errCh,
-		written:  written,
-		mungeFn:  mungeFn,
+		RecordCh:    recCh,
+		ErrCh:       errCh,
+		written:     written,
+		acked:       written,
+		unconfirmed: atomic.NewInt64(0),
+		inFlight:    atomic.NewBool(false),
+		mungeFn:     mungeFn,
 	}
+}
+
+// BatchByteLimiter is implemented by a SQLDriver whose server caps the combined
+// size of a statement's bound parameters. DefaultNewBatchInsert honors it.
+type BatchByteLimiter interface {
+	// MaxBatchParamBytes returns the budget for one statement's parameters.
+	MaxBatchParamBytes() int64
+
+	// ParamSize returns the size the server counts for value v bound to
+	// destination column colIdx (after the driver's own conversion).
+	ParamSize(colIdx int, v any) int64
+}
+
+// paramBudget tracks the size of a batch's pending rows, as counted by a
+// BatchByteLimiter, against its MaxBatchParamBytes.
+type paramBudget struct {
+	limiter BatchByteLimiter
+	max     int64
+	pending int64
+}
+
+// newParamBudget returns the paramBudget of drvr, or nil if drvr doesn't
+// implement BatchByteLimiter.
+func newParamBudget(drvr SQLDriver) *paramBudget {
+	l, ok := drvr.(BatchByteLimiter)
+	if !ok {
+		return nil
+	}
+	return &paramBudget{limiter: l, max: l.MaxBatchParamBytes()}
+}
+
+// add adds the size of row rec to the pending rows. If rec alone exceeds
+// the budget, add returns oversize true and adds nothing. If the pending
+// rows and rec together would exceed it, add returns flush true: the
+// pending rows go as a batch before rec, which starts the next batch.
+func (b *paramBudget) add(rec []any) (flush, oversize bool) {
+	var size int64
+	for i, v := range rec {
+		size += b.limiter.ParamSize(i, v)
+	}
+	switch {
+	case size > b.max:
+		return false, true
+	case b.pending+size > b.max:
+		b.pending = size
+		return true, false
+	default:
+		b.pending += size
+		return false, false
+	}
+}
+
+// reset empties the pending rows. It is a no-op on a nil b.
+func (b *paramBudget) reset() {
+	if b != nil {
+		b.pending = 0
+	}
+}
+
+// insertStmts holds the insert statements of a DefaultNewBatchInsert, by
+// row count, prepared on demand: the statement for the full batch size, and
+// at most one other, the most recent.
+type insertStmts struct {
+	byRows  map[int]*StmtExecer
+	prepare func(numRows int) (*StmtExecer, error)
+
+	// order holds the row counts of byRows, in the order prepared.
+	order []int
+
+	// fullRows is the full batch size.
+	fullRows int
+}
+
+// has reports whether s holds the statement for numRows rows.
+func (s *insertStmts) has(numRows int) bool {
+	_, ok := s.byRows[numRows]
+	return ok
+}
+
+// get returns the statement for numRows rows, preparing it if s doesn't
+// hold it. Before it prepares a statement for other than the full batch
+// size, it closes the one other statement that s holds, if any.
+func (s *insertStmts) get(numRows int) (*StmtExecer, error) {
+	if x, ok := s.byRows[numRows]; ok {
+		return x, nil
+	}
+	if numRows != s.fullRows {
+		for i, n := range s.order {
+			if n == s.fullRows {
+				continue
+			}
+			closeErr := errz.Err(s.byRows[n].Close())
+			delete(s.byRows, n)
+			s.order = append(s.order[:i], s.order[i+1:]...)
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			break
+		}
+	}
+	x, err := s.prepare(numRows)
+	if err != nil {
+		return nil, err
+	}
+	s.byRows[numRows] = x
+	s.order = append(s.order, numRows)
+	return x, nil
+}
+
+// closeAll closes the statements of s in the order prepared, and removes
+// them. It returns the first error, and logs any other.
+func (s *insertStmts) closeAll(log *slog.Logger) error {
+	var firstErr error
+	for _, n := range s.order {
+		err := errz.Err(s.byRows[n].Close())
+		if firstErr == nil {
+			firstErr = err
+		} else {
+			lg.WarnIfError(log, lgm.CloseDBStmt, err)
+		}
+		delete(s.byRows, n)
+	}
+	s.order = nil
+	return firstErr
 }
 
 // DefaultNewBatchInsert returns a new BatchInsert instance using the standard
@@ -88,6 +287,25 @@ func NewBatchInsert(recCh chan<- []any, errCh <-chan error,
 // Note that the db arg must guarantee a single connection: that is,
 // it must be a sql.Conn or sql.Tx. Otherwise, an error is returned.
 //
+// A batch holds at most dialect.Dialect.MaxBatchValues values. If drvr
+// implements BatchByteLimiter, a batch is also kept within its
+// MaxBatchParamBytes: the pending rows are executed as a batch before a row
+// that would push them over it, with a statement prepared for that row
+// count (the inserter keeps the full-size statement and the most recent
+// other one, so consecutive batches of one row count share it). A row
+// that alone exceeds the budget fails the insert before submission, without
+// executing the pending rows.
+//
+// The goroutine runs with a child of ctx, which the BatchInsert's Cancel
+// method cancels. For a destination without real transactions (see
+// dialect.Dialect.TxSupport), the error of a failed batch's Exec is
+// classified, as submitted, with the driver's ExecErrClassifier if drvr
+// implements ExecErrClassifierProvider, or else with
+// DefaultExecErrClassifier. See BatchInsert.Unconfirmed. A failure before
+// Exec, such as preparing a batch's statement or a row over the
+// BatchByteLimiter budget, writes none of the batch's rows, and isn't
+// classified.
+//
 // See also: NewBatchInsert, SQLDriver.NewBatchInsert.
 //
 //nolint:gocognit
@@ -99,6 +317,16 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 	if err := sqlz.RequireSingleConn(db); err != nil {
 		return nil, err
 	}
+
+	// Without real transactions, a batch that fails is classified. A
+	// successful batch counts its rows, not the driver's affected count, only
+	// if the dialect says so.
+	noTx := drvr.Dialect().TxSupport != dialect.TxFull
+	countSubmitted := drvr.Dialect().CountSubmittedRows
+	classify := ExecErrClassifierFor(drvr)
+
+	// If budget is non-nil, batches are also split by parameter size.
+	budget := newParamBudget(drvr)
 
 	// Compute the max rows per batch from the driver's MaxBatchValues limit
 	// (total placeholder count) divided by the number of columns via floor
@@ -116,12 +344,63 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 	errCh := make(chan error, 1)
 	rowLen := len(destColNames)
 
+	ctx, cancel := context.WithCancel(ctx)
 	inserter, err := drvr.PrepareInsertStmt(ctx, db, destTbl, destColNames, batchSize)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 
-	bi := &BatchInsert{RecordCh: recCh, ErrCh: errCh, written: atomic.NewInt64(0), mungeFn: inserter.mungeFn}
+	stmts := &insertStmts{
+		byRows:   map[int]*StmtExecer{batchSize: inserter},
+		order:    []int{batchSize},
+		fullRows: batchSize,
+		prepare: func(numRows int) (*StmtExecer, error) {
+			return drvr.PrepareInsertStmt(ctx, db, destTbl, destColNames, numRows)
+		},
+	}
+
+	bi := &BatchInsert{
+		RecordCh:    recCh,
+		ErrCh:       errCh,
+		written:     atomic.NewInt64(0),
+		acked:       atomic.NewInt64(0),
+		unconfirmed: atomic.NewInt64(0),
+		inFlight:    atomic.NewBool(false),
+		mungeFn:     inserter.mungeFn,
+		cancel:      cancel,
+	}
+
+	// execBatch executes the batch in vals with the statement for its row
+	// count, and records the outcome in bi.
+	execBatch := func(vals []any) error {
+		stmt, prepErr := stmts.get(len(vals) / rowLen)
+		if prepErr != nil {
+			return prepErr
+		}
+
+		rows := int64(len(vals) / rowLen)
+		bi.inFlight.Store(true)
+		affected, execErr := stmt.Exec(ctx, vals...)
+		bi.inFlight.Store(false)
+		if execErr != nil {
+			if noTx && classify(execErr, true) == ExecErrUnconfirmed {
+				bi.unconfirmed.Store(rows)
+			}
+			return execErr
+		}
+
+		bi.acked.Add(rows)
+		if countSubmitted {
+			affected = rows
+		}
+		if affected >= 0 {
+			bi.written.Add(affected)
+			pbar.Incr(int(affected))
+		}
+		debugz.DebugSleep(ctx)
+		return nil
+	}
 
 	go func() {
 		// vals holds rows of values as a single slice. That is, vals is
@@ -130,28 +409,27 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 		vals := make([]any, 0, rowLen*batchSize)
 
 		var rec []any
-		var affected int64
+		rowNum := 0 // The 1-based number of the latest row received.
 
 		defer func() {
 			pbar.Stop()
 
-			if inserter != nil {
-				if err == nil {
-					// If no pre-existing error, any inserter.Close error
-					// becomes the error.
-					err = errz.Err(inserter.Close())
-				} else {
-					// If there's already an error, we just log any
-					// error from inserter.Close: the pre-existing error
-					// is the primary concern.
-					lg.WarnIfError(log, lgm.CloseDBStmt, errz.Err(inserter.Close()))
-				}
+			closeErr := stmts.closeAll(log)
+			if err == nil {
+				// If no pre-existing error, any close error becomes the
+				// error.
+				err = closeErr
+			} else {
+				// If there's already an error, we just log any close
+				// error: the pre-existing error is the primary concern.
+				lg.WarnIfError(log, lgm.CloseDBStmt, closeErr)
 			}
 
 			if err != nil {
 				errCh <- err
 			}
 
+			cancel() // Release the child ctx.
 			close(errCh)
 		}()
 
@@ -170,6 +448,21 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 					err = errz.Errorf("batch insert: record should have %d values but found %d", rowLen, len(rec))
 					return
 				}
+				rowNum++
+
+				if budget != nil {
+					flush, oversize := budget.add(rec)
+					if oversize {
+						err = errz.Errorf("row %d exceeds the server's parameter size limit", rowNum)
+						return
+					}
+					if flush {
+						if err = execBatch(vals); err != nil {
+							return
+						}
+						vals = vals[0:0]
+					}
+				}
 
 				vals = append(vals, rec...)
 			}
@@ -180,16 +473,9 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 			}
 
 			if len(vals)/rowLen == batchSize { // We've got a full batch to send
-				affected, err = inserter.Exec(ctx, vals...)
-				if err != nil {
+				if err = execBatch(vals); err != nil {
 					return
 				}
-
-				if affected >= 0 {
-					bi.written.Add(affected)
-					pbar.Incr(int(affected))
-				}
-				debugz.DebugSleep(ctx)
 
 				if rec == nil {
 					// recCh is closed (coincidentally exactly on the
@@ -199,6 +485,7 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 
 				// reset vals for the next batch
 				vals = vals[0:0]
+				budget.reset()
 				continue
 			}
 
@@ -209,33 +496,16 @@ func DefaultNewBatchInsert(ctx context.Context, msg string, drvr SQLDriver, db s
 
 			// If we get this far, it means that rec is nil (indicating
 			// no more records), but the number of remaining records
-			// to write is less than batchSize. So, we'll need a new
-			// inserter to write the remaining records.
-
-			// First, close the existing full-batch-size inserter
-			if inserter != nil {
-				err = errz.Err(inserter.Close())
-				inserter = nil
-				if err != nil {
+			// to write is less than batchSize. Unless a statement for
+			// that row count is already prepared, we close the existing
+			// statements, and prepare one for the remaining records.
+			if !stmts.has(len(vals) / rowLen) {
+				if err = stmts.closeAll(log); err != nil {
 					return
 				}
 			}
 
-			inserter, err = drvr.PrepareInsertStmt(ctx, db, destTbl, destColNames, len(vals)/rowLen)
-			if err != nil {
-				return
-			}
-
-			affected, err = inserter.Exec(ctx, vals...)
-			if err != nil {
-				return
-			}
-
-			if affected >= 0 {
-				bi.written.Add(affected)
-				pbar.Incr(int(affected))
-			}
-			debugz.DebugSleep(ctx)
+			err = execBatch(vals)
 
 			// We're done
 			return
