@@ -507,6 +507,36 @@ The fields of [`type_params`](#column-type_params). Each is present only when th
 | `zerofill`           | boolean | `true` for a MySQL `ZEROFILL` type.                                                       | `int(5) unsigned zerofill` | `true` |
 | `low_cardinality`    | boolean | `true` for a ClickHouse `LowCardinality(...)` type.                                       | `LowCardinality(String)`   | `true` |
 
+For example, a SQL Server `varchar(255)` column has a `length`, and a `decimal(4,2)` column has a
+`precision` and a `scale`:
+
+```shell
+$ sq inspect @sakila_ms.film --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+# ...
+columns:
+  # ...
+  - name: title
+    # ...
+    column_type: varchar(255)
+    type_params:
+      length: 255
+    # ...
+  # ...
+  - name: rental_rate
+    # ...
+    column_type: decimal(4,2)
+    type_params:
+      precision: 4
+      scale: 2
+    # ...
+```
+
+Full output: [`table-sakila_ms-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ms-film.yaml)
+
 ## Foreign keys
 
 jq: `.fk.outgoing[]`, `.fk.incoming[]` · object
@@ -535,6 +565,42 @@ Each entry has the same fields, whichever list it's in:
 | `ref_columns` | array of strings | The referenced columns, in the same order as `columns`. Always present.                                    |
 | `on_delete`   | string           | The action on `DELETE` of a referenced row, such as `CASCADE`, `RESTRICT`, `SET NULL` or `NO ACTION`.      |
 | `on_update`   | string           | The action on `UPDATE` of a referenced row.                                                                |
+
+For example, Postgres `film` references `language`, and `film_actor` references `film`:
+
+```shell
+$ sq inspect @sakila_pg.film --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+# ...
+fk:
+  outgoing:
+    - name: film_language_id_fkey
+      table: film
+      columns:
+        - language_id
+      ref_table: language
+      ref_columns:
+        - language_id
+      on_delete: RESTRICT
+      on_update: CASCADE
+    # ...
+  incoming:
+    - name: film_actor_film_id_fkey
+      table: film_actor
+      columns:
+        - film_id
+      ref_table: film
+      ref_columns:
+        - film_id
+      on_delete: RESTRICT
+      on_update: CASCADE
+    # ...
+```
+
+Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
 Not every database reports every field. See
 [Foreign-key relationships](/docs/inspect#foreign-key-relationships) for the differences, and for
@@ -619,7 +685,28 @@ Each entry in [`triggers`](#table-triggers) is one trigger on the table.
 | `enabled`    | boolean          | Whether the trigger is enabled. Not present on databases that can't disable a trigger, such as MySQL and SQLite. |
 | `definition` | string           | The trigger's definition, as the database reports it. It's database-specific.                                    |
 
-See the [example](#example) for a Postgres trigger.
+For example, a Postgres trigger on `film`:
+
+```shell
+$ sq inspect @sakila_pg.film --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+# ...
+triggers:
+  # ...
+  - name: last_updated
+    table: film
+    timing: BEFORE
+    events:
+      - UPDATE
+    enabled: true
+    definition: CREATE TRIGGER last_updated BEFORE UPDATE ON film FOR EACH ROW EXECUTE FUNCTION last_updated()
+  # ...
+```
+
+Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
 ## Indexes
 
@@ -636,6 +723,34 @@ Each entry in [`indexes`](#table-indexes) is one index on the table.
 | `unique`  | boolean          | `true` if the index enforces uniqueness. Always present.                                                                          |
 | `primary` | boolean          | `true` if the index backs the table's primary key.                                                                                |
 | `type`    | string           | The database's name for the index type, such as `BTREE`, `HASH`, `GIN` or `NONCLUSTERED`.                                         |
+
+For example, the index that backs Postgres `film`'s primary key, and an index on `title`:
+
+```shell
+$ sq inspect @sakila_pg.film --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+# ...
+indexes:
+  - name: film_pkey
+    table: film
+    columns:
+      - film_id
+    unique: true
+    primary: true
+    type: BTREE
+  # ...
+  - name: idx_title
+    table: film
+    columns:
+      - title
+    unique: false
+    type: BTREE
+```
+
+Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
 
 Databases differ in which indexes they report. Postgres, MySQL, SQL Server and SQLite include the
 indexes that back the primary key and unique constraints. Oracle leaves out the indexes it names
