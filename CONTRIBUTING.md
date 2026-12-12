@@ -104,6 +104,9 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 - If the PR adds a **new driver type**, complete the
   [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist) (sq.io and `skills/sq/`).
 
+Work that must ship in the next release is labeled `next` by a maintainer; see
+[`docs/RELEASING.md`](./docs/RELEASING.md#the-next-label).
+
 ### Tests
 
 New functionality and bug fixes should come with automated tests in the existing Go
