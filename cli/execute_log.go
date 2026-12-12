@@ -4,8 +4,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/neilotoole/sq/cli/cobraz"
 )
 
 // logCommand returns the command that args invoke, for the "EXECUTE" log
@@ -30,17 +28,13 @@ func logCommand(rootCmd *cobra.Command, args []string) string {
 	switch args[0] {
 	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		words := []string{args[0]}
-		if cmd, _, err := rootCmd.Find(args[1:]); err == nil && cmd != nil && cmd != rootCmd {
+		if cmd, err := findCommand(rootCmd, args[1:]); err == nil && cmd != nil && cmd != rootCmd {
 			words = append(words, commandWords(cmd)...)
 		}
 		return strings.Join(words, " ")
-	case cobraz.ShellCompGenScriptsCmd:
-		// cobra adds its "completion" command at execution time, so
-		// it's not in the tree yet.
-		return args[0]
 	}
 
-	cmd, _, err := rootCmd.Find(args)
+	cmd, err := findCommand(rootCmd, args)
 	if err != nil || cmd == nil || cmd == rootCmd {
 		return "slq"
 	}

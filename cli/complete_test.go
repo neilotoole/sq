@@ -760,6 +760,8 @@ func TestComplete_leadingFlags(t *testing.T) {
 		{"--error.format", "text"},
 		{"--error.format=text"},
 		{"--monochrome", "--error.format", "text"},
+		{"-M=false"},
+		{"-vM=false"},
 	}
 
 	testCases := []struct {
@@ -819,6 +821,9 @@ func TestComplete_leadingQueryFlags(t *testing.T) {
 		{"--"},
 		{"--" + flag.Arg, "first"},
 		{"--" + flag.Arg, "first", "TOM"},
+		// The --arg value is a command name.
+		{"--" + flag.Arg, "first", "ls"},
+		{"--" + flag.Arg, "first", "completion"},
 	}
 
 	for _, word := range []string{"", "@", "ins", ".act"} {
@@ -857,8 +862,13 @@ func TestCompletionCmd_leadingFlags(t *testing.T) {
 		{"completion", "bash"},
 		{"--monochrome", "completion", "bash"},
 	} {
-		tr := testrun.New(context.Background(), t, nil)
-		require.NoError(t, tr.Exec(args...), "args: %q", args)
-		require.Contains(t, tr.Out.String(), "bash completion", "args: %q", args)
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			require.NoError(t, tr.Exec(args...))
+			require.Contains(t, tr.Out.String(), "bash completion")
+		})
 	}
 }

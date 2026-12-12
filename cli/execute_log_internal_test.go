@@ -70,7 +70,17 @@ func TestLogCommand(t *testing.T) {
 		{
 			name: "completion_script",
 			args: []string{"completion", "zsh"},
-			want: "completion",
+			want: "completion zsh",
+		},
+		{
+			name: "completion_script_after_flag",
+			args: []string{"--monochrome", "completion", "zsh"},
+			want: "completion zsh",
+		},
+		{
+			name: "arg_value_is_command_name",
+			args: []string{"--arg", "name", "completion", "$name"},
+			want: "slq",
 		},
 		{
 			name: "complete_add_partial_location",

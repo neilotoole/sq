@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -124,12 +126,6 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		defer pprofDone()
 	}
 
-	// Cobra adds its built-in "completion" command, which generates shell
-	// completion scripts, when rootCmd executes, so it's not yet in the
-	// command tree. Add it now, so that rootCmd.Find can match it, including
-	// after flags, as in "sq --config X completion bash".
-	rootCmd.InitDefaultCompletionCmd(args...)
-
 	// The following is a workaround for the fact that cobra doesn't
 	// currently (as of 2017, so yeah, "currently") support executing
 	// the root command with arbitrary args. That is to say, if you execute:
@@ -162,7 +158,7 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		}
 	default:
 		var cmd *cobra.Command
-		cmd, _, err = rootCmd.Find(args)
+		cmd, err = findCommand(rootCmd, args)
 		if err != nil {
 			// This err will be the "unknown command" error.
 			// cobra still returns cmd though. It should be
@@ -299,6 +295,12 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, cacheCmd, newCacheClearCmd())
 	addCmd(ru, cacheCmd, newCacheTreeCmd())
 
+	// Cobra adds its built-in "completion" command, which generates shell
+	// completion scripts, when rootCmd executes. Add it now, so that it's in
+	// the command tree when ExecuteWith looks for the command that the args
+	// invoke, as in "sq --config X completion bash".
+	rootCmd.InitDefaultCompletionCmd()
+
 	// addCmd(ru, rootCmd, newCompletionCmd())
 	addCmd(ru, rootCmd, newVersionCmd())
 	addCmd(ru, rootCmd, newManCmd())
@@ -323,7 +325,7 @@ func isChildCmdCompletion(root *cobra.Command, args []string) bool {
 	}
 
 	finalArgs, toComplete := args[:len(args)-1], args[len(args)-1]
-	cmd, _, err := root.Find(finalArgs)
+	cmd, err := findCommand(root, finalArgs)
 	switch {
 	case err != nil:
 		// An arg before the word being completed isn't a command name,
@@ -372,6 +374,9 @@ func onlyGlobalFlags(root *cobra.Command, args []string) bool {
 				if f == nil {
 					return false
 				}
+				if j+1 < len(shorthands) && shorthands[j+1] == '=' {
+					break // The value is attached, as in "-M=false".
+				}
 				if f.NoOptDefVal == "" {
 					if j == len(shorthands)-1 {
 						i++ // Skip the flag's value.
@@ -382,6 +387,34 @@ func onlyGlobalFlags(root *cobra.Command, args []string) bool {
 		}
 	}
 	return true
+}
+
+// findCommand returns the command that args invoke, which is root if args
+// don't name one of root's child commands, such as when args are an SLQ
+// query. Like cobra's Command.Find, it skips flags, so that a flag before the
+// command doesn't hide it. It also skips the space form of the query command's
+// --arg flag, "--arg NAME VALUE", which takes two values: Find would take
+// VALUE for the command.
+func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
+	const flg = "--" + flag.Arg
+	if slices.Contains(args, flg) {
+		trimmed := make([]string, 0, len(args))
+		for i := 0; i < len(args); i++ {
+			switch {
+			case args[i] == "--":
+				trimmed = append(trimmed, args[i:]...)
+				i = len(args)
+			case args[i] == flg && i+2 < len(args):
+				i += 2
+			default:
+				trimmed = append(trimmed, args[i])
+			}
+		}
+		args = trimmed
+	}
+
+	cmd, _, err := root.Find(args)
+	return cmd, errz.Err(err)
 }
 
 // hasMatchingChildCommand returns true if s is a full or prefix
