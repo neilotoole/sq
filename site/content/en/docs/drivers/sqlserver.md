@@ -4,7 +4,7 @@ description: "SQL Server"
 draft: false
 images: []
 weight: 4030
-toc: false
+toc: true
 url: /docs/drivers/sqlserver
 aliases:
   - /docs/driver/sql-server

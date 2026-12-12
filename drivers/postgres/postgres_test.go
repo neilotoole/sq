@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/drivers/postgres"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/schema"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/testh"
@@ -390,6 +391,168 @@ func TestIsErrRelationDoesNotExist(t *testing.T) {
 	_, err := th.QuerySQL(src, nil, "SELECT * FROM tbl_does_not_exist")
 	require.Error(t, err)
 	require.True(t, postgres.IsErrRelationNotExist(err))
+}
+
+// TestStableReadTxStmts verifies the statements of the dialect's
+// StableRead.TxStmts, which sq diff runs before it reads a table that has no
+// usable key (sq#1598). The first two each set a setting until the end of
+// the transaction; TestStableReadTxStmts_CachedPlan covers the third, DISCARD
+// PLANS. A statement for a setting that the server doesn't have, as an
+// older server doesn't have max_parallel_workers_per_gather, sets nothing, and
+// doesn't fail.
+func TestStableReadTxStmts(t *testing.T) {
+	th, _, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	stmts := drvr.Dialect().StableRead.TxStmts
+	require.Equal(t, []string{
+		postgres.StableReadSetting("synchronize_seqscans", "off"),
+		postgres.StableReadSetting("max_parallel_workers_per_gather", "0"),
+		"DISCARD PLANS",
+	}, stmts)
+
+	// The settings are read back on the connection that set them.
+	conn, err := db.Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+
+	// settings returns the value of each of the two settings that the server
+	// has.
+	settings := func(q sqlz.Queryer) map[string]string {
+		rows, err := q.QueryContext(th.Context, `SELECT name, setting FROM pg_settings
+WHERE name IN ('synchronize_seqscans', 'max_parallel_workers_per_gather')`)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, rows.Close()) }()
+
+		vals := map[string]string{}
+		for rows.Next() {
+			var name, val string
+			require.NoError(t, rows.Scan(&name, &val))
+			vals[name] = val
+		}
+		require.NoError(t, rows.Err())
+		return vals
+	}
+
+	// The connection starts with values other than those of the stable read,
+	// whatever the server's own are, so that the statements have something
+	// to change. A plain SET lasts for the session, so each setting is reset
+	// before the connection goes back to the pool.
+	server := settings(conn)
+	require.Contains(t, server, "synchronize_seqscans")
+	before := map[string]string{"synchronize_seqscans": "on"}
+	want := map[string]string{"synchronize_seqscans": "off"}
+	if _, ok := server["max_parallel_workers_per_gather"]; ok {
+		before["max_parallel_workers_per_gather"] = "2"
+		want["max_parallel_workers_per_gather"] = "0"
+	}
+	for name, val := range before {
+		_, err = conn.ExecContext(th.Context, "SET "+name+" = "+val)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := conn.ExecContext(th.Context, "RESET "+name)
+			assert.NoError(t, err)
+		})
+	}
+	require.Equal(t, before, settings(conn))
+
+	tx, err := conn.BeginTx(th.Context, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	for _, stmt := range stmts {
+		_, err = tx.ExecContext(th.Context, stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.Equal(t, want, settings(tx))
+
+	// The statement for a setting that the server doesn't have returns no
+	// row, where SET LOCAL would fail.
+	var n int
+	require.NoError(t, tx.QueryRowContext(th.Context, "SELECT count(*) FROM ("+
+		postgres.StableReadSetting("sq_no_such_setting", "0")+") AS t").Scan(&n))
+	require.Zero(t, n)
+	require.Equal(t, want, settings(tx))
+
+	// The transaction is committed, not rolled back: a rollback also undoes a
+	// setting that was set for the session, so only a commit shows that each
+	// statement set its setting for the transaction alone.
+	require.NoError(t, tx.Commit())
+	require.Equal(t, before, settings(conn), "the settings must end with the transaction")
+}
+
+// TestStableReadTxStmts_CachedPlan verifies that the stable read's TxStmts
+// replace a plan that the server cached for a prepared statement before the
+// transaction. The driver keeps each query as a prepared statement on its
+// connection, and the server keeps the plan of a prepared statement that has
+// no parameters when a setting changes, so without DISCARD PLANS a read that
+// the connection ran before, with parallel workers, would run with them again
+// inside the transaction (sq#1598).
+func TestStableReadTxStmts_CachedPlan(t *testing.T) {
+	th, _, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	conn, err := db.Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+
+	var n int
+	require.NoError(t, conn.QueryRowContext(th.Context, `SELECT count(*) FROM pg_settings
+WHERE name = 'max_parallel_workers_per_gather'`).Scan(&n))
+	if n == 0 {
+		t.Skip("the server has no parallel query")
+	}
+
+	// The session favors a parallel plan for any table, whatever its size.
+	// PostgreSQL 9.6 names the size setting min_parallel_relation_size. A plain
+	// SET lasts for the session, so each setting is reset before the
+	// connection goes back to the pool.
+	for _, setting := range []string{
+		"max_parallel_workers_per_gather", "parallel_setup_cost", "parallel_tuple_cost",
+		"min_parallel_table_scan_size", "min_parallel_relation_size",
+	} {
+		val := "0"
+		if setting == "max_parallel_workers_per_gather" {
+			val = "2"
+		}
+		_, err = conn.ExecContext(th.Context, "SELECT pg_catalog.set_config(name, '"+val+
+			"', false) FROM pg_catalog.pg_settings WHERE name = '"+setting+"'")
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := conn.ExecContext(th.Context, "SELECT pg_catalog.set_config(name, reset_val, false) "+
+				"FROM pg_catalog.pg_settings WHERE name = '"+setting+"'")
+			assert.NoError(t, err)
+		})
+	}
+
+	// plan returns the plan that the server runs the prepared statement with.
+	// For a statement without parameters, EXPLAIN EXECUTE shows the cached
+	// plan, and caches one if there is none.
+	plan := func(q sqlz.Queryer) string {
+		rows, err := q.QueryContext(th.Context, "EXPLAIN (COSTS OFF) EXECUTE sq_stable_read")
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, rows.Close()) }()
+		var sb strings.Builder
+		for rows.Next() {
+			var line string
+			require.NoError(t, rows.Scan(&line))
+			sb.WriteString(line + "\n")
+		}
+		require.NoError(t, rows.Err())
+		return sb.String()
+	}
+
+	_, err = conn.ExecContext(th.Context, `PREPARE sq_stable_read AS SELECT * FROM "payment"`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := conn.ExecContext(th.Context, "DEALLOCATE sq_stable_read")
+		assert.NoError(t, err)
+	})
+	require.Contains(t, plan(conn), "Gather", "the plan cached before the transaction must be parallel")
+
+	tx, err := conn.BeginTx(th.Context, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	for _, stmt := range drvr.Dialect().StableRead.TxStmts {
+		_, err = tx.ExecContext(th.Context, stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.NotContains(t, plan(tx), "Gather", "the read in the transaction must not use the cached plan")
 }
 
 func TestDBSemver(t *testing.T) {
