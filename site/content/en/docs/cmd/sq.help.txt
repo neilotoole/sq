@@ -90,8 +90,8 @@ Available Commands:
   config      Manage config
   cache       Manage cache
   version     Show version info
-  help        Show help
   completion  Generate the autocompletion script for the specified shell
+  help        Show help
 
 Flags:
   -f, --format string                           Specify output format (default "text")
