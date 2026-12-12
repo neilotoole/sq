@@ -75,9 +75,8 @@ type planChunk struct {
 	// alias, or the name of the column that it selects, unless it selects
 	// that column with its table, and under an alias. After
 	// ".actor.actor_id:id", the column is ".id" or ".actor.actor_id", but not
-	// ".actor_id". A result column whose name another one has is also named
-	// as a subquery renames it: see distinctNames. It's nil if a result
-	// column's name isn't known: an expression without an alias.
+	// ".actor_id". It's nil if a result column's name isn't known: an
+	// expression without an alias.
 	projNames map[string]bool
 
 	// projExact holds the names of projNames as they're written. A
@@ -243,13 +242,9 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 		c.projExact[name] = true
 	}
 	namesKnown := true
-	natural := make([]string, 0, len(seg.Children()))
 	for _, child := range seg.Children() {
 		col, _ := child.(ast.ResultColumn)
 		aliased := col != nil && col.Alias() != ""
-		if col != nil {
-			natural = append(natural, naturalName(col))
-		}
 
 		name := selectorColName(child)
 		if name != "" {
@@ -286,14 +281,6 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 		}
 	}
 
-	// A query that reads the chunk as a subquery reads a result column whose
-	// name another one has under the name that the subquery gives it, such
-	// as K_1 for the second column of ".actor_id:k, .first_name:K".
-	for i, name := range distinctNames(natural) {
-		if name != natural[i] {
-			addName(name)
-		}
-	}
 	if !namesKnown {
 		c.projNames, c.projExact = nil, nil
 	}
