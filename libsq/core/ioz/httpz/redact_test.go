@@ -3,6 +3,7 @@ package httpz_test
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -11,8 +12,9 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 )
 
-// TestRedactURL verifies that RedactURL masks the userinfo and every
-// query value, and drops the fragment.
+// TestRedactURL verifies that RedactURL keeps only the scheme, host and
+// port of a URL, and only the scheme of a URL whose authority may have
+// ended early.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func TestRedactURL(t *testing.T) {
@@ -22,20 +24,26 @@ func TestRedactURL(t *testing.T) {
 		in   string
 		want string
 	}{
-		{in: "https://example.com/data.csv", want: "https://example.com/data.csv"},
-		{in: "https://" + secret + "@example.com/data.csv", want: "https://xxxxx@example.com/data.csv"},
-		{in: "https://alice:" + secret + "@example.com:8443/data.csv", want: "https://xxxxx@example.com:8443/data.csv"},
-		{in: "https://alice:p@" + secret + "@example.com/data.csv", want: "https://xxxxx@example.com/data.csv"},
-		{in: "https://alice:1/" + secret + "@example.com/data.csv", want: "https://alice:1/xxxxx"},
-		{
-			in:   "https://example.com/data.csv?X-Amz-Signature=" + secret + "&a=1&a=" + secret,
-			want: "https://example.com/data.csv?X-Amz-Signature=xxxxx&a=xxxxx&a=xxxxx",
-		},
-		{in: "https://example.com/data.csv?" + secret, want: "https://example.com/data.csv?xxxxx"},
-		{in: "https://example.com/data.csv?a=1;sig=" + secret, want: "https://example.com/data.csv?a=xxxxx"},
-		{in: "https://alice:1?" + secret + "@example.com/data.csv", want: "https://alice:1?xxxxx"},
-		{in: "https://example.com/data.csv#" + secret, want: "https://example.com/data.csv"},
-		{in: "https:alice:" + secret + "@example.com/data.csv", want: "https:xxxxx"},
+		{in: "https://example.com/data.csv", want: "https://example.com"},
+		{in: "HTTPS://example.com:8443/data.csv", want: "https://example.com:8443"},
+		{in: "https://[::1]:8443/data.csv", want: "https://[::1]:8443"},
+		{in: "https://" + secret + "@example.com/data.csv", want: "https://example.com"},
+		{in: "https://alice:" + secret + "@example.com:8443/data.csv", want: "https://example.com:8443"},
+		{in: "https://alice:p@" + secret + "@example.com/data.csv", want: "https://example.com"},
+		{in: "https://example.com/" + secret + "/data.csv", want: "https://example.com"},
+		{in: "https://example.com/data.csv?X-Amz-Signature=" + secret, want: "https://example.com"},
+		{in: "https://example.com/data.csv?" + secret + ";download=1", want: "https://example.com"},
+		{in: "https://example.com/data.csv#" + secret, want: "https://example.com"},
+		{in: "https://alice:1234#" + secret + "@example.com/data.csv", want: "https://xxxxx"},
+		{in: "https://alice:1234?" + secret + "@example.com/data.csv", want: "https://xxxxx"},
+		{in: "https://alice:1234/" + secret + "@example.com/data.csv", want: "https://xxxxx"},
+		{in: "https://" + secret + ":1/x@example.com/data.csv", want: "https://xxxxx"},
+		{in: "https://alice:p@Middle/" + secret + "@example.com/data.csv", want: "https://xxxxx"},
+		{in: "http://Front%2F" + secret + ":***@127.0.0.1:1/x.csv", want: "http://127.0.0.1:1"},
+		// As net/http writes the URL above in its error: the username decoded.
+		{in: "http://Front/" + secret + ":***@127.0.0.1:1/x.csv", want: "http://xxxxx"},
+		{in: "https:alice:" + secret + "@example.com/data.csv", want: "https://xxxxx"},
+		{in: "/data/" + secret + ".csv", want: "xxxxx"},
 		{in: "http://alice:" + secret + "@ho st/", want: "xxxxx"},
 	}
 
@@ -51,8 +59,19 @@ func TestRedactURL(t *testing.T) {
 
 	u, err := url.Parse("https://alice:" + secret + "@example.com/x.csv?sig=" + secret)
 	require.NoError(t, err)
-	resp := &http.Response{Request: &http.Request{Method: http.MethodGet, URL: u}, Status: "200 OK"}
-	require.NotContains(t, httpz.ResponseLogValue(resp).String(), secret)
+	resp := &http.Response{
+		Request: &http.Request{Method: http.MethodGet, URL: u},
+		Status:  "302 Found",
+		Header: http.Header{
+			"Location":         []string{"https://example.com/y.csv?sig=" + secret},
+			"Content-Location": []string{"https://example.com/z.csv?sig=" + secret},
+		},
+	}
+	got := httpz.ResponseLogValue(resp).String()
+	require.NotContains(t, got, secret)
+	require.Contains(t, got, "Location=https://example.com")
+	require.Equal(t, "https://example.com/y.csv?sig="+secret, resp.Header.Get("Location"),
+		"the response's own header must not change")
 }
 
 // TestRedactURLError verifies that RedactURLError masks the URL of a
@@ -80,5 +99,23 @@ func TestRedactURLError(t *testing.T) {
 	require.Contains(t, err.Error(), secret, "precondition: net/http keeps the query")
 	err = httpz.RedactURLError(err)
 	require.NotContains(t, err.Error(), secret)
-	require.Contains(t, err.Error(), "127.0.0.1:1/x.csv?sig=xxxxx")
+	require.Contains(t, err.Error(), `Get "http://127.0.0.1:1": dial tcp`)
+
+	// A redirect whose Location header doesn't parse.
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://alice:"+secret+"@ho st/x.csv?sig="+secret)
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srvr.Close)
+	req, err = http.NewRequest(http.MethodGet, srvr.URL+"/x.csv", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.Contains(t, err.Error(), secret, "precondition: net/http quotes the Location header")
+	err = httpz.RedactURLError(err)
+	require.NotContains(t, err.Error(), secret)
+	require.Contains(t, err.Error(), "invalid redirect location")
 }

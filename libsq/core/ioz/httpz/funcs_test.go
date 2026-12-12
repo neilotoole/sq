@@ -160,7 +160,7 @@ func TestResponseLogValue(t *testing.T) {
 		v := httpz.ResponseLogValue(resp)
 		s := v.String()
 		require.Contains(t, s, "GET")
-		require.Contains(t, s, "example.com/x")
+		require.Contains(t, s, "url=https://example.com")
 		require.Contains(t, s, "200 OK")
 		// Multi-value header logs all values (regression for the h.Get-only bug).
 		require.Contains(t, s, "[a b]")

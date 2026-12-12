@@ -47,7 +47,8 @@ func TestGet_LogOmitsURLSecrets(t *testing.T) {
 	require.NoError(t, err)
 
 	got := buf.String()
-	require.Contains(t, got, "/data.csv?sig=xxxxx")
+	require.Contains(t, got, "url="+srvr.URL)
+	require.NotContains(t, got, "data.csv?sig")
 	require.NotContains(t, got, pwSecret)
 	require.NotContains(t, got, sigSecret)
 

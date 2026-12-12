@@ -100,55 +100,32 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 // redactMask replaces a secret in the output of RedactURL.
 const redactMask = "xxxxx"
 
-// RedactURL returns u as a string for logging, with its userinfo and
-// every query value replaced by "xxxxx", and the fragment dropped.
+// RedactURL returns u as a string for logging, keeping only its scheme,
+// host and port, as in "https://example.com:8443". The userinfo, path,
+// query and fragment are dropped, since any of them can carry a
+// credential: a password or token in the userinfo, a token in the path,
+// or a presigned URL's signature in the query.
 //
-//   - The whole userinfo is masked, not only a password, because a
-//     username alone can be a token, as in "https://TOKEN@host".
-//   - Every query value is masked, not only those under a known secret
-//     key, because a URL for a remote file can carry a credential under
-//     any key, such as the signature of a presigned URL. A query part
-//     with no "=" is masked whole, since it may itself be a secret.
-//   - A path holding "@" is masked: a password holding "/" puts the rest
-//     of itself in the path, as in "https://alice:1/S3CRET@host".
-//   - An opaque URL, such as "https:alice:pw@host", keeps only its scheme.
+// If u holds an "@" outside its userinfo, or is opaque, RedactURL keeps
+// only the scheme, as in "https://xxxxx". A password holding "/", "?" or
+// "#" ends the authority early, so its "@" lands in the path, query or
+// fragment, and the parser takes part of the password, or the username,
+// for the host and port: "https://alice:1234#pw@example.com" parses as
+// host "alice", port "1234".
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func RedactURL(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	if u.Opaque != "" {
-		return u.Scheme + ":" + redactMask
-	}
-	u2 := *u
-	if u2.User != nil {
-		u2.User = url.User(redactMask)
-	}
-	if strings.Contains(u2.Path, "@") {
-		u2.Path, u2.RawPath = "/"+redactMask, ""
-	}
-	u2.RawQuery = redactQuery(u2.RawQuery)
-	u2.Fragment, u2.RawFragment = "", ""
-	return u2.String()
-}
-
-// redactQuery returns the raw query q with each value replaced by
-// "xxxxx", keeping the keys. A part of q with no "=" is replaced whole.
-func redactQuery(q string) string {
-	if q == "" {
-		return ""
-	}
-	parts := strings.Split(q, "&")
-	for i, part := range parts {
-		key, _, ok := strings.Cut(part, "=")
-		if !ok {
-			parts[i] = redactMask
-			continue
+	if u.Opaque != "" || u.Host == "" ||
+		strings.Contains(u.Path+u.RawPath+u.RawQuery+u.Fragment+u.RawFragment, "@") {
+		if u.Scheme == "" {
+			return redactMask
 		}
-		parts[i] = key + "=" + redactMask
+		return u.Scheme + "://" + redactMask
 	}
-	return strings.Join(parts, "&")
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
 // RedactURLString is like RedactURL, but for a URL string. If s doesn't
@@ -163,13 +140,16 @@ func RedactURLString(s string) string {
 
 // RedactURLError masks the URL of err if err is a *url.Error, such as
 // net/http returns for a failed request, and returns err. That error
-// masks a password itself, but keeps the query, which may hold a
-// presigned URL's signature. For a URL that failed to parse, it also
-// replaces the cause, which can quote part of the URL, as in
-// `invalid port ":S3CRET" after host`. It changes the *url.Error in
-// place, so call it on the error as net/http or net/url returns it,
-// before anything wraps it: a wrapper such as fmt.Errorf's has already
-// formatted the URL into its own message.
+// masks a password itself, but keeps the rest of the URL. It also
+// replaces a cause that quotes a URL: a parse error's cause, which can
+// quote part of the URL, as in `invalid port ":S3CRET" after host`, and
+// net/http's error for a redirect whose Location header doesn't parse,
+// which quotes the whole header.
+//
+// RedactURLError changes the *url.Error in place, so call it on the
+// error as net/http or net/url returns it, before anything wraps it: a
+// wrapper such as fmt.Errorf's has already formatted the URL into its
+// own message.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func RedactURLError(err error) error {
@@ -178,8 +158,11 @@ func RedactURLError(err error) error {
 		return err
 	}
 	ue.URL = RedactURLString(ue.URL)
-	if ue.Op == "parse" {
+	switch {
+	case ue.Op == "parse":
 		ue.Err = errz.New("invalid URL")
+	case ue.Err != nil && strings.HasPrefix(ue.Err.Error(), "failed to parse Location header"):
+		ue.Err = errz.New("invalid redirect location")
 	}
 	return err
 }
@@ -219,14 +202,36 @@ var sensitiveHeaders = map[string]bool{
 	"Proxy-Authenticate":  true,
 }
 
+// urlHeaders are header names whose values are URLs, which are logged via
+// RedactURLString: a redirect's Location, for example, can be a presigned
+// URL (gh1561).
+var urlHeaders = map[string]bool{
+	"Location":         true,
+	"Content-Location": true,
+	"Referer":          true,
+}
+
 // headerLogAttrs returns slog attrs for h. Credential-bearing headers (see
-// sensitiveHeaders) are redacted; a single-value header is logged as a plain
+// sensitiveHeaders) are redacted, and URL-valued headers (see urlHeaders)
+// are logged via RedactURLString; a single-value header is logged as a plain
 // string, and a multi-value header logs all of its values.
 func headerLogAttrs(h http.Header) []slog.Attr {
 	var attrs []slog.Attr
 	for k := range h {
 		if sensitiveHeaders[http.CanonicalHeaderKey(k)] {
 			attrs = append(attrs, slog.String(k, stringz.Redacted))
+			continue
+		}
+		if urlHeaders[http.CanonicalHeaderKey(k)] {
+			vals := slices.Clone(h.Values(k))
+			for i := range vals {
+				vals[i] = RedactURLString(vals[i])
+			}
+			if len(vals) == 1 {
+				attrs = append(attrs, slog.String(k, vals[0]))
+			} else {
+				attrs = append(attrs, slog.Any(k, vals))
+			}
 			continue
 		}
 
