@@ -290,6 +290,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   treated the two rows as equal, so when that was the only change, it exited 0. It now compares
   every column. It also no longer reports identical rows as changed when they hold a `NaN` float
   value.
+- [#1843]: `sq diff --data` didn't report a time value whose UTC offset changed but whose instant
+  didn't, such as `2024-01-01T12:00:00+01:00` and `2024-01-01T13:00:00+02:00`. The two values
+  print differently, and the change is now reported.
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.
@@ -2515,6 +2518,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1826]: https://github.com/neilotoole/sq/issues/1826
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1832]: https://github.com/neilotoole/sq/issues/1832
+[#1843]: https://github.com/neilotoole/sq/issues/1843
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
