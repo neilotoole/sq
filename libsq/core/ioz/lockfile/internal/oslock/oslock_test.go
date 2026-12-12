@@ -71,3 +71,43 @@ func TestTryLock_contentReadable(t *testing.T) {
 	require.Equal(t, "1234\n", string(b))
 	require.NoError(t, oslock.Unlock(f))
 }
+
+// TestTryRLock verifies that shared locks on two handles coexist, and that
+// a shared lock and an exclusive lock exclude each other.
+func TestTryRLock(t *testing.T) {
+	fp := filepath.Join(tu.TempDir(t), "x.lock")
+	f1, f2, f3 := openFile(t, fp), openFile(t, fp), openFile(t, fp)
+
+	require.NoError(t, oslock.TryRLock(f1))
+	require.NoError(t, oslock.TryRLock(f2))
+	require.ErrorIs(t, oslock.TryLock(f3), oslock.ErrBusy)
+
+	require.NoError(t, oslock.Unlock(f1))
+	require.ErrorIs(t, oslock.TryLock(f3), oslock.ErrBusy)
+	require.NoError(t, oslock.Unlock(f2))
+
+	require.NoError(t, oslock.TryLock(f3))
+	require.ErrorIs(t, oslock.TryRLock(f1), oslock.ErrBusy)
+	require.NoError(t, oslock.Unlock(f3))
+}
+
+// TestDowngrade verifies that Downgrade turns an exclusive lock into a
+// shared one: another handle can then take a shared lock but not an
+// exclusive one, and a single Unlock releases the lock entirely.
+func TestDowngrade(t *testing.T) {
+	fp := filepath.Join(tu.TempDir(t), "x.lock")
+	f1, f2, f3 := openFile(t, fp), openFile(t, fp), openFile(t, fp)
+
+	require.NoError(t, oslock.TryLock(f1))
+	require.ErrorIs(t, oslock.TryRLock(f2), oslock.ErrBusy)
+
+	require.NoError(t, oslock.Downgrade(f1))
+	require.NoError(t, oslock.TryRLock(f2))
+	require.ErrorIs(t, oslock.TryLock(f3), oslock.ErrBusy)
+	require.NoError(t, oslock.Unlock(f2))
+	require.ErrorIs(t, oslock.TryLock(f3), oslock.ErrBusy)
+
+	require.NoError(t, oslock.Unlock(f1))
+	require.NoError(t, oslock.TryLock(f3))
+	require.NoError(t, oslock.Unlock(f3))
+}

@@ -463,13 +463,21 @@ func TestFiles_WriteIngestChecksum_HTTP_Cacheable(t *testing.T) {
 
 	// CachedBackingSourceFor for the remote source drives
 	// cachedBackingSourceForRemoteFile -> maybeStartDownload(checkFresh) ->
-	// cachedBackingSourceForFile. With no cache DB file it reports ok=false.
-	// Note: the remote ok=true happy path is not reachable in this synthetic
-	// single-instance setup, because maybeStartDownload(checkFresh=true)
-	// re-checks freshness and reports the body absent.
+	// cachedBackingSourceForFile. The download's stream is still registered,
+	// but it's complete, and the download is on disk, so the cache is checked
+	// against it. With no cache DB file it reports ok=false.
 	_, ok, err := fs.CachedBackingSourceFor(ctx, src)
 	require.NoError(t, err)
 	require.False(t, ok)
+
+	// With the cache DB in place, the cache is valid.
+	leafDir, err := fs.CacheDirFor(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(files.CacheDBPath(leafDir), nil, 0o600))
+	got2, ok, err := fs.CachedBackingSourceFor(ctx, src)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NotNil(t, got2)
 }
 
 // TestFiles_CachedBackingSourceFor_InProgressStream verifies that while a

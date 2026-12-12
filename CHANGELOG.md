@@ -458,6 +458,16 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   does the same: it previously waited up to the full timeout for each busy cache in turn, and
   stopped at the first one that timed out. Both forms now wait up to
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) in total.
+- [#1706]: `sq cache clear` could delete a source's ingest cache while another `sq` process was
+  still querying it, and delete a remote source's download while another `sq` process was still
+  downloading it. Likewise, another `sq` process could re-ingest a changed source into the cache
+  while the old copy was still being queried. These now wait, up to `cache.lock.timeout`, for the
+  other process to finish, and fail if it doesn't finish in time. Two `sq` processes no longer
+  download the same remote source at the same time: the second waits for the first. While another
+  `sq` process is reading a remote source, a query of the same source uses that source's ingest
+  cache, if it's valid, without checking the server for a newer version. With
+  [`ingest.cache`](https://sq.io/docs/config#ingestcache) off, a query no longer deletes the
+  source's existing ingest cache.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -2400,6 +2410,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1699]: https://github.com/neilotoole/sq/issues/1699
 [#1701]: https://github.com/neilotoole/sq/issues/1701
 [#1703]: https://github.com/neilotoole/sq/issues/1703
+[#1706]: https://github.com/neilotoole/sq/issues/1706
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
