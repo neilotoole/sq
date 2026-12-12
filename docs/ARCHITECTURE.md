@@ -1098,8 +1098,10 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 `render.SubqueryCols` maps the outer query's selectors to the subquery's columns. A selector that
 names its table, such as `.actor.first_name`, is the table's column, whatever the subqueries name
 it: it's traced through each subquery whose columns are known, to the column that holds it and
-then to the column of the next subquery that selects that one (`SubqueryCols.Inner`). A column
-that a subquery drops isn't selected, which is an error. An
+then to the column of the next subquery that selects that one (`SubqueryCols.Inner`). After a
+subquery that joins tables, that's a column that its projection selected with that table: a column
+that it selected without one could be any table's. A column that a subquery drops isn't selected,
+which is an error. An
 `ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns under
 any name. An outer query that is a `SELECT DISTINCT` or that aggregates must select them too, or
 group by them: a grouped outer query then sorts its groups. The moved `ORDER BY` sorts on the
@@ -1122,6 +1124,19 @@ column than the subquery's `amount` (`planChunk.renames`): a `where` after it th
 reads the projection as a subquery. A query without `unique` or a row range isn't planned at all:
 it renders as a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
+
+sq doesn't look up a table's columns, so a chunk that joins a table to the subquery that it reads
+can't tell which of the two has a column that's written without its table. There, a selector
+without a table is a column of the subquery, by its exact name, and it's an error if the subquery
+isn't known to select it. A column of the joined table names its table (`planChunk.checkJoin`). The
+one column of a join such as `join(.film_actor, .actor_id)` is the exception: it's a column of
+both. In an `order_by`, a `group_by` or a `having`, the name can also be an alias of the chunk's
+projection, and it's an error if it could be more than one of a column of the subquery, an alias,
+and a column that a selector names with its table (`planChunk.joinNames`). So is an `order_by` name
+that the projection after it gives to another column (`planChunk.shadowedOrderSel`). A selector
+that's a column of the subquery renders with the subquery's alias, so that the database doesn't
+find the name in the joined table too. Such a chunk also needs a projection if a later chunk reads
+it: a subquery that selects every column of a join can hold two columns of one name.
 
 SLQ applies its segments in pipeline order, so a name in an `order_by`, `group_by` or `having`
 that precedes the projection is a column that the projection reads, and a name in one that follows

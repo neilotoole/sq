@@ -203,7 +203,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | .actor_id | .[0:3] | .last_name`, which used to return the last names. An `order_by`
   whose columns a later segment drops before a row range or `rownum()` is also an error, as in
   `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
-  join can't follow such a subquery. If the subquery selects all the columns of a join, a selector
+  join can't follow such a subquery. In a join that follows `unique` or a row range, a column
+  without a table is a column of the rows before the join, and a column of the joined table names
+  its table, as in
+  `.payment | .customer_id | unique | join(.customer:c, .customer_id) | .customer_id, .c.first_name`.
+  Such a join selects its columns before another `unique` or row range: see
+  [Joins after a subquery](https://sq.io/docs/query#joins-after-a-subquery). If the subquery selects all the columns of a join, a selector
   of a joined table other than the first, such as `.film_actor.film_id`, is an error: select the
   join's columns first, as in
   `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,

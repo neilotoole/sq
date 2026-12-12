@@ -1052,6 +1052,90 @@ count
 107
 ```
 
+### Joins after a subquery
+
+A [join](#joins) that follows `unique` or a row range joins a table to their rows. `sq`
+doesn't look up the joined table's columns, so it can't tell which side has a column that's
+written without its table. In the segments that share that join's `SELECT`:
+
+- A column without a table, such as `.n`, is a column of the rows before the join.
+- A column of the joined table names its table, or its [table alias](#table-aliases), as
+  in `.c.first_name`.
+
+```shell
+# The three customers with the most payments, and their names.
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | order_by(.n-, .customer_id) | .[0:3] | join(.customer:c, .customer_id) | .customer_id, .c.first_name, .n'
+customer_id  first_name  n
+148          ELEANOR     46
+526          KARL        45
+144          CLARA       42
+```
+
+A column without a table that the rows before the join aren't known to have is an error:
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | order_by(.n-, .customer_id) | .[0:3] | join(.customer:c, .customer_id) | .customer_id, .first_name, .n'
+sq: invalid query: column {.first_name} doesn't name its table, in a join after unique or a row range
+```
+
+Those rows' columns are known where the query selects columns before the `unique` or row
+range. Where it doesn't, the rows have every column of their table, and those columns name
+their table too:
+
+```shell
+$ sq '.actor | order_by(.actor_id) | .[0:2] | join(.film_actor:fa, .actor_id) | .actor.first_name, count:films | group_by(.actor.first_name)'
+first_name  films
+NICK        25
+PENELOPE    19
+```
+
+In an `order_by`, a `group_by` or a `having`, a name without a table can also be an
+[alias](#column-aliases) of the join's columns. A name that could be more than one column
+is an error. Here, `customer_id` could be the payments' column or the customer's:
+
+```shell
+$ sq '.payment | .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.customer_id, max(.amount):m | group_by(.customer_id)'
+sq: invalid query: column {.customer_id} is ambiguous, in a join after unique or a row range
+```
+
+Name the table to say which:
+
+```shell
+$ sq '.payment | .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.customer_id, max(.amount):m | group_by(.c.customer_id) | order_by(.m-, .c.customer_id) | .[0:3]'
+customer_id  m
+13           11.99
+116          11.99
+195          11.99
+```
+
+A join's rows can have two columns of the same name, which a later segment couldn't tell
+apart. So such a join selects its columns before another `unique` or row range:
+
+```shell
+$ sq '.actor | .actor_id | unique | join(.film_actor:fa, .actor_id) | unique | count'
+sq: invalid query: a join after unique or a row range selects no columns before {unique}
+```
+
+```shell
+$ sq '.actor | .actor_id | unique | join(.film_actor:fa, .actor_id) | .actor_id, .fa.film_id | unique | count'
+count
+5462
+```
+
+After the columns of any join, a later segment that names a column with its table finds
+only a column that was selected with that table. A name without a table finds either:
+
+```shell
+$ sq '.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count(.film_actor.film_id)'
+sq: invalid query: column {.film_actor.film_id} isn't selected by the subquery
+```
+
+```shell
+$ sq '.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count(.film_id)'
+count("film_id")
+5
+```
+
 ### Sorting
 
 A row range takes its rows in the order of the [`order_by`](#order_by) before it, and
@@ -1146,6 +1230,9 @@ WOODY  JOLIE
   instead: see [Sorting](#sorting). See
   [#1619](https://github.com/neilotoole/sq/issues/1619).
 - A [cross-source join](#cross-source-joins) can't follow a subquery.
+- In a join after `unique` or a row range, a column of the joined table names its table,
+  even if no other column has its name: see
+  [Joins after a subquery](#joins-after-a-subquery).
 - If a subquery selects every column of a join, a later segment can't name a column of
   a joined table with its table, as in
   `.actor | join(.film_actor, .actor_id) | .[0:5] | where(.film_actor.film_id > 20)`.
