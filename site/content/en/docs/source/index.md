@@ -545,7 +545,7 @@ is intelligent enough to detect when the remote document has changed, assuming
 the remote server follows the HTTP spec. However, if you want to force a
 cache invalidation and re-download, you can use [`sq cache clear @remote_src`](/docs/cmd/cache-clear).
 To turn off download caching, set the [`download.cache`](/docs/config#downloadcache) option to
-`false`: `sq` then downloads and ingests the document again on each command.
+`false`: `sq` then downloads and ingests the document again each time it's used.
 
 If a remote document is already cached but stale, `sq` makes an HTTP request
 to the server to check whether the document has changed. If the server

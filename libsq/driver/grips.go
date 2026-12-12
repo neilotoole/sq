@@ -390,15 +390,15 @@ func (gs *Grips) OpenIngest(ctx context.Context, src *source.Source, allowCache 
 }
 
 // downloadCacheEnabled returns false if src is a remote source, and download
-// caching is disabled. The option is read from ctx alone, as the downloader
-// reads it: if the two disagreed, the ingest could go into the ingest cache
-// while the download isn't kept on disk. Grips puts a source's own options
-// into ctx before it opens the source.
+// caching is disabled for it. The option is read from ctx's options merged
+// with src's own, as files.Files reads it, and as it has the downloader read
+// it: if they disagreed, the ingest could go into the ingest cache while the
+// download isn't kept on disk.
 func downloadCacheEnabled(ctx context.Context, src *source.Source) bool {
 	if location.TypeOf(src.Location) != location.TypeHTTP {
 		return true
 	}
-	return files.OptDownloadCache.Get(options.FromContext(ctx))
+	return files.OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options))
 }
 
 // openIngestGripNoCache ingests src into a private cache DB, which is removed
