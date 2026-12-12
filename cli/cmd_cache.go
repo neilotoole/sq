@@ -30,7 +30,7 @@ func newCacheCmd() *cobra.Command {
   $ sq cache enable
 
   $ sq cache disable
-  # Disable cache for an individual source.
+  # Disable the ingest cache for an individual source.
   $ sq cache disable @sakila
 
   $ sq cache clear
@@ -164,9 +164,11 @@ func execCacheTree(cmd *cobra.Command, _ []string) error {
 
 func newCacheEnableCmd() *cobra.Command { //nolint:dupl
 	cmd := &cobra.Command{
-		Use:               "enable [@HANDLE]",
-		Short:             "Enable caching",
-		Long:              `Enable caching by default or for a specific source.`,
+		Use:   "enable [@HANDLE]",
+		Short: "Enable the ingest cache",
+		Long: `Enable the ingest cache, by default or for a specific source. This sets
+the ingest.cache option. The caching of downloads of remote sources is set by
+the download.cache option.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeHandle(1, true),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -189,10 +191,10 @@ func newCacheEnableCmd() *cobra.Command { //nolint:dupl
 			o[driver.OptIngestCache.Key()] = true
 			return ru.ConfigStore.Save(cmd.Context(), ru.Config)
 		},
-		Example: `  # Enable caching by default
+		Example: `  # Enable the ingest cache by default
   $ sq cache enable
 
-  # Enable caching for a particular source
+  # Enable the ingest cache for a particular source
   $ sq cache enable @sakila`,
 	}
 
@@ -202,9 +204,11 @@ func newCacheEnableCmd() *cobra.Command { //nolint:dupl
 
 func newCacheDisableCmd() *cobra.Command { //nolint:dupl
 	cmd := &cobra.Command{
-		Use:               "disable [@HANDLE]",
-		Short:             "Disable caching",
-		Long:              `Disable caching by default or for a specific source.`,
+		Use:   "disable [@HANDLE]",
+		Short: "Disable the ingest cache",
+		Long: `Disable the ingest cache, by default or for a specific source. This sets
+the ingest.cache option. The caching of downloads of remote sources is set by
+the download.cache option.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeHandle(1, true),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -227,10 +231,10 @@ func newCacheDisableCmd() *cobra.Command { //nolint:dupl
 			o[driver.OptIngestCache.Key()] = false
 			return ru.ConfigStore.Save(cmd.Context(), ru.Config)
 		},
-		Example: `  # Disable caching by default
+		Example: `  # Disable the ingest cache by default
   $ sq cache disable
 
-  # Disable caching for a particular source
+  # Disable the ingest cache for a particular source
   $ sq cache disable @sakila`,
 	}
 

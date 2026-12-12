@@ -728,6 +728,72 @@ func TestDiff_Data_PKAlignSortsRows(t *testing.T) {
 	require.Equal(t, []string{"+2,b"}, diffDataLines(got))
 }
 
+// TestDiff_Data_ChangeAfterTimeOrDecimal verifies that a change in a column
+// that comes after a time or decimal column with matching values is reported.
+// record.Equal returned as soon as it compared a time or decimal field, so the
+// columns after it were never compared, and the diff reported no change and
+// exited 0. Both the key-aware and the positional row alignment are covered.
+// See #1775.
+func TestDiff_Data_ChangeAfterTimeOrDecimal(t *testing.T) {
+	testCases := []struct {
+		name       string
+		ddl        string
+		left       string
+		rite       string
+		want       []string
+		positional bool
+	}{
+		{
+			name: "time_keyed",
+			ddl:  `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME, v TEXT)`,
+			left: `INSERT INTO t VALUES (1, '2024-01-01 00:00:00', 'x')`,
+			rite: `INSERT INTO t VALUES (1, '2024-01-01 00:00:00', 'y')`,
+			want: []string{"-1,2024-01-01T00:00:00Z,x", "+1,2024-01-01T00:00:00Z,y"},
+		},
+		{
+			name:       "time_positional",
+			ddl:        `CREATE TABLE t (id INTEGER, ts DATETIME, v TEXT)`,
+			left:       `INSERT INTO t VALUES (1, '2024-01-01 00:00:00', 'x')`,
+			rite:       `INSERT INTO t VALUES (1, '2024-01-01 00:00:00', 'y')`,
+			want:       []string{"-1,2024-01-01T00:00:00Z,x", "+1,2024-01-01T00:00:00Z,y"},
+			positional: true,
+		},
+		{
+			name: "decimal_keyed",
+			ddl:  `CREATE TABLE t (id INTEGER PRIMARY KEY, n DECIMAL(10,2), v TEXT)`,
+			left: `INSERT INTO t VALUES (1, 1.5, 'x')`,
+			rite: `INSERT INTO t VALUES (1, 1.5, 'y')`,
+			want: []string{"-1,1.5,x", "+1,1.5,y"},
+		},
+		{
+			name:       "decimal_positional",
+			ddl:        `CREATE TABLE t (id INTEGER, n DECIMAL(10,2), v TEXT)`,
+			left:       `INSERT INTO t VALUES (1, 1.5, 'x')`,
+			rite:       `INSERT INTO t VALUES (1, 1.5, 'y')`,
+			want:       []string{"-1,1.5,x", "+1,1.5,y"},
+			positional: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, tc.ddl, tc.ddl, tc.left, tc.rite,
+				"--unified", "0", "--stop", "0", "--format", "csv",
+			)
+			require.Error(t, err, "the diff must report the change in v")
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Equal(t, tc.want, diffDataLines(got))
+			// "aligned by position" matches both positional notes, with and
+			// without the rows sorted first.
+			if tc.positional {
+				require.Contains(t, got, "aligned by position")
+			} else {
+				require.NotContains(t, got, "aligned by position")
+			}
+		})
+	}
+}
+
 // TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name
 // contains `"` or `\` falls back to positional alignment. The SLQ order_by
 // that sorts the rows can't carry such a name to the SQL renderer intact, and

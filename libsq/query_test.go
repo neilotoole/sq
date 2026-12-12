@@ -54,6 +54,73 @@ func TestOracleSQL(t *testing.T) {
 	)
 }
 
+// databricksSQL returns s, an expected SQL string in the default dialect,
+// with each double-quoted identifier requoted in backticks, as
+// drivers/databricks enquotes identifiers. A doubled double quote inside an
+// identifier is unescaped, and a backtick doubled (see
+// stringz.BacktickQuote). Single-quoted string literals are copied as they
+// are. The result is Databricks' expectation derived from the default
+// wantSQL, not from MySQL's: where Databricks renders more than the quote
+// character differently, a test case has its own Databricks override.
+func databricksSQL(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'':
+			// Copy the literal through its closing quote. A doubled quote
+			// is an escaped quote, so the scan simply continues past it.
+			j := i + 1
+			for j < len(s) && s[j] != '\'' {
+				j++
+			}
+			sb.WriteString(s[i:min(j+1, len(s))])
+			i = j
+		case '"':
+			var ident strings.Builder
+			j := i + 1
+			for ; j < len(s); j++ {
+				if s[j] == '"' {
+					if j+1 < len(s) && s[j+1] == '"' {
+						ident.WriteByte('"')
+						j++
+						continue
+					}
+					break
+				}
+				ident.WriteByte(s[j])
+			}
+			sb.WriteString(stringz.BacktickQuote(ident.String()))
+			i = j
+		default:
+			sb.WriteByte(c)
+		}
+	}
+	return sb.String()
+}
+
+func TestDatabricksSQL(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in, want string
+	}{
+		{in: ``, want: ``},
+		{
+			in:   `SELECT "actor_id" FROM "actor" WHERE "first_name" = 'x'`,
+			want: "SELECT `actor_id` FROM `actor` WHERE `first_name` = 'x'",
+		},
+		{in: `SELECT "a""b", "c` + "`" + `d"`, want: "SELECT `a\"b`, `c``d`"},
+		{in: `SELECT 'say "hi"' AS "x"`, want: "SELECT 'say \"hi\"' AS `x`"},
+		{in: `SELECT 'it''s "x"' AS "y"`, want: "SELECT 'it''s \"x\"' AS `y`"},
+		{in: `SELECT * FROM "s"."t"`, want: "SELECT * FROM `s`.`t`"},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, databricksSQL(tc.in))
+		})
+	}
+}
+
 // driverMap is a map of drivertype.Type to a string.
 // It is used to specify a string for a specific driver.
 type driverMap map[drivertype.Type]string
@@ -307,12 +374,15 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			want := tc.wantSQL
 			if overrideWant, ok := tc.override.get(src.Type); ok {
 				want = overrideWant
-			} else if want != "" && src.Type == drivertype.Oracle {
+			} else if want != "" && len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
 				// Multi-source queries execute on the scratch database
 				// (SQLite by default), not the source's dialect, so the
-				// Oracle uppercase transform doesn't apply.
-				if len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
+				// Oracle and Databricks transforms don't apply.
+				switch src.Type { //nolint:exhaustive // only types with a transform
+				case drivertype.Oracle:
 					want = oracleSQL(want)
+				case drivertype.Databricks:
+					want = databricksSQL(want)
 				}
 			}
 

@@ -3,6 +3,7 @@
 package lockfiletest
 
 import (
+	"errors"
 	"runtime"
 	"testing"
 
@@ -52,4 +53,11 @@ func DenyCreate(tb testing.TB, dir string) {
 			tb.Errorf("restore DACL of %s: %v", dir, errSet)
 		}
 	})
+}
+
+// isRemovingOpen reports whether err, from opening a lock file, can mean that
+// a releasing holder is removing the file: an open of a file that is pending
+// deletion fails with ERROR_ACCESS_DENIED (see oslock.IsRemovedOpen).
+func isRemovingOpen(err error) bool {
+	return errors.Is(err, windows.ERROR_ACCESS_DENIED)
 }

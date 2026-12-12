@@ -66,6 +66,8 @@ var msConfig = typetest.Config{
 	CheckSettings: checkMSSettings,
 	Literal:       msLiteral,
 	Rebuild:       msRebuild,
+
+	DefaultRoundTrip: true,
 }
 
 // msRebuild is SQL Server's rule for rebuilding a column_type from its type
@@ -204,6 +206,23 @@ var msTypeCases = []typetest.Case{
 		WithWantDefault("(N'seven')"),
 	typetest.NewCase("ntext", "NTEXT", fixt.TextZ, fixt.Text, "ntext", "ntext", kind.Text).
 		WithWantDefault("(N'seven')"),
+
+	// String literals that a default_value must quote and escape to be
+	// DDL-ready (#1365's spec, D18): one with a quote, which SQL Server
+	// doubles, and one with a backslash, which it doesn't escape. The empty
+	// string is the Zero input of every text case, so its case has only the
+	// Defaulted column.
+	typetest.NewCase("nvarchar_quote", "NVARCHAR(16)", fixt.TextZ, "it's", "nvarchar", "nvarchar(16)", kind.Text).
+		WithWantTypeParams(msLength(16)).
+		WithWantDefault("(N'it''s')"),
+	typetest.NewCase("nvarchar_backslash", "NVARCHAR(16)", fixt.TextZ, `a\b`, "nvarchar", "nvarchar(16)",
+		kind.Text).
+		WithWantTypeParams(msLength(16)).
+		WithWantDefault(`(N'a\b')`),
+	typetest.NewCase("nvarchar_empty", "NVARCHAR(16)", fixt.TextZ, "", "nvarchar", "nvarchar(16)", kind.Text).
+		WithVariants(typetest.Defaulted).
+		WithWantTypeParams(msLength(16)).
+		WithWantDefault("(N'')"),
 
 	// go-mssqldb sends a Go nil as an nvarchar NULL, which binary columns
 	// reject, so these bind []byte(nil) for NULL instead. See

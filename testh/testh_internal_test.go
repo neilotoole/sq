@@ -2,13 +2,19 @@ package testh
 
 import (
 	"flag"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
+	"github.com/neilotoole/sq/drivers/postgres"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/proj"
@@ -174,4 +180,209 @@ func TestHelper_Short(t *testing.T) {
 	require.True(t, sourceSkipped(sakila.Pg))
 	require.True(t, th.SourceConfigured(sakila.SL3))
 	require.False(t, sourceSkipped(sakila.SL3))
+}
+
+// TestStaleScratchTableQuery_Databricks checks that the Databricks sweep
+// query runs on @sakila_dbx. The sweep logs its errors rather than failing,
+// so a broken query would otherwise go unnoticed.
+func TestStaleScratchTableQuery_Databricks(t *testing.T) {
+	th := New(t)
+	src := th.Source(sakila.DBX)
+	query := staleScratchTableQuery(drivertype.Databricks)
+	require.NotEmpty(t, query)
+
+	rows, err := th.OpenDB(src).QueryContext(th.Context, query)
+	require.NoError(t, dbxfixture.Redact(err))
+	t.Cleanup(func() { require.NoError(t, rows.Close()) })
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+	}
+	require.NoError(t, dbxfixture.Redact(rows.Err()))
+}
+
+// skipRecorder is a testing.TB that records the message of its last Skipf
+// call, so that a test can tell which check skipped a subtest.
+type skipRecorder struct {
+	testing.TB
+	msg string
+}
+
+// Skipf records the message, then skips via the wrapped TB.
+func (r *skipRecorder) Skipf(format string, args ...any) {
+	r.msg = fmt.Sprintf(format, args...)
+	r.TB.Skipf(format, args...)
+}
+
+// writeHelpers returns each of Helper's write helpers, by name, as a func
+// that writes to src.
+func writeHelpers() map[string]func(h *Helper, src *source.Source) {
+	tblDef := schema.NewTable("t", []string{"c"}, []kind.Kind{kind.Int})
+	return map[string]func(h *Helper, src *source.Source){
+		"CreateTable": func(h *Helper, src *source.Source) { h.CreateTable(true, src, tblDef, []any{1}) },
+		"Insert":      func(h *Helper, src *source.Source) { h.Insert(src, "t", []string{"c"}, []any{1}) },
+		"CopyTable": func(h *Helper, src *source.Source) {
+			h.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
+		},
+		"DropTable":        func(h *Helper, src *source.Source) { h.DropTable(src, tablefq.From("t")) },
+		"InsertDefaultRow": func(h *Helper, src *source.Source) { h.InsertDefaultRow(src, "t") },
+		"TruncateTable":    func(h *Helper, src *source.Source) { h.TruncateTable(src, "t") },
+	}
+}
+
+// requireHelpersSkip runs each of helpers in a subtest, with a Helper made
+// by newHelper and the source returned by getSrc, and requires that the
+// helper skips the subtest with a message containing wantMsg. Nothing must
+// reach src: its location names a closed port, so a helper that called the
+// driver would fail the subtest rather than skip it.
+func requireHelpersSkip(t *testing.T, helpers map[string]func(h *Helper, src *source.Source),
+	getSrc func(h *Helper) *source.Source, wantMsg string,
+) {
+	t.Helper()
+	for name, write := range helpers {
+		rec := &skipRecorder{}
+		var subT *testing.T
+		t.Run(name, func(t *testing.T) {
+			subT, rec.TB = t, t
+			h := New(rec)
+			write(h, getSrc(h))
+		})
+		require.False(t, subT.Failed(), name)
+		require.True(t, subT.Skipped(), name)
+		require.Contains(t, rec.msg, wantMsg, name)
+	}
+}
+
+// TestHelper_WritesNeedRunCatalog verifies that each of Helper's write
+// helpers, and ExecSQL, skips the test, before it calls the driver, unless
+// sakila.DBX connects to the run catalog that the fixture built: not when
+// the fixture's catalog isn't a run catalog, such as a developer's pinned
+// catalog, nor when the source's own catalog overrides it at connect. The
+// test never connects to Databricks: it fakes the loaded sakila.DBX source
+// and its catalog.
+func TestHelper_WritesNeedRunCatalog(t *testing.T) {
+	const location = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
+	const pinned, run, otherRun = "sq_test_pinned", "sq_test_run_a1", "sq_test_run_b2"
+	require.False(t, dbxfixture.IsRunCatalog(pinned))
+	require.True(t, dbxfixture.IsRunCatalog(run))
+	require.True(t, dbxfixture.IsRunCatalog(otherRun))
+
+	// Helper.Source skips sakila.DBX under -short, or without its envar.
+	t.Setenv("SQ_TEST_SRC__SAKILA_DBX", location)
+	t.Setenv(proj.EnvTestConfigFile, "")
+	t.Setenv(envDiffDB, "false")
+	t.Setenv(envScratchSweep, "false")
+	wasShort := testing.Short()
+	require.NoError(t, flag.Set("test.short", "false"))
+	t.Cleanup(func() { require.NoError(t, flag.Set("test.short", strconv.FormatBool(wasShort))) })
+
+	helpers := writeHelpers()
+	helpers["ExecSQL"] = func(h *Helper, src *source.Source) { h.ExecSQL(src, "DELETE FROM t") }
+
+	testCases := []struct {
+		name string
+
+		// ensured is the catalog that the fixture returned, locCatalog the
+		// location's catalog parameter, and srcCatalog the source's own
+		// Catalog field.
+		ensured, locCatalog, srcCatalog string
+		wantMsg                         string
+	}{
+		{name: "pinned", ensured: pinned, locCatalog: pinned, wantMsg: "isn't a run catalog"},
+		{
+			name: "source_catalog_pinned", ensured: run, locCatalog: run, srcCatalog: pinned,
+			wantMsg: "connects to catalog {" + pinned + "}, which isn't a run catalog",
+		},
+		{
+			name: "location_catalog_pinned", ensured: run, locCatalog: pinned,
+			wantMsg: "connects to catalog {" + pinned + "}, which isn't a run catalog",
+		},
+		{
+			name: "source_catalog_other_run", ensured: run, locCatalog: run, srcCatalog: otherRun,
+			wantMsg: "connects to catalog {" + otherRun + "}, not the run catalog {" + run + "}",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// fakeDBX makes h hold sakila.DBX as already loaded, so that
+			// h.Source doesn't call dbxfixture.Ensure.
+			fakeDBX := func(h *Helper) *source.Source {
+				h.mu.Lock()
+				h.init()
+				h.coll = mustLoadCollection(h.Context, h.T)
+				h.srcCache = map[string]*source.Source{
+					sakila.DBX: {
+						Handle:   sakila.DBX,
+						Type:     drivertype.Databricks,
+						Location: location + "?catalog=" + tc.locCatalog,
+						Catalog:  tc.srcCatalog,
+					},
+				}
+				h.dbxCatalog = tc.ensured
+				h.mu.Unlock()
+				return h.Source(sakila.DBX)
+			}
+
+			requireHelpersSkip(t, helpers, fakeDBX, tc.wantMsg)
+		})
+	}
+}
+
+// TestHelper_WritesSkipReadOnly verifies that each of Helper's write helpers
+// skips the test, before it calls the driver, when the source's driver is
+// read-only.
+func TestHelper_WritesSkipReadOnly(t *testing.T) {
+	roSrc := func(h *Helper) *source.Source {
+		h.Registry().AddProvider(ReadOnlyType, &ReadOnlyProvider{
+			Inner:     &postgres.Provider{Log: h.Log()},
+			InnerType: drivertype.Pg,
+		})
+		return &source.Source{
+			Handle:   "@ro",
+			Type:     ReadOnlyType,
+			Location: "postgres://sakila:p_ssW0rd@localhost:1/sakila",
+		}
+	}
+
+	requireHelpersSkip(t, writeHelpers(), roSrc, "is read-only")
+}
+
+// TestDBXNotWritable verifies the catalog check behind Helper.DBXWritable:
+// a write may go ahead only when sakila.DBX connects to the run catalog that
+// the fixture built, whether the location or the source's own catalog names
+// it.
+func TestDBXNotWritable(t *testing.T) {
+	const location = "databricks://token:fake@localhost:1/sql/1.0/warehouses/fake"
+	const pinned, run, otherRun = "sq_test_pinned", "sq_test_run_5515c87b_445019570", "sq_test_run_b2"
+
+	testCases := []struct {
+		name                   string
+		locCatalog, srcCatalog string
+		wantMsg                string // Empty if the write may go ahead.
+	}{
+		{name: "location_run", locCatalog: run},
+		{name: "source_run", locCatalog: pinned, srcCatalog: run},
+		{name: "location_pinned", locCatalog: pinned, wantMsg: "{" + pinned + "}, which isn't a run catalog"},
+		{name: "source_pinned", locCatalog: run, srcCatalog: pinned, wantMsg: "which isn't a run catalog"},
+		{name: "source_other_run", locCatalog: run, srcCatalog: otherRun, wantMsg: "not the run catalog"},
+		{name: "no_catalog", wantMsg: "{}, which isn't a run catalog"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			loc := location
+			if tc.locCatalog != "" {
+				loc += "?catalog=" + tc.locCatalog
+			}
+			src := &source.Source{Handle: sakila.DBX, Type: drivertype.Databricks, Location: loc, Catalog: tc.srcCatalog}
+			got := dbxNotWritable(src, run)
+			if tc.wantMsg == "" {
+				require.Empty(t, got)
+				return
+			}
+			require.Contains(t, got, tc.wantMsg)
+			require.NotContains(t, got, "fake", "the message must not echo the location")
+		})
+	}
 }

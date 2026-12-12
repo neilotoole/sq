@@ -358,6 +358,8 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        false,
+		// gorqlite's Begin, Commit and Rollback are no-ops.
+		TxSupport: dialect.TxNoOp,
 	}
 }
 

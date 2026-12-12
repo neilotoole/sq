@@ -80,7 +80,7 @@ var duckCases = []typetest.Case{
 			BaseType:      typetest.Is("ENUM('x', 'y')"),
 			ColumnType:    typetest.Is("ENUM('x', 'y')"),
 			Kind:          typetest.Is(kind.Text),
-			RebuildExempt: typetest.Is("enum"),
+			RebuildExempt: typetest.Is("enum labels have no type_params field (#1365)"),
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'y'")}},
 	},
@@ -118,7 +118,11 @@ func seqIntCase() typetest.Case {
 // base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
 // counts its calls: Run must pass the rule on, and rebuild every column on
 // both inspect paths, except the exempt enum, on which the rule fails.
-// Test_diffColumns tests that a failing rule is reported.
+// Test_diffColumns tests that a failing rule is reported. It also sets
+// DefaultRoundTrip, so the default round trip runs on DuckDB's defaults, and
+// counts the Defaulted columns its ColumnDecl declares, so that a round trip
+// that never runs fails. roundtrip_internal_test.go tests that a failing one
+// is reported.
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
 
@@ -127,13 +131,18 @@ func TestRun_DuckDB(t *testing.T) {
 	// doesn't change the columns.
 	cols, err := typetest.Resolve(duckCases, "v99.0.0")
 	require.NoError(t, err)
-	var wantRebuilds int64
+	var wantRebuilds, wantDefaultedDecls int64
 	for _, col := range cols {
 		if col.RebuildExempt == "" {
 			wantRebuilds += 2
 		}
+		// Each Defaulted column is declared three times: in the tested table,
+		// in the ddl subtest's table, and in the round trip's table.
+		if col.Variant == typetest.Defaulted {
+			wantDefaultedDecls += 3
+		}
 	}
-	var rebuilds atomic.Int64
+	var rebuilds, defaultedDecls atomic.Int64
 	t.Cleanup(func() {
 		// Cleanup runs after all of Run's subtests. A run that failed or
 		// skipped, or one where some subtests may not run, rebuilds fewer
@@ -145,12 +154,23 @@ func TestRun_DuckDB(t *testing.T) {
 			t.Errorf("rebuild rule calls: want %d, one per column not exempt on each of TableMetadata "+
 				"and SourceMetadata, got %d", wantRebuilds, got)
 		}
+		if got := defaultedDecls.Load(); got != wantDefaultedDecls {
+			t.Errorf("Defaulted column declarations: want %d, three per Defaulted column, the last in the "+
+				"default round trip's table, got %d", wantDefaultedDecls, got)
+		}
 	})
 
 	typetest.Run(t, typetest.Config{
-		Handle:    sakila.Duck,
-		RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
-		Cases:     duckCases,
+		Handle:           sakila.Duck,
+		RowIDDecl:        "INTEGER NOT NULL PRIMARY KEY",
+		Cases:            duckCases,
+		DefaultRoundTrip: true,
+		ColumnDecl: func(decl string, v typetest.Variant, expr string) string {
+			if v == typetest.Defaulted {
+				defaultedDecls.Add(1)
+			}
+			return typetest.DefaultColumnDecl(decl, v, expr)
+		},
 		Rebuild: func(f typetest.TypeFields) string {
 			rebuilds.Add(1)
 			if strings.HasPrefix(f.BaseType, "ENUM") {

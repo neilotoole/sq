@@ -133,7 +133,6 @@ func TestCreateTable_bytes(t *testing.T) {
 			data := []any{fixt.GopherFilename, fBytes}
 
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, data))
-			t.Log(src.Location)
 			th.DropTable(src, tablefq.From(tblDef.Name))
 		})
 	}

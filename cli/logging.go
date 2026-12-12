@@ -272,7 +272,7 @@ func getLogLevel(ctx context.Context, osArgs []string, cfg *config.Config) slog.
 			lga.Env, config.EnvarLogLevel, lga.Val, val)
 
 		lvl := new(slog.Level)
-		if err = lvl.UnmarshalText([]byte(val)); err != nil {
+		if err = lvl.UnmarshalText([]byte(val)); err == nil {
 			return *lvl
 		}
 		bootLog.Error("Invalid log level specified by envar",
@@ -317,7 +317,7 @@ func getLogFormat(ctx context.Context, osArgs []string, cfg *config.Config) form
 
 	val, ok = os.LookupEnv(config.EnvarLogFormat)
 	if ok {
-		bootLog.Debug("Using log level specified via envar",
+		bootLog.Debug("Using log format specified via envar",
 			lga.Env, config.EnvarLogFormat, lga.Val, val)
 
 		f := new(format.Format)
@@ -329,7 +329,7 @@ func getLogFormat(ctx context.Context, osArgs []string, cfg *config.Config) form
 			}
 		}
 		bootLog.Error("Invalid log format specified by envar",
-			lga.Env, config.EnvarLogLevel, lga.Val, val, lga.Err, err)
+			lga.Env, config.EnvarLogFormat, lga.Val, val, lga.Err, err)
 	}
 
 	var o options.Options

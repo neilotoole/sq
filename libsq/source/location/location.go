@@ -33,6 +33,7 @@ var dbSchemes = []string{
 	"duckdb",
 	"clickhouse",
 	"oracle",
+	"databricks",
 }
 
 // fileDBSchemes is the set of file-based DB driver schemes whose bare
@@ -98,16 +99,18 @@ func WithPassword(loc, passw string) (string, error) {
 		return loc, nil
 	}
 
+	// These errors don't show loc. It may carry inline credentials, and a
+	// password containing "/", "?" or "#" defeats redaction. Nor do they
+	// keep url.ParseRequestURI's error, which embeds loc, or that error's
+	// cause, which can quote part of it, as in `invalid URL escape "%XY"`.
+	// See: https://github.com/neilotoole/sq/issues/1561.
 	u, err := url.ParseRequestURI(loc)
 	if err != nil {
-		return "", errz.Err(err)
+		return "", errz.New("cannot set password: location is not a valid URL")
 	}
 
 	if passw != "" && (u.User == nil || u.User.Username() == "") {
-		return "", errz.Errorf(
-			"cannot set password: location has no username (got %q)",
-			Redact(loc),
-		)
+		return "", errz.New("cannot set password: location has no username")
 	}
 
 	if passw == "" {
@@ -121,6 +124,31 @@ func WithPassword(loc, passw string) (string, error) {
 
 	return u.String(), nil
 }
+
+// Scheme returns the URL scheme of loc, such as "postgres" or "https",
+// for logging a location that hasn't been validated. It returns the text
+// before "://" only if that's a scheme sq knows, ignoring case: one of
+// the SQL driver schemes, "sqlite", "http" or "https". Otherwise, it
+// returns "". Scheme returns no other part of loc, so its result can't
+// hold a secret, even one typed where a scheme goes, as in
+// "AccessToken123://pw@tcp(host)/db".
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func Scheme(loc string) string {
+	scheme, _, ok := strings.Cut(loc, "://")
+	if !ok {
+		return ""
+	}
+	for _, known := range knownSchemes {
+		if strings.EqualFold(scheme, known) {
+			return scheme
+		}
+	}
+	return ""
+}
+
+// knownSchemes are the URL schemes that Scheme returns.
+var knownSchemes = append([]string{"sqlite", "http", "https"}, dbSchemes...)
 
 // Short returns a short location string. For example, the
 // base name (data.xlsx) for a file, or for a DSN, user@host[:port]/db.
@@ -191,12 +219,15 @@ func short(loc string, sentinels []string) string {
 	// fallback would echo inline credentials. Handle it via
 	// url.ParseRequestURI here, mirroring the user@host[:port] shape
 	// used for the other DSN drivers below.
-	if strings.HasPrefix(loc, "rqlite://") {
+	if strings.HasPrefix(loc, "rqlite://") || strings.HasPrefix(loc, "databricks://") {
 		ru, err := url.ParseRequestURI(loc)
 		if err != nil {
 			// Couldn't parse; fall back to best-effort credential masking
 			// rather than returning loc verbatim.
 			return redactBestEffortDisplay(loc, sentinels)
+		}
+		if ru.Scheme == "databricks" {
+			return shortDatabricks(ru)
 		}
 		sb := strings.Builder{}
 		if ru.User != nil && len(ru.User.Username()) > 0 {
@@ -396,6 +427,11 @@ func Parse(loc string) (*Fields, error) {
 		return parseRqlite(loc, fields)
 	}
 
+	// Likewise, xo/dburl doesn't know the databricks scheme.
+	if strings.HasPrefix(loc, "databricks://") {
+		return parseDatabricks(loc, fields)
+	}
+
 	if after, ok := strings.CutPrefix(loc, duckdbPrefix); ok {
 		fpath := after
 
@@ -519,6 +555,24 @@ func parseRqlite(loc string, fields *Fields) (*Fields, error) {
 		}
 	}
 	fields.Name = strings.TrimPrefix(u.Path, "/")
+	return fields, nil
+}
+
+// parseDatabricks parses a databricks:// location into fields. Like rqlite,
+// xo/dburl doesn't recognize the scheme. The location's "catalog" query
+// param, if any, is the source's Name.
+func parseDatabricks(loc string, fields *Fields) (*Fields, error) {
+	if _, err := parseRqlite(loc, fields); err != nil {
+		return nil, err
+	}
+
+	u, err := url.ParseRequestURI(loc)
+	if err != nil {
+		return nil, errz.Errorf("parse location: %s", redactBestEffort(loc))
+	}
+
+	fields.DriverType = drivertype.Databricks
+	fields.Name = dbxQuery(u.RawQuery)["catalog"]
 	return fields, nil
 }
 
@@ -783,10 +837,13 @@ func redactRaw(loc string, sentinels []string) string {
 	case strings.HasPrefix(loc, "/"),
 		strings.HasPrefix(loc, "sqlite3://"),
 		strings.HasPrefix(loc, "duckdb://"):
-		// File-style locations have no userinfo password to mask, but
-		// may carry secret-bearing query params (e.g. sqlite3's
-		// "?_auth_pass=..."), masked below.
-		redacted = loc
+		// File-style locations have no userinfo, but a "user:password@"
+		// in the path is masked: it is likely a DSN that was mistaken for
+		// a relative file path and absolutized, such as
+		// "/home/alice/token:<PAT>@host/...". They may also carry
+		// secret-bearing query params (e.g. sqlite3's "?_auth_pass=..."),
+		// masked below.
+		redacted = maskSpans(loc, redactRawUserinfoSpans(loc))
 	case strings.HasPrefix(loc, "http://"), strings.HasPrefix(loc, "https://"):
 		u, err := url.ParseRequestURI(loc)
 		if err != nil {
@@ -794,8 +851,8 @@ func redactRaw(loc string, sentinels []string) string {
 			break
 		}
 		redacted = u.Redacted()
-	case strings.HasPrefix(loc, "rqlite://"):
-		// rqlite is a network SQL driver unknown to dburl; redact its
+	case strings.HasPrefix(loc, "rqlite://"), strings.HasPrefix(loc, "databricks://"):
+		// rqlite and databricks are network SQL drivers unknown to dburl; redact their
 		// userinfo explicitly rather than relying on the best-effort
 		// regex fallback below.
 		u, err := url.ParseRequestURI(loc)
@@ -1080,14 +1137,16 @@ func maskSpans(s string, spans [][2]int) string {
 // IsSecretQueryParam reports whether the URL query parameter key
 // conventionally carries a secret value in driver connection strings,
 // e.g. "password" (sqlserver), "sslpassword" (postgres), "_auth_pass"
-// (sqlite3). Matching is case-insensitive. Boolean toggles that merely
-// mention passwords (e.g. mysql's "allowCleartextPasswords") do not
-// match.
+// (sqlite3), and the camel-case OAuth keys "clientSecret" and
+// "accessToken" (databricks) and "OAuth2Secret" (JDBC). Matching is
+// case-insensitive. Boolean toggles that merely mention passwords (e.g.
+// mysql's "allowCleartextPasswords") do not match.
 func IsSecretQueryParam(key string) bool {
 	k := strings.ToLower(key)
 	switch k {
 	case "password", "passwd", "pwd", "pw", "secret", "token",
-		"apikey", "api_key", "access_token", "auth_token":
+		"apikey", "api_key", "access_token", "auth_token",
+		"clientsecret", "accesstoken", "oauth2secret":
 		return true
 	default:
 		return strings.HasSuffix(k, "password") ||
