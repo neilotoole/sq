@@ -162,14 +162,14 @@ These fields are at the top level of the output, and describe the table as a who
 ### `name` {#table-name}
 
 jq: `.name` · string
-{.small .text-muted}
+{.field-meta}
 
 The table's name, such as `film`. Always present.
 
 ### `name_fq` {#table-name_fq}
 
 jq: `.name_fq` · string
-{.small .text-muted}
+{.field-meta}
 
 The table's fully qualified name. Its parts depend on the database: `sakila.public.film` on
 Postgres is catalog, schema and table, while `sakila.film` on MySQL is database and table.
@@ -177,7 +177,7 @@ Postgres is catalog, schema and table, while `sakila.film` on MySQL is database 
 ### `table_type` {#table-table_type}
 
 jq: `.table_type` · string
-{.small .text-muted}
+{.field-meta}
 
 What kind of table this is, in terms that are the same for every database: `table`, `view`,
 `materialized_view` or `virtual`.
@@ -185,7 +185,7 @@ What kind of table this is, in terms that are the same for every database: `tabl
 ### `table_type_db` {#table-table_type_db}
 
 jq: `.table_type_db` · string
-{.small .text-muted}
+{.field-meta}
 
 The database's own name for the table's type, such as `BASE TABLE` or `VIEW` on Postgres, or
 `MergeTree` on ClickHouse. Use [`table_type`](#table-table_type) to compare across databases.
@@ -193,7 +193,7 @@ The database's own name for the table's type, such as `BASE TABLE` or `VIEW` on 
 ### `view_definition` {#table-view_definition}
 
 jq: `.view_definition` · string
-{.small .text-muted}
+{.field-meta}
 
 For a view, the query that defines it, as the database reports it. The text is
 database-specific: it can differ from the `CREATE VIEW` statement that made the view, and it can't
@@ -217,14 +217,14 @@ columns:
 ### `row_count` {#table-row_count}
 
 jq: `.row_count` · integer
-{.small .text-muted}
+{.field-meta}
 
 The number of rows in the table or view. Always present.
 
 ### `size` {#table-size}
 
 jq: `.size` · integer
-{.small .text-muted}
+{.field-meta}
 
 The table's size on disk, in bytes. Not present when the database doesn't report it, as for a
 view.
@@ -232,21 +232,21 @@ view.
 ### `comment` {#table-comment}
 
 jq: `.comment` · string
-{.small .text-muted}
+{.field-meta}
 
 The table's comment, where the database supports comments and the table has one.
 
 ### `columns` {#table-columns}
 
 jq: `.columns` · array of objects
-{.small .text-muted}
+{.field-meta}
 
 The table's columns, in table order. See [Column](#column). Always present.
 
 ### `fk` {#table-fk}
 
 jq: `.fk` · object
-{.small .text-muted}
+{.field-meta}
 
 The foreign keys that connect this table to other tables, in both directions. See
 [Foreign keys](#foreign-keys).
@@ -254,35 +254,35 @@ The foreign keys that connect this table to other tables, in both directions. Se
 ### `unique_constraints` {#table-unique_constraints}
 
 jq: `.unique_constraints` · array of objects
-{.small .text-muted}
+{.field-meta}
 
 The table's unique constraints. See [Unique constraints](#unique-constraints).
 
 ### `check_constraints` {#table-check_constraints}
 
 jq: `.check_constraints` · array of objects
-{.small .text-muted}
+{.field-meta}
 
 The table's `CHECK` constraints. See [Check constraints](#check-constraints).
 
 ### `triggers` {#table-triggers}
 
 jq: `.triggers` · array of objects
-{.small .text-muted}
+{.field-meta}
 
 The triggers attached to the table. See [Triggers](#triggers).
 
 ### `indexes` {#table-indexes}
 
 jq: `.indexes` · array of objects
-{.small .text-muted}
+{.field-meta}
 
 The table's indexes. See [Indexes](#indexes).
 
 ### `layout` {#table-layout}
 
 jq: `.layout` · object
-{.small .text-muted}
+{.field-meta}
 
 How the database arranges the table's rows: their sort order, and the table's partitioning. See
 [Layout](#layout).
@@ -295,14 +295,14 @@ the columns are at `.tables[].columns[]`.
 ### `name` {#column-name}
 
 jq: `.columns[].name` · string
-{.small .text-muted}
+{.field-meta}
 
 The column's name, unquoted. Always present.
 
 ### `position` {#column-position}
 
 jq: `.columns[].position` · integer
-{.small .text-muted}
+{.field-meta}
 
 The column's position in the table. It counts from 1, except on SQLite and rqlite, where it counts
 from 0. A [document source](/docs/concepts#document-source), such as CSV or Excel, gets the
@@ -311,7 +311,7 @@ positions of the database it's ingested into, which is SQLite by default. Always
 ### `primary_key` {#column-primary_key}
 
 jq: `.columns[].primary_key` · boolean
-{.small .text-muted}
+{.field-meta}
 
 `true` if the column is part of the table's primary key. Each column of a composite primary key has
 it set. On ClickHouse it is always `false`, because a ClickHouse primary key doesn't enforce
@@ -320,7 +320,7 @@ uniqueness. Always present.
 ### `base_type` {#column-base_type}
 
 jq: `.columns[].base_type` · string
-{.small .text-muted}
+{.field-meta}
 
 The database's bare name for the column's type, with no parameters or modifiers, spelled the same
 way as in [`column_type`](#column-column_type). For a user-defined type, it's the type's own name.
@@ -337,7 +337,7 @@ Always present.
 ### `type_schema` {#column-type_schema}
 
 jq: `.columns[].type_schema` · string
-{.small .text-muted}
+{.field-meta}
 
 For a user-defined type, the schema the type belongs to, such as `public`. Not present for a
 built-in type.
@@ -345,7 +345,7 @@ built-in type.
 ### `column_type` {#column-column_type}
 
 jq: `.columns[].column_type` · string
-{.small .text-muted}
+{.field-meta}
 
 The column's full type, as you'd write it in a `CREATE TABLE` statement for that database, with its
 parameters and modifiers. It's spelled the way the database's own DDL export spells it. A
@@ -362,7 +362,7 @@ user-defined type is qualified with its schema, such as `public.year`. Always pr
 ### `type_params` {#column-type_params}
 
 jq: `.columns[].type_params` · object
-{.small .text-muted}
+{.field-meta}
 
 The parameters and modifiers of the column's type, as separate fields, so you don't need to parse
 [`column_type`](#column-column_type) to get them. Not present when the type has none, such as
@@ -371,7 +371,7 @@ Postgres `integer`. See [Type parameters](#type-parameters).
 ### `underlying_type` {#column-underlying_type}
 
 jq: `.columns[].underlying_type` · object
-{.small .text-muted}
+{.field-meta}
 
 For a user-defined type that's based on a built-in type, such as a Postgres domain or a SQL Server
 alias type, that built-in type. If the type is based on another user-defined type, this is the
@@ -391,7 +391,7 @@ $ sq inspect @sakila_pg.film -j | jq -r '.columns[] | "\(.name) \(.underlying_ty
 ### `kind` {#column-kind}
 
 jq: `.columns[].kind` · string
-{.small .text-muted}
+{.field-meta}
 
 The `sq` [kind](/docs/detect#kinds) of the column's data, such as `int`, `text` or `datetime`.
 Unlike the type fields above, kinds are the same for every database. A column whose type `sq`
@@ -400,14 +400,14 @@ doesn't map to a kind is `unknown`. Always present.
 ### `nullable` {#column-nullable}
 
 jq: `.columns[].nullable` · boolean
-{.small .text-muted}
+{.field-meta}
 
 `true` if the column accepts `NULL`. Always present.
 
 ### `default_value` {#column-default_value}
 
 jq: `.columns[].default_value` · string
-{.small .text-muted}
+{.field-meta}
 
 The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. MySQL
 reports a string default without quotes, as `G` for `DEFAULT 'G'`. Not present when the column has
@@ -416,14 +416,14 @@ no default.
 ### `comment` {#column-comment}
 
 jq: `.columns[].comment` · string
-{.small .text-muted}
+{.field-meta}
 
 The column's comment, where the database supports comments and the column has one.
 
 ### `identity` {#column-identity}
 
 jq: `.columns[].identity` · boolean
-{.small .text-muted}
+{.field-meta}
 
 `true` for an identity column: a Postgres or Oracle `GENERATED ... AS IDENTITY` column, or a SQL
 Server `IDENTITY` column.
@@ -431,7 +431,7 @@ Server `IDENTITY` column.
 ### `auto_increment` {#column-auto_increment}
 
 jq: `.columns[].auto_increment` · boolean
-{.small .text-muted}
+{.field-meta}
 
 `true` for a MySQL `AUTO_INCREMENT` column, or a SQLite or rqlite column declared with
 `AUTOINCREMENT`.
@@ -457,14 +457,14 @@ columns:
 ### `generated` {#column-generated}
 
 jq: `.columns[].generated` · boolean
-{.small .text-muted}
+{.field-meta}
 
 `true` for a generated (computed) column, whose value the database computes from an expression.
 
 ### `generated_expr` {#column-generated_expr}
 
 jq: `.columns[].generated_expr` · string
-{.small .text-muted}
+{.field-meta}
 
 The expression of a generated column, as SQL text, where the database reports it. It can be
 missing even when [`generated`](#column-generated) is `true`.
@@ -472,7 +472,7 @@ missing even when [`generated`](#column-generated) is `true`.
 ### `collation` {#column-collation}
 
 jq: `.columns[].collation` · string
-{.small .text-muted}
+{.field-meta}
 
 The column's collation, such as `utf8mb4_0900_ai_ci`, where the database reports one. SQLite and
 rqlite don't, even for a column declared with `COLLATE`.
@@ -480,7 +480,7 @@ rqlite don't, even for a column declared with `COLLATE`.
 ## Type parameters
 
 jq: `.columns[].type_params` · object
-{.small .text-muted}
+{.field-meta}
 
 The fields of [`type_params`](#column-type_params). Each is present only when the type has it.
 
@@ -504,7 +504,7 @@ The fields of [`type_params`](#column-type_params). Each is present only when th
 ## Foreign keys
 
 jq: `.fk.outgoing[]`, `.fk.incoming[]` · object
-{.small .text-muted}
+{.field-meta}
 
 The [`fk`](#table-fk) field has two lists:
 
@@ -537,7 +537,7 @@ Not every database reports every field. See
 ## Unique constraints
 
 jq: `.unique_constraints[]` · object
-{.small .text-muted}
+{.field-meta}
 
 Each entry in [`unique_constraints`](#table-unique_constraints) is one `UNIQUE` constraint. The
 primary key isn't listed here: see [`primary_key`](#column-primary_key).
@@ -567,7 +567,7 @@ unique_constraints:
 ## Check constraints
 
 jq: `.check_constraints[]` · object
-{.small .text-muted}
+{.field-meta}
 
 Each entry in [`check_constraints`](#table-check_constraints) is one `CHECK` constraint.
 
@@ -596,7 +596,7 @@ check_constraints:
 ## Triggers
 
 jq: `.triggers[]` · object
-{.small .text-muted}
+{.field-meta}
 
 Each entry in [`triggers`](#table-triggers) is one trigger on the table.
 
@@ -614,7 +614,7 @@ See the [example](#example) for a Postgres trigger.
 ## Indexes
 
 jq: `.indexes[]` · object
-{.small .text-muted}
+{.field-meta}
 
 Each entry in [`indexes`](#table-indexes) is one index on the table.
 
@@ -635,7 +635,7 @@ itself, and DuckDB reports only indexes made with `CREATE INDEX`. See
 ## Layout
 
 jq: `.layout` · object
-{.small .text-muted}
+{.field-meta}
 
 The [`layout`](#table-layout) field describes how the database arranges the table's rows. It's
 not present when the table has neither a sort order nor partitioning. Only ClickHouse reports it

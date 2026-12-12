@@ -44,7 +44,7 @@ catalogs, such as SQLite, return an error.
 ### `catalog` {#catalog-catalog}
 
 jq: `.[].catalog` · string
-{.small .text-muted}
+{.field-meta}
 
 The catalog's name, such as `sakila`. Always present. On MySQL, the only catalog is `def`. On
 Oracle, the only catalog is the database name, such as `SAKILA`.
@@ -52,7 +52,7 @@ Oracle, the only catalog is the database name, such as `SAKILA`.
 ### `active` {#catalog-active}
 
 jq: `.[].active` · boolean
-{.small .text-muted}
+{.field-meta}
 
 `true` on the catalog the source is connected to, which is the
 [`catalog`](/docs/inspect/source#source-catalog) field of

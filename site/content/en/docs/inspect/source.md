@@ -86,14 +86,14 @@ tables:
 ### `handle` {#source-handle}
 
 jq: `.handle` · string
-{.small .text-muted}
+{.field-meta}
 
 The source's [handle](/docs/concepts#handle), such as `@sakila_pg`. Always present.
 
 ### `location` {#source-location}
 
 jq: `.location` · string
-{.small .text-muted}
+{.field-meta}
 
 The source's [location](/docs/concepts#location): a connection string for a database, or a path or
 URL for a file. Always present.
@@ -117,7 +117,7 @@ the placeholder. Use `--expand` to show its value instead. See
 ### `name` {#source-name}
 
 jq: `.name` · string
-{.small .text-muted}
+{.field-meta}
 
 The source's base name: the database name, such as `sakila`, or for a file source, the file name,
 such as `actor.csv`. Always present.
@@ -125,7 +125,7 @@ such as `actor.csv`. Always present.
 ### `name_fq` {#source-name_fq}
 
 jq: `.name_fq` · string
-{.small .text-muted}
+{.field-meta}
 
 The source's fully qualified name. For a SQL source, it's the active catalog and schema:
 `sakila.public` on Postgres, or `sakila.dbo` on SQL Server. Always present.
@@ -133,7 +133,7 @@ The source's fully qualified name. For a SQL source, it's the active catalog and
 ### `schema` {#source-schema}
 
 jq: `.schema` · string
-{.small .text-muted}
+{.field-meta}
 
 The active [schema](/docs/concepts#schema--catalog), such as `public` on Postgres. It's the schema
 `sq` reads tables from. Use [`--src.schema`](/docs/source#source-override) to inspect a different
@@ -142,7 +142,7 @@ one.
 ### `catalog` {#source-catalog}
 
 jq: `.catalog` · string
-{.small .text-muted}
+{.field-meta}
 
 The active [catalog](/docs/concepts#schema--catalog), which on most databases is the database
 itself.
@@ -169,7 +169,7 @@ On Oracle, the catalog is the database name, such as `SAKILA`.
 ### `driver` {#source-driver}
 
 jq: `.driver` · string
-{.small .text-muted}
+{.field-meta}
 
 The source's [driver type](/docs/concepts#driver-type), such as `postgres` or `csv`. Always
 present.
@@ -177,7 +177,7 @@ present.
 ### `db_driver` {#source-db_driver}
 
 jq: `.db_driver` · string
-{.small .text-muted}
+{.field-meta}
 
 The driver type of the database that `sq` queries for this source. For a SQL source, it's the same
 as [`driver`](#source-driver). For a [document source](/docs/concepts#document-source), such as
@@ -213,7 +213,7 @@ file.
 ### `db_product` {#source-db_product}
 
 jq: `.db_product` · string
-{.small .text-muted}
+{.field-meta}
 
 The database's product string, as the database reports it, such as
 `PostgreSQL 18.7 on aarch64-unknown-linux-musl, ...`. Always present.
@@ -221,14 +221,14 @@ The database's product string, as the database reports it, such as
 ### `db_version` {#source-db_version}
 
 jq: `.db_version` · string
-{.small .text-muted}
+{.field-meta}
 
 The database's version, as the database reports it, such as `18.7`. Always present.
 
 ### `db_semver` {#source-db_semver}
 
 jq: `.db_semver` · string
-{.small .text-muted}
+{.field-meta}
 
 The database's version in [semver](https://semver.org) form, such as `v18.7.0`, for comparing
 versions. Not present when `sq` can't derive a semver from [`db_version`](#source-db_version).
@@ -236,7 +236,7 @@ versions. Not present when `sq` can't derive a semver from [`db_version`](#sourc
 ### `user` {#source-user}
 
 jq: `.user` · string
-{.small .text-muted}
+{.field-meta}
 
 The database user that `sq` connects as, as the database reports it: `sakila` on Postgres, or
 `sakila@%` on MySQL. Not present for a database that has no users, such as SQLite.
@@ -244,14 +244,14 @@ The database user that `sq` connects as, as the database reports it: `sakila` on
 ### `size` {#source-size}
 
 jq: `.size` · integer
-{.small .text-muted}
+{.field-meta}
 
 The source's size on disk, in bytes. Not present when the driver doesn't report it.
 
 ### `table_count` {#source-table_count}
 
 jq: `.table_count` · integer
-{.small .text-muted}
+{.field-meta}
 
 The number of tables in the source, including virtual tables, and not counting views. Always
 present, except with [`--overview`](#overview).
@@ -259,7 +259,7 @@ present, except with [`--overview`](#overview).
 ### `view_count` {#source-view_count}
 
 jq: `.view_count` · integer
-{.small .text-muted}
+{.field-meta}
 
 The number of views in the source, including materialized views. Always present, except with
 [`--overview`](#overview).
@@ -267,7 +267,7 @@ The number of views in the source, including materialized views. Always present,
 ### `tables` {#source-tables}
 
 jq: `.tables` · array of objects
-{.small .text-muted}
+{.field-meta}
 
 The source's tables and views. Each entry has the same fields as the output of
 `sq inspect @source.table`: see [Inspect table output](/docs/inspect/table). Always present,
@@ -276,7 +276,7 @@ except with [`--overview`](#overview).
 ### `db_properties` {#source-db_properties}
 
 jq: `.db_properties` · object
-{.small .text-muted}
+{.field-meta}
 
 Properties of the database, as name-value pairs. Present only with `--verbose`. It's the same map
 that [`--dbprops`](/docs/inspect/dbprops) prints.

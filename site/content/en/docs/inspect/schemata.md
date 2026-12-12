@@ -52,14 +52,14 @@ The output is a list, with one entry per schema.
 ### `schema` {#schema-schema}
 
 jq: `.[].schema` · string
-{.small .text-muted}
+{.field-meta}
 
 The schema's name, such as `public`. Always present.
 
 ### `catalog` {#schema-catalog}
 
 jq: `.[].catalog` · string
-{.small .text-muted}
+{.field-meta}
 
 The [catalog](/docs/concepts#schema--catalog) the schema is in, which on most databases is the
 database itself. Always present.
@@ -72,7 +72,7 @@ schema.
 ### `owner` {#schema-owner}
 
 jq: `.[].owner` · string
-{.small .text-muted}
+{.field-meta}
 
 The user or role that owns the schema, such as `sakila` or `dbo`. Not present when the database
 doesn't report owners, as on MySQL, ClickHouse, Oracle and SQLite.
@@ -98,7 +98,7 @@ $ sq inspect @sakila_my --schemata --yaml
 ### `active` {#schema-active}
 
 jq: `.[].active` · boolean
-{.small .text-muted}
+{.field-meta}
 
 `true` on the source's active schema: the one `sq` reads tables from, and the
 [`schema`](/docs/inspect/source#source-schema) field of
