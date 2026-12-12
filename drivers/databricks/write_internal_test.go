@@ -192,11 +192,11 @@ func TestPlanFor_Refused(t *testing.T) {
 		t.Run(fullType, func(t *testing.T) {
 			cols := []destCol{
 				newDestCol(context.Background(), "c_ok", "int"),
-				newDestCol(context.Background(), "c_complex", fullType),
+				newDestCol(context.Background(), "c_refused", fullType),
 			}
 			_, err := planFor(cols)
 			require.Error(t, err)
-			require.Contains(t, err.Error(), "c_complex")
+			require.Contains(t, err.Error(), "c_refused")
 			require.Contains(t, err.Error(), baseTypeName(fullType))
 			require.True(t, isBindError(err))
 		})

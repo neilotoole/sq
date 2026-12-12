@@ -44,8 +44,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy), `truncate` and `drop` on one.
   [`sq sql`](https://sq.io/docs/cmd/sql) runs any statement. Databricks has no transactions for
   `sq` to use, so a failed `--insert` keeps the rows written before the failure, and the error says
-  how many. Writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns aren't supported. It
-  connects with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) also accepts a
+  how many. Writes into `ARRAY`, `MAP`, `STRUCT`, `VARIANT`, `GEOMETRY` and `GEOGRAPHY` columns
+  aren't supported. It connects with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) also accepts a
   warehouse's connection details as Databricks shows them: the Go driver's DSN, or a JDBC URL.
 
 ### Changed

@@ -477,6 +477,6 @@ func TestLive_PrepareInsertStmt(t *testing.T) {
 	for _, c := range []struct{ col, typ string }{{"g", "GEOMETRY"}, {"gg", "GEOGRAPHY"}} {
 		_, err = drvr.PrepareInsertStmt(th.Context, db, "geo", []string{"id", c.col}, 1)
 		require.Error(t, err, c.col)
-		require.Contains(t, err.Error(), c.typ)
+		require.Contains(t, err.Error(), "column {"+c.col+"} of type {"+c.typ+"}")
 	}
 }
