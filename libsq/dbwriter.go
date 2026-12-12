@@ -213,10 +213,11 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 				return
 
 			case err = <-w.bi.ErrCh:
-				// The batch inserter stops before recordCh is closed only if
-				// it fails, e.g. on a constraint violation. Without this case,
-				// the failure isn't seen until the next record arrives, and
-				// the source query may never produce one (gh1841).
+				// The batch inserter stops before its RecordCh is closed only
+				// if an insert fails, e.g. on a constraint violation, or ctx is
+				// done. Without this case, a failure isn't seen until the next
+				// record arrives, and the source query may never produce one
+				// (gh1841).
 				if err == nil {
 					err = errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
 				}

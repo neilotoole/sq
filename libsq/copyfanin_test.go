@@ -1,6 +1,8 @@
 package libsq_test
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -123,5 +126,53 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 		require.Equal(t, srcN, destN, "table %s copied incompletely", tbl)
 		require.Greater(t, destN, int64(1024),
 			"table %s must exceed the record buffer to exercise backpressure", tbl)
+	}
+}
+
+// TestWriteCopyTable_insertErrorReported verifies that when an insert fails
+// while the copy is still forwarding records, the insert error is reported.
+// The DBWriter cancels its ctx when it fails, so forwarding can stop with a
+// cancellation error instead (gh1841). The cancel races the forwarding, so
+// the test runs many times.
+func TestWriteCopyTable_insertErrorReported(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+	sink, err := th.QuerySQL(src, nil, "SELECT * FROM actor LIMIT 5")
+	require.NoError(t, err)
+	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	require.NoError(t, err)
+
+	for i := range 50 {
+		buf := libsq.NewCopyBuffer(1024)
+		task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("actor"), destGrip,
+			tablefq.New(fmt.Sprintf("copy_%d", i)))
+
+		// The source keeps sending records with one value too many, which
+		// the insert rejects, until the copy stops.
+		stop := make(chan struct{})
+		go func() {
+			recCh, _, _ := buf.Open(ctx, func() {}, sink.RecMeta)
+			defer func() {
+				close(recCh)
+				buf.FinishRead(nil)
+			}()
+			for {
+				for _, rec := range sink.Recs {
+					bad := append(append(record.Record{}, rec...), "extra")
+					select {
+					case recCh <- bad:
+					case <-stop:
+						return
+					}
+				}
+			}
+		}()
+
+		err = libsq.WriteCopyTable(ctx, task, buf)
+		close(stop)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, context.Canceled)
 	}
 }

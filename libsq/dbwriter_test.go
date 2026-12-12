@@ -349,6 +349,11 @@ UNION ALL SELECT count(*) FROM
 
 	_, err = w.Wait()
 	require.ErrorContains(t, err, "CHECK constraint failed")
+
+	// The insert was rolled back.
+	var count int
+	require.NoError(t, destDB.QueryRowContext(ctx, `SELECT count(*) FROM dest`).Scan(&count))
+	require.Zero(t, count)
 }
 
 func TestPreferWriterErr(t *testing.T) {
