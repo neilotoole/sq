@@ -49,6 +49,12 @@ func TestEqual(t *testing.T) {
 		{stdRec1[0:3], stdRec1[0:4], false},
 		{stdRec1, stdRec1, true},
 		{stdRec1, stdRec2, false},
+		// A matching time or decimal field must not end the comparison: a
+		// later field that differs makes the records unequal. See #1775.
+		{record.Record{mar1UTC, "a"}, record.Record{mar1UTC, "b"}, false},
+		{record.Record{decimal.New(15, -1), "a"}, record.Record{decimal.New(15, -1), "b"}, false},
+		{record.Record{mar1UTC, decimal.New(15, -1), int64(1)}, record.Record{mar1UTC, decimal.New(15, -1), int64(2)}, false},
+		{record.Record{mar1UTC, decimal.New(15, -1), int64(1)}, record.Record{mar1UTC, decimal.New(15, -1), int64(1)}, true},
 	}
 
 	for i, tc := range testCases {

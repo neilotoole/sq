@@ -91,14 +91,17 @@ func Equal(a, b Record) bool {
 			if vb, ok = b[i].(decimal.Decimal); !ok {
 				return false
 			}
-			return va.Equal(vb)
+			if !va.Equal(vb) {
+				return false
+			}
 		case time.Time:
 			var vb time.Time
 			if vb, ok = b[i].(time.Time); !ok {
 				return false
 			}
-
-			return equalTimes(va, vb)
+			if !equalTimes(va, vb) {
+				return false
+			}
 		default:
 			return false
 		}
