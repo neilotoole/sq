@@ -3,6 +3,7 @@ package driver_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -677,20 +678,22 @@ func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
 		"the ingest cache DB and its checksum are left alone")
 }
 
-// dirFiles returns the name, size and modification time of each file in dir,
-// not counting subdirs.
+// dirFiles returns the name, modification time and content of each file in
+// dir, not counting subdirs, or the cache lock file.
 func dirFiles(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	var got []string
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || entry.Name() == "pid.lock" {
 			continue
 		}
 		info, err := entry.Info()
 		require.NoError(t, err)
-		got = append(got, fmt.Sprintf("%s %d %s", entry.Name(), info.Size(), info.ModTime().Format(time.RFC3339Nano)))
+		b, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		require.NoError(t, err)
+		got = append(got, fmt.Sprintf("%s %s %q", entry.Name(), info.ModTime().Format(time.RFC3339Nano), b))
 	}
 	return got
 }
@@ -724,12 +727,11 @@ func newDownloadCacheIngester(t *testing.T, cacheDir string, dlCache bool, onCre
 // then fail to compute the ingest cache's checksum.
 func TestGrips_OpenIngest_downloadCacheSourceOption(t *testing.T) {
 	testCases := []struct {
-		name          string
-		ctxOn, srcOn  bool
-		wantIngestDir string
+		name         string
+		ctxOn, srcOn bool
 	}{
-		{name: "ctx_off_src_on", ctxOn: false, srcOn: true, wantIngestDir: "cache"},
-		{name: "ctx_on_src_off", ctxOn: true, srcOn: false, wantIngestDir: "private"},
+		{name: "ctx_off_src_on", ctxOn: false, srcOn: true},
+		{name: "ctx_on_src_off", ctxOn: true, srcOn: false},
 	}
 
 	for _, tc := range testCases {
@@ -753,9 +755,35 @@ func TestGrips_OpenIngest_downloadCacheSourceOption(t *testing.T) {
 			rel, err := filepath.Rel(cacheDir, filepath.Dir(dbPath))
 			require.NoError(t, err)
 			isPrivate := strings.HasPrefix(rel, "private"+string(filepath.Separator))
-			require.Equal(t, tc.wantIngestDir == "private", isPrivate, dbPath)
+			require.Equal(t, !tc.srcOn, isPrivate, dbPath)
+
+			srcCacheDir, err := fs.CacheDirFor(src)
+			require.NoError(t, err)
+			require.Equal(t, tc.srcOn, hasDownloadBody(t, srcCacheDir),
+				"whether the download is kept on disk")
 		})
 	}
+}
+
+// hasDownloadBody returns true if there's a download body, kept on disk by
+// the downloader, below srcCacheDir.
+func hasDownloadBody(t *testing.T, srcCacheDir string) bool {
+	t.Helper()
+	var found bool
+	err := filepath.WalkDir(filepath.Join(srcCacheDir, "download"), func(path string, d os.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			return filepath.SkipDir
+		}
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Name() == "body" && filepath.Base(filepath.Dir(path)) == "main" {
+			found = true
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return found
 }
 
 // TestGrips_OpenIngest_downloadCacheOffLocalFile verifies that download
