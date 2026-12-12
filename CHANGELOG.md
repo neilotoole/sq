@@ -410,11 +410,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq` doesn't recognize as secret. Those entries now record only the source's handle and the
   location's scheme. The query parameters `clientSecret`, `accessToken` and `OAuth2Secret` are now
   masked like a password in redacted output.
-- [#1561]: With logging enabled, the log entries for downloading a remote file source showed the
-  file's full URL, including a password and query values such as a presigned URL's signature, and
-  every response header, including cookies. Those entries now show only the URL's scheme, host and
-  port, and mask cookies and URL-valued headers. The errors shown when the download fails, or when
-  `sq` can't determine the file's type, show the URL the same way.
+- [#1561]: With logging enabled, the log entries for a remote file source's HTTP requests and
+  responses showed the file's full URL, including a password and query values such as a presigned
+  URL's signature. In the default log format, they also showed every response header as is,
+  including cookies. Those entries now show only the URL's scheme, host and port, and mask cookies
+  and URL-valued headers. The errors shown when a download fails, or when `sq` can't determine the
+  file's type, show the URL the same way.
 - [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
   location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
   resolves the reference first, as the other commands do.
