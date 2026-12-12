@@ -251,6 +251,32 @@ func TestFiles_DetectType_HTTPNoTokenEcho(t *testing.T) {
 	}
 }
 
+// TestFiles_DetectType_UndetectableMasksPassword verifies that when no
+// detector can classify a location that isn't a URL sq fetches, such as a
+// mistyped DSN, the error masks the password in it.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestFiles_DetectType_UndetectableMasksPassword(t *testing.T) {
+	const secret = "S3CRET"
+	testCases := []string{
+		"token:" + secret + "@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890",
+		"alice:" + secret + "@tcp(localhost:3306)/db",
+	}
+
+	for _, loc := range testCases {
+		t.Run(stringz.SanitizeAlphaNumeric(loc, '_'), func(t *testing.T) {
+			ctx, fs := newTestFiles(t)
+			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+
+			typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), loc)
+			require.Error(t, err)
+			require.Equal(t, drivertype.None, typ)
+			require.NotContains(t, err.Error(), secret)
+			require.NotContains(t, fmt.Sprintf("%+v", err), secret)
+		})
+	}
+}
+
 // TestFiles_DetectType_LogOmitsLocation verifies that type detection
 // doesn't log the location, which can be a mistyped DSN, or a DSN
 // resolved from a secret placeholder, that reached file detection.
