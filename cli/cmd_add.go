@@ -655,7 +655,7 @@ func resolveDriverType(
 // messages. URL-shaped DSNs (postgres://..., mysql://..., etc.)
 // are classified via location.Parse alone: DriverType is set by
 // scheme without any logging-side-effect path. Other resolved values
-// fall through to Files.DetectType, which logs only the scheme.
+// fall through to Files.DetectType.
 //
 // Errors returned to callers must be generic; in particular,
 // callers must NOT wrap them with the resolved string. location.Parse's
@@ -672,8 +672,10 @@ func driverTypeFromResolved(
 		return fields.DriverType, nil
 	}
 	// Non-URL: a file path, or a DSN that isn't URL-shaped, such as
-	// "alice:pw@tcp(host)/db". DetectType logs only loc's scheme, but its
-	// error can hold loc, as can os.Open's, so the caller doesn't show it.
+	// "alice:pw@tcp(host)/db". DetectType's own log entries record only
+	// loc's scheme, but its error can hold loc, so the caller doesn't
+	// show it. A remote loc still reaches the log through Source.LogValue
+	// (gh1816).
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 

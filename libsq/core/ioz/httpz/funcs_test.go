@@ -182,15 +182,17 @@ func TestRequestLogValue(t *testing.T) {
 	})
 
 	t.Run("full", func(t *testing.T) {
-		req, err := http.NewRequest(http.MethodPost, "https://example.com/api", nil)
+		req, err := http.NewRequest(http.MethodPost, "https://example.com/api?sig=S3CRET", nil)
 		require.NoError(t, err)
+		req.Header.Set("Referer", "https://example.com/page?sig=S3CRET")
 		req.Header.Add("X-Multi", "a")
 		req.Header.Add("X-Multi", "b")
 		req.Header.Set("X-Single", "one")
 		v := httpz.RequestLogValue(req)
 		s := v.String()
 		require.Contains(t, s, "POST")
-		require.Contains(t, s, "/api")
+		require.Contains(t, s, "url=https://example.com")
+		require.NotContains(t, s, "S3CRET")
 	})
 
 	t.Run("nil_url", func(t *testing.T) {

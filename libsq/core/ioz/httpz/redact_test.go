@@ -43,6 +43,8 @@ func TestRedactURL(t *testing.T) {
 		// As net/http writes the URL above in its error: the username decoded.
 		{in: "http://Front/" + secret + ":***@127.0.0.1:1/x.csv", want: "http://xxxxx"},
 		{in: "https:alice:" + secret + "@example.com/data.csv", want: "https://xxxxx"},
+		{in: "alice:" + secret + "@tcp(localhost:3306)/db", want: "xxxxx"},
+		{in: secret + ":alice@example.com/data.csv", want: "xxxxx"},
 		{in: "/data/" + secret + ".csv", want: "xxxxx"},
 		{in: "http://alice:" + secret + "@ho st/", want: "xxxxx"},
 	}
@@ -65,6 +67,8 @@ func TestRedactURL(t *testing.T) {
 		Header: http.Header{
 			"Location":         []string{"https://example.com/y.csv?sig=" + secret},
 			"Content-Location": []string{"https://example.com/z.csv?sig=" + secret},
+			"Link":             []string{"<https://example.com/next?sig=" + secret + ">; rel=next"},
+			"Set-Cookie":       []string{"session=" + secret},
 		},
 	}
 	got := httpz.ResponseLogValue(resp).String()
@@ -118,4 +122,23 @@ func TestRedactURLError(t *testing.T) {
 	err = httpz.RedactURLError(err)
 	require.NotContains(t, err.Error(), secret)
 	require.Contains(t, err.Error(), "invalid redirect location")
+
+	// A response header line that net/http can't parse, which its error
+	// quotes.
+	srvr2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://127.0.0.1:1/x?sig="+secret+"\x7f")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srvr2.Close)
+	req, err = http.NewRequest(http.MethodGet, srvr2.URL+"/x.csv", nil)
+	require.NoError(t, err)
+	resp, err = http.DefaultClient.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.Contains(t, err.Error(), secret, "precondition: net/http quotes the header line")
+	err = httpz.RedactURLError(err)
+	require.NotContains(t, err.Error(), secret)
+	require.Contains(t, err.Error(), "request failed")
 }

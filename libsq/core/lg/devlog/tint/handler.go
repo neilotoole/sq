@@ -69,6 +69,7 @@ import (
 	"unicode"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 )
 
 // ANSI modes
@@ -314,7 +315,11 @@ func (h *handler) handleHTTPResponse(buf *buffer, resps []*http.Response) {
 		if resp == nil {
 			continue
 		}
-		b, _ := httputil.DumpResponse(resp, false)
+		// Dump a copy with masked headers: a header such as Set-Cookie or
+		// a redirect's Location can carry a credential (gh1561).
+		resp2 := *resp
+		resp2.Header = httpz.RedactHeader(resp.Header)
+		b, _ := httputil.DumpResponse(&resp2, false)
 		b = bytes.TrimSpace(b)
 		if len(b) == 0 {
 			return

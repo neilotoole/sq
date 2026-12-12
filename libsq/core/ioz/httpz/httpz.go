@@ -106,12 +106,15 @@ const redactMask = "xxxxx"
 // credential: a password or token in the userinfo, a token in the path,
 // or a presigned URL's signature in the query.
 //
-// If u holds an "@" outside its userinfo, or is opaque, RedactURL keeps
-// only the scheme, as in "https://xxxxx". A password holding "/", "?" or
-// "#" ends the authority early, so its "@" lands in the path, query or
-// fragment, and the parser takes part of the password, or the username,
-// for the host and port: "https://alice:1234#pw@example.com" parses as
-// host "alice", port "1234".
+// If u holds an "@" outside its userinfo, is opaque, or has no host,
+// RedactURL keeps only the scheme, as in "https://xxxxx", and only if
+// it's "http" or "https"; otherwise it returns "xxxxx". A password
+// holding "/", "?" or "#" ends the authority early, so its "@" lands in
+// the path, query or fragment, and the parser takes part of the
+// password, or the username, for the host and port:
+// "https://alice:1234#pw@example.com" parses as host "alice", port
+// "1234". And a string that isn't a URL, such as "alice:pw@tcp(host)/db",
+// can parse as opaque, with "alice" as its scheme.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func RedactURL(u *url.URL) string {
@@ -120,7 +123,7 @@ func RedactURL(u *url.URL) string {
 	}
 	if u.Opaque != "" || u.Host == "" ||
 		strings.Contains(u.Path+u.RawPath+u.RawQuery+u.Fragment+u.RawFragment, "@") {
-		if u.Scheme == "" {
+		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 			return redactMask
 		}
 		return u.Scheme + "://" + redactMask
@@ -141,10 +144,10 @@ func RedactURLString(s string) string {
 // RedactURLError masks the URL of err if err is a *url.Error, such as
 // net/http returns for a failed request, and returns err. That error
 // masks a password itself, but keeps the rest of the URL. It also
-// replaces a cause that quotes a URL: a parse error's cause, which can
-// quote part of the URL, as in `invalid port ":S3CRET" after host`, and
-// net/http's error for a redirect whose Location header doesn't parse,
-// which quotes the whole header.
+// replaces a cause that quotes a URL, or may quote part of one: a parse
+// error's cause, as in `invalid port ":S3CRET" after host`, net/http's
+// error for a redirect whose Location header doesn't parse, and any other
+// cause whose text holds "://".
 //
 // RedactURLError changes the *url.Error in place, so call it on the
 // error as net/http or net/url returns it, before anything wraps it: a
@@ -161,8 +164,13 @@ func RedactURLError(err error) error {
 	switch {
 	case ue.Op == "parse":
 		ue.Err = errz.New("invalid URL")
-	case ue.Err != nil && strings.HasPrefix(ue.Err.Error(), "failed to parse Location header"):
+	case ue.Err == nil:
+	case strings.HasPrefix(ue.Err.Error(), "failed to parse Location header"):
 		ue.Err = errz.New("invalid redirect location")
+	case strings.Contains(ue.Err.Error(), "://"):
+		// For example, net/http's error for a malformed response header
+		// line quotes the line, which can be a Location header.
+		ue.Err = errz.New("request failed")
 	}
 	return err
 }
@@ -202,45 +210,55 @@ var sensitiveHeaders = map[string]bool{
 	"Proxy-Authenticate":  true,
 }
 
-// urlHeaders are header names whose values are URLs, which are logged via
+// urlHeaders are header names whose values hold URLs, which are logged via
 // RedactURLString: a redirect's Location, for example, can be a presigned
-// URL (gh1561).
+// URL (gh1561). A value that isn't a bare URL, such as a Link value
+// "<https://...>; rel=next", doesn't parse, and is logged as "xxxxx".
 var urlHeaders = map[string]bool{
 	"Location":         true,
 	"Content-Location": true,
 	"Referer":          true,
+	"Link":             true,
+	"Refresh":          true,
 }
 
-// headerLogAttrs returns slog attrs for h. Credential-bearing headers (see
-// sensitiveHeaders) are redacted, and URL-valued headers (see urlHeaders)
-// are logged via RedactURLString; a single-value header is logged as a plain
-// string, and a multi-value header logs all of its values.
-func headerLogAttrs(h http.Header) []slog.Attr {
-	var attrs []slog.Attr
-	for k := range h {
-		if sensitiveHeaders[http.CanonicalHeaderKey(k)] {
-			attrs = append(attrs, slog.String(k, stringz.Redacted))
-			continue
-		}
-		if urlHeaders[http.CanonicalHeaderKey(k)] {
-			vals := slices.Clone(h.Values(k))
+// RedactHeader returns a copy of h for logging. Credential-bearing headers
+// (see sensitiveHeaders) are replaced with "xxxxx", and URL-valued headers
+// (see urlHeaders) are passed through RedactURLString. Other headers are
+// copied as is. h itself is not changed.
+func RedactHeader(h http.Header) http.Header {
+	if h == nil {
+		return nil
+	}
+	h2 := make(http.Header, len(h))
+	for k, vals := range h {
+		vals = slices.Clone(vals)
+		switch ck := http.CanonicalHeaderKey(k); {
+		case sensitiveHeaders[ck]:
+			for i := range vals {
+				vals[i] = stringz.Redacted
+			}
+		case urlHeaders[ck]:
 			for i := range vals {
 				vals[i] = RedactURLString(vals[i])
 			}
-			if len(vals) == 1 {
-				attrs = append(attrs, slog.String(k, vals[0]))
-			} else {
-				attrs = append(attrs, slog.Any(k, vals))
-			}
-			continue
 		}
+		h2[k] = vals
+	}
+	return h2
+}
 
-		vals := h.Values(k)
+// headerLogAttrs returns slog attrs for h, via RedactHeader. A
+// single-value header is logged as a plain string, and a multi-value
+// header logs all of its values.
+func headerLogAttrs(h http.Header) []slog.Attr {
+	h = RedactHeader(h)
+	var attrs []slog.Attr
+	for k, vals := range h {
 		if len(vals) == 1 {
 			attrs = append(attrs, slog.String(k, vals[0]))
 			continue
 		}
-
 		attrs = append(attrs, slog.Any(k, vals))
 	}
 	return attrs
@@ -252,17 +270,9 @@ func RequestLogValue(req *http.Request) slog.Value {
 		return slog.Value{}
 	}
 
-	var p string
-	if req.URL != nil {
-		p = req.URL.Path
-		if p == "" {
-			p = req.URL.RawPath
-		}
-	}
-
 	attrs := []slog.Attr{
 		slog.String("method", req.Method),
-		slog.String("path", p),
+		slog.String("url", RedactURL(req.URL)),
 	}
 
 	if req.Proto != "" {
