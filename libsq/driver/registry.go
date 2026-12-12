@@ -78,7 +78,7 @@ func (r *Registry) SQLDriverFor(typ drivertype.Type) (SQLDriver, error) {
 
 	sqlDrvr, ok := drvr.(SQLDriver)
 	if !ok {
-		return nil, errz.Errorf("driver %T is not of type %T", drvr, sqlDrvr)
+		return nil, errz.Errorf("driver {%s} (%T) does not implement driver.SQLDriver", typ, drvr)
 	}
 
 	return sqlDrvr, nil

@@ -298,9 +298,17 @@ func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modi
 		modified = true
 	}
 
-	drvr, err := ru.DriverRegistry.SQLDriverFor(activeSrc.Type)
+	// A document source (CSV, JSON, Excel, etc.) has no schemas of its own.
+	// The internal database it is ingested into is an implementation detail,
+	// so --src.schema doesn't apply to it.
+	d, err := ru.DriverRegistry.DriverFor(activeSrc.Type)
 	if err != nil {
 		return false, err
+	}
+	drvr, ok := d.(driver.SQLDriver)
+	if !ok {
+		return false, errz.Errorf("%s: driver {%s} does not support --%s",
+			activeSrc.Handle, activeSrc.Type, flag.ActiveSchema)
 	}
 
 	if catalog != "" {

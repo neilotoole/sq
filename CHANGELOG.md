@@ -159,6 +159,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error,
+  `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so `sq`
+  now rejects the flag with `@csv: driver {csv} does not support --src.schema`.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
@@ -2378,6 +2381,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
+[#1803]: https://github.com/neilotoole/sq/issues/1803
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
