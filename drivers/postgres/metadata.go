@@ -197,7 +197,7 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -473,7 +473,7 @@ ORDER BY table_name`
 	return tblNames, nil
 }
 
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db txDB, tblName string) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// Step A: resolve the relation from the catalogs on the bound name ($1).
@@ -578,7 +578,7 @@ AND t.table_name = $1`
 // the COUNT(*) FROM identifier is interpolated, as a schema-qualified,
 // double-quoted (escaped) identifier, and only after Step A confirms name is
 // a real matview.
-func getMatviewMetadata(ctx context.Context, db sqlz.DB, name string) (*metadata.Table, error) {
+func getMatviewMetadata(ctx context.Context, db txDB, name string) (*metadata.Table, error) {
 	// Step A: confirm name is a matview in the current schema, resolving its
 	// OID, and get the catalog & schema for the FQ name.
 	const confirmQuery = `SELECT current_database(), current_schema(), c.oid
@@ -656,7 +656,7 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
 // information_schema.columns). Matview columns carry none of identity,
 // auto-increment, generated, default, collation, or primary-key semantics.
 // The type fields are set as for a table's columns (see setTypeFields).
-func getPgMatviewColumns(ctx context.Context, db sqlz.DB, schema, name string) ([]*metadata.Column, error) {
+func getPgMatviewColumns(ctx context.Context, db txDB, schema, name string) ([]*metadata.Column, error) {
 	log := lg.FromContext(ctx)
 
 	const colsQuery = `SELECT a.attname, a.attnum, a.attnotnull,
@@ -839,7 +839,7 @@ type pgColumn struct {
 // writes them: 'G'::public.mpaa_rating, or
 // nextval('public.film_film_id_seq'::regclass). generation_expression is
 // read the same way.
-func getPgColumns(ctx context.Context, db sqlz.DB, schema, tblName string) ([]*pgColumn, error) {
+func getPgColumns(ctx context.Context, db txDB, schema, tblName string) ([]*pgColumn, error) {
 	log := lg.FromContext(ctx)
 
 	// colsQuery gets column information from information_schema.columns, and

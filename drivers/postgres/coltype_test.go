@@ -223,10 +223,11 @@ var pgTypeCases = []typetest.Case{
 		WithWantZero("00:00:00").
 		WithWantVal("00:00:07.123").
 		WithWantDefault("'00:00:07.123'::interval(3)"),
-	// An interval declared with fields has no type_params: its fields are
-	// outside the vocabulary.
+	// An interval declared with fields reports its precision, but its fields
+	// are outside the vocabulary.
 	typetest.NewCase("interval_ds_3", "INTERVAL DAY TO SECOND(3)", "0 seconds", "7.123 seconds", "interval",
 		"interval day to second(3)", kind.Text).
+		WithWantTypeParams(pgDatetimePrec(3)).
 		WithRebuildExempt("interval fields have no type_params field (#1835)").
 		WithWantZero("00:00:00").
 		WithWantVal("00:00:07.123").

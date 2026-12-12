@@ -1,8 +1,10 @@
 package postgres_test
 
 import (
+	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -642,11 +644,12 @@ func requirePgMatviewTypeFields(t *testing.T, mv *metadata.Table) {
 	}
 }
 
-// TestPostgres_EmptySearchPath_Restored checks that the empty search_path
-// the column queries run with stays in their transaction: the session's
-// search_path is the same afterward, whether the transaction commits or
-// rolls back. It runs on one connection, so the check is on the same
-// session.
+// TestPostgres_EmptySearchPath_Restored checks that the settings the column
+// queries run with (an empty search_path, and pg_dump's date and interval
+// styles) stay in their transaction: the session's settings are the same
+// afterward, whether the transaction commits, rolls back or panics. It runs
+// on one connection, so the check is on the same session, which uses
+// nondefault date and interval styles.
 func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	tu.SkipShort(t, true)
 	t.Parallel()
@@ -655,28 +658,42 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	db := th.OpenDB(th.Source(sakila.Pg))
 	conn, err := db.Conn(th.Context)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	t.Cleanup(func() {
+		_, _ = conn.ExecContext(context.Background(), "RESET DateStyle; RESET IntervalStyle")
+		_ = conn.Close()
+	})
+	_, err = conn.ExecContext(th.Context, "SET DateStyle = 'German'; SET IntervalStyle = 'sql_standard'")
+	require.NoError(t, err)
 
-	searchPath := func(q sqlz.Queryer) (string, error) {
-		var s string
-		err := q.QueryRowContext(th.Context, "SHOW search_path").Scan(&s)
+	// settings returns the session's search_path, DateStyle and
+	// IntervalStyle.
+	settings := func(q sqlz.Queryer) ([3]string, error) {
+		var s [3]string
+		err := q.QueryRowContext(th.Context, "SELECT current_setting('search_path'), "+
+			"current_setting('DateStyle'), current_setting('IntervalStyle')").Scan(&s[0], &s[1], &s[2])
 		return s, err
 	}
-	before, err := searchPath(conn)
+	searchPath := func(q sqlz.Queryer) (string, error) {
+		s, err := settings(q)
+		return s[0], err
+	}
+	before, err := settings(conn)
 	require.NoError(t, err)
-	require.NotEmpty(t, before)
+	require.NotEmpty(t, before[0])
+	require.Equal(t, [3]string{before[0], "German, DMY", "sql_standard"}, before)
 
 	// The values are read in the transaction, and checked after it ends: a
 	// failed require in it would leave the transaction open.
-	var inTx, enum, builtin string
+	var inTx, enum, builtin, date, interval string
 	err = postgres.WithEmptySearchPath(th.Context, conn, func(tx *sql.Tx) error {
 		var err error
 		if inTx, err = searchPath(tx); err != nil {
 			return err
 		}
 		return tx.QueryRowContext(th.Context,
-			"SELECT format_type('public.mpaa_rating'::regtype, -1), format_type('int4'::regtype, -1)").
-			Scan(&enum, &builtin)
+			"SELECT format_type('public.mpaa_rating'::regtype, -1), format_type('int4'::regtype, -1), "+
+				"'2024-02-07'::date::text, '7.123 seconds'::interval::text").
+			Scan(&enum, &builtin, &date, &interval)
 	})
 	require.NoError(t, err)
 	require.Empty(t, inTx)
@@ -684,14 +701,33 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	// isn't.
 	require.Equal(t, "public.mpaa_rating", enum)
 	require.Equal(t, "integer", builtin)
-	after, err := searchPath(conn)
+	// Dates and intervals print in pg_dump's styles, not the session's.
+	require.Equal(t, "2024-02-07", date)
+	require.Equal(t, "00:00:07.123", interval)
+	after, err := settings(conn)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 
 	wantErr := errz.New("fail inside the transaction")
 	err = postgres.WithEmptySearchPath(th.Context, conn, func(*sql.Tx) error { return wantErr })
 	require.ErrorIs(t, err, wantErr)
-	after, err = searchPath(conn)
+	after, err = settings(conn)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
+
+	// A panic in fn rolls the transaction back too. If it didn't, the
+	// connection would stay busy, and the next query would time out.
+	func() {
+		defer func() { require.Equal(t, "panic inside the transaction", recover()) }()
+		_ = postgres.WithEmptySearchPath(th.Context, conn, func(*sql.Tx) error {
+			panic("panic inside the transaction")
+		})
+	}()
+	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	defer cancel()
+	var s [3]string
+	err = conn.QueryRowContext(ctx, "SELECT current_setting('search_path'), "+
+		"current_setting('DateStyle'), current_setting('IntervalStyle')").Scan(&s[0], &s[1], &s[2])
+	require.NoError(t, err)
+	require.Equal(t, before, s)
 }

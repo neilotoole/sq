@@ -83,8 +83,12 @@ func Test_setTypeFields_builtin(t *testing.T) {
 			"interval_3", builtin("interval", 2147418115, "interval(3)"), "interval",
 			&sqlz.TypeParams{DatetimePrecision: p(3)},
 		},
-		// An interval with fields has no type_params (#1835).
-		{"interval_ds_3", builtin("interval", 470286339, "interval day to second(3)"), "interval", nil},
+		// An interval with fields reports its precision but not its fields
+		// (#1835).
+		{
+			"interval_ds_3", builtin("interval", 470286339, "interval day to second(3)"), "interval",
+			&sqlz.TypeParams{DatetimePrecision: p(3)},
+		},
 		{"interval_year", builtin("interval", 327679, "interval year"), "interval", nil},
 		{"char", builtin("char", -1, `"char"`), `"char"`, nil},
 		{"double", builtin("float8", -1, "double precision"), "double precision", nil},
@@ -145,7 +149,9 @@ func Test_setTypeFields_userDefined(t *testing.T) {
 			formatted: "public.mpaa_rating", typmod: -1,
 		}))
 		require.Equal(t, "mpaa_rating", kindName)
-		require.Equal(t, &sqlz.TypeInfo{BaseType: "mpaa_rating", ColumnType: "public.mpaa_rating"}, col.UnderlyingType)
+		require.Equal(t, "rating", col.BaseType)
+		require.Equal(t, "public", col.TypeSchema)
+		require.Nil(t, col.UnderlyingType, "an enum isn't a built-in type")
 	})
 
 	testCases := []struct {

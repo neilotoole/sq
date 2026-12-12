@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -126,7 +125,9 @@ func (tc *typeColumns) domainBase() (pgType, bool) {
 // A user-defined type (a domain, an enum, or another type outside
 // pg_catalog, such as an extension's) reports its own name in base_type and
 // its schema in type_schema. A domain also reports the type at the bottom of
-// it in underlying_type (D16); an enum has none.
+// it in underlying_type, if that's a built-in type (D16). A domain over an
+// enum or another user-defined type has no underlying_type, and nor has an
+// enum.
 //
 // An array is outside the type_params vocabulary for now (#1836):
 // column_type is format_type()'s text, such as integer[] or
@@ -140,8 +141,10 @@ func setTypeFields(col *metadata.Column, tc *typeColumns) (kindTypeName string) 
 	if base, ok := tc.domainBase(); ok {
 		col.BaseType = t.name
 		col.TypeSchema = t.schema
-		u := typeInfo(base)
-		col.UnderlyingType = &u
+		if !isUserDefined(base) {
+			u := typeInfo(base)
+			col.UnderlyingType = &u
+		}
 		return base.name
 	}
 
@@ -176,11 +179,10 @@ func isUserDefined(t pgType) bool {
 }
 
 // Typmod encodings, from the Postgres source: VARHDRSZ for the character and
-// numeric types, and the interval range and precision masks
+// numeric types, and an interval's precision when none is declared
 // (src/include/utils/timestamp.h).
 const (
 	varHdrSz              = 4
-	intervalFullRange     = 0x7FFF
 	intervalFullPrecision = 0xFFFF
 )
 
@@ -205,9 +207,9 @@ const (
 // spelling as their base_type: bpchar and "bit", which aren't the same types
 // as character and bit, which mean character(1) and bit(1).
 //
-// An interval declared with fields, such as interval day to second(3), is
-// outside the type_params vocabulary (#1835): its base_type is interval, and
-// it has no type_params.
+// An interval's fields, such as day to second, are outside the type_params
+// vocabulary (#1835): interval day to second(3) has base_type interval and
+// datetime_precision 3, and its fields are only in column_type.
 //
 // Any other built-in type takes no parameter: its base_type is column_type,
 // as format_type() spells it, such as integer, double precision or "char".
@@ -253,10 +255,7 @@ func builtinTypeFields(t pgType) (baseType string, params *sqlz.TypeParams) {
 		if mod < 0 {
 			return "interval", nil
 		}
-		if rng := (mod >> 16) & 0x7FFF; rng != intervalFullRange {
-			// An interval with fields: out of the vocabulary (#1835).
-			return "interval", nil
-		}
+		// The high bits hold the fields, if any (#1835).
 		precision := mod & 0xFFFF
 		if precision == intervalFullPrecision {
 			return "interval", nil
@@ -284,34 +283,43 @@ func datetimeParams(withTZ bool, mod int64) *sqlz.TypeParams {
 	return p
 }
 
+// txDB is a database handle that can begin a transaction, such as *sql.DB
+// or *sql.Conn. The column queries need one: see withEmptySearchPath.
+type txDB interface {
+	sqlz.DB
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+}
+
+// pgDumpSettingsSQL sets, for the rest of the transaction, the settings
+// pg_dump sets that change how pg_get_expr() and format_type() print: an
+// empty search_path, and the ISO date style and postgres interval style, so
+// a date or interval constant in a default prints the same whatever the
+// session's styles are. set_config is qualified so that a function of that
+// name on the session's search_path can't stand in for it.
+const pgDumpSettingsSQL = `SELECT pg_catalog.set_config('search_path', '', true),
+	pg_catalog.set_config('datestyle', 'ISO', true),
+	pg_catalog.set_config('intervalstyle', 'postgres', true)`
+
 // withEmptySearchPath runs fn in a read-only transaction on db whose
 // search_path is empty, as pg_dump's is. format_type() and pg_get_expr() then
 // schema-qualify every name outside pg_catalog, such as public.mpaa_rating or
 // a sequence's public.film_film_id_seq, whatever the session's search_path
 // is (#1365, D16 and D18). pg_catalog is still searched, so built-in names
-// stay bare. The setting is local to the transaction.
+// stay bare. The transaction also sets pg_dump's date and interval styles:
+// see pgDumpSettingsSQL. The settings are local to the transaction.
 //
 // current_schema() is NULL in fn, so a query that needs the schema takes it
 // as an argument.
-func withEmptySearchPath(ctx context.Context, db sqlz.DB, fn func(tx *sql.Tx) error) (err error) {
-	beginner, ok := db.(interface {
-		BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
-	})
-	if !ok {
-		return errz.Errorf("postgres: reading column types needs a transaction, but %T can't begin one", db)
-	}
-
-	tx, err := beginner.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+func withEmptySearchPath(ctx context.Context, db txDB, fn func(tx *sql.Tx) error) (err error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return errw(err)
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	// After a commit, Rollback does nothing. Deferring it unconditionally
+	// also ends the transaction if fn panics.
+	defer func() { _ = tx.Rollback() }()
 
-	if _, err = tx.ExecContext(ctx, "SELECT set_config('search_path', '', true)"); err != nil {
+	if _, err = tx.ExecContext(ctx, pgDumpSettingsSQL); err != nil {
 		return errw(err)
 	}
 	if err = fn(tx); err != nil {
