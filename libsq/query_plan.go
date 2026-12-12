@@ -132,6 +132,12 @@ type planChunk struct {
 	// rangeOffset is the offset of the chunk's row range, if any.
 	rangeOffset int
 
+	// beforeRange is the chunk as it was when its row range was added, or
+	// nil if it has none. The range's rows have the columns of the
+	// projection that the chunk had then: a projection after the range
+	// replaces that one, and any other after the range.
+	beforeRange *planChunk
+
 	// has records which kinds of segment the chunk holds.
 	has [segRange + 1]bool
 
@@ -187,6 +193,8 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		if rr, ok := seg.Children()[0].(*ast.RowRangeNode); ok {
 			c.rangeOffset = rr.Offset
 		}
+		before := *c
+		c.beforeRange = &before
 	case segOrderBy:
 		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
 			c.addOrderBy(ob)
@@ -465,14 +473,22 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 			// DISTINCT applies to the projected columns.
 			return false
 		}
-		if c.has[segProject] && (!c.projPlain || refersToAny(seg, c.projAliases) || !c.keeps(seg)) {
-			// The projection could refer to the aliases or expressions of
-			// the chunk's projection, which it would replace. A projection
+		if c.has[segProject] && refersToAny(seg, c.projAliases) {
+			// The projection refers to an alias of the chunk's projection,
+			// which it would replace.
+			return false
+		}
+		if ranged := c.beforeRange; ranged != nil && ranged.has[segProject] && (!ranged.projPlain || !ranged.keeps(seg)) {
+			// The row range took rows with the columns of the projection
+			// before it, which seg would replace. That projection could
+			// have aliases or expressions that seg refers to. A projection
 			// of plain columns can also hold a table's column under the
 			// name of another column that the chunk reads (see renames),
 			// which seg would read instead. And seg would read a column
-			// that the chunk's projection doesn't select from the chunk's
-			// input, where the range's result doesn't have it.
+			// that the projection doesn't select from the chunk's input,
+			// where the range's rows don't have it. A projection that
+			// follows the range, and that seg follows, is none of that: seg
+			// replaces it, as it would without the range.
 			return false
 		}
 		// Projecting before a row range selects the same rows, unless the
@@ -535,12 +551,13 @@ func (c *planChunk) joinReadsOrdered(next *ast.SegmentNode) bool {
 
 // displacesOrder returns true if the aggregate projection seg, whose group_by
 // is written before it, and after c's order_by, would change the column that
-// the order_by sorts on, if the two shared c's SELECT: see sortsOnBound and
-// shadowsOrderKey. Where the columns that the chunk reads aren't known, a
+// the order_by sorts on, if the two shared c's SELECT: see sortsOnBound,
+// rebindsOrderKey and shadowsOrderKey. Where the columns that the chunk reads
+// aren't known, a
 // group_by and its projection share the order_by's SELECT, as they always
 // have.
 func (c *planChunk) displacesOrder(seg *ast.SegmentNode) bool {
-	if c.sortsOnBound() {
+	if c.sortsOnBound() || c.rebindsOrderKey(seg) {
 		return true
 	}
 	return c.inputNames != nil && !c.has[segJoin] && c.shadowsOrderKey(seg)

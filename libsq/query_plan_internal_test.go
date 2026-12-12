@@ -1122,6 +1122,56 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// Two projections after a row range that no projection
+			// precedes: the second replaces the first.
+			name: "order-by-range-projection-projection",
+			in:   `@sakila | .actor | order_by(.actor_id) | .[0:3] | .actor_id:id | .last_name`,
+			want: []string{
+				`@sakila | .actor | order_by(.actor_id) | .[0:3] | .actor_id:id | .last_name`,
+			},
+		},
+		{
+			// As above, where the second reads the first one's alias.
+			name: "order-by-range-projection-projection-of-alias",
+			in:   `@sakila | .actor | order_by(.actor_id) | .[0:3] | .actor_id:id | .id`,
+			want: []string{
+				`@sakila | .actor | order_by(.actor_id) | .[0:3] | .actor_id:id`,
+				`.id`,
+			},
+		},
+		{
+			// Each projection after the row range reads the columns of the
+			// projection before it.
+			name: "projection-order-by-range-projection-projection",
+			in:   `@sakila | .actor | .actor_id, .first_name | order_by(.actor_id) | .[0:3] | .actor_id | .first_name`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name | order_by(.actor_id) | .[0:3] | .actor_id | .first_name`,
+			},
+		},
+		{
+			// As above, for a column that the projection before the range
+			// doesn't select.
+			name: "projection-order-by-range-projection-projection-of-dropped-col",
+			in:   `@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3] | .actor_id | .last_name`,
+			want: []string{
+				`@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3] | .actor_id`,
+				`.last_name`,
+			},
+		},
+		{
+			// The projection names the customer table's customer_id, which
+			// the order_by then sorts on. A group_by and its aggregate
+			// projection, which doesn't name that column with that table,
+			// read the order_by's SELECT as a subquery.
+			name: "unique-join-projection-order-by-group-by-aggregate",
+			in:   `@sakila | .payment | .payment_id, .customer_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id) | group_by(.customer_id) | count:n | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.customer_id,.staff_id | unique`,
+				`join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.payment_id | order_by(.customer_id)`,
+				`group_by(.customer_id) | count:n | .[0:3]`,
+			},
+		},
+		{
 			// A plain projection after a row range that reads a column which
 			// the range's projection doesn't select reads the range's SELECT
 			// as a subquery, which doesn't have the column.
