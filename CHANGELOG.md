@@ -208,9 +208,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   its table, as in
   `.payment | .customer_id | unique | join(.customer:c, .customer_id) | .customer_id, .c.first_name`.
   Such a join selects its columns before another `unique` or row range: see
-  [Joins after a subquery](https://sq.io/docs/query#joins-after-a-subquery). If the subquery selects all the columns of a join, a selector
-  of a joined table other than the first, such as `.film_actor.film_id`, is an error: select the
-  join's columns first, as in
+  [Joins after a subquery](https://sq.io/docs/query#joins-after-a-subquery). If the subquery
+  selects all the columns of a join, a selector of a joined table other than the first, such as
+  `.film_actor.film_id`, is an error: select the join's columns first, as in
   `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
   MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column names.
 - [#1653]: SLQ `rownum()` didn't follow an `order_by` on a result column's alias. For example,

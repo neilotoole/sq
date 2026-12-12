@@ -1083,7 +1083,7 @@ range. Where it doesn't, the rows have every column of their table, and those co
 their table too:
 
 ```shell
-$ sq '.actor | order_by(.actor_id) | .[0:2] | join(.film_actor:fa, .actor_id) | .actor.first_name, count:films | group_by(.actor.first_name)'
+$ sq '.actor | where(.actor_id < 3) | unique | join(.film_actor:fa, .actor_id) | .actor.first_name, count:films | group_by(.actor.first_name) | order_by(.actor.first_name)'
 first_name  films
 NICK        25
 PENELOPE    19
@@ -1091,7 +1091,8 @@ PENELOPE    19
 
 In an `order_by`, a `group_by` or a `having`, a name without a table can also be an
 [alias](#column-aliases) of the join's columns. A name that could be more than one column
-is an error. Here, `customer_id` could be the payments' column or the customer's:
+is an error, as it is in a `where` that follows the join's columns. Here, `customer_id`
+could be the payments' column or the customer's:
 
 ```shell
 $ sq '.payment | .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.customer_id, max(.amount):m | group_by(.customer_id)'
@@ -1122,8 +1123,10 @@ count
 5462
 ```
 
-After the columns of any join, a later segment that names a column with its table finds
-only a column that was selected with that table. A name without a table finds either:
+After the columns of a join, a later segment that names a column with its table finds only
+a column whose table is known: one that was selected with that table, or, in a join after a
+`unique` or a row range, a column of the rows before the join. A name without a table finds
+any of them:
 
 ```shell
 $ sq '.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count(.film_actor.film_id)'
@@ -1219,7 +1222,10 @@ WOODY  JOLIE
   segments are written. For example, the `where` in
   `.actor | .first_name | where(.actor_id < 3)` filters on the table's `actor_id`,
   though it follows the columns. See
-  [#1622](https://github.com/neilotoole/sq/issues/1622).
+  [#1622](https://github.com/neilotoole/sq/issues/1622). The segments between one `unique`
+  or row range and the next render as a single `SELECT` too. In it, columns that are
+  written before a join are computed on the joined rows: a constant such as `1:k` before a
+  `right_join` is also set on the rows that the join adds.
 - Columns that directly follow other columns replace them, as they do in a query with no
   subquery: `.actor | .first_name, .last_name | unique | .first_name | .last_name`
   returns the last names. See [#1616](https://github.com/neilotoole/sq/issues/1616).
@@ -1238,6 +1244,8 @@ WOODY  JOLIE
   `.actor | join(.film_actor, .actor_id) | .[0:5] | where(.film_actor.film_id > 20)`.
   Select the join's columns first:
   `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | where(.film_id > 20)`.
+  A selector that names the join's first table isn't checked against that table: if the
+  table has no column of that name, it finds a joined table's.
 - MySQL, MariaDB and SQL Server reject a subquery that selects every column of a join
   whose tables share a column name. Selecting the join's columns first avoids that too.
 
