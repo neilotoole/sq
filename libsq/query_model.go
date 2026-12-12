@@ -288,21 +288,11 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 
 	r := qm.resolver()
 	beforeProj := qm.orderBeforeProj()
-	seen := map[orderKey]bool{}
 	for _, term := range qm.OrderBy.Terms() {
 		sel := term.Selector()
 		ref := colRef{}
 		if len(qm.Cols) > 0 {
 			ref = r.orderRef(sel, beforeProj)
-			if key, ok := r.orderKey(sel, beforeProj); ok {
-				if seen[key] {
-					// An earlier term sorts on the column, under whatever
-					// name: qm's ORDER BY leaves this one out, so qm needn't
-					// select it. See pipeline.skipRepeatedOrderTerms.
-					continue
-				}
-				seen[key] = true
-			}
 		}
 
 		var name string
