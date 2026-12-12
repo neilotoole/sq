@@ -113,6 +113,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		CatalogConnect: true,
 		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }

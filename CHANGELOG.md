@@ -159,6 +159,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1840]: With `--src.schema CATALOG.` (a catalog and no schema), a query on Postgres or SQL
+  Server failed with an error such as `relation "sakila.actor" does not exist`, because the table
+  was named `"catalog"."table"`, which those databases read as `schema.table`. The table is now
+  read from the catalog's default schema, as `sq sql` does.
+
 - [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error, such
   as `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so
   `sq` now rejects the flag with an error that names the source, such as
@@ -2499,6 +2504,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1825]: https://github.com/neilotoole/sq/issues/1825
 [#1826]: https://github.com/neilotoole/sq/issues/1826
 [#1832]: https://github.com/neilotoole/sq/issues/1832
+[#1840]: https://github.com/neilotoole/sq/issues/1840
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

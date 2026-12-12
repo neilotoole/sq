@@ -42,6 +42,34 @@ func TestSLQ2SQL_source_catalog(t *testing.T) {
 			schema:  "main",
 			wantSQL: `SELECT * FROM "fake_catalog"."main"."actor"`,
 		},
+		// DuckDB stays in the source's database, so a catalog with no
+		// schema is kept, and DuckDB reads it as the catalog's default
+		// schema.
+		{
+			handle:  sakila.Duck,
+			catalog: "fake_catalog",
+			wantSQL: `SELECT * FROM "fake_catalog"."actor"`,
+		},
+		// Postgres and SQL Server connect to the catalog, where an
+		// unqualified name is in its default schema, and would read a
+		// two-part name as schema.table: a catalog with no schema is
+		// dropped. See https://github.com/neilotoole/sq/issues/1840.
+		{
+			handle:  sakila.Pg,
+			catalog: "sakila",
+			wantSQL: `SELECT * FROM "actor"`,
+		},
+		{
+			handle:  sakila.Pg,
+			catalog: "sakila",
+			schema:  "public",
+			wantSQL: `SELECT * FROM "sakila"."public"."actor"`,
+		},
+		{
+			handle:  sakila.MS,
+			catalog: "sakila",
+			wantSQL: `SELECT * FROM "actor"`,
+		},
 	}
 
 	for _, tc := range testCases {

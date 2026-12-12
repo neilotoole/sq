@@ -19,8 +19,10 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -678,6 +680,27 @@ See: https://github.com/neilotoole/sq/issues/437`,
 
 				got = tr.BindCSV()
 				require.Equal(t, tc.altCatalog, got[0][0])
+
+				// Test --src.schema (catalog part only): the table is in
+				// the catalog's default schema. See:
+				// https://github.com/neilotoole/sq/issues/1840
+				require.NoError(t, tr.Reset().Exec(
+					"--csv", "-H",
+					"--src.schema", tc.defaultCatalog+".",
+					`.actor | count`,
+				))
+				require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+
+				// The alternate catalog has no actor table, so the same
+				// query fails there rather than reading the source's own
+				// catalog.
+				err := tr.Reset().Exec(
+					"--csv", "-H",
+					"--src.schema", tc.altCatalog+".",
+					`.actor | count`,
+				)
+				require.Error(t, err)
+				require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			}
 
 			// Note that for SQL Server, the SLQ "schema()"

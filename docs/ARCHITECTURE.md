@@ -647,6 +647,13 @@ driver whose plain table read can come back in a different order (parallel or sh
 set it.
 See the [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
+`CatalogConnect` is set only by **PostgreSQL** and **SQL Server**. Both open the connection to the
+source's catalog override (`--src.schema CATALOG.` or `CATALOG.SCHEMA`), so an unqualified table
+name already resolves in the override's default schema. When there is a catalog override but no
+schema override, the table name leaves the catalog off, because those databases read a two-part
+`catalog.table` name as `schema.table` ([#1840](https://github.com/neilotoole/sq/issues/1840)).
+DuckDB sets `Catalog` but stays in the source's database, so it keeps the catalog.
+
 Three fields are set by exactly one driver each. They are easy to miss when adding a driver:
 
 - **`SingleWriter`** is true only for **SQLite**. Its rollback journal serializes writers, so
