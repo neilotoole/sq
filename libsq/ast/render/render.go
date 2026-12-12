@@ -130,8 +130,7 @@ type SubqueryCols struct {
 	// Inner, such as ".actor.first_name", is then traced through it: to
 	// Inner's column that holds the table's column, and from there to the
 	// column of this subquery that selects it (see InnerCols), under
-	// whatever names. A join that selects every column (see SelectsJoin)
-	// holds Inner's columns under their own names. It's nil otherwise.
+	// whatever names. It's nil otherwise.
 	Inner *SubqueryCols
 
 	// InnerCols maps the name of a column of Inner to the names of this
@@ -153,7 +152,7 @@ type SubqueryCols struct {
 	// SelectsJoin is true if the subquery selects all the columns of a join.
 	// Then a selector of a table that it joins can't be resolved: it would
 	// refer to the left table's column of the same name, if there's one. A
-	// selector of LeftTable can, or of a table inside Inner.
+	// selector of LeftTable can.
 	SelectsJoin bool
 
 	// PreferAliases, if true, resolves an unqualified selector that names
@@ -207,7 +206,7 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 		}
 	}
 
-	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable && !sc.TracesInner(tbl) {
+	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable {
 		return "", false, nil, errz.Errorf(
 			"invalid query: column {%s} is ambiguous: the subquery selects all columns of a join",
 			sel.Text(),
@@ -215,12 +214,6 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 	}
 
 	if sc.Cols == nil {
-		if tbl != "" && sc.TracesInner(tbl) {
-			// A join that selects every column of the subquery that it
-			// reads holds that subquery's columns under their own names.
-			name, err = sc.Inner.Resolve(sel, tbl, col)
-			return name, false, nil, err
-		}
 		return col, false, nil, nil
 	}
 
@@ -233,7 +226,7 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 	}
 	switch {
 	case ok || tbl == "":
-	case sc.TracesInner(tbl):
+	case sc.tracesInner(tbl):
 		// The table is inside the subquery that this one reads from, whose
 		// columns have names of their own: this subquery's projection names
 		// those, not the table's columns. If more than one of them holds
@@ -270,21 +263,10 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 	}
 }
 
-// TracesInner returns true if a selector of the table tbl is traced through
-// sc.Inner: the table is inside it. If Inner selects every column of a join
-// (see SelectsJoin), that's its left table, or a table inside the subquery
-// that it reads, whose columns are known. A selector of a table that Inner
-// joins isn't traced: that table's columns aren't known.
-func (sc *SubqueryCols) TracesInner(tbl string) bool {
-	in := sc.Inner
-	switch {
-	case in == nil || !in.Tables[tbl]:
-		return false
-	case !in.SelectsJoin:
-		return true
-	default:
-		return tbl == in.LeftTable || in.TracesInner(tbl)
-	}
+// tracesInner returns true if a selector of the table tbl is traced through
+// sc.Inner, whose columns are known: the table is inside it.
+func (sc *SubqueryCols) tracesInner(tbl string) bool {
+	return sc.Inner != nil && sc.Inner.Tables[tbl]
 }
 
 // holders returns the names of the subquery's columns that hold the column
@@ -295,12 +277,6 @@ func (sc *SubqueryCols) TracesInner(tbl string) bool {
 //
 // A query that reads from the subquery may select any of them.
 func (sc *SubqueryCols) holders(sel ast.Node, tbl, col string) ([]string, error) {
-	if sc.Cols == nil && tbl != "" && sc.TracesInner(tbl) {
-		// A join that selects every column of the subquery that it reads
-		// holds each of that subquery's columns, under its own name.
-		return sc.Inner.holders(sel, tbl, col)
-	}
-
 	first, ins, err := sc.resolve(sel, tbl, col)
 	if err != nil {
 		return nil, err
@@ -315,7 +291,7 @@ func (sc *SubqueryCols) holders(sel ast.Node, tbl, col string) ([]string, error)
 	// and then its other selectors of it.
 	more := slices.Clone(sc.TblCols[tbl+"."+col])
 	switch {
-	case sc.TracesInner(tbl):
+	case sc.tracesInner(tbl):
 		if ins == nil {
 			// The projection selects the table's column as sel is written,
 			// so resolving it didn't trace it through Inner.

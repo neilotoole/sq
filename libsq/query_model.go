@@ -351,8 +351,7 @@ func (qm *queryModel) checkOrderNames() error {
 	r := qm.resolver()
 
 	// The subquery's columns aren't known if it selects every column of a
-	// table, or of a join. A join's columns that come from the subquery that
-	// it reads are still known: see render.SubqueryCols.TracesInner.
+	// table, or of a join.
 	known := r.sc.Cols != nil
 	for _, term := range qm.OrderBy.Terms() {
 		var tbl, col string
@@ -371,7 +370,7 @@ func (qm *queryModel) checkOrderNames() error {
 		case *ast.TblColSelectorNode:
 			tbl, col = sel.TblName(), sel.ColName()
 			switch {
-			case r.sc.Tables[tbl] && (known || r.sc.TracesInner(tbl)):
+			case r.sc.Tables[tbl] && known:
 			case r.sc.Tables[tbl], qm.joinsTable(tbl):
 				// A column that isn't known, or a joined table's column,
 				// which the database checks. The tables are known.
@@ -696,15 +695,9 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	if len(qm.Cols) == 0 {
 		switch {
 		case len(qm.Joins) > 0:
-			sc := &render.SubqueryCols{SelectsJoin: true}
-			if qm.Inner != nil {
-				// The join selects every column of the subquery that it
-				// reads, under the same names.
-				if in := subqueryScope(qm); in.Cols != nil || in.Inner != nil {
-					sc.Inner = in
-				}
-			}
-			return sc
+			// A join that reads from a subquery selects its columns, if
+			// another query reads it: see planChunk.checkJoin.
+			return &render.SubqueryCols{SelectsJoin: true}
 		case qm.Inner != nil:
 			return qm.Inner.subqueryCols()
 		default:
@@ -774,7 +767,7 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	// qm reads from a subquery, so its selectors name that subquery's
 	// columns, which can hold a table's column under another name.
 	in := subqueryScope(qm)
-	if in.Cols == nil && in.Inner == nil {
+	if in.Cols == nil {
 		return sc
 	}
 
