@@ -188,38 +188,50 @@ func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metad
 // database, including their columns, by querying the system.tables and
 // system.columns catalog tables.
 //
+// It reads and closes the rows of system.tables before it reads any table's
+// columns, so that it needs only one connection: with conn.max-open 1, a
+// columns query run while those rows are open would wait forever for a
+// second connection.
+//
 // A table that's dropped during the scan, after the listing read it and
 // before its columns are read, is omitted: see readListedTable.
 func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
 	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? ORDER BY name`
 
+	log := lg.FromContext(ctx)
 	rows, err := db.QueryContext(ctx, query, dbName)
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
-	var tables []*metadata.Table
+	var tblRows []tableRow
 	for rows.Next() {
 		var row tableRow
 		if err = rows.Scan(row.dest()...); err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
+		tblRows = append(tblRows, row)
+	}
 
+	err = rows.Err()
+	sqlz.CloseRows(log, rows)
+	if err != nil {
+		return nil, errw(err)
+	}
+
+	var tables []*metadata.Table
+	for _, row := range tblRows {
 		tblMeta, ok, tblErr := readListedTable(ctx, db, dbName, row)
 		if tblErr != nil {
 			return nil, errz.Wrapf(tblErr, "get metadata for table %s.%s", dbName, row.name)
 		}
 		if !ok {
-			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting", lga.Table, row.name)
+			log.Warn("Table vanished during metadata scan; omitting", lga.Table, row.name)
 			continue
 		}
 
 		tables = append(tables, tblMeta)
-	}
-
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
 	}
 
 	return tables, nil

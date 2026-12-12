@@ -24,13 +24,20 @@ package clickhouse
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	sqldriver "database/sql/driver"
+	"io"
 	"log/slog"
+	"strings"
 	"testing"
+	"time"
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -627,6 +634,137 @@ func TestParenListBreak(t *testing.T) {
 			require.Equal(t, tc.want, parenListBreak(quoted))
 		})
 	}
+}
+
+// TestGetTablesMetadata_MaxOpenOne verifies that getTablesMetadata does not
+// hang when the connection pool is limited to a single open connection.
+// Previously, it read each table's columns inside the system.tables rows loop,
+// which required a second connection while the outer rows were still open.
+// See #1805.
+func TestGetTablesMetadata_MaxOpenOne(t *testing.T) {
+	t.Parallel()
+
+	db := sql.OpenDB(singleConnMetaConnector{})
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tables, err := getTablesMetadata(ctx, db, "sakila")
+	require.NoError(t, err)
+	require.Len(t, tables, 2)
+
+	require.Equal(t, "actor", tables[0].Name)
+	require.Equal(t, "sakila.actor", tables[0].FQName)
+	require.Equal(t, sqlz.TableTypeTable, tables[0].TableType)
+	require.Equal(t, int64(2), tables[0].RowCount)
+	require.NotNil(t, tables[0].Size)
+	require.Equal(t, int64(1024), *tables[0].Size)
+	require.Len(t, tables[0].Columns, 2)
+	require.Equal(t, "actor_id", tables[0].Columns[0].Name)
+	require.Equal(t, kind.Int, tables[0].Columns[0].Kind)
+	require.Equal(t, "first_name", tables[0].Columns[1].Name)
+	require.Equal(t, kind.Text, tables[0].Columns[1].Kind)
+	require.NotNil(t, tables[0].Layout)
+	require.Len(t, tables[0].Layout.SortOrder, 1)
+	require.Equal(t, "actor_id", tables[0].Layout.SortOrder[0].Column)
+
+	require.Equal(t, "actor_view", tables[1].Name)
+	require.Equal(t, sqlz.TableTypeView, tables[1].TableType)
+	require.Nil(t, tables[1].Size)
+	require.Len(t, tables[1].Columns, 1)
+	require.Equal(t, "actor_id", tables[1].Columns[0].Name)
+	require.Nil(t, tables[1].Layout)
+
+	emptyTables, err := getTablesMetadata(ctx, db, "empty")
+	require.NoError(t, err)
+	require.Nil(t, emptyTables)
+}
+
+type singleConnMetaConnector struct{}
+
+func (singleConnMetaConnector) Connect(context.Context) (sqldriver.Conn, error) {
+	return singleConnMetaConn{}, nil
+}
+
+func (singleConnMetaConnector) Driver() sqldriver.Driver {
+	return singleConnMetaDriver{}
+}
+
+type singleConnMetaDriver struct{}
+
+func (singleConnMetaDriver) Open(string) (sqldriver.Conn, error) {
+	return singleConnMetaConn{}, nil
+}
+
+type singleConnMetaConn struct{}
+
+func (singleConnMetaConn) Prepare(string) (sqldriver.Stmt, error) {
+	return nil, sqldriver.ErrSkip
+}
+
+func (singleConnMetaConn) Close() error { return nil }
+
+func (singleConnMetaConn) Begin() (sqldriver.Tx, error) {
+	return nil, sqldriver.ErrSkip
+}
+
+func (singleConnMetaConn) QueryContext(
+	_ context.Context, query string, args []sqldriver.NamedValue,
+) (sqldriver.Rows, error) {
+	if strings.Contains(query, "FROM system.tables") {
+		cols := []string{"name", "engine", "total_rows", "total_bytes", "sorting_key", "partition_key", "engine_full"}
+		if dbName, _ := args[0].Value.(string); dbName == "empty" {
+			return &sliceRows{cols: cols}, nil
+		}
+		return &sliceRows{
+			cols: cols,
+			data: [][]sqldriver.Value{
+				{"actor", "MergeTree", int64(2), int64(1024), "actor_id", "", "MergeTree ORDER BY actor_id"},
+				{"actor_view", "View", nil, nil, "", "", "View"},
+			},
+		}, nil
+	}
+	if strings.Contains(query, "FROM system.columns") {
+		tblName, _ := args[1].Value.(string)
+		switch tblName {
+		case "actor":
+			return &sliceRows{
+				cols: []string{"name", "type", "position", "default_kind", "default_expression", "comment"},
+				data: [][]sqldriver.Value{
+					{"actor_id", "Int64", int64(1), "", "", ""},
+					{"first_name", "String", int64(2), "", "", ""},
+				},
+			}, nil
+		case "actor_view":
+			return &sliceRows{
+				cols: []string{"name", "type", "position", "default_kind", "default_expression", "comment"},
+				data: [][]sqldriver.Value{
+					{"actor_id", "Int64", int64(1), "", "", ""},
+				},
+			}, nil
+		}
+	}
+	return &sliceRows{}, nil
+}
+
+type sliceRows struct {
+	cols []string
+	data [][]sqldriver.Value
+	idx  int
+}
+
+func (r *sliceRows) Columns() []string { return r.cols }
+func (r *sliceRows) Close() error      { return nil }
+
+func (r *sliceRows) Next(dest []sqldriver.Value) error {
+	if r.idx >= len(r.data) {
+		return io.EOF
+	}
+	copy(dest, r.data[r.idx])
+	r.idx++
+	return nil
 }
 
 // TestUnsortableType verifies the column types that unsortableType reports.
