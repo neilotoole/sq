@@ -7,8 +7,13 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/ls
 ---
+
+`sq ls` lists sources, or, with `--group`, groups. See [list sources](/docs/source#list-sources)
+and [list groups](/docs/source#list-groups).
+
+## Reference
 
 {{< readfile file="ls.help.txt" code="true" lang="text" >}}

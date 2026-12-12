@@ -5,9 +5,25 @@
       {{ partial "sidebar/docs-menu.html" . }}
     </nav>
   </div>
+  {{/* A section page gets a table of contents only when it opts in with toc: true. */}}
+  {{ if .Params.toc -}}
+  <nav class="docs-toc{{ if ne .Site.Params.options.navbarSticky true }} docs-toc-top{{ end }} d-none d-xl-block col-xl-3" aria-label="Secondary navigation">
+    {{ partial "sidebar/docs-toc.html" . }}
+  </nav>
+  <main class="docs-content col-lg-11 col-xl{{ if eq .Site.Params.options.fullWidth false }}-9{{ end }}">
+  {{ else -}}
   <main class="docs-content col-lg-11 col-xl-9 mx-xl-auto">
+  {{ end -}}
+      {{ partial "main/docs-breadcrumb.html" . -}}
       <h1>{{ if eq .CurrentSection .FirstSection }}{{ .Section | humanize }}{{ else }}{{ .Title }}{{ end }}</h1>
+      {{ if .Params.toc -}}
+      <nav class="d-xl-none" aria-label="Quaternary navigation">
+        {{ partial "sidebar/docs-toc.html" . }}
+      </nav>
+      {{ end -}}
       {{ .Content }}
+			{{- /* A section page can turn off the card list with card_list: false. */}}
+			{{ if ne .Params.card_list false -}}
 			<div class="card-list">
 				{{ $currentSection := .CurrentSection }}
 				{{ range where .Site.RegularPages.ByTitle "Section" .Section }}
@@ -17,6 +33,7 @@
 							<div class="card-body">
                 <a class="stretched-link" href="{{ .RelPermalink }}">{{ .Params.title | title }} &rarr;</a>
 							</div>
+			{{ end -}}
 						</div>
 					{{ end }}
 				{{ end }}
