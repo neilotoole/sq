@@ -7,8 +7,10 @@ package downloader_test
 import (
 	"context"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -241,8 +243,12 @@ func TestGet_notModifiedRefresh(t *testing.T) {
 // resp.StatusCode >= 500 && canStaleOnError branch: a stale cache exists whose
 // stored response carries stale-if-error, and the refresh returns HTTP 500. The
 // stale cached file must be returned, and the body of the 500 response closed.
+// OptContinueOnError is off, so that its fallback, which would also serve the
+// stale file, doesn't stand in for that branch.
 func TestGet_staleIfErrorServesStaleOn500(t *testing.T) {
-	ctx := newDownloaderTestCtx(t)
+	ctx := options.NewContext(newDownloaderTestCtx(t), options.Options{
+		downloader.OptContinueOnError.Key(): false,
+	})
 
 	const body = "stale-if-error body"
 	var fail atomic.Bool
@@ -284,6 +290,45 @@ func TestGet_staleIfErrorServesStaleOn500(t *testing.T) {
 	require.NotEmpty(t, gotFile)
 	require.Equal(t, body, tu.ReadFileToString(t, gotFile))
 	require.True(t, tracker.lastClosed(t), "the body of the 500 response is closed")
+}
+
+// TestGet_staleIfErrorServesStaleOnTransportError exercises the same branch as
+// TestGet_staleIfErrorServesStaleOn500, on a transport error: the server is
+// gone, so there's no response, and no response body to close. The stale
+// cached file must be returned.
+func TestGet_staleIfErrorServesStaleOnTransportError(t *testing.T) {
+	ctx := options.NewContext(newDownloaderTestCtx(t), options.Options{
+		downloader.OptContinueOnError.Key(): false,
+	})
+
+	const body = "stale-if-error body"
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Immediately stale, but allows stale-on-error for a long window.
+		w.Header().Set("Cache-Control", "max-age=0, stale-if-error=86400")
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srvr.Close)
+
+	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
+	require.NoError(t, err)
+	require.NoError(t, dl.Clear(ctx))
+
+	_, stream, err := dl.Get(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, stream)
+	r := stream.NewReader(ctx)
+	stream.Seal()
+	_, err = ioz.DrainClose(r)
+	require.NoError(t, err)
+	require.Equal(t, downloader.Stale, dl.State(ctx))
+
+	srvr.Close()
+	gotFile, gotStream, gotErr := dl.Get(ctx)
+	require.NoError(t, gotErr)
+	require.Nil(t, gotStream)
+	require.Equal(t, body, tu.ReadFileToString(t, gotFile))
 }
 
 // TestGet_continueOnErrorServesStaleOn500 exercises the path where the refresh
@@ -335,10 +380,12 @@ func TestGet_continueOnErrorServesStaleOn500(t *testing.T) {
 // TestGet_firstDownloadNon200Fails verifies that when there's no cached
 // download, a response with a status other than 200 fails the download, with
 // the same error as a refresh does: it's neither cached nor streamed as the
-// file. That holds with download caching enabled or not, and the response's
-// body is closed.
+// file, and nothing is written to the download dir. That holds with download
+// caching enabled or not, and the response's body is closed. A success status
+// other than 200, such as 203, fails too, as it does on a refresh.
 func TestGet_firstDownloadNon200Fails(t *testing.T) {
-	for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+	statuses := []int{http.StatusNonAuthoritativeInfo, http.StatusNotFound, http.StatusInternalServerError}
+	for _, status := range statuses {
 		for _, cache := range []bool{true, false} {
 			t.Run(strconv.Itoa(status)+"/cache="+strconv.FormatBool(cache), func(t *testing.T) {
 				ctx := options.NewContext(newDownloaderTestCtx(t), options.Options{
@@ -353,21 +400,43 @@ func TestGet_firstDownloadNon200Fails(t *testing.T) {
 				t.Cleanup(srvr.Close)
 
 				tracker := &closeTracker{}
-				dl, err := downloader.New(t.Name(), &http.Client{Transport: tracker}, srvr.URL, tu.TempDir(t))
+				dlDir := tu.TempDir(t)
+				dl, err := downloader.New(t.Name(), &http.Client{Transport: tracker}, srvr.URL, dlDir)
 				require.NoError(t, err)
 				require.NoError(t, dl.Clear(ctx))
 
 				gotFile, gotStream, gotErr := dl.Get(ctx)
-				require.Error(t, gotErr)
-				require.Contains(t, gotErr.Error(), "download: unexpected HTTP status")
-				require.Contains(t, gotErr.Error(), strconv.Itoa(status))
+				if gotStream != nil {
+					// The download wrongly succeeded: close what it opened.
+					r := gotStream.NewReader(ctx)
+					gotStream.Seal()
+					t.Cleanup(func() { _, _ = ioz.DrainClose(r) })
+				}
+				require.EqualError(t, gotErr, "download: unexpected HTTP status: "+httpz.StatusText(status))
 				require.Empty(t, gotFile)
 				require.Nil(t, gotStream)
 				require.True(t, tracker.lastClosed(t), "the body of the response is closed")
-				require.Equal(t, downloader.Uncached, dl.State(ctx))
+				require.Empty(t, regularFiles(t, dlDir), "nothing is written to the download dir")
 			})
 		}
 	}
+}
+
+// regularFiles returns the paths of the regular files below dir.
+func regularFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var got []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			got = append(got, path)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return got
 }
 
 // TestGet_noStoreNotCached verifies that a no-store response is streamed but
