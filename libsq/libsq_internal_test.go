@@ -78,3 +78,31 @@ func TestStopQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestPreferWriterErr(t *testing.T) {
+	queryErr := errz.New("query failed")
+	writerErr := errz.New("insert failed")
+	wrappedCanceled := errz.Wrap(context.Canceled, "send")
+	writerCanceled := errz.Wrap(context.Canceled, "writer")
+	writerDeadline := errz.Wrap(context.DeadlineExceeded, "writer")
+
+	testCases := []struct {
+		name    string
+		err     error
+		waitErr error
+		want    error
+	}{
+		{name: "canceled_uses_writer_err", err: context.Canceled, waitErr: writerErr, want: writerErr},
+		{name: "wrapped_canceled_uses_writer_err", err: wrappedCanceled, waitErr: writerErr, want: writerErr},
+		{name: "canceled_no_writer_err", err: context.Canceled, waitErr: nil, want: context.Canceled},
+		{name: "real_err_kept", err: queryErr, waitErr: writerErr, want: queryErr},
+		{name: "writer_canceled_too", err: wrappedCanceled, waitErr: writerCanceled, want: wrappedCanceled},
+		{name: "writer_deadline", err: wrappedCanceled, waitErr: writerDeadline, want: wrappedCanceled},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Same(t, tc.want, PreferWriterErr(tc.err, tc.waitErr))
+		})
+	}
+}

@@ -1,7 +1,6 @@
 package libsq_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -129,12 +128,13 @@ func TestExecuteCopyTasksFanIn_sameSourceNoDeadlock(t *testing.T) {
 	}
 }
 
-// TestWriteCopyTable_insertErrorReported verifies that when an insert fails
-// while the copy is still forwarding records, the insert error is reported.
+// TestWriteCopyTable_writerErrorReported verifies that when the DBWriter fails
+// while the copy is still forwarding records, the writer's error is reported.
 // The DBWriter cancels its ctx when it fails, so forwarding can stop with a
-// cancellation error instead (gh1841). The cancel races the forwarding, so
-// the test runs many times.
-func TestWriteCopyTable_insertErrorReported(t *testing.T) {
+// cancellation error instead (gh1841). Here the writer fails because each
+// record has one value too many for the destination table. The cancel races
+// the forwarding, so the test runs many times.
+func TestWriteCopyTable_writerErrorReported(t *testing.T) {
 	th := testh.New(t)
 	ctx := th.Context
 	src := th.Source(sakila.SL3)
@@ -149,10 +149,11 @@ func TestWriteCopyTable_insertErrorReported(t *testing.T) {
 		task := libsq.NewJoinCopyTask(srcGrip, tablefq.New("actor"), destGrip,
 			tablefq.New(fmt.Sprintf("copy_%d", i)))
 
-		// The source keeps sending records with one value too many, which
-		// the insert rejects, until the copy stops.
+		// The source keeps sending records until the copy stops.
 		stop := make(chan struct{})
+		fed := make(chan struct{})
 		go func() {
+			defer close(fed)
 			recCh, _, _ := buf.Open(ctx, func() {}, sink.RecMeta)
 			defer func() {
 				close(recCh)
@@ -172,7 +173,7 @@ func TestWriteCopyTable_insertErrorReported(t *testing.T) {
 
 		err = libsq.WriteCopyTable(ctx, task, buf)
 		close(stop)
-		require.Error(t, err)
-		require.NotErrorIs(t, err, context.Canceled)
+		<-fed
+		require.ErrorContains(t, err, "insert record has")
 	}
 }

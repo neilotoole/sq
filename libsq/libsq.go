@@ -132,7 +132,9 @@ type RecordWriter interface {
 	//
 	// If cancelFn is non-nil, it is invoked by the writer's Wait method. The
 	// writer may also invoke it earlier, after it sends an error on errCh, to
-	// stop the query that feeds it: QuerySQL's cancelFn cancels the query.
+	// stop the query that feeds it: QuerySQL's cancelFn cancels the query. A
+	// sender that watches ctx may then stop with a cancellation error: it
+	// should report the error from Wait in its place, via PreferWriterErr.
 	// If the Open method itself returns an error, it is the caller's
 	// responsibility to invoke cancelFn to prevent resource leakage.
 	//
@@ -627,14 +629,21 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 // was opened with when it fails (see RecordWriter.Open), so code that sends
 // records to it can stop with a cancellation error, while the writer's error,
 // which is the one to report, is returned by Wait.
+//
+// A waitErr that is itself a context error, Canceled or DeadlineExceeded, is
+// taken to come from the same cancellation, or from a deadline that the sender
+// shares, and so doesn't replace err.
 func PreferWriterErr(err, waitErr error) error {
-	if waitErr == nil || !errors.Is(err, context.Canceled) {
-		return err
-	}
-	if errors.Is(waitErr, context.Canceled) || errors.Is(waitErr, context.DeadlineExceeded) {
+	if waitErr == nil || !errors.Is(err, context.Canceled) || isCtxErr(waitErr) {
 		return err
 	}
 	return waitErr
+}
+
+// isCtxErr returns true if err is, or wraps, context.Canceled or
+// context.DeadlineExceeded.
+func isCtxErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // stopQuery cancels the query's ctx via cancelFn, and returns the error to
@@ -664,8 +673,7 @@ func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan er
 	case writerErr := <-errCh:
 		// When ctx is canceled from elsewhere, the writer reports that too,
 		// which isn't the cause.
-		if writerErr != nil && !errors.Is(writerErr, context.Canceled) &&
-			!errors.Is(writerErr, context.DeadlineExceeded) {
+		if writerErr != nil && !isCtxErr(writerErr) {
 			return errw(writerErr)
 		}
 	default:

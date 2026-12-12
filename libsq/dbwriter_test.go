@@ -336,7 +336,14 @@ func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
 UNION ALL SELECT count(*) FROM
 (WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM d) SELECT n FROM d)`
 
-	w := libsq.NewDBWriter("test", destGrip, "dest", 16)
+	// The hook inserts a valid row in the writer's tx, so the table is empty
+	// afterward only if the tx is rolled back, not committed.
+	validRow := func(ctx context.Context, _ record.Meta, _ driver.Grip, tx sqlz.DB) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO dest VALUES (-1)`)
+		return err
+	}
+
+	w := libsq.NewDBWriter("test", destGrip, "dest", 16, validRow)
 	errCh := make(chan error, 1)
 	go func() { errCh <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, query) }()
 
@@ -350,39 +357,8 @@ UNION ALL SELECT count(*) FROM
 	_, err = w.Wait()
 	require.ErrorContains(t, err, "CHECK constraint failed")
 
-	// The insert was rolled back.
+	// The tx was rolled back: the hook's valid row is gone too.
 	var count int
 	require.NoError(t, destDB.QueryRowContext(ctx, `SELECT count(*) FROM dest`).Scan(&count))
 	require.Zero(t, count)
-}
-
-func TestPreferWriterErr(t *testing.T) {
-	queryErr := errz.New("query failed")
-	writerErr := errz.New("insert failed")
-
-	testCases := []struct {
-		name    string
-		err     error
-		waitErr error
-		want    error
-	}{
-		{name: "canceled_uses_writer_err", err: context.Canceled, waitErr: writerErr, want: writerErr},
-		{
-			name: "wrapped_canceled_uses_writer_err",
-			err:  errz.Wrap(context.Canceled, "send"), waitErr: writerErr, want: writerErr,
-		},
-		{name: "canceled_no_writer_err", err: context.Canceled, waitErr: nil, want: context.Canceled},
-		{name: "real_err_kept", err: queryErr, waitErr: writerErr, want: queryErr},
-		{name: "writer_canceled_too", err: context.Canceled, waitErr: context.Canceled, want: context.Canceled},
-		{
-			name: "writer_deadline",
-			err:  context.Canceled, waitErr: context.DeadlineExceeded, want: context.Canceled,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			require.ErrorIs(t, libsq.PreferWriterErr(tc.err, tc.waitErr), tc.want)
-		})
-	}
 }
