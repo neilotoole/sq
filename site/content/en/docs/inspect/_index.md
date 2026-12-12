@@ -10,7 +10,7 @@ url: /docs/inspect
 sidebar_skip: true
 docs_navigation: true
 section_nav: true
-section_nav_index: Guide
+section_nav_index: Inspect Guide
 ---
 
 [`sq inspect`](/docs/cmd/inspect) inspects metadata (schema/structure, tables, columns) for a source,
