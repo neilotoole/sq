@@ -484,22 +484,22 @@ jq: `.columns[].type_params` · object
 
 The fields of [`type_params`](#column-type_params). Each is present only when the type has it.
 
-| Field                | Type    | Description                                                                               | Example                       |
-| -------------------- | ------- | ----------------------------------------------------------------------------------------- | ----------------------------- |
-| `length`             | integer | Maximum length of a character, binary or bit-string type.                                 | `varchar(16)`: 16             |
-| `length_max`         | boolean | `true` when the length is the database's maximum keyword.                                 | `varchar(max)`                |
-| `length_unit`        | string  | The length unit written in the type. Oracle only: `char`, for character semantics.        | `VARCHAR2(45 CHAR)`: `char`   |
-| `precision`          | integer | Total number of digits of a numeric type.                                                 | `decimal(5,2)`: 5             |
-| `precision_max`      | boolean | `true` when the precision is the database's maximum keyword.                              | `NUMBER(*,0)`                 |
-| `scale`              | integer | Number of digits after the decimal point. Can be negative on Oracle.                      | `decimal(5,2)`: 2             |
-| `binary_precision`   | integer | Precision in binary bits. Oracle `FLOAT` only.                                            | `FLOAT(126)`: 126             |
-| `datetime_precision` | integer | Number of fractional-second digits of a time type.                                        | `timestamp(3)`: 3             |
-| `time_zone`          | string  | The time zone words in the type: `with`, or `local` for Oracle `WITH LOCAL TIME ZONE`.    | `timestamp with time zone`    |
-| `tz_name`            | string  | The time zone name of a ClickHouse time type. This is a different thing from `time_zone`. | `DateTime64(3, 'UTC')`: `UTC` |
-| `display_width`      | integer | MySQL integer display width. It doesn't affect what the column can store.                 | `tinyint(1)`: 1               |
-| `unsigned`           | boolean | `true` for a MySQL `UNSIGNED` type.                                                       | `tinyint unsigned`            |
-| `zerofill`           | boolean | `true` for a MySQL `ZEROFILL` type.                                                       | `int(5) unsigned zerofill`    |
-| `low_cardinality`    | boolean | `true` for a ClickHouse `LowCardinality(...)` type.                                       | `LowCardinality(String)`      |
+| Field                | Type    | Description                                                                               | Column type                | Value  |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------- | -------------------------- | ------ |
+| `length`             | integer | Maximum length of a character, binary or bit-string type.                                 | `varchar(16)`              | `16`   |
+| `length_max`         | boolean | `true` when the length is the database's maximum keyword.                                 | `varchar(max)`             | `true` |
+| `length_unit`        | string  | The length unit written in the type. Oracle only: `char`, for character semantics.        | `VARCHAR2(45 CHAR)`        | `char` |
+| `precision`          | integer | Total number of digits of a numeric type.                                                 | `decimal(5,2)`             | `5`    |
+| `precision_max`      | boolean | `true` when the precision is the database's maximum keyword.                              | `NUMBER(*,0)`              | `true` |
+| `scale`              | integer | Number of digits after the decimal point. Can be negative on Oracle.                      | `decimal(5,2)`             | `2`    |
+| `binary_precision`   | integer | Precision in binary bits. Oracle `FLOAT` only.                                            | `FLOAT(126)`               | `126`  |
+| `datetime_precision` | integer | Number of fractional-second digits of a time type.                                        | `timestamp(3)`             | `3`    |
+| `time_zone`          | string  | The time zone words in the type: `with`, or `local` for Oracle `WITH LOCAL TIME ZONE`.    | `timestamp with time zone` | `with` |
+| `tz_name`            | string  | The time zone name of a ClickHouse time type. This is a different thing from `time_zone`. | `DateTime64(3, 'UTC')`     | `UTC`  |
+| `display_width`      | integer | MySQL integer display width. It doesn't affect what the column can store.                 | `tinyint(1)`               | `1`    |
+| `unsigned`           | boolean | `true` for a MySQL `UNSIGNED` type.                                                       | `tinyint unsigned`         | `true` |
+| `zerofill`           | boolean | `true` for a MySQL `ZEROFILL` type.                                                       | `int(5) unsigned zerofill` | `true` |
+| `low_cardinality`    | boolean | `true` for a ClickHouse `LowCardinality(...)` type.                                       | `LowCardinality(String)`   | `true` |
 
 ## Foreign keys
 
