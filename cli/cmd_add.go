@@ -672,10 +672,10 @@ func driverTypeFromResolved(
 		return fields.DriverType, nil
 	}
 	// Non-URL: a file path, or a DSN that isn't URL-shaped, such as
-	// "alice:pw@tcp(host)/db". DetectType's own log entries record only
-	// loc's scheme, but its error can hold loc, so the caller doesn't
-	// show it. A remote loc still reaches the log through Source.LogValue
-	// (gh1816).
+	// "alice:pw@tcp(host)/db". DetectType's own log entries record loc
+	// only as its scheme, or for a remote loc, its scheme, host and port.
+	// Its error can hold loc, so the caller doesn't show it. A remote loc
+	// still reaches the log through Source.LogValue (gh1816).
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 

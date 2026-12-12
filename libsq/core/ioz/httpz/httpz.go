@@ -11,6 +11,7 @@ package httpz
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,11 +21,11 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
@@ -106,7 +107,8 @@ const redactMask = "xxxxx"
 // credential: a password or token in the userinfo, a token in the path,
 // or a presigned URL's signature in the query.
 //
-// If u holds an "@" outside its userinfo, is opaque, or has no host,
+// If u holds an "@" (or "%40") outside its userinfo, is opaque, or has no
+// host name,
 // RedactURL keeps only the scheme, as in "https://xxxxx", and only if
 // it's "http" or "https"; otherwise it returns "xxxxx". A password
 // holding "/", "?" or "#" ends the authority early, so its "@" lands in
@@ -121,8 +123,8 @@ func RedactURL(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	if u.Opaque != "" || u.Host == "" ||
-		strings.Contains(u.Path+u.RawPath+u.RawQuery+u.Fragment+u.RawFragment, "@") {
+	rest := strings.ToLower(u.Host + u.Path + u.RawPath + u.RawQuery + u.Fragment + u.RawFragment)
+	if u.Opaque != "" || u.Hostname() == "" || strings.Contains(rest, "@") || strings.Contains(rest, "%40") {
 		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 			return redactMask
 		}
@@ -143,11 +145,17 @@ func RedactURLString(s string) string {
 
 // RedactURLError masks the URL of err if err is a *url.Error, such as
 // net/http returns for a failed request, and returns err. That error
-// masks a password itself, but keeps the rest of the URL. It also
-// replaces a cause that quotes a URL, or may quote part of one: a parse
-// error's cause, as in `invalid port ":S3CRET" after host`, net/http's
-// error for a redirect whose Location header doesn't parse, and any other
-// cause whose text holds "://".
+// masks a password itself, but keeps the rest of the URL.
+//
+// It also masks the error's cause, whose text can quote a URL or other
+// input: a parse error quotes part of the URL, as in
+// `invalid port ":S3CRET" after host`, and net/http quotes a redirect's
+// Location header that doesn't parse, or a response header line that's
+// malformed. Each double-quoted part of the cause text is replaced with
+// "xxxxx", and if the text still holds a quote or "://", the whole text
+// is replaced. The masked cause still matches the original for errors.Is,
+// such as for context.DeadlineExceeded, and for a timeout check, but not
+// for errors.As.
 //
 // RedactURLError changes the *url.Error in place, so call it on the
 // error as net/http or net/url returns it, before anything wraps it: a
@@ -161,18 +169,55 @@ func RedactURLError(err error) error {
 		return err
 	}
 	ue.URL = RedactURLString(ue.URL)
-	switch {
-	case ue.Op == "parse":
-		ue.Err = errz.New("invalid URL")
-	case ue.Err == nil:
-	case strings.HasPrefix(ue.Err.Error(), "failed to parse Location header"):
-		ue.Err = errz.New("invalid redirect location")
-	case strings.Contains(ue.Err.Error(), "://"):
-		// For example, net/http's error for a malformed response header
-		// line quotes the line, which can be a Location header.
-		ue.Err = errz.New("request failed")
+	if ue.Err == nil {
+		return err
+	}
+
+	msg := ue.Err.Error()
+	masked := quotedRx.ReplaceAllString(msg, `"`+redactMask+`"`)
+	if strings.Count(masked, `"`) != strings.Count(masked, `"`+redactMask+`"`)*2 ||
+		strings.Contains(masked, "://") {
+		masked = "request failed"
+	}
+	if masked != msg {
+		ue.Err = &maskedCauseError{msg: masked, cause: ue.Err}
 	}
 	return err
+}
+
+// quotedRx matches a double-quoted string, as formatted by %q.
+var quotedRx = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// maskedCauseError is an error whose text replaces that of cause, but which
+// matches cause for errors.Is and a timeout check. It deliberately has no
+// Unwrap method, so that nothing formats cause's text.
+type maskedCauseError struct {
+	cause error
+	msg   string
+}
+
+// Error implements error.
+func (e *maskedCauseError) Error() string {
+	return e.msg
+}
+
+// Is reports whether cause matches target, for errors.Is.
+func (e *maskedCauseError) Is(target error) bool {
+	return errors.Is(e.cause, target)
+}
+
+// Timeout reports whether cause is a timeout, as *url.Error.Timeout
+// checks.
+func (e *maskedCauseError) Timeout() bool {
+	var t interface{ Timeout() bool }
+	return errors.As(e.cause, &t) && t.Timeout()
+}
+
+// statusText returns the status line text for code, such as "200 OK".
+// It's used for logging instead of http.Response.Status, which holds the
+// reason phrase the server sent, and that can be any text.
+func statusText(code int) string {
+	return strconv.Itoa(code) + " " + http.StatusText(code)
 }
 
 // ResponseLogValue implements slog.LogValuer for http.Response.
@@ -190,7 +235,7 @@ func ResponseLogValue(resp *http.Response) slog.Value {
 	}
 	attrs = append(attrs,
 		slog.String("proto", resp.Proto),
-		slog.String("status", resp.Status))
+		slog.String("status", statusText(resp.StatusCode)))
 
 	if hAttrs := headerLogAttrs(resp.Header); len(hAttrs) > 0 {
 		attrs = append(attrs, slog.Any("headers", slog.GroupValue(hAttrs...)))

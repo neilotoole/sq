@@ -1,10 +1,12 @@
 package httpz_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,6 +45,8 @@ func TestRedactURL(t *testing.T) {
 		// As net/http writes the URL above in its error: the username decoded.
 		{in: "http://Front/" + secret + ":***@127.0.0.1:1/x.csv", want: "http://xxxxx"},
 		{in: "https:alice:" + secret + "@example.com/data.csv", want: "https://xxxxx"},
+		{in: "https://alice:1234?rest%40example.com/" + secret, want: "https://xxxxx"},
+		{in: "https://:8443/" + secret, want: "https://xxxxx"},
 		{in: "alice:" + secret + "@tcp(localhost:3306)/db", want: "xxxxx"},
 		{in: secret + ":alice@example.com/data.csv", want: "xxxxx"},
 		{in: "/data/" + secret + ".csv", want: "xxxxx"},
@@ -58,6 +62,7 @@ func TestRedactURL(t *testing.T) {
 	}
 
 	require.Empty(t, httpz.RedactURL(nil))
+	require.Equal(t, "https://xxxxx", httpz.RedactURL(&url.URL{Scheme: "https", Host: "alice@example.com"}))
 
 	u, err := url.Parse("https://alice:" + secret + "@example.com/x.csv?sig=" + secret)
 	require.NoError(t, err)
@@ -68,6 +73,7 @@ func TestRedactURL(t *testing.T) {
 			"Location":         []string{"https://example.com/y.csv?sig=" + secret},
 			"Content-Location": []string{"https://example.com/z.csv?sig=" + secret},
 			"Link":             []string{"<https://example.com/next?sig=" + secret + ">; rel=next"},
+			"Refresh":          []string{"0; url=https://example.com/next?sig=" + secret},
 			"Set-Cookie":       []string{"session=" + secret},
 		},
 	}
@@ -121,24 +127,64 @@ func TestRedactURLError(t *testing.T) {
 	require.Contains(t, err.Error(), secret, "precondition: net/http quotes the Location header")
 	err = httpz.RedactURLError(err)
 	require.NotContains(t, err.Error(), secret)
-	require.Contains(t, err.Error(), "invalid redirect location")
+	require.Contains(t, err.Error(), `failed to parse Location header "xxxxx"`)
 
-	// A response header line that net/http can't parse, which its error
+	// Response header lines that net/http can't parse, which its error
 	// quotes.
-	srvr2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Location", "http://127.0.0.1:1/x?sig="+secret+"\x7f")
-		w.WriteHeader(http.StatusFound)
-	}))
-	t.Cleanup(srvr2.Close)
-	req, err = http.NewRequest(http.MethodGet, srvr2.URL+"/x.csv", nil)
-	require.NoError(t, err)
-	resp, err = http.DefaultClient.Do(req)
-	if resp != nil {
-		_ = resp.Body.Close()
+	for _, line := range []string{
+		"Location: http://127.0.0.1:1/x?sig=" + secret + "\x7f",
+		"Location: /next?sig=" + secret + "\x7f",
+		"Set-Cookie: session=" + secret + "\x7f",
+	} {
+		k, v, _ := strings.Cut(line, ": ")
+		srvr2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(k, v)
+			w.WriteHeader(http.StatusFound)
+		}))
+		req, err = http.NewRequest(http.MethodGet, srvr2.URL+"/x.csv", nil)
+		require.NoError(t, err)
+		resp, err = http.DefaultClient.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		srvr2.Close()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), secret, "precondition: net/http quotes the header line")
+		err = httpz.RedactURLError(err)
+		require.NotContains(t, err.Error(), secret)
+		require.Contains(t, err.Error(), `malformed MIME header line: "xxxxx"`)
 	}
+
+	// The masked cause still matches the original for errors.Is and a
+	// timeout check.
+	cause := &timeoutError{msg: "fetch https://example.com/x?sig=" + secret + " timed out"}
+	c := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, cause
+	})}
+	req, err = http.NewRequest(http.MethodGet, "https://example.com/x.csv?sig="+secret, nil)
+	require.NoError(t, err)
+	_, err = c.Do(req)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), secret, "precondition: net/http quotes the header line")
 	err = httpz.RedactURLError(err)
 	require.NotContains(t, err.Error(), secret)
-	require.Contains(t, err.Error(), "request failed")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	var netErr interface{ Timeout() bool }
+	require.ErrorAs(t, err, &netErr)
+	require.True(t, netErr.Timeout())
+}
+
+// timeoutError is a timeout error that wraps context.DeadlineExceeded.
+type timeoutError struct {
+	msg string
+}
+
+func (e *timeoutError) Error() string { return e.msg }
+func (e *timeoutError) Timeout() bool { return true }
+func (e *timeoutError) Unwrap() error { return context.DeadlineExceeded }
+
+// roundTripFunc adapts a func to http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

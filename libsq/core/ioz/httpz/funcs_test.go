@@ -148,10 +148,11 @@ func TestResponseLogValue(t *testing.T) {
 		req, err := http.NewRequest(http.MethodGet, "https://example.com/x", nil)
 		require.NoError(t, err)
 		resp := &http.Response{
-			Request: req,
-			Proto:   "HTTP/1.1",
-			Status:  "200 OK",
-			Header:  http.Header{},
+			Request:    req,
+			Proto:      "HTTP/1.1",
+			Status:     "200 OK",
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
 		}
 		resp.Header.Set("Content-Type", "text/plain") // single value
 		resp.Header.Add("X-Multi", "a")               // multi value

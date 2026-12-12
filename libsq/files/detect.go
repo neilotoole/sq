@@ -190,14 +190,16 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	// goroutines).
 
 	if err = g.Wait(); err != nil {
-		if location.TypeOf(loc) == location.TypeFile {
-			// Don't log err: it's os.Open's error, which holds the whole
-			// location, such as a mistyped DSN, or a DSN resolved from a
-			// secret placeholder (gh1561).
-			log.Error("Failed to detect driver type")
-		} else {
-			// A remote file's errors are masked by the downloader.
+		switch location.TypeOf(loc) {
+		case location.TypeHTTP, location.TypeStdin:
+			// The downloader masks a remote file's URL in its errors.
 			log.Error("Failed to detect driver type", lga.Err, err)
+		default:
+			// Don't log err: for a file, it's os.Open's error, which holds
+			// the whole location, such as a mistyped DSN, or a DSN
+			// resolved from a secret placeholder. Errors for other types
+			// can hold the location too (gh1561).
+			log.Error("Failed to detect driver type")
 		}
 		return drivertype.None, false, err
 	}
