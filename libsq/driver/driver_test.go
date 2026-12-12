@@ -302,17 +302,7 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 				require.Equal(t, colNames, gotNames)
 			}
 
-			wantKinds := slices.Clone(colKinds)
-			if drvr.DriverMetadata().Type == drivertype.Databricks {
-				// Databricks has no time-only type: sq creates a kind.Time
-				// column as STRING, which reads back as kind.Text.
-				for i := range wantKinds {
-					if wantKinds[i] == kind.Time {
-						wantKinds[i] = kind.Text
-					}
-				}
-			}
-			require.Equal(t, wantKinds, recMeta.Kinds())
+			require.Equal(t, colKinds, recMeta.Kinds())
 		})
 	}
 }
