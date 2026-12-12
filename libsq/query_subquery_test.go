@@ -340,6 +340,13 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "{.b.actor_id} is ambiguous",
 		},
 		{
+			// Only actor_info has a first_name column. The subquery alias l
+			// must not make it available under the language table's alias.
+			name:            "join-range-column-missing-from-left-table",
+			in:              `@sakila | .language:l | join(.actor_info:i, .l.language_id == .i.actor_id) | order_by(.l.language_id) | .[0:3] | count(.l.first_name)`,
+			wantErrContains: "resolve column {.l.first_name} in the subquery's left table",
+		},
+		{
 			// A selector maps to the subquery's projected column, here
 			// aliased.
 			name:         "join-project-range-where-alias",
@@ -1935,13 +1942,30 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// The columns of the first unique aren't known, so n could be one
-			// of them: the order_by sorts the unique's rows, and the grouped
-			// query that follows doesn't keep that ordering. It can't reach
-			// rownum(), which numbers the rows in their order.
-			name:            "unique-all-order-by-group-by-unique-rownum",
-			in:              `@sakila | .payment | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id | where(.rn <= 3)`,
-			wantErrContains: "can't reach {rownum()}",
+			// The order_by sorts on a later aggregate's alias after a bare
+			// unique, even though the columns of the unique aren't known.
+			name:         "unique-all-order-by-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | order_by(.n-) | .customer_id, count:n | group_by(.customer_id)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
+		{
+			name:         "unique-all-order-by-later-aggregate-alias-range",
+			in:           `@sakila | .payment | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"), assertSinkCellString(2, 0, "144"),
+			},
+		},
+		{
+			name: "unique-all-order-by-group-by-unique-rownum",
+			in:   `@sakila | .payment | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id | where(.rn == 2)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "526")},
 		},
 		{
 			// As above, where the first unique's columns are known: n can
@@ -2316,20 +2340,25 @@ func TestQuery_subquery(t *testing.T) {
 		},
 		{
 			// The group_by names the alias of a constant, which doesn't split
-			// the rows into groups: the GROUP BY leaves it out, as an integer
-			// there is a result column's position. The count aggregates the
-			// rows either way.
+			// the rows into groups. An integer in GROUP BY is a column's
+			// position, so use HAVING to keep the single nonempty group.
 			name:    "unique-group-by-literal-alias",
 			in:      `@sakila | .actor | .actor_id | unique | count:n, 1:g | group_by(.g)`,
-			wantSQL: `SELECT count(*) AS "n", 1 AS "g" FROM (SELECT DISTINCT "actor_id" FROM "actor") "actor"`,
+			wantSQL: `SELECT count(*) AS "n", 1 AS "g" FROM (SELECT DISTINCT "actor_id" FROM "actor") "actor" HAVING max(1) = 1`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT count(*) AS `n`, 1 AS `g` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor`",
-				drivertype.ClickHouse: "SELECT count(*) AS `n`, 1 AS `g` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor`",
+				drivertype.MySQL:      "SELECT count(*) AS `n`, 1 AS `g` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` HAVING max(1) = 1",
+				drivertype.ClickHouse: "SELECT count(*) AS `n`, 1 AS `g` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` HAVING max(1) = 1",
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "1"),
 			},
+		},
+		{
+			// The implicit SQL group is empty even when the user predicate
+			// accepts a count of zero.
+			name: "unique-group-by-literal-alias-empty-having",
+			in:   `@sakila | .actor | where(.actor_id < 0) | .actor_id | unique | count:n, 1:g | group_by(.g) | having(.n == 0 || .n > 100)`,
 		},
 		{
 			// The order_by sorts on a constant first, which the window of
@@ -2425,10 +2454,10 @@ func TestQuery_subquery(t *testing.T) {
 			// GROUP BY leaves the constant out.
 			name:    "unique-group-by-literal-alias-other-case-where",
 			in:      `@sakila | .actor | .actor_id | unique | count:x, 1:X | group_by(.X) | where(.x > 0)`,
-			wantSQL: `SELECT * FROM (SELECT count(*) AS "x", 1 AS "X_1" FROM (SELECT DISTINCT "actor_id" FROM "actor") "actor") "actor" WHERE "actor"."x" > 0`,
+			wantSQL: `SELECT * FROM (SELECT count(*) AS "x", 1 AS "X_1" FROM (SELECT DISTINCT "actor_id" FROM "actor") "actor" HAVING max(1) = 1) "actor" WHERE "actor"."x" > 0`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT * FROM (SELECT count(*) AS `x`, 1 AS `X_1` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor`) `actor` WHERE `actor`.`x` > 0",
-				drivertype.ClickHouse: "SELECT * FROM (SELECT count(*) AS `x`, 1 AS `X_1` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor`) `actor` WHERE `actor`.`x` > 0",
+				drivertype.MySQL:      "SELECT * FROM (SELECT count(*) AS `x`, 1 AS `X_1` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` HAVING max(1) = 1) `actor` WHERE `actor`.`x` > 0",
+				drivertype.ClickHouse: "SELECT * FROM (SELECT count(*) AS `x`, 1 AS `X_1` FROM (SELECT DISTINCT `actor_id` FROM `actor`) `actor` HAVING max(1) = 1) `actor` WHERE `actor`.`x` > 0",
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -2646,10 +2675,10 @@ func TestQuery_subquery(t *testing.T) {
 			// BY leaves it out: there's one group.
 			name:    "unique-group-by-literal-alias-shadowing-column",
 			in:      `@sakila | .payment | .payment_id, .staff_id | unique | count:n, 1:staff_id | group_by(.staff_id)`,
-			wantSQL: `SELECT count(*) AS "n", 1 AS "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment"`,
+			wantSQL: `SELECT count(*) AS "n", 1 AS "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" HAVING max(1) = 1`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT count(*) AS `n`, 1 AS `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment`",
-				drivertype.ClickHouse: "SELECT count(*) AS `n`, 1 AS `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment`",
+				drivertype.MySQL:      "SELECT count(*) AS `n`, 1 AS `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` HAVING max(1) = 1",
+				drivertype.ClickHouse: "SELECT count(*) AS `n`, 1 AS `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` HAVING max(1) = 1",
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -2703,13 +2732,9 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// A count without a GROUP BY returns a row for no rows.
-			name:         "unique-group-by-literal-alias-no-rows",
-			in:           `@sakila | .actor | where(.actor_id < 0) | .actor_id | unique | count:n, 1:g | group_by(.g)`,
-			wantRecCount: 1,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "0"), assertSinkCellString(0, 1, "1"),
-			},
+			// Grouping empty input by a constant returns zero groups.
+			name: "unique-group-by-literal-alias-no-rows",
+			in:   `@sakila | .actor | where(.actor_id < 0) | .actor_id | unique | count:n, 1:g | group_by(.g)`,
 		},
 		{
 			// The having names the group key customer_id without its table. The

@@ -137,6 +137,10 @@ type SubqueryCols struct {
 	// subquery's columns that select it, in the projection's order.
 	InnerCols map[string][]string
 
+	// CheckLeftColumn verifies that a qualified selector over a SELECT * join
+	// names a column of LeftTable. It is set when rendering SQL with a source.
+	CheckLeftColumn func(string) error
+
 	// Alias is the subquery's alias.
 	Alias string
 
@@ -151,8 +155,7 @@ type SubqueryCols struct {
 
 	// SelectsJoin is true if the subquery selects all the columns of a join.
 	// Then a selector of a table that it joins can't be resolved: it would
-	// refer to the left table's column of the same name, if there's one. A
-	// selector of LeftTable can.
+	// refer to the left table's column of the same name, if there's one.
 	SelectsJoin bool
 
 	// PreferAliases, if true, resolves an unqualified selector that names
@@ -209,11 +212,18 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 		}
 	}
 
-	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable {
-		return "", false, nil, errz.Errorf(
-			"invalid query: column {%s} is ambiguous: the subquery selects all columns of a join",
-			sel.Text(),
-		)
+	if sc.SelectsJoin && tbl != "" {
+		if tbl != sc.LeftTable {
+			return "", false, nil, errz.Errorf(
+				"invalid query: column {%s} is ambiguous: the subquery selects all columns of a join",
+				sel.Text(),
+			)
+		}
+		if sc.CheckLeftColumn != nil {
+			if err = sc.CheckLeftColumn(col); err != nil {
+				return "", false, nil, errz.Wrapf(err, "resolve column {%s} in the subquery's left table", sel.Text())
+			}
+		}
 	}
 
 	if sc.Cols == nil {

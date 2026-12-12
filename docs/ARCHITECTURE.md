@@ -1100,8 +1100,9 @@ names its table, such as `.actor.first_name`, is the table's column, whatever th
 it: it's traced through each subquery whose columns are known, to the column that holds it and
 then to the column of the next subquery that selects that one (`SubqueryCols.Inner`). After a
 subquery that joins tables, that's a column that its projection selected with that table: a column
-that it selected without one could be any table's. A column that a subquery drops isn't selected,
-which is an error. An
+that it selected without one could be any table's. When the subquery selects every column of a
+join, a qualifier may name the left table only, and the renderer checks that the left table has
+the column. A column that a subquery drops isn't selected, which is an error. An
 `ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns under
 any name. An outer query that is a `SELECT DISTINCT` or that aggregates must select them too, or
 group by them: a grouped outer query then sorts its groups. The moved `ORDER BY` sorts on the
@@ -1115,8 +1116,9 @@ that projection (`alignGroupBy`): of the segments between the two, a `where` or 
 the rows before they're grouped, and a `unique`, an `order_by` or a row range applies to the
 groups, as in a single `SELECT`. Without an aggregate projection, `group_by` applies at its
 position. A `where` or an `order_by` after `unique` joins the `unique`'s `SELECT` only if it reads
-columns that the `unique` kept (`planChunk.keeps`): otherwise it reads that `SELECT` as a subquery,
-which doesn't select the column, an error. In a `SELECT` that itself reads from a subquery, a
+columns that the `unique` kept (`planChunk.keeps`). When an `order_by` after a bare `unique`
+names an aggregate's alias in the next projection, it sorts that projection's results. Otherwise,
+a reference to a dropped column is an error. In a `SELECT` that itself reads from a subquery, a
 column is kept only by a selector that's written the same way, with or without its table and in
 the same case, since `.amount` and `.payment.amount` can be two columns of the subquery, and so
 can `.x` and `.X`. Likewise, a projection such as `.payment.amount` there can select another
@@ -1125,7 +1127,7 @@ reads the projection as a subquery. A query without `unique` or a row range isn'
 it renders as a single `SELECT`. See `pipeline.renderModel`
 ([`libsq/prepare.go`](../libsq/prepare.go)).
 
-sq doesn't look up a table's columns, so a chunk that joins a table to the subquery that it reads
+The planner doesn't look up a joined table's columns, so a chunk that joins a table to its subquery
 can't tell which of the two has a column that's written without its table. There, a selector without
 a table is a column of the subquery, by its exact name, and it's an error if the subquery isn't
 known to select it. A column of the joined table names its table (`planChunk.checkJoin`). The one
@@ -1172,9 +1174,9 @@ that a join to the subquery selects without its table, the `ORDER BY` names the 
 inner `SELECT` too. A result
 column that's a constant, such as `1:g`, is the exception: an integer in `ORDER BY` or `GROUP BY`
 is a result column's position. Sorting on a constant doesn't order the rows, so an `ORDER BY` or a
-window leaves that term out. Nor does grouping by a constant split the rows, so the `GROUP BY` of
-a projection that aggregates leaves it out too. A projection that doesn't aggregate only groups
-its rows if it has a `GROUP BY`, which then names the constant's alias.
+window leaves that term out. Grouping by a constant adds no partitions, so an aggregate omits
+that key from `GROUP BY`. If every key is omitted, a `HAVING` condition suppresses the empty
+group. A projection without an aggregate keeps its `GROUP BY` and names the constant's alias.
 
 A query can't group by an aggregate, or by `rownum()`, which numbers the groups. So a `group_by`
 name that's the alias of one, as in `count:customer_id | group_by(.customer_id)`, is a column that
@@ -1192,7 +1194,7 @@ column of that name, once it has merged the subquery that the query reads from. 
 column's name shadows such a column, the MySQL renderer adds a `NO_MERGE` optimizer hint
 (`pipeline.noMergeHint`, `render.Renderer.NoMergeHint`).
 
-sq doesn't look up a table's columns, so a name isn't always known to be a column
+The resolver can identify some column names without looking up a table's columns
 (`resolver.inputColOf`). It is known if a subquery whose columns are known selects it; if, in a
 join, the projection or the `group_by` names its table, and no other; or if, reading one table,
 the projection reads a column of that name, or no result column has the name. A name that isn't

@@ -56,10 +56,10 @@ import (
 // An order_by may also precede the grouping: on the group key, with a unique
 // between the two, and a projection that may omit the key or rename it, or
 // give the key's name to the aggregate, after a unique; or on the
-// aggregate's alias, where that name can only be the alias. Right
-// after a unique of the table's rows, whose columns aren't known, that name
-// could be a column: the groups then have no order, and a row range or
-// rownum() after them is an error, which the test expects.
+// aggregate's alias, including right after a unique of the table's rows.
+// A projection between the unique and the order_by can still leave the
+// ordering outside the grouped query, which the test expects as an error
+// if a row range or rownum() follows.
 //
 // A projection after an order_by may swap the names of the sort column and
 // another column: the order_by sorts on the column that the projection
@@ -1565,13 +1565,10 @@ func (p *orderPipeline) renameKey(proj int, k pipeCol) {
 // order. On the group key, the groups keep the order_by's order, as a single
 // SELECT's do, so that a row range can follow, and the projection may omit
 // the key, or rename it: see keyProj. The order_by may instead name the
-// aggregate's alias, which sorts the groups on the aggregate, as it always
-// has: in the first SELECT, or in a later one whose columns are known not to
-// include that name. Right after a unique of a table's rows, whose columns
-// aren't known, that name could be a column: the order_by sorts the unique's
-// rows, the groups have no order, and a row range or rownum() that follows
-// them is an error. After a projection that follows that unique, that's so
-// only where the group_by follows the aggregate projection.
+// aggregate's alias, which sorts the groups on the aggregate, including
+// after a unique of a table's rows. If a projection separates the unique
+// and the order_by, and the group_by follows the aggregate projection, the
+// ordering stays outside the grouped query.
 func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) bool {
 	if p.hasOrder || p.hasRange {
 		return false
@@ -1656,14 +1653,9 @@ func (p *orderPipeline) stepOrderBeforeGroup(rng *rand.Rand, g groupBetween) boo
 		p.segs = append(append(p.segs, groupBy...), projSLQ)
 	}
 
-	// The order_by joins the SELECT of the unique, or shares that of a
-	// projection after it. In the unique's SELECT, it sorts the unique's
-	// rows, which the grouping reads as a subquery. In the projection's, the
-	// aggregate projection that follows the order_by would give n to the
-	// aggregate, so it reads the order_by's SELECT as a subquery too, unless
-	// its group_by precedes it: the two then share the order_by's SELECT, as
-	// they always have, and the order_by sorts on the aggregate.
-	lost := unknown && (projFirst || !sharesProj)
+	// After a projection after a bare unique, the order_by still sorts
+	// the input rows if the grouping follows the aggregate projection.
+	lost := unknown && sharesProj && projFirst
 
 	g.grouped()
 	p.hasOrder = true

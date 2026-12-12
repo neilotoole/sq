@@ -213,6 +213,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.film_actor.film_id`, is an error: select the join's columns first, as in
   `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
   MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column names.
+  A qualified selector of the first table must name a column of that table.
 - [#1653]: SLQ `rownum()` didn't follow an `order_by` on a result column's alias. For example,
   `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
   SQLite, and failed on Postgres, SQL Server and Oracle. The rows are now numbered in the order of

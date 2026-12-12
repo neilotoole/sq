@@ -422,13 +422,13 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
-			// The table's columns aren't known, so n could be one of them:
-			// the order_by follows the unique in the first SELECT.
-			name: "unique-all-order-by-unknown-col-aggregate",
+			// The order_by names a later aggregate, so it sorts that
+			// projection's results after the bare unique.
+			name: "unique-all-order-by-aggregate-alias",
 			in:   `@sakila | .payment | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id`,
 			want: []string{
-				`@sakila | .payment | unique | order_by(.n-,.customer_id)`,
-				`.customer_id,count:n | group_by(.customer_id) | unique`,
+				`@sakila | .payment | unique`,
+				`.customer_id,count:n | order_by(.n-,.customer_id) | group_by(.customer_id) | unique`,
 				`rownum():rn,.customer_id`,
 			},
 		},

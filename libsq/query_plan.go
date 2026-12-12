@@ -902,9 +902,14 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 	// -1. Only a having can come between the two: see alignGroupBy.
 	groupChunk := -1
 
-	for i, seg := range segs {
+	for i := 0; i < len(segs); i++ {
+		seg := segs[i]
 		kind := classifySegment(seg)
 		cur := chunks[len(chunks)-1]
+		if cur.moveAggregateOrder(segs, i, kind) {
+			i--
+			continue
+		}
 
 		switch kind {
 		case segOther:
@@ -1008,6 +1013,51 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		asts = append(asts, a.WithSegments(c.segs))
 	}
 	return asts, nil
+}
+
+// moveAggregateOrder places an order_by on a later aggregate alias after
+// that projection. The columns of a bare unique are unknown, so keeps
+// would otherwise put the order_by in the unique's SELECT.
+func (c *planChunk) moveAggregateOrder(segs []*ast.SegmentNode, i int, kind segKind) bool {
+	if kind != segOrderBy || !c.has[segUnique] || c.has[segRange] || c.has[segJoin] ||
+		c.projSeg != nil || c.inputNames != nil {
+		return false
+	}
+	order := segs[i]
+	next := aggregateOrderProjection(order, segs[i+1:])
+	if next < 0 {
+		return false
+	}
+	proj := i + 1 + next
+	copy(segs[i:proj], segs[i+1:proj+1])
+	segs[proj] = order
+	return true
+}
+
+// aggregateOrderProjection returns the index of the next projection if order
+// names one of its aggregate aliases before another row boundary, or -1.
+func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNode) int {
+	ob := order.Children()[0].(*ast.OrderByNode)
+	for i, seg := range following {
+		switch classifySegment(seg) {
+		case segWhere, segGroup:
+			continue
+		case segProject:
+			for _, term := range ob.Terms() {
+				if sel, ok := term.Selector().(*ast.ColSelectorNode); ok &&
+					slices.ContainsFunc(seg.Children(), func(node ast.Node) bool {
+						col, ok := node.(ast.ResultColumn)
+						return ok && col.Alias() == sel.ColName() && aggregates(col)
+					}) {
+					return i
+				}
+			}
+			return -1
+		case segOther, segSource, segJoin, segUnique, segOrderBy, segRange:
+			return -1
+		}
+	}
+	return -1
 }
 
 // checkJoin returns an error if c joins a table to the subquery that it

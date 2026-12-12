@@ -1245,8 +1245,7 @@ WOODY  JOLIE
   `.actor | join(.film_actor, .actor_id) | .[0:5] | where(.film_actor.film_id > 20)`.
   Select the join's columns first:
   `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | where(.film_id > 20)`.
-  A selector that names the join's first table isn't checked against that table: if the
-  table has no column of that name, it finds a joined table's.
+  A selector that names the first table must name a column of that table.
 - MySQL, MariaDB and SQL Server reject a subquery that selects every column of a join
   whose tables share a column name. Selecting the join's columns first avoids that too.
 

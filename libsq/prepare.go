@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
 // subqueryAlias is the alias of a subquery that has no table, such as one
@@ -136,6 +137,16 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		if frags.Having, err = p.renderHaving(qm, isInner); err != nil {
 			return "", err
 		}
+	}
+
+	if qm.GroupBy != nil && frags.GroupBy == "" {
+		// Only constant group keys were omitted. A group requires input
+		// rows, even when the SQL aggregates it without a GROUP BY.
+		having := "HAVING max(1) = 1"
+		if frags.Having != "" {
+			having += " AND (" + strings.TrimPrefix(frags.Having, "HAVING ") + ")"
+		}
+		frags.Having = having
 	}
 
 	frags.Hint = p.noMergeHint(qm, isInner, frags)
@@ -333,9 +344,10 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // leaves the term out. Nor does grouping by a constant split the rows into
 // groups, so the GROUP BY of a projection that aggregates leaves the term
 // out too: its alias could be bound to a column that the query reads, which
-// GROUP BY binds a name to first. A projection that doesn't aggregate only
-// groups its rows if it has a GROUP BY, which then names the column by its
-// alias, as it always has.
+// GROUP BY binds a name to first. If all keys are omitted, renderModel adds a
+// HAVING condition to keep the group only when there are input rows. A
+// projection without an aggregate keeps its GROUP BY and names the constant
+// by its alias.
 func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name string, ref colRef,
 ) (rendered string, ok bool, err error) {
 	enquote := p.rc.Dialect.Enquote
@@ -708,6 +720,19 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 	// The scope is built before rendering the subquery: rendering a
 	// cross-source join can rename its tables.
 	sc := subqueryScope(qm)
+	if sc.SelectsJoin && sc.LeftTable != "" {
+		left := qm.Inner.sourceTable()
+		handle, table := left.Handle(), left.Table()
+		checked := map[string]error{}
+		sc.CheckLeftColumn = func(col string) error {
+			if err, ok := checked[col]; ok {
+				return err
+			}
+			err := p.checkTableColumn(ctx, handle, table, col)
+			checked[col] = err
+			return err
+		}
+	}
 
 	innerSQL, err := p.renderModel(ctx, qm.Inner, true)
 	if err != nil {
@@ -745,4 +770,30 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 
 	from, err := p.rc.Renderer.Join(p.rc, leftTbl, qm.Joins)
 	return from, inner, err
+}
+
+// checkTableColumn binds a qualified column against the columns exposed by
+// SELECT * from its original table. The join subquery exposes columns from
+// both tables under the same alias.
+func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tablefq.T, col string) error {
+	src, err := p.qc.Collection.Get(handle)
+	if err != nil {
+		return err
+	}
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	if err != nil {
+		return err
+	}
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	enquote := grip.SQLDriver().Dialect().Enquote
+	//nolint:gosec // The driver quotes the column and each part of the table name.
+	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + tbl.Render(enquote) + ") sq_left WHERE 1 = 0"
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return errz.Err(err)
+	}
+	return errz.Err(rows.Close())
 }
