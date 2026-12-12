@@ -121,6 +121,23 @@ func countRecordConsults(t *testing.T, fs *Files) (consults *int) {
 	return consults
 }
 
+// countLooks makes t fail if fs looks on disk for a download while it holds
+// its mutex. It returns the count of the times that fs has looked.
+func countLooks(t *testing.T, fs *Files) (looks *int) {
+	t.Helper()
+	looks = new(int)
+	downloadLookHook = func() {
+		*looks++
+		if !fs.mu.TryLock() {
+			t.Error("Filesize looked on disk for the download while holding fs.mu")
+			return
+		}
+		fs.mu.Unlock()
+	}
+	t.Cleanup(func() { downloadLookHook = nil })
+	return looks
+}
+
 // newFilledStream returns a stream of body that has been read to its end, as
 // the stream of a completed download has.
 func newFilledStream(t *testing.T, body string) *streamcache.Stream {
@@ -221,14 +238,17 @@ func TestFilesize_streamFails(t *testing.T) {
 // other process may hold the lock for longer than Filesize waits, as an
 // ingest with the ingest cache disabled does, so Filesize also looks again
 // if the lock stays busy. If the wait fails for another reason, or fails
-// with the context canceled, it doesn't look again. If it looks again and
-// fails for a reason other than that the download isn't there, it returns
-// that error.
+// with the context canceled, it doesn't look again. If it looks again with
+// the lock held, and fails for a reason other than that the download isn't
+// there, it returns that error. If it looks again because the lock stayed
+// busy, and doesn't get a size, it reports the busy lock, whatever that look
+// failed with.
 //
 // Filesize doesn't hold fs's mutex while it waits, which would hold up
-// everything else that takes the mutex, and it releases the download lock
-// if it took it. In none of these cases does it consult fs's record of
-// downloads a second time.
+// everything else that takes the mutex, nor while it looks. If it took the
+// download lock, it holds it as it looks again, and then releases it. In
+// none of these cases does it consult fs's record of downloads a second
+// time.
 func TestFilesize_downloadPutInPlace(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -271,6 +291,7 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 		{name: "lock_released_not_a_file", putsDir: true, releases: true, wantErrContains: "not a file"},
 		{name: "lock_stays_busy"},
 		{name: "lock_stays_busy_nothing_put", putsNothing: true, wantErr: lockfile.ErrBusy},
+		{name: "lock_stays_busy_not_a_file", putsDir: true, wantErr: lockfile.ErrBusy},
 		{name: "lock_fails", lockFails: true, wantErr: syscall.EISDIR},
 		{name: "canceled", cancels: true, wantErr: context.Canceled},
 		{name: "canceled_no_wait", noWait: true, cancels: true, wantErr: lockfile.ErrBusy},
@@ -304,6 +325,8 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 			// find it. Just as Filesize goes to wait for the lock, another
 			// process puts the download in place, as a rule.
 			lockPath := filepath.Join(filepath.Dir(dlDir), cacheLockName)
+			lock, err := lockfile.New(lockPath)
+			require.NoError(t, err)
 			release := func() {}
 			if tc.lockFails {
 				require.NoError(t, os.MkdirAll(lockPath, 0o700))
@@ -336,11 +359,27 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 			t.Cleanup(func() { downloadLockHook = nil })
 			consults := countRecordConsults(t, fs)
 
+			// Filesize takes the lock if the other process releases it, and
+			// then has it as it looks again.
+			looks := countLooks(t, fs)
+			look := downloadLookHook
+			downloadLookHook = func() {
+				if look(); *looks == 2 && tc.releases && !lock.HeldByProcess() {
+					t.Error("Filesize looked again without holding the download lock")
+				}
+			}
+
+			// Filesize looks again unless the wait for the lock failed for a
+			// reason other than a busy lock, or with the context canceled.
+			wantLooks := 2
+			if tc.lockFails || tc.cancels {
+				wantLooks = 1
+			}
+
 			size, err := fs.Filesize(ctx, src)
-			lock, errLock := lockfile.New(lockPath)
-			require.NoError(t, errLock)
 			require.False(t, lock.HeldByProcess(), "Filesize left the download lock held")
 			require.Equal(t, 1, *consults)
+			require.Equal(t, wantLooks, *looks)
 			switch {
 			case tc.wantErr != nil:
 				require.ErrorIs(t, err, tc.wantErr)
@@ -360,10 +399,12 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 // consults fs's record of downloads a second time, in case fs has started a
 // download of the source, before it reports that the download isn't there.
 //
-// Filesize has released the download lock when it takes fs's mutex to do
-// so. Had it not, it would have held the lock while it waited for the mutex,
-// and the holder of the mutex may itself be waiting for the download lock of
-// another source, and the process that holds that lock for this one.
+// Filesize holds the download lock as it looks the second time, and has
+// released it when it takes fs's mutex to consult the record. Had it not, it
+// would have held the lock while it waited for the mutex, and the holder of
+// the mutex may itself be waiting for the download lock of another source,
+// and the process that holds that lock for this one. Nor does Filesize hold
+// the mutex at either look.
 func TestFilesize_downloadNotThere(t *testing.T) {
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
@@ -387,10 +428,19 @@ func TestFilesize_downloadNotThere(t *testing.T) {
 		}
 	}
 
+	looks := countLooks(t, fs)
+	look := downloadLookHook
+	downloadLookHook = func() {
+		if look(); *looks == 2 && !lock.HeldByProcess() {
+			t.Error("Filesize looked again without holding the download lock")
+		}
+	}
+
 	_, err = fs.Filesize(ctx, src)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.True(t, lockTaken)
 	require.Equal(t, 2, *consults)
+	require.Equal(t, 2, *looks)
 }
 
 // TestFilesize_downloadStarted verifies that when fs starts a download of a
@@ -399,6 +449,9 @@ func TestFilesize_downloadNotThere(t *testing.T) {
 // completes. Filesize doesn't find the download on disk, with or without the
 // download lock, which doesn't keep out a download in the same process. It
 // then consults the record a second time, and finds the stream.
+//
+// The download holds the download lock too, until it completes. When
+// Filesize releases its own hold on the lock, the download's hold remains.
 func TestFilesize_downloadStarted(t *testing.T) {
 	const body = "a,b\n1,2\n3,4\n5,6\n"
 
@@ -424,6 +477,11 @@ func TestFilesize_downloadStarted(t *testing.T) {
 	fs := newInternalFiles(t)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	lock, err := lockfile.New(filepath.Join(filepath.Dir(dlDir), cacheLockName))
+	require.NoError(t, err)
 
 	// Filesize consults the record, and doesn't find the download on disk.
 	// Just as it goes to take the download lock, fs starts a download of
@@ -451,11 +509,16 @@ func TestFilesize_downloadStarted(t *testing.T) {
 	// still in progress. Only then is it read to its end.
 	consults := countRecordConsults(t, fs)
 	consult := downloadRecordHook
+	reading := false
 	readErr := make(chan error, 1)
 	downloadRecordHook = func() {
-		if consult(); *consults != 2 {
+		if consult(); *consults != 2 || r == nil {
 			return
 		}
+		if !lock.HeldByProcess() {
+			t.Error("Filesize released the download's hold on the download lock")
+		}
+		reading = true
 		go func() {
 			sendRest()
 			_, errCopy := io.Copy(io.Discard, r)
@@ -463,9 +526,76 @@ func TestFilesize_downloadStarted(t *testing.T) {
 		}()
 	}
 
+	// If nothing reads the download to its end, a Filesize that waits for
+	// the download never returns: the timeout makes the test fail instead.
+	ctxSize, cancelSize := context.WithTimeout(ctx, time.Minute)
+	t.Cleanup(cancelSize)
+	looks := countLooks(t, fs)
+	size, err := fs.Filesize(ctxSize, src)
+	if reading {
+		// The read is over before anything can end the test, so that the
+		// cleanup that closes r doesn't do so while it is being read.
+		errRead := <-readErr
+		defer func() { require.NoError(t, errRead) }()
+	}
+	require.NoError(t, err)
+	require.Equal(t, int64(len(body)), size)
+	require.Equal(t, 2, *consults)
+	require.Equal(t, 2, *looks)
+	require.True(t, reading)
+}
+
+// TestFilesize_downloadNotCached verifies that Filesize gets the size from
+// the stream of a download that fs started just after Filesize consulted
+// fs's record of downloads, when that download has already completed, and
+// wasn't cached, as the server can require. There's then no file on disk
+// for Filesize to find, and when it consults the record a second time, the
+// record has the stream, which is at its end.
+func TestFilesize_downloadNotCached(t *testing.T) {
+	const body = "a,b\n1,2\n3,4\n5,6\n"
+
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	_, dlFile, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+
+	// Just as Filesize goes to take the download lock, fs downloads the
+	// source to its end. The download takes the lock too: that's the
+	// hook's second call.
+	lockCalls := 0
+	downloadLockHook = func() {
+		if lockCalls++; lockCalls > 1 {
+			return
+		}
+		if !fs.mu.TryLock() {
+			// NewReader takes fs.mu, so it would never return.
+			t.Error("Filesize holds fs.mu while it waits for the download lock")
+			return
+		}
+		fs.mu.Unlock()
+		r, errReader := fs.NewReader(ctx, src, true)
+		require.NoError(t, errReader)
+		_, errCopy := io.Copy(io.Discard, r)
+		require.NoError(t, errCopy)
+		require.NoError(t, r.Close())
+	}
+	t.Cleanup(func() { downloadLockHook = nil })
+	consults := countRecordConsults(t, fs)
+	looks := countLooks(t, fs)
+
 	size, err := fs.Filesize(ctx, src)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(body)), size)
 	require.Equal(t, 2, *consults)
-	require.NoError(t, <-readErr)
+	require.Equal(t, 2, *looks)
+	require.NoFileExists(t, dlFile)
 }

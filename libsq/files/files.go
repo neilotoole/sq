@@ -234,7 +234,7 @@ func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size
 		return 0, dlStream, err
 	}
 
-	if size, err = ioz.Filesize(dlFile); !errors.Is(err, os.ErrNotExist) {
+	if size, err = downloadSizeOnDisk(dlFile); !errors.Is(err, os.ErrNotExist) {
 		return size, nil, err
 	}
 
@@ -254,12 +254,12 @@ func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size
 		// ingest cache disabled, which holds it for the whole ingest,
 		// and may long since have put the file in place: look once more
 		// before giving up.
-		if size, err = ioz.Filesize(dlFile); err == nil {
+		if size, err = downloadSizeOnDisk(dlFile); err == nil {
 			return size, nil, nil
 		}
 		return 0, nil, errLock
 	}
-	size, err = ioz.Filesize(dlFile)
+	size, err = downloadSizeOnDisk(dlFile)
 	unlock()
 	if !errors.Is(err, os.ErrNotExist) {
 		return size, nil, err
@@ -308,8 +308,23 @@ func (fs *Files) downloadOnRecord(src *source.Source) (dlFile string, dlStream *
 
 // downloadRecordHook, if non-nil, is called by downloadOnRecord once it has
 // taken fs.mu. Tests use it to check what is held as the record is
-// consulted; it is always nil otherwise.
+// consulted, to count the times that it's consulted, and to act just as
+// it's consulted; it is always nil otherwise.
 var downloadRecordHook func()
+
+// downloadSizeOnDisk looks on disk for the download that goes at dlFile, and
+// returns its size.
+func downloadSizeOnDisk(dlFile string) (size int64, err error) {
+	if downloadLookHook != nil {
+		downloadLookHook()
+	}
+	return ioz.Filesize(dlFile)
+}
+
+// downloadLookHook, if non-nil, is called by downloadSizeOnDisk before it
+// looks on disk. Tests use it to check what is held at each look, and to
+// count the looks; it is always nil otherwise.
+var downloadLookHook func()
 
 // AddStdin copies f to fs's cache: the stdin data in f
 // is later accessible via Files.NewReader(src) where src.Handle
