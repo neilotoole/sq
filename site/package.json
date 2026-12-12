@@ -46,6 +46,7 @@
     "postinstall": "bun run install:tools",
     "gen:site-data": "bun scripts/gen-site-data.js",
     "gen:cmd-help": "./content/en/docs/cmd/generate-cmd-help.sh",
+    "gen:inspect-examples": "./examples/inspect/generate.sh",
     "gen:syntax-css": "./generate-syntax-css.sh"
   },
   "devDependencies": {

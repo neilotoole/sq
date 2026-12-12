@@ -77,10 +77,20 @@ Beyond the Keep a Changelog baseline:
 
 Releases are cut by pushing a `v*` tag. A maintainer:
 
-1. **Finalizes the CHANGELOG**: renames `## Unreleased` to
+1. **Regenerates the generated site docs** from a build of `master`, so sq.io matches the release.
+   With that build first on `PATH` (`make build` writes it to `dist/sq`), run in `site/`:
+
+   ```shell
+   bun run gen:cmd-help
+   bun run gen:inspect-examples
+   ```
+
+   `gen:inspect-examples` needs the sakiladb containers. If either changes any file, merge those
+   changes, and any `/docs/inspect/*` snippet updates they call for, before tagging.
+2. **Finalizes the CHANGELOG**: renames `## Unreleased` to
    `## [vX.Y.Z] - YYYY-MM-DD`, drops empty subsections, and adds the version
    comparison link at the bottom (per the conventions above).
-2. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
+3. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
    message is the version:
 
    ```shell
