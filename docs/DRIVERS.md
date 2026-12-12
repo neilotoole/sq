@@ -25,9 +25,11 @@ The SQL drivers divide again, by how the engine is reached:
   has two, [`sqlite3`](../drivers/sqlite3) and [`duckdb`](../drivers/duckdb).
   They implement `driver.SQLDriver` like any other SQL driver, but need no
   server, and so no docker image, to serve up their SQL interface.
-- **Client/server**: the engine is a separate process reached over the network.
-  `sq` has six: `postgres`, `mysql`, `sqlserver`, `clickhouse`, `oracle` and
-  `rqlite`.
+- **Client/server**: the engine is a separate process reached over the network,
+  with a docker image for tests. `sq` has six: `postgres`, `mysql`, `sqlserver`,
+  `clickhouse`, `oracle` and `rqlite`.
+- **Hosted**: the engine is a cloud service with no docker image. `sq` has one,
+  [`databricks`](../drivers/databricks).
 
 > [!NOTE]
 > [`rqlite`](../drivers/rqlite) sits on the line but lands on the server side.
@@ -46,17 +48,26 @@ engines, versions and DSNs are declared in
 [`.github/sakila-db.json`](../.github/sakila-db.json); see
 [SAKILA.md](./SAKILA.md) and [CI.md](./CI.md).
 
-A hosted-only engine, which has no docker image, gets a fixture that builds Sakila in the hosted
+A hosted engine, which has no docker image, gets a fixture that builds Sakila in the hosted
 service instead. Databricks is the first: see
 [`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture),
-[SAKILA.md](./SAKILA.md#databricks) and [CI.md](./CI.md#databricks).
+[SAKILA.md](./SAKILA.md#databricks), [CI.md](./CI.md#databricks) and
+[Hosted engines](#hosted-engines) below.
 
 **Getting started:** Examine an existing driver implementation as a reference.
 
-For client/server SQL drivers, [`postgres`](../drivers/postgres) or
-[`mysql`](../drivers/mysql) are good templates. For an embedded SQL driver, see
-[`duckdb`](../drivers/duckdb), which also shows how `driver.AccessMode` is used
-to open a file read-only versus read-write.
+For a client/server SQL driver, [`postgres`](../drivers/postgres) is the most conventional template.
+The [extension guide](./ARCHITECTURE.md#extension-guide) in ARCHITECTURE.md walks through the
+[`oracle`](../drivers/oracle) driver step by step, with real code, and is the best place to see
+how a driver works around engine quirks. For an embedded SQL driver, see
+[`duckdb`](../drivers/duckdb), which also shows how `driver.AccessMode` is used to open a file
+read-only versus read-write. For a hosted engine, see [`databricks`](../drivers/databricks).
+
+If the new engine runs another engine's SQL, share code with that engine's driver rather than
+copying it. `rqlite` runs SQLite SQL, and reuses the SQLite grammar in
+[`drivers/sqlite3/sqlparser`](../drivers/sqlite3/sqlparser) for DDL parsing and rewriting.
+Its statement builders, in `drivers/rqlite/builders.go`, are copies of the `sqlite3` driver's,
+and copies drift: they're a source of bugs that the shared parser avoids.
 
 > As mentioned above, a client/server SQL driver needs a `sakiladb/DRIVER_NAME`
 > docker image: [open a `sq` issue](https://github.com/neilotoole/sq/issues)
@@ -71,36 +82,106 @@ site docs, and the end-user agent skill** in the same PR. Treat missing
 documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
 `npx skills add`, and coding agents aligned with the binary.
 
-1. **Driver package**: `drivers/{driver}/` (and registration in
-   [`cli/run.go`](../cli/run.go); see [ARCHITECTURE.md](./ARCHITECTURE.md#extension-guide)).
+Most of these touchpoints aren't enforced by the compiler or by a failing test, which is how
+past drivers shipped without some of them. Work through the list.
+
+1. **Driver package**: `drivers/{driver}/` (see
+   [ARCHITECTURE.md](./ARCHITECTURE.md#extension-guide)).
 2. **Driver type**: constant in
    [`libsq/source/drivertype/drivertype.go`](../libsq/source/drivertype/drivertype.go),
    plus a matching `typeCases` entry in
    [`drivertype_test.go`](../libsq/source/drivertype/drivertype_test.go);
    `TestType_Coverage` fails until you add it.
-3. **Tests**: integration tests; for SQL drivers, a `sakiladb/{driver}` image
-   and handle in [`testh/sakila/sakila.go`](../testh/sakila/sakila.go) when
-   applicable, and a `TestColumnTypes` using `testh/typetest` (see
-   [Column-type tests](#column-type-tests)).
-4. **sq.io docs**: new page
+3. **Provider registration, in two places**: `dr.AddProvider(...)` in
+   [`cli/run.go`](../cli/run.go) registers the driver for the CLI, and
+   `h.registry.AddProvider(...)` in [`testh/testh.go`](../testh/testh.go) registers it for the
+   test harness. Without the second, no test can open the source.
+4. **Location parsing**, in
+   [`libsq/source/location/location.go`](../libsq/source/location/location.go):
+   - Add the scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`.
+   - For a scheme that [xo/dburl](https://github.com/xo/dburl) knows, add a case to `Parse`'s
+     `switch fields.Scheme` that sets the driver type and database name.
+   - For a scheme that dburl doesn't know (as with `rqlite` and `databricks`), dburl can't parse
+     or format the location, so add a bypass in each place it's used: in `Parse`, in `short`
+     (which `Short` calls), in `redactRaw`, and in `parseSourceLoc` in
+     [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go).
+   - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
+     redaction and completion's secret stripping.
+   - Every path that returns a parse error must redact credentials from the location it reports
+     ([#766](https://github.com/neilotoole/sq/issues/766) found rqlite's paths leaking them).
+5. **Shell completion**: implement `ConnParams` and `LocationShape`, which `driver.SQLDriver`
+   declares; add a `TestDriverShape_{Driver}` to
+   [`cli/complete_location_shapes_test.go`](../cli/complete_location_shapes_test.go)
+   ([#741](https://github.com/neilotoole/sq/issues/741) was ClickHouse and Oracle missing it);
+   and add the scheme to `locSchemes` in
+   [`cli/complete_location_test.go`](../cli/complete_location_test.go).
+6. **Tests** (see [Test handles](#test-handles)):
+   - A handle constant in [`testh/sakila/sakila.go`](../testh/sakila/sakila.go), added on day one
+     to the lists the shared suites loop over: `AllHandles()` and `SQLAll()`, plus
+     `SQLAllExternal()` for an external engine or `SQLEmbedded()` for an embedded one. rqlite
+     went months without the shared suites because its handle was missing from the list they
+     used ([#1589](https://github.com/neilotoole/sq/issues/1589)).
+   - The source entry in [`testh/testdata/test.sq.yml`](../testh/testdata/test.sq.yml).
+   - Integration tests, and a `TestColumnTypes` using `testh/typetest` (see
+     [Column-type tests](#column-type-tests)).
+7. **CI**:
+   - For a client/server engine, add its entry to
+     [`.github/sakila-db.json`](../.github/sakila-db.json). The key names the engine; an engine
+     served by another engine's driver also sets `driver` (`mariadb` sets `"driver": "mysql"`).
+     [`db-pr.yml`](../.github/workflows/db-pr.yml) selects engines from the changed
+     `drivers/<engine>/` paths, so it needs no edit.
+   - Add the engine to
+     [`db-integration.yml`](../.github/workflows/db-integration.yml) in four places: the
+     `workflow_dispatch` input, the `INPUT_<ENGINE>` env, the `--arg` to jq, and the jq object
+     literal.
+   - Add it to the engine lists in [`sakila-start-local.sh`](../sakila-start-local.sh) and
+     [`sakila-stop-local.sh`](../sakila-stop-local.sh): the container-name `case`, and the
+     default `engines=(...)`.
+   - A hosted engine gets its own fixture and workflow instead. See
+     [Hosted engines](#hosted-engines).
+8. **Call sites outside the driver** that switch on the driver type and fall through silently:
+   - `foldsTableNameCase` in [`cli/diff/exec_table.go`](../cli/diff/exec_table.go): include the
+     engine if it resolves a table name ignoring case, even a quoted one, as SQLite, rqlite,
+     DuckDB and Databricks do. The switch is marked `//nolint:exhaustive`, so nothing flags a
+     missing case.
+9. **sq.io docs**: new page
    `site/content/en/docs/drivers/{driver}.md` (follow an existing driver page;
    link from [`site/content/en/docs/drivers/_index.md`](../site/content/en/docs/drivers/_index.md)).
    For a SQL driver, also add it to that page's comparison tables: supported versions, and schema
    and catalog. Cross-driver comparisons belong on that page, not on the individual driver pages.
-5. **End-user agent skill**: required for every new driver:
-   - Add `skills/sq/references/{driver}.md` (short CLI-focused summary;
-     **canonical detail stays on sq.io**). Copy
-     [`skills/sq/references/postgres.md`](../skills/sq/references/postgres.md)
-     (SQL) or [`skills/sq/references/csv.md`](../skills/sq/references/csv.md)
-     (document).
-   - Update the driver table and `sq driver ls` examples in
-     [`skills/sq/SKILL.md`](../skills/sq/SKILL.md).
-   - Bump `version` in `.claude-plugin/plugin.json` and
-     `.claude-plugin/marketplace.json`, so Claude Code plugin users get the update.
-   - Run `make fmt` to format the markdown (or `make fmt-check` to verify);
-     `skills/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
-6. **CHANGELOG**: add an `## Unreleased` / `Added` entry when the driver is
-   user-visible (maintainers may edit wording at release time).
+   State the server versions the driver supports and the ones CI tests: Oracle 21c broke because
+   only 23ai was tested.
+10. **Places that list every driver**:
+    - the `sq driver ls` output in [`README.md`](../README.md);
+    - [`site/layouts/index.html`](../site/layouts/index.html);
+    - the generated command help under `site/content/en/docs/cmd/`, including
+      `driver-ls.output.txt`: run `make install`, then `bun run gen:cmd-help` in `site/` (see
+      [AGENTS.md](../AGENTS.md#generated-site-docs)). The script runs the `sq` on your `PATH`,
+      so an older build there reverts other commands' help;
+    - [`site/content/en/docs/overview.md`](../site/content/en/docs/overview.md);
+    - the list of bundled drivers in `sq add`'s help text, in [`cli/cmd_add.go`](../cli/cmd_add.go);
+    - the `coreDrivers` slice, and `sqlDrivers` or `docDrivers`, in
+      [`libsq/driver/driver_test.go`](../libsq/driver/driver_test.go).
+
+    rqlite shipped without the first three (fixed in d5cdb9d5 and 8056ace3), and rqlite, DuckDB and
+    Databricks were missing from the last two
+    ([#1865](https://github.com/neilotoole/sq/pull/1865)).
+11. **Counts**: `AGENTS.md`, this file and [ARCHITECTURE.md](./ARCHITECTURE.md) count the SQL
+    drivers and engines in places. Search them for the old count when you add one.
+12. **End-user agent skill**: required for every new driver:
+    - Add `skills/sq/references/{driver}.md` (short CLI-focused summary;
+      **canonical detail stays on sq.io**). Copy
+      [`skills/sq/references/postgres.md`](../skills/sq/references/postgres.md)
+      (SQL) or [`skills/sq/references/csv.md`](../skills/sq/references/csv.md)
+      (document).
+    - Update the frontmatter `description`, the driver table and the `sq driver ls` examples in
+      [`skills/sq/SKILL.md`](../skills/sq/SKILL.md).
+    - Bump `version` in `.claude-plugin/plugin.json` and
+      `.claude-plugin/marketplace.json`, so Claude Code plugin users get the update.
+    - Run `make fmt` to format the markdown (or `make fmt-check` to verify);
+      `skills/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
+13. **CHANGELOG**: add an `## Unreleased` / `Added` entry when the driver is
+    user-visible (maintainers may edit wording at release time).
 
 Optional: `drivers/{driver}/README.md` for maintainers (connection strings,
 local Docker, envars for tests).
@@ -130,23 +211,38 @@ The driver type string (e.g., `"clickhouse"`) is used in:
 
 #### Package structure
 
-A typical driver package contains:
+Every SQL driver package has these files:
 
 - **`{driver}.go`**: Main driver implementation (`Provider`, `Driver`,
   connection handling).
-- **`grip.go`**: Database handle wrapper (`Grip` implementation).
-- **`metadata.go`**: Schema introspection and type mapping.
-- **`render.go`**: SQL statement generation (for SQL drivers).
-- **`errors.go`**: Driver-specific error handling and wrapping (optional).
+- **`metadata.go`**: Schema introspection, and usually type mapping. Oracle's type mapping is in
+  `render.go`.
+- **`render.go`**: SQL statement generation.
+- **`errors.go`**: Driver-specific error handling and wrapping.
 - **`internal_test.go`**: Exports unexported functions for external test
-  packages.
+  packages (see [Test file organization](#test-file-organization)).
+- **`coltype_test.go`** and **`testdata/coltypes.ddl`**: the
+  [column-type tests](#column-type-tests) and their generated DDL.
+
+Most also have:
+
+- **`grip.go`**: Database handle wrapper (`Grip` implementation). DuckDB keeps its grip in
+  `duckdb.go`.
 - **`{driver}_test.go`**: Integration tests using the external test package.
+
+Other files appear where a driver needs them: the write path (`write.go`, `ddl.go`, `insert.go`),
+its own batch inserter (`batch.go`, ClickHouse), statement classification for `sq sql`
+(`exec.go`, Databricks), and table layout metadata (`layout.go`, ClickHouse). A driver can also
+wrap its Go client's `database/sql` driver to fix what the client reports: rqlite's
+`sqldriver.go` supplies column type names the client doesn't, and converts its date and boolean
+values.
 
 #### Test file organization
 
-Driver tests use Go's external test package pattern (`package driver_test`).
-To test unexported functions, create an `internal_test.go` file in the main
-package that exports them as variables:
+Driver tests mostly use Go's external test package pattern (`package driver_test`), because
+[`testh`](../testh) imports every driver package: a test in the driver's own package can't import
+`testh` without an import cycle. To test unexported functions from the external package, create
+an `internal_test.go` file in the main package that exports them as variables:
 
 ```go
 // internal_test.go
@@ -158,8 +254,8 @@ package clickhouse
 // BuildCreateTableStmt).
 
 var (
-    KindFromDBTypeName   = kindFromDBTypeName
-    BuildCreateTableStmt = buildCreateTableStmt
+    KindFromClickHouseType = kindFromClickHouseType
+    BuildCreateTableStmt   = buildCreateTableStmt
 )
 ```
 
@@ -171,11 +267,15 @@ package clickhouse_test
 
 import "github.com/neilotoole/sq/drivers/clickhouse"
 
-func TestKindFromDBTypeName(t *testing.T) {
-    got := clickhouse.KindFromDBTypeName("String")
+func TestKindFromClickHouseType(t *testing.T) {
+    got := clickhouse.KindFromClickHouseType("String")
     require.Equal(t, kind.Text, got)
 }
 ```
+
+Oracle and SQL Server put these exports in `export_test.go` instead. A test that doesn't need
+`testh`, only [`testh/tu`](../testh/tu) or nothing, can live in the driver's own package, in a
+`*_internal_test.go` file.
 
 #### Test handles
 
@@ -188,6 +288,10 @@ const (
     CH = "@sakila_ch"
 )
 ```
+
+Add the handle to `AllHandles()` and `SQLAll()` from the start, plus `SQLAllExternal()` or
+`SQLEmbedded()`: the shared suites in `libsq`, `libsq/driver` and `cli` loop over those lists,
+and a handle that's missing from them is silently untested.
 
 A handle names an engine, not a driver. If your driver serves more than one engine, give each its
 own handle, as the `mysql` driver's MySQL and MariaDB have `sakila.My` and `sakila.Maria`, and run
@@ -208,28 +312,52 @@ func TestSmoke(t *testing.T) {
 
 Mark other long-running tests with [`tu.SkipShort(t, true)`](../testh/tu/skip.go).
 
-#### Oracle (optional)
+#### Running one engine's tests locally
 
-Some packages (for example [`libsq/driver`](../libsq/driver)) run extra checks when
-an Oracle Sakila source is configured. Set `SQ_TEST_SRC__SAKILA_OR` to the
-full DSN for the source, as described in
-[`testh/testdata/test.sq.yml`](../testh/testdata/test.sq.yml).
-
-For local Oracle with Sakila sample data, run
-[`sakiladb/oracle`](https://github.com/sakiladb/oracle)
-(`docker run -p 1521:1521 sakiladb/oracle:latest`).
-Then set `SQ_TEST_SRC__SAKILA_OR` to the full DSN, for example
-`oracle://sakila:p_ssW0rd@localhost:1521/SAKILA`. The Go driver is pure Go
-([go-ora](https://github.com/sijms/go-ora));
-no Instant Client is required. When Oracle is reachable, you can narrow
-regression runs, for example:
+Set the engine's `SQ_TEST_SRC__*` envar (the envars and local containers are in
+[SAKILA.md](./SAKILA.md)), and leave the others unset, so that their tests skip. The shared suites
+name their subtests by handle, so a `-run` pattern can also narrow a run to one engine:
 
 ```shell
-go test ./libsq/driver/... -run 'Oracle|SourceMetadata_Oracle'
+export SQ_TEST_SRC__SAKILA_OR='oracle://sakila:p_ssW0rd@localhost:1521/SAKILA'
 go test ./drivers/oracle/...
+go test ./libsq/driver/... -run '/@sakila_or'
 ```
 
+#### Shared test suites
+
+Much of a driver's coverage comes from suites shared by every driver, which run against each
+handle in `sakila.SQLAll()`:
+
+- **Query tests** in `libsq/query_*_test.go`. Each `queryTestCase` has a `wantSQL` and, per
+  driver, an `override` with the SQL that driver renders. `onlyFor` limits a case to some drivers,
+  `skipExec` checks the rendered SQL without running it, and `minDBVersion` skips a driver below
+  a server version. `inheritedDriverType` lets an engine that runs another's SQL inherit that
+  driver's expected SQL and results: rqlite inherits SQLite's.
+- **Driver tests** in [`libsq/driver`](../libsq/driver), and **CLI tests** in [`cli`](../cli).
+  Where a driver behaves differently by design, these use per-handle config, such as the
+  `driverCfgs` map in `cli/cmd_sql_test.go`, or an inline check of the handle.
+- **A skip for a known bug** uses [`tu.SkipIssue`](../testh/tu/skip.go), which names the issue in
+  the skip message. Don't skip a test without one.
+
 ### SQL drivers
+
+#### Audit the Go client first
+
+Before designing the driver, probe the Go client's `database/sql` surface against a live server.
+Most driver bugs so far came from what the client reports or how it binds values, not from the
+engine:
+
+- what `ColumnTypeDatabaseTypeName`, `ScanType`, `Nullable` and `DecimalSize` report;
+- whether `BeginTx` gives real transactions, a silent no-op, or an error (see
+  [Transactions and writes](#transactions-and-writes));
+- how parameters of type `[]byte` and `time.Time` are bound;
+- how numbers are decoded;
+- what error types the client returns.
+
+rqlite ([#775](https://github.com/neilotoole/sq/issues/775),
+[#805](https://github.com/neilotoole/sq/issues/805),
+[#842](https://github.com/neilotoole/sq/issues/842)), Oracle and Databricks each found gaps here.
 
 #### Type mapping
 
@@ -242,25 +370,22 @@ type system. Key considerations:
 - **Parameterized types**: Types like `Decimal(18,4)`, `FixedString(255)`, or
   `VARCHAR(100)` need prefix matching, not exact string comparison.
 - **Unrecognized types**: return `kind.Unknown` and log a warning naming the
-  type and column. Seven of the eight SQL drivers do this; ClickHouse is the
-  exception, falling back to `kind.Text` because its unrecognized types are
-  usually composites it serializes as text anyway. Prefer `kind.Unknown`: it
-  tells the rest of `sq` that the kind was not resolved, whereas `kind.Text`
-  asserts something that may be wrong.
+  type and column. Eight of the nine SQL drivers return `kind.Unknown` (DuckDB
+  without the warning); ClickHouse is the exception, falling back to `kind.Text`
+  because its unrecognized types are usually composites it serializes as text
+  anyway. Prefer `kind.Unknown`: it tells the rest of `sq` that the kind was not
+  resolved, whereas `kind.Text` asserts something that may be wrong.
 
-Example pattern for handling wrapped types:
+Example pattern for handling wrapped types (simplified from ClickHouse's
+`baseTypeFromClickHouseType` and `kindFromClickHouseType`):
 
 ```go
-func kindFromDBTypeName(dbType string) kind.Kind {
-    // Strip Nullable wrapper: Nullable(Int64) -> Int64
-    if strings.HasPrefix(dbType, "Nullable(") {
-        dbType = dbType[9 : len(dbType)-1]
-    }
-
-    // Strip LowCardinality wrapper
-    if strings.HasPrefix(dbType, "LowCardinality(") {
-        dbType = dbType[15 : len(dbType)-1]
-        return kindFromDBTypeName(dbType) // Recurse for nested wrappers
+func kindFromDBTypeName(log *slog.Logger, colName, dbType string) kind.Kind {
+    // Strip the wrappers: LowCardinality(Nullable(String)) -> String.
+    for _, wrapper := range []string{"LowCardinality(", "Nullable("} {
+        if strings.HasPrefix(dbType, wrapper) {
+            dbType = strings.TrimSuffix(strings.TrimPrefix(dbType, wrapper), ")")
+        }
     }
 
     switch {
@@ -270,7 +395,8 @@ func kindFromDBTypeName(dbType string) kind.Kind {
         return kind.Int
     // ... etc
     default:
-        return kind.Text
+        log.Warn("Unknown database column type", "column", colName, "type", dbType)
+        return kind.Unknown
     }
 }
 ```
@@ -285,58 +411,42 @@ harness in [`testh/typetest`](../testh/typetest). A new SQL driver needs one
 [`testh/typetest/README.md`](../testh/typetest/README.md) for what the tests
 prove and how to write them.
 
-#### Database-specific quirks
-
-Document any database-specific behaviors that affect driver implementation:
-
-- **Transaction support**: Some databases (e.g., ClickHouse) don't support
-  traditional ACID transactions.
-- **DDL requirements**: ClickHouse's MergeTree engine requires an `ORDER BY`
-  clause, and nullable columns cannot be used in the sorting key.
-- **Update syntax**: Some databases use non-standard UPDATE syntax (e.g.,
-  ClickHouse uses `ALTER TABLE ... UPDATE`).
-- **Schema vs catalog**: Terminology varies between databases. Document how
-  your driver maps "catalog" and "schema" concepts.
-
-#### Nullable column handling
-
-When creating tables, be aware of how nullable columns interact with other
-database features. For example, in ClickHouse:
-
-```go
-// ClickHouse's MergeTree engine doesn't allow nullable columns in ORDER BY.
-// Find the first NOT NULL column, or use tuple() if all are nullable.
-orderByCol := ""
-for _, col := range tblDef.Cols {
-    if col.NotNull {
-        orderByCol = col.Name
-        break
-    }
-}
-if orderByCol != "" {
-    sb.WriteString("ORDER BY " + enquote(orderByCol))
-} else {
-    sb.WriteString("ORDER BY tuple()")
-}
-```
+Every type the engine can return needs a scan path, or a clean error: a type the driver can't
+scan fails every query that touches it. ClickHouse found several this way
+([#1388](https://github.com/neilotoole/sq/issues/1388),
+[#1640](https://github.com/neilotoole/sq/issues/1640),
+[#1684](https://github.com/neilotoole/sq/issues/1684)).
 
 #### Dialect configuration
 
-SQL drivers must return a properly configured `dialect.Dialect` from the
-`Dialect()` method. Key settings include:
+SQL drivers must return a fully initialized `dialect.Dialect` from the
+`Dialect()` method: its zero value isn't usable. The fields:
 
-- **Enquote function**: How to quote identifiers. Most drivers use
+- **Enquote**: How to quote identifiers. Most drivers use
   `stringz.DoubleQuote`; MySQL uses `stringz.BacktickQuote`. ClickHouse also
   backtick-quotes, but reads backslash escapes inside a quoted identifier, so
   its `enquoteClickHouse` doubles backslashes as well as backticks. Oracle
   double-quotes and uppercases, because it folds unquoted identifiers to
   uppercase but stores quoted ones as written.
-- **Placeholder style**: `?` positional (SQLite, rqlite, MySQL, ClickHouse),
+- **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks),
   `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
+- **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
+  set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`;
+  Databricks has its own, for statements the default doesn't know.
+- **Ops**: The rendering of SLQ operators. Every driver uses `dialect.DefaultOps()`.
+- **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
+  which has no full outer join.
+- **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB
+  and Databricks set it.
+- **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
+  columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
+  ClickHouse's own batch inserter reads it as rows per batch instead.
 - **IntBool**: Whether the database uses integers (0/1) for boolean values.
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
   time. SQLite sets it; nothing else does.
+- **IsRowsAffectedUnsupported** and **CountSubmittedRows**: see [Rows affected](#rows-affected).
+- **TxSupport**: see [Transactions and writes](#transactions-and-writes).
 - **StableRead**: Set when a plain read of a table can return its rows in a
   different order each time, as with parallel or shared scans. `sq diff --data`
   pairs the rows of keyless tables by position, so it needs a repeatable order.
@@ -347,7 +457,182 @@ SQL drivers must return a properly configured `dialect.Dialect` from the
 
 See the
 [dialect comparison table](./ARCHITECTURE.md#dialect-comparison-table) in
-ARCHITECTURE.md for all eight drivers side by side.
+ARCHITECTURE.md for all nine drivers side by side.
+
+#### Transactions and writes
+
+`DBWriter` ([`libsq/dbwriter.go`](../libsq/dbwriter.go)) does sq's own writes: `--insert` and
+cross-source copies. How it writes depends on `Dialect.TxSupport`:
+
+| `TxSupport`     | Meaning                                     | Drivers                                             |
+| --------------- | ------------------------------------------- | --------------------------------------------------- |
+| `TxFull` (zero) | Real `database/sql` transactions            | Postgres, MySQL, SQL Server, Oracle, SQLite, DuckDB |
+| `TxNoOp`        | The client fakes them: writes aren't atomic | ClickHouse, rqlite                                  |
+| `TxNone`        | `BeginTx` fails                             | Databricks                                          |
+
+With `TxFull`, `DBWriter` writes in a transaction, and rolls it back on failure. Otherwise it
+writes through one connection, never claims a rollback, and a failure returns a
+`libsq.PartialWriteError` that says how many rows were written. A client whose `BeginTx` is a
+silent no-op, as clickhouse-go's and gorqlite's are, must set `TxNoOp`, or a failed write would
+be reported as rolled back when it wasn't.
+
+Without real transactions, what a failed batch wrote depends on the error. A driver can implement
+`driver.ExecErrClassifierProvider`, whose `ExecErrClassifier` sorts an error into
+`ExecErrRejected` (the server ran the statement and wrote nothing), `ExecErrUnconfirmed` (the
+outcome is unknown) or `ExecErrLocal` (it failed before it was sent). Answer `ExecErrRejected`
+only when nothing can have been written, and `ExecErrUnconfirmed` when unsure: Databricks answers
+rejected only for a Delta table. Without a classifier, `DefaultExecErrClassifier` counts every
+failure after submission as unconfirmed. The create-table hook also uses the classifier, to say
+whether a failed `CREATE TABLE` may still have created the table (`driver.ExecErrClassifierFor`).
+A driver with its own batch inserter reports an unconfirmed batch through
+`BatchInsert.WithUnconfirmed`, as ClickHouse does.
+
+A server that caps the combined size of a statement's parameters, whatever their count, needs
+`driver.BatchByteLimiter`: `MaxBatchParamBytes` gives the budget and `ParamSize` each value's
+size, and `DefaultNewBatchInsert` splits batches to stay under it. A single row over the budget
+fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
+
+#### Rows affected
+
+- **The sentinel**: `dialect.RowsAffectedUnsupported` (-1) means the count is unknown.
+  `Truncate`, `CopyTable` and the `PrepareUpdateStmt` execer may return it, and the CLI prints no
+  count for it.
+- **`IsRowsAffectedUnsupported`**: set when the client's `RowsAffected` is unreliable, so that
+  `sq sql` reports a 0 as unknown. Only ClickHouse sets it.
+- **`CountSubmittedRows`**: set when the client reports a missing count as 0, so that
+  `DefaultNewBatchInsert` counts the rows of each successful batch instead of trusting the count.
+  Only Databricks sets it.
+- **Stale or zero counts**: rqlite reports SQLite's `changes()`, which is stale after a statement
+  that isn't DML, so its driver reports 0 for a statement with no `INSERT`, `UPDATE`, `DELETE` or
+  `REPLACE` ([#1592](https://github.com/neilotoole/sq/issues/1592),
+  [#1661](https://github.com/neilotoole/sq/issues/1661)). Databricks reports 0 for DDL, CTAS and
+  `TRUNCATE`.
+
+#### Inserting values
+
+- **NULLs**: `driver.DefaultInsertMungeFunc` replaces a nil value with the column type's zero
+  value when the column is NOT NULL, and also when its nullability is unknown, since it reads
+  only the nullable flag. A driver whose client never reports nullability needs its own munge
+  func, as Databricks has, or NULLs become zeros.
+- **Scan types**: sq allocates each scan destination from the column's `ScanType`
+  (`record.Meta.NewScanRow`). If the client reports a non-null type, such as `string`, for a
+  nullable column, scanning a NULL fails, so report nullable scan types where nullability is
+  unknown.
+- **Column name case**: when the source's column names differ in case from the destination's, as
+  with Oracle's uppercase names, `driver.ResolveTableColumnsFold` matches them ignoring case.
+  Postgres and ClickHouse use it in `TableColumnTypes`, and Databricks in its write path.
+
+#### Metadata
+
+The compiler can't tell when a `metadata.Source` field is left unset, and several have been:
+ClickHouse once left `Catalog` unset ([#555](https://github.com/neilotoole/sq/issues/555)), and
+DuckDB and rqlite still leave `DBProperties` out of source metadata. Fill every field the engine
+can report: `Name`, `FQName`, `Schema`, `Catalog`, `DBProduct`, `DBVersion`, `DBSemver`, `User`,
+`Size`, `DBProperties`, and the tables. Leave `Size` nil when the engine can't report it: nil
+means "not reported", distinct from 0.
+
+Some `SQLDriver` methods have contracts that only their doc comments, in
+[`libsq/driver/driver.go`](../libsq/driver/driver.go), and the shared tests enforce:
+
+- `ListCatalogs` returns the current catalog first, then the rest sorted.
+- `DBSemver` returns a canonical, `v`-prefixed semver, such as `v8.0.36`, distinct from
+  `DBVersion`. `driver.OpeningPing`, which every SQL driver calls from `Open`, runs it as the
+  opening ping and caches the result.
+- `DBProperties` returns a map whose values may be nested.
+
+For tables sq creates, honor `schema.Table.PKColName`, and handle `tablefq.T`'s empty `Catalog`
+or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
+[#1029](https://github.com/neilotoole/sq/issues/1029)).
+
+#### Secret placeholders
+
+At `sq add`, `ValidateSource` may receive a location that still holds `${...}` secret
+references, such as `${env:PGPASS}`, or that is one whole reference, such as `${keyring:...}`
+from `sq add --store keyring`. Find references with `secret.ExtractRefs` rather than looking for
+`${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
+ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
+Databricks does, deferring a whole-location reference to connect time. Otherwise
+`sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). sq
+resolves references when it opens the source (`driver.ResolveSourceSecrets`), so a driver
+needn't.
+
+#### Optional hooks
+
+These are optional, and only some drivers need them:
+
+- **`driver.ConnParamDetector`**: `sq add` asks the server for connection parameters
+  ([#769](https://github.com/neilotoole/sq/issues/769)). rqlite implements it.
+- **`errz.WithHuman`**: gives an error a one-line message that the CLI shows instead of the full
+  error chain ([#772](https://github.com/neilotoole/sq/issues/772)). rqlite uses it.
+- **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver ls`), and `IsEmbeddedSQL`
+  for SQLite and DuckDB.
+- **`Renderer.FunctionResultKinds`**, with the `hints` argument of `SQLDriver.RecordMeta`: pins
+  the result kind of an SLQ function whose SQL type the engine reports loosely
+  ([#844](https://github.com/neilotoole/sq/issues/844),
+  [#848](https://github.com/neilotoole/sq/issues/848)). SQLite, rqlite, DuckDB and Oracle use
+  them.
+- **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value or a LIKE pattern.
+  The default doubles single quotes. An engine that reads a backslash in a string literal as an
+  escape needs its own: Databricks has one.
+
+#### SLQ rendering
+
+A driver's renderer ([`libsq/ast/render`](../libsq/ast/render)) often needs overrides for:
+
+- `LIKE` and its `ESCAPE` clause;
+- function names;
+- the result kinds of `sum` and `avg`, which sq harmonizes across engines (see the
+  [query docs](https://sq.io/docs/query/#aggregate-functions));
+- `schema()` and `catalog()`.
+
+Add the driver's expected SQL to the query tests in `libsq/query_*_test.go` (see
+[Shared test suites](#shared-test-suites)).
+
+#### Library logging
+
+A Go client may log on its own. `sq` sets `slog.SetDefault`, which also captures the standard
+library's `log` package. A client with its own logger, such as zerolog, must be routed through a
+process-level target, not through the provider's logger: [`testh`](../testh) registers a new
+provider for each test, and the client's logger is usually a package global. Databricks routes
+databricks-sql-go's zerolog this way, in `drivers/databricks/logging.go`, and forwards only fixed
+fields, never the client's message text.
+
+#### Database-specific quirks
+
+Document any database-specific behaviors that affect driver implementation:
+
+- **Transaction support**: Some databases (e.g., ClickHouse, Databricks) don't support
+  traditional ACID transactions. See [Transactions and writes](#transactions-and-writes).
+- **DDL requirements**: ClickHouse's MergeTree engine requires an `ORDER BY`
+  clause, and nullable columns cannot be used in the sorting key.
+- **Update syntax**: Some databases use non-standard UPDATE syntax (e.g.,
+  ClickHouse uses `ALTER TABLE ... UPDATE`).
+- **Schema vs catalog**: Terminology varies between databases. Document how
+  your driver maps "catalog" and "schema" concepts.
+
+#### Nullable column handling
+
+When creating tables, be aware of how nullable columns interact with other
+database features. For example, ClickHouse's MergeTree engine doesn't allow a nullable column in
+`ORDER BY`, so its `buildCreateTableStmtName`, in `drivers/clickhouse/render.go`:
+
+1. Takes the primary key column from `tblDef.PKColName`, if a column of that name exists.
+2. Wraps each other column that isn't NOT NULL in `Nullable(T)`. The primary key column is never
+   nullable.
+3. Orders by the primary key column if there is one, else by the first NOT NULL column, else by
+   `tuple()`.
+
+#### Hosted engines
+
+A hosted engine, such as Databricks, has no docker image, so its tests need a different setup:
+
+- **A fixture**: [`dbxfixture`](../drivers/databricks/dbxfixture) builds Sakila in the service,
+  in a throwaway catalog for each test run, and the test handle resolves its location at run time.
+  Local runs can pin a catalog instead. See [SAKILA.md](./SAKILA.md#databricks).
+- **Its own workflow**: [`db-databricks.yml`](../.github/workflows/db-databricks.yml) runs the
+  shared suites on its own schedule, from the weekly scheduled run and as a release gate, and
+  `db-pr.yml` leaves it out of its matrix selection. See [CI.md](./CI.md#databricks).
+- **Latency**: each statement takes 0.2 to 2 seconds, so test counts and batch sizes matter.
 
 ### Non-SQL drivers
 

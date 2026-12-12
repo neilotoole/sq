@@ -1180,8 +1180,8 @@ decimal on the engines whose native return type would otherwise differ (issues
 
 ### Adding a New SQL Database Driver
 
-This guide walks the [`oracle`](../drivers/oracle) driver, which is a good reference because it is
-the most recently added SQL driver and has to work around more engine quirks than most. Read it
+This guide walks the [`oracle`](../drivers/oracle) driver, which is a good reference because it
+has to work around more engine quirks than most. Read it
 alongside the source; every excerpt below is real code, so when the two disagree, the source wins.
 
 For the full list of artifacts a new driver must ship (not just code), see the
