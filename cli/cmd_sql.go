@@ -120,7 +120,7 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	err := determineSources(ctx, ru, true, validationMode)
+	err := determineSources(ctx, ru, true, validationMode, nil)
 	if err != nil {
 		return err
 	}

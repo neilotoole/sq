@@ -107,6 +107,16 @@ type Config struct {
 
 	// Cases is the driver's case table.
 	Cases []Case
+
+	// DefaultRoundTrip, if true, checks that each Defaulted column's
+	// default_value is DDL-ready, as #1365's spec (D18) promises: after the
+	// other checks, Run creates one more table, declaring each Defaulted
+	// column as its type with DEFAULT followed by the default_value the
+	// column reports, and requires each to report the same default_value
+	// again, on both inspect paths. Generated and Identity columns aren't
+	// redeclared. False means the check doesn't run, for a driver whose
+	// default_value isn't DDL-ready yet.
+	DefaultRoundTrip bool
 }
 
 // foldName returns cfg.FoldName, or the identity function if it's nil.
@@ -137,7 +147,10 @@ func wantChecks(cfg Config, cols []Column) []string {
 // over all columns together. An Identity column gets a table of its own, and
 // the same checks in a subtest named after its case. Run's ddl subtest then
 // creates the tables again from the generated DDL's literals and checks
-// their values too: see the package doc's Generated DDL section.
+// their values too: see the package doc's Generated DDL section. If
+// cfg.DefaultRoundTrip is set, its default_roundtrip subtest then declares
+// each Defaulted column again with the default_value it reports: see
+// Config.DefaultRoundTrip.
 //
 // Run skips when cfg.Handle isn't configured, and under -short when it's an
 // external database. Embedded sources (SQLite, DuckDB) always run. It
@@ -204,6 +217,12 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 	t.Run("ddl", func(t *testing.T) {
 		checkDDLLoads(t, th, src, cfg, fold, serverVer)
 	})
+
+	if cfg.DefaultRoundTrip {
+		t.Run("default_roundtrip", func(t *testing.T) {
+			checkDefaultRoundTrip(t, th, src, cfg, serverVer, tbl, mainCols)
+		})
+	}
 }
 
 // checkTable runs the checks on table tbl of cols, each in a subtest: the

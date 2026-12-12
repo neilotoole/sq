@@ -180,6 +180,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#698]: `sq add` without `--handle` failed with `unable to suggest a handle` for a location whose
   password is a `${...}` placeholder, such as `postgres://alice:${env:PGPASS}@localhost/sakila`. It
   now suggests a handle, as it does for a literal password.
+- [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error, such
+  as `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so
+  `sq` now rejects the flag with an error that names the source, such as
+  `@csv: driver {csv} does not support --src.schema`. For a query or `sq sql`, when data is
+  piped on stdin and `--src` isn't given, `--src.schema` now applies to `@stdin`, the active source,
+  so a query can use it on a SQLite or DuckDB database piped in. Before, it applied to the
+  configured active source, or failed if there was none. And when a query doesn't read the active
+  source, as in `sq --src.schema=acme '@other.orders'`, the flag now applies to the source the
+  query reads. Before, it applied to the active source, and the query silently read the other
+  source's default schema. If such a query reads more than one source, the flag is rejected
+  as ambiguous.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
@@ -506,6 +517,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1773]: With [`download.cache`](https://sq.io/docs/config#downloadcache) off, a query of a
   remote source failed with `calculate file checksum`, unless the ingest cache was off too. `sq`
   now downloads and ingests the source again each time it's used, without the ingest cache.
+- [#1781]: When a remote source had no cached download, `sq` accepted the server's response
+  whatever its HTTP status. A `404` page, for example, was cached and ingested as the source's
+  data: a query returned the page as data, or failed with an unrelated error, such as a CSV parse
+  error. Such a download now fails, naming the source, as in
+  `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
+  response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
+  response other than `200` that an earlier version cached is no longer used.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -2482,8 +2500,10 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
+[#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1795]: https://github.com/neilotoole/sq/pull/1795
+[#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb

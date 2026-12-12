@@ -621,6 +621,29 @@ func getActiveSourceViaFlag(cmd *cobra.Command, _ []string) (*source.Source, err
 	return src, nil
 }
 
+// getSchemaTargetViaQuery returns the source that --src.schema applies to for
+// a query command: the --src source, or, for an SLQ query in args, the source
+// that querySources.schemaTarget picks. For sq sql, or if args don't hold a
+// complete SLQ query, it returns the same as getActiveSourceViaFlag. This
+// function is intended for use with activeSchemaCompleter.activeSourceFunc.
+func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source, error) {
+	active, err := getActiveSourceViaFlag(cmd, args)
+	if err != nil || cmdFlagChanged(cmd, flag.ActiveSrc) || cmd.Name() == "sql" || len(args) == 0 {
+		return active, err
+	}
+
+	slq, err := buildSLQ(args)
+	if err != nil {
+		return active, nil //nolint:nilerr // The query is incomplete.
+	}
+	qs, err := newQuerySources(slq)
+	if err != nil || qs.joinWithoutTable {
+		return active, nil //nolint:nilerr // The query is incomplete or invalid.
+	}
+
+	return qs.schemaTarget(getRun(cmd).Config.Collection, active)
+}
+
 // getActiveSourceViaArgs returns the active source, either from the
 // config or from the handle in the first cmd arg. This function is intended
 // for use with activeSchemaCompleter.activeSourceFunc.

@@ -194,6 +194,7 @@ projects   apollo
 
 Not every driver can switch catalog this way. See the
 [driver comparison](/docs/drivers#schema-and-catalog) for which ones can.
+Document sources, such as CSV or Excel, don't accept `--src.schema` at all.
 
 ## Reference
 
