@@ -1,5 +1,5 @@
 ---
-title: Inspect
+title: Inspect Guide
 description: Inspect source or table metadata
 lead: ""
 draft: false

@@ -28,9 +28,14 @@
 			{{ if ne .Params.card_list false -}}
 			<div class="card-list">
 				{{ $currentSection := .CurrentSection }}
-				{{ range where .Site.RegularPages.ByTitle "Section" .Section }}
+				{{- /* The cards are the section's regular pages, plus any section page that opts in
+				  with docs_navigation: true (as /docs/inspect does), like the prev/next chain. */}}
+				{{ $cardPages := where .Site.RegularPages "Section" .Section }}
+				{{ $sectionPages := where (where site.Pages "Kind" "section") "Params.docs_navigation" true }}
+				{{ $cardPages = ($cardPages | union (where $sectionPages "Section" .Section)).ByTitle }}
+				{{ range $cardPages }}
 					{{/* Command pages are indexed by /docs/cmd (layout cmd-index), not card lists. */}}
-					{{ if and (in (.RelPermalink | string) $currentSection.RelPermalink) (not (in (.RelPermalink | string) "/docs/cmd/")) }}
+					{{ if and (in (.RelPermalink | string) $currentSection.RelPermalink) (ne .RelPermalink $currentSection.RelPermalink) (not (in (.RelPermalink | string) "/docs/cmd/")) }}
 						<div class="card my-3">
 							<div class="card-body">
                 <a class="stretched-link" href="{{ .RelPermalink }}">{{ .Params.title | title }} &rarr;</a>
