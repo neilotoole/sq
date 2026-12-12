@@ -100,8 +100,8 @@ type SubqueryCols struct {
 	// The key is "tbl.col" for a table-qualified selector, and ".col" for an
 	// unqualified one. An empty value means that the subquery has more than
 	// one column the selector could refer to. Cols is nil if the subquery
-	// selects all the columns of a single table: then ".tbl.col" refers to
-	// the subquery's column "col".
+	// selects all the columns of a table, or of a join (see SelectsJoin):
+	// then ".tbl.col" refers to the subquery's column "col".
 	Cols map[string]string
 
 	// Aliases maps a name of the outer query's result columns, as a selector
@@ -174,8 +174,11 @@ type SubqueryCols struct {
 	BySource bool
 
 	// Joined is true if the outer query joins other tables to the subquery.
-	// Then an unqualified selector that isn't a subquery column may be a
-	// joined table's column, and is left as it is.
+	// Then an unqualified selector of a subquery column renders with Alias,
+	// if the subquery's columns are known: a joined table could have a
+	// column of that name. One that isn't a subquery column is left as it
+	// is: it names an alias of the outer query's projection, since a column
+	// of a joined table names its table.
 	Joined bool
 
 	// Qualify, if true, qualifies an unqualified column selector with Alias.
@@ -629,9 +632,12 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 		if ok {
 			sc := rc.SubqueryCols
 			// A selector without a table, in a query that joins a table to a
-			// subquery, is the subquery's column, whether or not the joined
-			// table has one of that name.
-			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || sc.Joined {
+			// subquery whose columns are known, is the subquery's column,
+			// whether or not the joined table has one of that name. Where
+			// they aren't known, the only such selector names an alias of
+			// the query's projection, as the window of "rownum():rn" does
+			// for an order_by on rn.
+			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) {
 				return d.Enquote(sc.Alias) + "." + d.Enquote(name), nil
 			}
 			return d.Enquote(name), nil

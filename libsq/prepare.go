@@ -356,14 +356,18 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 		}
 		if clause == clauseOrderBy {
 			_, isTblCol := col.(*ast.TblColSelectorNode)
+			_, isCol := col.(*ast.ColSelectorNode)
 			switch {
 			case isInner:
 				return enquote(alias), true, nil
-			case isTblCol && col.Alias() == "" && len(r.qm.Joins) > 0:
+			case (isTblCol || isCol && r.sc != nil) && col.Alias() == "" && len(r.qm.Joins) > 0:
 				// The column of a joined table, selected without an alias,
 				// as in ".payment.customer_id": another of the tables could
 				// have a column of that name, and SQLite then takes the
-				// name to be ambiguous. The ORDER BY names the table.
+				// name to be ambiguous. The ORDER BY names the table. So it
+				// does for a subquery's column that's selected without its
+				// table, in a join to the subquery: the SELECT names the
+				// subquery for it.
 			case !r.collides(ref.result) && r.sc == nil:
 				return "", false, nil
 			case !r.collides(ref.result):

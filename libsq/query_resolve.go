@@ -182,10 +182,13 @@ func (r *resolver) loneInputCol(name string) (inputCol, bool) {
 	}
 }
 
-// inputsKnown returns true if every column that the query reads is known: it
-// reads from a subquery whose columns are known, and joins no table.
+// inputsKnown returns true if every column that a selector without a table
+// can name is known: the query reads from a subquery whose columns are known,
+// or it joins a table to a subquery. In such a join, a column of the joined
+// table names its table, and a name that isn't known to be a column of the
+// subquery is an alias of the projection: see planChunk.checkJoin.
 func (r *resolver) inputsKnown() bool {
-	return r.sc != nil && r.sc.Cols != nil && len(r.qm.Joins) == 0
+	return r.sc != nil && (r.sc.Cols != nil || len(r.qm.Joins) > 0)
 }
 
 // resultNamed returns the index of the result column whose name, as written,
