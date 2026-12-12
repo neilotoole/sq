@@ -1132,10 +1132,13 @@ known to select it. A column of the joined table names its table (`planChunk.che
 column of a join such as `join(.film_actor, .actor_id)` is the exception: it's a column of both. In
 an `order_by`, a `group_by` or a `having`, the name can also be an alias of the chunk's projection,
 and it's an error if it could be more than one of a column of the subquery, an alias, and a column
-that a selector names with its table (`planChunk.joinNames`). So is an `order_by` name that the
+that a selector names with its table (`planChunk.joinNames`). A `group_by` name is never an
+aggregate's alias: a query can't group by an aggregate. So is an `order_by` name that the
 projection after it gives to another column (`planChunk.shadowedOrderSel`), and a name in a `where`
-that reads the chunk's projection as a subquery, if it's also a column of the subquery that the
-chunk reads (`planChunk.checkJoinReader`). A selector that's a column of the subquery renders with
+that reads the chunk's projection as a subquery, if it's a column of the subquery that the chunk
+reads, and the projection gives that name to another column (`planChunk.checkJoinReader`). A
+column that the projection selects with the subquery's table, where the subquery kept the table's
+column under that name, is the same column. A selector that's a column of the subquery renders with
 the subquery's alias, so that the database doesn't find the name in the joined table too. Such a
 chunk also needs a projection if a later chunk reads it: a subquery that selects every column of a
 join can hold two columns of one name.
@@ -1163,7 +1166,9 @@ and `.actor | 1000-.actor_id:k, rownum() | order_by(.k)` numbers its rows over
 `ORDER BY (1000-"actor_id")`. If two result columns' names differ only in case, a clause that
 names one of them renders its expression: SQLite, for one, would match either name. An `ORDER BY`
 also names the table of a joined table's column that the projection selects without an alias, as
-in `.payment.customer_id`: SQLite takes the name alone to be ambiguous. A result
+in `.payment.customer_id`: SQLite takes the name alone to be ambiguous. For a subquery's column
+that a join to the subquery selects without its table, the `ORDER BY` names the subquery, in an
+inner `SELECT` too. A result
 column that's a constant, such as `1:g`, is the exception: an integer in `ORDER BY` or `GROUP BY`
 is a result column's position. Sorting on a constant doesn't order the rows, so an `ORDER BY` or a
 window leaves that term out. Nor does grouping by a constant split the rows, so the `GROUP BY` of
@@ -1209,8 +1214,11 @@ projection after a row range that would qualify it otherwise, and replace the pr
 A projection that can't share a row range's `SELECT` replaces the projections that stand between
 it and the range, as columns that directly follow other columns always have, and is then planned
 as it is without them (`planChunk.replacedBy`, `planChunk.dropProjectionsAfterRange`). One that
-aggregates, numbers the rows, or refers to an alias of the projection before it reads that
-projection's rows instead.
+aggregates, numbers the rows, or refers to an alias that the projection before it gives reads that
+projection's rows instead. A later projection replaces the two only if it refers to none of the
+aliases that the first of them gives (`planChunk.replacesAll`). In a `SELECT` that joins, the name
+of a column that a projection selects with its table, as in `.actor.first_name`, isn't such an
+alias: a `.first_name` after it replaces it, as it does without the row range.
 Likewise, an `order_by` that follows a projection can sort on a name that only that projection
 gives its meaning (`planChunk.projBinds`): an alias, or a column that the projection selects with
 its table, where the subquery could hold another column under that name. A later projection can't

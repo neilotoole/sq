@@ -68,7 +68,8 @@ type planChunk struct {
 
 	// projOwnAliases holds those of projAliases that the projection itself
 	// gives: every one but the name of a column that it selects with its
-	// table, without an alias, in a SELECT that joins. See replacedBy.
+	// table, without an alias, in a SELECT that joins. A projection that
+	// reads one of them reads the projection's rows: see replacedBy.
 	projOwnAliases map[string][]string
 
 	// projCols holds the columns that the chunk's most recent projection
@@ -115,6 +116,13 @@ type planChunk struct {
 	// chunk's input its columns: see projSelf. It's nil if the chunk reads a
 	// table's columns.
 	inputSelf map[string]bool
+
+	// chainAliases holds the aliases, as projOwnAliases does, of the chunk's
+	// earlier projections whose rows a later projection of the chunk reads:
+	// that one doesn't replace them. Nor does a projection after it that
+	// refers to one of these aliases, though it replaces the chunk's most
+	// recent projection. See planQuery.
+	chainAliases map[string][]string
 
 	// projSeg is the segment of the chunk's most recent projection, or nil.
 	projSeg *ast.SegmentNode
@@ -523,30 +531,47 @@ func (c *planChunk) readsProjAlias(seg *ast.SegmentNode) bool {
 // other columns always have: the query is then planned as it is without that
 // projection. See planQuery and dropProjectionsAfterRange. One that
 // aggregates, or numbers the rows, reads the rows of the projection before
-// it instead, as it always has. So does one that refers to an alias of that
-// projection.
+// it instead, as it always has. So does one that refers to an alias that the
+// projection gives.
 //
 // In a SELECT that joins, the name of a column that the projection selects
-// with its table counts as its alias (see renames), so that
+// with its table, without an alias, isn't such an alias, although the
+// projection's rows hold the column under that name (see renames). In
 //
 //	join(.film_actor, .actor_id) | .[0:3] | .actor.first_name | .first_name
 //
-// reads the actor's first_name. A projection that refers to no other alias,
-// and that reads a column which that projection doesn't select, as
-//
-//	join(.film_actor, .actor_id) | .[0:3] | .actor.first_name | .film_id, .first_name
-//
-// does, can't read its rows. It replaces the projection, as it would without
-// the row range.
+// the second projection replaces the first, and reads the join's first_name,
+// as it does without the row range. If more than one of the join's tables
+// has a column of the name, the database rejects the name as ambiguous, with
+// or without the row range.
 func (c *planChunk) replacedBy(seg *ast.SegmentNode) bool {
-	switch {
-	case readsManyRows(seg):
-		return false
-	case !c.readsProjAlias(seg):
-		return true
-	default:
-		return !refersToAny(seg, c.projOwnAliases) && !c.keeps(seg)
+	return !readsManyRows(seg) && (!c.has[segProject] || !refersToAny(seg, c.projOwnAliases))
+}
+
+// replacesAll returns true if the projection seg replaces each of c's
+// projections that it follows, with no other segment between them. It
+// replaces the most recent one (see replacedBy), and then the one before
+// that, and so on. A projection that a later one of c reads isn't replaced
+// with that one, if seg refers to an alias that it gives: in
+//
+//	.[2:5] | .actor_id:k | .k:v | .v | .v
+//
+// the last projection reads the v of the second, as the third does.
+func (c *planChunk) replacesAll(seg *ast.SegmentNode) bool {
+	return c.replacedBy(seg) && !refersToAny(seg, c.chainAliases)
+}
+
+// chain records that the projection which is about to join c reads the rows
+// of c's most recent projection: see chainAliases.
+func (c *planChunk) chain() {
+	// c.beforeRange can hold a copy of c, which shares its maps.
+	aliases := make(map[string][]string, len(c.chainAliases)+len(c.projOwnAliases))
+	for _, m := range []map[string][]string{c.chainAliases, c.projOwnAliases} {
+		for key, names := range m {
+			aliases[key] = append(slices.Clone(aliases[key]), names...)
+		}
 	}
+	c.chainAliases = aliases
 }
 
 // onlyProjections returns true if c holds projections, and no other segment.
@@ -884,7 +909,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		case segJoin, segWhere, segUnique, segOrderBy, segRange:
 		}
 
-		for kind == segProject && len(chunks) > 1 && cur.onlyProjections() && cur.replacedBy(seg) {
+		for kind == segProject && len(chunks) > 1 && cur.onlyProjections() && cur.replacesAll(seg) {
 			// The projection replaces the ones that it directly follows,
 			// which are all that cur holds: it's placed as it is without
 			// them, in the chunk before cur if it can share that one's
@@ -896,13 +921,16 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		if !cur.accepts(seg, kind) || (kind == segJoin && cur.joinReadsOrdered(projectionAfterJoin(segs, i))) {
 			// A projection that replaces the ones after cur's row range is
 			// placed as it is without them.
-			replaces := kind == segProject && cur.replacedBy(seg) && cur.dropProjectionsAfterRange()
+			replaces := kind == segProject && cur.replacesAll(seg) && cur.dropProjectionsAfterRange()
 			if !replaces || !cur.accepts(seg, kind) {
 				cur = newPlanChunk(chunks)
 				chunks = append(chunks, cur)
 			}
 		}
 
+		if kind == segProject && cur.has[segProject] && !cur.replacedBy(seg) {
+			cur.chain()
+		}
 		cur.add(seg, kind)
 		if kind == segProject {
 			projChunk = len(chunks) - 1
@@ -981,7 +1009,7 @@ func (c *planChunk) checkJoin(readers []*ast.SegmentNode) error {
 
 	for _, seg := range c.segs {
 		kind := classifySegment(seg)
-		if err := c.checkJoinCols(seg, kind == segOrderBy || kind == segGroup); err != nil {
+		if err := c.checkJoinCols(seg, kind == segOrderBy || kind == segGroup, false); err != nil {
 			return err
 		}
 	}
@@ -1017,7 +1045,7 @@ func (c *planChunk) narrowedAfterProjection() bool {
 func (c *planChunk) checkJoinReader(where *ast.SegmentNode) error {
 	return ast.NewWalker(where).AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
 		sel := n.(*ast.ColSelectorNode)
-		_, aliased, qualified := c.joinNames(sel.ColName())
+		_, aliased, qualified := c.joinNames(sel.ColName(), false, true)
 		if c.inputNames[strings.ToLower(sel.ColName())] && (aliased || qualified) {
 			return errz.Errorf("invalid query: column {%s} is ambiguous, in a join after unique or a row range",
 				sel.Text())
@@ -1058,8 +1086,11 @@ func (c *planChunk) shadowedOrderSel(seg *ast.SegmentNode) *ast.ColSelectorNode 
 // checkJoinCols implements checkJoin for the column selectors in node. If
 // byAlias is true, a selector can name an alias of c's projection: a
 // function's arguments read the rows' columns, so a selector in them can't.
-func (c *planChunk) checkJoinCols(node ast.Node, byAlias bool) error {
+// If groupKey is true, node is in a group_by: see joinNames.
+func (c *planChunk) checkJoinCols(node ast.Node, byAlias, groupKey bool) error {
 	switch node := node.(type) {
+	case *ast.GroupByNode:
+		groupKey = true
 	case *ast.JoinNode:
 		if pred := node.Predicate(); pred != nil && len(pred.Children()) == 1 {
 			if _, ok := pred.Children()[0].(*ast.ColSelectorNode); ok {
@@ -1070,11 +1101,11 @@ func (c *planChunk) checkJoinCols(node ast.Node, byAlias bool) error {
 	case *ast.FuncNode:
 		byAlias = false
 	case *ast.ColSelectorNode:
-		return c.checkJoinCol(node, byAlias)
+		return c.checkJoinCol(node, byAlias, groupKey)
 	}
 
 	for _, child := range node.Children() {
-		if err := c.checkJoinCols(child, byAlias); err != nil {
+		if err := c.checkJoinCols(child, byAlias, groupKey); err != nil {
 			return err
 		}
 	}
@@ -1082,12 +1113,12 @@ func (c *planChunk) checkJoinCols(node ast.Node, byAlias bool) error {
 }
 
 // checkJoinCol implements checkJoin for sel, a selector without a table.
-func (c *planChunk) checkJoinCol(sel *ast.ColSelectorNode, byAlias bool) error {
+func (c *planChunk) checkJoinCol(sel *ast.ColSelectorNode, byAlias, groupKey bool) error {
 	name := sel.ColName()
 	if byAlias {
 		// What the name could be: a column of the subquery, an alias of a
 		// projection, or a column that a selector names with its table.
-		isAlias, aliased, qualified := c.joinNames(name)
+		isAlias, aliased, qualified := c.joinNames(name, groupKey, false)
 		inSubquery := c.inputNames[strings.ToLower(name)]
 		switch {
 		case inSubquery && (aliased || qualified), aliased && qualified:
@@ -1117,7 +1148,14 @@ func (c *planChunk) checkJoinCol(sel *ast.ColSelectorNode, byAlias bool) error {
 //   - qualified is true if a selector of a projection, group_by or having in
 //     c names a column of that name with its table, in any case, as in
 //     ".customer.store_id".
-func (c *planChunk) joinNames(name string) (isAlias, aliased, qualified bool) {
+//
+// If groupKey is true, the name is a group_by's: it's never the alias of an
+// aggregate, which can't be a group key. If reader is true, the name is one
+// of a segment that reads c's result columns: a selector that names another
+// table than the ones that c joins, for a column that the subquery holds
+// under its own name, selects the subquery's column of that name, so the
+// result column is that column, and the selector doesn't count.
+func (c *planChunk) joinNames(name string, groupKey, reader bool) (isAlias, aliased, qualified bool) {
 	for _, seg := range c.segs {
 		kind := classifySegment(seg)
 		if kind != segProject && kind != segGroup {
@@ -1125,7 +1163,11 @@ func (c *planChunk) joinNames(name string) (isAlias, aliased, qualified bool) {
 		}
 
 		_ = ast.NewWalker(seg).AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
-			qualified = qualified || strings.EqualFold(n.(*ast.TblColSelectorNode).ColName(), name)
+			sel := n.(*ast.TblColSelectorNode)
+			if reader && sel.ColName() == name && c.inputSelf[name] && !c.joinsTable(sel.TblName()) {
+				return nil
+			}
+			qualified = qualified || strings.EqualFold(sel.ColName(), name)
 			return nil
 		}).Walk()
 		if kind != segProject {
@@ -1134,7 +1176,7 @@ func (c *planChunk) joinNames(name string) (isAlias, aliased, qualified bool) {
 
 		for _, child := range seg.Children() {
 			col, ok := child.(ast.ResultColumn)
-			if !ok || col.Alias() == "" {
+			if !ok || col.Alias() == "" || (groupKey && aggregates(col)) {
 				continue
 			}
 
@@ -1146,6 +1188,18 @@ func (c *planChunk) joinNames(name string) (isAlias, aliased, qualified bool) {
 		}
 	}
 	return isAlias, aliased, qualified
+}
+
+// joinsTable returns true if a join in c joins a table of the name tbl, or
+// under that alias, in any case.
+func (c *planChunk) joinsTable(tbl string) bool {
+	return slices.ContainsFunc(c.segs, func(seg *ast.SegmentNode) bool {
+		if classifySegment(seg) != segJoin {
+			return false
+		}
+		join, ok := seg.Children()[0].(*ast.JoinNode)
+		return ok && join.Table() != nil && strings.EqualFold(join.Table().TblAliasOrName().Table, tbl)
+	})
 }
 
 // alignGroupBy returns segs with each group_by that groups the aggregate

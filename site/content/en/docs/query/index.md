@@ -1091,8 +1091,9 @@ PENELOPE    19
 
 In an `order_by`, a `group_by` or a `having`, a name without a table can also be an
 [alias](#column-aliases) of the join's columns. A name that could be more than one column
-is an error, as it is in a `where` that follows the join's columns. Here, `customer_id`
-could be the payments' column or the customer's:
+is an error. So is a name in a `where` that follows the join's columns, if the rows before
+the join have a column of that name and the join's columns give the name to another
+column. Here, `customer_id` could be the payments' column or the customer's:
 
 ```shell
 $ sq '.payment | .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.customer_id, max(.amount):m | group_by(.customer_id)'
