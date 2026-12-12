@@ -411,6 +411,17 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 				w.endFailure(ctx, ctx.Err())
 				return
 
+			case err := <-w.bi.ErrCh:
+				// As on the tx path: the batch inserter stops before its
+				// RecordCh is closed only if an insert fails or ctx is done,
+				// and the source query may never produce the next record
+				// (gh1841).
+				if err == nil {
+					err = errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
+				}
+				w.failNoTx(ctx, err)
+				return
+
 			case rec := <-w.recordCh:
 				if rec == nil {
 					// recordCh is closed. That alone doesn't mean success:
@@ -420,7 +431,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 				}
 
 				if err := w.doInsert(ctx, rec); err != nil {
-					w.endFailure(ctx, err)
+					w.failNoTx(ctx, err)
 					return
 				}
 			}
@@ -459,6 +470,17 @@ func (w *DBWriter) endSuccess(ctx context.Context) {
 	lg.FromContext(ctx).Debug("Insert success",
 		lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
 	w.releaseConn(ctx)
+}
+
+// failNoTx ends a write on the no-transaction path that failed with err, as
+// endFailure does, and then cancels the source query that feeds w via the
+// cancelFn passed to Open, as fail does on the tx path (gh1841). endFailure
+// sends the error on errCh before the cancel.
+func (w *DBWriter) failNoTx(ctx context.Context, err error) {
+	w.endFailure(ctx, err)
+	if w.cancelFn != nil {
+		w.cancelFn()
+	}
 }
 
 // endFailure ends a failed write on the no-transaction path. It stops the
