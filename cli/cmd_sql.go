@@ -114,7 +114,7 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		validationMode = driver.ModeReadOnlyExplicit
 	}
 
-	err := determineSources(ctx, ru, true, validationMode)
+	err := determineSources(ctx, ru, true, validationMode, nil)
 	if err != nil {
 		return err
 	}

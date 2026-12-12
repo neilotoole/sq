@@ -78,4 +78,5 @@ The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query
 the schema and catalog of the source the query runs against.
 
 A document source is ingested into an internal SQLite database, so `schema()` and `catalog()`
-report that database's values, as in the table above.
+report that database's values, as in the table above. A document source has no schemas of its own,
+so `--src.schema` is rejected for it.

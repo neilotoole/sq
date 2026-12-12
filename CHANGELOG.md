@@ -159,6 +159,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error, such
+  as `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so
+  `sq` now rejects the flag with an error that names the source, such as
+  `@csv: driver {csv} does not support --src.schema`. For a query or `sq sql`, when data is
+  piped on stdin and `--src` isn't given, `--src.schema` now applies to `@stdin`, the active source,
+  so a query can use it on a SQLite or DuckDB database piped in. Before, it applied to the
+  configured active source, or failed if there was none. And when a query doesn't read the active
+  source, as in `sq --src.schema=acme '@other.orders'`, the flag now applies to the source the
+  query reads. Before, it applied to the active source, and the query silently read the other
+  source's default schema. If such a query reads more than one source, the flag is rejected
+  as ambiguous.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
@@ -2470,6 +2481,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1795]: https://github.com/neilotoole/sq/pull/1795
+[#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
