@@ -140,3 +140,154 @@ func TestWriteExprFragment(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderNullComparison verifies that == null and != null render as IS NULL
+// and IS NOT NULL wherever they occur in an expression, including before ||,
+// and that only the null literal, not a function of it, gets that rewrite.
+// With null on the left, the operands are swapped, since SQL accepts IS NULL
+// only after its operand.
+func TestRenderNullComparison(t *testing.T) {
+	testCases := []struct {
+		in   string
+		want string
+	}{
+		{in: `.a == null`, want: `WHERE "a" IS NULL`},
+		{in: `.a != null`, want: `WHERE "a" IS NOT NULL`},
+		{in: `.a == null || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.a != null || .b == 1`, want: `WHERE "a" IS NOT NULL OR "b" = 1`},
+		{in: `.b == 1 || .a == null`, want: `WHERE "b" = 1 OR "a" IS NULL`},
+		{in: `.a == (null)`, want: `WHERE "a" IS NULL`},
+		{in: `.a == ((null)) || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.a == _abs(null)`, want: `WHERE "a" = abs(NULL)`},
+		{in: `.a != _abs(null) || .b == 1`, want: `WHERE "a" != abs(NULL) OR "b" = 1`},
+		{in: `.a == (.b)`, want: `WHERE "a" = ("b")`},
+		{in: `null == .a`, want: `WHERE "a" IS NULL`},
+		{in: `null != .a`, want: `WHERE "a" IS NOT NULL`},
+		{in: `(null) == .a || .b == 1`, want: `WHERE "a" IS NULL OR "b" = 1`},
+		{in: `.b == 1 || null != .a`, want: `WHERE "b" = 1 OR "a" IS NOT NULL`},
+		{in: `(null == .a)`, want: `WHERE ("a" IS NULL)`},
+		{in: `null == .a + 1`, want: `WHERE "a"+1 IS NULL`},
+		{in: `null == _abs(.a)`, want: `WHERE abs("a") IS NULL`},
+		{in: `_abs(null) == .a`, want: `WHERE abs(NULL) = "a"`},
+		{in: `null == null`, want: `WHERE NULL IS NULL`},
+		{in: `null < .a`, want: `WHERE NULL < "a"`},
+		{in: `null == - -1`, want: `WHERE -(-1) IS NULL`},
+		{in: `null == .a - -1`, want: `WHERE "a"- -1 IS NULL`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			rc := &Context{
+				Renderer: NewDefaultRenderer(),
+				Dialect:  dialect.Dialect{Enquote: stringz.DoubleQuote, Ops: dialect.DefaultOps()},
+			}
+
+			parsed, err := ast.Parse(lgt.New(t), `@q.t | where(`+tc.in+`)`)
+			require.NoError(t, err)
+			wheres := ast.FindNodes[*ast.WhereNode](parsed)
+			require.Len(t, wheres, 1)
+
+			got, err := rc.Renderer.Where(rc, wheres[0])
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestRenderComparisonChain verifies that a comparison whose operand is
+// itself a comparison renders that operand in parentheses, so the SQL keeps
+// the AST's grouping. Databases disagree on how a flat chain such as
+// a = 1 < 2 groups, and some reject it. See #1659.
+func TestRenderComparisonChain(t *testing.T) {
+	testRenderWhere(t, []renderWhereCase{
+		{in: `.a == 1 < 2`, want: `WHERE "a" = (1 < 2)`},
+		{in: `.a < 5 == true`, want: `WHERE ("a" < 5) = true`},
+		{in: `.a == .b == .c`, want: `WHERE ("a" = "b") = "c"`},
+		{in: `.a != .b <= .c`, want: `WHERE "a" != ("b" <= "c")`},
+		{in: `.a >= .b > .c`, want: `WHERE ("a" >= "b") > "c"`},
+		{in: `true == (null) < 1`, want: `WHERE true = (NULL < 1)`},
+		{in: `null == .a == 1`, want: `WHERE ("a" IS NULL) = 1`},
+		{in: `.a == null != true`, want: `WHERE ("a" IS NULL) != true`},
+		{in: `null != (.a == 1)`, want: `WHERE ("a" = 1) IS NOT NULL`},
+		{in: `.a == (.b < 1)`, want: `WHERE "a" = ("b" < 1)`},
+		{in: `.a == 1 && .b < 2 || .c > 3`, want: `WHERE "a" = 1 AND "b" < 2 OR "c" > 3`},
+		{in: `.a + 1 == 2 * .b`, want: `WHERE "a"+1 = 2*"b"`},
+		{in: `_abs(.a == 1) == .b`, want: `WHERE abs("a" = 1) = "b"`},
+	})
+}
+
+// TestRenderBitwiseOperand verifies that an arithmetic or bitwise operand of
+// a bitwise operator, and a bitwise operand of a comparison, render in
+// parentheses, so the SQL keeps the AST's grouping. MySQL and MariaDB bind
+// << tighter than &, and SQL Server puts & at the level of +, so flat SQL
+// groups differently there.
+func TestRenderBitwiseOperand(t *testing.T) {
+	testRenderWhere(t, []renderWhereCase{
+		{in: `.a & 6 << 1 == 8`, want: `WHERE (("a" & 6) << 1) = 8`},
+		{in: `.a << 1 & 6 == 2`, want: `WHERE (("a" << 1) & 6) = 2`},
+		{in: `.a & 1 + 2 == 1`, want: `WHERE ("a" & (1+2)) = 1`},
+		{in: `.a + 1 & 2 == 2`, want: `WHERE (("a"+1) & 2) = 2`},
+		{in: `.a * 2 >> 1 == .a`, want: `WHERE (("a"*2) >> 1) = "a"`},
+		{in: `.a & 4 == 4`, want: `WHERE ("a" & 4) = 4`},
+		{in: `4 == .a & 4`, want: `WHERE 4 = ("a" & 4)`},
+		{in: `.a & 4 == 4 && .b << 1 > 2`, want: `WHERE ("a" & 4) = 4 AND ("b" << 1) > 2`},
+		{in: `.a & (6 << 1) == 4`, want: `WHERE ("a" & (6 << 1)) = 4`},
+		{in: `(.a & 4) == 4`, want: `WHERE ("a" & 4) = 4`},
+		{in: `-.a & 1 == 1`, want: `WHERE (-"a" & 1) = 1`},
+		{in: `.a + 1 * 2 == 3`, want: `WHERE "a"+1*2 = 3`},
+		{in: `_abs(.a & 1) == 1`, want: `WHERE abs("a" & 1) = 1`},
+		{in: `.a << 1 + 1 == 4`, want: `WHERE ("a" << (1+1)) = 4`},
+	})
+}
+
+// TestRenderSignedOperand verifies that an operand of *, / or % that starts
+// with a sign renders in parentheses. SQL Server binds a sign looser than *,
+// / and %, so it reads a % -100*10 as a % -(100*10), and -a*2 as -(a*2).
+func TestRenderSignedOperand(t *testing.T) {
+	testRenderWhere(t, []renderWhereCase{
+		{in: `.a % -100 * 10 == 50`, want: `WHERE "a" % (-100)*10 = 50`},
+		{in: `-100 / -100 * 10 == .a`, want: `WHERE (-100)/(-100)*10 = "a"`},
+		{in: `.a * -.b / 3 == 0`, want: `WHERE "a"*(-"b")/3 = 0`},
+		{in: `.a / +.b == 1`, want: `WHERE "a"/(+"b") = 1`},
+		{in: `.a / (-2) == 1`, want: `WHERE "a"/(-2) = 1`},
+		{in: `-.a * 2 == 4`, want: `WHERE (-"a")*2 = 4`},
+		{in: `+.a / 2 == 4`, want: `WHERE (+"a")/2 = 4`},
+		{in: `-.a % 3 == 1`, want: `WHERE (-"a") % 3 = 1`},
+		{in: `-.a * 2 * 3 == 6`, want: `WHERE (-"a")*2*3 = 6`},
+		{in: `(-.a) * 2 == 4`, want: `WHERE (-"a")*2 = 4`},
+		{in: `-_abs(.a) * 2 == 4`, want: `WHERE (-abs("a"))*2 = 4`},
+		{in: `- -.a * 2 == 4`, want: `WHERE (-(-"a"))*2 = 4`},
+		{in: `.a - -1 == 2`, want: `WHERE "a"- -1 = 2`},
+		{in: `.a + -1 * 2 == 0`, want: `WHERE "a"+(-1)*2 = 0`},
+		{in: `-.a + 1 == 0`, want: `WHERE -"a"+1 = 0`},
+		{in: `.a == -1`, want: `WHERE "a" = -1`},
+	})
+}
+
+type renderWhereCase struct {
+	in   string
+	want string
+}
+
+// testRenderWhere renders each case's input as the expression of a where
+// clause and checks the rendered WHERE clause.
+func testRenderWhere(t *testing.T, testCases []renderWhereCase) {
+	t.Helper()
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			rc := &Context{
+				Renderer: NewDefaultRenderer(),
+				Dialect:  dialect.Dialect{Enquote: stringz.DoubleQuote, Ops: dialect.DefaultOps()},
+			}
+
+			parsed, err := ast.Parse(lgt.New(t), `@q.t | where(`+tc.in+`)`)
+			require.NoError(t, err)
+			wheres := ast.FindNodes[*ast.WhereNode](parsed)
+			require.Len(t, wheres, 1)
+
+			got, err := rc.Renderer.Where(rc, wheres[0])
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

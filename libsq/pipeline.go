@@ -3,7 +3,10 @@ package libsq
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -107,7 +110,7 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 }
 
 // execute executes the pipeline, writing results to recw.
-func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
+func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error) {
 	log := lg.FromContext(ctx)
 	log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
 
@@ -123,7 +126,44 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 	}
 
 	var conn sqlz.DB
-	if len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0 {
+	switch {
+	case len(p.qc.TxStmts) > 0:
+		// The TxStmts, any PreExecStmts and PostExecStmts, and the query all
+		// run in one transaction, which is rolled back when execute returns
+		// (see rollbackQueryTx). If ctx is canceled, such as when sq diff
+		// stops early, database/sql rolls the transaction back itself.
+		db, err := p.targetGrip.DB(ctx)
+		if err != nil {
+			return errw(err)
+		}
+
+		// sq doesn't make the transaction read-only, even for a read-only
+		// command such as sq diff: a query that runs outside a transaction
+		// can lock rows, as a view defined with SELECT ... FOR SHARE does,
+		// or call a function that writes, such as nextval, and a read-only
+		// transaction would reject that. The rollback undoes what a
+		// transaction can undo, including a write that the query makes, such
+		// as an audit row inserted by a function that a view calls, which
+		// outside a transaction would be kept. It doesn't undo everything: a
+		// sequence that nextval advanced stays advanced, as it would outside
+		// a transaction. A server default, such as Postgres's
+		// default_transaction_read_only, can still make the transaction
+		// read-only.
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return errw(err)
+		}
+		defer func() { rollbackQueryTx(log, tx, retErr) }()
+
+		// The caller chose the TxStmts, not the user, so an error says which
+		// statement failed, as the error of ExecSQL does.
+		for _, stmt := range slices.Concat(p.qc.TxStmts, p.qc.PreExecStmts) {
+			if _, err = tx.ExecContext(ctx, stmt); err != nil {
+				return errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", p.targetGrip.Source().Handle, stmt)
+			}
+		}
+		conn = tx
+	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0:
 		// If there's pre/post exec work to do, we need to
 		// obtain a connection from the pool. We are responsible
 		// for closing these resources.
@@ -133,10 +173,12 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 		}
 		defer lg.WarnIfCloseError(log, lgm.CloseDB, db)
 
-		if conn, err = db.Conn(ctx); err != nil {
+		var sqlConn *sql.Conn
+		if sqlConn, err = db.Conn(ctx); err != nil {
 			return errw(err)
 		}
-		defer lg.WarnIfCloseError(log, lgm.CloseConn, conn.(*sql.Conn))
+		conn = sqlConn
+		defer func() { closeQueryConn(log, sqlConn, retErr) }()
 
 		for _, stmt := range p.qc.PreExecStmts {
 			if _, err = conn.ExecContext(ctx, stmt); err != nil {
@@ -166,6 +208,31 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 	}
 
 	return nil
+}
+
+// closeQueryConn closes conn, the connection that QuerySQL ran on, unless
+// queryErr contains a *RowsLeakedError. Then the query's rows were left open
+// on conn, and conn.Close would block forever, so conn isn't closed.
+func closeQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
+	if errz.Has[*RowsLeakedError](queryErr) {
+		log.Warn("Not closing connection: query left rows open")
+		return
+	}
+	lg.WarnIfCloseError(log, lgm.CloseConn, conn)
+}
+
+// rollbackQueryTx rolls back tx, the transaction that QuerySQL ran in, unless
+// queryErr contains a *RowsLeakedError. Then the query's rows were left open
+// on tx's connection, and tx.Rollback would block forever, so tx isn't rolled
+// back.
+func rollbackQueryTx(log *slog.Logger, tx *sql.Tx, queryErr error) {
+	if errz.Has[*RowsLeakedError](queryErr) {
+		log.Warn("Not rolling back transaction: query left rows open")
+		return
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		log.Warn("Failed to roll back transaction", lga.Err, err)
+	}
 }
 
 // executeTasks executes any tasks in pipeline.tasks.

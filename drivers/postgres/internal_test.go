@@ -16,6 +16,7 @@ import (
 var (
 	GetTableColumnNames   = getTableColumnNames
 	IsErrRelationNotExist = isErrRelationNotExist
+	StableReadSetting     = stableReadSetting
 )
 
 func TestPlaceholders(t *testing.T) {
@@ -116,7 +117,7 @@ func TestIsErrTableNotFound(t *testing.T) {
 	t.Parallel()
 
 	require.True(t, isErrTableNotFound(errw(&pgconn.PgError{Code: errCodeRelationNotExist})))
-	require.True(t, isErrTableNotFound(driver.NewNotExistError(errz.Errorf("table {%s} not found", "tbl"))))
+	require.True(t, isErrTableNotFound(driver.NewNotExistError(errz.Errorf("table {%s} not found", "tbl"), "tbl")))
 
 	require.False(t, isErrTableNotFound(nil))
 	// A raw 42P01 that has NOT passed through errw is not matched: every db

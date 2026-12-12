@@ -32,6 +32,166 @@
     "result": "ok"
   },
   {
+    "query": ".a != .b <= .c",
+    "result": "ok"
+  },
+  {
+    "query": ".a != _abs(null) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null",
+    "result": "ok"
+  },
+  {
+    "query": ".a != null || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a % -100 * 10 == 50",
+    "result": "ok"
+  },
+  {
+    "query": ".a & (6 << 1) == 4",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 1 + 2 == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 4 == 4",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 4 == 4 && .b << 1 > 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a & 6 << 1 == 8",
+    "result": "ok"
+  },
+  {
+    "query": ".a * -.b / 3 == 0",
+    "result": "ok"
+  },
+  {
+    "query": ".a * 2 >> 1 == .a",
+    "result": "ok"
+  },
+  {
+    "query": ".a + -1 * 2 == 0",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 & 2 == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 * 2 == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 == 2 * .b",
+    "result": "ok"
+  },
+  {
+    "query": ".a + 1 || .b < 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a - -1 == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a / (-2) == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a / +.b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a < 5 == true",
+    "result": "ok"
+  },
+  {
+    "query": ".a << 1 & 6 == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a << 1 + 1 == 4",
+    "result": "ok"
+  },
+  {
+    "query": ".a == ((null)) || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (.b < 1)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (.b)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == (null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == -1",
+    "result": "ok"
+  },
+  {
+    "query": ".a == .b == .c",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 && .b < 2 || .c > 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 && .b == 2 || .c == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 < 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 || .b == 2",
+    "result": "ok"
+  },
+  {
+    "query": ".a == 1 || .b == 2 && .c == 3",
+    "result": "ok"
+  },
+  {
+    "query": ".a == _abs(null)",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null != true",
+    "result": "ok"
+  },
+  {
+    "query": ".a == null || .b == 1",
+    "result": "ok"
+  },
+  {
+    "query": ".a >= .b > .c",
+    "result": "ok"
+  },
+  {
+    "query": ".a || .b || .c",
+    "result": "ok"
+  },
+  {
     "query": ".a#x",
     "result": "line 1, col 3: unexpected '#'"
   },
@@ -516,6 +676,14 @@
     "result": "ok"
   },
   {
+    "query": ".b == 1 || .a == null",
+    "result": "ok"
+  },
+  {
+    "query": ".b == 1 || null != .a",
+    "result": "ok"
+  },
+  {
     "query": ".data",
     "result": "ok"
   },
@@ -956,6 +1124,10 @@
     "result": "ok"
   },
   {
+    "query": "@mydb1 | .user | where(.uid == 1 || .uid > 100 && .username != null) | .uid, .username",
+    "result": "ok"
+  },
+  {
     "query": "@mydb1.user | .uid, .username",
     "result": "ok"
   },
@@ -1074,6 +1246,10 @@
   {
     "query": "@q | .a # note\n.b",
     "result": "line 2, col 1: unexpected whitespace before '.b'"
+  },
+  {
+    "query": "@q | .a )",
+    "result": "line 1, col 9: unexpected ')'"
   },
   {
     "query": "@q | .a .b",
@@ -2120,11 +2296,35 @@
     "result": "{where} requires at least one argument"
   },
   {
+    "query": "@sakila | .actor | where(-(.actor_id - .actor_id + 2) * 1073741824 == -2147483648)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | where(.actor_id != 100)",
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | where(.actor_id % -100 * 10 == 50)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id & 1 + 2 == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id & 6 << 1 == 8)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | where(.actor_id < 100)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id < 5 == .actor_id < 3)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | where(.actor_id << 1 + 1 == 4)",
     "result": "ok"
   },
   {
@@ -2648,6 +2848,30 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .rental | where(.return_date != null || .rental_id == 11496)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == (null) || .rental_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(.return_date == null || .rental_id == 1)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(null != .return_date || .rental_id == 11496)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(null == .return_date == true)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .rental | where(null == .return_date)",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .store | cross_join(.address)",
     "result": "ok"
   },
@@ -3022,6 +3246,14 @@
   {
     "query": "@x | .abcd: \"a\tb\"",
     "result": "line 1, col 13: unexpected whitespace before '\"a\tb\"'"
+  },
+  {
+    "query": "@x | .abcd: \"a\rb\nc\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\rb\nc\"'"
+  },
+  {
+    "query": "@x | .abcd: \"a\rb\"",
+    "result": "line 1, col 13: unexpected whitespace before '\"a\rb\"'"
   },
   {
     "query": "@x | .a )",

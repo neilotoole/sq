@@ -3,6 +3,7 @@ package diff_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -26,20 +27,23 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestExecTableDiff_OneSideListingFails verifies a table diff when fetching
-// one source's table names fails, and the other's succeeds. The failure on one
-// side must not discard what the other side's table names say: a listed table
-// that can't be read is still an error. And on the side whose table names are
+// TestExecTableDiff_OneSideListingFails verifies a table diff when fetching one
+// source's table names fails, and the other's succeeds. The failure on one side
+// must not discard what the other side's table names say: a listed table that
+// can't be read is still an error. And on the side whose table names are
 // unknown, a table that isn't found can't be told apart from a listed table
 // that can't be read, so the error from fetching the table names is reported,
-// rather than diffing the table as empty. A table that is found on that side
-// is diffed as usual, and so is a table that is confirmed absent on the other
-// side. See #1563.
+// rather than diffing the table as empty. That doesn't apply to a missing table
+// whose not-found error names it, as SQLite's does: it's diffed as empty
+// without the table names (#1568). DuckDB's doesn't name the table, so there
+// the error from fetching the table names is reported. A table that is found on
+// that side is diffed as usual, and so is a table that is confirmed absent on
+// the other side. See #1563.
 //
-// The left source has a SQLite view, broken, whose underlying table was
-// dropped, and a table t with one row. The right source has an empty table,
-// empty, and a table t with two other rows, so t differs in data and in row
-// count.
+// The left source has a view, broken, whose underlying table was dropped (on
+// SQLite only), and a table t with one row. The right source has an empty
+// table, empty, and a table t with two other rows, so t differs in data and in
+// row count.
 func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 	const (
 		handleA = "@onelist_a"
@@ -55,6 +59,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 		reversed  bool
 		wantErr   string // empty means no error, and differences found
 		wantDiffs bool
+		duck      bool // DuckDB sources instead of SQLite
 	}{
 		{
 			name:    "data_other_side_fails",
@@ -78,7 +83,7 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			name:    "data_same_side_fails_absent",
 			modes:   diff.Modes{Data: true},
 			failFor: handleA, tbl1: "nope", tbl2: "t",
-			wantErr: "listing the tables of @onelist_a failed: injected failure",
+			wantDiffs: true,
 		},
 		{
 			name:    "data_other_side_fails_absent",
@@ -108,13 +113,25 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 			name:    "schema_same_side_fails_absent",
 			modes:   diff.Modes{Schema: true, RowCount: true},
 			failFor: handleA, tbl1: "nope", tbl2: "t",
-			wantErr: "listing the tables of @onelist_a failed: injected failure",
+			wantDiffs: true,
 		},
 		{
 			name:    "schema_other_side_fails_absent",
 			modes:   diff.Modes{Schema: true, RowCount: true},
 			failFor: handleB, tbl1: "nope", tbl2: "t",
 			wantDiffs: true,
+		},
+		{
+			name:    "data_same_side_fails_absent_duckdb",
+			modes:   diff.Modes{Data: true},
+			failFor: handleA, tbl1: "nope", tbl2: "t", duck: true,
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
+		},
+		{
+			name:    "schema_same_side_fails_absent_duckdb",
+			modes:   diff.Modes{Schema: true, RowCount: true},
+			failFor: handleA, tbl1: "nope", tbl2: "t", duck: true,
+			wantErr: "listing the tables of @onelist_a failed: injected failure",
 		},
 		{
 			name:    "schema_same_side_fails_found",
@@ -135,19 +152,37 @@ func TestExecTableDiff_OneSideListingFails(t *testing.T) {
 					Type:     drivertype.SQLite,
 					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
 				}
+				if tc.duck {
+					// Create the file with its own connection, closed before
+					// the diff opens it: DuckDB refuses a second connection
+					// to the same file with a different configuration.
+					path := filepath.Join(dir, strings.TrimPrefix(handle, "@")+".duckdb")
+					db, err := sql.Open("duckdb", path)
+					require.NoError(t, err)
+					for _, stmt := range stmts {
+						_, err = db.ExecContext(th.Context, stmt)
+						require.NoError(t, err)
+					}
+					require.NoError(t, db.Close())
+					src.Type = drivertype.DuckDB
+					src.Location = "duckdb://" + path
+					return src
+				}
 				for _, stmt := range stmts {
 					th.ExecSQL(src, stmt)
 				}
 				return src
 			}
 
-			srcA := newSrc(handleA,
-				"CREATE TABLE gone (v INTEGER)",
-				"CREATE VIEW broken AS SELECT * FROM gone",
-				"DROP TABLE gone",
-				"CREATE TABLE t (v INTEGER)",
-				"INSERT INTO t VALUES (1)",
-			)
+			stmtsA := []string{"CREATE TABLE t (v INTEGER)", "INSERT INTO t VALUES (1)"}
+			if !tc.duck {
+				stmtsA = append([]string{
+					"CREATE TABLE gone (v INTEGER)",
+					"CREATE VIEW broken AS SELECT * FROM gone",
+					"DROP TABLE gone",
+				}, stmtsA...)
+			}
+			srcA := newSrc(handleA, stmtsA...)
 			srcB := newSrc(handleB,
 				"CREATE TABLE empty (v INTEGER)",
 				"CREATE TABLE t (v INTEGER)",
@@ -346,4 +381,97 @@ func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
 	require.Contains(t, err.Error(), "integer overflow")
 	require.NotContains(t, err.Error(), "listing the tables")
 	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+}
+
+// TestExecTableDiff_StopQueryErrorNotDelayed verifies that with --stop, a data
+// query error that the diff is certain to report is reported at once, rather
+// than once the diff has read the other side up to it. Here the left table is
+// missing, so its query waits for the left source's table names, which stall.
+// The right query fails on a row that the diff must read before it could stop:
+// the first row, which fails to scan, so that the query fails before it
+// returns any results, or the second row, which overflows, with --stop 1. See
+// #1602.
+func TestExecTableDiff_StopQueryErrorNotDelayed(t *testing.T) {
+	const stall = 10 * time.Second
+
+	testCases := []struct {
+		name    string
+		right   []string
+		wantErr string
+	}{
+		{
+			name:    "first_row",
+			right:   []string{"CREATE TABLE v (x INTEGER)", "INSERT INTO v VALUES ('bad')"},
+			wantErr: `"bad"`,
+		},
+		{
+			name: "second_row",
+			right: []string{
+				"CREATE TABLE t (v INTEGER)",
+				"INSERT INTO t VALUES (1), (2)",
+				"CREATE VIEW v AS SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
+			},
+			wantErr: "integer overflow",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tu.TempDir(t)
+			th := testh.New(t)
+
+			newSrc := func(handle string, stmts ...string) *source.Source {
+				src := &source.Source{
+					Handle:   handle,
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+				}
+				for _, stmt := range stmts {
+					th.ExecSQL(src, stmt)
+				}
+				return src
+			}
+			srcA := newSrc("@stall_a", "CREATE TABLE keep (v INTEGER)")
+			srcB := newSrc("@stall_b", tc.right...)
+
+			ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+			defer cancel()
+
+			ru := th.Run()
+			require.NoError(t, cli.FinishRunInit(ctx, ru))
+			require.NoError(t, ru.Config.Collection.Add(srcA))
+			require.NoError(t, ru.Config.Collection.Add(srcB))
+			ru.Out = &bytes.Buffer{}
+
+			pr := output.NewPrinting()
+			cfg := &diff.Config{
+				Run:         ru,
+				Modes:       &diff.Modes{Data: true},
+				StopAfter:   1,
+				Printing:    pr,
+				Colors:      diffdoc.NewColors(),
+				Concurrency: 1,
+			}
+			cfg.RecordHunkWriter = diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, cfg.Lines)
+
+			diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
+				if handle == srcA.Handle {
+					select {
+					case <-ctx.Done():
+						return nil, errz.Err(context.Cause(ctx))
+					case <-time.After(stall):
+					}
+				}
+				return ru.MDCache.TableNames(ctx, handle)
+			})
+
+			start := time.Now()
+			_, err := diff.ExecTableDiff(ctx, cfg, srcA, "v", srcB, "v")
+			elapsed := time.Since(start)
+			require.NoError(t, ctx.Err(), "diff must complete, not block")
+			require.Less(t, elapsed, stall/2, "the diff must not wait for the stalled fetch")
+			require.ErrorContains(t, err, tc.wantErr)
+			require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+		})
+	}
 }

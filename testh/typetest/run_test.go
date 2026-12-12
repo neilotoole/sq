@@ -1,11 +1,15 @@
 package typetest_test
 
 import (
+	"flag"
 	"math"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -65,6 +69,21 @@ var duckCases = []typetest.Case{
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'alfa'")}},
 	},
+	{
+		// Exempt from the rebuild rule, as D7 exempts enums. TestRun_DuckDB's
+		// rule fails on an enum, so the case fails if Run passes it on.
+		Name: "enum",
+		Decl: "ENUM('x', 'y')",
+		Zero: "x",
+		Val:  "y",
+		Want: typetest.Want{
+			BaseType:      typetest.Is("ENUM('x', 'y')"),
+			ColumnType:    typetest.Is("ENUM('x', 'y')"),
+			Kind:          typetest.Is(kind.Text),
+			RebuildExempt: typetest.Is("enum"),
+		},
+		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'y'")}},
+	},
 	// Expression defaults: one that gives a new value each row, and one that
 	// always gives the same value.
 	typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
@@ -95,15 +114,64 @@ func seqIntCase() typetest.Case {
 }
 
 // TestRun_DuckDB runs the harness end to end against an embedded source, so
-// that it's proven without an external database.
+// that it's proven without an external database. Its rebuild rule returns
+// base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
+// counts its calls: Run must pass the rule on, and rebuild every column on
+// both inspect paths, except the exempt enum, on which the rule fails.
+// Test_diffColumns tests that a failing rule is reported.
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
+
+	// The rule is called once per column on each inspect path, except for
+	// an exempt column. duckCases has no version-gated cases, so the version
+	// doesn't change the columns.
+	cols, err := typetest.Resolve(duckCases, "v99.0.0")
+	require.NoError(t, err)
+	var wantRebuilds int64
+	for _, col := range cols {
+		if col.RebuildExempt == "" {
+			wantRebuilds += 2
+		}
+	}
+	var rebuilds atomic.Int64
+	t.Cleanup(func() {
+		// Cleanup runs after all of Run's subtests. A run that failed or
+		// skipped, or one where some subtests may not run, rebuilds fewer
+		// columns.
+		if t.Failed() || t.Skipped() || subtestsMayNotRun() {
+			return
+		}
+		if got := rebuilds.Load(); got != wantRebuilds {
+			t.Errorf("rebuild rule calls: want %d, one per column not exempt on each of TableMetadata "+
+				"and SourceMetadata, got %d", wantRebuilds, got)
+		}
+	})
 
 	typetest.Run(t, typetest.Config{
 		Handle:    sakila.Duck,
 		RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
 		Cases:     duckCases,
+		Rebuild: func(f typetest.TypeFields) string {
+			rebuilds.Add(1)
+			if strings.HasPrefix(f.BaseType, "ENUM") {
+				return "exempt enum passed to the rule"
+			}
+			return f.BaseType
+		},
 	})
+}
+
+// subtestsMayNotRun reports whether some of a test's subtests may not run:
+// if -run has a pattern for subtests, or -skip is set, either of which can
+// select some subtests but not others, or if -failfast is set, under which
+// a subtest doesn't start once another test has failed. It errs toward true:
+// it doesn't parse the patterns, so it also reports true for some that
+// select every subtest.
+func subtestsMayNotRun() bool {
+	run, skip, failfast := flag.Lookup("test.run"), flag.Lookup("test.skip"), flag.Lookup("test.failfast")
+	return (run != nil && strings.Contains(run.Value.String(), "/")) ||
+		(skip != nil && skip.Value.String() != "") ||
+		(failfast != nil && failfast.Value.String() == "true")
 }
 
 // TestRun_DuckDB_Dump runs the harness in dump mode, so that dumpActual runs

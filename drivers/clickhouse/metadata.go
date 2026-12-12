@@ -3,6 +3,8 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -124,72 +126,112 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	return md, nil
 }
 
-// getTablesMetadata returns metadata for all tables and views in the specified
-// database by querying the system.tables catalog table.
-//
-// For each table/view, it retrieves:
+// tableRow is a row of system.tables, as a metadata scan reads it: the values
+// of tableRowCols.
+type tableRow struct {
+	name         string
+	engine       string
+	sortingKey   string
+	partitionKey string
+	engineFull   string
+	totalRows    sql.NullInt64
+	totalBytes   sql.NullInt64
+}
+
+// tableRowCols is the columns of system.tables that a tableRow holds, in the
+// order of tableRow.dest:
 //   - name: Table name
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
 //   - total_rows: Row count (may be approximate for some engines)
 //   - total_bytes: Storage size in bytes
-//
-// Views (engine "View" or "MaterializedView") are included with TableType set
-// to sqlz.TableTypeView. All other engines are considered tables.
-//
-// If column metadata retrieval fails for a table, a warning is logged and the
-// table is skipped (not included in the result).
-func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
-	const query = `
-		SELECT
-			name,
-			engine,
-			total_rows,
-			total_bytes
-		FROM system.tables
-		WHERE database = ?
-		ORDER BY name
-	`
+//   - sorting_key, partition_key, engine_full: the table's layout (see
+//     buildLayout).
+const tableRowCols = `name, engine, total_rows, total_bytes, sorting_key, partition_key, engine_full`
 
+// dest returns the destinations of a scan of tableRowCols into r.
+func (r *tableRow) dest() []any {
+	return []any{
+		&r.name, &r.engine, &r.totalRows, &r.totalBytes,
+		&r.sortingKey, &r.partitionKey, &r.engineFull,
+	}
+}
+
+// table returns the metadata of the table that r lists in database dbName,
+// with its columns, which it reads from system.columns, and its layout.
+//
+// Views (engine "View" or "MaterializedView") have TableType set to
+// sqlz.TableTypeView. All other engines are considered tables.
+func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metadata.Table, error) {
+	tbl := &metadata.Table{
+		Name:        r.name,
+		FQName:      dbName + "." + r.name,
+		DBTableType: r.engine,
+		TableType:   tableTypeFromEngine(r.engine),
+		RowCount:    r.totalRows.Int64,
+	}
+
+	if r.totalBytes.Valid {
+		bytes := r.totalBytes.Int64
+		tbl.Size = &bytes
+	}
+
+	cols, err := getColumnsMetadata(ctx, db, dbName, r.name)
+	if err != nil {
+		return nil, err
+	}
+	tbl.Columns = cols
+	tbl.Layout = buildLayout(lg.FromContext(ctx), r.name, r.sortingKey, r.partitionKey, r.engineFull, cols)
+	return tbl, nil
+}
+
+// getTablesMetadata returns metadata for all tables and views in the specified
+// database, including their columns, by querying the system.tables and
+// system.columns catalog tables.
+//
+// It reads and closes the rows of system.tables before it reads any table's
+// columns, so that it needs only one connection: with conn.max-open 1, a
+// columns query run while those rows are open would wait forever for a
+// second connection.
+//
+// A table that's dropped during the scan, after the listing read it and
+// before its columns are read, is omitted: see readListedTable.
+func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
+	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? ORDER BY name`
+
+	log := lg.FromContext(ctx)
 	rows, err := db.QueryContext(ctx, query, dbName)
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
-	var tables []*metadata.Table
+	var tblRows []tableRow
 	for rows.Next() {
-		var tblName, engine string
-		var totalRows, totalBytes sql.NullInt64
-
-		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes); err != nil {
+		var row tableRow
+		if err = rows.Scan(row.dest()...); err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
-
-		tblMeta := &metadata.Table{
-			Name:        tblName,
-			FQName:      dbName + "." + tblName,
-			DBTableType: engine,
-			TableType:   tableTypeFromEngine(engine),
-			RowCount:    totalRows.Int64,
-		}
-
-		if totalBytes.Valid {
-			bytes := totalBytes.Int64
-			tblMeta.Size = &bytes
-		}
-
-		// Get column metadata for this table.
-		cols, colErr := getColumnsMetadata(ctx, db, dbName, tblName)
-		if colErr != nil {
-			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tblName)
-		}
-		tblMeta.Columns = cols
-
-		tables = append(tables, tblMeta)
+		tblRows = append(tblRows, row)
 	}
 
-	if err = rows.Err(); err != nil {
+	err = rows.Err()
+	sqlz.CloseRows(log, rows)
+	if err != nil {
 		return nil, errw(err)
+	}
+
+	var tables []*metadata.Table
+	for _, row := range tblRows {
+		tblMeta, ok, tblErr := readListedTable(ctx, db, dbName, row)
+		if tblErr != nil {
+			return nil, errz.Wrapf(tblErr, "get metadata for table %s.%s", dbName, row.name)
+		}
+		if !ok {
+			log.Warn("Table vanished during metadata scan; omitting", lga.Table, row.name)
+			continue
+		}
+
+		tables = append(tables, tblMeta)
 	}
 
 	return tables, nil
@@ -202,7 +244,10 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 //   - dbName: Database name. If empty, uses currentDatabase().
 //   - tblName: Table name to retrieve metadata for.
 //
-// Returns an error if the table does not exist or cannot be queried.
+// Returns an error if the table does not exist or cannot be queried. The error
+// is a driver.NotExistError if the table doesn't exist, including when it's
+// dropped after the lookup found it and before its columns are read: see
+// readListedTable.
 func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (*metadata.Table, error) {
 	// If dbName is empty, use currentDatabase().
 	if dbName == "" {
@@ -212,45 +257,21 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 		}
 	}
 
-	const queryTable = `
-		SELECT
-			name,
-			engine,
-			total_rows,
-			total_bytes
-		FROM system.tables
-		WHERE database = ? AND name = ?
-	`
-
-	var tableName, engine string
-	var totalRows, totalBytes sql.NullInt64
-
-	err := db.QueryRowContext(ctx, queryTable, dbName, tblName).Scan(
-		&tableName, &engine, &totalRows, &totalBytes,
-	)
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	tblMeta := &metadata.Table{
-		Name:        tblName,
-		FQName:      dbName + "." + tblName,
-		DBTableType: engine,
-		TableType:   tableTypeFromEngine(engine),
-		RowCount:    totalRows.Int64,
-	}
-
-	if totalBytes.Valid {
-		bytes := totalBytes.Int64
-		tblMeta.Size = &bytes
-	}
-
-	// Get column metadata.
-	cols, err := getColumnsMetadata(ctx, db, dbName, tblName)
+	row, ok, err := readTableRow(ctx, db, dbName, tblName)
 	if err != nil {
 		return nil, err
 	}
-	tblMeta.Columns = cols
+	if !ok {
+		return nil, errTableNotFound(dbName, tblName)
+	}
+
+	tblMeta, ok, err := readListedTable(ctx, db, dbName, row)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errTableNotFound(dbName, tblName)
+	}
 
 	// Enrich with view definition or check constraints.
 	if tblMeta.TableType == sqlz.TableTypeView {
@@ -270,7 +291,82 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 	return tblMeta, nil
 }
 
-// getColumnsMetadata returns metadata for all columns in a table by querying
+// errTableNotFound returns the driver.NotExistError for table tblName, which
+// system.tables doesn't list in database dbName.
+func errTableNotFound(dbName, tblName string) error {
+	return driver.NewNotExistError(
+		errz.Errorf("table {%s} not found in database {%s}", tblName, dbName), tblName,
+	)
+}
+
+// readTableRow returns the row of system.tables for table tblName of database
+// dbName. It reports ok false, and no error, if there's none. The lookup
+// matches the name exactly, as ClickHouse resolves it.
+func readTableRow(ctx context.Context, db sqlz.DB, dbName, tblName string,
+) (row tableRow, ok bool, err error) {
+	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? AND name = ?`
+
+	err = db.QueryRowContext(ctx, query, dbName, tblName).Scan(row.dest()...)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return tableRow{}, false, nil
+	case err != nil:
+		return tableRow{}, false, errw(err)
+	}
+	return row, true, nil
+}
+
+// readListedTable returns the metadata of the table that row lists in
+// database dbName, with its columns. It reports ok false, and no error, if
+// system.tables stopped listing the table after row was read, and before its
+// columns were.
+//
+// A metadata scan reads system.tables and system.columns in separate queries,
+// so another session can drop the table between the two. system.columns then
+// has no rows for it, and the scan would return a table with no columns. A
+// table that exists has at least one column, so if readListedTable finds no
+// columns, it reads the table again, once: its row of system.tables, and then
+// its columns.
+//
+//   - If system.tables no longer lists the table, it's gone: it was dropped,
+//     or it was renamed or detached, which take its name out of system.tables
+//     as a drop does.
+//   - Otherwise the table is returned as the second read found it. A table
+//     that was dropped and re-created under the same name, as by DROP TABLE IF
+//     EXISTS followed by CREATE TABLE, has the new table's engine and columns,
+//     rather than the old table's engine and no columns.
+//   - If the second read finds no columns either, the table is returned with
+//     none. A table can be listed and have no rows in system.columns. For
+//     example, system.tables lists a table that the user has any privilege
+//     on, but system.columns lists only the columns that the user has a
+//     privilege on, so a user granted only SHOW TABLES on a table sees the
+//     table and none of its columns.
+//
+// The queries aren't atomic, so the second read narrows the gap, but doesn't
+// close it. A table that's dropped and re-created before its columns are
+// first read is returned with the new table's columns, but with row's engine,
+// row count, size and layout. The second read has the same gap between its
+// two queries: a table that's dropped in it is returned with no columns, and
+// one that's dropped and re-created in it, with the columns of a table newer
+// than its row.
+func readListedTable(ctx context.Context, db sqlz.DB, dbName string, row tableRow,
+) (tbl *metadata.Table, ok bool, err error) {
+	if tbl, err = row.table(ctx, db, dbName); err != nil {
+		return nil, false, err
+	}
+	if len(tbl.Columns) > 0 {
+		return tbl, true, nil
+	}
+
+	if row, ok, err = readTableRow(ctx, db, dbName, row.name); err != nil || !ok {
+		return nil, false, err
+	}
+	if tbl, err = row.table(ctx, db, dbName); err != nil {
+		return nil, false, err
+	}
+	return tbl, true, nil
+}
+
 // getTableColumnNames returns the names of the table's columns in ordinal
 // order, querying system.columns scoped to currentDatabase().
 func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
@@ -298,7 +394,9 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 	return names, nil
 }
 
-// the system.columns catalog table.
+// getColumnsMetadata returns metadata for all columns in a table by querying
+// the system.columns catalog table. It returns no columns, and no error, for
+// a table that doesn't exist.
 //
 // For each column, it retrieves:
 //   - name: Column name
@@ -992,31 +1090,50 @@ func resolveQualifiedColNames(names []string) []string {
 // function converts those slice values to comma-separated string representation
 // before passing them to NewRecordFromScanRow.
 func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
+	// nullableElem[i] is true if column i is an Array whose element type
+	// mentions Nullable, such as Array(Nullable(Int128)) or
+	// Array(SimpleAggregateFunction(any, Nullable(Int128))). Nullable element
+	// types aren't supported (gh545). Most of them scan as a slice of
+	// pointers, which convertArrayToString rejects, but a wide integer scans
+	// as []*big.Int whether or not it's Nullable, so for []*big.Int the column
+	// type decides. That way such a column fails on every row, not just on a
+	// row that happens to hold a NULL. The match is a plain substring test, so
+	// it can also hit a quoted enum label; that's why it applies only to
+	// []*big.Int, which no enum scans as.
+	nullableElem := make([]bool, len(rowMeta))
+	for i, fm := range rowMeta {
+		typ := fm.DatabaseTypeName()
+		if strings.HasPrefix(typ, "Array(") {
+			nullableElem[i] = strings.Contains(typ, "Nullable(")
+		}
+	}
+
+	unsupported := func(i int, val any) error {
+		// The driver can't read this element type yet (gh545). Comparing the
+		// unconverted slice to the original value used to panic (gh1684).
+		return errz.Errorf("column %q: unsupported type %s (scanned as %T)",
+			rowMeta[i].Name(), rowMeta[i].DatabaseTypeName(), val)
+	}
+
 	return func(row []any) (record.Record, error) {
-		// Convert any slice values (from Array columns) to strings.
-		// The row contains pointers (like *any) from the scan operation,
-		// so we need to dereference before checking for slice types.
+		// Convert slice values (from Array columns) to strings. Only Array
+		// columns scan into *any (see recordMetaFromColumnTypes), so a value held
+		// in *any is always an array.
 		for i, val := range row {
-			if val == nil {
+			ptr, isAny := val.(*any)
+			if !isAny || ptr == nil || *ptr == nil {
 				continue
 			}
 
-			// Dereference *any if needed to get the actual value
-			actual := val
-			if ptr, ok := val.(*any); ok && ptr != nil {
-				actual = *ptr
+			if _, wide := (*ptr).([]*big.Int); wide && nullableElem[i] {
+				return nil, unsupported(i, *ptr)
 			}
 
-			// Convert slices to strings
-			converted := convertArrayToString(actual)
-			if converted != actual {
-				// If conversion happened, update the pointer's value
-				if ptr, ok := val.(*any); ok {
-					*ptr = converted
-				} else {
-					row[i] = converted
-				}
+			s, ok := convertArrayToString(*ptr)
+			if !ok {
+				return nil, unsupported(i, *ptr)
 			}
+			*ptr = s
 		}
 		rec, skipped := driver.NewRecordFromScanRow(rowMeta, row, nil)
 		if len(skipped) > 0 {
@@ -1027,93 +1144,106 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 }
 
 // convertArrayToString converts slice values to a comma-separated string
-// representation. If the value is not a slice, it is returned unchanged.
-// This is used to handle ClickHouse Array types which are scanned as Go slices
-// but need to be stored as text in sq's record system.
-func convertArrayToString(val any) any {
+// representation. It reports false if val is not a slice of a supported
+// element type. This is used to handle ClickHouse Array types which are
+// scanned as Go slices but need to be stored as text in sq's record system.
+func convertArrayToString(val any) (string, bool) {
 	switch v := val.(type) {
 	case []string:
-		return strings.Join(v, ",")
+		return strings.Join(v, ","), true
 	case []int:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.Itoa(n)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int8:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(int64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int16:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(int64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int32:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(int64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []int64:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatInt(n, 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint8:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint16:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint32:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(uint64(n), 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []uint64:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatUint(n, 10)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []float32:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatFloat(float64(n), 'f', -1, 32)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []float64:
 		parts := make([]string, len(v))
 		for i, n := range v {
 			parts[i] = strconv.FormatFloat(n, 'f', -1, 64)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
 	case []bool:
 		parts := make([]string, len(v))
 		for i, b := range v {
 			parts[i] = strconv.FormatBool(b)
 		}
-		return strings.Join(parts, ",")
+		return strings.Join(parts, ","), true
+	case []*big.Int:
+		// Int128, Int256, UInt128 and UInt256 elements. The driver also
+		// scans Array(Nullable(Int128)) and the like as []*big.Int, with nil
+		// for NULL. getNewRecordFunc rejects those columns by type; the nil
+		// check is a fallback.
+		parts := make([]string, len(v))
+		for i, n := range v {
+			if n == nil {
+				return "", false
+			}
+			parts[i] = n.String()
+		}
+		return strings.Join(parts, ","), true
 	default:
-		return val
+		return "", false
 	}
 }
 

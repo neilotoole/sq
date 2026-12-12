@@ -62,7 +62,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.buf.WriteString("  </colgroup>\n  <thead>\n    <tr>\n")
 	for _, field := range recMeta {
 		w.buf.WriteString("      <th scope=\"col\">")
-		w.buf.WriteString(field.MungedName())
+		w.buf.WriteString(html.EscapeString(field.MungedName()))
 		w.buf.WriteString("</th>\n")
 	}
 	w.buf.WriteString("    </tr>\n  </thead>\n  <tbody>\n")
@@ -98,9 +98,12 @@ func (w *recordWriter) Close(ctx context.Context) error {
 func (w *recordWriter) writeRecord(rec record.Record) error {
 	w.buf.WriteString("    <tr>\n")
 
-	var s string
 	for i, field := range rec {
 		w.buf.WriteString("      <td>")
+
+		// Declared per field, so that a nil field renders as empty, and not as
+		// the previous field's value.
+		var s string
 
 		switch val := field.(type) {
 		default:

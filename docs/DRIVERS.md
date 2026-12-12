@@ -46,6 +46,11 @@ engines, versions and DSNs are declared in
 [`.github/sakila-db.json`](../.github/sakila-db.json); see
 [SAKILA.md](./SAKILA.md) and [CI.md](./CI.md).
 
+A hosted-only engine, which has no docker image, gets a fixture that builds Sakila in the hosted
+service instead. Databricks is the first: see
+[`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture),
+[SAKILA.md](./SAKILA.md#databricks) and [CI.md](./CI.md#databricks).
+
 **Getting started:** Examine an existing driver implementation as a reference.
 
 For client/server SQL drivers, [`postgres`](../drivers/postgres) or
@@ -80,6 +85,8 @@ documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
 4. **sq.io docs**: new page
    `site/content/en/docs/drivers/{driver}.md` (follow an existing driver page;
    link from [`site/content/en/docs/drivers/_index.md`](../site/content/en/docs/drivers/_index.md)).
+   For a SQL driver, also add it to that page's comparison tables: supported versions, and schema
+   and catalog. Cross-driver comparisons belong on that page, not on the individual driver pages.
 5. **End-user agent skill**: required for every new driver:
    - Add `skills/sq/references/{driver}.md` (short CLI-focused summary;
      **canonical detail stays on sq.io**). Copy
@@ -330,6 +337,13 @@ SQL drivers must return a properly configured `dialect.Dialect` from the
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
   time. SQLite sets it; nothing else does.
+- **StableRead**: Set when a plain read of a table can return its rows in a
+  different order each time, as with parallel or shared scans. `sq diff --data`
+  pairs the rows of keyless tables by position, so it needs a repeatable order.
+  PostgreSQL sets `TxStmts`, which turn off `synchronize_seqscans` and parallel
+  scans for the read's transaction, and ClickHouse sets `OrderByColumns`,
+  `Unsortable`, `SortType` and `StoredOrder`. See
+  [#1598](https://github.com/neilotoole/sq/issues/1598).
 
 See the
 [dialect comparison table](./ARCHITECTURE.md#dialect-comparison-table) in

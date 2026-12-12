@@ -10,6 +10,8 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/htmlw"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -43,4 +45,56 @@ func TestRecordWriter(t *testing.T) {
 			require.Equal(t, string(want), buf.String())
 		})
 	}
+}
+
+// TestRecordWriter_EscapeColumnName verifies that column names, which can
+// come from untrusted data such as a CSV header row, are HTML-escaped in the
+// table header, the same as cell values.
+func TestRecordWriter_EscapeColumnName(t *testing.T) {
+	const name = `<b id="x">a&b</b>`
+	const escaped = `&lt;b id=&#34;x&#34;&gt;a&amp;b&lt;/b&gt;`
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: kind.Text}, ""),
+	}
+
+	buf := &bytes.Buffer{}
+	w := htmlw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, []record.Record{{name}}))
+	require.NoError(t, w.Close(ctx))
+
+	got := buf.String()
+	require.NotContains(t, got, name)
+	require.Contains(t, got, `<th scope="col">`+escaped+`</th>`)
+	require.Contains(t, got, `<td>`+escaped+`</td>`)
+}
+
+// TestRecordWriter_NullAfterValue verifies that a NULL cell is rendered
+// empty, and not with the value of the cell before it in the same row.
+func TestRecordWriter_NullAfterValue(t *testing.T) {
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "a", Kind: kind.Text}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "b", Kind: kind.Text}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "c", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "d", Kind: kind.Int}, ""),
+	}
+	recs := []record.Record{{"x", nil, int64(7), nil}}
+
+	buf := &bytes.Buffer{}
+	w := htmlw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, recs))
+	require.NoError(t, w.Close(ctx))
+
+	const wantRow = `    <tr>
+      <td>x</td>
+      <td></td>
+      <td>7</td>
+      <td></td>
+    </tr>
+`
+	require.Contains(t, buf.String(), wantRow)
 }

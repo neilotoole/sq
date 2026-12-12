@@ -1,0 +1,104 @@
+---
+title: Inspect database properties output
+linkTitle: DB props output
+description: The fields of sq inspect --dbprops output
+lead: ""
+draft: false
+images: []
+weight: 1040
+toc: true
+url: /docs/inspect/dbprops
+---
+
+[`sq inspect @source --dbprops`](/docs/inspect#database-properties) prints the properties of a
+source's database, such as its settings. This page describes that output.
+
+The examples use the `--yaml` format. The `--json` format has the same keys and values.
+
+## Examples
+
+The properties come from the database, so the output looks different for each driver. Here are
+excerpts from three of the [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md)
+databases.
+
+### Postgres
+
+Postgres reports its server settings:
+
+```shell
+$ sq inspect @sakila_pg --dbprops --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+DateStyle: ISO, MDY
+IntervalStyle: postgres
+TimeZone: UTC
+allow_alter_system: true
+allow_in_place_tablespaces: false
+allow_system_table_mods: false
+# ...
+```
+
+Full output: [`dbprops-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/dbprops-sakila_pg.yaml)
+
+### SQLite
+
+SQLite reports its pragmas. Some values are lists:
+
+```shell
+$ sq inspect @sakila_sl3 --dbprops --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+analysis_limit: 0
+application_id: 0
+auto_vacuum: 0
+automatic_index: 1
+# ...
+collation_list:
+- name: RTRIM
+  seq: 0
+- name: NOCASE
+  seq: 1
+- name: BINARY
+  seq: 2
+# ...
+```
+
+Full output: [`dbprops-sakila_sl3.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/dbprops-sakila_sl3.yaml)
+
+### SQL Server
+
+SQL Server reports its configuration options and its server properties together, so names in
+both styles appear:
+
+```shell
+$ sq inspect @sakila_ms --dbprops --yaml
+```
+
+<!-- dprint-ignore -->
+```yaml
+ADR Cleaner Thread Count: 1
+ADR Preallocation Factor: 4
+ADR cleaner retry timeout (min): 15
+# ...
+Collation: SQL_Latin1_General_CP1_CI_AS
+# ...
+Edition: Developer Edition (64-bit)
+# ...
+ProductVersion: 16.0.4325.4
+# ...
+```
+
+Full output: [`dbprops-sakila_ms.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/dbprops-sakila_ms.yaml)
+
+## Output structure
+
+The output is a single map of property names to values, not a list. There are no fixed fields:
+which properties appear, and what they're called, depends on the driver. Values are strings,
+numbers, booleans, lists or null.
+
+The same map appears as the [`db_properties`](/docs/inspect/source#source-db_properties) field of
+`sq inspect @source --verbose`.

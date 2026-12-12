@@ -228,17 +228,33 @@ use **`make site-build`** for a normal production build to `public/`.
 
 Other **package.json** scripts (call with `bun run …`):
 
-| Command                  | Description                                             |
-| ------------------------ | ------------------------------------------------------- |
-| `bun run preview`        | Build and serve locally at http://localhost:1313        |
-| `bun run gen:cmd-help`   | Regenerate command help files in `content/en/docs/cmd/` |
-| `bun run gen:syntax-css` | Regenerate syntax highlighting CSS                      |
+| Command                        | Description                                                    |
+| ------------------------------ | -------------------------------------------------------------- |
+| `bun run preview`              | Build and serve locally at http://localhost:1313               |
+| `bun run gen:cmd-help`         | Regenerate command help files in `content/en/docs/cmd/`        |
+| `bun run gen:inspect-examples` | Regenerate the full `sq inspect` output in `examples/inspect/` |
+| `bun run gen:syntax-css`       | Regenerate syntax highlighting CSS                             |
 
 ### Regenerating Command Documentation
 
 The `gen:cmd-help` script (`./content/en/docs/cmd/generate-cmd-help.sh`) regenerates the `.help.txt`
 files in `content/en/docs/cmd/`. These files contain the help text for each `sq` command and are
-included in the documentation pages.
+included in the documentation pages. It runs the `sq` on `PATH`.
+
+Regenerate them in the same PR as any change to a command's flags, usage or help text.
+
+### Regenerating inspect output examples
+
+The `gen:inspect-examples` script (`./examples/inspect/generate.sh`) regenerates the full
+`sq inspect` output files in `examples/inspect/`, which the `/docs/inspect/*` reference pages link
+to from each YAML example. It needs the sakiladb Postgres, MySQL, SQL Server and ClickHouse
+containers, and runs `sq` from `PATH`, or the binary named by `SQ`.
+
+Regenerate them in the same PR as any change to what `sq inspect` outputs, then update any page
+snippet that no longer matches its file.
+
+Both are also regenerated at each release: see
+[`docs/RELEASING.md`](../docs/RELEASING.md#release-procedure).
 
 ### Link Checking
 

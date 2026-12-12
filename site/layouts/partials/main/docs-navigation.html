@@ -1,7 +1,11 @@
-{{ if or .Prev .Next -}}
+{{- /* The chain is the section's regular pages, plus any section page that opts in with
+  docs_navigation: true in its _index.md, such as /docs/inspect. */ -}}
+{{ $pages := where site.RegularPages "Section" .Section -}}
+{{ $sectionPages := where (where site.Pages "Kind" "section") "Params.docs_navigation" true -}}
+{{ $pages = ($pages | union (where $sectionPages "Section" .Section)).ByWeight -}}
+{{ if or ($pages.Next .) ($pages.Prev .) -}}
 	<div class="docs-navigation d-flex justify-content-between">
 	<!-- https://www.feliciano.tech/blog/custom-sort-hugo-single-pages/ -->
-	{{ $pages := where site.RegularPages "Section" .Section -}}
 	{{ with $pages.Next . -}}
 		<a href="{{ .RelPermalink }}">
 			<div class="card my-1">
