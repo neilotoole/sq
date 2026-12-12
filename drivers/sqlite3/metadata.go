@@ -901,10 +901,19 @@ ORDER BY m.name, p.cid
 	// Populate untyped columns, DDL-derived metadata, outgoing foreign keys,
 	// unique constraints, and indexes per table. Cross-table linking
 	// (FK.Incoming) is handled at the Source level by metadata.LinkForeignKeys.
+	kept = tblMetas[:0]
 	for _, tblMeta := range tblMetas {
 		if err = populateUntypedColumns(ctx, db, tblMeta); err != nil {
-			return nil, err
+			if !isNotExistFor(err, tblMeta.Name) {
+				return nil, err
+			}
+			// The table was dropped by concurrent DDL after it was counted.
+			// Omit it, as for a table that vanishes before its count.
+			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
+				lga.Table, tblMeta.Name)
+			continue
 		}
+		kept = append(kept, tblMeta)
 
 		// The DDL was captured from m.sql during the bulk scan above,
 		// so no additional round-trip is needed here.
@@ -936,7 +945,20 @@ ORDER BY m.name, p.cid
 		}
 	}
 
-	return tblMetas, nil
+	return kept, nil
+}
+
+// isNotExistFor reports whether err is a driver.NotExistError for table
+// tblName itself. A view whose query reads a missing table fails with a
+// NotExistError for that other table, which isn't a vanished tblName. SQLite
+// names that table with its schema, for which the error's Name is empty, so an
+// empty Name never matches, even for a table or view named "".
+//
+// The match is exact: the query names tblName as sqlite_master spells it, and
+// SQLite's error repeats the name as the query spells it.
+func isNotExistFor(err error, tblName string) bool {
+	nfe, ok := errz.As[*driver.NotExistError](err)
+	return ok && nfe.Name != "" && nfe.Name == tblName
 }
 
 // getTblRowCounts returns the number of rows in each table. If a table named
@@ -1251,6 +1273,10 @@ func populateUntypedColumns(ctx context.Context, db sqlz.DB, tblMeta *metadata.T
 // for cols in a single query, returning one entry per column. Empty strings are
 // returned if the table has no rows, as SQLite determines storage class per cell
 // rather than per column.
+//
+// Every type comes from the same row, the first that the query returns. A
+// query per column wouldn't do that: SQLite can answer each from an index on
+// that column, and so type each column from a different row.
 func getTypesOfColumns(ctx context.Context, db sqlz.DB, tblName string, cols []*metadata.Column) ([]string, error) {
 	if len(cols) == 0 {
 		return nil, nil

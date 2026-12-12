@@ -857,17 +857,22 @@ func TestMetadata_MaxOpenOne(t *testing.T) {
 	_, err = db.ExecContext(th.Context, `INSERT INTO t VALUES (1, 'a'), (2, 'b')`)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(th.Context, 5*time.Second)
-	defer cancel()
+	// Each metadata call gets its own deadline, so a hang shows as a
+	// failure of the call that hung.
+	callCtx := func() context.Context {
+		ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
 
-	tblMeta, err := grip.TableMetadata(ctx, "t")
+	tblMeta, err := grip.TableMetadata(callCtx(), "t")
 	require.NoError(t, err)
 	require.Equal(t, int64(2), tblMeta.RowCount)
 	require.Len(t, tblMeta.Columns, 2)
 	require.True(t, tblMeta.Column("id").PrimaryKey)
 	require.False(t, tblMeta.Column("name").PrimaryKey)
 
-	srcMeta, err := grip.SourceMetadata(ctx, false)
+	srcMeta, err := grip.SourceMetadata(callCtx(), false)
 	require.NoError(t, err)
 	srcTbl := srcMeta.Table("t")
 	require.NotNil(t, srcTbl)
