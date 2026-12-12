@@ -4796,6 +4796,175 @@ func TestQuery_subquery(t *testing.T) {
 				assertSinkCellValue(2, 0, "PATRICIA.JOHNSON@sakilacustomer.org"),
 			},
 		},
+		{
+			// The projection before the row range selects the customer
+			// table's customer_id, so the range's rows have that column
+			// under that name. The subquery holds the payment's customer_id
+			// as q, which still answers to its own name: a projection after
+			// the range that names customer_id without a table would select
+			// that one, if it shared the range's SELECT. It reads the
+			// SELECT as a subquery instead, though another projection
+			// stands between it and the range. Every payment's staff_id is
+			// 1 or 2, and the last payments have the staff_id 2.
+			name:         "unique-join-projection-order-by-range-projection-projection-of-bare-col",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.payment.payment_id-) | .[0:3] | .payment.payment_id | .payment.payment_id, .customer_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "16049"), assertSinkCellString(0, 1, "2"),
+				assertSinkCellString(1, 0, "16048"), assertSinkCellString(1, 1, "2"),
+				assertSinkCellString(2, 0, "16047"), assertSinkCellString(2, 1, "2"),
+			},
+		},
+		{
+			// The projection names the customer table's customer_id, so an
+			// order_by on that name sorts on that table's column, though
+			// the subquery has a customer_id of its own, the payment's.
+			name:         "unique-join-order-by-projection-of-joined-table-col",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "4"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "5"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "8"),
+			},
+		},
+		{
+			// As above, where the order_by follows a projection that names
+			// the column so, and a later projection that names it so too
+			// replaces that one.
+			name:         "unique-join-projection-order-by-projection-of-joined-table-col",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "4"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "5"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "8"),
+			},
+		},
+		{
+			// As above, where the subquery holds the payment's customer_id
+			// as q, and a group_by that names both tables' columns groups
+			// the later projection: the projection names the customer
+			// table's, which the order_by sorts on.
+			name:         "unique-join-projection-order-by-group-by-both-tables-aggregate",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .q, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | group_by(.payment.customer_id, .customer.customer_id, .payment.payment_id) | .customer.customer_id, .payment.payment_id, count:n | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "4"), assertSinkCellString(0, 2, "1"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "5"), assertSinkCellString(1, 2, "1"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "8"), assertSinkCellString(2, 2, "1"),
+			},
+		},
+		{
+			// The projection before the row range selects first_name twice:
+			// the customer's as cn, with its table, and then the subquery's
+			// own, the actor's, as an, without a table. It selects no column
+			// of the staff table, so that table's selector names neither.
+			name:            "unique-joins-table-col-and-bare-col-order-by-range-count-of-other-joined-table",
+			in:              `@sakila | .actor | .actor_id, .first_name:n | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | left_join(.staff:s, .actor.actor_id == 1000 + .s.staff_id) | .c.first_name:cn, .first_name:an, .actor.actor_id | order_by(.actor.actor_id-) | .[0:3] | count(.s.first_name):n`,
+			wantErrContains: "column {.s.first_name} isn't selected by the subquery",
+		},
+		{
+			// The subquery selects the actor's first_name with its table, as
+			// n, so it has no first_name: the one that the projection selects
+			// without a table, as cn, is the customer's, though the
+			// projection first selects the actor's as an.
+			name:         "unique-join-table-col-and-bare-joined-col-order-by-range-projection-of-joined-table",
+			in:           `@sakila | .actor | .actor_id, .actor.first_name:n | unique | join(.customer, .actor.actor_id == .customer.customer_id) | .actor.first_name:an, .first_name:cn, .actor.actor_id | order_by(.actor.actor_id-) | .[0:3] | .actor.actor_id, .customer.first_name`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "JEANNE"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellValue(1, 1, "BETH"),
+				assertSinkCellString(2, 0, "198"), assertSinkCellValue(2, 1, "ELSIE"),
+			},
+		},
+		{
+			// Two projections after a row range that a projection precedes:
+			// the second reads the first one's alias, so it reads the first
+			// one's SELECT as a subquery, and doesn't replace it.
+			name:         "projection-order-by-range-alias-projection-projection-of-alias",
+			in:           `@sakila | .actor | .actor_id, .first_name | order_by(.actor_id) | .[0:3] | .actor_id:id | .id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
+			},
+		},
+		{
+			// The projection before the row range selects the customer
+			// table's customer_id as c, and then customer_id without a
+			// table: the subquery's column q, the payment's, which the
+			// payment table's selector names after the range.
+			name:         "unique-join-table-col-alias-and-bare-col-order-by-range-projection-of-subquery-table",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id:c, .customer_id, .payment_id | order_by(.payment_id-) | .[0:3] | .payment.customer_id, .c`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "2"),
+				assertSinkCellString(1, 0, "599"), assertSinkCellString(1, 1, "2"),
+				assertSinkCellString(2, 0, "599"), assertSinkCellString(2, 1, "2"),
+			},
+		},
+		{
+			// The projection names both tables' customer_id, so an order_by
+			// on that name doesn't sort on the joined table's: the name is
+			// the subquery's column, the payment's.
+			name:         "unique-join-order-by-projection-of-both-tables-col",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | order_by(.customer_id-, .payment_id) | .customer.customer_id:c, .payment.customer_id, .payment_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "599"), assertSinkCellString(0, 2, "16031"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "599"), assertSinkCellString(1, 2, "16032"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "599"), assertSinkCellString(2, 2, "16033"),
+			},
+		},
+		{
+			// A unique directly after the join selects every column of the
+			// join, and the projection after it selects staff_id without a
+			// table: a column of the subquery that the join reads, the
+			// payment's. The customer table has no such column, so its
+			// selector doesn't name that result column.
+			name:            "unique-join-unique-bare-col-order-by-range-projection-of-joined-table",
+			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique | .staff_id, .payment_id | order_by(.payment_id-) | .[0:3] | .customer.staff_id`,
+			wantErrContains: "column {.customer.staff_id} isn't selected by the subquery",
+		},
+		{
+			// As above, for a where after a unique.
+			name:            "unique-join-unique-bare-col-unique-where-of-joined-table",
+			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique | .staff_id, .payment_id | unique | where(.customer.staff_id > 1) | count`,
+			wantErrContains: "column {.customer.staff_id} isn't selected by the subquery",
+		},
+		{
+			// As above, where the subquery that the join reads holds the
+			// actor's first_name as n: it has no column first_name, so the
+			// one that the projection selects without a table, as cn, is
+			// the customer's.
+			name:         "unique-renamed-col-join-unique-bare-joined-col-unique-projection-of-joined-table",
+			in:           `@sakila | .actor | .actor_id, .first_name:n | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | unique | .first_name:cn, .actor_id | unique | .c.first_name, .actor_id | order_by(.actor_id-) | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "JEANNE"), assertSinkCellString(0, 1, "200"),
+				assertSinkCellValue(1, 0, "BETH"), assertSinkCellString(1, 1, "199"),
+				assertSinkCellValue(2, 0, "ELSIE"), assertSinkCellString(2, 1, "198"),
+			},
+		},
+		{
+			// A unique follows the join, so it applies to the columns of the
+			// projection before the order_by, which the join shares a SELECT
+			// with: the 200 actors, and not their 5462 film_actor rows. The
+			// join doesn't move to the later projection's SELECT.
+			name:         "unique-alias-order-by-alias-join-unique-range-projection",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .[0:3] | .actor.actor_id:k`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// As above, for a count of the unique's rows.
+			name:         "unique-alias-order-by-alias-join-unique-count",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | count`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200")},
+		},
 	}
 
 	for _, tc := range testCases {

@@ -1122,6 +1122,18 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// A unique between the join and the later projection applies to
+			// the columns of the projection before the order_by: the join
+			// stays in that projection's SELECT.
+			name: "unique-alias-order-by-alias-join-unique-projection",
+			in:   `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.film_actor, .actor.actor_id == .film_actor.actor_id) | unique | .[0:3] | .actor.actor_id:k`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name | unique`,
+				`.actor.actor_id:k | order_by(.k-) | join(.film_actor,.actor.actor_id==.film_actor.actor_id) | unique | .[0:3]`,
+				`.actor.actor_id:k`,
+			},
+		},
+		{
 			// Two projections after a row range that no projection
 			// precedes: the second replaces the first.
 			name: "order-by-range-projection-projection",
@@ -1150,12 +1162,38 @@ func TestPlanQuery(t *testing.T) {
 		},
 		{
 			// As above, for a column that the projection before the range
-			// doesn't select.
+			// doesn't select: the last projection reads the range's rows as
+			// a subquery, and replaces the projection before it.
 			name: "projection-order-by-range-projection-projection-of-dropped-col",
 			in:   `@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3] | .actor_id | .last_name`,
 			want: []string{
-				`@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3] | .actor_id`,
+				`@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3]`,
 				`.last_name`,
+			},
+		},
+		{
+			// The projection before the range selects the customer table's
+			// customer_id. Without a table, the name is also the subquery's
+			// column q, which the last projection would read if it shared
+			// the range's SELECT: it reads the range's rows as a subquery,
+			// and replaces the projection before it.
+			name: "unique-join-projection-order-by-range-projection-projection-of-bare-col",
+			in:   `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.payment.payment_id-) | .[0:3] | .payment.payment_id | .payment.payment_id, .customer_id`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.staff_id,.customer_id:q | unique`,
+				`join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.payment_id | order_by(.payment.payment_id-) | .[0:3]`,
+				`.payment.payment_id,.customer_id`,
+			},
+		},
+		{
+			// A later projection that names the customer table's customer_id
+			// as the earlier one does replaces it: the order_by sorts on that
+			// table's column in either.
+			name: "unique-join-projection-order-by-projection-of-joined-table-col",
+			in:   `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.staff_id,.customer_id | unique`,
+				`join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.payment_id | order_by(.customer_id-,.payment.payment_id) | .customer.customer_id,.payment.payment_id | .[0:3]`,
 			},
 		},
 		{

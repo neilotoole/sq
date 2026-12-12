@@ -119,6 +119,14 @@ type SubqueryCols struct {
 	// selects the column more than once.
 	Sources map[string]string
 
+	// BareSources is as Sources, for the columns that the subquery's
+	// projection selects with unqualified selectors: see Bare. After
+	//
+	//	.c.first_name:cn, .first_name:an
+	//
+	// the first_name of Sources is cn, and that of BareSources is an.
+	BareSources map[string]string
+
 	// SourceCols is as Sources, with every column of the subquery that holds
 	// the column, in the projection's order.
 	SourceCols map[string][]string
@@ -257,9 +265,18 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 		// or selected the column without qualifying it. In a join, a
 		// column that's selected so, and that's known to be a column of
 		// the subquery that the join reads, isn't the column of a table
-		// that the join adds: one that isn't inside that subquery.
-		out, ok = sc.Sources[col]
-		if ok && !sc.SingleTable && sc.holdsInner(out) && !sc.Inner.Tables[tbl] {
+		// that the join adds: one that isn't inside that subquery. Nor is
+		// it the column of a table that a join inside that subquery adds,
+		// if the join selects every column, and its left side is known to
+		// have the column: see holdsLeft. A join's projection can also
+		// select a column of that name with its table, which is another
+		// column: see BareSources.
+		if sc.SingleTable {
+			out, ok = sc.Sources[col]
+			break
+		}
+		out, ok = sc.BareSources[col]
+		if in, held := sc.innerOf(out); ok && held && (!sc.Inner.Tables[tbl] || sc.Inner.holdsLeft(in)) {
 			ok = false
 		}
 	}
@@ -278,15 +295,26 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 	}
 }
 
-// holdsInner returns true if the subquery's column name is known to select a
-// column of Inner: see InnerCols.
-func (sc *SubqueryCols) holdsInner(name string) bool {
-	for _, held := range sc.InnerCols {
+// innerOf returns the name of Inner's column that the subquery's column name
+// is known to select, or false: see InnerCols.
+func (sc *SubqueryCols) innerOf(name string) (string, bool) {
+	for in, held := range sc.InnerCols {
 		if slices.Contains(held, name) {
-			return true
+			return in, true
 		}
 	}
-	return false
+	return "", false
+}
+
+// holdsLeft returns true if the subquery selects every column of a join (see
+// SelectsJoin), and its column name is known to be a column of the join's
+// left side, Inner, and so not a column of a table that the join adds. In
+//
+//	.payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique
+//
+// staff_id is the payment's.
+func (sc *SubqueryCols) holdsLeft(name string) bool {
+	return sc.SelectsJoin && sc.Inner != nil && sc.Inner.Cols != nil && sc.Inner.Cols["."+name] == name
 }
 
 // TracesInner returns true if a selector of the table tbl is traced through

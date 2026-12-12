@@ -104,6 +104,8 @@ func newResolver(qm *queryModel, sc *render.SubqueryCols) *resolver {
 // table's column, or the subquery's column that holds it. A selector without
 // its table is known to be a column if:
 //
+//   - The query joins a table to a subquery, and its projection names that
+//     table as the column's, and no other: see joinedTableOf.
 //   - The query reads from a subquery whose columns are known, and it's one of
 //     them.
 //   - The query joins tables, and its projection or group_by names the
@@ -117,10 +119,57 @@ func (r *resolver) inputColOf(sel ast.Node) (inputCol, bool) {
 	case *ast.TblColSelectorNode:
 		return r.tableCol(sel, sel.TblName(), sel.ColName())
 	case *ast.ColSelectorNode:
+		if tbl, ok := r.joinedTableOf(sel.ColName()); ok {
+			return inputCol{tbl: tbl, name: sel.ColName()}, true
+		}
 		return r.bareCol(sel)
 	default:
 		return inputCol{}, false
 	}
+}
+
+// joinedTableOf returns the table whose column a selector of an order_by,
+// group_by or having names as name, without a table, if that's a table that
+// the query joins to the subquery that it reads from, whose columns are
+// known. It's the one table with which the query's projection qualifies a
+// column of that name. In
+//
+//	.payment | .payment_id, .customer_id | unique | join(.customer, .payment.customer_id == .customer.customer_id)
+//	  | order_by(.customer_id) | .customer.customer_id, .payment.payment_id
+//
+// the order_by sorts on the customer table's customer_id, which the
+// projection selects, though the subquery has a column of that name too. A
+// query that joins tables alone sorts so as well: its ORDER BY names the
+// result column. A name that the projection doesn't qualify is a column of
+// the subquery first, or else a group key: see orderRef and groupRef.
+func (r *resolver) joinedTableOf(name string) (string, bool) {
+	qm := r.qm
+	if len(qm.Joins) == 0 || r.sc == nil || r.sc.Cols == nil {
+		return "", false
+	}
+
+	var tbls []string
+	for _, col := range qm.Cols {
+		for _, tbl := range tablesNaming(col, name) {
+			if !slices.Contains(tbls, tbl) {
+				tbls = append(tbls, tbl)
+			}
+		}
+	}
+	if len(tbls) != 1 || !qm.joinsTable(tbls[0]) {
+		return "", false
+	}
+	return tbls[0], true
+}
+
+// resultInputCol is as inputColOf, for col, a result column of the query's
+// projection that's a column selector. A selector of the projection without
+// a table names a column of the subquery first.
+func (r *resolver) resultInputCol(col ast.Node) (inputCol, bool) {
+	if sel, isBare := col.(*ast.ColSelectorNode); isBare {
+		return r.bareCol(sel)
+	}
+	return r.inputColOf(col)
 }
 
 // tableCol returns the column name of the table that selectors name as tbl,
@@ -239,7 +288,7 @@ func (r *resolver) inputOfResult(i int) (inputCol, bool) {
 	if selectorColName(col) == "" {
 		return inputCol{}, false
 	}
-	return r.inputColOf(col)
+	return r.resultInputCol(col)
 }
 
 // resultOfInput returns the index of the result column that selects col, a
@@ -252,7 +301,7 @@ func (r *resolver) resultOfInput(col inputCol) int {
 			continue
 		}
 
-		got, ok := r.inputColOf(c)
+		got, ok := r.resultInputCol(c)
 		if ok && got == col {
 			return i
 		}

@@ -735,14 +735,13 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 
 	// A selector can also name the source column of a result column.
 	bare := map[string]bool{}
+	bareSources := map[string]string{}
 	sources := map[string]string{}
 	sourceCols := map[string][]string{}
 	tblCols := map[string][]string{}
 	for i, col := range qm.Cols {
 		if src := selectorColName(col); src != "" {
-			if _, ok := sources[src]; !ok {
-				sources[src] = names[i]
-			}
+			setIfAbsent(sources, src, names[i])
 			if names[i] != "" {
 				sourceCols[src] = append(sourceCols[src], names[i])
 			}
@@ -754,6 +753,7 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 				cols["."+col.ColName()] = names[i]
 			}
 			bare[col.ColName()] = true
+			setIfAbsent(bareSources, col.ColName(), names[i])
 		case *ast.TblColSelectorNode:
 			// The first result column that selects the table's column is
 			// it. Any other holds the same values: see TblCols.
@@ -768,7 +768,7 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 	}
 
 	sc := &render.SubqueryCols{
-		Cols: cols, Bare: bare, Sources: sources, SourceCols: sourceCols, TblCols: tblCols,
+		Cols: cols, Bare: bare, BareSources: bareSources, Sources: sources, SourceCols: sourceCols, TblCols: tblCols,
 		SingleTable: !qm.joins(),
 	}
 	if qm.Inner == nil {
@@ -792,6 +792,13 @@ func (qm *queryModel) subqueryCols() *render.SubqueryCols {
 		sc.InnerCols[got.name] = append(sc.InnerCols[got.name], names[i])
 	}
 	return sc
+}
+
+// setIfAbsent sets m[key] to val, unless m has key.
+func setIfAbsent(m map[string]string, key, val string) {
+	if _, ok := m[key]; !ok {
+		m[key] = val
+	}
 }
 
 // joins returns true if qm, or any of its subqueries, joins tables.
