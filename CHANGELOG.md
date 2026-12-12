@@ -171,6 +171,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1018]: On SQL Server, `sq inspect` and listing tables, schemas or catalogs could fail with
   "chosen as the deadlock victim" (error 1205) while another session was creating or dropping
   tables. These catalog reads are now retried, as the per-table metadata reads already were.
+- [#1795]: On ClickHouse, `sq inspect` could list a table with no columns when another session
+  dropped the table, or dropped and re-created it, while `sq` was reading the schema. A dropped
+  table is now left out, and `sq inspect @source.table` reports that it wasn't found. A
+  re-created table is listed with its new columns.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
@@ -2391,6 +2395,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
+[#1795]: https://github.com/neilotoole/sq/pull/1795
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
