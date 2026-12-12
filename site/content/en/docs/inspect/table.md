@@ -311,9 +311,8 @@ The column's name, unquoted. Always present.
 jq: `.columns[].position` · integer
 {.field-meta}
 
-The column's position in the table. It counts from 1, except on SQLite and rqlite, where it counts
-from 0. A [document source](/docs/concepts#document-source), such as CSV or Excel, gets the
-positions of the database it's ingested into, which is SQLite by default. Always present.
+The column's position in the table. It counts from 1 on every driver, including a
+[document source](/docs/concepts#document-source) such as CSV or Excel. Always present.
 
 ### `primary_key` {#column-primary_key}
 
