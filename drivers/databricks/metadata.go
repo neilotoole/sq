@@ -757,6 +757,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string) kind.Ki
 		return kind.Bool
 	case "DATE":
 		return kind.Date
+	case "TIME":
+		// The driver returns a TIME value as a time.Time on 0001-01-01, in
+		// UTC.
+		return kind.Time
 	case "TIMESTAMP", "TIMESTAMP_LTZ", "TIMESTAMP_NTZ":
 		return kind.Datetime
 	case "BINARY":

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	dbsqlerr "github.com/databricks/databricks-sql-go/errors"
+	dbsqlerr "github.com/databricks/databricks-sql-go/v2/errors"
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -330,6 +330,8 @@ func planFor(cols []destCol) (bindPlan, error) {
 //     offset-free string of its own wall clock.
 //   - TIMESTAMP: ?, with a time.Time in UTC.
 //   - DATE: CAST(? AS DATE), with a time.Time as its own date.
+//   - TIME: CAST(? AS TIME), with a time.Time as its own time of day, to
+//     the microsecond.
 //   - DECIMAL(p,s): CAST(? AS DECIMAL(p,s)), with a number as its exact
 //     string, checked to fit.
 //   - Other numeric types and BOOLEAN: CAST(? AS type), with the value as is.
@@ -337,7 +339,7 @@ func planFor(cols []destCol) (bindPlan, error) {
 //     time.Time as UTC RFC 3339 text with fractional seconds, so that the
 //     text doesn't depend on the session time zone.
 //
-// A string for a DATE or timestamp column goes as is, for the server to
+// A string for a DATE, TIME or timestamp column goes as is, for the server to
 // parse. A type not listed, such as one the driver doesn't know, gets ?,
 // with the value as is.
 func bindFor(col destCol) (colBind, error) {
@@ -351,6 +353,8 @@ func bindFor(col destCol) (colBind, error) {
 		return colBind{placeholder: "?", conv: timestampConv, size: timestampSize}, nil
 	case "DATE":
 		return colBind{placeholder: "CAST(? AS DATE)", conv: dateConv, size: dateSize}, nil
+	case "TIME":
+		return colBind{placeholder: "CAST(? AS TIME)", conv: timeConv, size: timeSize}, nil
 	case "DECIMAL", "DEC", "NUMERIC":
 		typ := fmt.Sprintf("DECIMAL(%d,%d)", col.Precision, col.Scale)
 		return colBind{
@@ -411,6 +415,19 @@ func timestampConv(v any) (any, error) {
 func dateConv(v any) (any, error) {
 	if t, ok := v.(time.Time); ok {
 		return t.Format(time.DateOnly), nil
+	}
+	return v, nil
+}
+
+// timeLayout is the layout of a TIME value: Databricks' TIME holds
+// microseconds.
+const timeLayout = "15:04:05.999999"
+
+// timeConv formats a time.Time as its own time of day, truncated to
+// microseconds.
+func timeConv(v any) (any, error) {
+	if t, ok := v.(time.Time); ok {
+		return t.Format(timeLayout), nil
 	}
 	return v, nil
 }
@@ -563,6 +580,15 @@ func dateSize(v any) int64 {
 	if t, ok := v.(time.Time); ok {
 		var buf [32]byte
 		return int64(len(t.AppendFormat(buf[:0], time.DateOnly)))
+	}
+	return wireLen(v)
+}
+
+// timeSize is the size of a value for a TIME column. See timeConv.
+func timeSize(v any) int64 {
+	if t, ok := v.(time.Time); ok {
+		var buf [32]byte
+		return int64(len(t.AppendFormat(buf[:0], timeLayout)))
 	}
 	return wireLen(v)
 }

@@ -6,7 +6,7 @@ data). Driver type in `sq driver ls`: **`databricks`**.
 **Canonical docs:** [Databricks driver](https://sq.io/docs/drivers/databricks/)
 
 Tested in CI against a serverless SQL warehouse on AWS (Databricks SQL 2026.48), with
-`databricks-sql-go` v1.19.0. Real-Time warehouses aren't supported.
+`databricks-sql-go` v2.1.0. Real-Time warehouses aren't supported.
 
 ## Beta
 
@@ -93,7 +93,8 @@ connects to verify the source (starting a stopped warehouse); `--skip-verify` sk
   `--schemata` list them. Table names are stored lowercase.
 - **`hive_metastore`:** listing and queries work; inspecting a table or schema fails.
 - **Types:** `ARRAY`, `MAP`, `STRUCT` and `VARIANT` read as JSON text; `INTERVAL` and collated
-  `STRING` as text; `DECIMAL` as `decimal`; `TIMESTAMP` and `TIMESTAMP_NTZ` as `datetime`.
+  `STRING` as text; `DECIMAL` as `decimal`; `TIME` as `time`; `TIMESTAMP` and `TIMESTAMP_NTZ` as
+  `datetime`.
 - **`timezone`** (default UTC) sets how `TIMESTAMP` values are returned. `DATE` and
   `TIMESTAMP_NTZ` read back as stored.
 - **Row counts:** Delta tables only. Views and other tables show an empty `ROWS` cell (`-1` in JSON

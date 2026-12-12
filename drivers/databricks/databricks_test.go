@@ -25,6 +25,7 @@ func TestKindFromDBTypeName(t *testing.T) {
 		}},
 		{kind.Bool, []string{"BOOLEAN"}},
 		{kind.Date, []string{"DATE"}},
+		{kind.Time, []string{"TIME", "time(6)"}},
 		{kind.Datetime, []string{"TIMESTAMP", "TIMESTAMP_NTZ", "timestamp_ntz"}},
 		{kind.Bytes, []string{"BINARY"}},
 		{kind.Text, []string{"ARRAY", "array<string>", "MAP", "STRUCT", "VARIANT", "INTERVAL", "VOID"}},

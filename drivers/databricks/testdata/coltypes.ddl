@@ -46,6 +46,9 @@ CREATE TABLE coltypes (
   col_date DATE NOT NULL,
   col_date_n DATE,
   col_date_d DATE NOT NULL DEFAULT DATE'2017-07-07',
+  col_time TIME NOT NULL,
+  col_time_n TIME,
+  col_time_d TIME NOT NULL DEFAULT '07:07:07',
   col_timestamp TIMESTAMP NOT NULL,
   col_timestamp_n TIMESTAMP,
   col_timestamp_d TIMESTAMP NOT NULL DEFAULT TIMESTAMP'2017-07-07 07:07:07+00:00',
@@ -94,6 +97,8 @@ INSERT INTO coltypes (
   col_boolean_n,
   col_date,
   col_date_n,
+  col_time,
+  col_time_n,
   col_timestamp,
   col_timestamp_n,
   col_timestamp_ntz,
@@ -161,6 +166,10 @@ INSERT INTO coltypes (
   DATE'1989-11-09',
   -- col_date_n
   DATE'1989-11-09',
+  -- col_time
+  '00:00:00',
+  -- col_time_n
+  '00:00:00',
   -- col_timestamp
   TIMESTAMP'1989-11-09 00:00:00+00:00',
   -- col_timestamp_n
@@ -221,6 +230,8 @@ INSERT INTO coltypes (
   col_boolean_n,
   col_date,
   col_date_n,
+  col_time,
+  col_time_n,
   col_timestamp,
   col_timestamp_n,
   col_timestamp_ntz,
@@ -288,6 +299,10 @@ INSERT INTO coltypes (
   DATE'2017-07-07',
   -- col_date_n
   DATE'2017-07-07',
+  -- col_time
+  '07:07:07',
+  -- col_time_n
+  '07:07:07',
   -- col_timestamp
   TIMESTAMP'2017-07-07 07:07:07+00:00',
   -- col_timestamp_n
@@ -348,6 +363,8 @@ INSERT INTO coltypes (
   col_boolean_n,
   col_date,
   col_date_n,
+  col_time,
+  col_time_n,
   col_timestamp,
   col_timestamp_n,
   col_timestamp_ntz,
@@ -414,6 +431,10 @@ INSERT INTO coltypes (
   -- col_date
   DATE'2017-07-07',
   -- col_date_n
+  NULL,
+  -- col_time
+  '07:07:07',
+  -- col_time_n
   NULL,
   -- col_timestamp
   TIMESTAMP'2017-07-07 07:07:07+00:00',

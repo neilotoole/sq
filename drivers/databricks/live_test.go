@@ -392,7 +392,7 @@ func TestLive_DestColumns(t *testing.T) {
 func TestLive_PrepareInsertStmt(t *testing.T) {
 	th, grip, db := scratchGrip(t)
 	_, err := db.ExecContext(th.Context, "CREATE TABLE w (id INT NOT NULL, d DECIMAL(5,2), b BINARY, "+
-		"ntz TIMESTAMP_NTZ, ts TIMESTAMP, dt DATE, s STRING)")
+		"ntz TIMESTAMP_NTZ, ts TIMESTAMP, dt DATE, tod TIME, s STRING)")
 	require.NoError(t, dbxfixture.Redact(err))
 
 	tokyo, err := time.LoadLocation("Asia/Tokyo")
@@ -400,31 +400,31 @@ func TestLive_PrepareInsertStmt(t *testing.T) {
 	tm := time.Date(2024, 3, 5, 1, 2, 3, 123456000, tokyo)
 
 	drvr := grip.SQLDriver()
-	colNames := []string{"ID", "d", "b", "ntz", "ts", "dt", "s"}
+	colNames := []string{"ID", "d", "b", "ntz", "ts", "dt", "tod", "s"}
 	execer, err := drvr.PrepareInsertStmt(th.Context, db, "w", colNames, 2)
 	require.NoError(t, dbxfixture.Redact(err))
 	t.Cleanup(func() { require.NoError(t, execer.Close()) })
 
-	row1 := []any{int64(1), decimal.RequireFromString("123.45"), []byte{0, 0xff}, tm, tm, tm, []byte("héllo")}
-	row2 := []any{int64(2), "", nil, nil, nil, "", nil}
+	row1 := []any{int64(1), decimal.RequireFromString("123.45"), []byte{0, 0xff}, tm, tm, tm, tm, []byte("héllo")}
+	row2 := []any{int64(2), "", nil, nil, nil, "", nil, nil}
 	require.NoError(t, execer.Munge(row1))
 	require.NoError(t, execer.Munge(row2))
 	_, err = execer.Exec(th.Context, append(row1, row2...)...)
 	require.NoError(t, dbxfixture.Redact(err))
 
 	rows, err := db.QueryContext(th.Context, "SELECT id, CAST(d AS STRING), hex(b), CAST(ntz AS STRING), ts, "+
-		"CAST(dt AS STRING), s FROM w ORDER BY id")
+		"CAST(dt AS STRING), CAST(tod AS STRING), s FROM w ORDER BY id")
 	require.NoError(t, dbxfixture.Redact(err))
 	type result struct {
-		id            int64
-		d, b, ntz, dt sql.NullString
-		ts            sql.NullTime
-		s             sql.NullString
+		id                 int64
+		d, b, ntz, dt, tod sql.NullString
+		ts                 sql.NullTime
+		s                  sql.NullString
 	}
 	var got []result
 	for rows.Next() {
 		var r result
-		require.NoError(t, rows.Scan(&r.id, &r.d, &r.b, &r.ntz, &r.ts, &r.dt, &r.s))
+		require.NoError(t, rows.Scan(&r.id, &r.d, &r.b, &r.ntz, &r.ts, &r.dt, &r.tod, &r.s))
 		got = append(got, r)
 	}
 	require.NoError(t, dbxfixture.Redact(rows.Err()))
@@ -437,6 +437,7 @@ func TestLive_PrepareInsertStmt(t *testing.T) {
 	require.True(t, got[0].ts.Valid)
 	require.True(t, tm.Equal(got[0].ts.Time), "TIMESTAMP keeps the instant")
 	require.Equal(t, "2024-03-05", got[0].dt.String, "DATE keeps Tokyo's date")
+	require.Equal(t, "01:02:03.123456", got[0].tod.String, "TIME keeps Tokyo's time of day")
 	require.Equal(t, "héllo", got[0].s.String)
 	require.Equal(t, result{id: 2}, got[1], "every other value of row 2 is NULL")
 

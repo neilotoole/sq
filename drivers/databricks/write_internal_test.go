@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	dbsqlerr "github.com/databricks/databricks-sql-go/errors"
+	dbsqlerr "github.com/databricks/databricks-sql-go/v2/errors"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
@@ -93,6 +93,12 @@ func TestPlanFor(t *testing.T) {
 		{"date", "date", "CAST(? AS DATE)", tokyoTime, "2024-03-05"},
 		{"date_cairo_gap", "date", "CAST(? AS DATE)", cairoGap, "2023-04-28"},
 		{"date_str", "date", "CAST(? AS DATE)", "2024-03-05", "2024-03-05"},
+		{"time", "time(6)", "CAST(? AS TIME)", time.Date(1, 1, 1, 9, 15, 0, 123456789, time.UTC), "09:15:00.123456"},
+		{"time_whole", "time", "CAST(? AS TIME)", time.Date(1, 1, 1, 9, 15, 0, 0, time.UTC), "09:15:00"},
+		// A time.Time's own wall clock, not UTC's.
+		{"time_tokyo", "time", "CAST(? AS TIME)", tokyoTime, "01:02:03.123456"},
+		{"time_str", "time", "CAST(? AS TIME)", "09:15:00", "09:15:00"},
+		{"time_nil", "time", "CAST(? AS TIME)", nil, nil},
 		{"dec", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", decimal.RequireFromString("123.45"), "123.45"},
 		{"dec_beyond_scale", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", decimal.RequireFromString("1.234"), "1.234"},
 		{"dec_neg", "decimal(5,2)", "CAST(? AS DECIMAL(5,2))", decimal.RequireFromString("-999.99"), "-999.99"},
@@ -502,6 +508,7 @@ func TestBatchDriver_ParamSize(t *testing.T) {
 		newDestCol(ctx, "ntz", "timestamp_ntz"),
 		newDestCol(ctx, "ts", "timestamp"),
 		newDestCol(ctx, "d", "date"),
+		newDestCol(ctx, "tod", "time(6)"),
 		newDestCol(ctx, "dec", "decimal(10,2)"),
 		newDestCol(ctx, "i", "bigint"),
 		newDestCol(ctx, "f", "double"),
@@ -523,6 +530,7 @@ func TestBatchDriver_ParamSize(t *testing.T) {
 		ntz
 		ts
 		d
+		tod
 		dec
 		i
 		f
@@ -544,6 +552,8 @@ func TestBatchDriver_ParamSize(t *testing.T) {
 		{name: "ntz_string", col: ntz, v: "2026-12-10", want: 10},
 		{name: "timestamp_time", col: ts, v: tm, want: len("2026-12-09T16:02:03.123456789Z")},
 		{name: "date_time", col: d, v: tm, want: len("2026-12-10")},
+		{name: "time_time", col: tod, v: tm, want: len("01:02:03.123456")},
+		{name: "time_string", col: tod, v: "01:02:03", want: 8},
 		{name: "decimal_decimal", col: dec, v: decimal.RequireFromString("-123.45"), want: 7},
 		{name: "decimal_int", col: dec, v: int64(12345), want: 5},
 		{name: "decimal_float", col: dec, v: 1.5, want: 3},

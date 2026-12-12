@@ -284,8 +284,8 @@ the feature, but adding a `TIMESTAMP_NTZ` column to a table without the feature 
   doesn't fit the column, `sq` refuses it before it sends the batch.
 - **`BINARY`** takes bytes, or text, written as its bytes. A value of any other type is refused.
 - **`TIMESTAMP`** gets the value's instant, **`TIMESTAMP_NTZ`** its wall-clock time, without an
-  offset, and **`DATE`** its date. Text goes to the warehouse to parse, and text it can't parse
-  is an error.
+  offset, **`DATE`** its date, and **`TIME`** its time of day, to the microsecond. Text goes to the
+  warehouse to parse, and text it can't parse is an error.
 - **`STRING`**: a date-time value is written as UTC text in RFC 3339 format, such as
   `2005-05-24T22:53:30Z`, whatever the session's [time zone](#time-zone).
 - **NULL** is written as NULL. `sq` never replaces it with a zero value, so a NULL in a `NOT NULL`
@@ -404,6 +404,7 @@ table or schema fails: `sq inspect` reads Unity Catalog's `information_schema`, 
 | `STRING` (with any collation), `VARCHAR`, `CHAR`   | `text`     |
 | `BOOLEAN`                                          | `bool`     |
 | `DATE`                                             | `date`     |
+| `TIME`                                             | `time`     |
 | `TIMESTAMP`, `TIMESTAMP_NTZ`                       | `datetime` |
 | `BINARY`                                           | `bytes`    |
 | `ARRAY`, `MAP`, `STRUCT`, `VARIANT` (as JSON text) | `text`     |
@@ -427,13 +428,13 @@ $ sq sql --src @sakila_dbx --json "SELECT CAST(1.50 AS DECIMAL(10,2)) AS d, X'CA
 ]
 ```
 
-A `DATE` or `TIMESTAMP` inside an `ARRAY`, `MAP` or `STRUCT` keeps the driver's own rendering,
-which isn't ISO 8601:
+Inside an `ARRAY`, `MAP` or `STRUCT`, a `DATE` reads as `YYYY-MM-DD` and a `TIMESTAMP_NTZ` as
+its wall clock, but a `TIMESTAMP` keeps the driver's own rendering, which isn't ISO 8601:
 
 ```shell
-$ sq sql --src @sakila_dbx "SELECT array(DATE'2006-02-15') AS dates, named_struct('ts', TIMESTAMP'2006-02-15 04:34:33') AS s"
-dates                              s
-["2006-02-15 00:00:00 +0000 UTC"]  {"ts":"2006-02-15 04:34:33 +0000 UTC"}
+$ sq sql --src @sakila_dbx "SELECT array(DATE'2006-02-15') AS dates, named_struct('ts', TIMESTAMP'2006-02-15 04:34:33', 'ntz', TIMESTAMP_NTZ'2006-02-15 04:34:33') AS s"
+dates           s
+["2006-02-15"]  {"ts":"2006-02-15 04:34:33 +0000 UTC","ntz":"2006-02-15 04:34:33"}
 ```
 
 ## Time zone
@@ -615,7 +616,7 @@ Unset the envar, or set it to `warn` or a less verbose level, to avoid the line.
 ## Tested versions
 
 - Tested in CI against a serverless SQL warehouse on AWS, running Databricks SQL 2026.48, with
-  `databricks-sql-go` v1.19.0.
+  `databricks-sql-go` v2.1.0.
 - Pro and classic warehouses aren't tested in CI.
 - Real-Time warehouses aren't supported: they don't accept the protocol the driver uses, and
   connecting to one fails.

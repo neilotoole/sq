@@ -105,6 +105,11 @@ var dbxTypeCases = []typetest.Case{
 
 	typetest.NewCase("date", "DATE", fixt.DateZ, fixt.Date, "date", "date", kind.Date).
 		WithWantDefault(""),
+	// The driver returns a TIME value as a time.Time on 0001-01-01.
+	typetest.NewCase("time", "TIME", fixt.TimeOfDayZ, fixt.TimeOfDay, "time", "time(6)", kind.Time).
+		WithWantZero(typetest.TimeOfDay(0, 0, 0, 0)).
+		WithWantVal(typetest.TimeOfDay(7, 7, 7, 0)).
+		WithWantDefault(""),
 	typetest.NewCase("timestamp", "TIMESTAMP", fixt.DatetimeZ, fixt.Datetime, "timestamp", "timestamp",
 		kind.Datetime).
 		WithWantDefault(""),

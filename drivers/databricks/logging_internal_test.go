@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	dbxlogger "github.com/databricks/databricks-sql-go/logger"
+	dbxlogger "github.com/databricks/databricks-sql-go/v2/logger"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )

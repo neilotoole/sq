@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	_ "github.com/databricks/databricks-sql-go" // Databricks driver
+	_ "github.com/databricks/databricks-sql-go/v2" // Databricks driver
 
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -98,7 +98,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	return driver.Metadata{
 		Type:        Type,
 		Description: "Databricks SQL",
-		Doc:         "https://github.com/databricks/databricks-sql-go",
+		Doc:         "https://github.com/databricks/databricks-sql-go/v2",
 		IsSQL:       true,
 		DefaultPort: defaultPort,
 	}
