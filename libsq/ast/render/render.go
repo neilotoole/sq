@@ -629,9 +629,9 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 		if ok {
 			sc := rc.SubqueryCols
 			// A selector without a table, in a query that joins a table to a
-			// subquery whose columns are known, is the subquery's column,
-			// whether or not the joined table has one of that name.
-			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) {
+			// subquery, is the subquery's column, whether or not the joined
+			// table has one of that name.
+			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || sc.Joined {
 				return d.Enquote(sc.Alias) + "." + d.Enquote(name), nil
 			}
 			return d.Enquote(name), nil
