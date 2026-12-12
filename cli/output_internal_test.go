@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output/format"
-	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/options"
 )
 
@@ -27,9 +26,9 @@ func TestGetOutputConfig_ForcedColorNonFileStdout(t *testing.T) {
 	outCfg := getOutputConfig(nil, nil, nil, format.JSON, options.Options{}, stdout, stderr)
 	require.NotNil(t, outCfg)
 	// out records write errors, around the unchanged stdout.
-	ww, ok := outCfg.out.(*ioz.WrittenWriter)
+	rec, ok := outCfg.out.(*errRecorder)
 	require.True(t, ok)
-	require.Same(t, stdout, ww.W)
+	require.Same(t, stdout, rec.w)
 	require.Same(t, stderr, outCfg.errOut)
 	require.False(t, outCfg.outPr.IsMonochrome())
 	require.False(t, outCfg.errOutPr.IsMonochrome())

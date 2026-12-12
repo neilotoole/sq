@@ -87,6 +87,14 @@ func TestBrokenPipe(t *testing.T) {
 		// Help is written by cobra, not by sq's output writers.
 		{name: "help", args: []string{"--help"}},
 		{name: "completion", args: []string{"completion", "bash"}},
+		// The second row never arrives: the query is blocked counting an
+		// endless series when the write of the first row fails. sq must
+		// cancel the query rather than wait for that row.
+		{name: "query_blocked", args: []string{
+			"--ingest.driver=csv", "--csv", "sql",
+			`SELECT 1 AS x UNION ALL SELECT count(*) FROM
+(WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT n FROM c)`,
+		}},
 		// Ping writes its result, then fails because the source is missing:
 		// the closed stdout must take precedence over that error.
 		{
@@ -125,6 +133,10 @@ func TestBrokenPipe(t *testing.T) {
 			require.NoError(t, r.Close())
 			require.NoError(t, cmd.Start())
 			require.NoError(t, w.Close())
+
+			// If sq hangs, kill it: the test then fails on the signal.
+			timer := time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() })
+			defer timer.Stop()
 
 			err = cmd.Wait()
 			exitErr, ok := errors.AsType[*exec.ExitError](err)

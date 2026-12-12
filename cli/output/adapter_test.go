@@ -200,3 +200,44 @@ func TestRecordWriterAdapter_CloseError(t *testing.T) {
 	_, err = recw.Wait()
 	require.ErrorIs(t, err, wantErr)
 }
+
+// writeErrRecordWriter is an output.RecordWriter whose WriteRecords fails
+// with err.
+type writeErrRecordWriter struct {
+	closeErrRecordWriter
+}
+
+func (w writeErrRecordWriter) WriteRecords(context.Context, []record.Record) error { return w.err }
+
+// TestRecordWriterAdapter_WriteErrorCancelsQuery verifies that when the
+// record writer fails, the query feeding it is canceled, even while it's
+// blocked waiting for its next row, and that the writer's error is returned.
+// This is what happens when the reader of sq's stdout goes away.
+func TestRecordWriterAdapter_WriteErrorCancelsQuery(t *testing.T) {
+	t.Parallel()
+
+	// The second row never arrives: SQLite counts an endless series. SQLite
+	// is used because it reliably runs this until interrupted.
+	const query = `SELECT 1 AS x UNION ALL SELECT count(*) FROM
+(WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT n FROM c)`
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.SL3))
+
+	wantErr := errors.New("write failed")
+	w := writeErrRecordWriter{closeErrRecordWriter{err: wantErr}}
+	recw := output.NewRecordWriterAdapter(th.Context, w)
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- libsq.QuerySQL(th.Context, grip, nil, recw, nil, query) }()
+
+	select {
+	case err := <-errCh:
+		require.ErrorIs(t, err, wantErr)
+	case <-time.After(time.Minute):
+		require.FailNow(t, "query was not canceled after the record writer failed")
+	}
+
+	_, err := recw.Wait()
+	require.ErrorIs(t, err, wantErr)
+}

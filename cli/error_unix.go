@@ -12,3 +12,7 @@ import (
 func isBrokenPipeErrno(err error) bool {
 	return errors.Is(err, syscall.EPIPE)
 }
+
+// brokenPipeEndsProcess is true because, before sq handled SIGPIPE, a write to
+// a closed stdout killed the process, so no later error was ever reported.
+const brokenPipeEndsProcess = true

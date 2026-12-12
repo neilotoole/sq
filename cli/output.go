@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	colorable "github.com/mattn/go-colorable"
@@ -32,7 +33,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -704,26 +704,69 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 	// Record the first error writing to out, as some writers ignore write
 	// errors. ExecuteWith checks it via outWriteErr, so that a failed write
 	// doesn't pass for success.
-	outCfg.out = &ioz.WrittenWriter{W: outCfg.out}
+	outCfg.out = newErrRecorder(outCfg.out)
 
 	return outCfg
 }
 
 // outWriteErr returns the first error from writing to ru.Out, or to
-// rootCmd's output, if they were created to record write errors by
-// getOutputConfig and newCommandTree.
+// rootCmd's output, if getOutputConfig and newCommandTree wrapped them in an
+// errRecorder.
 func outWriteErr(ru *run.Run, rootCmd *cobra.Command) error {
 	if ru != nil {
-		if ww, ok := ru.Out.(*ioz.WrittenWriter); ok && ww.Err != nil {
-			return ww.Err
+		if rec, ok := ru.Out.(*errRecorder); ok {
+			if err := rec.Err(); err != nil {
+				return err
+			}
 		}
 	}
 	if rootCmd != nil {
-		if ww, ok := rootCmd.OutOrStdout().(*ioz.WrittenWriter); ok && ww.Err != nil {
-			return ww.Err
+		if rec, ok := rootCmd.OutOrStdout().(*errRecorder); ok {
+			return rec.Err()
 		}
 	}
 	return nil
+}
+
+// errRecorder is an io.Writer that records the first error from writing to
+// w. After that, every write returns the error without writing. Some writers
+// ignore write errors, so the recorded error is checked once the command is
+// done. It is safe for concurrent use.
+type errRecorder struct {
+	w   io.Writer
+	err error
+	mu  sync.Mutex
+}
+
+func newErrRecorder(w io.Writer) *errRecorder {
+	return &errRecorder{w: w}
+}
+
+// Write implements io.Writer.
+func (r *errRecorder) Write(p []byte) (int, error) {
+	if err := r.Err(); err != nil {
+		return 0, err
+	}
+
+	n, err := r.w.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		r.mu.Lock()
+		if r.err == nil {
+			r.err = err
+		}
+		r.mu.Unlock()
+	}
+	return n, err
+}
+
+// Err returns the first error from writing to w, if any.
+func (r *errRecorder) Err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.err
 }
 
 func getFormat(cmd *cobra.Command, o options.Options) format.Format {
