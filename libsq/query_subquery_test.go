@@ -4679,6 +4679,23 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.last_name} isn't selected by the subquery",
 		},
 		{
+			// The projection before the row range aggregates, and its having
+			// names the aggregate's alias. A projection after the range
+			// doesn't replace that one, whose having would lose its column:
+			// it reads the range's SELECT as a subquery. Postgres and SQL
+			// Server don't allow an alias in HAVING.
+			name: "aggregate-having-order-by-range-projection-of-key",
+			in:   `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.MySQL,
+				drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "75"), assertSinkCellString(1, 0, "144"), assertSinkCellString(2, 0, "148"),
+			},
+		},
+		{
 			// The projection names the customer table's customer_id, so the
 			// order_by sorts on that column. A group_by and its aggregate
 			// projection, which names no customer_id, don't take the
