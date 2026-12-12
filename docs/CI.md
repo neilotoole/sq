@@ -26,29 +26,29 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 All workflows live in [`.github/workflows/`](../.github/workflows).
 
-| Workflow                    | File                        | Trigger                                                                                                                           | Purpose                                                                                           | Gates                                             |
-| --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                                                                          | Build, test, lint; on tags build, publish and canary the release                                  | `publish`, `docker-publish`, `docker-publish-hub` |
-| Format                      | `format.yml`                | push `master`/`develop` or PR touching formatted file types                                                                       | `dprint check`, Biome, CHANGELOG release notes check                                              | nothing (advisory)                                |
-| Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                                                                       | Build the dev container; `make gen`, `lint`, `test-short` in it                                   | nothing                                           |
-| Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                                                                  | Flags risky dependency changes                                                                    | nothing (advisory)                                |
-| DB integration              | `db-integration.yml`        | `workflow_call`, dispatch                                                                                                         | One job per engine:version, `go test ./...` against a live container                              | callers decide                                    |
-| DB integration (scheduled)  | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch                                                                            | Every engine at bookends nightly, every version weekly, with coverage                             | nothing                                           |
-| DB integration (PR)         | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                                                                                      | That engine's bookends, or every engine's for machinery changes                                   | nothing (advisory)                                |
-| DB integration (Databricks) | `db-databricks.yml`         | PR touching `drivers/databricks/**`, the workflow, `libsq/core/ioz/lockfile/**` or `testh/sakila/**`; nightly 04:30 UTC; dispatch | Builds a per-run Sakila catalog in a hosted Databricks workspace; runs `./drivers/databricks/...` | nothing (advisory)                                |
-| Coverage                    | `coverage.yml`              | nightly 09:37 UTC, dispatch                                                                                                       | Full suite with coverage, uploaded to Codecov                                                     | nothing                                           |
-| Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                                                           | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                                            | nothing                                           |
-| CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                                                             | Go security analysis                                                                              | nothing                                           |
-| CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                                                               | JavaScript security analysis for the site                                                         | nothing                                           |
-| Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                                                                         | Installs the published release on eight platforms (eleven legs)                                   | nothing (post-publish canary)                     |
-| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                                                                      | Runs the checked-out `install.sh` in containers, one job per case                                 | nothing                                           |
-| Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                                                               | Reports downstream packages behind the latest release                                             | nothing                                           |
-| Site CI                     | `site-ci.yml`               | push/PR on `site/**`                                                                                                              | Lint and build the site (`make ci`)                                                               | nothing                                           |
-| Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                                                                           | Manual production publish                                                                         | n/a                                               |
-| Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                                                                          | Auto-publish sq.io                                                                                | n/a                                               |
-| Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                                                                   | Shared build, upload, post-deploy smoke                                                           | n/a                                               |
-| Site data (nightly)         | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                                                                                         | Refresh `site/data/github.toml`                                                                   | n/a                                               |
-| Site Links (nightly)        | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                                                                                         | External link crawl                                                                               | n/a                                               |
+| Workflow                    | File                        | Trigger                                                                                                                                                                                                           | Purpose                                                                                                                                                    | Gates                                              |
+| --------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                                                                                                                                                          | Build, test, lint; on tags build, publish and canary the release                                                                                           | `publish`, `docker-publish`, `docker-publish-hub`  |
+| Format                      | `format.yml`                | push `master`/`develop` or PR touching formatted file types                                                                                                                                                       | `dprint check`, Biome, CHANGELOG release notes check                                                                                                       | nothing (advisory)                                 |
+| Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                                                                                                                                                       | Build the dev container; `make gen`, `lint`, `test-short` in it                                                                                            | nothing                                            |
+| Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                                                                                                                                                  | Flags risky dependency changes                                                                                                                             | nothing (advisory)                                 |
+| DB integration              | `db-integration.yml`        | `workflow_call`, dispatch                                                                                                                                                                                         | One job per engine:version, `go test ./...` against a live container                                                                                       | callers decide                                     |
+| DB integration (scheduled)  | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch                                                                                                                                                            | Every engine at bookends nightly, every version weekly, with coverage                                                                                      | nothing                                            |
+| DB integration (PR)         | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                                                                                                                                                                      | That engine's bookends, or every engine's for machinery changes                                                                                            | nothing (advisory)                                 |
+| DB integration (Databricks) | `db-databricks.yml`         | PR touching `drivers/databricks/**`, the DB machinery, `go.mod`/`go.sum` or the fixture's dependencies; nightly 04:30 UTC except Monday; `workflow_call` from the Monday 05:00 UTC run and release tags; dispatch | Builds a per-run Sakila catalog in a hosted Databricks workspace; runs the driver and the shared suites (`./drivers/databricks/... ./libsq/... ./cli/...`) | release (as `db-release-databricks`); else nothing |
+| Coverage                    | `coverage.yml`              | nightly 09:37 UTC, dispatch                                                                                                                                                                                       | Full suite with coverage, uploaded to Codecov                                                                                                              | nothing                                            |
+| Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                                                                                                                                           | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                                                                                                     | nothing                                            |
+| CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                                                                                                                                             | Go security analysis                                                                                                                                       | nothing                                            |
+| CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                                                                                                                                               | JavaScript security analysis for the site                                                                                                                  | nothing                                            |
+| Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                                                                                                                                                         | Installs the published release on eight platforms (eleven legs)                                                                                            | nothing (post-publish canary)                      |
+| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                                                                                                                                                      | Runs the checked-out `install.sh` in containers, one job per case                                                                                          | nothing                                            |
+| Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                                                                                                                                               | Reports downstream packages behind the latest release                                                                                                      | nothing                                            |
+| Site CI                     | `site-ci.yml`               | push/PR on `site/**`                                                                                                                                                                                              | Lint and build the site (`make ci`)                                                                                                                        | nothing                                            |
+| Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                                                                                                                                                           | Manual production publish                                                                                                                                  | n/a                                                |
+| Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                                                                                                                                                          | Auto-publish sq.io                                                                                                                                         | n/a                                                |
+| Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                                                                                                                                                   | Shared build, upload, post-deploy smoke                                                                                                                    | n/a                                                |
+| Site data (nightly)         | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                                                                                                                                                                         | Refresh `site/data/github.toml`                                                                                                                            | n/a                                                |
+| Site Links (nightly)        | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                                                                                                                                                                         | External link crawl                                                                                                                                        | n/a                                                |
 
 "Gates" means a `needs:` edge that stops a later job. Master has no required status checks (see
 [What gates what](#what-gates-what)), so on a PR every workflow is advisory in the strict sense;
@@ -118,8 +118,8 @@ All times UTC.
 | ------------------------- | --------------------------- | --------------------------------------------------------------------------------- |
 | 02:41 Sunday              | Fuzz                        | each `libsq` fuzz target for five minutes                                         |
 | 04:00 daily except Monday | DB integration (scheduled)  | every engine at bookends, with coverage to Codecov                                |
-| 04:30 daily               | DB integration (Databricks) | the Databricks tests against the hosted workspace (see [Databricks](#databricks)) |
-| 05:00 Monday              | DB integration (scheduled)  | every engine at every version, with coverage                                      |
+| 04:30 daily except Monday | DB integration (Databricks) | the Databricks tests against the hosted workspace (see [Databricks](#databricks)) |
+| 05:00 Monday              | DB integration (scheduled)  | every engine at every version, with coverage; also calls the Databricks workflow  |
 | 06:23 Tuesday             | Dev Container               | build image; run gen, lint, `-short` tests                                        |
 | 07:00 daily               | Site data (nightly)         | refresh `site/data/github.toml`, commit if changed                                |
 | 07:15 daily               | Site Links (nightly)        | lychee external link crawl                                                        |
@@ -139,9 +139,9 @@ them by matching `github.event.schedule` against the weekly cron string, because
 
 ```mermaid
 flowchart LR
-  tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"]
-  lint & tnix & twin & bdar & bamd & barm & bwin & dbr --> publish
-  lint & tnix & twin & bamd & barm & dbr --> docker[docker-publish]
+  tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
+  lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
+  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish]
   publish --> ti[test-install]
   docker --> hub[docker-publish-hub]
   docker --> tidg[test-install-docker-ghcr]
@@ -247,8 +247,8 @@ it against a release tag; against a branch it starts and skips every job.
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
   artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
   [Minimum macOS version](#minimum-macos-version)).
-- `db-release`, `publish`, `docker-publish`, `docker-publish-hub`, `test-install`,
-  `test-install-docker-ghcr`, `test-install-docker-hub`: see
+- `db-release`, `db-release-databricks`, `publish`, `docker-publish`, `docker-publish-hub`,
+  `test-install`, `test-install-docker-ghcr`, `test-install-docker-hub`: see
   [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of the file (`GORELEASER_VERSION`,
@@ -385,12 +385,17 @@ against a real workspace instead, using the fixture in
 [`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture). See
 [SAKILA.md](./SAKILA.md#databricks) for how the fixture builds Sakila.
 
-- **Triggers:** nightly at 04:30 UTC, manual dispatch, and PRs touching `drivers/databricks/**`,
-  the workflow, or the fixture's dependencies that only this workflow runs live
-  (`libsq/core/ioz/lockfile/**`, `testh/sakila/**`). Editing the workflow does not run the
-  container matrix. Fork PRs and Dependabot PRs get no Actions secrets, so the job's `if` skips
-  them (Dependabot by the PR's author, so a maintainer re-running one still skips). A new
-  workflow can only be dispatched once it is on the default branch.
+- **Triggers:** nightly at 04:30 UTC except Monday, manual dispatch, and PRs touching
+  `drivers/databricks/**`, `go.mod`, `go.sum`, any `db-*.yml` workflow, `.github/sakila-db.json`,
+  the `db-matrix` scripts, or the fixture's dependencies that only this workflow runs live
+  (`libsq/core/ioz/lockfile/**`, `testh/sakila/**`). It is also a reusable workflow:
+  `db-scheduled.yml`'s Monday 05:00 run calls it, and so does `main.yml`'s
+  `db-release-databricks` job on a release tag. Its own nightly cron skips Monday, so Monday runs
+  once. Fork PRs and Dependabot PRs get no Actions secrets, so the job's `if` skips them
+  (Dependabot by the PR's author, so a maintainer re-running one still skips). A new workflow can
+  only be dispatched once it is on the default branch.
+- **Concurrency:** one run per ref (group `db-databricks-<ref>`). A newer push to a PR cancels the
+  running PR run, whose drop step still runs; other events wait for the running one.
 - **Per-run catalog:** each run builds a private Sakila copy, catalog
   `sq_test_run_gh<run_id>_<run_attempt>` with schema `sakila`, then drops it in a step that
   runs whatever happened before it, once the secret check has passed (a rejected secret is never
@@ -400,10 +405,21 @@ against a real workspace instead, using the fixture in
   `check-env --ci` (fails on an empty, malformed or query-bearing secret, or one whose token is
   not exactly the masked text), sweep, test, drop.
   A failed sweep, like a failed drop, is a warning, so it never blocks the tests. Each step has its
-  own timeout, and the job's (50 minutes) exceeds their sum, so a slow step
-  cannot pre-empt the drop.
-- **Only `./drivers/databricks/...` runs.** The shared Sakila suites join when the Databricks
-  driver exists.
+  own timeout, and the job's (40 minutes) exceeds their sum, so a slow step
+  cannot pre-empt the drop. The test step's `go test -timeout` (12 minutes) is about twice the
+  first CI run's test time; the step's own timeout (15 minutes) also covers compiling.
+- **Coverage:** `go test -json` runs `./drivers/databricks/...`, `./libsq/...` and `./cli/...`,
+  so the shared Sakila suites exercise `@sakila_dbx` like every other engine. Every other
+  `SQ_TEST_SRC__*` source is unset in this job. A parent test passes when all of its children
+  skip, so a green run alone does not show that anything ran against Databricks.
+  [`scripts/assert-go-test-leaves.sh`](../scripts/assert-go-test-leaves.sh) reads the JSON and
+  fails unless named leaf tests report `pass`: `drivers/databricks:TestDriverSmoke`, a live SLQ
+  join with `@sakila_dbx` as origin and destination (`cli`),
+  `libsq/driver:TestGrip_SourceMetadata/@sakila_dbx`, `cli:TestCmdTblCopy/@sakila_dbx`, and an
+  `--insert` from `@sakila_dbx` into `@sakila_dbx` (`cli`). It prints only test names and
+  actions, never test output, since that can contain secrets.
+- **Release gate:** `db-release-databricks` in `main.yml` runs on a `v*` tag and joins `db-release`
+  in the `needs` of `publish` and `docker-publish`, so a broken Databricks driver holds a release.
 - **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, sq's `databricks://` location
   (`databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`) with no query string, since the
   workflow appends `?catalog=`. The token is a personal access token scoped to `sql` and
@@ -763,7 +779,8 @@ Actions and the Netlify CLI only; Netlify's own git integration is disabled. Man
   new actions pinned the same way.
 - A change to `db-*.yml` (except `db-databricks.yml`, which is not part of the container matrix),
   the matrix scripts or `sakila-db.json` triggers `db-pr.yml` with every engine at bookends, so
-  the PR that changes the machinery is its own smoke test.
+  the PR that changes the machinery is its own smoke test. The same change also triggers
+  `db-databricks.yml`.
 - Test a change from a branch with `gh workflow run <file> --ref <branch>`; every dispatchable
   workflow accepts a ref.
 
@@ -819,8 +836,8 @@ a check that never runs.
 
 The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
 run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` all succeed, and `docker-publish-hub` needs `docker-publish`. `test-race` is not in
-that chain. `test-install`, `test-install-docker-ghcr`, `test-install-docker-hub` and the site
+`db-release` and `db-release-databricks` all succeed, and `docker-publish-hub` needs
+`docker-publish`. `test-race` is not in that chain. `test-install`, `test-install-docker-ghcr`, `test-install-docker-hub` and the site
 publish are downstream of the publish jobs and gate nothing.
 
 ## Troubleshooting

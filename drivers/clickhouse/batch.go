@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -89,85 +90,141 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 		return nil, err
 	}
 
-	pbar := progress.FromContext(ctx).NewUnitCounter(msg, "rec")
 	recCh := make(chan []any, min(batchSize*8, 1024))
 	errCh := make(chan error, 1)
 	written := atomic.NewInt64(0)
+	unconfirmed := atomic.NewInt64(0)
+	newBatch := func() (chdriver.Batch, error) {
+		return prepareCheckedBatch(ctx, conn, insertQuery, destTbl, wantCols)
+	}
 
 	go func() {
 		defer lg.WarnIfCloseError(log, "Close clickhouse native conn", conn)
 		defer close(errCh)
-		defer pbar.Stop()
 
-		batch, batchErr := prepareCheckedBatch(ctx, conn, insertQuery, destTbl, wantCols)
-		if batchErr != nil {
-			errCh <- batchErr
-			return
+		r := batchRun{
+			newBatch:    newBatch,
+			recCh:       recCh,
+			written:     written,
+			unconfirmed: unconfirmed,
+			msg:         msg,
+			target:      src.Handle + "." + destTbl,
+			numCols:     len(destColNames),
+			batchSize:   batchSize,
 		}
-
-		rowCount := 0
-
-		for {
-			select {
-			case <-ctx.Done():
-				lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
-				errCh <- ctx.Err()
-				return
-
-			case rec, ok := <-recCh:
-				if !ok {
-					// Channel closed: send any remaining rows.
-					if rowCount > 0 {
-						if sendErr := batch.Send(); sendErr != nil {
-							errCh <- errz.Wrapf(sendErr, "clickhouse batch send (final)")
-							return
-						}
-						written.Add(int64(rowCount))
-						pbar.Incr(rowCount)
-					}
-
-					log.Debug("ClickHouse batch insert complete",
-						lga.Target, src.Handle+"."+destTbl,
-						lga.Count, written.Load())
-					return
-				}
-
-				if len(rec) != len(destColNames) {
-					lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
-					errCh <- errz.Errorf(
-						"clickhouse batch insert: record should have %d values but found %d",
-						len(destColNames), len(rec),
-					)
-					return
-				}
-
-				if appendErr := batch.Append(rec...); appendErr != nil {
-					lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
-					errCh <- errz.Wrapf(appendErr, "clickhouse batch append")
-					return
-				}
-				rowCount++
-
-				if rowCount == batchSize {
-					if sendErr := batch.Send(); sendErr != nil {
-						errCh <- errz.Wrapf(sendErr, "clickhouse batch send")
-						return
-					}
-					written.Add(int64(rowCount))
-					pbar.Incr(rowCount)
-					rowCount = 0
-
-					batch, batchErr = prepareCheckedBatch(ctx, conn, insertQuery, destTbl, wantCols)
-					if batchErr != nil {
-						errCh <- batchErr
-						return
-					}
-				}
-			}
+		if err := runBatches(ctx, r); err != nil {
+			errCh <- err
 		}
 	}()
 
-	return driver.NewBatchInsert(recCh, errCh, written, mungeFn), nil
+	return driver.NewBatchInsert(recCh, errCh, written, mungeFn).WithUnconfirmed(unconfirmed), nil
+}
+
+// batchRun holds the inputs and counters of runBatches.
+type batchRun struct {
+	// newBatch returns a prepared native batch.
+	newBatch func() (chdriver.Batch, error)
+
+	// recCh delivers the records; its closing ends the insert.
+	recCh <-chan []any
+
+	// written counts the rows of the batches sent.
+	written *atomic.Int64
+
+	// unconfirmed is the row count of a batch whose outcome is unknown.
+	unconfirmed *atomic.Int64
+
+	// msg is the progress bar message, and target names the destination
+	// in the log.
+	msg, target string
+
+	// numCols is the number of values in a record, and batchSize the rows
+	// in a full batch.
+	numCols, batchSize int
+}
+
+// runBatches appends the records received on r.recCh to native batches from
+// r.newBatch, sending each batch when it holds r.batchSize rows, and the
+// final short batch when r.recCh is closed. It adds the rows of each sent
+// batch to r.written. If a batch's Send fails, its rows may already have
+// gone out, so runBatches stores the batch's row count in r.unconfirmed,
+// unless the error is a clickhouse.Exception: the server rejected the
+// batch, so none of its rows were written. It returns the first error, or
+// ctx's error when ctx is done.
+func runBatches(ctx context.Context, r batchRun) error {
+	newBatch, recCh, numCols, batchSize := r.newBatch, r.recCh, r.numCols, r.batchSize
+	written, unconfirmed := r.written, r.unconfirmed
+	log := lg.FromContext(ctx)
+	pbar := progress.FromContext(ctx).NewUnitCounter(r.msg, "rec")
+	defer pbar.Stop()
+
+	batch, err := newBatch()
+	if err != nil {
+		return err
+	}
+
+	rowCount := 0
+
+	// send sends batch, and records the outcome.
+	send := func(final bool) error {
+		if sendErr := batch.Send(); sendErr != nil {
+			if _, rejected := errors.AsType[*chv2.Exception](sendErr); !rejected {
+				unconfirmed.Store(int64(rowCount))
+			}
+			if final {
+				return errz.Wrapf(sendErr, "clickhouse batch send (final)")
+			}
+			return errz.Wrapf(sendErr, "clickhouse batch send")
+		}
+		written.Add(int64(rowCount))
+		pbar.Incr(rowCount)
+		rowCount = 0
+		return nil
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
+			return ctx.Err()
+
+		case rec, ok := <-recCh:
+			if !ok {
+				// Channel closed: send any remaining rows.
+				if rowCount > 0 {
+					if err = send(true); err != nil {
+						return err
+					}
+				}
+
+				log.Debug("ClickHouse batch insert complete",
+					lga.Target, r.target, lga.Count, written.Load())
+				return nil
+			}
+
+			if len(rec) != numCols {
+				lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
+				return errz.Errorf("clickhouse batch insert: record should have %d values but found %d",
+					numCols, len(rec))
+			}
+
+			if err = batch.Append(rec...); err != nil {
+				lg.WarnIfFuncError(log, "Abort clickhouse batch", batch.Abort)
+				return errz.Wrapf(err, "clickhouse batch append")
+			}
+			rowCount++
+
+			if rowCount == batchSize {
+				if err = send(false); err != nil {
+					return err
+				}
+
+				if batch, err = newBatch(); err != nil {
+					return err
+				}
+			}
+		}
+	}
 }
 
 // batchInsertQuery returns the INSERT statement passed to clickhouse-go's

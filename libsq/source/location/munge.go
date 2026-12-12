@@ -11,8 +11,9 @@ import (
 )
 
 // MungeForDriver applies driver-specific location canonicalization for
-// the file-based DB types (SQLite, DuckDB); other driver types pass
-// through unchanged. For SQLite, each of these forms is allowed:
+// the file-based DB types (SQLite, DuckDB), and for Databricks; other
+// driver types pass through unchanged. For SQLite, each of these forms
+// is allowed:
 //
 //	sqlite3:///path/to/sakila.db  --> sqlite3:///path/to/sakila.db
 //	sqlite3:sakila.db             --> sqlite3:///current/working/dir/sakila.db
@@ -24,6 +25,13 @@ import (
 // DuckDB accepts the same forms with the "duckdb:" scheme, plus the
 // ":memory:" sentinel (optionally scheme-prefixed), which passes
 // through as "duckdb://:memory:".
+//
+// For Databricks, a location in any form ClassifyDatabricks recognizes
+// (a raw DSN, an https URL, a JDBC URL) becomes the canonical
+// "databricks://" form. This matters for a source whose location is a
+// single placeholder: sq add stores it as is, and its resolved value is
+// canonicalized here, at connect time. A location that isn't a
+// Databricks location passes through, for the driver to reject.
 //
 // An optional "?key=val[&...]" connection-string suffix is preserved
 // verbatim. The first '?' is always treated as the path/query
@@ -76,7 +84,7 @@ func MungeForDriver(typ drivertype.Type, loc string) (string, error) {
 // Pass-through driver types stay pass-through and are not inspected.
 // As elsewhere in this file, the error does not echo the location.
 func MungeTemplateForDriver(typ drivertype.Type, loc string) (string, error) {
-	switch typ { //nolint:exhaustive // only the file-DB types munge; others pass through
+	switch typ { //nolint:exhaustive // only the file-DB types enforce the ref-free contract
 	case drivertype.SQLite, drivertype.DuckDB:
 		// Enforce the ref-free contract before any path bytes are
 		// touched: munging a placeholder-bearing template would
@@ -101,6 +109,15 @@ func mungeForDriver(typ drivertype.Type, loc string, template bool) (string, err
 		return mungeFileDBLocation("sqlite3://", loc, false, template)
 	case drivertype.DuckDB:
 		return mungeFileDBLocation("duckdb://", loc, true, template)
+	case drivertype.Databricks:
+		canonical, ok, err := ClassifyDatabricks(loc, false)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return loc, nil
+		}
+		return canonical, nil
 	default:
 		return loc, nil
 	}

@@ -97,6 +97,14 @@ type Renderer struct {
 	// Literal renders a literal fragment.
 	Literal func(rc *Context, lit *ast.LiteralNode) (string, error)
 
+	// QuoteString returns s as a SQL string literal. The renderer calls it
+	// for every string value it inlines: string literals, --arg values and
+	// LIKE patterns. NewDefaultRenderer sets stringz.SingleQuote, which
+	// doubles single quotes. A dialect that reads a doubled quote, or a
+	// backslash, differently sets its own (Databricks escapes both with a
+	// backslash).
+	QuoteString func(s string) string
+
 	// Where renders a WHERE fragment.
 	Where func(rc *Context, where *ast.WhereNode) (string, error)
 
@@ -116,6 +124,15 @@ type Renderer struct {
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
+}
+
+// quoteString returns s as a SQL string literal, using rc's
+// Renderer.QuoteString, or stringz.SingleQuote if that's nil.
+func quoteString(rc *Context, s string) string {
+	if rc != nil && rc.Renderer != nil && rc.Renderer.QuoteString != nil {
+		return rc.Renderer.QuoteString(s)
+	}
+	return stringz.SingleQuote(s)
 }
 
 // NewDefaultRenderer returns a Renderer that works for most SQL dialects.
@@ -145,6 +162,7 @@ func NewDefaultRenderer() *Renderer {
 		FunctionNames:       map[string]string{},
 		FunctionResultKinds: map[string]kind.Kind{},
 		Literal:             doLiteral,
+		QuoteString:         stringz.SingleQuote,
 		Where:               doWhere,
 		Expr:                doExpr,
 		Operator:            doOperator,
