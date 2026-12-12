@@ -174,6 +174,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `sq --config ~/.config/sq-work inspect @<TAB>`, which offered no completions. With only global
   flags before it, `sq --config ~/.config/sq-work <TAB>` now offers command names, as `sq <TAB>`
   does. And `sq --config ~/.config/sq-work completion bash` now runs instead of failing as a query.
+  A query whose `--arg` value is a command name, as in `sq --arg name ls '.actor'`, failed with
+  `unknown flag: --arg`, because `sq` took the value for the command. It now runs.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when

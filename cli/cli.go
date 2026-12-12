@@ -295,12 +295,6 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, cacheCmd, newCacheClearCmd())
 	addCmd(ru, cacheCmd, newCacheTreeCmd())
 
-	// Cobra adds its built-in "completion" command, which generates shell
-	// completion scripts, when rootCmd executes. Add it now, so that it's in
-	// the command tree when ExecuteWith looks for the command that the args
-	// invoke, as in "sq --config X completion bash".
-	rootCmd.InitDefaultCompletionCmd()
-
 	// addCmd(ru, rootCmd, newCompletionCmd())
 	addCmd(ru, rootCmd, newVersionCmd())
 	addCmd(ru, rootCmd, newManCmd())
@@ -309,6 +303,12 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, xCmd, newXLockSrcCmd())
 	addCmd(ru, xCmd, newXLockConfigCmd())
 	addCmd(ru, xCmd, newXProgressCmd())
+
+	// Cobra adds its built-in "completion" command, which generates shell
+	// completion scripts, when rootCmd executes. Add it now, so that it's in
+	// the command tree when ExecuteWith looks for the command that the args
+	// invoke, as in "sq --config X completion bash".
+	rootCmd.InitDefaultCompletionCmd()
 
 	return rootCmd
 }
