@@ -286,32 +286,75 @@ func TestGet_continueOnErrorServesStaleOn500(t *testing.T) {
 	require.Equal(t, body, tu.ReadFileToString(t, gotFile))
 }
 
-// TestGet_500NoCacheStreams documents the behavior when the server returns a
-// non-200 status and there is NO prior cache: because the 500 response carries
-// no no-store directive, get() takes the no-cachedResp "else" branch (which
-// only calls do()), then proceeds to stream/cache the (empty) body. The
-// unexpected-status handling only applies when a cachedResp is present, so a
-// first-ever 500 is streamed rather than surfaced as an error.
-func TestGet_500NoCacheStreams(t *testing.T) {
-	ctx := newDownloaderTestCtx(t)
+// TestGet_firstDownloadHTTPError verifies that a failed first download
+// leaves no file or stream, and that a retry can cache the actual data.
+func TestGet_firstDownloadHTTPError(t *testing.T) {
+	testCases := []struct {
+		name   string
+		status int
+		cache  bool
+	}{
+		{"not_found", http.StatusNotFound, true},
+		{"server_error", http.StatusInternalServerError, true},
+		{"not_modified_without_cache", http.StatusNotModified, true},
+		{"cache_disabled", http.StatusNotFound, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := options.NewContext(newDownloaderTestCtx(t), options.Options{
+				downloader.OptCache.Key(): tc.cache,
+			})
+			const body = "a,b\n1,2\n"
+			var recovered atomic.Bool
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Cache-Control", "max-age=3600")
+				if !recovered.Load() {
+					w.WriteHeader(tc.status)
+					if tc.status != http.StatusNotModified {
+						_, _ = w.Write([]byte("error page\n"))
+					}
+					return
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			t.Cleanup(srvr.Close)
 
-	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(srvr.Close)
+			var closed bool
+			client := httpz.NewClient(httpz.TripFunc(func(next http.RoundTripper, req *http.Request) (*http.Response, error) {
+				resp, err := next.RoundTrip(req)
+				if err == nil {
+					resp.Body = ioz.ReadCloserNotifier(resp.Body, func(error) { closed = true })
+				}
+				return resp, err
+			}))
+			dl, err := downloader.New(t.Name(), client, srvr.URL, tu.TempDir(t))
+			require.NoError(t, err)
 
-	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
-	require.NoError(t, err)
-	require.NoError(t, dl.Clear(ctx))
+			file, stream, err := dl.Get(ctx)
+			require.EqualError(t, err, "download: unexpected HTTP status: "+httpz.StatusText(tc.status))
+			require.True(t, closed, "Get must close the rejected response body")
+			require.Empty(t, file)
+			require.Nil(t, stream)
+			require.Equal(t, downloader.Uncached, dl.State(ctx))
+			_, err = dl.CacheFile(ctx)
+			require.Error(t, err)
 
-	gotFile, gotStream, gotErr := dl.Get(ctx)
-	require.NoError(t, gotErr)
-	require.Empty(t, gotFile)
-	require.NotNil(t, gotStream)
-	r := gotStream.NewReader(ctx)
-	gotStream.Seal()
-	_, err = ioz.DrainClose(r)
-	require.NoError(t, err)
+			recovered.Store(true)
+			_, stream, err = dl.Get(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, stream)
+			r := stream.NewReader(ctx)
+			stream.Seal()
+			require.Equal(t, body, tu.ReadToString(t, r))
+			file, err = dl.CacheFile(ctx)
+			if tc.cache {
+				require.NoError(t, err)
+				require.Equal(t, body, tu.ReadFileToString(t, file))
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
 }
 
 // TestGet_noStoreNotCached verifies that a no-store response is streamed but
@@ -590,11 +633,9 @@ func TestClear_afterGet(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestGet_500NoContinueReturnsError covers the get() default-case error return
-// (the resp.StatusCode != http.StatusOK path that yields "", nil, err): a stale
-// cache exists, the refresh returns HTTP 500 with no stale-if-error directive,
-// and OptContinueOnError is false, so no cached file is served and the
-// unexpected-status error is returned.
+// TestGet_500NoContinueReturnsError verifies that a failed refresh
+// returns the status error when neither stale-if-error nor
+// OptContinueOnError allows the cached download to be served.
 func TestGet_500NoContinueReturnsError(t *testing.T) {
 	ctx := newDownloaderTestCtx(t)
 	ctx = options.NewContext(ctx, options.Options{

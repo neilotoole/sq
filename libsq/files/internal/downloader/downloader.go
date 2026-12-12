@@ -242,7 +242,7 @@ func (dl *Downloader) Get(ctx context.Context) (dlFile string, dlStream *streamc
 }
 
 // get contains the main logic for getting the download.
-func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,cyclop
+func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit
 	dlStream *streamcache.Stream, err error,
 ) {
 	ctx := req.Context()
@@ -318,48 +318,6 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
 			log.Warn("Returning cached response due to transport failure", lga.Err, err)
 			return fpBody, nil, nil
-
-		default:
-			if err != nil && resp != nil && resp.StatusCode != http.StatusOK {
-				log.Warn("Unexpected HTTP status from server; will serve from cache if possible",
-					lga.Err, err, lga.Status, resp.StatusCode)
-
-				if fp := dl.cacheFileOnError(req, err); fp != "" {
-					lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
-					return fp, nil, nil
-				}
-			}
-
-			if err != nil {
-				// dl.do returns a nil response on a transport error, so there's
-				// no fresh body to close here. (The earlier code closed
-				// resp.Body unconditionally, panicking on the nil response.)
-				// The cached response body, however, is still open: cache.get
-				// requires its caller to close it, so do that before returning.
-				// This is the common "airplane mode" path: a stale cache is
-				// being refreshed, the network is unavailable, and
-				// cacheFileOnError serves the stale download if
-				// OptContinueOnError is set.
-				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
-				if fp := dl.cacheFileOnError(req, err); fp != "" {
-					return fp, nil, nil
-				}
-
-				return "", nil, err
-			}
-
-			if resp.StatusCode != http.StatusOK {
-				// Close both the fresh non-200 response body and the still-open
-				// cached body (cache.get requires the caller to close it).
-				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
-				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
-				err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
-				if fp := dl.cacheFileOnError(req, err); fp != "" {
-					return fp, nil, nil
-				}
-
-				return "", nil, err
-			}
 		}
 	} else {
 		reqCacheControl := parseCacheControl(req.Header)
@@ -367,14 +325,29 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 			resp = newGatewayTimeoutResponse(req)
 		} else {
 			resp, err = dl.do(req) //nolint:bodyclose
-			if err != nil {
-				if fp := dl.cacheFileOnError(req, err); fp != "" {
-					return fp, nil, nil
-				}
-
-				return "", nil, err
-			}
 		}
+	}
+
+	// A 304 has already been replaced with the cached response. Only a
+	// 200 can supply a new file, whether or not we're using the cache.
+	if resp != nil && resp != cachedResp && resp.StatusCode != http.StatusOK {
+		lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
+		err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
+		if cachedResp == nil {
+			return "", nil, err
+		}
+	}
+	if err != nil {
+		// A transport failure has no response body, but the cached
+		// body is still open until we close it here.
+		if cachedResp != nil {
+			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
+		}
+		if fp := dl.cacheFileOnError(req, err); fp != "" {
+			return fp, nil, nil
+		}
+
+		return "", nil, err
 	}
 
 	if cacheable && canStore(parseCacheControl(req.Header), parseCacheControl(resp.Header)) {
