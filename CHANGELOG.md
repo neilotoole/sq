@@ -277,8 +277,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   did in JSON: a legacy zero date such as `0000-00-00` on MySQL and MariaDB ([#1826]), and text
   that isn't a valid date in a SQLite column declared `DATE`, `DATETIME` or `TIMESTAMP` ([#1832]).
 - [#1775]: `sq diff --data` didn't report a change in a column that comes after a time or decimal
-  column whose values match, such as `status` in an `orders (id, created_at, status)` table. It
-  treated the two rows as equal, and exited 0. It now compares every column.
+  column whose values match, such as `payment_date` after `amount` in Sakila's `payment` table. It
+  treated the two rows as equal, so when that was the only change, it exited 0. It now compares
+  every column. It also no longer reports identical rows as changed when they hold a `NaN` float
+  value.
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.
