@@ -709,14 +709,19 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 	return outCfg
 }
 
-// outWriteErr returns the first error from writing to ru.Out, if ru.Out was
-// created by getOutputConfig.
-func outWriteErr(ru *run.Run) error {
-	if ru == nil {
-		return nil
+// outWriteErr returns the first error from writing to ru.Out, or to
+// rootCmd's output, if they were created to record write errors by
+// getOutputConfig and newCommandTree.
+func outWriteErr(ru *run.Run, rootCmd *cobra.Command) error {
+	if ru != nil {
+		if ww, ok := ru.Out.(*ioz.WrittenWriter); ok && ww.Err != nil {
+			return ww.Err
+		}
 	}
-	if ww, ok := ru.Out.(*ioz.WrittenWriter); ok {
-		return ww.Err
+	if rootCmd != nil {
+		if ww, ok := rootCmd.OutOrStdout().(*ioz.WrittenWriter); ok && ww.Err != nil {
+			return ww.Err
+		}
 	}
 	return nil
 }

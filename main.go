@@ -22,8 +22,8 @@ func main() {
 		cancelFn()
 		if err != nil {
 			if cli.IsStdoutBrokenPipe(err) {
-				// sq has cleaned up, and now exits as it would have if it
-				// hadn't handled SIGPIPE.
+				// sq has cleaned up, and now exits the way it did before it
+				// handled a closed stdout.
 				exitBrokenPipe()
 			}
 
@@ -45,12 +45,13 @@ func main() {
 	pipeCh := make(chan os.Signal, 1)
 	signal.Notify(pipeCh, syscall.SIGPIPE)
 
-	go func() {
-		// Listen for interrupt (Ctrl-C) or SIGTERM (kill, timeout, docker
-		// stop) and call cancelFn.
-		stopCh := make(chan os.Signal, 1)
-		signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
+	// Listen for interrupt (Ctrl-C) or SIGTERM (kill, timeout, docker stop)
+	// and call cancelFn. Notify is called here, not in the goroutine, so that
+	// the handler is in place before sq does anything that needs cleanup.
+	stopCh := make(chan os.Signal, 1)
+	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
 
+	go func() {
 		<-stopCh
 
 		// The context cancellation should propagate down the stack,
@@ -72,16 +73,4 @@ func main() {
 	}()
 
 	err = cli.Execute(ctx, os.Stdin, os.Stdout, os.Stderr, os.Args[1:])
-}
-
-// exitBrokenPipe ends the process the way the Go runtime does when a program
-// doesn't handle SIGPIPE: killed by SIGPIPE, which the shell reports as exit
-// status 141. That's also what jq and most other tools do. The runtime offers
-// no direct way to do this: a SIGPIPE sent with kill is ignored. But once
-// SIGPIPE is no longer handled, a write to the broken stdout makes the runtime
-// kill the process. The os.Exit is a fallback, in case that write succeeds.
-func exitBrokenPipe() {
-	signal.Reset(syscall.SIGPIPE)
-	_, _ = os.Stdout.Write([]byte{'\n'})
-	os.Exit(128 + int(syscall.SIGPIPE)) //nolint:revive // Only called from main's exit path.
 }

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -201,6 +202,15 @@ func TestIsStdoutBrokenPipe(t *testing.T) {
 			want: false,
 		},
 		{name: "plain_epipe", err: syscall.EPIPE, want: false},
+		{
+			// The EPIPE must be the stdout write's own error.
+			name: "joined_stdout_enospc_socket_epipe",
+			err: errors.Join(
+				&fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.ENOSPC},
+				&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)},
+			),
+			want: false,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -224,11 +234,22 @@ func (w failWriter) Write([]byte) (int, error) {
 // text writer does.
 func TestExecute_droppedOutputWriteError(t *testing.T) {
 	th := testh.New(t)
-	src := th.Source(sakila.SL3)
+	src := th.Source(sakila.Duck)
 
 	wantErr := errors.New("write failed")
 	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
 	tr.Run.Stdout = failWriter{err: wantErr}
 	err := tr.Exec("--text", ".actor")
 	require.ErrorIs(t, err, wantErr)
+}
+
+// TestExecute_completionErrorPrintedOnce verifies that an error from cobra's
+// built-in completion command is printed once, by sq, and not also by cobra
+// with its "Error:" prefix.
+func TestExecute_completionErrorPrintedOnce(t *testing.T) {
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("completion", "bash", "extra")
+	require.Error(t, err)
+	require.NotContains(t, tr.ErrOut.String(), "Error:")
+	require.Equal(t, 1, strings.Count(tr.ErrOut.String(), `unknown command "extra"`), tr.ErrOut.String())
 }

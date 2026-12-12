@@ -39,9 +39,14 @@ func newSQCmd(t *testing.T, tmpDir, stdin string, args ...string) *exec.Cmd {
 
 	cmd := exec.Command(os.Args[0], args...)
 	// Drop SQ_ROOT: the test harness, which is in this binary too, warns on
-	// stderr if it's set.
+	// stderr if it's set. Drop the color envars, so stderr is plain text.
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "SQ_ROOT=")
+		for _, name := range []string{"SQ_ROOT", "FORCE_COLOR", "NO_COLOR"} {
+			if strings.HasPrefix(kv, name+"=") {
+				return true
+			}
+		}
+		return false
 	})
 	env = append(env,
 		envarRunMain+"=1",
@@ -71,30 +76,67 @@ func sqTempDirs(t *testing.T, tmpDir string) []string {
 func TestBrokenPipe(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := tu.TempDir(t)
-	cmd := newSQCmd(t, tmpDir, "a,b\n1,2\n", "--ingest.driver=csv", "--csv", ".data")
+	testCases := []struct {
+		name string
+		// setup, if non-nil, is run (by sq, with stdout open) before args.
+		// "{tmp}" in it is replaced by the test's temp dir.
+		setup []string
+		args  []string
+	}{
+		{name: "query", args: []string{"--ingest.driver=csv", "--csv", ".data"}},
+		// Help is written by cobra, not by sq's output writers.
+		{name: "help", args: []string{"--help"}},
+		{name: "completion", args: []string{"completion", "bash"}},
+		// Ping writes its result, then fails because the source is missing:
+		// the closed stdout must take precedence over that error.
+		{
+			name:  "ping_fails",
+			setup: []string{"add", "--driver=sqlite3", "--handle=@missing", "{tmp}/no-such-dir/x.db"},
+			args:  []string{"ping", "@missing"},
+		},
+	}
 
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	cmd.Stdout = w
-	stderr := &bytes.Buffer{}
-	cmd.Stderr = stderr
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	require.NoError(t, cmd.Start())
-	// Close both ends in this process, so that sq's first write to stdout
-	// fails.
-	require.NoError(t, w.Close())
-	require.NoError(t, r.Close())
+			tmpDir := tu.TempDir(t)
+			stdin := "a,b\n1,2\n"
+			if tc.setup != nil {
+				args := make([]string, len(tc.setup))
+				for i, arg := range tc.setup {
+					args[i] = strings.ReplaceAll(arg, "{tmp}", tmpDir)
+				}
+				setup := newSQCmd(t, tmpDir, "", args...)
+				out, err := setup.CombinedOutput()
+				require.NoError(t, err, string(out))
+				stdin = ""
+			}
 
-	err = cmd.Wait()
-	exitErr, ok := errors.AsType[*exec.ExitError](err)
-	require.True(t, ok, "want *exec.ExitError, got: %v", err)
-	ws, ok := exitErr.Sys().(syscall.WaitStatus)
-	require.True(t, ok)
-	require.True(t, ws.Signaled(), "want killed by signal, got: %v", err)
-	require.Equal(t, syscall.SIGPIPE, ws.Signal())
-	require.Empty(t, stderr.String())
-	require.Empty(t, sqTempDirs(t, tmpDir))
+			cmd := newSQCmd(t, tmpDir, stdin, tc.args...)
+			r, w, err := os.Pipe()
+			require.NoError(t, err)
+			cmd.Stdout = w
+			stderr := &bytes.Buffer{}
+			cmd.Stderr = stderr
+
+			// Close the read end before sq starts, so the pipe has no reader
+			// at all, and sq's first write to stdout fails.
+			require.NoError(t, r.Close())
+			require.NoError(t, cmd.Start())
+			require.NoError(t, w.Close())
+
+			err = cmd.Wait()
+			exitErr, ok := errors.AsType[*exec.ExitError](err)
+			require.True(t, ok, "want *exec.ExitError, got: %v, stderr: %s", err, stderr.String())
+			ws, ok := exitErr.Sys().(syscall.WaitStatus)
+			require.True(t, ok)
+			require.True(t, ws.Signaled(), "want killed by signal, got: %v, stderr: %s", err, stderr.String())
+			require.Equal(t, syscall.SIGPIPE, ws.Signal())
+			require.Empty(t, stderr.String())
+			require.Empty(t, sqTempDirs(t, tmpDir))
+		})
+	}
 }
 
 // TestSIGTERM verifies that sq handles SIGTERM like an interrupt: it cancels

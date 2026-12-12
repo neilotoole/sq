@@ -112,7 +112,7 @@ func (w *RecordWriterAdapter) Open(ctx context.Context, cancelFn context.CancelF
 				if rec == nil { // no more results on recCh, it has been closed
 					err = w.rw.Close(ctx)
 					if err != nil {
-						w.addErrs()
+						w.addErrs(err)
 					}
 					return
 				}

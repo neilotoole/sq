@@ -83,7 +83,7 @@ func (w *countingFailWriter) Write([]byte) (int, error) {
 // error, instead of writing every remaining value to a closed pipe.
 func TestRecordWriter_WriteError(t *testing.T) {
 	ctx := context.Background()
-	recMeta, recs := testh.RecordsFromTbl(t, sakila.SL3, sakila.TblActor)
+	recMeta, recs := testh.RecordsFromTbl(t, sakila.Duck, sakila.TblActor)
 
 	wantErr := errors.New("broken pipe")
 	dest := &countingFailWriter{err: wantErr}

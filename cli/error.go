@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -249,10 +248,7 @@ func humanizeError(err error) error {
 // A broken pipe on any other file, or on a network connection, is not
 // matched: that's a real error.
 func IsStdoutBrokenPipe(err error) bool {
-	if err == nil || !errors.Is(err, syscall.EPIPE) {
-		return false
-	}
-
 	pathErr, ok := errors.AsType[*fs.PathError](err)
-	return ok && pathErr.Op == "write" && pathErr.Path == os.Stdout.Name()
+	return ok && pathErr.Op == "write" && pathErr.Path == os.Stdout.Name() &&
+		isBrokenPipeErrno(pathErr.Err)
 }

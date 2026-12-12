@@ -2,6 +2,7 @@ package output_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -165,4 +167,36 @@ func TestRecordWriterAdapter_FlushAfterDuration(t *testing.T) {
 			tc.assertFn(t, len(sink.Flushed), tc.wantFlushed)
 		})
 	}
+}
+
+// closeErrRecordWriter is an output.RecordWriter whose Close fails with err.
+type closeErrRecordWriter struct {
+	err error
+}
+
+func (w closeErrRecordWriter) Open(context.Context, record.Meta) error { return nil }
+
+func (w closeErrRecordWriter) WriteRecords(context.Context, []record.Record) error { return nil }
+
+func (w closeErrRecordWriter) Flush(context.Context) error { return nil }
+
+func (w closeErrRecordWriter) Close(context.Context) error { return w.err }
+
+// TestRecordWriterAdapter_CloseError verifies that the error from the record
+// writer's Close is returned. The text and XLSX writers write their output in
+// Close, so this is where a failed write of their output shows up.
+func TestRecordWriterAdapter_CloseError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancelFn := context.WithCancel(context.Background())
+	defer cancelFn()
+
+	wantErr := errors.New("close failed")
+	recw := output.NewRecordWriterAdapter(ctx, closeErrRecordWriter{err: wantErr})
+	recCh, _, err := recw.Open(ctx, cancelFn, nil)
+	require.NoError(t, err)
+	close(recCh)
+
+	_, err = recw.Wait()
+	require.ErrorIs(t, err, wantErr)
 }
