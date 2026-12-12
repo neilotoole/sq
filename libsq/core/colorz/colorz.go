@@ -322,7 +322,9 @@ func Strip(b []byte) []byte {
 // what it writes to w, like [colorable.NewNonColorable]. Unlike that writer,
 // it returns the error from w: NonColorable discards it, so a caller writing
 // to a closed pipe would never find out. Once a write to w fails, every later
-// write returns the same error without writing.
+// write returns the same error without writing. A failed write reports 0 bytes
+// written, even if part of p was written: what reached w is p with the color
+// sequences removed, so it has no simple relation to a count of p's bytes.
 func NewStripWriter(w io.Writer) io.Writer {
 	sw := &stripWriter{dest: &ioz.WrittenWriter{W: w}}
 	sw.nc = colorable.NewNonColorable(sw.dest)
