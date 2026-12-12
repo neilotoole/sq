@@ -131,7 +131,11 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 	}
 
 	// Each instance gets its own temp dir, which is removed by Close. The
-	// lock file in it needs an absolute path.
+	// lock file in it needs an absolute path. An empty tmpDir would be the
+	// working dir, and Close would sweep it (see sweepTempDirs).
+	if tmpDir == "" {
+		return nil, errz.New("temp dir is empty")
+	}
 	if !filepath.IsAbs(tmpDir) {
 		abs, err := filepath.Abs(tmpDir)
 		if err != nil {

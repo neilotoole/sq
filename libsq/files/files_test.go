@@ -250,6 +250,52 @@ func TestFiles_TempDirLock(t *testing.T) {
 	require.False(t, lockfiletest.Held(t, lockPath))
 }
 
+// TestFiles_New_emptyTempDir verifies that New rejects an empty temp dir,
+// which would otherwise be the working dir, and be swept by Close.
+func TestFiles_New_emptyTempDir(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), "", tu.TempDir(t, "cache"))
+	require.Error(t, err)
+	require.Nil(t, fs)
+}
+
+// TestFiles_Close_sweepsTempDirs_partialRemoval verifies that when a sweep
+// fails to remove a stale temp dir, it puts back the dir's lock file, so
+// that a later sweep removes the dir.
+func TestFiles_Close_sweepsTempDirs_partialRemoval(t *testing.T) {
+	// A dir without write permission makes removing its file fail.
+	tu.SkipReadOnlyFileUnenforceable(t)
+
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	tmpDir := tu.TempDir(t, "temp")
+	cacheDir := tu.TempDir(t, "cache")
+
+	staleDir := filepath.Join(tmpDir, "files_1_stale")
+	lockPath := filepath.Join(staleDir, "pid.lock")
+	roDir := filepath.Join(staleDir, "readonly")
+	require.NoError(t, os.MkdirAll(roDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(roDir, "join.db"), []byte("data"), 0o600))
+	require.NoError(t, os.WriteFile(lockPath, nil, 0o600))
+	require.NoError(t, os.Chmod(roDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+
+	old := time.Now().Add(-2 * time.Minute)
+	require.NoError(t, os.Chtimes(staleDir, old, old))
+
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	require.NoError(t, fs.Close())
+	require.DirExists(t, staleDir, "the dir can't be removed yet")
+	require.FileExists(t, lockPath, "the lock file is put back")
+
+	require.NoError(t, os.Chmod(roDir, 0o700))
+	require.NoError(t, os.Chtimes(staleDir, old, old))
+	fs, err = files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	require.NoError(t, fs.Close())
+	require.NoDirExists(t, staleDir, "a later sweep removes the dir")
+}
+
 // TestFiles_Close_sweepsTempDirs verifies that closing Files removes the temp
 // dirs of other Files instances that no process holds the lock of, as left
 // by a killed process, and leaves the others alone.
