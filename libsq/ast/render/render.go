@@ -312,9 +312,16 @@ func (sc *SubqueryCols) innerOf(name string) (string, bool) {
 //
 //	.payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique
 //
-// staff_id is the payment's.
+// staff_id is the payment's. It still is after another join that selects
+// every column, whose left side is that one.
 func (sc *SubqueryCols) holdsLeft(name string) bool {
-	return sc.SelectsJoin && sc.Inner != nil && sc.Inner.Cols != nil && sc.Inner.Cols["."+name] == name
+	if !sc.SelectsJoin || sc.Inner == nil {
+		return false
+	}
+	if sc.Inner.Cols == nil {
+		return sc.Inner.holdsLeft(name)
+	}
+	return sc.Inner.Cols["."+name] == name
 }
 
 // TracesInner returns true if a selector of the table tbl is traced through

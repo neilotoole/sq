@@ -133,6 +133,9 @@ type planChunk struct {
 	// which follows its projection, sorts on.
 	orderBinds []string
 
+	// joined holds the names or aliases of the tables that the chunk joins.
+	joined map[string]bool
+
 	segs []*ast.SegmentNode
 
 	// rangeOffset is the offset of the chunk's row range, if any.
@@ -199,7 +202,14 @@ func (c *planChunk) add(seg *ast.SegmentNode, kind segKind) {
 		if ob, ok := seg.Children()[0].(*ast.OrderByNode); ok {
 			c.addOrderBy(ob)
 		}
-	case segOther, segSource, segJoin, segWhere, segGroup, segUnique:
+	case segJoin:
+		if join, ok := seg.Children()[0].(*ast.JoinNode); ok {
+			if c.joined == nil {
+				c.joined = map[string]bool{}
+			}
+			c.joined[join.Table().TblAliasOrName().Table] = true
+		}
+	case segOther, segSource, segWhere, segGroup, segUnique:
 	}
 	c.segs = append(c.segs, seg)
 	c.has[kind] = true
@@ -293,9 +303,7 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 		c.projNames, c.projExact = nil, nil
 	}
 	c.projGroups = ast.HasFunc(seg, (*ast.FuncNode).IsAggregate)
-	c.projAgg = ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
-		return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
-	})
+	c.projAgg = readsManyRows(seg)
 }
 
 // renames returns true if a table-qualified selector of the column name,
@@ -539,7 +547,9 @@ func (c *planChunk) misreadsRanged(seg *ast.SegmentNode) bool {
 //
 //	join(.customer, .customer_id) | .customer.store_id, .payment.payment_id | .[0:3] | .payment_id | .store_id
 //
-// the last projection reads the range's store_id, the customer's.
+// the last projection reads the range's store_id, the customer's. A
+// projection that aggregates, or numbers the rows, doesn't replace the one
+// before it: it reads that one's rows, as it always has.
 func (c *planChunk) dropProjectionsAfterRange() {
 	if c.beforeRange == nil {
 		return
@@ -558,6 +568,14 @@ func (c *planChunk) dropProjectionsAfterRange() {
 	rng, before := c.segs[at], *c.beforeRange
 	*c = before
 	c.add(rng, segRange)
+}
+
+// readsManyRows returns true if the projection seg aggregates, or numbers the
+// rows.
+func readsManyRows(seg *ast.SegmentNode) bool {
+	return ast.HasFunc(seg, func(fn *ast.FuncNode) bool {
+		return fn.IsAggregate() || fn.FuncName() == ast.FuncNameRowNum
+	})
 }
 
 // sortsOnBound returns true if c's order_by, which follows c's projection,
@@ -711,7 +729,11 @@ func (c *planChunk) orderNeeds(seg *ast.SegmentNode) bool {
 // name with another table, or with none, would replace the chunk's
 // projection, and so have the ORDER BY name another column: it reads the
 // chunk as a subquery instead. So does any projection, if the chunk's
-// projection qualifies the name with more than one table.
+// projection qualifies the name with more than one table. And so does any
+// projection, if the chunk's projection qualifies the name with a table that
+// the chunk joins, and the subquery that the chunk reads is known to have a
+// column of that name too: before a projection, the name is the subquery's
+// column.
 func (c *planChunk) rebindsOrderKey(seg *ast.SegmentNode) bool {
 	if !c.has[segJoin] || c.projSeg == nil {
 		return false
@@ -723,6 +745,8 @@ func (c *planChunk) rebindsOrderKey(seg *ast.SegmentNode) bool {
 			switch {
 			case len(tbls) == 0:
 			case len(tbls) > 1, !slices.Equal(tbls, tablesNaming(seg, name)):
+				return true
+			case c.joined[tbls[0]] && c.inputExact[name]:
 				return true
 			}
 		}
@@ -829,7 +853,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		}
 
 		if !cur.accepts(seg, kind) || (kind == segJoin && cur.joinReadsOrdered(projectionAfterJoin(segs, i))) {
-			if kind == segProject && !cur.readsProjAlias(seg) && cur.misreadsRanged(seg) {
+			if kind == segProject && !cur.readsProjAlias(seg) && cur.misreadsRanged(seg) && !readsManyRows(seg) {
 				cur.dropProjectionsAfterRange()
 			}
 			cur = newPlanChunk(chunks)

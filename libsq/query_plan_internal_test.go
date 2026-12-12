@@ -1186,14 +1186,37 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
-			// A later projection that names the customer table's customer_id
-			// as the earlier one does replaces it: the order_by sorts on that
-			// table's column in either.
+			// The order_by sorts on the customer table's customer_id, which
+			// the projection before it names. The subquery has a customer_id
+			// too, which the name would be if a later projection replaced
+			// that one: it reads the order_by's SELECT as a subquery, though
+			// it names the column as the earlier one does.
 			name: "unique-join-projection-order-by-projection-of-joined-table-col",
 			in:   `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
 			want: []string{
 				`@sakila | .payment | .payment_id,.staff_id,.customer_id | unique`,
+				`join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.payment_id | order_by(.customer_id-,.payment.payment_id)`,
+				`.customer.customer_id,.payment.payment_id | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the subquery has no column of that name: the
+			// later projection replaces the earlier one.
+			name: "unique-join-projection-order-by-projection-of-joined-table-only-col",
+			in:   `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.staff_id | unique`,
 				`join(.customer,.payment.staff_id==.customer.customer_id) | .customer.customer_id,.payment.payment_id | order_by(.customer_id-,.payment.payment_id) | .customer.customer_id,.payment.payment_id | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the projection names the subquery's own table:
+			// the name is the subquery's column either way.
+			name: "unique-join-projection-order-by-projection-of-subquery-table-col",
+			in:   `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .payment.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .payment.customer_id, .customer.first_name | .[0:3]`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.staff_id,.customer_id | unique`,
+				`join(.customer,.payment.staff_id==.customer.customer_id) | .payment.customer_id,.payment.payment_id | order_by(.customer_id-,.payment.payment_id) | .payment.customer_id,.customer.first_name | .[0:3]`,
 			},
 		},
 		{

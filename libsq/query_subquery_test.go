@@ -4816,22 +4816,65 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// The projection names the customer table's customer_id, so an
-			// order_by on that name sorts on that table's column, though
-			// the subquery has a customer_id of its own, the payment's.
+			// An order_by before the projection, on a name that the subquery
+			// has, sorts on the subquery's column, the payment's customer_id,
+			// though the projection selects the customer table's.
 			name:         "unique-join-order-by-projection-of-joined-table-col",
 			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "4"),
-				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "5"),
-				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "8"),
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "16031"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "16032"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "16033"),
 			},
 		},
 		{
-			// As above, where the order_by follows a projection that names
-			// the column so, and a later projection that names it so too
-			// replaces that one.
+			// As above, where the order_by also precedes the join, and
+			// follows a projection of the subquery's columns: only the
+			// payment's customer_id is there to sort on.
+			name:         "unique-projection-order-by-join-projection-of-joined-table-col",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | .customer_id, .staff_id, .payment_id | order_by(.customer_id-, .payment_id) | join(.customer:c, .payment.staff_id == .c.customer_id) | .c.customer_id, .payment_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "16031"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "16032"),
+				assertSinkCellString(2, 0, "2"), assertSinkCellString(2, 1, "16033"),
+			},
+		},
+		{
+			// The projection selects customer_id without a table, the
+			// subquery's column q, and the customer table's under an alias.
+			// The order_by after it sorts on the former, and still does when
+			// the same projection follows it.
+			name:         "unique-join-bare-and-joined-table-col-order-by-same-projection",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer:c, .payment.staff_id == .c.customer_id) | .customer_id, .c.customer_id:joined, .payment_id | order_by(.customer_id-, .payment_id) | .customer_id, .c.customer_id:joined, .payment_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "599"), assertSinkCellString(0, 1, "2"), assertSinkCellString(0, 2, "16031"),
+				assertSinkCellString(1, 0, "599"), assertSinkCellString(1, 1, "1"), assertSinkCellString(1, 2, "16032"),
+				assertSinkCellString(2, 0, "599"), assertSinkCellString(2, 1, "2"), assertSinkCellString(2, 2, "16033"),
+			},
+		},
+		{
+			// An aggregate after a projection after the row range reads that
+			// projection's rows, which don't have customer_id.
+			name:            "unique-join-projection-order-by-range-projection-sum-of-dropped-col",
+			in:              `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer:c, .payment.staff_id == .c.customer_id) | .c.customer_id, .payment.payment_id | order_by(.payment.payment_id-) | .[0:3] | .payment.payment_id | sum(.customer_id):n`,
+			wantErrContains: "column {.customer_id} isn't selected by the subquery",
+		},
+		{
+			// As above, for rownum() after a projection that drops the sort
+			// column.
+			name:            "unique-join-projection-order-by-range-projection-rownum-of-dropped-col",
+			in:              `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer:c, .payment.staff_id == .c.customer_id) | .c.customer_id, .payment.payment_id | order_by(.payment.payment_id-) | .[2:5] | .c.customer_id | rownum():rn, .payment_id`,
+			wantErrContains: "can't reach {rownum()}",
+		},
+		{
+			// The order_by follows a projection that names the customer
+			// table's customer_id, so it sorts on that column. A later
+			// projection that names it so too doesn't replace that one,
+			// where the name would be the subquery's column: it reads the
+			// order_by's SELECT as a subquery.
 			name:         "unique-join-projection-order-by-projection-of-joined-table-col",
 			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .customer.customer_id, .payment.payment_id | order_by(.customer_id-, .payment.payment_id) | .customer.customer_id, .payment.payment_id | .[0:3]`,
 			wantRecCount: 3,
@@ -4931,6 +4974,14 @@ func TestQuery_subquery(t *testing.T) {
 			name:            "unique-join-unique-bare-col-unique-where-of-joined-table",
 			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | unique | .staff_id, .payment_id | unique | where(.customer.staff_id > 1) | count`,
 			wantErrContains: "column {.customer.staff_id} isn't selected by the subquery",
+		},
+		{
+			// As above, through two joins that each select every column: the
+			// staff_id is still the payment's, and the actor table, which the
+			// second join adds, has no such column.
+			name:            "unique-join-unique-join-unique-bare-col-order-by-range-projection-of-joined-table",
+			in:              `@sakila | .payment | where(.payment_id <= 8) | .payment_id, .staff_id | unique | join(.language:l, .payment.staff_id == .l.language_id) | unique | join(.actor:i, .payment.staff_id == .i.actor_id) | unique | .staff_id, .payment_id | order_by(.payment_id-) | .[0:3] | .i.staff_id`,
+			wantErrContains: "column {.i.staff_id} isn't selected by the subquery",
 		},
 		{
 			// As above, where the subquery that the join reads holds the
