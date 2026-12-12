@@ -170,9 +170,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   query reads. Before, it applied to the active source, and the query silently read the other
   source's default schema. If such a query reads more than one source, the flag is rejected
   as ambiguous.
-- [#1834]: Shell completion failed when a flag came before the command, as in
-  `sq --config my.yml inspect @<TAB>`, which offered no completions. With a flag before it,
-  `sq --config my.yml <TAB>` now offers command names, as `sq <TAB>` does.
+- [#1834]: Shell completion failed when a global flag came before the command, as in
+  `sq --config ~/.config/sq-work inspect @<TAB>`, which offered no completions. With only global
+  flags before it, `sq --config ~/.config/sq-work <TAB>` now offers command names, as `sq <TAB>`
+  does. And `sq --config ~/.config/sq-work completion bash` now runs instead of failing as a query.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
