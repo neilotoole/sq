@@ -121,21 +121,21 @@ func countRecordConsults(t *testing.T, fs *Files) (consults *int) {
 	return consults
 }
 
-// countLooks makes t fail if fs looks on disk for a download while it holds
+// countStats makes t fail if fs looks on disk for a download while it holds
 // its mutex. It returns the count of the times that fs has looked.
-func countLooks(t *testing.T, fs *Files) (looks *int) {
+func countStats(t *testing.T, fs *Files) (stats *int) {
 	t.Helper()
-	looks = new(int)
-	downloadLookHook = func() {
-		*looks++
+	stats = new(int)
+	downloadStatHook = func() {
+		*stats++
 		if !fs.mu.TryLock() {
 			t.Error("Filesize looked on disk for the download while holding fs.mu")
 			return
 		}
 		fs.mu.Unlock()
 	}
-	t.Cleanup(func() { downloadLookHook = nil })
-	return looks
+	t.Cleanup(func() { downloadStatHook = nil })
+	return stats
 }
 
 // newFilledStream returns a stream of body that has been read to its end, as
@@ -361,25 +361,25 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 
 			// Filesize takes the lock if the other process releases it, and
 			// then has it as it looks again.
-			looks := countLooks(t, fs)
-			look := downloadLookHook
-			downloadLookHook = func() {
-				if look(); *looks == 2 && tc.releases && !lock.HeldByProcess() {
+			stats := countStats(t, fs)
+			stat := downloadStatHook
+			downloadStatHook = func() {
+				if stat(); *stats == 2 && tc.releases && !lock.HeldByProcess() {
 					t.Error("Filesize looked again without holding the download lock")
 				}
 			}
 
 			// Filesize looks again unless the wait for the lock failed for a
 			// reason other than a busy lock, or with the context canceled.
-			wantLooks := 2
+			wantStats := 2
 			if tc.lockFails || tc.cancels {
-				wantLooks = 1
+				wantStats = 1
 			}
 
 			size, err := fs.Filesize(ctx, src)
 			require.False(t, lock.HeldByProcess(), "Filesize left the download lock held")
 			require.Equal(t, 1, *consults)
-			require.Equal(t, wantLooks, *looks)
+			require.Equal(t, wantStats, *stats)
 			switch {
 			case tc.wantErr != nil:
 				require.ErrorIs(t, err, tc.wantErr)
@@ -428,10 +428,10 @@ func TestFilesize_downloadNotThere(t *testing.T) {
 		}
 	}
 
-	looks := countLooks(t, fs)
-	look := downloadLookHook
-	downloadLookHook = func() {
-		if look(); *looks == 2 && !lock.HeldByProcess() {
+	stats := countStats(t, fs)
+	stat := downloadStatHook
+	downloadStatHook = func() {
+		if stat(); *stats == 2 && !lock.HeldByProcess() {
 			t.Error("Filesize looked again without holding the download lock")
 		}
 	}
@@ -440,7 +440,7 @@ func TestFilesize_downloadNotThere(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.True(t, lockTaken)
 	require.Equal(t, 2, *consults)
-	require.Equal(t, 2, *looks)
+	require.Equal(t, 2, *stats)
 }
 
 // TestFilesize_downloadStarted verifies that when fs starts a download of a
@@ -530,7 +530,7 @@ func TestFilesize_downloadStarted(t *testing.T) {
 	// the download never returns: the timeout makes the test fail instead.
 	ctxSize, cancelSize := context.WithTimeout(ctx, time.Minute)
 	t.Cleanup(cancelSize)
-	looks := countLooks(t, fs)
+	stats := countStats(t, fs)
 	size, err := fs.Filesize(ctxSize, src)
 	if reading {
 		// The read is over before anything can end the test, so that the
@@ -541,7 +541,7 @@ func TestFilesize_downloadStarted(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(len(body)), size)
 	require.Equal(t, 2, *consults)
-	require.Equal(t, 2, *looks)
+	require.Equal(t, 2, *stats)
 	require.True(t, reading)
 }
 
@@ -590,12 +590,12 @@ func TestFilesize_downloadNotCached(t *testing.T) {
 	}
 	t.Cleanup(func() { downloadLockHook = nil })
 	consults := countRecordConsults(t, fs)
-	looks := countLooks(t, fs)
+	stats := countStats(t, fs)
 
 	size, err := fs.Filesize(ctx, src)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(body)), size)
 	require.Equal(t, 2, *consults)
-	require.Equal(t, 2, *looks)
+	require.Equal(t, 2, *stats)
 	require.NoFileExists(t, dlFile)
 }
