@@ -244,7 +244,8 @@ func TestRecordWriterAdapter_WriteErrorCancelsQuery(t *testing.T) {
 
 // TestRecordWriterAdapter_QueryErrorKept verifies that when the query fails
 // while the record writer is healthy, the query's error is returned, not the
-// cancellation that follows it.
+// cancellation that follows it. That cancellation wakes the writer, which
+// reports it, so the error must be chosen before the query is canceled.
 func TestRecordWriterAdapter_QueryErrorKept(t *testing.T) {
 	t.Parallel()
 

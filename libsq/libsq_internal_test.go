@@ -3,6 +3,7 @@ package libsq
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,7 +15,9 @@ func TestStopQuery(t *testing.T) {
 	queryErr := errors.New("query failed")
 	writerErr := errors.New("write failed")
 	leakedErr := errz.Err(&RowsLeakedError{err: queryErr})
-	errw := func(err error) error { return err }
+	// errw marks the errors it wraps, so the test sees that the writer's
+	// error is wrapped.
+	errw := func(err error) error { return errz.Wrap(err, "errw") }
 
 	canceledCtx, cancelFn := context.WithCancel(context.Background())
 	cancelFn()
@@ -48,6 +51,10 @@ func TestStopQuery(t *testing.T) {
 			ctx:  canceledCtx, sent: context.Canceled, err: queryErr, want: queryErr,
 		},
 		{
+			name: "writer_reports_deadline",
+			ctx:  canceledCtx, sent: context.DeadlineExceeded, err: queryErr, want: queryErr,
+		},
+		{
 			name: "rows_leaked_kept",
 			ctx:  canceledCtx, sent: writerErr, err: leakedErr, want: queryErr, wantLeaked: true,
 		},
@@ -62,6 +69,9 @@ func TestStopQuery(t *testing.T) {
 			var canceled bool
 			got := stopQuery(tc.ctx, func() { canceled = true }, errCh, errw, tc.err)
 			require.ErrorIs(t, got, tc.want)
+			// Only the writer's error is wrapped by errw.
+			require.Equal(t, errors.Is(tc.want, writerErr), strings.HasPrefix(got.Error(), "errw: "),
+				"got: %v", got)
 			_, leaked := errors.AsType[*RowsLeakedError](got)
 			require.Equal(t, tc.wantLeaked, leaked)
 			require.True(t, canceled)

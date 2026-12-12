@@ -622,15 +622,16 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 }
 
 // stopQuery cancels the query's ctx via cancelFn, and returns the error to
-// report: err, the error that stopped the query, or the error that the RecordWriter sent on errCh, wrapped
-// by errw, if the writer's failure is what stopped the query. When the writer
-// fails, as when the reader of sq's stdout goes away, it sends its error and
-// then cancels ctx, which stops a query that may be blocked waiting for its
-// next row. So the writer's error is used only if ctx was canceled before
-// this call.
+// report for the stopped query. That's err, the query's own error, unless
+// the RecordWriter's failure is what stopped the query: then it's the error
+// the writer sent on errCh, wrapped by errw.
 //
-// err is kept if it contains a *RowsLeakedError: the caller needs that to
-// avoid a cleanup that would block forever.
+// When the writer fails, as when the reader of sq's stdout goes away, it
+// sends its error and then cancels ctx, which stops a query that may be
+// blocked waiting for its next row. So the writer's error is used only if
+// ctx was canceled before this call, and never if it merely reports that
+// cancellation. And err is kept if it contains a *RowsLeakedError: the
+// caller needs that to avoid a cleanup that would block forever.
 func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan error,
 	errw func(error) error, err error,
 ) error {
