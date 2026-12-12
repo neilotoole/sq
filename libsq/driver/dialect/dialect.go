@@ -119,7 +119,7 @@ type Dialect struct {
 //
 // The zero value means that the table is read as is, with a plain read. On
 // most databases that read repeats, but the zero value doesn't promise it:
-// DuckDB, for example, returns a table's rows in an order that changes from
+// DuckDB, for example, can return a table's rows in a different order from
 // read to read when its preserve_insertion_order setting is off.
 //
 // [sq#1598]: https://github.com/neilotoole/sq/issues/1598
@@ -160,7 +160,8 @@ type StableRead struct {
 	// with the transaction: it must not stay on a pooled connection, or reach
 	// another client behind a connection pooler such as PgBouncer. A
 	// statement that has no setting to scope, such as PostgreSQL's DISCARD
-	// PLANS, must leave the connection as usable as it found it.
+	// PLANS, may change only how the server plans later statements on the
+	// connection.
 	TxStmts []string
 
 	// OrderByColumns indicates that the read must be ordered by the table's

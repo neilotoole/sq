@@ -135,11 +135,11 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
 
 - **PostgreSQL** runs the query in a transaction, rolled back afterwards, after turning off
   `synchronize_seqscans` and setting `max_parallel_workers_per_gather` to 0 for the transaction
-  (`StableRead.TxStmts`, run by the query pipeline from `libsq.QueryContext.TxStmts`). Each
-  statement sets its setting with `set_config`, from the setting's row in `pg_settings`
+  (`StableRead.TxStmts`, run by the query pipeline from `libsq.QueryContext.TxStmts`). The first
+  two statements each set a setting with `set_config`, from the setting's row in `pg_settings`
   (`stableReadSetting`), so on a server that doesn't have the setting it does nothing. `SET LOCAL`
   fails there: PostgreSQL 9.5 has no `max_parallel_workers_per_gather`, and with `SET LOCAL` a diff
-  of keyless tables failed on it with `unrecognized configuration parameter`. The statements read
+  of keyless tables failed on it with `unrecognized configuration parameter`. Those two read
   `pg_settings`, which every role can by default. On a server where `SELECT` on `pg_settings` is
   revoked from `PUBLIC`, the diff fails with `permission denied for view pg_settings`, and the error
   gives the statement that failed. The settings end with the transaction, so they can't stay on a
@@ -151,8 +151,9 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   workers included: on a pool of one connection that had read the left table once, with parallel
   scans favored, a diff of two identical 450,000-row tables reported differences in 6 of 6 runs on
   PostgreSQL 9.6 and on 18, and with `DISCARD PLANS`, in none. The plan made under the settings
-  stays cached after the transaction ends: a later read of the table on that connection can run
-  without parallel workers, until the server plans it again. A pooler in statement mode rejects the
+  stays cached after the transaction ends: a later read of the table on that server connection can
+  run without parallel workers, until the server plans it again, and a pooler such as PgBouncer can
+  give the connection to another client. A pooler in statement mode rejects the
   transaction: through PgBouncer with `pool_mode = statement`, the diff fails with
   `transaction blocks not allowed in statement pooling mode`. The rollback also undoes a write the
   query makes, such as an audit row inserted by a function that a view calls, which a read outside a
@@ -166,9 +167,10 @@ So each side reads its table as its dialect's `dialect.StableRead` describes (`s
   itself, with 20,000 rows in each table, reported differences in 8 of 8 runs, with or without the
   settings. Each read runs the three statements first: each of the first two looks up one row of
   `pg_settings`, and `DISCARD PLANS` makes the server plan each prepared statement on the
-  connection again the next time it runs. Ordering the query instead would cost a full sort of the
-  table before the first row arrives: on 5M rows, an early `--stop` took 1.4 s with an integer
-  first column and about 9 s with a text first column, against 0.2 to 0.5 s unordered.
+  connection again the next time it runs. Ordering the query instead, on a table with no index that
+  gives the order, would cost a full sort of the table before the first row arrives: on 5M rows, an
+  early `--stop` took 1.4 s with an integer first column and about 9 s with a text first column,
+  against 0.2 to 0.5 s unordered.
 - **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except those
   whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit` and
   `Geometry`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
@@ -306,8 +308,9 @@ reads an array as its elements joined by commas
 ([#545](https://github.com/neilotoole/sq/issues/545)), so `['a,b']` and `['a','b']` in an
 `Array(String)` column both read as `a,b`. The diff can't tell such rows apart. If two tables
 differ only in such values, and the values sort to the same places in both, the diff shows no
-difference. If a value sorts its row to another place in one table, the diff shows rows that look
-the same, in a different order. A ClickHouse table and a table from another driver line up only if
+difference. If a value sorts its row to another place in one table, past rows that read
+differently, the diff shows rows that look the same, in a different order. A ClickHouse table and a
+table from another driver line up only if
 the other table is stored in the same order. When both tables were read sorted by every column the
 diff compares, each sorted the same way in both (`sameOrder` from `stableOrders`), the note leaves
 out the same rows in a different order, and adds a changed value that moves a row: the row's new

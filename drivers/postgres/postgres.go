@@ -133,14 +133,16 @@ func (d *driveri) Dialect() dialect.Dialect {
 // the server has it (see stableReadSetting). See dialect.StableRead and
 // sq#1598.
 //
-// DISCARD PLANS then makes the server plan the query under the settings. The
-// driver keeps each query as a prepared statement on its connection, and the
-// server keeps the plan of a prepared statement that has no parameters, even
+// DISCARD PLANS then makes the server plan the query under the settings. In
+// its default query mode, pgx keeps each query as a prepared statement on its
+// connection, and the server keeps the plan of a prepared statement that has no parameters, even
 // when a setting changes. Without DISCARD PLANS, a connection that read the
 // table before, outside the transaction, would read it again with that plan,
 // parallel workers included. The plan made under the settings stays cached
-// after the transaction ends: a later read of the table on the connection
-// can run without parallel workers, until the server plans it again.
+// after the transaction ends: a later read of the table on the server
+// connection can run without parallel workers, until the server plans it
+// again, and a pooler such as PgBouncer can give that connection to another
+// client.
 //
 // The settings cover a sequential scan of a table, not every query:
 //

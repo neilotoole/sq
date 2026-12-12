@@ -395,8 +395,9 @@ func TestIsErrRelationDoesNotExist(t *testing.T) {
 
 // TestStableReadTxStmts verifies the statements of the dialect's
 // StableRead.TxStmts, which sq diff runs before it reads a table that has no
-// usable key (sq#1598). Each sets its setting until the end of the
-// transaction. A statement for a setting that the server doesn't have, as an
+// usable key (sq#1598). The first two each set a setting until the end of
+// the transaction; TestStableReadTxStmts_CachedPlan covers the third, DISCARD
+// PLANS. A statement for a setting that the server doesn't have, as an
 // older server doesn't have max_parallel_workers_per_gather, sets nothing, and
 // doesn't fail.
 func TestStableReadTxStmts(t *testing.T) {

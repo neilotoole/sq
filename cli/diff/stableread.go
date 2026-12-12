@@ -241,8 +241,8 @@ func hasPos(order []keyTerm, pos int) bool {
 // A column of the table that the read doesn't return is never ordered by.
 // (The columns of a table's stored order aren't the table's own columns: see
 // storedOrder.) The diff doesn't need it: rows that tie on every column it
-// compares look the same to it, in any order. Ordering by it would also bring in values the diff
-// can't see, and can fail where the read doesn't: ClickHouse rejects
+// compares look the same to it, in any order. Ordering by it would also
+// bring in values the diff can't see, and can fail where the read doesn't: ClickHouse rejects
 // ordering by an EPHEMERAL column, which has no value, and computes an ALIAS
 // column, or a MATERIALIZED column that ALTER TABLE added after a part was
 // written, for every row, which fails if the expression does, as toDate does
