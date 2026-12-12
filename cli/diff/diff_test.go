@@ -843,7 +843,9 @@ func TestDiff_Data_TimeOffsetChange(t *testing.T) {
 // diffDataFormats are the formats that TestDiff_Data_SubsecondChange runs
 // the diff in. Text, CSV and TSV have their own diff writers, and the rest
 // go through the diff.RecordHunkWriter adapter.
-var diffDataFormats = []string{"text", "csv", "tsv", "json", "jsonl", "yaml", "markdown"}
+var diffDataFormats = []string{
+	"text", "csv", "tsv", "json", "jsona", "jsonl", "yaml", "markdown", "html", "xml",
+}
 
 // TestDiff_Data_SubsecondChange verifies that a change of less than a second
 // in a datetime value is reported in every format, with the same exit
@@ -890,6 +892,66 @@ func TestDiff_Data_SubsecondChange(t *testing.T) {
 				require.Equal(t, removed, added)
 				require.Contains(t, strings.Join(removed, "\n"), "2024-01-01T12:00:00Z")
 			})
+		})
+	}
+}
+
+// TestDiff_Data_HiddenChangeHunk verifies how a format other than text, CSV
+// and TSV prints a hunk with a changed record that renders the same in both
+// tables, here because format.datetime omits fractional seconds. The hunk
+// prints only its changed records, as removed and then added, starting at
+// the first of them: both the hidden change and a visible change next to it,
+// but not the unchanged records around them.
+func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`
+	const insertLeft = `INSERT INTO t VALUES
+(1, 'a', '2024-01-01 12:00:00.100'), (2, 'b', '2024-01-01 12:00:00.100'),
+(3, 'c', '2024-01-01 12:00:00.100'), (4, 'd', '2024-01-01 12:00:00.100'),
+(5, 'e', '2024-01-01 12:00:00.100'), (6, 'f', '2024-01-01 12:00:00.100'),
+(7, 'g', '2024-01-01 12:00:00.100')`
+	opts := map[string]any{"format.datetime": "RFC3339"}
+	row := func(sign, id, name string) string {
+		return sign + `{"id": ` + id + `, "name": "` + name + `", "ts": "2024-01-01T12:00:00Z"}`
+	}
+
+	testCases := []struct {
+		name        string
+		insertRight string
+		lines       string
+		wantHeader  string
+		want        []string
+	}{
+		{
+			name: "hidden_only",
+			insertRight: strings.Replace(insertLeft,
+				"(5, 'e', '2024-01-01 12:00:00.100')", "(5, 'e', '2024-01-01 12:00:00.200')", 1),
+			lines:      "3",
+			wantHeader: "@@ -5 +5 @@",
+			want:       []string{row("-", "5", "e"), row("+", "5", "e")},
+		},
+		{
+			name: "hidden_and_visible",
+			insertRight: strings.Replace(strings.Replace(insertLeft,
+				"(5, 'e', '2024-01-01 12:00:00.100')", "(5, 'e', '2024-01-01 12:00:00.200')", 1),
+				"(4, 'd',", "(4, 'D',", 1),
+			lines:      "0",
+			wantHeader: "@@ -4,2 +4,2 @@",
+			want: []string{
+				row("-", "4", "d"), row("-", "5", "e"),
+				row("+", "4", "D"), row("+", "5", "e"),
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiffOpts(t, opts, ddl, ddl, insertLeft, tc.insertRight,
+				"--unified", tc.lines, "--format", "jsonl",
+			)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Contains(t, got, tc.wantHeader+"\n")
+			require.Equal(t, tc.want, diffDataLines(got))
 		})
 	}
 }

@@ -23,9 +23,8 @@ func TestEqual(t *testing.T) {
 	noonPlus1 := time.Date(2024, 1, 1, 12, 0, 0, 0, time.FixedZone("", 3600))
 	onePlus2 := time.Date(2024, 1, 1, 13, 0, 0, 0, time.FixedZone("", 7200))
 	noonPlus1b := time.Date(2024, 1, 1, 12, 0, 0, 0, time.FixedZone("", 3600))
-	// Parse in UTC, as sq's SQLite driver does, so that the result doesn't
-	// depend on the local time zone: time.Parse uses time.Local for an offset
-	// that matches it.
+	// Parse in UTC, as sq's SQLite driver does. time.Parse would use
+	// time.Local for an offset that matches the local time zone.
 	parsedPlus1, err := time.ParseInLocation(time.RFC3339, "2024-01-01T12:00:00+01:00", time.UTC)
 	require.NoError(t, err)
 	parsedPlus2, err := time.ParseInLocation(time.RFC3339, "2024-01-01T13:00:00+02:00", time.UTC)

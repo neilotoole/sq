@@ -192,8 +192,8 @@ The default is `text`. The available formats are: `text`, `csv`, `tsv`,`json`,
 You can change the
 default via [`sq config set diff.data.format`](/docs/config/#diffdataformat).
 
-Datetime and time values are printed with fractional seconds, such as `2024-01-01T12:00:00.1Z`, so
-that a change of less than a second shows. If you've set
+Datetime and time values that have fractional seconds are printed with them, such as
+`2024-01-01T12:00:00.1Z`, so that a change of less than a second shows. If you've set
 [`format.datetime`](/docs/config/#formatdatetime) or [`format.time`](/docs/config/#formattime),
 that format is used instead. A row that changed but prints the same in both tables, such as a time
 that changed by less than the format shows, is still printed as removed and added, in every format.

@@ -318,11 +318,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1843]: `sq diff --data` didn't report a time value whose UTC offset changed but whose instant
   didn't, such as `2024-01-01T12:00:00+01:00` and `2024-01-01T13:00:00+02:00`. The two values
   print differently by default, and the change is now reported.
-- [#1847]: The exit status of `sq diff --data` depended on the output format. When a changed value
-  printed the same in both tables, such as two times less than a second apart, the `text`, `csv`
-  and `tsv` formats printed the row as removed and added and exited 1, but the other formats, such
-  as `json`, printed nothing and exited 0. Every format now prints the row as removed and added, and
-  exits 1.
+- [#1847]: When a changed value printed the same in both tables, such as two times less than a
+  second apart under a `format.datetime` without fractional seconds, the output and exit status of
+  `sq diff --data` depended on the output format. The `text`, `csv` and `tsv` formats printed the
+  row as removed and added, and exited 1. The other formats, such as `json`, left the row out, and
+  exited 0 unless the diff reported something else. Every format now prints the row as removed and
+  added, and exits 1.
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.

@@ -55,9 +55,24 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 		hunk.Seal([]byte(hunkHeader), err)
 	}()
 
+	// A changed record that renders the same as its counterpart in this
+	// format, for example a time that changed by less than format.datetime
+	// shows, doesn't show in a diff of the rendered text. The native diff
+	// writers for text, CSV and TSV print every changed record, so that the
+	// diff reports a change whatever the format. If the hunk has such a
+	// record, do the same here: print the hunk's changed records as removed,
+	// and then as added, without the unchanged ones.
+	var hidden bool
+	if hidden, err = wa.hasHiddenChange(ctx, rm1, rm2, pairs); err != nil {
+		return
+	}
+
 	recs1 := make([]record.Record, 0)
 	recs2 := make([]record.Record, 0)
 	for i := range pairs {
+		if hidden && pairs[i].Equal() {
+			continue
+		}
 		if rec := pairs[i].Rec1(); rec != nil {
 			recs1 = append(recs1, rec)
 		}
@@ -87,32 +102,32 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 		return
 	}
 
-	var unified string
-	if unified, err = diffdoc.ComputeUnified(
-		ctx,
-		"recs1", // not actually used
-		"recs2", // not actually used
-		wa.lines,
-		stringz.UnsafeString(body1),
-		stringz.UnsafeString(body2),
-	); err != nil {
-		return
-	}
+	// offset is the line offset of the hunk's first line.
+	offset := hunk.Offset()
+	if hidden {
+		hunkHeader, hunkBody = replaceAllHunk(body1, body2)
+		// The unchanged records before the first changed one aren't printed.
+		for i := 0; i < len(pairs) && pairs[i].Equal(); i++ {
+			offset++
+		}
+	} else {
+		var unified string
+		if unified, err = diffdoc.ComputeUnified(
+			ctx,
+			"recs1", // not actually used
+			"recs2", // not actually used
+			wa.lines,
+			stringz.UnsafeString(body1),
+			stringz.UnsafeString(body2),
+		); err != nil {
+			return
+		}
 
-	if unified == "" {
-		if !anyChanged(pairs) {
+		if unified == "" {
 			// No diff was found.
 			return
 		}
 
-		// The records differ, but they render the same in this format, for
-		// example two times that differ by less than format.datetime shows.
-		// The native diff writers for text, CSV and TSV print every changed
-		// record, so that the diff reports the change whatever the format. Do
-		// the same here: print all of the hunk's records as removed, and then
-		// as added.
-		hunkHeader, hunkBody = replaceAllHunk(body1, body2)
-	} else {
 		// Trim the diff "file header"... ultimately, we should change
 		// ComputeUnified to not return this (e.g. add an arg "noHeader=true")
 		trimmed := scannerz.TrimHead(ctx, unified, 2)
@@ -131,7 +146,7 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 		return
 	}
 
-	if hunkHeader, err = adjustHunkOffset(hunkHeader, hunk.Offset()); err != nil {
+	if hunkHeader, err = adjustHunkOffset(hunkHeader, offset); err != nil {
 		return
 	}
 
@@ -139,18 +154,34 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	hunkHeader = wa.pr.Diff.Section.Sprintln(hunkHeader)
 }
 
-// anyChanged returns true if any of pairs is not equal.
-func anyChanged(pairs []record.Pair) bool {
+// hasHiddenChange returns true if any of pairs has two records that are not
+// equal, but that render the same.
+func (wa *recordHunkWriterAdapter) hasHiddenChange(ctx context.Context,
+	rm1, rm2 record.Meta, pairs []record.Pair,
+) (bool, error) {
 	for i := range pairs {
-		if !pairs[i].Equal() {
-			return true
+		if pairs[i].Equal() || pairs[i].Rec1() == nil || pairs[i].Rec2() == nil {
+			continue
+		}
+
+		b1, err := wa.renderRecords(ctx, rm1, []record.Record{pairs[i].Rec1()})
+		if err != nil {
+			return false, err
+		}
+		b2, err := wa.renderRecords(ctx, rm2, []record.Record{pairs[i].Rec2()})
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(b1, b2) {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // replaceAllHunk returns the header and body of a unified diff hunk that
-// removes every line of body1 and adds every line of body2.
+// removes every line of body1 and adds every line of body2. The header's line
+// numbers start at 1, before adjustHunkOffset.
 func replaceAllHunk(body1, body2 []byte) (header, body string) {
 	lines1 := splitLines(body1)
 	lines2 := splitLines(body2)
