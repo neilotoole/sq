@@ -594,3 +594,90 @@ func TestGrips_OpenIngest_failedIngestReleasesLock(t *testing.T) {
 		})
 	}
 }
+
+// TestGrips_OpenIngest_downloadCacheOff verifies that with download caching
+// disabled, an ingest of a remote source goes into a private dir, as with
+// the ingest cache disabled. There's no download on disk then, to check the
+// ingest cache against, or to compute the ingest cache's checksum from. So
+// each sq process downloads and ingests the source again, whether or not an
+// earlier process, with download caching enabled, left a download and an
+// ingest cache behind.
+func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
+	var body atomic.Value
+	body.Store("a,b\n1,2\n")
+	var requests atomic.Int32
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	t.Cleanup(srvr.Close)
+	src := remoteSource(srvr.URL)
+	cacheDir := tu.TempDir(t, "cache")
+
+	// ingest opens src as a new sq process does, with download caching on or
+	// off, and the ingest cache enabled. It returns the data that the ingest
+	// read, and the path of the cache DB it ingested into: both are empty if
+	// the ingest cache was valid, and src wasn't ingested.
+	ingest := func(dlCache bool) (data, dbPath string) {
+		t.Helper()
+		optReg := &options.Registry{}
+		optReg.Add(files.OptCacheLockTimeout)
+		ctx := options.NewContext(context.Background(), options.Options{
+			files.OptCacheLockTimeout.Key(): "5s",
+			files.OptDownloadCache.Key():    dlCache,
+		})
+		noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+		fs, err := files.New(ctx, optReg, noopLock, tu.TempDir(t, "temp"), cacheDir)
+		require.NoError(t, err)
+		gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil,
+			newScratchSrcFn(func(name string) { dbPath = name }))
+
+		g, err := gs.OpenIngest(ctx, src, true, func(ctx context.Context, _ driver.Grip) error {
+			r, errReader := fs.NewReader(ctx, src, true)
+			if errReader != nil {
+				return errReader
+			}
+			b, errRead := io.ReadAll(r)
+			data = string(b)
+			if errClose := r.Close(); errRead == nil {
+				errRead = errClose
+			}
+			return errRead
+		})
+		require.NoError(t, err)
+		require.NoError(t, g.Close())
+		require.NoError(t, gs.Close())
+		require.NoError(t, fs.Close())
+		return data, dbPath
+	}
+
+	requirePrivate := func(dbPath string) {
+		t.Helper()
+		require.NotEmpty(t, dbPath, "src wasn't ingested")
+		rel, err := filepath.Rel(cacheDir, filepath.Dir(dbPath))
+		require.NoError(t, err)
+		require.True(t, strings.HasPrefix(rel, "private"+string(filepath.Separator)), dbPath)
+	}
+
+	// Download caching is off from the start.
+	data, dbPath := ingest(false)
+	require.Equal(t, "a,b\n1,2\n", data)
+	requirePrivate(dbPath)
+	data, dbPath = ingest(false)
+	require.Equal(t, "a,b\n1,2\n", data)
+	requirePrivate(dbPath)
+	require.Equal(t, int32(2), requests.Load())
+
+	// A process with download caching on leaves a download and an ingest
+	// cache behind. Then the source changes.
+	data, dbPath = ingest(true)
+	require.Equal(t, "a,b\n1,2\n", data)
+	require.NotEmpty(t, dbPath)
+	body.Store("a,b\n1,2\n3,4\n")
+
+	data, dbPath = ingest(false)
+	require.Equal(t, "a,b\n1,2\n3,4\n", data)
+	requirePrivate(dbPath)
+	require.Equal(t, int32(4), requests.Load())
+}
