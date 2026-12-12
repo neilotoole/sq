@@ -668,6 +668,14 @@ func runSQLiteDiff(t *testing.T, ddlLeft, ddlRight, insertLeft, insertRight stri
 	args ...string,
 ) (string, error) {
 	t.Helper()
+	return runSQLiteDiffOpts(t, nil, ddlLeft, ddlRight, insertLeft, insertRight, args...)
+}
+
+// runSQLiteDiffOpts is runSQLiteDiff, with each of opts set in the config.
+func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
+	ddlLeft, ddlRight, insertLeft, insertRight string, args ...string,
+) (string, error) {
+	t.Helper()
 
 	th := testh.New(t)
 	srcLeft := source.Source{
@@ -686,6 +694,12 @@ func runSQLiteDiff(t *testing.T, ddlLeft, ddlRight, insertLeft, insertRight stri
 	th.ExecSQL(&srcRight, insertRight)
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	// The tests match lines by prefix, which color codes would break, such as
+	// when FORCE_COLOR is set.
+	tr.Run.Config.Options["monochrome"] = true
+	for k, v := range opts {
+		tr.Run.Config.Options[k] = v
+	}
 	cmdArgs := append([]string{"diff", "--data"}, args...)
 	cmdArgs = append(cmdArgs, srcLeft.Handle+".t", srcRight.Handle+".t")
 	err := tr.Exec(cmdArgs...)
@@ -792,6 +806,322 @@ func TestDiff_Data_ChangeAfterTimeOrDecimal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDiff_Data_TimeOffsetChange verifies that a time value whose UTC offset
+// changed, at the same instant, is reported. The two values print differently,
+// but record.Equal compared only the instant and the location name, and a
+// fixed offset parsed from text has no name, so the diff reported no change
+// and exited 0. See #1843.
+func TestDiff_Data_TimeOffsetChange(t *testing.T) {
+	want := []string{"-1,2024-01-01T12:00:00+01:00", "+1,2024-01-01T13:00:00+02:00"}
+	testCases := []struct {
+		name       string
+		ddl        string
+		positional bool
+	}{
+		{name: "keyed", ddl: `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`},
+		{name: "positional", ddl: `CREATE TABLE t (id INTEGER, ts DATETIME)`, positional: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, tc.ddl, tc.ddl,
+				`INSERT INTO t VALUES (1, '2024-01-01T12:00:00+01:00')`,
+				`INSERT INTO t VALUES (1, '2024-01-01T13:00:00+02:00')`,
+				"--unified", "0", "--stop", "0", "--format", "csv",
+			)
+			require.Error(t, err, "the diff must report the change in ts")
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Equal(t, want, diffDataLines(got))
+			if tc.positional {
+				require.Contains(t, got, "aligned by position")
+			} else {
+				require.NotContains(t, got, "aligned by position")
+			}
+		})
+	}
+}
+
+// diffDataFormats are the formats that TestDiff_Data_SubsecondChange runs
+// the diff in. Text, CSV and TSV have their own diff writers, and the rest
+// go through the diff.RecordHunkWriter adapter.
+var diffDataFormats = []string{
+	"text", "csv", "tsv", "json", "jsona", "jsonl", "yaml", "markdown", "html", "xml",
+}
+
+// TestDiff_Data_SubsecondChange verifies that a change of less than a second
+// in a datetime value is reported in every format, with the same exit
+// status. By default, the diff renders the fractional seconds, so the change
+// is visible. If format.datetime is set to a format without fractional
+// seconds, the changed record renders the same on both sides, but the diff
+// still prints it as removed and added, and exits 1.
+func TestDiff_Data_SubsecondChange(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`
+	const insertLeft = `INSERT INTO t VALUES (1, '2024-01-01T12:00:00.100Z')`
+	const insertRight = `INSERT INTO t VALUES (1, '2024-01-01T12:00:00.200Z')`
+
+	for _, fm := range diffDataFormats {
+		t.Run(fm, func(t *testing.T) {
+			t.Run("default", func(t *testing.T) {
+				got, err := runSQLiteDiff(t, ddl, ddl, insertLeft, insertRight,
+					"--unified", "0", "--format", fm,
+				)
+				require.Error(t, err, "the diff must report the change in ts")
+				require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+				require.Contains(t, got, "2024-01-01T12:00:00.1Z")
+				require.Contains(t, got, "2024-01-01T12:00:00.2Z")
+			})
+
+			t.Run("format.datetime=RFC3339", func(t *testing.T) {
+				got, err := runSQLiteDiffOpts(t, map[string]any{"format.datetime": "RFC3339"},
+					ddl, ddl, insertLeft, insertRight,
+					"--unified", "0", "--format", fm,
+				)
+				require.Error(t, err, "the diff must report the change in ts")
+				require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+				require.NotContains(t, got, ".1Z")
+
+				// The removed and added lines are identical.
+				var removed, added []string
+				for _, line := range diffDataLines(got) {
+					if strings.HasPrefix(line, "-") {
+						removed = append(removed, line[1:])
+					} else {
+						added = append(added, line[1:])
+					}
+				}
+				require.NotEmpty(t, removed)
+				require.Equal(t, removed, added)
+				require.Contains(t, strings.Join(removed, "\n"), "2024-01-01T12:00:00Z")
+			})
+		})
+	}
+}
+
+// TestDiff_Data_HiddenChangeHunk verifies how a format other than text, CSV
+// and TSV prints a hunk with a changed record that renders the same in both
+// tables, here because format.datetime omits fractional seconds. The hunk
+// prints each run of changed records, as removed and then added, under a
+// header that gives the run's first row and number of lines, and leaves out
+// the unchanged records: here, the context records, and those between runs.
+func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`
+	const insert = `INSERT INTO t VALUES `
+	val := func(id, name, ms string) string {
+		return "(" + id + ", '" + name + "', '2024-01-01 12:00:00." + ms + "')"
+	}
+	row := func(sign, id, name string) string {
+		return sign + `{"id": ` + id + `, "name": "` + name + `", "ts": "2024-01-01T12:00:00Z"}`
+	}
+	insertLeft := insert + strings.Join([]string{
+		val("1", "a", "100"), val("2", "b", "100"), val("3", "c", "100"),
+		val("4", "d", "100"), val("5", "e", "100"), val("6", "f", "100"),
+	}, ", ")
+
+	testCases := []struct {
+		name        string
+		format      string // Defaults to jsonl.
+		insertRight string
+		lines       string
+		wantHeaders []string
+		want        []string // If nil, not checked.
+	}{
+		{
+			name: "hidden_only",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"), val("3", "c", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -5 +5 @@"},
+			want:        []string{row("-", "5", "e"), row("+", "5", "e")},
+		},
+		{
+			name: "hidden_and_visible_adjacent",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"), val("3", "c", "100"),
+				val("4", "D", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "0",
+			wantHeaders: []string{"@@ -4,2 +4,2 @@"},
+			want: []string{
+				row("-", "4", "d"), row("-", "5", "e"),
+				row("+", "4", "D"), row("+", "5", "e"),
+			},
+		},
+		{
+			name: "hidden_and_visible_apart",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "B", "100"), val("3", "c", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -2 +2 @@", "@@ -5 +5 @@"},
+			want: []string{
+				row("-", "2", "b"), row("+", "2", "B"),
+				row("-", "5", "e"), row("+", "5", "e"),
+			},
+		},
+		{
+			// In json, each record is several lines, which the headers count.
+			name:   "hidden_and_visible_apart_json",
+			format: "json",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "B", "100"), val("3", "c", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -2,7 +2,7 @@", "@@ -5,7 +5,7 @@"},
+		},
+		{
+			name: "hidden_with_removed_and_added",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"),
+				val("4", "d", "200"), val("5", "e", "100"), val("6", "f", "100"), val("7", "g", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -3,2 +3 @@", "@@ -6,0 +7 @@"},
+			want: []string{
+				row("-", "3", "c"), row("-", "4", "d"), row("+", "4", "d"),
+				row("+", "7", "g"),
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.format == "" {
+				tc.format = "jsonl"
+			}
+			got, err := runSQLiteDiffOpts(t, map[string]any{"format.datetime": "RFC3339"},
+				ddl, ddl, insertLeft, tc.insertRight,
+				"--unified", tc.lines, "--stop", "0", "--format", tc.format,
+			)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			var gotHeaders []string
+			for _, line := range strings.Split(got, "\n") {
+				if strings.HasPrefix(line, "@@") {
+					gotHeaders = append(gotHeaders, line)
+				}
+			}
+			require.Equal(t, tc.wantHeaders, gotHeaders)
+			if tc.want != nil {
+				require.Equal(t, tc.want, diffDataLines(got))
+			}
+		})
+	}
+}
+
+// TestDiff_Data_RemovedAndAddedRenderAlike verifies that a removed record
+// and an added record that render the same are still reported. The tables
+// have their columns in a different order, so the jsona format, which doesn't
+// print column names, renders the removed id 1 and the added id 2 alike.
+func TestDiff_Data_RemovedAndAddedRenderAlike(t *testing.T) {
+	got, err := runSQLiteDiff(t,
+		`CREATE TABLE t (id INTEGER PRIMARY KEY, payload INTEGER)`,
+		`CREATE TABLE t (payload INTEGER, id INTEGER PRIMARY KEY)`,
+		`INSERT INTO t VALUES (1, 2)`,
+		`INSERT INTO t VALUES (1, 2)`,
+		"--unified", "0", "--format", "jsona",
+	)
+	require.Error(t, err, "the diff must report the removed and added rows")
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+	require.Equal(t, []string{"-[1, 2]", "+[1, 2]"}, diffDataLines(got))
+}
+
+// TestDiff_Data_ColumnKindsDiffer verifies that the diff reports a column
+// whose kind differs between the tables, such as a time in one and an
+// integer in the other, in each format, rather than failing to render one
+// table's value with the other table's kind.
+func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
+	testCases := []struct {
+		name        string
+		ddlLeft     string
+		ddlRight    string
+		insertLeft  string
+		insertRight string
+		// wantLeft and wantRight are how ts renders in the ddlLeft and
+		// ddlRight tables. The added lines have the value of whichever table is
+		// on the right.
+		wantLeft  string
+		wantRight string
+	}{
+		{
+			name:        "datetime_integer",
+			ddlLeft:     `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`,
+			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts INTEGER)`,
+			insertLeft:  `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
+			insertRight: `INSERT INTO t VALUES (1, 1704110400)`,
+			wantLeft:    "2024-01-01T12:00:00Z",
+			wantRight:   "1704110400",
+		},
+		{
+			name:        "text_datetime",
+			ddlLeft:     `CREATE TABLE t (id INTEGER PRIMARY KEY, ts TEXT)`,
+			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`,
+			insertLeft:  `INSERT INTO t VALUES (1, 'not a date')`,
+			insertRight: `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
+			wantLeft:    "not a date",
+			wantRight:   "2024-01-01T12:00:00Z",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fm := range diffDataFormats {
+				t.Run(fm, func(t *testing.T) {
+					for _, reverse := range []bool{false, true} {
+						t.Run("reverse="+strconv.FormatBool(reverse), func(t *testing.T) {
+							ddlLeft, ddlRight := tc.ddlLeft, tc.ddlRight
+							insertLeft, insertRight := tc.insertLeft, tc.insertRight
+							wantRight := tc.wantRight
+							if reverse {
+								ddlLeft, ddlRight = ddlRight, ddlLeft
+								insertLeft, insertRight = insertRight, insertLeft
+								wantRight = tc.wantLeft
+							}
+							got, err := runSQLiteDiff(t, ddlLeft, ddlRight, insertLeft, insertRight,
+								"--unified", "0", "--format", fm,
+							)
+							require.Error(t, err, "the diff must report the change in ts")
+							require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+							var added []string
+							for _, line := range diffDataLines(got) {
+								if strings.HasPrefix(line, "+") {
+									added = append(added, line)
+								}
+							}
+							require.Contains(t, strings.Join(added, "\n"), wantRight)
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestDiff_Data_HiddenChangeXML verifies that a changed record that renders
+// the same as its counterpart is reported, though it differs in an integer
+// value. The xml format gives the columns "n-a", "n a" and "n.a" the same
+// element name, and leaves out a NULL value, so the records (1, 2, NULL) and
+// (NULL, 1, 2) render alike. The next record has a visible change, so the
+// hunk's text diff isn't empty.
+func TestDiff_Data_HiddenChangeXML(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, "n-a" INTEGER, "n a" INTEGER, ` +
+		`"n.a" INTEGER, name TEXT)`
+	got, err := runSQLiteDiff(t, ddl, ddl,
+		`INSERT INTO t VALUES (1, 1, 2, NULL, 'a'), (2, 0, 0, 0, 'b')`,
+		`INSERT INTO t VALUES (1, NULL, 1, 2, 'a'), (2, 0, 0, 0, 'B')`,
+		"--unified", "0", "--format", "xml",
+	)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+	lines := diffDataLines(got)
+	require.Contains(t, lines, "-    <id>1</id>", "record 1 must be printed as removed")
+	require.Contains(t, lines, "+    <id>1</id>", "record 1 must be printed as added")
+	require.Contains(t, lines, "+    <name>B</name>")
 }
 
 // TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name

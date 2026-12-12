@@ -92,6 +92,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   compared by position, and the output now says so. When
   [`--stop`](https://sq.io/docs/diff#--stop) cuts the diff short, the output now ends with a note
   saying so.
+- [#1847]: `sq diff --data` prints datetime and time values with fractional seconds, such as
+  `2024-01-01T12:00:00.1Z`, unless the `format.datetime` or `format.time` option is set. A change
+  of less than a second now shows in the diff. A value without fractional seconds prints as
+  before.
 
 - [#947]: [`sq inspect`](https://sq.io/docs/inspect) now reports a SQLite or rqlite rowid alias
   column, such as `id INTEGER PRIMARY KEY`, as not nullable, even without an explicit `NOT NULL`.
@@ -311,6 +315,17 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   treated the two rows as equal, so when that was the only change, it exited 0. It now compares
   every column. It also no longer reports identical rows as changed when they hold a `NaN` float
   value.
+- [#1843]: `sq diff --data` didn't report a time value whose UTC offset changed but whose instant
+  didn't, such as `2024-01-01T12:00:00+01:00` and `2024-01-01T13:00:00+02:00`. The two values
+  print differently by default, and the change is now reported.
+- [#1847]: When a changed row printed the same in both tables, such as a time that changed by less
+  than `format.datetime` shows, the output and exit status of `sq diff --data` depended on the
+  output format. The `text`, `csv` and `tsv` formats printed the row as removed and added, and
+  exited 1. The other formats, such as `json`, didn't report the row as changed, and exited 0
+  unless the diff reported something else. So did a removed row and an added row that printed the
+  same, such as in `jsona`, which leaves out column names, for tables with their columns in a
+  different order. Every format now exits 1, and in most cases prints such rows as removed and
+  added (see [`--format`](https://sq.io/docs/diff#--format)).
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.
@@ -2537,6 +2552,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1826]: https://github.com/neilotoole/sq/issues/1826
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1832]: https://github.com/neilotoole/sq/issues/1832
+[#1843]: https://github.com/neilotoole/sq/issues/1843
+[#1847]: https://github.com/neilotoole/sq/pull/1847
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

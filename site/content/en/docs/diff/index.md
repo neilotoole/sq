@@ -192,6 +192,17 @@ The default is `text`. The available formats are: `text`, `csv`, `tsv`,`json`,
 You can change the
 default via [`sq config set diff.data.format`](/docs/config/#diffdataformat).
 
+Datetime and time values that have fractional seconds are printed with them, such as
+`2024-01-01T12:00:00.1Z`, so that a change of less than a second shows. If you've set
+[`format.datetime`](/docs/config/#formatdatetime) or [`format.time`](/docs/config/#formattime),
+that format is used instead.
+
+A row that changed but prints the same in both tables, such as a time that changed by less than the
+format shows, is still reported: `sq diff` exits 1. The `text`, `csv` and `tsv` formats print the
+row as removed and added. The other formats do the same, but leave out the unchanged rows around
+it, and can leave it out too if the two tables' columns differ in name or type, or if the same
+part of the diff has a removed row and an added row that print the same.
+
 {{< alert icon="👉" >}}
 The `--format` flag only works in conjunction with row data diff (`--data`). Metadata
 diff (e.g. `--schema`) is currently always output in YAML.
