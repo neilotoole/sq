@@ -508,8 +508,8 @@ func TestPlanQuery(t *testing.T) {
 		},
 		{
 			// The order_by sorts on x, a column that the projection after it
-			// gives another result column's name to, and on z, an alias that
-			// only that projection defines: the two share a SELECT.
+			// selects under its own name, and on z, an alias that only that
+			// projection defines: the two share a SELECT.
 			name: "unique-order-by-column-and-later-alias",
 			in:   `@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .z-) | .x:x, .y:z | .[0:3]`,
 			want: []string{
@@ -518,26 +518,38 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// As above, where the projection gives the name x to an
+			// expression, which shadows the order_by's sort column. The
+			// order_by can't do without the projection, which defines z, so
+			// the two share a SELECT all the same.
+			name: "unique-order-by-later-alias-and-shadowed-column",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.z-, .x) | 1000-.x:x, .y:z | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y | unique`,
+				`.x,.y | order_by(.z-,.x) | 1000-.x:x,.y:z | .[0:3]`,
+			},
+		},
+		{
 			// As above, where the order_by writes the alias in another case: Z
 			// isn't the projection's z, so the order_by doesn't need the
 			// projection, whose alias x shadows its sort column.
 			name: "unique-order-by-column-and-later-alias-other-case",
-			in:   `@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .Z-) | .x:x, .y:z`,
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.Z-, .x) | 1000-.x:x, .y:z`,
 			want: []string{
-				`@sakila | .actor | .first_name:x,.actor_id:y | unique`,
-				`.x,.y | order_by(.x,.Z-)`,
-				`.x:x,.y:z`,
+				`@sakila | .actor | .actor_id:x,.first_name:y | unique`,
+				`.x,.y | order_by(.Z-,.x)`,
+				`1000-.x:x,.y:z`,
 			},
 		},
 		{
 			// As above, where the order_by sorts only on the subquery's
 			// columns: the projection reads its SELECT as a subquery.
 			name: "unique-order-by-columns-shadowing-alias",
-			in:   `@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .y-) | .x:x, .y:z | .[0:3]`,
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y | unique | .x, .y | order_by(.y-, .x) | 1000-.x:x, .y:z | .[0:3]`,
 			want: []string{
-				`@sakila | .actor | .first_name:x,.actor_id:y | unique`,
-				`.x,.y | order_by(.x,.y-)`,
-				`.x:x,.y:z | .[0:3]`,
+				`@sakila | .actor | .actor_id:x,.first_name:y | unique`,
+				`.x,.y | order_by(.y-,.x)`,
+				`1000-.x:x,.y:z | .[0:3]`,
 			},
 		},
 		{
@@ -590,23 +602,26 @@ func TestPlanQuery(t *testing.T) {
 		{
 			// As above, where the later projection gives the alias to the
 			// same column, and defines w, which the order_by sorts on too.
-			// Replacing the first projection leaves the ORDER BY's z as it
-			// was, so the projection shares the order_by's SELECT.
+			// It doesn't take the first projection's place either: no later
+			// projection does, however it's written. The order_by's SELECT
+			// has no column w.
 			name: "unique-alias-order-by-alias-and-later-alias-projection-keeps-alias",
 			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.z-, .w, .x) | .x, .l:w, .y:z | .[0:3]`,
 			want: []string{
 				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
-				`.x,.y:z,.l | order_by(.z-,.w,.x) | .x,.l:w,.y:z | .[0:3]`,
+				`.x,.y:z,.l | order_by(.z-,.w,.x)`,
+				`.x,.l:w,.y:z | .[0:3]`,
 			},
 		},
 		{
-			// As above, where the later projection gives the alias to an
-			// expression that's written the same way.
+			// As above, where the alias is that of an expression, which the
+			// later projection writes the same way.
 			name: "unique-alias-order-by-expr-alias-projection-keeps-alias",
 			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x+1:z, .l | order_by(.z-, .w) | .l:w, .x+1:z | .[0:3]`,
 			want: []string{
 				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
-				`.x+1:z,.l | order_by(.z-,.w) | .l:w,.x+1:z | .[0:3]`,
+				`.x+1:z,.l | order_by(.z-,.w)`,
+				`.l:w,.x+1:z | .[0:3]`,
 			},
 		},
 		{
@@ -804,13 +819,14 @@ func TestPlanQuery(t *testing.T) {
 			// The group_by names z, which the aggregate projection gives to
 			// the same column as the first projection does, and the order_by
 			// sorts on n too, which only the aggregate projection defines.
-			// Nothing reads another name of the first projection's, so the
-			// two share the order_by's SELECT.
+			// The two read the order_by's SELECT as a subquery all the same,
+			// which has no column n.
 			name: "unique-alias-order-by-alias-and-count-group-by-alias-aggregate-keeps-alias",
 			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .x, .y:z, .l | order_by(.n-, .z) | group_by(.z) | .y:z, count:n | .[0:3]`,
 			want: []string{
 				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
-				`.x,.y:z,.l | order_by(.n-,.z) | group_by(.z) | .y:z,count:n | .[0:3]`,
+				`.x,.y:z,.l | order_by(.n-,.z)`,
+				`group_by(.z) | .y:z,count:n | .[0:3]`,
 			},
 		},
 		{
@@ -1021,23 +1037,26 @@ func TestPlanQuery(t *testing.T) {
 		},
 		{
 			// As above, where the group_by names only what the aggregate
-			// projection selects as the earlier one does: one SELECT.
+			// projection selects as the earlier one does. That projection
+			// doesn't take the earlier one's place either.
 			name: "unique-alias-order-by-aggregate-keeps-alias-group-by-alias",
 			in:   `@sakila | .payment | .payment_id:id, .staff_id:s, .customer_id:c | unique | .s:z, 1:c | order_by(.z-) | .s:z, count:n | group_by(.z)`,
 			want: []string{
 				`@sakila | .payment | .payment_id:id,.staff_id:s,.customer_id:c | unique`,
-				`.s:z,1:c | order_by(.z-) | .s:z,count:n | group_by(.z)`,
+				`.s:z,1:c | order_by(.z-)`,
+				`.s:z,count:n | group_by(.z)`,
 			},
 		},
 		{
 			// As above, where the group_by follows a later projection, which
 			// gives its alias the name c. That group_by doesn't group the
-			// aggregate projection, which replaces the earlier one.
+			// aggregate projection.
 			name: "unique-alias-order-by-aggregate-keeps-alias-later-projection-group-by-alias",
 			in:   `@sakila | .payment | .payment_id:id, .staff_id:s, .customer_id:c | unique | .s:z, 1:c | order_by(.z-) | .s:z, count:n | unique | .z:c | group_by(.c)`,
 			want: []string{
 				`@sakila | .payment | .payment_id:id,.staff_id:s,.customer_id:c | unique`,
-				`.s:z,1:c | order_by(.z-) | .s:z,count:n | unique`,
+				`.s:z,1:c | order_by(.z-)`,
+				`.s:z,count:n | unique`,
 				`.z:c | group_by(.c)`,
 			},
 		},
@@ -1115,6 +1134,52 @@ func TestPlanQuery(t *testing.T) {
 				`@sakila | .actor | .actor_id:first_name,.first_name:x | unique`,
 				`.actor.first_name:first_name,.actor.actor_id | order_by(.first_name-,.w)`,
 				`.actor.first_name:first_name,.actor.actor_id:w | .[0:3]`,
+			},
+		},
+		{
+			// The later projection gives the sort column x its own name,
+			// which shadows nothing: the ORDER BY's x is that column either
+			// way. So the projection takes the first one's place, as it does
+			// without the alias, and reads y, which the first one drops.
+			name: "unique-projection-order-by-col-projection-self-alias",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .l, .x | order_by(.x-) | .x:x, .y | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.l,.x | order_by(.x-) | .x:x,.y | .[0:3]`,
+			},
+		},
+		{
+			// As above, for an aggregate projection whose group_by is written
+			// before it.
+			name: "unique-projection-order-by-col-group-by-aggregate-self-alias",
+			in:   `@sakila | .actor | .actor_id:x, .first_name:y, .last_name:l | unique | .l, .x | order_by(.x-, .y) | group_by(.x, .y) | .x:x, .y, count:n | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.first_name:y,.last_name:l | unique`,
+				`.l,.x | order_by(.x-,.y) | group_by(.x,.y) | .x:x,.y,count:n | .[0:3]`,
+			},
+		},
+		{
+			// As above, for a column that the later projection selects with
+			// its table: the subquery holds the table's actor_id under that
+			// name.
+			name: "unique-projection-order-by-col-projection-table-col-self-alias",
+			in:   `@sakila | .actor | .actor_id, .first_name, .last_name | unique | .last_name, .actor_id | order_by(.actor_id-) | .actor.actor_id:actor_id, .first_name | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name,.last_name | unique`,
+				`.last_name,.actor_id | order_by(.actor_id-) | .actor.actor_id:actor_id,.first_name | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the subquery holds the table's actor_id as
+			// first_name, and the first names as actor_id, which the
+			// order_by sorts on. The alias gives that name to the IDs, so the
+			// projection reads the order_by's SELECT as a subquery.
+			name: "unique-projection-order-by-col-projection-renamed-table-col-self-alias",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:actor_id | unique | .first_name, .actor_id | order_by(.actor_id-) | .actor.actor_id:actor_id | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:first_name,.first_name:actor_id | unique`,
+				`.first_name,.actor_id | order_by(.actor_id-)`,
+				`.actor.actor_id:actor_id | .[0:3]`,
 			},
 		},
 	}

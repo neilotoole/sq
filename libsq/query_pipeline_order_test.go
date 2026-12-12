@@ -768,15 +768,15 @@ func (p *orderPipeline) stepOrderForward(rng *rand.Rand) bool {
 // after a unique or a row range. The first projection gives a column the
 // alias btw. The order_by sorts on that alias, and then on the pipeline's
 // unique column. Only the first projection gives btw its meaning, so the
-// second can't take its place in the order_by's SELECT: it reads that SELECT
+// second never takes its place in the order_by's SELECT: it reads that SELECT
 // as a subquery. It gives the alias's name to the unique column, renames the
-// alias, or drops it. The rows stay sorted on the first projection's btw. A
-// second projection that selects btw's column again, the same way, does take
-// the first one's place, which leaves the rows in the same order. It can't if
-// it also reads another alias of the first projection, here btw2. Nor can it
-// if the name that the order_by sorts on is also a column that the SELECT
-// reads, which an order_by before a projection sorts on first: see
-// orderBetweenInputName and orderBetweenRenamed.
+// alias, drops it, or selects btw's column again, the same way, with or
+// without btw2, another alias of the first projection. The rows stay sorted
+// on the first projection's btw. An order_by that also sorts on an alias of
+// the second projection is an error, since its SELECT doesn't have that
+// column: see orderBetweenLaterAlias and orderBetweenInputName. See
+// orderBetweenRenamed for a column that the projections select with its
+// table.
 //
 // A pipeline that has no unique or row range gets a projection and a unique
 // first: see narrowKnown.
@@ -807,13 +807,16 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 	}
 
 	selU, selV := p.sel(rng, u), p.sel(rng, v)
-	variant := rng.IntN(7)
+	variant := rng.IntN(8)
 	switch {
 	case variant == 5 && known:
 		p.orderBetweenInputName(v, selU, dir)
 		return true
 	case variant == 6 && u.table == "payment" && v.table == "payment" && u.name == u.base && v.name == v.base:
 		p.orderBetweenRenamed(u, v, selU, selV, dir, desc)
+		return true
+	case variant == 7:
+		p.orderBetweenLaterAlias(selU, selV, dir)
 		return true
 	case variant >= 5:
 		variant = rng.IntN(5)
@@ -852,7 +855,8 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 		p.sortCols, p.projNonPlain = []string{"btw2", u.name}, true
 	case 2:
 		// The projection gives the alias to the same column, written the
-		// same way.
+		// same way. It reads the order_by's SELECT all the same, in which
+		// its selector names the column that holds that column: btw.
 		p.segs = append(p.segs, fmt.Sprintf("%s:btw, %s", selV, selU))
 		p.wrap(fmt.Sprintf("SELECT btw, %s, __ord FROM ({R})", u.name))
 		p.cols = []pipeCol{btw, u}
@@ -860,7 +864,7 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 		p.sortCols, p.projNonPlain = []string{"btw", u.name}, true
 	case 3:
 		// As above, and the projection reads btw2, which only the first
-		// projection defines: it can't take that projection's place.
+		// projection defines.
 		p.segs = append(p.segs, selV+":btw, .btw2")
 		p.wrap("SELECT btw, btw2, __ord FROM ({R})")
 		p.cols = []pipeCol{btw, {name: "btw2", table: u.table, base: u.base, alias: true}}
@@ -877,6 +881,19 @@ func (p *orderPipeline) stepOrderBetween(rng *rand.Rand) bool {
 	p.hasOrder, p.ordered, p.sortSet = true, true, true
 	p.projected, p.projSinceNarrow, p.between = true, true, true
 	return true
+}
+
+// orderBetweenLaterAlias implements stepOrderBetween for an order_by that
+// sorts on btw, the first projection's alias, and on fw, which only the second
+// projection defines. That projection selects btw's column again, the same
+// way. It doesn't take the first one's place, so the order_by's SELECT has no
+// fw: an error.
+func (p *orderPipeline) orderBetweenLaterAlias(selU, selV, dir string) {
+	p.segs = append(p.segs, fmt.Sprintf("%s, %s:btw", selU, selV),
+		fmt.Sprintf("order_by(.btw%s, .fw)", dir),
+		fmt.Sprintf("%s:btw, %s:fw", selV, selU))
+	p.wantErr = "column {.fw} isn't selected by the subquery"
+	p.hasOrder, p.projected, p.projSinceNarrow, p.projNonPlain, p.between = true, true, true, true, true
 }
 
 // orderBetweenInputName implements stepOrderBetween for an alias that has the
