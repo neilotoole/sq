@@ -92,10 +92,11 @@ func (c *cache) paths(req *http.Request) (header, body, sum string) {
 //   - The body file exists
 //   - The checksums.txt file exists
 //   - The checksum in checksums.txt matches a freshly computed checksum of the body
+//   - The stored response's status, if it can be read, is 200
 //
 // If the cache is inconsistent (some files exist but not others, or checksums
-// don't match), exists calls [cache.clearIfInconsistent] to clean up the
-// invalid state before returning false.
+// don't match), or its stored status isn't 200, exists calls
+// [cache.clearIfInconsistent] to clean it up before returning false.
 //
 // The request is used to determine the cache file paths and to provide
 // context for logging.
@@ -120,7 +121,9 @@ func (c *cache) exists(req *http.Request) bool {
 	return ok
 }
 
-// clearIfInconsistent deletes the cache if it is in an inconsistent state.
+// clearIfInconsistent deletes the cache if it is in an inconsistent state, or
+// if the stored response's status was read and isn't 200 (see
+// [cache.storedStatus]).
 //
 // A cache is inconsistent if some but not all of the three required files
 // (header, body, checksums.txt) exist, or if the stored checksum doesn't match
@@ -132,8 +135,8 @@ func (c *cache) exists(req *http.Request) bool {
 //   - Manual tampering with cache files
 //
 // This method is called by [cache.exists] before checking validity. If the
-// cache is empty or fully consistent, this method is a no-op and returns nil.
-// If an inconsistency is detected, [cache.clear] is called to remove all
+// cache is empty, or fully consistent with a stored status of 200, this method
+// is a no-op and returns nil. Otherwise, [cache.clear] is called to remove all
 // cache files.
 func (c *cache) clearIfInconsistent(req *http.Request) error {
 	mainDir := filepath.Join(c.dir, "main")
@@ -261,6 +264,14 @@ func (c *cache) get(ctx context.Context, req *http.Request) (*http.Response, err
 	if err != nil {
 		lg.WarnIfCloseError(log, msgCloseCacheBodyFile, bodyFile)
 		return nil, errz.Err(err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		// The cache never stores such a response, but an earlier version of sq
+		// did. [cache.clearIfInconsistent] deletes it, but if that failed, it's
+		// still here: it mustn't be served.
+		lg.WarnIfCloseError(log, msgCloseCacheBodyFile, bodyFile)
+		return nil, nil //nolint:nilnil
 	}
 
 	// We need to explicitly close bodyFile. To do this (on the happy path),

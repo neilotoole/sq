@@ -488,10 +488,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   whatever its HTTP status. A `404` page, for example, was cached and ingested as the source's
   data: a query returned the page as data, or failed with an unrelated error, such as a CSV parse
   error. Such a download now fails, naming the source, as in
-  `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. A page that an
-  earlier version cached this way is no longer used. A response other than `200`, such as a `203`
-  from a transforming proxy, fails the same way, as it already did when `sq` refreshed a cached
-  download.
+  `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
+  response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
+  response other than `200` that an earlier version cached is no longer used.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code

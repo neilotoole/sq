@@ -431,8 +431,16 @@ func TestGet_firstDownloadNon200Fails(t *testing.T) {
 // as by default). It's cleared, and the download fails with the status of
 // the server's response.
 func TestGet_cachedNon200Cleared(t *testing.T) {
-	for _, cacheControl := range []string{"max-age=300", "max-age=0"} {
-		t.Run(cacheControl, func(t *testing.T) {
+	testCases := []struct {
+		name, cacheControl, storedStatus string
+	}{
+		{name: "fresh_404", cacheControl: "max-age=300", storedStatus: "404 Not Found"},
+		{name: "stale_404", cacheControl: "max-age=0", storedStatus: "404 Not Found"},
+		{name: "fresh_203", cacheControl: "max-age=300", storedStatus: "203 Non-Authoritative Information"},
+	}
+	for _, tc := range testCases {
+		cacheControl := tc.cacheControl
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := options.NewContext(newDownloaderTestCtx(t), options.Options{
 				downloader.OptContinueOnError.Key(): true,
 			})
@@ -468,7 +476,7 @@ func TestGet_cachedNon200Cleared(t *testing.T) {
 			fpHeader := filepath.Join(dlDir, "main", "header")
 			header := tu.ReadFileToString(t, fpHeader)
 			require.True(t, strings.HasPrefix(header, "HTTP/1.1 200 OK"), header)
-			header = strings.Replace(header, "HTTP/1.1 200 OK", "HTTP/1.1 404 Not Found", 1)
+			header = strings.Replace(header, "HTTP/1.1 200 OK", "HTTP/1.1 "+tc.storedStatus, 1)
 			require.NoError(t, os.WriteFile(fpHeader, []byte(header), 0o600))
 			gone.Store(true)
 
@@ -476,8 +484,10 @@ func TestGet_cachedNon200Cleared(t *testing.T) {
 			require.EqualError(t, gotErr, "download: "+t.Name()+": unexpected HTTP status: 404 Not Found")
 			require.Empty(t, gotFile)
 			require.Nil(t, gotStream)
-			require.Equal(t, downloader.Uncached, dl.State(ctx))
+			// Get itself cleared the cache: check before State, which would
+			// clear it too.
 			require.Empty(t, regularFiles(t, dlDir))
+			require.Equal(t, downloader.Uncached, dl.State(ctx))
 		})
 	}
 }
@@ -819,8 +829,7 @@ func TestGet_500NoContinueReturnsError(t *testing.T) {
 	// get() returns the unexpected-status error and no file/stream.
 	fail.Store(true)
 	gotFile, gotStream, gotErr := dl.Get(ctx)
-	require.Error(t, gotErr)
+	require.EqualError(t, gotErr, "download: "+t.Name()+": unexpected HTTP status: 500 Internal Server Error")
 	require.Empty(t, gotFile)
 	require.Nil(t, gotStream)
-	require.Contains(t, gotErr.Error(), "unexpected HTTP status")
 }

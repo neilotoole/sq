@@ -661,6 +661,30 @@ func TestCacheFileOnError_guards(t *testing.T) {
 	require.Empty(t, dl.cacheFileOnError(req, nil))
 }
 
+// TestCache_get_storedNon200 verifies that cache.get doesn't return a stored
+// response whose status isn't 200, as an earlier version of sq could store,
+// even if cache.clearIfInconsistent hasn't deleted it, as when deleting it
+// failed.
+func TestCache_get_storedNon200(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	c := &cache{dir: tu.TempDir(t)}
+	mainDir := filepath.Join(c.dir, "main")
+	require.NoError(t, ioz.RequireDir(mainDir))
+	require.NoError(t, os.WriteFile(filepath.Join(mainDir, "header"),
+		[]byte("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\n"), 0o600))
+	fpBody := filepath.Join(mainDir, "body")
+	require.NoError(t, os.WriteFile(fpBody, []byte("page"), 0o600))
+	sum, err := checksum.ForFile(fpBody)
+	require.NoError(t, err)
+	require.NoError(t, checksum.WriteFile(filepath.Join(mainDir, "checksums.txt"), sum, "body"))
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com", nil)
+	require.NoError(t, err)
+	resp, err := c.get(ctx, req)
+	require.NoError(t, err)
+	require.Nil(t, resp)
+}
+
 // TestState_headerOpenError covers the state() branch where the header file
 // can't be opened (here, because "header" is a directory, not a file). exists()
 // must first report true, so we make a valid cache and then replace the header
