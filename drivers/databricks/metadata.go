@@ -849,9 +849,17 @@ func getNewRecordFunc(recMeta record.Meta) driver.NewRecordFunc {
 // mungeDate returns UTC midnight of the date of the DATE value t. The driver
 // returns a DATE in the location's time zone: on its Arrow path, the default,
 // as the instant of UTC midnight of the date; on its legacy path, as local
-// midnight of the date, or, where local midnight doesn't exist (a DST gap),
-// a later time that day. So if t is exactly UTC midnight, its UTC date is
+// midnight of the date. So if t is exactly UTC midnight, its UTC date is
 // used; otherwise its own date is.
+//
+// Where local midnight doesn't exist, Go resolves the missing time to a time
+// on the date in some zones, such as 01:00 in Asia/Tehran on 2022-03-22,
+// which keeps the date. In others it resolves to 23:00 the day before, such
+// as in America/Sao_Paulo on 2018-11-04, and a day that the zone skipped,
+// such as 2011-12-30 in Pacific/Apia, becomes the day before. In those cases
+// the legacy path has already lost the date, and mungeDate returns the day
+// before. sq doesn't disable Arrow results, so it reaches the legacy path
+// only if the server returns non-Arrow results.
 func mungeDate(t time.Time) time.Time {
 	if u := t.UTC(); u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0 {
 		return u

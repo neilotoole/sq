@@ -45,7 +45,9 @@ func TestKindFromDBTypeName(t *testing.T) {
 // TestMungeDate checks that a DATE value becomes UTC midnight of its date:
 // the UTC date of a UTC-midnight instant, as the driver's Arrow path gives,
 // and otherwise the value's own date, as its legacy path gives, including
-// where local midnight doesn't exist.
+// where local midnight doesn't exist and Go resolves it forward, as in Cairo.
+// Where Go resolves it backward, the legacy path has already lost the date
+// (see mungeDate).
 func TestMungeDate(t *testing.T) {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	require.NoError(t, err)
