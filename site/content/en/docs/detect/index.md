@@ -142,16 +142,16 @@ SQLite data type `INTEGER`.
 For the equivalent Postgres source, note the different `TYPE` value:
 
 ```shell
-$ sq inspect @sakila/pg12.actor -v
-NAME   TYPE   ROWS  COLS  NAME         TYPE       PK
-actor  table  200   4     actor_id     int4       pk
-                          first_name   varchar
-                          last_name    varchar
+$ sq inspect @sakila_pg.actor -v
+NAME   TYPE   ROWS  COLS  NAME         TYPE               PK  AUTO  FK  INDEXES              UNIQUE CONSTRAINTS
+actor  table  200   4     actor_id     integer            pk
+                          first_name   character varying
+                          last_name    character varying                idx_actor_last_name
                           last_update  timestamp
 ```
 
 In the CSV case, the `actor_id` column ultimately maps to SQLite `INTEGER`,
-while in Postgres, the type is `int4`. Because `sq` supports multiple backend
+while in Postgres, the type is `integer`. Because `sq` supports multiple backend
 DB implementations, there is an internal `sq` representation of data types: _**kind**_.
 
 If we run `inspect` again on the sources, but this time output in YAML, we can see
@@ -182,7 +182,7 @@ columns:
 ```
 
 ```yaml
-# sq inspect --yaml @sakila/pg12.actor
+# sq inspect --yaml @sakila_pg.actor
 name: actor
 name_fq: sakila.public.actor
 table_type: table
@@ -193,16 +193,18 @@ columns:
   - name: actor_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('actor_actor_id_seq'::regclass)
+    default_value: nextval('public.actor_actor_id_seq'::regclass)
   - name: first_name
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   # [Truncated for brevity]
