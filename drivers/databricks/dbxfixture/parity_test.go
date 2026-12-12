@@ -167,7 +167,8 @@ func TestParitySchema(t *testing.T) {
 
 	// Both sides read only the Sakila tables. Other tests create and drop
 	// their own tables in the shared MySQL sakila database while this test
-	// runs, so reading every base table there would count theirs too.
+	// runs, and an interrupted run can leave one behind, so reading every
+	// base table there would count theirs too.
 	sakilaTbls := "('" + strings.Join(sakila.AllTbls(), "', '") + "')"
 
 	want := map[string]string{}
