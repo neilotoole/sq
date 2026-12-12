@@ -93,8 +93,10 @@ func TestPlanFor(t *testing.T) {
 		{"date", "date", "CAST(? AS DATE)", tokyoTime, "2024-03-05"},
 		{"date_cairo_gap", "date", "CAST(? AS DATE)", cairoGap, "2023-04-28"},
 		{"date_str", "date", "CAST(? AS DATE)", "2024-03-05", "2024-03-05"},
-		{"time", "time(6)", "CAST(? AS TIME)", time.Date(1, 1, 1, 9, 15, 0, 123456789, time.UTC), "09:15:00.123456"},
+		{"time", "time(6)", "CAST(? AS TIME(6))", time.Date(1, 1, 1, 9, 15, 0, 123456789, time.UTC), "09:15:00.123456"},
 		{"time_whole", "time", "CAST(? AS TIME)", time.Date(1, 1, 1, 9, 15, 0, 0, time.UTC), "09:15:00"},
+		{"time_3", "TIME(3)", "CAST(? AS TIME(3))", time.Date(1, 1, 1, 9, 15, 0, 123456789, time.UTC), "09:15:00.123456"},
+		{"time_0", "time(0)", "CAST(? AS TIME(0))", "09:15:00.5", "09:15:00.5"},
 		// A time.Time's own wall clock, not UTC's.
 		{"time_tokyo", "time", "CAST(? AS TIME)", tokyoTime, "01:02:03.123456"},
 		{"time_str", "time", "CAST(? AS TIME)", "09:15:00", "09:15:00"},

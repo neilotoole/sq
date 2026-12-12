@@ -239,7 +239,7 @@ When `--insert` creates the destination table, it types each column by its
 | `bool`     | `BOOLEAN`       |
 | `datetime` | `TIMESTAMP_NTZ` |
 | `date`     | `DATE`          |
-| `time`     | `STRING`        |
+| `time`     | `TIME`          |
 | `bytes`    | `BINARY`        |
 | `uuid`     | `STRING`        |
 | `null`     | `STRING`        |
@@ -271,8 +271,10 @@ If your table is not on the required protocol version it will be upgraded. Colum
 ```
 
 `sq` doesn't enable column mapping, or any other table feature. Likewise, a table needs the
-`timestampNtz` feature to hold a `TIMESTAMP_NTZ` column. A table created with such a column has
-the feature, but adding a `TIMESTAMP_NTZ` column to a table without the feature fails.
+`timestampNtz` feature to hold a `TIMESTAMP_NTZ` column, and the `timeType` feature to hold a
+`TIME` column. A table created with such a column has the feature, but adding such a column to a
+table without the feature fails. `TIME` is in beta on Databricks, and needs Databricks SQL or
+Databricks Runtime 18 or later.
 
 ### Values
 
@@ -284,7 +286,8 @@ the feature, but adding a `TIMESTAMP_NTZ` column to a table without the feature 
   doesn't fit the column, `sq` refuses it before it sends the batch.
 - **`BINARY`** takes bytes, or text, written as its bytes. A value of any other type is refused.
 - **`TIMESTAMP`** gets the value's instant, **`TIMESTAMP_NTZ`** its wall-clock time, without an
-  offset, **`DATE`** its date, and **`TIME`** its time of day, to the microsecond. Text goes to the
+  offset, **`DATE`** its date, and **`TIME`** its time of day, truncated to the column's precision
+  (at most microseconds). Text goes to the
   warehouse to parse, and text it can't parse is an error.
 - **`STRING`**: a date-time value is written as UTC text in RFC 3339 format, such as
   `2005-05-24T22:53:30Z`, whatever the session's [time zone](#time-zone).
@@ -409,6 +412,7 @@ table or schema fails: `sq inspect` reads Unity Catalog's `information_schema`, 
 | `BINARY`                                           | `bytes`    |
 | `ARRAY`, `MAP`, `STRUCT`, `VARIANT` (as JSON text) | `text`     |
 | `INTERVAL`, `VOID`                                 | `text`     |
+| `GEOMETRY`, `GEOGRAPHY` (as WKT or EWKT text)      | `text`     |
 
 The table lists each type by its usual name; `sq` also recognizes the aliases Databricks accepts,
 such as `INTEGER`, `LONG` and `NUMERIC`. A type `sq` doesn't recognize is read as kind

@@ -22,8 +22,7 @@ import (
 const copyCleanupTimeout = 30 * time.Second
 
 // dbTypeForKind returns the Databricks type that sq creates for a column of
-// kind k. Kinds without a native type (time, UUID, null and unknown) are
-// STRING.
+// kind k. Kinds without a native type (UUID, null and unknown) are STRING.
 func dbTypeForKind(k kind.Kind) string {
 	switch k { //nolint:exhaustive // The rest are STRING.
 	case kind.Int:
@@ -38,6 +37,8 @@ func dbTypeForKind(k kind.Kind) string {
 		return "TIMESTAMP_NTZ"
 	case kind.Date:
 		return "DATE"
+	case kind.Time:
+		return "TIME"
 	case kind.Bytes:
 		return "BINARY"
 	default:

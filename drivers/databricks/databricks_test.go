@@ -30,7 +30,8 @@ func TestKindFromDBTypeName(t *testing.T) {
 		{kind.Bytes, []string{"BINARY"}},
 		{kind.Text, []string{"ARRAY", "array<string>", "MAP", "STRUCT", "VARIANT", "INTERVAL", "VOID"}},
 		{kind.Text, []string{"interval day to second", "INTERVAL_DAY_TIME", "INTERVAL_YEAR_MONTH"}},
-		{kind.Unknown, []string{"GEOMETRY", "nonsense"}},
+		{kind.Text, []string{"GEOMETRY", "GEOMETRY(0)", "geography(4326)", "GEOMETRY(ANY)"}},
+		{kind.Unknown, []string{"nonsense"}},
 	}
 
 	ctx := context.Background()
@@ -47,8 +48,8 @@ func TestKindFromDBTypeName(t *testing.T) {
 // the UTC date of a UTC-midnight instant, as the driver's Arrow path gives,
 // and otherwise the value's own date, as its legacy path gives, including
 // where local midnight doesn't exist and Go resolves it forward, as in Cairo.
-// Where Go resolves it backward, the legacy path has already lost the date
-// (see mungeDate).
+// Where Go resolves it back, mungeDate can return the day before (see
+// mungeDate).
 func TestMungeDate(t *testing.T) {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	require.NoError(t, err)

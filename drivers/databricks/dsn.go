@@ -1,6 +1,7 @@
 package databricks
 
 import (
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -29,6 +30,20 @@ func validNonNegInt(v string) bool {
 	return err == nil && n >= 0
 }
 
+// maxTimeoutSeconds is the largest timeout, in seconds, that the driver
+// accepts: a larger one overflows time.Duration.
+const maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
+
+func validTimeout(v string) bool {
+	n, err := strconv.ParseInt(v, 10, 64)
+	return err == nil && n >= 0 && n <= maxTimeoutSeconds
+}
+
+func validPosInt(v string) bool {
+	n, err := strconv.Atoi(v)
+	return err == nil && n > 0
+}
+
 func validDuration(v string) bool {
 	_, err := time.ParseDuration(v)
 	return err == nil
@@ -50,11 +65,11 @@ func validTimezone(v string) bool {
 var allowedParams = map[string]paramValidator{
 	"catalog":                  validAny,
 	"schema":                   validAny,
-	"timeout":                  validNonNegInt,
+	"timeout":                  validTimeout,
 	"maxRows":                  validNonNegInt,
 	"userAgentEntry":           validAny,
 	"useCloudFetch":            validBool,
-	"maxDownloadThreads":       validNonNegInt,
+	"maxDownloadThreads":       validPosInt,
 	"enableTelemetry":          validBool,
 	"telemetry_flush_interval": validDuration,
 	"useArrowNativeDecimal":    validBool,

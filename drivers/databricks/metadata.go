@@ -769,6 +769,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string) kind.Ki
 		// The driver returns complex types as JSON text, and intervals as
 		// text.
 		return kind.Text
+	case "GEOMETRY", "GEOGRAPHY":
+		// The driver returns a geospatial value as WKT or EWKT text, and
+		// reports the type with its SRID, such as "GEOMETRY(4326)".
+		return kind.Text
 	default:
 		lg.FromContext(ctx).Warn("Unknown Databricks column type: using kind.Unknown",
 			lga.Col, colName, lga.DBType, dbTypeName)
@@ -856,14 +860,15 @@ func getNewRecordFunc(recMeta record.Meta) driver.NewRecordFunc {
 // midnight of the date. So if t is exactly UTC midnight, its UTC date is
 // used; otherwise its own date is.
 //
-// Where local midnight doesn't exist, Go resolves the missing time to a time
-// on the date in some zones, such as 01:00 in Asia/Tehran on 2022-03-22,
-// which keeps the date. In others it resolves to 23:00 the day before, such
-// as in America/Sao_Paulo on 2018-11-04, and a day that the zone skipped,
-// such as 2011-12-30 in Pacific/Apia, becomes the day before. In those cases
-// the legacy path has already lost the date, and mungeDate returns the day
-// before. sq doesn't disable Arrow results, so it reaches the legacy path
-// only if the server returns non-Arrow results.
+// Where local midnight doesn't exist, Go resolves the missing time either
+// forward, to a time on the date, such as 01:00 in Asia/Tehran on
+// 2022-03-22, or back, to a time the day before, such as 23:00 in
+// America/Sao_Paulo on 2018-11-04, or 00:00 for 2011-12-30 in Pacific/Apia,
+// a day that the zone skipped. Forward, mungeDate returns the date. Back, it
+// returns the day before, unless the resolved time happens to be UTC
+// midnight, as in Atlantic/Azores, where its UTC date is the date. sq
+// doesn't disable Arrow results, so it reaches the legacy path only if the
+// server returns non-Arrow results.
 func mungeDate(t time.Time) time.Time {
 	if u := t.UTC(); u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0 {
 		return u

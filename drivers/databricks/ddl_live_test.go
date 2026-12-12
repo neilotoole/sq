@@ -65,7 +65,7 @@ func TestLive_CreateTable(t *testing.T) {
 		{"c_bool", kind.Bool, "BOOLEAN", kind.Bool},
 		{"c_datetime", kind.Datetime, "TIMESTAMP_NTZ", kind.Datetime},
 		{"c_date", kind.Date, "DATE", kind.Date},
-		{"c_time", kind.Time, "STRING", kind.Text},
+		{"c_time", kind.Time, "TIME", kind.Time},
 		{"c_bytes", kind.Bytes, "BINARY", kind.Bytes},
 		{"c_uuid", kind.UUID, "STRING", kind.Text},
 		{"c_null", kind.Null, "STRING", kind.Text},

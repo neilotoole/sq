@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -330,8 +331,8 @@ func planFor(cols []destCol) (bindPlan, error) {
 //     offset-free string of its own wall clock.
 //   - TIMESTAMP: ?, with a time.Time in UTC.
 //   - DATE: CAST(? AS DATE), with a time.Time as its own date.
-//   - TIME: CAST(? AS TIME), with a time.Time as its own time of day, to
-//     the microsecond.
+//   - TIME(p): CAST(? AS TIME(p)), with a time.Time as its own time of day,
+//     to the microsecond, which the server truncates to p digits.
 //   - DECIMAL(p,s): CAST(? AS DECIMAL(p,s)), with a number as its exact
 //     string, checked to fit.
 //   - Other numeric types and BOOLEAN: CAST(? AS type), with the value as is.
@@ -354,7 +355,7 @@ func bindFor(col destCol) (colBind, error) {
 	case "DATE":
 		return colBind{placeholder: "CAST(? AS DATE)", conv: dateConv, size: dateSize}, nil
 	case "TIME":
-		return colBind{placeholder: "CAST(? AS TIME)", conv: timeConv, size: timeSize}, nil
+		return colBind{placeholder: "CAST(? AS " + timeType(col.FullType) + ")", conv: timeConv, size: timeSize}, nil
 	case "DECIMAL", "DEC", "NUMERIC":
 		typ := fmt.Sprintf("DECIMAL(%d,%d)", col.Precision, col.Scale)
 		return colBind{
@@ -422,6 +423,18 @@ func dateConv(v any) (any, error) {
 // timeLayout is the layout of a TIME value: Databricks' TIME holds
 // microseconds.
 const timeLayout = "15:04:05.999999"
+
+// timePrecisionRe matches the precision of a TIME type, such as "time(3)".
+var timePrecisionRe = regexp.MustCompile(`(?i)^\s*time\s*\(\s*([0-9])\s*\)`)
+
+// timeType returns the TIME type, with its precision if fullType has one,
+// such as "TIME(3)" for "time(3)", and "TIME" for "time".
+func timeType(fullType string) string {
+	if m := timePrecisionRe.FindStringSubmatch(fullType); m != nil {
+		return "TIME(" + m[1] + ")"
+	}
+	return "TIME"
+}
 
 // timeConv formats a time.Time as its own time of day, truncated to
 // microseconds.

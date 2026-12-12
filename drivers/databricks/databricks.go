@@ -98,7 +98,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	return driver.Metadata{
 		Type:        Type,
 		Description: "Databricks SQL",
-		Doc:         "https://github.com/databricks/databricks-sql-go/v2",
+		Doc:         "https://github.com/databricks/databricks-sql-go",
 		IsSQL:       true,
 		DefaultPort: defaultPort,
 	}

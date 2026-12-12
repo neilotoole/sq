@@ -27,7 +27,7 @@ func TestDBTypeForKind(t *testing.T) {
 		kind.Bytes:    "BINARY",
 		kind.Datetime: "TIMESTAMP_NTZ",
 		kind.Date:     "DATE",
-		kind.Time:     "STRING",
+		kind.Time:     "TIME",
 		kind.UUID:     "STRING",
 	}
 	for knd, typ := range want {
