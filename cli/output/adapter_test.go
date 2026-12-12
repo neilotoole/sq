@@ -248,15 +248,17 @@ func TestRecordWriterAdapter_WriteErrorCancelsQuery(t *testing.T) {
 func TestRecordWriterAdapter_QueryErrorKept(t *testing.T) {
 	t.Parallel()
 
-	// The second row overflows in SQLite.
-	const query = `SELECT 1 AS x UNION ALL SELECT abs(-9223372036854775808)`
+	// The second row overflows in SQLite, after the first row was written.
+	// The overflow is inside CASE, so SQLite can't evaluate it up front.
+	const query = `SELECT CASE WHEN n = 2 THEN abs(-9223372036854775808) ELSE n END AS x
+FROM (SELECT 1 AS n UNION ALL SELECT 2)`
 
 	th := testh.New(t)
 	grip := th.Open(th.Source(sakila.SL3))
 
 	// A cancellation that wins the race against the query's error shows up
 	// only in some runs, so run it many times.
-	for range 300 {
+	for range 3000 {
 		recw := output.NewRecordWriterAdapter(th.Context, &testh.RecordSink{})
 		err := libsq.QuerySQL(th.Context, grip, nil, recw, nil, query)
 		require.Error(t, err)
