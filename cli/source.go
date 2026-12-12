@@ -47,7 +47,13 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 // read); pass ModeReadOnlyExplicit when the user explicitly requested
 // read-only (sql --readonly) so the driver may override an AUTOMATIC
 // access_mode.
-func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode driver.AccessMode) error {
+//
+// qs describes the sources an SLQ query reads, and is nil for a SQL query.
+// Without --src, it decides which source --src.schema applies to: see
+// querySources.schemaTarget.
+func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode driver.AccessMode,
+	qs *querySources,
+) error {
 	cmd, coll := ru.Cmd, ru.Config.Collection
 	activeSrc, err := activeSrcFromFlagsOrConfig(ru)
 	if err != nil {
@@ -98,16 +104,85 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 		return errz.New(msgNoActiveSrc)
 	}
 
-	if !srcFlagSet {
+	if !srcFlagSet && cmdFlagChanged(cmd, flag.ActiveSchema) {
 		// Without --src, apply --src.schema only after stdin detection, so
-		// that it applies to the source the query runs against: @stdin, if it
-		// just became the active source.
-		if err = applyFlagActiveSchema(ctx, ru, activeSrc, mode); err != nil {
+		// that it applies to the source the query reads: the active source,
+		// which may just have become @stdin, or the source the query names.
+		target := activeSrc
+		if qs != nil {
+			if target, err = qs.schemaTarget(coll, activeSrc); err != nil {
+				return err
+			}
+		}
+
+		if err = applyFlagActiveSchema(ctx, ru, target, mode); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// querySources describes the sources that an SLQ query reads. It decides
+// which source --src.schema applies to when --src isn't given.
+type querySources struct {
+	// handles are the handles the query names, sorted and deduplicated.
+	handles []string
+
+	// readsActive is true if the query reads the active source: its leftmost
+	// table, or the query itself if it has no table, has no handle. A join
+	// table without a handle belongs to the leftmost table's source.
+	readsActive bool
+}
+
+// newQuerySources returns the querySources for the parsed SLQ query a.
+func newQuerySources(a *ast.AST) *querySources {
+	insp := ast.NewInspector(a)
+	qs := &querySources{handles: ast.ExtractHandles(a)}
+	if left := insp.FindFirstTableSelector(); left != nil {
+		qs.readsActive = left.Handle() == ""
+	} else {
+		qs.readsActive = insp.FindFirstHandle() == ""
+	}
+	return qs
+}
+
+// schemaTarget returns the source that --src.schema applies to, given the
+// active source, which may be nil. That's the active source if the query
+// reads it, and otherwise the one source that the query names. If the query
+// names more than one source, and not the active source, the flag is
+// ambiguous, and an error is returned.
+func (qs *querySources) schemaTarget(coll *source.Collection, active *source.Source) (*source.Source, error) {
+	if qs.readsActive || len(qs.handles) == 0 {
+		return active, nil
+	}
+
+	for _, h := range qs.handles {
+		if h == source.ActiveHandle || (active != nil && h == active.Handle) {
+			return active, nil
+		}
+	}
+
+	if len(qs.handles) == 1 {
+		return coll.Get(qs.handles[0])
+	}
+
+	return nil, errz.Errorf("--%s is ambiguous: the query reads %s, and not the active source",
+		flag.ActiveSchema, joinAnd(qs.handles))
+}
+
+// joinAnd joins items as a list in prose: "a and b", or "a, b, and c".
+func joinAnd(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " and " + items[1]
+	default:
+		return strings.Join(items[:len(items)-1], ", ") + ", and " + items[len(items)-1]
+	}
 }
 
 // applyFlagActiveSchema applies [flag.ActiveSchema], if set, to src, and

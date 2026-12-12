@@ -3,15 +3,18 @@ package cli_test
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestFlagActiveSchema_DocumentSource verifies that --src.schema on a
@@ -61,7 +64,8 @@ func TestFlagActiveSchema_DocumentSource(t *testing.T) {
 }
 
 // TestFlagActiveSchema_Stdin verifies which source --src.schema applies to
-// when data is piped in: @stdin, unless --src names another source.
+// when data is piped in: the --src source, else @stdin if the query reads the
+// active source, else the source the query names.
 func TestFlagActiveSchema_Stdin(t *testing.T) {
 	t.Parallel()
 
@@ -139,15 +143,19 @@ func TestFlagActiveSchema_Stdin(t *testing.T) {
 			wantErr: sakila.SL3 + ": schema {nope} doesn't exist or not referenceable",
 		},
 		{
-			// @stdin is the active source while data is piped in, so the
-			// flag applies to it, even though the query names another source.
-			// This pins the documented rule: determineSources doesn't read the
-			// query.
-			name:    "csv/slq/query_names_other_source",
+			// @stdin is the active source while data is piped in, but the
+			// query reads only @sakila_sl3, so the flag applies to that.
+			name:   "csv/slq/query_names_other_source",
+			active: sakila.SL3,
+			fpath:  sakila.PathCSVActor,
+			args:   []string{"--src.schema=main", sakila.SL3 + ".actor | .[0:1]", "--ingest.driver=csv"},
+		},
+		{
+			name:    "csv/slq/query_names_other_source_bad_schema",
 			active:  sakila.SL3,
 			fpath:   sakila.PathCSVActor,
-			args:    []string{"--src.schema=main", sakila.SL3 + ".actor | .[0:1]", "--ingest.driver=csv"},
-			wantErr: csvErr,
+			args:    []string{"--src.schema=nope", sakila.SL3 + ".actor | .[0:1]", "--ingest.driver=csv"},
+			wantErr: sakila.SL3 + ": schema {nope} doesn't exist or not referenceable",
 		},
 		{
 			name:  "sl3/slq/no_active",
@@ -209,4 +217,110 @@ func TestFlagActiveSchema_NoActiveSource(t *testing.T) {
 	err := tr.Exec("sql", "--src.schema=main", "SELECT 1")
 	require.Error(t, err)
 	require.Equal(t, "no active data source", err.Error())
+}
+
+// TestFlagActiveSchema_QuerySource verifies that, without --src, --src.schema
+// applies to the active source if the query reads it, and otherwise to the one
+// source the query names. The error names the source the flag went to.
+func TestFlagActiveSchema_QuerySource(t *testing.T) {
+	t.Parallel()
+
+	const (
+		sl3Nope  = sakila.SL3 + ": schema {nope} doesn't exist or not referenceable"
+		duckNope = sakila.Duck + ": schema {nope} doesn't exist or not referenceable"
+	)
+
+	testCases := []struct {
+		name    string
+		active  string
+		query   string
+		schema  string
+		wantErr string
+	}{
+		{name: "active_no_handle", active: sakila.SL3, query: ".actor", schema: "nope", wantErr: sl3Nope},
+		{name: "active_named", active: sakila.SL3, query: sakila.SL3 + ".actor", schema: "nope", wantErr: sl3Nope},
+		{name: "active_reserved_handle", active: sakila.SL3, query: "@active.actor", schema: "nope", wantErr: sl3Nope},
+		{name: "other_named", active: sakila.CSVActor, query: sakila.SL3 + ".actor", schema: "nope", wantErr: sl3Nope},
+		{name: "other_named_ok", active: sakila.CSVActor, query: sakila.SL3 + ".actor | .[0:1]", schema: "main"},
+		{name: "other_handle_no_table", active: sakila.CSVActor, query: sakila.SL3 + " | schema()", schema: "main"},
+		{
+			// The leftmost table has no handle, so the query reads the active
+			// source, and the flag applies to it, not to the joined source.
+			name:    "active_join_other",
+			active:  sakila.SL3,
+			query:   ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
+			schema:  "nope",
+			wantErr: sl3Nope,
+		},
+		{
+			// A join table without a handle belongs to the leftmost table's
+			// source, so this query reads only @sakila_duck.
+			name:    "other_join_same_source",
+			active:  sakila.SL3,
+			query:   sakila.Duck + ".actor | join(.film_actor, .actor_id)",
+			schema:  "nope",
+			wantErr: duckNope,
+		},
+		{
+			name:   "ambiguous",
+			active: sakila.CSVActor,
+			query:  sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
+			schema: "main",
+			wantErr: "--src.schema is ambiguous: the query reads " + sakila.Duck + " and " + sakila.SL3 +
+				", and not the active source",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			// The first source added is the active source.
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*th.Source(tc.active))
+			for _, h := range []string{sakila.SL3, sakila.Duck} {
+				if h != tc.active {
+					tr.Add(*th.Source(h))
+				}
+			}
+			tr.PipeStdin("")
+
+			err := tr.Exec("--src.schema="+tc.schema, tc.query)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			require.Equal(t, tc.wantErr, err.Error())
+		})
+	}
+}
+
+// TestFlagActiveSchema_QuerySourceDuckDB verifies that --src.schema changes
+// the schema that a query reads from a source it names, when that source isn't
+// the active source.
+func TestFlagActiveSchema_QuerySourceDuckDB(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dir := tu.TempDir(t)
+	tr := testrun.New(ctx, t, nil).Hush()
+	for _, handle := range []string{"@shop", "@p"} {
+		src := source.Source{
+			Handle:   handle,
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + filepath.Join(dir, handle[1:]+".duckdb"),
+		}
+		tr.Add(src)
+		require.NoError(t, testrun.New(ctx, t, tr).Hush().Exec("sql", "--src", handle,
+			"CREATE SCHEMA acme; "+
+				"CREATE TABLE main.orders AS SELECT '"+handle+" main' AS label; "+
+				"CREATE TABLE acme.orders AS SELECT '"+handle+" acme' AS label"))
+	}
+
+	// @shop is the active source, but the query reads only @p.
+	tr = testrun.New(ctx, t, tr).Hush()
+	tr.PipeStdin("")
+	require.NoError(t, tr.Exec("--src.schema=acme", "--json", "@p.orders | .label"))
+	require.Equal(t, "@p acme", tr.JQ(".[0].label"))
 }

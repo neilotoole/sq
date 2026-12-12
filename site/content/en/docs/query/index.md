@@ -138,8 +138,8 @@ Use the `@stdin` handle, as in `@stdin.data`, if you set a different active sour
 comes from another source.
 
 Like a query without a handle, [`--src.schema`](/docs/source#source-override) applies to the active
-source. So when a SQLite or DuckDB database is piped in, `--src.schema` applies to `@stdin` unless
-you give `--src`.
+source. So when a SQLite or DuckDB database is piped in, `--src.schema` applies to `@stdin`, unless
+you give `--src`, or the query reads another source instead.
 
 `sq` detects the format of the piped data. If it can't, or it detects the wrong format, specify
 the driver with `--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only
