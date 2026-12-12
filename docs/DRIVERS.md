@@ -155,12 +155,17 @@ past drivers shipped without some of them. Work through the list.
     - the `sq driver ls` output in [`README.md`](../README.md);
     - [`site/layouts/index.html`](../site/layouts/index.html);
     - the generated command help under `site/content/en/docs/cmd/`, including
-      `driver-ls.output.txt`: run `bun run gen:cmd-help` in `site/` (see
-      [AGENTS.md](../AGENTS.md#generated-site-docs));
+      `driver-ls.output.txt`: run `make install`, then `bun run gen:cmd-help` in `site/` (see
+      [AGENTS.md](../AGENTS.md#generated-site-docs)). The script runs the `sq` on your `PATH`,
+      so an older build there reverts other commands' help;
     - [`site/content/en/docs/overview.md`](../site/content/en/docs/overview.md);
-    - the list of bundled drivers in `sq add`'s help text, in [`cli/cmd_add.go`](../cli/cmd_add.go).
+    - the list of bundled drivers in `sq add`'s help text, in [`cli/cmd_add.go`](../cli/cmd_add.go);
+    - the `coreDrivers` slice, and `sqlDrivers` or `docDrivers`, in
+      [`libsq/driver/driver_test.go`](../libsq/driver/driver_test.go).
 
-    rqlite shipped without the first three (fixed in d5cdb9d5 and 8056ace3).
+    rqlite shipped without the first three (fixed in d5cdb9d5 and 8056ace3), and rqlite, DuckDB and
+    Databricks were missing from the last two
+    ([#1865](https://github.com/neilotoole/sq/pull/1865)).
 11. **Counts**: `AGENTS.md`, this file and [ARCHITECTURE.md](./ARCHITECTURE.md) count the SQL
     drivers and engines in places. Search them for the old count when you add one.
 12. **End-user agent skill**: required for every new driver:
