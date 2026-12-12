@@ -55,6 +55,15 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 	}
 	// Note: ^ activeSrc could still be nil
 
+	// When --src names the source, @stdin can't become the active source, so
+	// apply --src.schema now, before reading stdin: a bad schema fails fast.
+	srcFlagSet := cmdFlagChanged(cmd, flag.ActiveSrc)
+	if srcFlagSet {
+		if err = applyFlagActiveSchema(ctx, ru, activeSrc, mode); err != nil {
+			return err
+		}
+	}
+
 	// check if there's input on stdin
 	stdinSrc, err := checkStdinSource(ctx, ru)
 	if err != nil {
@@ -70,7 +79,7 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 			return err
 		}
 
-		if !cmdFlagChanged(cmd, flag.ActiveSrc) {
+		if !srcFlagSet {
 			// If the user has not explicitly set an active
 			// source via flag, then we set the stdin pipe data
 			// source as the active source.
@@ -85,22 +94,35 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 		}
 	}
 
-	// Apply --src.schema only now, after stdin detection, so that it applies
-	// to the source the query runs against: @stdin, if it just became the
-	// active source.
-	srcModified, err := processFlagActiveSchema(cmd, activeSrc)
+	if activeSrc == nil && requireActive {
+		return errz.New(msgNoActiveSrc)
+	}
+
+	if !srcFlagSet {
+		// Without --src, apply --src.schema only after stdin detection, so
+		// that it applies to the source the query runs against: @stdin, if it
+		// just became the active source.
+		if err = applyFlagActiveSchema(ctx, ru, activeSrc, mode); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// applyFlagActiveSchema applies [flag.ActiveSchema], if set, to src, and
+// verifies that the resulting catalog and schema exist. It is a no-op if the
+// flag isn't set.
+//
+// See also: processFlagActiveSchema, verifySourceCatalogSchema.
+func applyFlagActiveSchema(ctx context.Context, ru *run.Run, src *source.Source, mode driver.AccessMode) error {
+	srcModified, err := processFlagActiveSchema(ru.Cmd, src)
 	if err != nil {
 		return err
 	}
 
 	if srcModified {
-		if err = verifySourceCatalogSchema(ctx, ru, activeSrc, mode); err != nil {
-			return err
-		}
-	}
-
-	if activeSrc == nil && requireActive {
-		return errz.New(msgNoActiveSrc)
+		return verifySourceCatalogSchema(ctx, ru, src, mode)
 	}
 
 	return nil
