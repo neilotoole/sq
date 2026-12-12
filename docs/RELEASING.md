@@ -201,21 +201,22 @@ Patch only the latest release. Older release lines are not maintained (see
 
 In outline:
 
-1. Branch from the last release's tag, locally only.
+1. Branch from the last release's tag.
 2. Cherry-pick the fix, plus any CI fix the tag's workflows need.
 3. Add the patch's CHANGELOG section.
-4. Test and lint the branch. This is local only: the branch is never pushed, so no CI runs
-   until the tag is pushed.
-5. Push only the tag, which starts the release pipeline.
-6. Bring the fix and the CHANGELOG section to `master`.
-7. For a security fix, publish the advisory.
+4. Test and lint the branch locally.
+5. For a non-security patch, push the branch and run the full CI on it. A security patch skips
+   this and is tested more thoroughly locally instead (see [Security fixes](#security-fixes)).
+6. Push the tag, which starts the release pipeline.
+7. Bring the fix and the CHANGELOG section to `master`.
+8. For a security fix, publish the advisory.
 
 The details below use v0.56.1 as an example, which was cut from v0.56.0 to fix
 [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
 
 ### Procedure
 
-These steps cover outline steps 1 to 6.
+These steps cover outline steps 1 to 7.
 
 #### a. Build the release commit locally
 
@@ -241,30 +242,55 @@ link the advisory instead of an `[#N]` issue, and credit the reporter. Commit it
 
 #### c. Test and lint the branch
 
-Run `make test-short`, `make lint`, or whatever the targets are at that tag. Confirm that the new
-test fails with the fix reverted, and that `git diff --stat "$PREV"..HEAD` touches only the files
-you expect.
+Run `make test-short` and `make lint`, or whatever the targets are at that tag. Confirm that the
+new test fails with the fix reverted, and that `git diff --stat "$PREV"..HEAD` touches only the
+files you expect. A security patch needs more than this, since it gets no CI before the tag (see
+[Security fixes](#security-fixes)).
 
-#### d. Tag and push only the tag
+#### d. Run the full CI on the branch
+
+For a non-security patch, push the branch and dispatch the full CI on it:
+
+```shell
+git push origin release/v0.56.x
+gh workflow run main.yml --ref release/v0.56.x
+gh workflow run db-scheduled.yml --ref release/v0.56.x -f mode=all
+```
+
+`--ref` runs the workflows as they are on the release branch, which are the ones the tag will
+run. A dispatched `main.yml` run is a full run: `lint`, `test-nix` on Linux and macOS without
+`-short`, and `test-windows-full`. Its binary builds, `db-release`, `publish` and `docker-publish`
+run only on a `v*` tag, so nothing is built or published. `db-scheduled.yml` with `mode=all` runs
+every DB engine at every supported version, the same set as `db-release`. Pushing the branch
+starts no workflows by itself. Tag only once both runs are green.
+
+Skip this step for a security patch: its branch is never pushed (see
+[Security fixes](#security-fixes)).
+
+#### e. Tag and push the tag
 
 ```shell
 git tag -a "$NEXT" -m "$NEXT"
 git push origin "$NEXT"
 ```
 
-Don't push the `release/vX.Y.x` branch; the tag keeps its commits reachable. Pushing the tag
-starts the normal release pipeline (see [Release procedure](#release-procedure)).
+Pushing the tag starts the normal release pipeline (see [Release procedure](#release-procedure)).
+For a non-security patch, then delete the remote release branch. The tag keeps its commits
+reachable:
 
-That tag run is the first CI the patch gets. `publish` waits for `lint`, the full test suite
-(`test-nix` on Linux and macOS without `-short`, and `test-windows-full`), the binary builds, and
-`db-release` (every DB engine at every supported version). `docker-publish` waits for the same
-jobs, except the macOS and Windows builds. So a failure blocks the release, but the tag is already
-public, and a published tag is never repaired in place. A flaky job can be rerun, as
-`db-release / test oracle:23` was for v0.56.1. After a real failure, fix it and cut the next
-patch release. For a security fix, the advisory's private fork has no CI, so testing locally in
-step c matters even more.
+```shell
+git push origin --delete release/v0.56.x
+```
 
-#### e. Bring the fix and the CHANGELOG section to `master`
+On the tag, `publish` waits for `lint`, the full test suite (`test-nix` on Linux and macOS
+without `-short`, and `test-windows-full`), the binary builds, and `db-release` (every DB engine
+at every supported version). `docker-publish` waits for the same jobs, except the macOS and
+Windows builds. So a failure blocks the release, but the tag is already public, and a published
+tag is never repaired in place. A flaky job can be rerun, as `db-release / test oracle:23` was for
+v0.56.1. After a real failure, fix it and cut the next patch release. Step d keeps that rare for a
+non-security patch. For a security patch, the tag run is the first CI it gets.
+
+#### f. Bring the fix and the CHANGELOG section to `master`
 
 This way the next release includes both. Put the patch's section below `## Unreleased` and above
 the previous release. For a security fix, this is the advisory's pull request (see below).
@@ -295,6 +321,24 @@ recur, so expect to rerun a failed job.
 ### Security fixes
 
 Security fixes follow [`SECURITY.md`](../SECURITY.md) and stay private until the tag is pushed.
+That rules out CI before the tag:
+
+- The release branch is never pushed. Pushing a branch to the public repo discloses the fix, and
+  so the vulnerability, before there is a release for users to upgrade to.
+- The advisory's temporary private fork runs no CI. GitHub doesn't let integrations or status
+  checks access temporary private forks (see
+  [Collaborating in a temporary private fork](https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork)).
+
+So the tag run is the patch's first CI, and a failure there blocks the release after the fix is
+already public. Test the branch thoroughly locally in Procedure step c, beyond `make test-short`:
+
+- `make test`, the full suite without `-short`.
+- `make lint`.
+- The DB tests for each driver the fix touches, by running `make test` with that engine's
+  `sakiladb` container up. `source <(./sakila-start-local.sh postgres)` starts one engine and
+  exports its envar (see
+  [Running external engines locally](./SAKILA.md#running-external-engines-locally)).
+- Confirm that the new test fails with the fix reverted.
 
 #### a. Develop the fix in the private fork
 
@@ -303,8 +347,9 @@ pull request.
 
 #### b. Build, test and tag the patch
 
-Build, test and tag the patch as above (outline steps 1 to 5). Pushing the tag is what discloses
-the fix, so do the remaining steps soon after.
+Build, test and tag the patch as above (outline steps 1 to 4 and 6), testing locally as described
+above and skipping Procedure step d. Pushing the tag is what discloses the fix, so do the
+remaining steps soon after.
 
 #### c. Merge the advisory's pull request
 
