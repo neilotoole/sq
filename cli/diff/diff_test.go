@@ -1042,8 +1042,9 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 		ddlRight    string
 		insertLeft  string
 		insertRight string
-		// wantLeft and wantRight are in the added lines, when the table is on
-		// the left and on the right.
+		// wantLeft and wantRight are how ts renders in the ddlLeft and
+		// ddlRight tables. The added lines have the value of whichever table is
+		// on the right.
 		wantLeft  string
 		wantRight string
 	}{
@@ -1053,17 +1054,17 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts INTEGER)`,
 			insertLeft:  `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
 			insertRight: `INSERT INTO t VALUES (1, 1704110400)`,
-			wantLeft:    "2024-01-01",
+			wantLeft:    "2024-01-01T12:00:00Z",
 			wantRight:   "1704110400",
 		},
 		{
 			name:        "text_datetime",
 			ddlLeft:     `CREATE TABLE t (id INTEGER PRIMARY KEY, ts TEXT)`,
 			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`,
-			insertLeft:  `INSERT INTO t VALUES (1, 'x')`,
+			insertLeft:  `INSERT INTO t VALUES (1, 'not a date')`,
 			insertRight: `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
-			wantLeft:    "x",
-			wantRight:   "2024-01-01",
+			wantLeft:    "not a date",
+			wantRight:   "2024-01-01T12:00:00Z",
 		},
 	}
 
