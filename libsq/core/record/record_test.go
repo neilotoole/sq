@@ -1,6 +1,7 @@
 package record_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -55,6 +56,17 @@ func TestEqual(t *testing.T) {
 		{record.Record{decimal.New(15, -1), "a"}, record.Record{decimal.New(15, -1), "b"}, false},
 		{record.Record{mar1UTC, decimal.New(15, -1), int64(1)}, record.Record{mar1UTC, decimal.New(15, -1), int64(2)}, false},
 		{record.Record{mar1UTC, decimal.New(15, -1), int64(1)}, record.Record{mar1UTC, decimal.New(15, -1), int64(1)}, true},
+		// Records that differ only in a time or decimal field are unequal.
+		{record.Record{mar1UTC, "a"}, record.Record{mar31UTC, "a"}, false},
+		{record.Record{decimal.New(15, -1), "a"}, record.Record{decimal.New(16, -1), "a"}, false},
+		// Two NaN values are equal, so identical rows that hold NaN aren't
+		// reported as changed by sq diff. NaN is not equal to a number.
+		{record.Record{math.NaN()}, record.Record{math.NaN()}, true},
+		{record.Record{mar1UTC, math.NaN(), "a"}, record.Record{mar1UTC, math.NaN(), "a"}, true},
+		{record.Record{math.NaN()}, record.Record{1.1}, false},
+		{record.Record{1.1}, record.Record{math.NaN()}, false},
+		{record.Record{math.Inf(1)}, record.Record{math.Inf(1)}, true},
+		{record.Record{float64(1)}, record.Record{int64(1)}, false},
 	}
 
 	for i, tc := range testCases {
