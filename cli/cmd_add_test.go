@@ -266,6 +266,11 @@ func TestCmdAdd(t *testing.T) {
 			handle:     source.JoinHandle, // reserved handle
 			wantAddErr: true,
 		},
+		{
+			loc:        proj.Abs(sakila.PathCSVActor),
+			handle:     "@stdin/archive", // group named after a reserved handle
+			wantAddErr: true,
+		},
 	}
 
 	for i, tc := range testCases {

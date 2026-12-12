@@ -288,6 +288,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [placeholder](https://sq.io/docs/secrets#placeholders), such as
   `postgres://alice:${env:xxxxx@db/sakila`. They now show `alice@db/sakila`, as for any other
   source.
+- [#1711]: [`sq add`](https://sq.io/docs/cmd/add) and [`sq mv`](https://sq.io/docs/cmd/mv)
+  accepted a handle in a group named after a reserved handle, such as `@stdin/archive`, and
+  `sq mv` also accepted a reserved handle itself, such as `@stdin`. Once such a source existed,
+  every command with piped input failed, with an error such as
+  `conflict: handle @stdin clashes with existing group "stdin"`. Both commands now reject these
+  handles. Existing sources still load, and can be moved to another group with `sq mv`.
+  (🫡: [@tonycoder-hub](https://github.com/tonycoder-hub))
 - [#1415], [#1481]: More ingest bugs that stored wrong values, failed the ingest, or made every query
   of a source fail.
   (🫡: [@lee3Q](https://github.com/lee3Q))
@@ -2418,6 +2425,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1701]: https://github.com/neilotoole/sq/issues/1701
 [#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1706]: https://github.com/neilotoole/sq/issues/1706
+[#1711]: https://github.com/neilotoole/sq/issues/1711
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
