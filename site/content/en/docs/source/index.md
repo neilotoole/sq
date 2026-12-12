@@ -539,12 +539,13 @@ and downloads a fresh copy if necessary. The exception is while another `sq` pro
 is reading the same source: `sq` then uses the source's ingest cache, if it's valid,
 without checking the remote server for a newer version.
 
-There is currently no option to disable download caching. `sq`'s cache implementation
-is (mostly) compliant with the HTTP spec regarding caching
+`sq`'s cache implementation is (mostly) compliant with the HTTP spec regarding caching
 ([RFC 7234](https://datatracker.ietf.org/doc/html/rfc7234)) and
 is intelligent enough to detect when the remote document has changed, assuming
 the remote server follows the HTTP spec. However, if you want to force a
 cache invalidation and re-download, you can use [`sq cache clear @remote_src`](/docs/cmd/cache-clear).
+To turn off download caching altogether, set the [`download.cache`](/docs/config#downloadcache)
+option to `false`: `sq` then downloads the document again on each command.
 
 If a remote document is already cached but stale, `sq` makes an HTTP request
 to the server to check whether the document has changed. If the server
