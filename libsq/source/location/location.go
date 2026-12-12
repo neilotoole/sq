@@ -98,16 +98,18 @@ func WithPassword(loc, passw string) (string, error) {
 		return loc, nil
 	}
 
+	// These errors don't show loc. It may carry inline credentials, and a
+	// password containing "/", "?" or "#" defeats redaction. Nor do they
+	// keep url.ParseRequestURI's error, which embeds loc, or that error's
+	// cause, which can quote part of it, as in `invalid URL escape "%XY"`.
+	// See: https://github.com/neilotoole/sq/issues/1561.
 	u, err := url.ParseRequestURI(loc)
 	if err != nil {
-		return "", errz.Err(err)
+		return "", errz.New("cannot set password: location is not a valid URL")
 	}
 
 	if passw != "" && (u.User == nil || u.User.Username() == "") {
-		return "", errz.Errorf(
-			"cannot set password: location has no username (got %q)",
-			Redact(loc),
-		)
+		return "", errz.New("cannot set password: location has no username")
 	}
 
 	if passw == "" {
@@ -121,6 +123,31 @@ func WithPassword(loc, passw string) (string, error) {
 
 	return u.String(), nil
 }
+
+// Scheme returns the URL scheme of loc, such as "postgres" or "https",
+// for logging a location that hasn't been validated. It returns the text
+// before "://" only if that's a scheme sq knows, ignoring case: one of
+// the SQL driver schemes, "sqlite", "http" or "https". Otherwise, it
+// returns "". Scheme returns no other part of loc, so its result can't
+// hold a secret, even one typed where a scheme goes, as in
+// "AccessToken123://pw@tcp(host)/db".
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func Scheme(loc string) string {
+	scheme, _, ok := strings.Cut(loc, "://")
+	if !ok {
+		return ""
+	}
+	for _, known := range knownSchemes {
+		if strings.EqualFold(scheme, known) {
+			return scheme
+		}
+	}
+	return ""
+}
+
+// knownSchemes are the URL schemes that Scheme returns.
+var knownSchemes = append([]string{"sqlite", "http", "https"}, dbSchemes...)
 
 // Short returns a short location string. For example, the
 // base name (data.xlsx) for a file, or for a DSN, user@host[:port]/db.
@@ -1080,14 +1107,16 @@ func maskSpans(s string, spans [][2]int) string {
 // IsSecretQueryParam reports whether the URL query parameter key
 // conventionally carries a secret value in driver connection strings,
 // e.g. "password" (sqlserver), "sslpassword" (postgres), "_auth_pass"
-// (sqlite3). Matching is case-insensitive. Boolean toggles that merely
-// mention passwords (e.g. mysql's "allowCleartextPasswords") do not
-// match.
+// (sqlite3), and the camel-case OAuth keys "clientSecret" and
+// "accessToken" (databricks) and "OAuth2Secret" (JDBC). Matching is
+// case-insensitive. Boolean toggles that merely mention passwords (e.g.
+// mysql's "allowCleartextPasswords") do not match.
 func IsSecretQueryParam(key string) bool {
 	k := strings.ToLower(key)
 	switch k {
 	case "password", "passwd", "pwd", "pw", "secret", "token",
-		"apikey", "api_key", "access_token", "auth_token":
+		"apikey", "api_key", "access_token", "auth_token",
+		"clientsecret", "accesstoken", "oauth2secret":
 		return true
 	default:
 		return strings.HasSuffix(k, "password") ||

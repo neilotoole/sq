@@ -1,6 +1,7 @@
 package location_test
 
 import (
+	"fmt"
 	"net/url"
 	"testing"
 
@@ -101,6 +102,34 @@ func TestWithPassword_InvalidLoc(t *testing.T) {
 	// with a space) must surface an error, not panic.
 	_, err := location.WithPassword("postgres://alice@ho st/db", "pw")
 	require.Error(t, err)
+}
+
+// TestWithPassword_InvalidLocNoLeak verifies that the error for a loc
+// that url.ParseRequestURI rejects doesn't echo the loc's secrets.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestWithPassword_InvalidLocNoLeak(t *testing.T) {
+	const secret = "S3CRET"
+	locs := []string{
+		"postgres://alice:" + secret + "@host:badport/db",
+		"sqlserver://alice@host:badport?database=db&password=" + secret,
+		// An invalid escape in the password: net/url's error quotes it.
+		"postgres://alice:%X" + secret + "@db/sakila",
+		// A "#" or "/" in the password defeats redaction.
+		"postgres://alice:2024#" + secret + "@db/sakila",
+		"postgres://alice:2024/" + secret + "@db/sakila",
+		"postgres://alice@host#x/db?sslpassword=" + secret,
+	}
+	for _, loc := range locs {
+		_, err := location.WithPassword(loc, "pw")
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), secret)
+		require.NotContains(t, fmt.Sprintf("%+v", err), secret)
+		// net/url's error for an invalid escape quotes only "%X" and
+		// the next character, not the whole password.
+		require.NotContains(t, err.Error(), "%X")
+		require.NotContains(t, fmt.Sprintf("%+v", err), "%X")
+	}
 }
 
 func TestWithPassword(t *testing.T) {
@@ -515,7 +544,13 @@ func TestIsSecretQueryParam(t *testing.T) {
 		{key: "sslpassword", want: true},
 		{key: "_auth_pass", want: true},
 		{key: "client_secret", want: true},
+		{key: "clientSecret", want: true},
+		{key: "accessToken", want: true},
+		{key: "OAuth2Secret", want: true},
 		// Non-secrets, including near-misses.
+		{key: "clientId", want: false},
+		{key: "clientID", want: false},
+		{key: "authType", want: false},
 		{key: "user", want: false},
 		{key: "_auth_user", want: false},
 		{key: "_auth_salt", want: false},
@@ -813,6 +848,53 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, location.Redact(tc.loc))
+		})
+	}
+}
+
+// TestScheme verifies that Scheme returns only a scheme sq knows, and
+// nothing else from a location, valid or not.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestScheme(t *testing.T) {
+	const secret = "S3CRET"
+
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: "", want: ""},
+		{loc: "postgres://alice:" + secret + "@db/sakila", want: "postgres"},
+		{loc: "postgres://alice:" + secret + "/x@db:5432/sakila", want: "postgres"},
+		{loc: "sqlserver://db;password=" + secret, want: "sqlserver"},
+		{loc: "https://example.com/data.csv?sig=" + secret, want: "https"},
+		{loc: "HTTPS://example.com/data.csv", want: "HTTPS"},
+		{loc: "sqlite3:///C:/data/sakila.db", want: "sqlite3"},
+		{loc: "sqlite://sakila.db", want: "sqlite"},
+		{loc: "clickhouse://alice:" + secret + "@db:9000/sakila", want: "clickhouse"},
+		{loc: "git+ssh://host/repo", want: ""},
+		{loc: "AccessToken" + secret + "://pw@tcp(localhost:3306)/db", want: ""},
+		{loc: secret + "://host/db", want: ""},
+		{loc: "/path/to/sakila.db", want: ""},
+		{loc: `C:\data\sakila.db`, want: ""},
+		{loc: "sqlite3:sakila.db", want: ""},
+		{loc: "${env:PG_DSN}", want: ""},
+		{loc: "${env:postgres://alice:" + secret + "@db/x}", want: ""},
+		{loc: "alice:" + secret + "://host/db", want: ""},
+		{loc: "postgres:alice:" + secret + "://host/db", want: ""},
+		{loc: "jdbc:databricks://host:443/default;PWD=" + secret, want: ""},
+		{loc: "a b:" + secret + "@host://x", want: ""},
+		{loc: "1abc://host", want: ""},
+		{loc: "://host", want: ""},
+		{loc: "alice:" + secret + "@tcp(localhost:3306)/db", want: ""},
+		{loc: "host=localhost user=u password=" + secret, want: ""},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			got := location.Scheme(tc.loc)
+			require.Equal(t, tc.want, got)
+			require.NotContains(t, got, secret)
 		})
 	}
 }
