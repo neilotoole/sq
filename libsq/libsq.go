@@ -642,10 +642,12 @@ func PreferWriterErr(err, waitErr error) error {
 
 // isBareCtxErr returns true if err is context.Canceled or
 // context.DeadlineExceeded and nothing more: errors.Is matches it, and err
-// adds no text to it. A writer reports a bare context error when it only
-// stops because its ctx is done. An error that wraps a context error with
-// more, such as a destination's statement timeout that reports the rows
-// written, isn't bare.
+// adds no text to it. The output adapter, and DBWriter on a destination with
+// transactions, report a bare context error when they only stop because ctx
+// is done. An error that wraps a context error with more isn't bare: such as
+// a destination's statement timeout, or DBWriter's PartialWriteError on a
+// destination without transactions, which reports the rows written even when
+// the cause is a cancellation, and so is worth reporting.
 func isBareCtxErr(err error) bool {
 	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, ctxErr) && err.Error() == ctxErr.Error() {
@@ -662,16 +664,19 @@ func isBareCtxErr(err error) bool {
 //
 // When the writer fails, as when the reader of sq's stdout goes away, it
 // sends its error and then cancels ctx, which stops a query that may be
-// blocked waiting for its next row. So the writer's error is used only if
-// ctx was canceled before this call, and never if it's a bare context error
-// (see isBareCtxErr), which merely reports that cancellation. And err is kept if it contains a *RowsLeakedError: the
-// caller needs that to avoid a cleanup that would block forever.
+// blocked waiting for its next row. The query then stops with a cancellation
+// error. So the writer's error is used only if ctx was canceled before this
+// call, and err is a cancellation: a real query error, such as an integer
+// overflow, always stands. Nor is the writer's error used if it's a bare
+// context error (see isBareCtxErr), which merely reports the cancellation.
+// And err is kept if it contains a *RowsLeakedError: the caller needs that to
+// avoid a cleanup that would block forever.
 func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan error,
 	errw func(error) error, err error,
 ) error {
 	defer cancelFn()
 
-	if ctx.Err() == nil {
+	if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
 		return err
 	}
 	if _, ok := errors.AsType[*RowsLeakedError](err); ok {

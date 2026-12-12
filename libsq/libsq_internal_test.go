@@ -15,6 +15,7 @@ func TestStopQuery(t *testing.T) {
 	queryErr := errors.New("query failed")
 	writerErr := errors.New("write failed")
 	leakedErr := errz.Err(&RowsLeakedError{err: queryErr})
+	partialErr := errz.Err(&PartialWriteError{Cause: context.Canceled, Table: "t", Written: 5})
 	// errw marks the errors it wraps, so the test sees that the writer's
 	// error is wrapped.
 	errw := func(err error) error { return errz.Wrap(err, "errw") }
@@ -31,6 +32,9 @@ func TestStopQuery(t *testing.T) {
 		want error
 		// wantLeaked is true if the result must contain a *RowsLeakedError.
 		wantLeaked bool
+		// wantWriter is true if the writer's error, wrapped by errw, must be
+		// returned.
+		wantWriter bool
 	}{
 		{
 			name: "ctx_not_canceled_keeps_query_err",
@@ -38,7 +42,7 @@ func TestStopQuery(t *testing.T) {
 		},
 		{
 			name: "ctx_canceled_by_writer_uses_writer_err",
-			ctx:  canceledCtx, sent: writerErr, err: context.Canceled, want: writerErr,
+			ctx:  canceledCtx, sent: writerErr, err: context.Canceled, want: writerErr, wantWriter: true,
 		},
 		{
 			name: "ctx_canceled_no_writer_err",
@@ -48,18 +52,32 @@ func TestStopQuery(t *testing.T) {
 			// When ctx is canceled from elsewhere, the writer reports the
 			// cancellation too; that's not the cause.
 			name: "writer_reports_cancellation",
-			ctx:  canceledCtx, sent: context.Canceled, err: queryErr, want: queryErr,
+			ctx:  canceledCtx, sent: context.Canceled, err: context.Canceled, want: context.Canceled,
 		},
 		{
 			name: "writer_reports_deadline",
-			ctx:  canceledCtx, sent: context.DeadlineExceeded, err: queryErr, want: queryErr,
+			ctx:  canceledCtx, sent: context.DeadlineExceeded, err: context.Canceled, want: context.Canceled,
 		},
 		{
 			// A writer error that wraps a context error with more, such as
 			// a destination's statement timeout, is a real error.
 			name: "writer_err_wraps_deadline",
 			ctx:  canceledCtx, sent: errz.Wrap(context.DeadlineExceeded, "statement timeout"),
-			err: context.Canceled, want: context.DeadlineExceeded,
+			err: context.Canceled, want: context.DeadlineExceeded, wantWriter: true,
+		},
+		{
+			// On a destination without transactions, the writer reports a
+			// cancellation with the rows written, which says more than the
+			// query's own cancellation.
+			name: "partial_write_on_cancel_used",
+			ctx:  canceledCtx, sent: partialErr, err: context.Canceled, want: partialErr, wantWriter: true,
+		},
+		{
+			// A real query error stands, even if ctx was canceled from
+			// elsewhere and the writer reports that with more text.
+			name: "real_query_err_kept",
+			ctx:  canceledCtx, sent: errz.Wrap(context.Canceled, "0 rows written"),
+			err: queryErr, want: queryErr,
 		},
 		{
 			name: "rows_leaked_kept",
@@ -77,8 +95,7 @@ func TestStopQuery(t *testing.T) {
 			got := stopQuery(tc.ctx, func() { canceled = true }, errCh, errw, tc.err)
 			require.ErrorIs(t, got, tc.want)
 			// Only the writer's error is wrapped by errw.
-			writerWins := tc.sent != nil && errors.Is(tc.sent, tc.want)
-			require.Equal(t, writerWins, strings.HasPrefix(got.Error(), "errw: "), "got: %v", got)
+			require.Equal(t, tc.wantWriter, strings.HasPrefix(got.Error(), "errw: "), "got: %v", got)
 			_, leaked := errors.AsType[*RowsLeakedError](got)
 			require.Equal(t, tc.wantLeaked, leaked)
 			require.True(t, canceled)
