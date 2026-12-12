@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -232,6 +233,76 @@ func TestFiles_Close_SharedTempDir(t *testing.T) {
 	require.NoError(t, fs2.Close())
 	require.NoFileExists(t, f.Name())
 	require.DirExists(t, tmpDir)
+}
+
+// TestFiles_TempDirLock verifies that Files holds the lock on its temp dir
+// until Close, which removes the dir and the lock file.
+func TestFiles_TempDirLock(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+	require.NoError(t, err)
+
+	lockPath := filepath.Join(fs.TempDir(), "pid.lock")
+	require.True(t, lockfiletest.HeldExclusive(t, lockPath))
+
+	require.NoError(t, fs.Close())
+	require.NoDirExists(t, fs.TempDir())
+	require.False(t, lockfiletest.Held(t, lockPath))
+}
+
+// TestFiles_Close_sweepsTempDirs verifies that closing Files removes the temp
+// dirs of other Files instances that no process holds the lock of, as left
+// by a killed process, and leaves the others alone.
+func TestFiles_Close_sweepsTempDirs(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	tmpDir := tu.TempDir(t, "temp")
+	cacheDir := tu.TempDir(t, "cache")
+
+	// newDir creates a dir in tmpDir holding a file, and a lock file if
+	// lock is true, and returns the file's path.
+	newDir := func(name string, lock bool) (dir, fp string) {
+		dir = filepath.Join(tmpDir, name)
+		fp = filepath.Join(dir, "joindb", "join.db")
+		require.NoError(t, os.MkdirAll(filepath.Dir(fp), 0o700))
+		require.NoError(t, os.WriteFile(fp, []byte("data"), 0o600))
+		if lock {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "pid.lock"), nil, 0o600))
+		}
+		return dir, fp
+	}
+
+	staleDir, _ := newDir("files_1_stale", true)
+	otherDir, otherFile := newDir("files_2_other", true)
+	lockfiletest.Hold(t, filepath.Join(otherDir, "pid.lock"))
+	noLockDir, noLockFile := newDir("files_3_nolock", false)
+	unrelatedDir, unrelatedFile := newDir("unrelated", true)
+
+	// A Files instance in this process, whose lock is held by this process.
+	live, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, live.Close()) })
+	liveTemp, err := live.CreateTemp("test-*.tmp", false)
+	require.NoError(t, err)
+	require.NoError(t, liveTemp.Close())
+
+	// Every dir so far is old enough to sweep. A new dir isn't, as its
+	// owner may be about to lock it.
+	old := time.Now().Add(-2 * time.Minute)
+	for _, dir := range []string{staleDir, otherDir, noLockDir, unrelatedDir, live.TempDir()} {
+		require.NoError(t, os.Chtimes(dir, old, old))
+	}
+	_, newFile := newDir("files_4_new", true)
+
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	require.NoError(t, fs.Close())
+
+	require.NoDirExists(t, staleDir, "the stale temp dir is removed")
+	require.FileExists(t, otherFile, "another process's temp dir is left alone")
+	require.FileExists(t, liveTemp.Name(), "this process's temp dir is left alone")
+	require.FileExists(t, noLockFile, "a temp dir with no lock file is left alone")
+	require.FileExists(t, newFile, "a new temp dir is left alone")
+	require.FileExists(t, unrelatedFile, "a dir without the temp dir prefix is left alone")
 }
 
 func TestFiles_Stdin(t *testing.T) {

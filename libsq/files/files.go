@@ -79,7 +79,14 @@ type Files struct {
 	downloadUnlocks []func()
 
 	cacheDir string
-	tempDir  string
+
+	// tempDir is this instance's own temp dir, created by New in the temp
+	// dir passed to it, and removed by Close.
+	tempDir string
+
+	// tempLock is the lock on tempDir, held until Close. It's empty if the
+	// lock couldn't be taken. See newTempDir.
+	tempLock lockfile.Lockfile
 
 	// detectFns is the set of functions that can detect
 	// the type of a file.
@@ -123,20 +130,27 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		optReg = &options.Registry{}
 	}
 
-	// Each instance gets its own temp dir, which is removed by Close.
-	if err := ioz.RequireDir(tmpDir); err != nil {
+	// Each instance gets its own temp dir, which is removed by Close. The
+	// lock file in it needs an absolute path.
+	if !filepath.IsAbs(tmpDir) {
+		abs, err := filepath.Abs(tmpDir)
+		if err != nil {
+			return nil, errz.Wrapf(err, "temp dir: %s", tmpDir)
+		}
+		tmpDir = abs
+	}
+	tmpDir, tmpLock, err := newTempDir(ctx, tmpDir)
+	if err != nil {
 		return nil, err
 	}
-	tmpDir, err := os.MkdirTemp(tmpDir, fmt.Sprintf("files_%d_*", os.Getpid()))
-	if err != nil {
-		return nil, errz.Err(err)
-	}
+	log.Debug("Created Files temp dir", lga.Dir, tmpDir)
 
 	fs := &Files{
 		log:             lg.FromContext(ctx),
 		optRegistry:     optReg,
 		cacheDir:        cacheDir,
 		tempDir:         tmpDir,
+		tempLock:        tmpLock,
 		cfgLockFn:       cfgLock,
 		clnup:           cleanup.New(),
 		downloaders:     map[string]*downloader.Downloader{},
@@ -149,6 +163,7 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		filepath.Join(tmpDir, fmt.Sprintf("filebuf_%d_%s", os.Getpid(), stringz.Uniq8())),
 		int(tuning.OptBufSpillLimit.Get(options.FromContext(ctx)).Bytes()), //nolint:gosec // ignore overflow concern
 	); err != nil {
+		lg.WarnIfFuncError(log, "Remove Files temp dir", fs.removeTempDir)
 		return nil, err
 	}
 
@@ -535,8 +550,9 @@ func (fs *Files) Close() error {
 
 	err = errz.Append(err, fs.fileBufs.Close())
 	err = errz.Append(err, fs.clnup.Run())
-	err = errz.Append(err, errz.Wrap(os.RemoveAll(fs.tempDir), "remove files temp dir"))
+	err = errz.Append(err, fs.removeTempDir())
 
+	fs.sweepTempDirs(lg.NewContext(context.Background(), fs.log))
 	fs.doCacheSweep()
 
 	return err
