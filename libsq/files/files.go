@@ -356,15 +356,17 @@ func (fs *Files) Ping(ctx context.Context, src *source.Source) error {
 		return nil
 
 	case location.TypeHTTP:
+		// The *url.Error from NewRequestWithContext or Do holds the
+		// location's query, and may quote part of it (gh1561).
 		req, err := http.NewRequestWithContext(ctx, http.MethodHead, src.Location, nil)
 		if err != nil {
-			return errz.Wrapf(err, "ping: %s", src.Handle)
+			return errz.Wrapf(httpz.RedactURLError(err), "ping: %s", src.Handle)
 		}
 
 		c := fs.httpClientFor(ctx, src)
 		resp, err := c.Do(req) //nolint:bodyclose
 		if err != nil {
-			return errz.Wrapf(err, "ping: %s", src.Handle)
+			return errz.Wrapf(httpz.RedactURLError(err), "ping: %s", src.Handle)
 		}
 
 		// This shouldn't be necessary because the request method was HEAD,

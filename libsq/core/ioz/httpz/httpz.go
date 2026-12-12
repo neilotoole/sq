@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
@@ -99,36 +100,55 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 // redactMask replaces a secret in the output of RedactURL.
 const redactMask = "xxxxx"
 
-// RedactURL returns u as a string for logging, with any password and
-// every query value replaced by "xxxxx", and the fragment dropped. Every
-// query value is masked, not only those under a known secret key, because
-// a URL for a remote file can carry a credential under any key, such as
-// the signature of a presigned URL.
+// RedactURL returns u as a string for logging, with its userinfo and
+// every query value replaced by "xxxxx", and the fragment dropped.
+//
+//   - The whole userinfo is masked, not only a password, because a
+//     username alone can be a token, as in "https://TOKEN@host".
+//   - Every query value is masked, not only those under a known secret
+//     key, because a URL for a remote file can carry a credential under
+//     any key, such as the signature of a presigned URL. A query part
+//     with no "=" is masked whole, since it may itself be a secret.
+//   - A path holding "@" is masked: a password holding "/" puts the rest
+//     of itself in the path, as in "https://alice:1/S3CRET@host".
+//   - An opaque URL, such as "https:alice:pw@host", keeps only its scheme.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
 func RedactURL(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
+	if u.Opaque != "" {
+		return u.Scheme + ":" + redactMask
+	}
 	u2 := *u
 	if u2.User != nil {
-		if _, ok := u2.User.Password(); ok {
-			u2.User = url.UserPassword(u2.User.Username(), redactMask)
-		}
+		u2.User = url.User(redactMask)
 	}
-	if u2.RawQuery != "" {
-		q := u2.Query()
-		for k, vals := range q {
-			for i := range vals {
-				vals[i] = redactMask
-			}
-			q[k] = vals
-		}
-		u2.RawQuery = q.Encode()
+	if strings.Contains(u2.Path, "@") {
+		u2.Path, u2.RawPath = "/"+redactMask, ""
 	}
-	u2.Fragment = ""
-	u2.RawFragment = ""
+	u2.RawQuery = redactQuery(u2.RawQuery)
+	u2.Fragment, u2.RawFragment = "", ""
 	return u2.String()
+}
+
+// redactQuery returns the raw query q with each value replaced by
+// "xxxxx", keeping the keys. A part of q with no "=" is replaced whole.
+func redactQuery(q string) string {
+	if q == "" {
+		return ""
+	}
+	parts := strings.Split(q, "&")
+	for i, part := range parts {
+		key, _, ok := strings.Cut(part, "=")
+		if !ok {
+			parts[i] = redactMask
+			continue
+		}
+		parts[i] = key + "=" + redactMask
+	}
+	return strings.Join(parts, "&")
 }
 
 // RedactURLString is like RedactURL, but for a URL string. If s doesn't
@@ -139,6 +159,29 @@ func RedactURLString(s string) string {
 		return redactMask
 	}
 	return RedactURL(u)
+}
+
+// RedactURLError masks the URL of err if err is a *url.Error, such as
+// net/http returns for a failed request, and returns err. That error
+// masks a password itself, but keeps the query, which may hold a
+// presigned URL's signature. For a URL that failed to parse, it also
+// replaces the cause, which can quote part of the URL, as in
+// `invalid port ":S3CRET" after host`. It changes the *url.Error in
+// place, so call it on the error as net/http or net/url returns it,
+// before anything wraps it: a wrapper such as fmt.Errorf's has already
+// formatted the URL into its own message.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func RedactURLError(err error) error {
+	ue, ok := err.(*url.Error) //nolint:errorlint // Only an unwrapped error can be fixed in place.
+	if !ok || ue == nil {
+		return err
+	}
+	ue.URL = RedactURLString(ue.URL)
+	if ue.Op == "parse" {
+		ue.Err = errz.New("invalid URL")
+	}
+	return err
 }
 
 // ResponseLogValue implements slog.LogValuer for http.Response.

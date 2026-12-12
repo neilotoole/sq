@@ -183,7 +183,13 @@ type Downloader struct {
 // Arg name is a user-friendly label, such as a source handle like @data.
 // The name may show up in logs, or progress indicators etc.
 func New(name string, c *http.Client, dlURL, dlDir string) (*Downloader, error) {
+	// Check with url.Parse too: http.NewRequest uses it, and it rejects
+	// some URLs that url.ParseRequestURI accepts, such as one with a bad
+	// escape in its fragment.
 	_, err := url.ParseRequestURI(dlURL)
+	if err == nil {
+		_, err = url.Parse(dlURL)
+	}
 	if err != nil {
 		// Don't wrap err: its message holds the whole URL, which may
 		// carry credentials (gh1561).
@@ -465,6 +471,8 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 	bar := progress.FromContext(ctx).NewWaiter(dl.name + ": start download")
 	start := time.Now()
 	resp, err := dl.c.Do(req)
+	// The *url.Error from Do keeps the URL's query (gh1561).
+	err = httpz.RedactURLError(err)
 	logResp(log, req, resp, time.Since(start), err)
 	bar.Stop()
 	if err != nil {
@@ -497,6 +505,7 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 func (dl *Downloader) mustRequest(ctx context.Context) *http.Request {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.url, nil)
 	if err != nil {
+		err = httpz.RedactURLError(err)
 		lg.FromContext(ctx).Error("Failed to create request", lga.URL, httpz.RedactURLString(dl.url), lga.Err, err)
 		panic(err)
 	}
@@ -566,12 +575,12 @@ func (dl *Downloader) CacheFile(ctx context.Context) (fp string, err error) {
 	defer dl.mu.Unlock()
 
 	if dl.cache == nil {
-		return "", errz.Errorf("cache doesn't exist for: %s", dl.url)
+		return "", errz.Errorf("cache doesn't exist for: %s", httpz.RedactURLString(dl.url))
 	}
 
 	req := dl.mustRequest(ctx)
 	if !dl.cache.exists(req) {
-		return "", errz.Errorf("no cache for: %s", dl.url)
+		return "", errz.Errorf("no cache for: %s", httpz.RedactURLString(dl.url))
 	}
 	_, fp, _ = dl.cache.paths(req)
 	return fp, nil

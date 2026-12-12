@@ -51,7 +51,49 @@ func TestGet_LogOmitsURLSecrets(t *testing.T) {
 	require.NotContains(t, got, pwSecret)
 	require.NotContains(t, got, sigSecret)
 
-	_, err = downloader.New(t.Name(), httpz.NewDefaultClient(), "http://alice:"+pwSecret+"@ho st/x.csv", tu.TempDir(t))
+	for _, badURL := range []string{
+		"http://alice:" + pwSecret + "@ho st/x.csv",
+		// url.ParseRequestURI accepts this, but http.NewRequest doesn't.
+		"http://example.com/x.csv?sig=" + sigSecret + "#%zz",
+	} {
+		_, err = downloader.New(t.Name(), httpz.NewDefaultClient(), badURL, tu.TempDir(t))
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), pwSecret)
+		require.NotContains(t, err.Error(), sigSecret)
+	}
+}
+
+// TestDownloader_ErrorsOmitURLSecrets verifies that the downloader's
+// errors don't show the password or query values of the download URL.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestDownloader_ErrorsOmitURLSecrets(t *testing.T) {
+	const (
+		pwSecret  = "PWS3CRET"
+		sigSecret = "SIGS3CRET"
+	)
+
+	// Nothing listens on port 1, so the request fails.
+	dlURL := "http://alice:" + pwSecret + "@127.0.0.1:1/data.csv?sig=" + sigSecret
+
+	buf := &bytes.Buffer{}
+	log := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := lg.NewContext(context.Background(), log)
+
+	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), dlURL, tu.TempDir(t))
+	require.NoError(t, err)
+
+	_, err = dl.CacheFile(ctx)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), pwSecret)
+	require.NotContains(t, err.Error(), sigSecret)
+
+	_, _, err = dl.Get(ctx)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), pwSecret)
+	require.NotContains(t, err.Error(), sigSecret)
+
+	got := buf.String()
+	require.NotContains(t, got, pwSecret)
+	require.NotContains(t, got, sigSecret)
 }
