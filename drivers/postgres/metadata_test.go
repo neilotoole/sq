@@ -659,8 +659,19 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	conn, err := db.Conn(th.Context)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, _ = conn.ExecContext(context.Background(), "RESET DateStyle; RESET IntervalStyle")
-		_ = conn.Close()
+		// Close waits for an open transaction, which a failed check below can
+		// leave, so don't let it hang the test run.
+		done := make(chan struct{})
+		go func() {
+			_, _ = conn.ExecContext(context.Background(), "RESET DateStyle; RESET IntervalStyle")
+			_ = conn.Close()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("closing the connection blocked: a transaction is still open")
+		}
 	})
 	_, err = conn.ExecContext(th.Context, "SET DateStyle = 'German'; SET IntervalStyle = 'sql_standard'")
 	require.NoError(t, err)
@@ -715,19 +726,15 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 
-	// A panic in fn rolls the transaction back too. If it didn't, the
-	// connection would stay busy, and the next query would time out.
+	// A panic in fn rolls the transaction back too. If it didn't, the next
+	// query would run in the transaction and see its settings.
 	func() {
 		defer func() { require.Equal(t, "panic inside the transaction", recover()) }()
 		_ = postgres.WithEmptySearchPath(th.Context, conn, func(*sql.Tx) error {
 			panic("panic inside the transaction")
 		})
 	}()
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
-	defer cancel()
-	var s [3]string
-	err = conn.QueryRowContext(ctx, "SELECT current_setting('search_path'), "+
-		"current_setting('DateStyle'), current_setting('IntervalStyle')").Scan(&s[0], &s[1], &s[2])
+	after, err = settings(conn)
 	require.NoError(t, err)
-	require.Equal(t, before, s)
+	require.Equal(t, before, after)
 }
