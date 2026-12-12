@@ -51,14 +51,14 @@ The output is a list, with one entry per schema.
 
 ### `schema` {#schema-schema}
 
-jq: `.[].schema`
+jq: `.[].schema` · string
 {.small .text-muted}
 
 The schema's name, such as `public`. Always present.
 
 ### `catalog` {#schema-catalog}
 
-jq: `.[].catalog`
+jq: `.[].catalog` · string
 {.small .text-muted}
 
 The [catalog](/docs/concepts#schema--catalog) the schema is in, which on most databases is the
@@ -71,7 +71,7 @@ schema.
 
 ### `owner` {#schema-owner}
 
-jq: `.[].owner`
+jq: `.[].owner` · string
 {.small .text-muted}
 
 The user or role that owns the schema, such as `sakila` or `dbo`. Not present when the database
@@ -97,7 +97,7 @@ $ sq inspect @sakila_my --schemata --yaml
 
 ### `active` {#schema-active}
 
-jq: `.[].active`
+jq: `.[].active` · boolean
 {.small .text-muted}
 
 `true` on the source's active schema: the one `sq` reads tables from, and the

@@ -161,14 +161,14 @@ These fields are at the top level of the output, and describe the table as a who
 
 ### `name` {#table-name}
 
-jq: `.name`
+jq: `.name` · string
 {.small .text-muted}
 
 The table's name, such as `film`. Always present.
 
 ### `name_fq` {#table-name_fq}
 
-jq: `.name_fq`
+jq: `.name_fq` · string
 {.small .text-muted}
 
 The table's fully qualified name. Its parts depend on the database: `sakila.public.film` on
@@ -176,7 +176,7 @@ Postgres is catalog, schema and table, while `sakila.film` on MySQL is database 
 
 ### `table_type` {#table-table_type}
 
-jq: `.table_type`
+jq: `.table_type` · string
 {.small .text-muted}
 
 What kind of table this is, in terms that are the same for every database: `table`, `view`,
@@ -184,7 +184,7 @@ What kind of table this is, in terms that are the same for every database: `tabl
 
 ### `table_type_db` {#table-table_type_db}
 
-jq: `.table_type_db`
+jq: `.table_type_db` · string
 {.small .text-muted}
 
 The database's own name for the table's type, such as `BASE TABLE` or `VIEW` on Postgres, or
@@ -192,7 +192,7 @@ The database's own name for the table's type, such as `BASE TABLE` or `VIEW` on 
 
 ### `view_definition` {#table-view_definition}
 
-jq: `.view_definition`
+jq: `.view_definition` · string
 {.small .text-muted}
 
 For a view, the query that defines it, as the database reports it. The text is
@@ -216,14 +216,14 @@ columns:
 
 ### `row_count` {#table-row_count}
 
-jq: `.row_count`
+jq: `.row_count` · integer
 {.small .text-muted}
 
 The number of rows in the table or view. Always present.
 
 ### `size` {#table-size}
 
-jq: `.size`
+jq: `.size` · integer
 {.small .text-muted}
 
 The table's size on disk, in bytes. Not present when the database doesn't report it, as for a
@@ -231,21 +231,21 @@ view.
 
 ### `comment` {#table-comment}
 
-jq: `.comment`
+jq: `.comment` · string
 {.small .text-muted}
 
 The table's comment, where the database supports comments and the table has one.
 
 ### `columns` {#table-columns}
 
-jq: `.columns`
+jq: `.columns` · array of objects
 {.small .text-muted}
 
 The table's columns, in table order. See [Column](#column). Always present.
 
 ### `fk` {#table-fk}
 
-jq: `.fk`
+jq: `.fk` · object
 {.small .text-muted}
 
 The foreign keys that connect this table to other tables, in both directions. See
@@ -253,35 +253,35 @@ The foreign keys that connect this table to other tables, in both directions. Se
 
 ### `unique_constraints` {#table-unique_constraints}
 
-jq: `.unique_constraints`
+jq: `.unique_constraints` · array of objects
 {.small .text-muted}
 
 The table's unique constraints. See [Unique constraints](#unique-constraints).
 
 ### `check_constraints` {#table-check_constraints}
 
-jq: `.check_constraints`
+jq: `.check_constraints` · array of objects
 {.small .text-muted}
 
 The table's `CHECK` constraints. See [Check constraints](#check-constraints).
 
 ### `triggers` {#table-triggers}
 
-jq: `.triggers`
+jq: `.triggers` · array of objects
 {.small .text-muted}
 
 The triggers attached to the table. See [Triggers](#triggers).
 
 ### `indexes` {#table-indexes}
 
-jq: `.indexes`
+jq: `.indexes` · array of objects
 {.small .text-muted}
 
 The table's indexes. See [Indexes](#indexes).
 
 ### `layout` {#table-layout}
 
-jq: `.layout`
+jq: `.layout` · object
 {.small .text-muted}
 
 How the database arranges the table's rows: their sort order, and the table's partitioning. See
@@ -294,14 +294,14 @@ the columns are at `.tables[].columns[]`.
 
 ### `name` {#column-name}
 
-jq: `.columns[].name`
+jq: `.columns[].name` · string
 {.small .text-muted}
 
 The column's name, unquoted. Always present.
 
 ### `position` {#column-position}
 
-jq: `.columns[].position`
+jq: `.columns[].position` · integer
 {.small .text-muted}
 
 The column's position in the table. It counts from 1, except on SQLite and rqlite, where it counts
@@ -310,7 +310,7 @@ positions of the database it's ingested into, which is SQLite by default. Always
 
 ### `primary_key` {#column-primary_key}
 
-jq: `.columns[].primary_key`
+jq: `.columns[].primary_key` · boolean
 {.small .text-muted}
 
 `true` if the column is part of the table's primary key. Each column of a composite primary key has
@@ -319,7 +319,7 @@ uniqueness. Always present.
 
 ### `base_type` {#column-base_type}
 
-jq: `.columns[].base_type`
+jq: `.columns[].base_type` · string
 {.small .text-muted}
 
 The database's bare name for the column's type, with no parameters or modifiers, spelled the same
@@ -336,7 +336,7 @@ Always present.
 
 ### `type_schema` {#column-type_schema}
 
-jq: `.columns[].type_schema`
+jq: `.columns[].type_schema` · string
 {.small .text-muted}
 
 For a user-defined type, the schema the type belongs to, such as `public`. Not present for a
@@ -344,7 +344,7 @@ built-in type.
 
 ### `column_type` {#column-column_type}
 
-jq: `.columns[].column_type`
+jq: `.columns[].column_type` · string
 {.small .text-muted}
 
 The column's full type, as you'd write it in a `CREATE TABLE` statement for that database, with its
@@ -361,7 +361,7 @@ user-defined type is qualified with its schema, such as `public.year`. Always pr
 
 ### `type_params` {#column-type_params}
 
-jq: `.columns[].type_params`
+jq: `.columns[].type_params` · object
 {.small .text-muted}
 
 The parameters and modifiers of the column's type, as separate fields, so you don't need to parse
@@ -370,7 +370,7 @@ Postgres `integer`. See [Type parameters](#type-parameters).
 
 ### `underlying_type` {#column-underlying_type}
 
-jq: `.columns[].underlying_type`
+jq: `.columns[].underlying_type` · object
 {.small .text-muted}
 
 For a user-defined type that's based on a built-in type, such as a Postgres domain or a SQL Server
@@ -390,7 +390,7 @@ $ sq inspect @sakila_pg.film -j | jq -r '.columns[] | "\(.name) \(.underlying_ty
 
 ### `kind` {#column-kind}
 
-jq: `.columns[].kind`
+jq: `.columns[].kind` · string
 {.small .text-muted}
 
 The `sq` [kind](/docs/detect#kinds) of the column's data, such as `int`, `text` or `datetime`.
@@ -399,14 +399,14 @@ doesn't map to a kind is `unknown`. Always present.
 
 ### `nullable` {#column-nullable}
 
-jq: `.columns[].nullable`
+jq: `.columns[].nullable` · boolean
 {.small .text-muted}
 
 `true` if the column accepts `NULL`. Always present.
 
 ### `default_value` {#column-default_value}
 
-jq: `.columns[].default_value`
+jq: `.columns[].default_value` · string
 {.small .text-muted}
 
 The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. MySQL
@@ -415,14 +415,14 @@ no default.
 
 ### `comment` {#column-comment}
 
-jq: `.columns[].comment`
+jq: `.columns[].comment` · string
 {.small .text-muted}
 
 The column's comment, where the database supports comments and the column has one.
 
 ### `identity` {#column-identity}
 
-jq: `.columns[].identity`
+jq: `.columns[].identity` · boolean
 {.small .text-muted}
 
 `true` for an identity column: a Postgres or Oracle `GENERATED ... AS IDENTITY` column, or a SQL
@@ -430,7 +430,7 @@ Server `IDENTITY` column.
 
 ### `auto_increment` {#column-auto_increment}
 
-jq: `.columns[].auto_increment`
+jq: `.columns[].auto_increment` · boolean
 {.small .text-muted}
 
 `true` for a MySQL `AUTO_INCREMENT` column, or a SQLite or rqlite column declared with
@@ -456,14 +456,14 @@ columns:
 
 ### `generated` {#column-generated}
 
-jq: `.columns[].generated`
+jq: `.columns[].generated` · boolean
 {.small .text-muted}
 
 `true` for a generated (computed) column, whose value the database computes from an expression.
 
 ### `generated_expr` {#column-generated_expr}
 
-jq: `.columns[].generated_expr`
+jq: `.columns[].generated_expr` · string
 {.small .text-muted}
 
 The expression of a generated column, as SQL text, where the database reports it. It can be
@@ -471,7 +471,7 @@ missing even when [`generated`](#column-generated) is `true`.
 
 ### `collation` {#column-collation}
 
-jq: `.columns[].collation`
+jq: `.columns[].collation` · string
 {.small .text-muted}
 
 The column's collation, such as `utf8mb4_0900_ai_ci`, where the database reports one. SQLite and
@@ -479,31 +479,31 @@ rqlite don't, even for a column declared with `COLLATE`.
 
 ## Type parameters
 
-jq: `.columns[].type_params`
+jq: `.columns[].type_params` · object
 {.small .text-muted}
 
 The fields of [`type_params`](#column-type_params). Each is present only when the type has it.
 
-| Field                | Description                                                                               | Example                       |
-| -------------------- | ----------------------------------------------------------------------------------------- | ----------------------------- |
-| `length`             | Maximum length of a character, binary or bit-string type.                                 | `varchar(16)`: 16             |
-| `length_max`         | `true` when the length is the database's maximum keyword.                                 | `varchar(max)`                |
-| `length_unit`        | The length unit written in the type. Oracle only: `char`, for character semantics.        | `VARCHAR2(45 CHAR)`: `char`   |
-| `precision`          | Total number of digits of a numeric type.                                                 | `decimal(5,2)`: 5             |
-| `precision_max`      | `true` when the precision is the database's maximum keyword.                              | `NUMBER(*,0)`                 |
-| `scale`              | Number of digits after the decimal point. Can be negative on Oracle.                      | `decimal(5,2)`: 2             |
-| `binary_precision`   | Precision in binary bits. Oracle `FLOAT` only.                                            | `FLOAT(126)`: 126             |
-| `datetime_precision` | Number of fractional-second digits of a time type.                                        | `timestamp(3)`: 3             |
-| `time_zone`          | The time zone words in the type: `with`, or `local` for Oracle `WITH LOCAL TIME ZONE`.    | `timestamp with time zone`    |
-| `tz_name`            | The time zone name of a ClickHouse time type. This is a different thing from `time_zone`. | `DateTime64(3, 'UTC')`: `UTC` |
-| `display_width`      | MySQL integer display width. It doesn't affect what the column can store.                 | `tinyint(1)`: 1               |
-| `unsigned`           | `true` for a MySQL `UNSIGNED` type.                                                       | `tinyint unsigned`            |
-| `zerofill`           | `true` for a MySQL `ZEROFILL` type.                                                       | `int(5) unsigned zerofill`    |
-| `low_cardinality`    | `true` for a ClickHouse `LowCardinality(...)` type.                                       | `LowCardinality(String)`      |
+| Field                | Type    | Description                                                                               | Example                       |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------- | ----------------------------- |
+| `length`             | integer | Maximum length of a character, binary or bit-string type.                                 | `varchar(16)`: 16             |
+| `length_max`         | boolean | `true` when the length is the database's maximum keyword.                                 | `varchar(max)`                |
+| `length_unit`        | string  | The length unit written in the type. Oracle only: `char`, for character semantics.        | `VARCHAR2(45 CHAR)`: `char`   |
+| `precision`          | integer | Total number of digits of a numeric type.                                                 | `decimal(5,2)`: 5             |
+| `precision_max`      | boolean | `true` when the precision is the database's maximum keyword.                              | `NUMBER(*,0)`                 |
+| `scale`              | integer | Number of digits after the decimal point. Can be negative on Oracle.                      | `decimal(5,2)`: 2             |
+| `binary_precision`   | integer | Precision in binary bits. Oracle `FLOAT` only.                                            | `FLOAT(126)`: 126             |
+| `datetime_precision` | integer | Number of fractional-second digits of a time type.                                        | `timestamp(3)`: 3             |
+| `time_zone`          | string  | The time zone words in the type: `with`, or `local` for Oracle `WITH LOCAL TIME ZONE`.    | `timestamp with time zone`    |
+| `tz_name`            | string  | The time zone name of a ClickHouse time type. This is a different thing from `time_zone`. | `DateTime64(3, 'UTC')`: `UTC` |
+| `display_width`      | integer | MySQL integer display width. It doesn't affect what the column can store.                 | `tinyint(1)`: 1               |
+| `unsigned`           | boolean | `true` for a MySQL `UNSIGNED` type.                                                       | `tinyint unsigned`            |
+| `zerofill`           | boolean | `true` for a MySQL `ZEROFILL` type.                                                       | `int(5) unsigned zerofill`    |
+| `low_cardinality`    | boolean | `true` for a ClickHouse `LowCardinality(...)` type.                                       | `LowCardinality(String)`      |
 
 ## Foreign keys
 
-jq: `.fk.outgoing[]`, `.fk.incoming[]`
+jq: `.fk.outgoing[]`, `.fk.incoming[]` · object
 {.small .text-muted}
 
 The [`fk`](#table-fk) field has two lists:
@@ -518,17 +518,17 @@ when the table has no foreign keys in either direction.
 
 Each entry has the same fields, whichever list it's in:
 
-| Field         | Description                                                                                                |
-| ------------- | ---------------------------------------------------------------------------------------------------------- |
-| `name`        | The constraint name.                                                                                       |
-| `table`       | The table that declares the foreign key. For an `incoming` entry, this is the other table. Always present. |
-| `columns`     | The columns in `table` that hold the reference, in key order. Always present.                              |
-| `ref_catalog` | The catalog of the referenced table, when it differs from `table`'s catalog.                               |
-| `ref_schema`  | The schema of the referenced table, when it differs from `table`'s schema.                                 |
-| `ref_table`   | The referenced table. Always present.                                                                      |
-| `ref_columns` | The referenced columns, in the same order as `columns`. Always present.                                    |
-| `on_delete`   | The action on `DELETE` of a referenced row, such as `CASCADE`, `RESTRICT`, `SET NULL` or `NO ACTION`.      |
-| `on_update`   | The action on `UPDATE` of a referenced row.                                                                |
+| Field         | Type             | Description                                                                                                |
+| ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `name`        | string           | The constraint name.                                                                                       |
+| `table`       | string           | The table that declares the foreign key. For an `incoming` entry, this is the other table. Always present. |
+| `columns`     | array of strings | The columns in `table` that hold the reference, in key order. Always present.                              |
+| `ref_catalog` | string           | The catalog of the referenced table, when it differs from `table`'s catalog.                               |
+| `ref_schema`  | string           | The schema of the referenced table, when it differs from `table`'s schema.                                 |
+| `ref_table`   | string           | The referenced table. Always present.                                                                      |
+| `ref_columns` | array of strings | The referenced columns, in the same order as `columns`. Always present.                                    |
+| `on_delete`   | string           | The action on `DELETE` of a referenced row, such as `CASCADE`, `RESTRICT`, `SET NULL` or `NO ACTION`.      |
+| `on_update`   | string           | The action on `UPDATE` of a referenced row.                                                                |
 
 Not every database reports every field. See
 [Foreign-key relationships](/docs/inspect#foreign-key-relationships) for the differences, and for
@@ -536,17 +536,17 @@ Not every database reports every field. See
 
 ## Unique constraints
 
-jq: `.unique_constraints[]`
+jq: `.unique_constraints[]` · object
 {.small .text-muted}
 
 Each entry in [`unique_constraints`](#table-unique_constraints) is one `UNIQUE` constraint. The
 primary key isn't listed here: see [`primary_key`](#column-primary_key).
 
-| Field     | Description                                                              |
-| --------- | ------------------------------------------------------------------------ |
-| `name`    | The constraint name.                                                     |
-| `table`   | The table the constraint is on. Always present.                          |
-| `columns` | The columns the constraint covers, in declaration order. Always present. |
+| Field     | Type             | Description                                                              |
+| --------- | ---------------- | ------------------------------------------------------------------------ |
+| `name`    | string           | The constraint name.                                                     |
+| `table`   | string           | The table the constraint is on. Always present.                          |
+| `columns` | array of strings | The columns the constraint covers, in declaration order. Always present. |
 
 ```shell
 $ sq inspect @sakila_my.rental --yaml
@@ -566,16 +566,16 @@ unique_constraints:
 
 ## Check constraints
 
-jq: `.check_constraints[]`
+jq: `.check_constraints[]` · object
 {.small .text-muted}
 
 Each entry in [`check_constraints`](#table-check_constraints) is one `CHECK` constraint.
 
-| Field    | Description                                                                                      |
-| -------- | ------------------------------------------------------------------------------------------------ |
-| `name`   | The constraint name.                                                                             |
-| `table`  | The table the constraint is on. Always present.                                                  |
-| `clause` | The constraint's expression, as the database reports it. It's database-specific. Always present. |
+| Field    | Type   | Description                                                                                      |
+| -------- | ------ | ------------------------------------------------------------------------------------------------ |
+| `name`   | string | The constraint name.                                                                             |
+| `table`  | string | The table the constraint is on. Always present.                                                  |
+| `clause` | string | The constraint's expression, as the database reports it. It's database-specific. Always present. |
 
 ```shell
 $ sq inspect @sakila_ms.film --yaml
@@ -595,37 +595,37 @@ check_constraints:
 
 ## Triggers
 
-jq: `.triggers[]`
+jq: `.triggers[]` · object
 {.small .text-muted}
 
 Each entry in [`triggers`](#table-triggers) is one trigger on the table.
 
-| Field        | Description                                                                                                      |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `name`       | The trigger name. Always present.                                                                                |
-| `table`      | The table the trigger is on. Always present.                                                                     |
-| `timing`     | When the trigger fires relative to the event: `BEFORE`, `AFTER` or `INSTEAD OF`.                                 |
-| `events`     | The events that fire the trigger: `INSERT`, `UPDATE` or `DELETE`. Some databases allow more than one.            |
-| `enabled`    | Whether the trigger is enabled. Not present on databases that can't disable a trigger, such as MySQL and SQLite. |
-| `definition` | The trigger's definition, as the database reports it. It's database-specific.                                    |
+| Field        | Type             | Description                                                                                                      |
+| ------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `name`       | string           | The trigger name. Always present.                                                                                |
+| `table`      | string           | The table the trigger is on. Always present.                                                                     |
+| `timing`     | string           | When the trigger fires relative to the event: `BEFORE`, `AFTER` or `INSTEAD OF`.                                 |
+| `events`     | array of strings | The events that fire the trigger: `INSERT`, `UPDATE` or `DELETE`. Some databases allow more than one.            |
+| `enabled`    | boolean          | Whether the trigger is enabled. Not present on databases that can't disable a trigger, such as MySQL and SQLite. |
+| `definition` | string           | The trigger's definition, as the database reports it. It's database-specific.                                    |
 
 See the [example](#example) for a Postgres trigger.
 
 ## Indexes
 
-jq: `.indexes[]`
+jq: `.indexes[]` · object
 {.small .text-muted}
 
 Each entry in [`indexes`](#table-indexes) is one index on the table.
 
-| Field     | Description                                                                                                                       |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `name`    | The index name. Always present.                                                                                                   |
-| `table`   | The table the index is on. Always present.                                                                                        |
-| `columns` | One entry per key position, in key order. An expression key position, such as `lower(title)`, is an empty string. Always present. |
-| `unique`  | `true` if the index enforces uniqueness. Always present.                                                                          |
-| `primary` | `true` if the index backs the table's primary key.                                                                                |
-| `type`    | The database's name for the index type, such as `BTREE`, `HASH`, `GIN` or `NONCLUSTERED`.                                         |
+| Field     | Type             | Description                                                                                                                       |
+| --------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `name`    | string           | The index name. Always present.                                                                                                   |
+| `table`   | string           | The table the index is on. Always present.                                                                                        |
+| `columns` | array of strings | One entry per key position, in key order. An expression key position, such as `lower(title)`, is an empty string. Always present. |
+| `unique`  | boolean          | `true` if the index enforces uniqueness. Always present.                                                                          |
+| `primary` | boolean          | `true` if the index backs the table's primary key.                                                                                |
+| `type`    | string           | The database's name for the index type, such as `BTREE`, `HASH`, `GIN` or `NONCLUSTERED`.                                         |
 
 Databases differ in which indexes they report. Postgres, MySQL, SQL Server and SQLite include the
 indexes that back the primary key and unique constraints. Oracle leaves out the indexes it names
@@ -634,35 +634,35 @@ itself, and DuckDB reports only indexes made with `CREATE INDEX`. See
 
 ## Layout
 
-jq: `.layout`
+jq: `.layout` · object
 {.small .text-muted}
 
 The [`layout`](#table-layout) field describes how the database arranges the table's rows. It's
 not present when the table has neither a sort order nor partitioning. Only ClickHouse reports it
 so far.
 
-| Field          | Description                                                                           |
-| -------------- | ------------------------------------------------------------------------------------- |
-| `sort_order`   | The order the database keeps the rows in, one entry per key position, in key order.   |
-| `partitioning` | How the table is split into partitions. Not present when the table isn't partitioned. |
+| Field          | Type             | Description                                                                           |
+| -------------- | ---------------- | ------------------------------------------------------------------------------------- |
+| `sort_order`   | array of objects | The order the database keeps the rows in, one entry per key position, in key order.   |
+| `partitioning` | object           | How the table is split into partitions. Not present when the table isn't partitioned. |
 
 Each `sort_order` entry (`.layout.sort_order[]`) has:
 
-| Field       | Description                                                                   |
-| ----------- | ----------------------------------------------------------------------------- |
-| `column`    | The column, when the key position is a plain column.                          |
-| `expr`      | The expression, when the key position is an expression, such as `toDate(ts)`. |
-| `direction` | `asc` or `desc`. Always present.                                              |
-| `nulls`     | Where nulls sort, `first` or `last`, when the database reports it.            |
+| Field       | Type   | Description                                                                   |
+| ----------- | ------ | ----------------------------------------------------------------------------- |
+| `column`    | string | The column, when the key position is a plain column.                          |
+| `expr`      | string | The expression, when the key position is an expression, such as `toDate(ts)`. |
+| `direction` | string | `asc` or `desc`. Always present.                                              |
+| `nulls`     | string | Where nulls sort, `first` or `last`, when the database reports it.            |
 
 `partitioning` (`.layout.partitioning`) has:
 
-| Field             | Description                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------------- |
-| `method`          | How rows are assigned to partitions: `range`, `list`, `hash`, `key` or `value`. Always present. |
-| `count`           | The number of partitions, where the database fixes it, as for hash partitioning.                |
-| `keys`            | The partition key positions, each with `column` or `expr` as in `sort_order`. Always present.   |
-| `subpartitioning` | How each partition is split again, with the same fields as `partitioning`.                      |
+| Field             | Type             | Description                                                                                     |
+| ----------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
+| `method`          | string           | How rows are assigned to partitions: `range`, `list`, `hash`, `key` or `value`. Always present. |
+| `count`           | integer          | The number of partitions, where the database fixes it, as for hash partitioning.                |
+| `keys`            | array of objects | The partition key positions, each with `column` or `expr` as in `sort_order`. Always present.   |
+| `subpartitioning` | object           | How each partition is split again, with the same fields as `partitioning`.                      |
 
 ```shell
 $ sq inspect @sakila_ch.film --yaml
