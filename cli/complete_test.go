@@ -824,6 +824,8 @@ func TestComplete_leadingQueryFlags(t *testing.T) {
 		// The --arg value is a command name.
 		{"--" + flag.Arg, "first", "ls"},
 		{"--" + flag.Arg, "first", "completion"},
+		// --arg before a command name: only the query command accepts --arg.
+		{"--" + flag.Arg, "first", "TOM", "inspect"},
 	}
 
 	for _, word := range []string{"", "@", "ins", ".act"} {

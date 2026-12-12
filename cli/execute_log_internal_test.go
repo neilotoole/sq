@@ -83,6 +83,26 @@ func TestLogCommand(t *testing.T) {
 			want: "slq",
 		},
 		{
+			name: "arg_flag_before_cmd",
+			args: []string{"--arg", "name", secret, "slq", ".actor"},
+			want: "slq",
+		},
+		{
+			name: "complete_arg_value_is_command_name",
+			args: []string{"__complete", "--arg", "name", "ls", ""},
+			want: "__complete",
+		},
+		{
+			name: "complete_no_word",
+			args: []string{"__complete"},
+			want: "__complete",
+		},
+		{
+			name: "complete_cmd_name_word",
+			args: []string{"__complete", "--json", "completion"},
+			want: "__complete",
+		},
+		{
 			name: "complete_add_partial_location",
 			args: []string{"__complete", "add", "postgres://alice:" + secret},
 			want: "__complete add",

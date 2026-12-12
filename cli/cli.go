@@ -422,9 +422,13 @@ func onlyGlobalFlags(root *cobra.Command, args []string) bool {
 // query. Like cobra's Command.Find, it skips flags, so that a flag before the
 // command doesn't hide it. It also skips the space form of the query command's
 // --arg flag, "--arg NAME VALUE", which takes two values: Find would take
-// VALUE for the command.
+// VALUE for the command. Only the query command accepts --arg, so if --arg
+// comes before a child command's name, which is when cobra, which doesn't skip
+// VALUE, would find a different command, findCommand returns an error, as Find
+// does when args don't name a child command.
 func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
 	const flg = "--" + flag.Arg
+	rawArgs := args
 	if slices.Contains(args, flg) {
 		trimmed := make([]string, 0, len(args))
 		for i := 0; i < len(args); i++ {
@@ -442,6 +446,11 @@ func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
 	}
 
 	cmd, _, err := root.Find(args)
+	if err == nil && cmd != root && len(args) != len(rawArgs) {
+		if rawCmd, _, rawErr := root.Find(rawArgs); rawErr != nil || rawCmd != cmd {
+			return root, errz.Errorf("flag --%s comes before command %q", flag.Arg, cmd.Name())
+		}
+	}
 	return cmd, errz.Err(err)
 }
 

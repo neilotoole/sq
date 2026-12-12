@@ -28,7 +28,12 @@ func logCommand(rootCmd *cobra.Command, args []string) string {
 	switch args[0] {
 	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		words := []string{args[0]}
-		if cmd, err := findCommand(rootCmd, args[1:]); err == nil && cmd != nil && cmd != rootCmd {
+		// The last arg is the word being completed, which may be incomplete,
+		// so it doesn't name the command.
+		if len(args) < 2 {
+			return args[0]
+		}
+		if cmd, err := findCommand(rootCmd, args[1:len(args)-1]); err == nil && cmd != nil && cmd != rootCmd {
 			words = append(words, commandWords(cmd)...)
 		}
 		return strings.Join(words, " ")

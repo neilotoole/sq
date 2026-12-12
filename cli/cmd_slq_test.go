@@ -451,6 +451,20 @@ func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
 			require.Equal(t, "[]", strings.TrimSpace(tr.OutString()))
 		})
 	}
+
+	// Only the query command accepts --arg, so --arg before a command name
+	// makes the args a query, which here fails to parse. The error must not
+	// report the --arg value as an unknown command.
+	t.Run("before_cmd", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("--"+flag.Arg, "name", "PENELOPE", "inspect", src.Handle)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "unknown command")
+	})
 }
 
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
