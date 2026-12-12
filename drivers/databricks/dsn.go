@@ -115,8 +115,10 @@ func isTimezoneKey(k string) bool { return strings.EqualFold(k, "timezone") }
 // them, the DSN sets enableTelemetry to false and userAgentEntry to "sq".
 // It always sets ansi_mode, normalized to "true" or "false": from
 // OptAnsiMode if o sets it, else from the location, else "true". A non-empty
-// catalog or schema overrides the location's own. The returned error never
-// includes any part of the location.
+// catalog or schema overrides the location's own, and a catalog without a
+// schema drops the location's schema, so the server uses the catalog's
+// default schema. The returned error never includes any part of the
+// location.
 func buildDSN(loc, catalog, schema string, o options.Options) (string, error) {
 	u, q, err := parseLocation(loc, true)
 	if err != nil {
@@ -132,6 +134,12 @@ func buildDSN(loc, catalog, schema string, o options.Options) (string, error) {
 	q.Set("ansi_mode", strconv.FormatBool(ansiMode(q, o)))
 	if catalog != "" {
 		q.Set("catalog", catalog)
+		if schema == "" {
+			// A catalog without a schema, as from --src.schema=CATALOG.,
+			// means the catalog's default schema, so the location's own
+			// schema, which belongs to its own catalog, doesn't apply.
+			q.Del("schema")
+		}
 	}
 	if schema != "" {
 		q.Set("schema", schema)

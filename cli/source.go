@@ -62,8 +62,8 @@ func checkWritable(dp driver.Provider, src *source.Source) error {
 // checkInsertDestWritable invokes checkWritable for the destination source
 // named by the --insert flag of ru.Cmd, if the flag is set. The query
 // commands call it before determineSources, which with --src.schema opens
-// the active source, so that a read-only destination is refused before any
-// source is opened. If the flag's value doesn't parse, or names an unknown
+// the source the flag applies to, so that a read-only destination is
+// refused before any source is opened. If the flag's value doesn't parse, or names an unknown
 // source, it returns nil: the caller reports that error when it handles the
 // flag.
 func checkInsertDestWritable(ru *run.Run) error {

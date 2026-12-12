@@ -58,6 +58,21 @@ func TestBuildDSN_Namespace(t *testing.T) {
 	q = dsnQuery(t, dsn)
 	require.Equal(t, "c", q.Get("catalog"))
 	require.Equal(t, "s", q.Get("schema"))
+
+	// A catalog alone, as from --src.schema=c2., means c2's default schema:
+	// the location's schema s belongs to catalog c.
+	dsn, err = buildDSN(base+"?catalog=c&schema=s", "c2", "", nil)
+	require.NoError(t, err)
+	q = dsnQuery(t, dsn)
+	require.Equal(t, "c2", q.Get("catalog"))
+	require.False(t, q.Has("schema"))
+
+	// A schema alone keeps the location's catalog.
+	dsn, err = buildDSN(base+"?catalog=c&schema=s", "", "s2", nil)
+	require.NoError(t, err)
+	q = dsnQuery(t, dsn)
+	require.Equal(t, "c", q.Get("catalog"))
+	require.Equal(t, "s2", q.Get("schema"))
 }
 
 func TestBuildDSN_Timezone(t *testing.T) {
