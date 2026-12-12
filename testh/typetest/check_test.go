@@ -438,13 +438,13 @@ func TestDiffRebuild(t *testing.T) {
 		},
 		{
 			name: "exempt",
-			c:    newCase("WHATEVER", "WHATEVER(7, 2)").WithRebuildExempt("free-form SQLite name"),
+			c:    newCase("WHATEVER", "WHATEVER(7, 2)").WithRebuildExempt("free-form SQLite name (#1365)"),
 			got:  col("WHATEVER", "WHATEVER(7, 2)", nil),
 		},
 		{
 			// An exempt column that happens to rebuild isn't an error.
 			name: "exempt_rebuilds",
-			c:    newCase("interval", "interval").WithRebuildExempt("outside the vocabulary"),
+			c:    newCase("interval", "interval").WithRebuildExempt("outside the vocabulary (#681)"),
 			got:  col("interval", "interval", nil),
 		},
 		{
@@ -453,7 +453,7 @@ func TestDiffRebuild(t *testing.T) {
 			name: "exempt_underlying",
 			c: newCase("d", "public.d").WithWantTypeSchema("public").
 				WithWantUnderlyingType(sqlz.TypeInfo{BaseType: "interval", ColumnType: "interval day to second(3)"}).
-				WithRebuildExempt("underlying interval fields"),
+				WithRebuildExempt("underlying interval fields (#681)"),
 			got: func() *metadata.Column {
 				c := col("d", "public.d", nil)
 				c.TypeSchema = "public"

@@ -8,6 +8,7 @@
   {{/* A section page gets a table of contents only when it opts in with toc: true. */}}
   {{ if .Params.toc -}}
   <nav class="docs-toc{{ if ne .Site.Params.options.navbarSticky true }} docs-toc-top{{ end }} d-none d-xl-block col-xl-3" aria-label="Secondary navigation">
+    {{ partial "sidebar/section-nav.html" (dict "page" . "variant" "desktop") }}
     {{ partial "sidebar/docs-toc.html" . }}
   </nav>
   <main class="docs-content col-lg-11 col-xl{{ if eq .Site.Params.options.fullWidth false }}-9{{ end }}">
@@ -18,6 +19,7 @@
       <h1>{{ if eq .CurrentSection .FirstSection }}{{ .Section | humanize }}{{ else }}{{ .Title }}{{ end }}</h1>
       {{ if .Params.toc -}}
       <nav class="d-xl-none" aria-label="Quaternary navigation">
+        {{ partial "sidebar/section-nav.html" (dict "page" . "variant" "mobile") }}
         {{ partial "sidebar/docs-toc.html" . }}
       </nav>
       {{ end -}}
@@ -26,18 +28,36 @@
 			{{ if ne .Params.card_list false -}}
 			<div class="card-list">
 				{{ $currentSection := .CurrentSection }}
-				{{ range where .Site.RegularPages.ByTitle "Section" .Section }}
+				{{- /* The cards are the section's regular pages, plus any section page that opts in
+				  with docs_navigation: true (as /docs/inspect does), like the prev/next chain. */}}
+				{{ $cardPages := where .Site.RegularPages "Section" .Section }}
+				{{ $sectionPages := where (where site.Pages "Kind" "section") "Params.docs_navigation" true }}
+				{{ $cardPages = ($cardPages | union (where $sectionPages "Section" .Section)).ByTitle }}
+				{{ range $cardPages }}
 					{{/* Command pages are indexed by /docs/cmd (layout cmd-index), not card lists. */}}
-					{{ if and (in (.RelPermalink | string) $currentSection.RelPermalink) (not (in (.RelPermalink | string) "/docs/cmd/")) }}
+					{{ if and (in (.RelPermalink | string) $currentSection.RelPermalink) (ne .RelPermalink $currentSection.RelPermalink) (not (in (.RelPermalink | string) "/docs/cmd/")) }}
 						<div class="card my-3">
 							<div class="card-body">
                 <a class="stretched-link" href="{{ .RelPermalink }}">{{ .Params.title | title }} &rarr;</a>
 							</div>
-			{{ end -}}
 						</div>
 					{{ end }}
 				{{ end }}
 			</div>
+			{{ end -}}
+      {{ if .Params.toc -}}
+      <div class="page-footer-meta d-flex flex-column flex-md-row justify-content-between">
+        {{ if .Site.Params.lastMod -}}
+          {{ partial "main/last-modified.html" . }}
+        {{ end -}}
+        {{ if .Site.Params.editPage -}}
+          {{ partial "main/edit-page.html" . }}
+        {{ end -}}
+      </div>
+      {{ end -}}
+      {{ if .Params.docs_navigation -}}
+        {{ partial "main/docs-navigation.html" . }}
+      {{ end -}}
   </main>
 </div>
 {{ end }}

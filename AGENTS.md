@@ -287,6 +287,18 @@ with `Added` / `Changed` / `Fixed` subsections, and the first reference to
 an `sq` command in a release section links to its `sq.io` documentation.
 **Site-only** changes under `site/` do not require CHANGELOG entries.
 
+### Generated site docs
+
+Some sq.io content is generated from `sq` itself. Regenerate it in the same PR as the change
+that affects it, the same way a user-visible change gets its `CHANGELOG.md` entry:
+
+| Change                                                                                                                                                                               | Regenerate                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| A command's flags, usage or help text (`cli/cmd_*.go`, `cli/flag/`)                                                                                                                  | `bun run gen:cmd-help` in `site/`                                                                           |
+| What `sq inspect` outputs (`libsq/source/metadata/`, `libsq/core/sqlz/typeparams.go`, a driver's metadata code such as `drivers/*/metadata.go`, or `cli/output/*/metadatawriter.go`) | `bun run gen:inspect-examples` in `site/`, then update any `/docs/inspect/*` snippet that no longer matches |
+
+Both are run again before each release; see [`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
+
 ### Git branch naming
 
 Choose a prefix by change type:

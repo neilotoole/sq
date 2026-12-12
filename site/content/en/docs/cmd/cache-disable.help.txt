@@ -1,13 +1,15 @@
-Disable caching by default or for a specific source.
+Disable the ingest cache, by default or for a specific source. This sets
+the ingest.cache option. The caching of downloads of remote sources is set by
+the download.cache option.
 
 Usage:
   sq cache disable [@HANDLE]
 
 Examples:
-  # Disable caching by default
+  # Disable the ingest cache by default
   $ sq cache disable
 
-  # Disable caching for a particular source
+  # Disable the ingest cache for a particular source
   $ sq cache disable @sakila
 
 Flags:

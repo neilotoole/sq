@@ -73,6 +73,14 @@ A change can be correct and still unfinished. Flag:
   a skill under `.agents/skills/` or `skills/`) without updating it in the same
   PR. Behavior changes to a driver often make its `skills/sq/references/` file
   stale.
+- **A change to a command's flags, usage or help text** (`cli/cmd_*.go`,
+  `cli/flag/`) without regenerated `site/content/en/docs/cmd/*.help.txt`
+  (`bun run gen:cmd-help` in `site/`).
+- **A change to what `sq inspect` outputs** (`libsq/source/metadata/`,
+  `libsq/core/sqlz/typeparams.go`, a driver's metadata code, or
+  `cli/output/*/metadatawriter.go`) without regenerated
+  `site/examples/inspect/*.yaml` (`bun run gen:inspect-examples` in `site/`),
+  or with `/docs/inspect/*` snippets that no longer match those files.
 - **User-visible behavior with no `CHANGELOG.md` entry**, or an entry that
   describes internals instead of the outcome. See [Other conventions](#other-conventions).
 

@@ -111,11 +111,9 @@ var pgTypeCases = []typetest.Case{
 	// candidate issue (#1388): MONEY is kind decimal in inspect, but its query result
 	// kind is unknown, and its values come back as formatted text.
 	typetest.NewCase("money", "MONEY", fixt.MoneyZ, fixt.Money, "money", "money", kind.Decimal).
-		WithWant(typetest.Want{
-			QueryKind: typetest.Is(kind.Unknown),
-			Zero:      typetest.Is[any]("$0.00"),
-			Val:       typetest.Is[any]("$77.77"),
-		}).
+		WithKnownKindMismatch(kind.Unknown, "#1388").
+		WithWantZero("$0.00").
+		WithWantVal("$77.77").
 		WithWantDefault("77.77"),
 
 	// CHARACTER pads values to its length with spaces.
@@ -178,11 +176,9 @@ var pgTypeCases = []typetest.Case{
 	// kind is unknown.
 	typetest.NewCase("timetz", "TIMETZ", fixt.TimeOfDayZ, fixt.TimeOfDay, "timetz", "time with time zone",
 		kind.Time).
-		WithWant(typetest.Want{
-			QueryKind: typetest.Is(kind.Unknown),
-			Zero:      typetest.Is[any]("00:00:00+00"),
-			Val:       typetest.Is[any]("07:07:07+00"),
-		}).
+		WithKnownKindMismatch(kind.Unknown, "#1388").
+		WithWantZero("00:00:00+00").
+		WithWantVal("07:07:07+00").
 		WithWantDefault("'07:07:07+00'::time with time zone"),
 
 	// INTERVAL values come back in the "postgres" IntervalStyle.

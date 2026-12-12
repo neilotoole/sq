@@ -26,7 +26,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -245,7 +244,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if stringz.InSlice(source.ReservedHandles(), handle) {
+	if source.IsReservedHandle(handle) {
 		return errz.Errorf("handle reserved for system use: %s", handle)
 	}
 
@@ -497,8 +496,9 @@ func mungeLocationForType(ctx context.Context, typ drivertype.Type, loc string) 
 		return "", err
 	}
 	if munged != loc {
+		// loc is unvalidated user input: log only the scheme (gh1561).
 		lg.FromContext(ctx).Debug("Munged location",
-			lga.Before, location.Redact(loc), lga.After, location.Redact(munged))
+			lga.Driver, typ, lga.Scheme, location.Scheme(munged))
 	}
 	return munged, nil
 }
@@ -652,10 +652,9 @@ func resolveDriverType(
 // driverTypeFromResolved infers a driver type from a placeholder's
 // resolved value WITHOUT leaking the value into logs or error
 // messages. URL-shaped DSNs (postgres://..., mysql://..., etc.)
-// are classified via location.Parse alone — DriverType is set by
-// scheme without any logging-side-effect path. Non-URL resolved
-// values (file paths) fall through to Files.DetectType, which is
-// safe because file paths don't carry credentials.
+// are classified via location.Parse alone: DriverType is set by
+// scheme without any logging-side-effect path. Other resolved values
+// fall through to Files.DetectType.
 //
 // Errors returned to callers must be generic; in particular,
 // callers must NOT wrap them with the resolved string. location.Parse's
@@ -665,15 +664,17 @@ func driverTypeFromResolved(
 ) (drivertype.Type, error) {
 	fields, err := location.Parse(resolved)
 	if err != nil {
-		// Don't propagate err — it may contain the resolved DSN.
+		// Don't propagate err: it may contain the resolved DSN.
 		return drivertype.None, errz.New("could not parse resolved location")
 	}
 	if fields.DriverType != drivertype.None {
 		return fields.DriverType, nil
 	}
-	// Non-URL: file path or similar. DetectType binds loc to its
-	// logger, but for file paths (the only resolved values reaching
-	// this branch) loc is a filesystem path, not a credential.
+	// Non-URL: a file path, or a DSN that isn't URL-shaped, such as
+	// "alice:pw@tcp(host)/db". DetectType's own log entries record loc
+	// only as its scheme, or for a remote loc, its scheme, host and port.
+	// Its error can hold loc, so the caller doesn't show it. A remote loc
+	// still reaches the log through Source.LogValue (gh1816).
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 
