@@ -4466,6 +4466,13 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.a.first_name} is ambiguous: the subquery selects all columns of a join",
 		},
 		{
+			// As above, for a query that reads the join through another join
+			// that selects every column.
+			name:            "unique-self-join-unique-join-unique-table-selector",
+			in:              `@sakila | .actor | .actor_id:aid, .last_name:first_name | unique | join(.actor, .aid == .actor.actor_id) | unique | join(.store:st, .aid == .st.store_id) | unique | .actor.first_name | unique | order_by(.actor.first_name-)`,
+			wantErrContains: "column {.actor.first_name} is ambiguous: the subquery selects all columns of a join",
+		},
+		{
 			// An alias that's the name of the table's column that it
 			// selects, where the subquery holds that column under its own
 			// name, gives the name no other meaning. So the later projection

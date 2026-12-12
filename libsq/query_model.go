@@ -108,6 +108,23 @@ func (qm *queryModel) colsLevel() *queryModel {
 	return qm
 }
 
+// joinsLeftTableName returns true if qm's result columns include every
+// column of a join whose joined table has the name of qm's left table: qm,
+// or a query inside it whose columns it selects all of, is such a join. A
+// query with a projection hides the joins inside it.
+func (qm *queryModel) joinsLeftTableName() bool {
+	name := qm.sourceAlias()
+	for m := qm.colsLevel(); len(m.Cols) == 0; m = m.Inner.colsLevel() {
+		if m.joinsTable(name) {
+			return true
+		}
+		if m.Inner == nil {
+			break
+		}
+	}
+	return false
+}
+
 // sourceAlias returns the alias or name of qm.sourceTable, which is the
 // alias given to qm when it's rendered as a subquery. If there's no table, it
 // returns subqueryAlias.
