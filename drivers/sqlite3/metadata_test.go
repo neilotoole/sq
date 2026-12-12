@@ -1035,8 +1035,14 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	ctx, cancel := context.WithTimeout(th.Context, 5*time.Second)
-	defer cancel()
+	// Each metadata call gets its own deadline, so a hang shows as a
+	// failure of the call that hung, and a slow runner doesn't add up the
+	// time of all the calls against one deadline.
+	callCtx := func() context.Context {
+		ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
 
 	type wantCol struct {
 		name     string
@@ -1111,12 +1117,12 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	}
 
 	for tblName := range wantTables {
-		tblMeta, err := grip.TableMetadata(ctx, tblName)
+		tblMeta, err := grip.TableMetadata(callCtx(), tblName)
 		require.NoError(t, err, "TableMetadata(%s)", tblName)
 		assertTable(t, "TableMetadata", tblMeta)
 	}
 
-	srcMeta, err := grip.SourceMetadata(ctx, false)
+	srcMeta, err := grip.SourceMetadata(callCtx(), false)
 	require.NoError(t, err, "SourceMetadata")
 	for tblName := range wantTables {
 		tblMeta := srcMeta.Table(tblName)
