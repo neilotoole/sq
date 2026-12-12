@@ -55,6 +55,13 @@ func TestStopQuery(t *testing.T) {
 			ctx:  canceledCtx, sent: context.DeadlineExceeded, err: queryErr, want: queryErr,
 		},
 		{
+			// A writer error that wraps a context error with more, such as
+			// a destination's statement timeout, is a real error.
+			name: "writer_err_wraps_deadline",
+			ctx:  canceledCtx, sent: errz.Wrap(context.DeadlineExceeded, "statement timeout"),
+			err: context.Canceled, want: context.DeadlineExceeded,
+		},
+		{
 			name: "rows_leaked_kept",
 			ctx:  canceledCtx, sent: writerErr, err: leakedErr, want: queryErr, wantLeaked: true,
 		},
@@ -70,8 +77,8 @@ func TestStopQuery(t *testing.T) {
 			got := stopQuery(tc.ctx, func() { canceled = true }, errCh, errw, tc.err)
 			require.ErrorIs(t, got, tc.want)
 			// Only the writer's error is wrapped by errw.
-			require.Equal(t, errors.Is(tc.want, writerErr), strings.HasPrefix(got.Error(), "errw: "),
-				"got: %v", got)
+			writerWins := tc.sent != nil && errors.Is(tc.sent, tc.want)
+			require.Equal(t, writerWins, strings.HasPrefix(got.Error(), "errw: "), "got: %v", got)
 			_, leaked := errors.AsType[*RowsLeakedError](got)
 			require.Equal(t, tc.wantLeaked, leaked)
 			require.True(t, canceled)
@@ -83,8 +90,9 @@ func TestPreferWriterErr(t *testing.T) {
 	queryErr := errz.New("query failed")
 	writerErr := errz.New("insert failed")
 	wrappedCanceled := errz.Wrap(context.Canceled, "send")
-	writerCanceled := errz.Wrap(context.Canceled, "writer")
-	writerDeadline := errz.Wrap(context.DeadlineExceeded, "writer")
+	bareCanceled := errz.Err(context.Canceled)
+	writerTimeout := errz.Wrap(context.DeadlineExceeded, "statement timeout")
+	writerRollback := errz.Wrap(context.Canceled, "rollback failed")
 
 	testCases := []struct {
 		name    string
@@ -96,8 +104,16 @@ func TestPreferWriterErr(t *testing.T) {
 		{name: "wrapped_canceled_uses_writer_err", err: wrappedCanceled, waitErr: writerErr, want: writerErr},
 		{name: "canceled_no_writer_err", err: context.Canceled, waitErr: nil, want: context.Canceled},
 		{name: "real_err_kept", err: queryErr, waitErr: writerErr, want: queryErr},
-		{name: "writer_canceled_too", err: wrappedCanceled, waitErr: writerCanceled, want: wrappedCanceled},
-		{name: "writer_deadline", err: wrappedCanceled, waitErr: writerDeadline, want: wrappedCanceled},
+		// A bare context error from the writer only reports the cancellation.
+		{name: "writer_bare_canceled", err: wrappedCanceled, waitErr: context.Canceled, want: wrappedCanceled},
+		{name: "writer_bare_canceled_errz", err: wrappedCanceled, waitErr: bareCanceled, want: wrappedCanceled},
+		{
+			name: "writer_bare_deadline",
+			err:  wrappedCanceled, waitErr: context.DeadlineExceeded, want: wrappedCanceled,
+		},
+		// A writer error that wraps a context error with more is a real error.
+		{name: "writer_timeout", err: wrappedCanceled, waitErr: writerTimeout, want: writerTimeout},
+		{name: "writer_rollback", err: wrappedCanceled, waitErr: writerRollback, want: writerRollback},
 	}
 
 	for _, tc := range testCases {

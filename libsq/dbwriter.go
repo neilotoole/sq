@@ -473,14 +473,17 @@ func (w *DBWriter) endSuccess(ctx context.Context) {
 }
 
 // failNoTx ends a write on the no-transaction path that failed with err, as
-// endFailure does, and then cancels the source query that feeds w via the
-// cancelFn passed to Open, as fail does on the tx path (gh1841). endFailure
-// sends the error on errCh before the cancel.
+// endFailure does, and also cancels the source query that feeds w via the
+// cancelFn passed to Open, as fail does on the tx path (gh1841). The error is
+// sent on errCh before the cancel.
 func (w *DBWriter) failNoTx(ctx context.Context, err error) {
-	w.endFailure(ctx, err)
+	w.reportFailure(ctx, err)
+	// Cancel before releasing the conn: releasing it may wait on the
+	// destination, e.g. to close a remote session.
 	if w.cancelFn != nil {
 		w.cancelFn()
 	}
+	w.releaseConn(ctx)
 }
 
 // endFailure ends a failed write on the no-transaction path. It stops the
@@ -488,6 +491,14 @@ func (w *DBWriter) failNoTx(ctx context.Context, err error) {
 // partialWriteErr builds from causes, and releases the conn. Rows that the
 // inserter has already written stay written: there is no tx to roll back.
 func (w *DBWriter) endFailure(ctx context.Context, causes ...error) {
+	w.reportFailure(ctx, causes...)
+	w.releaseConn(ctx)
+}
+
+// reportFailure is the part of endFailure before it releases the conn: it
+// stops the batch inserter, waits for it to finish, and records the one error
+// that partialWriteErr builds from causes.
+func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
 	if w.bi != nil {
 		w.biCancel()
 		for err := range w.bi.ErrCh {
@@ -510,7 +521,6 @@ func (w *DBWriter) endFailure(ctx context.Context, causes ...error) {
 			lga.Err, err)
 		w.addErrs(err)
 	}
-	w.releaseConn(ctx)
 }
 
 // partialWriteErr returns the error of a failed write on the no-transaction

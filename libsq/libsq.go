@@ -630,20 +630,29 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 // records to it can stop with a cancellation error, while the writer's error,
 // which is the one to report, is returned by Wait.
 //
-// A waitErr that is itself a context error, Canceled or DeadlineExceeded, is
-// taken to come from the same cancellation, or from a deadline that the sender
-// shares, and so doesn't replace err.
+// A waitErr that is a bare context error (see isBareCtxErr) is taken to come
+// from the same cancellation, or from a deadline that the sender shares, and
+// so doesn't replace err.
 func PreferWriterErr(err, waitErr error) error {
-	if waitErr == nil || !errors.Is(err, context.Canceled) || isCtxErr(waitErr) {
+	if waitErr == nil || !errors.Is(err, context.Canceled) || isBareCtxErr(waitErr) {
 		return err
 	}
 	return waitErr
 }
 
-// isCtxErr returns true if err is, or wraps, context.Canceled or
-// context.DeadlineExceeded.
-func isCtxErr(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+// isBareCtxErr returns true if err is context.Canceled or
+// context.DeadlineExceeded and nothing more: errors.Is matches it, and err
+// adds no text to it. A writer reports a bare context error when it only
+// stops because its ctx is done. An error that wraps a context error with
+// more, such as a destination's statement timeout that reports the rows
+// written, isn't bare.
+func isBareCtxErr(err error) bool {
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, ctxErr) && err.Error() == ctxErr.Error() {
+			return true
+		}
+	}
+	return false
 }
 
 // stopQuery cancels the query's ctx via cancelFn, and returns the error to
@@ -654,8 +663,8 @@ func isCtxErr(err error) bool {
 // When the writer fails, as when the reader of sq's stdout goes away, it
 // sends its error and then cancels ctx, which stops a query that may be
 // blocked waiting for its next row. So the writer's error is used only if
-// ctx was canceled before this call, and never if it merely reports that
-// cancellation. And err is kept if it contains a *RowsLeakedError: the
+// ctx was canceled before this call, and never if it's a bare context error
+// (see isBareCtxErr), which merely reports that cancellation. And err is kept if it contains a *RowsLeakedError: the
 // caller needs that to avoid a cleanup that would block forever.
 func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan error,
 	errw func(error) error, err error,
@@ -673,7 +682,7 @@ func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan er
 	case writerErr := <-errCh:
 		// When ctx is canceled from elsewhere, the writer reports that too,
 		// which isn't the cause.
-		if writerErr != nil && !isCtxErr(writerErr) {
+		if writerErr != nil && !isBareCtxErr(writerErr) {
 			return errw(writerErr)
 		}
 	default:

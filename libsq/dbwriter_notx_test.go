@@ -1090,6 +1090,12 @@ func TestDBWriter_NoTx_BatchFailureCancelsSource(t *testing.T) {
 
 	_, err = waitWithin(t, w, 5*time.Second)
 	require.ErrorIs(t, err, execErr)
+	// The counts are right after the select took the inserter's error: the
+	// failed batch's rows are unconfirmed, and none were written.
+	pwe, ok := errors.AsType[*libsq.PartialWriteError](err)
+	require.True(t, ok, "want *libsq.PartialWriteError, got: %v", err)
+	require.Zero(t, pwe.Written)
+	require.Equal(t, int64(batchRows), pwe.Unconfirmed)
 	require.Zero(t, begins.Load(), "BeginTx must not be called")
 	require.Zero(t, grip.db.Stats().InUse, "conn still in use after Wait returned")
 }
