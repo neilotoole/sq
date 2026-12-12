@@ -35,6 +35,11 @@
     <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Sources</a>
   </li>
   <li class="mb-1">
+    {{ $hackURL := "/docs/drivers" }}
+    {{ $active := in $currentPage.RelPermalink $hackURL }}
+    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Drivers</a>
+  </li>
+  <li class="mb-1">
     {{ $hackURL := "/docs/detect" }}
     {{ $active := in $currentPage.RelPermalink $hackURL }}
     <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Detect</a>
@@ -86,7 +91,7 @@
   </li>
 
   {{- /*
-    Sections not hardcoded above (sidebar_skip unset), such as Drivers, render as a plain
+    Sections not hardcoded above (sidebar_skip unset) render as a plain
     link to the section page, like the hardcoded items. The section page is the index of
     its pages; the sidebar does not list them.
   */}}

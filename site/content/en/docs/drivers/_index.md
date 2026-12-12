@@ -5,6 +5,7 @@ draft: false
 images: []
 weight: 4000
 url: /docs/drivers
+sidebar_skip: true
 card_list: false
 toc: true
 ---
@@ -57,19 +58,24 @@ Document sources are read-only: you can query them, but you can't
 
 See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In the table below,
 _Catalog_ is what the database has at the level above schema, and _Switch catalog?_ is whether
-`--src.schema CATALOG.SCHEMA` can select a different catalog from the one the source's location
-names.
+`--src.schema CATALOG.SCHEMA` can select a different catalog from the one the source's
+[location](/docs/concepts#location) names. For example, the location
+`mysql://sakila:p_ssW0rd@localhost/sakila` names the database `sakila`.
 
-| Driver                                 | Default schema       | Catalog                                                                                                                       | Switch catalog? |
-| -------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| [Postgres](/docs/drivers/postgres)     | `public`             | Database                                                                                                                      | Yes             |
-| [SQL Server](/docs/drivers/sqlserver)  | `dbo`                | Database                                                                                                                      | Yes             |
-| [DuckDB](/docs/drivers/duckdb)         | `main`               | Database (the file, or `memory`)                                                                                              | No              |
-| [Oracle](/docs/drivers/oracle)         | Connected user       | Pluggable database ([details](/docs/drivers/oracle#schema-and-catalog))                                                       | No              |
-| [ClickHouse](/docs/drivers/clickhouse) | Connection-dependent | Same as schema: a database                                                                                                    | N/A             |
-| [MySQL](/docs/drivers/mysql)           | Connection-dependent | [None](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html): always `def` | N/A             |
-| [SQLite](/docs/drivers/sqlite)         | `main`               | None: always `default`                                                                                                        | N/A             |
-| [rqlite](/docs/drivers/rqlite)         | `main`               | None: always `default`                                                                                                        | N/A             |
+| Driver                                                                            | Default schema                                                                  | Catalog                                                                                                                       | Switch catalog? |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| [Postgres](/docs/drivers/postgres)                                                | `public`                                                                        | Database                                                                                                                      | Yes             |
+| [SQL Server](/docs/drivers/sqlserver)                                             | `dbo`                                                                           | Database                                                                                                                      | Yes             |
+| [DuckDB](/docs/drivers/duckdb)                                                    | `main`                                                                          | Database (the file, or `memory`)                                                                                              | No              |
+| [Oracle](/docs/drivers/oracle)                                                    | Connected user                                                                  | Pluggable database ([details](/docs/drivers/oracle#schema-and-catalog))                                                       | No              |
+| [ClickHouse](/docs/drivers/clickhouse)                                            | The database named in the location, else the user's default (usually `default`) | Same as schema: a database                                                                                                    | N/A             |
+| [MySQL](/docs/drivers/mysql)                                                      | The database named in the location                                              | [None](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html): always `def` | N/A             |
+| [SQLite](/docs/drivers/sqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
+| [rqlite](/docs/drivers/rqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
+| [CSV](/docs/drivers/csv), [JSON](/docs/drivers/json), [Excel](/docs/drivers/xlsx) | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
 the schema and catalog of the source the query runs against.
+
+A document source is ingested into an internal SQLite database, so `schema()` and `catalog()`
+report that database's values, as in the table above.
