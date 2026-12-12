@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -475,23 +476,23 @@ func TestQuery_join_cross_source_duplicate_user_alias(t *testing.T) {
 }
 
 // TestQuery_join_cross_source_strips_catalog_schema asserts that any
-// Catalog/Schema overrides set on a source (via `sq add --catalog X
-// --schema Y` or config) are not leaked into the SQL rendered against
-// the join scratch DB. The scratch DB only knows the bare table names
-// copied into it; emitting `"X"."Y"."actor"` against it would fail
-// with `no such table`. The fix in joinCrossSource normalizes each
-// participant's AST table value to a scratch-local form after the
-// copy task is captured.
+// Catalog/Schema overrides set on a source (in the config) are not leaked
+// into the SQL rendered against the join scratch DB. The scratch DB only
+// knows the bare table names copied into it; emitting `"X"."Y"."actor"`
+// against it would fail with `no such table`. The fix in joinCrossSource
+// normalizes each participant's AST table value to a scratch-local form
+// after the copy task is captured.
 func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	t.Parallel()
 
 	th := testh.New(t)
-	coll := th.NewCollection(sakila.SL3, sakila.SL3Whitespace)
+	coll := th.NewCollection(sakila.Duck, sakila.SL3Whitespace)
 
 	// Simulate a source whose user-config carries explicit overrides.
-	// The values are not real SQLite schemas (SQLite has no concept of
-	// either), but specifyTableFully will still copy them onto the AST.
-	src, err := coll.Get(sakila.SL3)
+	// The values don't exist in the DuckDB database, but specifyTableFully
+	// still copies them onto the AST: DuckDB's dialect supports catalogs,
+	// so neither is dropped before the join.
+	src, err := coll.Get(sakila.Duck)
 	require.NoError(t, err)
 	src.Catalog = "fake_catalog"
 	src.Schema = "fake_schema"
@@ -499,7 +500,7 @@ func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
 	q := fmt.Sprintf(
 		`%s.actor | join(%s.actor, .actor_id) | .first_name`,
-		sakila.SL3, sakila.SL3Whitespace,
+		sakila.Duck, sakila.SL3Whitespace,
 	)
 	res, err := libsq.SLQ2SQL(th.Context, qc, q)
 	require.NoError(t, err)
@@ -731,3 +732,70 @@ var (
 		"last_update_1",
 	}
 )
+
+// TestQuery_join_unqualified_uses_leftmost_source verifies that a join
+// table without a handle belongs to the source of the leftmost table, not
+// to the active source or to the source of the preceding join table. The
+// active source here is a CSV source that has no film_actor table. In the
+// cross-source case the preceding join table is also from that CSV source,
+// so film_actor resolves only against the leftmost source.
+func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "single-source",
+			in:   sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`,
+		},
+		{
+			name: "cross-source",
+			in: fmt.Sprintf(`%s.actor | join(%s.data, .actor_id) | join(.film_actor, .actor_id) | .film_id`,
+				sakila.Duck, sakila.CSVActor),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			coll := th.NewCollection(sakila.Duck, sakila.CSVActor)
+			_, err := coll.SetActive(sakila.CSVActor, false)
+			require.NoError(t, err)
+
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			sink := &testh.RecordSink{}
+			recw := output.NewRecordWriterAdapter(th.Context, sink)
+			require.NoError(t, libsq.ExecSLQ(th.Context, qc, tc.in, recw))
+			_, err = recw.Wait()
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, sakila.TblFilmActorCount)
+		})
+	}
+}
+
+// TestQuery_join_unqualified_inherits_leftmost_schema verifies that a join
+// table without a handle gets the schema override of the leftmost table's
+// source, not that of the active source. Only the SQL is rendered, so the
+// schema doesn't need to exist.
+func TestQuery_join_unqualified_inherits_leftmost_schema(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.Duck, sakila.CSVActor)
+	src, err := coll.Get(sakila.Duck)
+	require.NoError(t, err)
+	src.Schema = "chosen"
+	_, err = coll.SetActive(sakila.CSVActor, false)
+	require.NoError(t, err)
+
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	q := sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`
+	res, err := libsq.SLQ2SQL(th.Context, qc, q)
+	require.NoError(t, err)
+	require.Contains(t, res.SQL, `"chosen"."actor"`)
+	require.Contains(t, res.SQL, `"chosen"."film_actor"`)
+}

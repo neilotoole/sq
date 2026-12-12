@@ -15,6 +15,7 @@
   {{ else -}}
   <main class="docs-content col-lg-11 col-xl-9 mx-xl-auto">
   {{ end -}}
+      {{ partial "main/docs-breadcrumb.html" . -}}
       <h1>{{ if eq .CurrentSection .FirstSection }}{{ .Section | humanize }}{{ else }}{{ .Title }}{{ end }}</h1>
       {{ if .Params.toc -}}
       <nav class="d-xl-none" aria-label="Quaternary navigation">
@@ -23,6 +24,8 @@
       </nav>
       {{ end -}}
       {{ .Content }}
+			{{- /* A section page can turn off the card list with card_list: false. */}}
+			{{ if ne .Params.card_list false -}}
 			<div class="card-list">
 				{{ $currentSection := .CurrentSection }}
 				{{ range where .Site.RegularPages.ByTitle "Section" .Section }}
@@ -36,6 +39,7 @@
 					{{ end }}
 				{{ end }}
 			</div>
+			{{ end -}}
       {{ if .Params.toc -}}
       <div class="page-footer-meta d-flex flex-column flex-md-row justify-content-between">
         {{ if .Site.Params.lastMod -}}

@@ -847,6 +847,88 @@ func TestCmdInspect_stdin(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_stdin_ingestDriver verifies that --ingest.driver sets the
+// driver inspect uses for piped data. A CSV with only two columns isn't
+// detected, and the flag makes it readable. Comma-separated values in a
+// single TSV column are detected as CSV, and the flag overrides that.
+func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
+	t.Parallel()
+
+	const (
+		twoColCSV = "name,score\nalice,90\nbob,85\n"
+		commaTSV  = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
+	)
+
+	testCases := []struct {
+		name     string
+		data     string
+		args     []string
+		wantErr  string
+		wantType drivertype.Type
+		wantCols int
+	}{
+		{
+			name:    "undetected",
+			data:    twoColCSV,
+			args:    []string{"inspect", "--json"},
+			wantErr: "unable to detect type of stdin",
+		},
+		{
+			name:     "undetected-flag",
+			data:     twoColCSV,
+			args:     []string{"inspect", "--json", "--ingest.driver", "csv"},
+			wantType: drivertype.CSV,
+			wantCols: 2,
+		},
+		{
+			name:     "misdetected",
+			data:     commaTSV,
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.CSV,
+			wantCols: 3,
+		},
+		{
+			name:     "misdetected-flag",
+			data:     commaTSV,
+			args:     []string{"inspect", "--json", "--ingest.driver", "tsv"},
+			wantType: drivertype.TSV,
+			wantCols: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
+			require.NoError(t, os.WriteFile(fpath, []byte(tc.data), 0o600))
+
+			ctx := context.Background()
+			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
+			require.NoError(t, err)
+
+			tr := testrun.New(ctx, t, nil)
+			tr.Run.Stdin = f
+
+			err = tr.Exec(tc.args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, err.Error(), "--driver")
+				return
+			}
+
+			require.NoError(t, err)
+			md := &metadata.Source{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+			require.Equal(t, tc.wantType, md.Driver)
+			require.Equal(t, source.StdinHandle, md.Handle)
+			require.Equal(t, []string{source.MonotableName}, md.TableNames())
+			require.Len(t, md.Tables[0].Columns, tc.wantCols)
+		})
+	}
+}
+
 func TestCmdInspect_mode_schemata(t *testing.T) {
 	active := new(true)
 

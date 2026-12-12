@@ -7,8 +7,13 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/tbl-truncate
 ---
+
+`sq tbl truncate` truncates one or more tables. It applies only to SQL sources. The
+[tutorial](/docs/tutorial#insert--modify) shows it in use.
+
+## Reference
 
 {{< readfile file="tbl-truncate.help.txt" code="true" lang="text" >}}

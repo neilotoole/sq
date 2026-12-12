@@ -117,6 +117,12 @@ removed or added. If the table exists in neither source, `sq diff` reports an er
 It does the same if a source lists the table but can't read it, such as a SQLite view whose
 underlying table was dropped, with or without `--data`.
 
+A table you have no privileges on can look the same as a table that doesn't exist. On SQL Server
+and ClickHouse, `sq diff` reports the permission error. Postgres leaves such a table out of the
+catalog that `sq diff` reads, so by default it's treated as absent; with `--data`, `sq diff` queries
+the table, and reports the permission error. On Oracle, querying the table fails with the same
+error as for a missing table, so it's treated as absent with or without `--data`.
+
 ### `--stop`
 
 In early releases, `sq diff --data` would compare every row in the table. Most

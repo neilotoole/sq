@@ -3,6 +3,7 @@ package rqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/rqlite/gorqlite"
 
@@ -44,10 +45,11 @@ var _ gorqliteWriter = (*gorqlite.Connection)(nil)
 //
 // Returns the raw []WriteResult so callers can extract the
 // per-statement RowsAffected / LastInsertID they actually trust.
-// Be aware that rqlite reports rows_affected as the underlying SQLite
-// changes() value, which is the most recent DML row count and is
-// therefore stale for DDL statements in a batch. Pick the index of
-// the statement whose count is meaningful (typically the last DML).
+// Be aware that rqlite before v10.9.1 reports rows_affected as the
+// underlying SQLite changes() value, which is usually the row count of the
+// most recent INSERT, UPDATE or DELETE, and is therefore stale for any other
+// statement in a batch (gh1661). Pick the index of the statement whose
+// count is meaningful (typically the last DML).
 //
 // On success, results has exactly len(stmts) entries. On error, results
 // may be partial or empty and should not be inspected for counts.
@@ -147,17 +149,8 @@ func write(ctx context.Context, db sqlz.DB, withTx bool,
 		return wErr
 	})
 
-	// gorqlite surfaces per-statement failures BOTH as a top-level
-	// aggregate error AND in results[i].Err. Prefer the per-statement
-	// wrap when available: it tells the caller which statement in the
-	// batch failed, which gorqlite's "there were N statement errors"
-	// aggregate does not. Fall through to the raw error only if no
-	// per-statement error is present (e.g. transport, auth, parse).
-	for i, wr := range results {
-		if wr.Err != nil {
-			return results, errz.Wrapf(errw(wr.Err),
-				"rqlite: statement %d/%d failed", i+1, len(stmts))
-		}
+	if err := batchStatementError(results, rawErr, len(stmts)); err != nil {
+		return results, err
 	}
 	if rawErr != nil {
 		log.Debug("rqlite: write batch raw error", lga.Err, rawErr)
@@ -170,4 +163,31 @@ func write(ctx context.Context, db sqlz.DB, withTx bool,
 		)
 	}
 	return results, nil
+}
+
+// batchStatementError returns the error for the first statement in results
+// that failed, of n statements in the batch, or nil if none did. rawErr is
+// the batch's error.
+//
+// gorqlite surfaces per-statement failures BOTH as a top-level aggregate
+// error AND in results[i].Err. Prefer the per-statement error: it tells the
+// caller which statement in the batch failed, which gorqlite's "there were N
+// statement errors" aggregate does not. The caller falls through to the raw
+// error only if no per-statement error is present (e.g. transport, auth,
+// parse). On such a failure, gorqlite also puts the request's error in
+// results[0].Err, so results[i].Err is a statement error from the server only
+// if rawErr is gorqlite.StatementErrors.
+func batchStatementError(results []gorqlite.WriteResult, rawErr error, n int) error {
+	_, fromServer := errors.AsType[gorqlite.StatementErrors](rawErr)
+	for i, wr := range results {
+		if wr.Err == nil {
+			continue
+		}
+		wrapped := errw(wr.Err)
+		if fromServer {
+			wrapped = errwStatement(wr.Err)
+		}
+		return errz.Wrapf(wrapped, "rqlite: statement %d/%d failed", i+1, n)
+	}
+	return nil
 }

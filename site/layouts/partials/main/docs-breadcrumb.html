@@ -1,0 +1,17 @@
+{{- /*
+  Breadcrumb trail for a docs page: Docs › Section › Page. Ancestors are links labeled
+  by their linkTitle; the current page is plain text. The trail starts at /docs (Home
+  is left out), and /docs itself gets no trail.
+*/ -}}
+{{ if not (eq .RelPermalink "/docs/") -}}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb">
+    {{ range .Ancestors.Reverse -}}
+      {{ if not .IsHome -}}
+    <li class="breadcrumb-item"><a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></li>
+      {{ end -}}
+    {{ end -}}
+    <li class="breadcrumb-item active" aria-current="page">{{ .LinkTitle }}</li>
+  </ol>
+</nav>
+{{ end -}}
