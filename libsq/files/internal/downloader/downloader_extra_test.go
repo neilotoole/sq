@@ -6,9 +6,11 @@ package downloader_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +30,47 @@ import (
 func newDownloaderTestCtx(t *testing.T) context.Context {
 	t.Helper()
 	return lg.NewContext(context.Background(), lgt.New(t))
+}
+
+// closeTracker is an http.RoundTripper that records, for each response it
+// returns, whether the response's body has been closed.
+type closeTracker struct {
+	mu     sync.Mutex
+	bodies []*trackedBody
+}
+
+// trackedBody is a response body that records whether it has been closed.
+type trackedBody struct {
+	io.ReadCloser
+	closed atomic.Bool
+}
+
+// Close implements io.Closer.
+func (b *trackedBody) Close() error {
+	b.closed.Store(true)
+	return b.ReadCloser.Close()
+}
+
+// RoundTrip implements http.RoundTripper.
+func (ct *closeTracker) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		tb := &trackedBody{ReadCloser: resp.Body}
+		resp.Body = tb
+		ct.mu.Lock()
+		ct.bodies = append(ct.bodies, tb)
+		ct.mu.Unlock()
+	}
+	return resp, err
+}
+
+// lastClosed reports whether the body of the last response has been closed.
+func (ct *closeTracker) lastClosed(t *testing.T) bool {
+	t.Helper()
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	require.NotEmpty(t, ct.bodies)
+	return ct.bodies[len(ct.bodies)-1].closed.Load()
 }
 
 // TestNew_invalidURL verifies that New rejects a syntactically invalid URL via
@@ -197,7 +240,7 @@ func TestGet_notModifiedRefresh(t *testing.T) {
 // TestGet_staleIfErrorServesStaleOn500 exercises the
 // resp.StatusCode >= 500 && canStaleOnError branch: a stale cache exists whose
 // stored response carries stale-if-error, and the refresh returns HTTP 500. The
-// stale cached file must be returned.
+// stale cached file must be returned, and the body of the 500 response closed.
 func TestGet_staleIfErrorServesStaleOn500(t *testing.T) {
 	ctx := newDownloaderTestCtx(t)
 
@@ -207,6 +250,7 @@ func TestGet_staleIfErrorServesStaleOn500(t *testing.T) {
 	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if fail.Load() {
 			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("internal error"))
 			return
 		}
 		// Immediately stale, but allows stale-on-error for a long window.
@@ -217,7 +261,8 @@ func TestGet_staleIfErrorServesStaleOn500(t *testing.T) {
 	}))
 	t.Cleanup(srvr.Close)
 
-	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
+	tracker := &closeTracker{}
+	dl, err := downloader.New(t.Name(), &http.Client{Transport: tracker}, srvr.URL, tu.TempDir(t))
 	require.NoError(t, err)
 	require.NoError(t, dl.Clear(ctx))
 
@@ -238,6 +283,7 @@ func TestGet_staleIfErrorServesStaleOn500(t *testing.T) {
 	require.Nil(t, gotStream)
 	require.NotEmpty(t, gotFile)
 	require.Equal(t, body, tu.ReadFileToString(t, gotFile))
+	require.True(t, tracker.lastClosed(t), "the body of the 500 response is closed")
 }
 
 // TestGet_continueOnErrorServesStaleOn500 exercises the path where the refresh
@@ -286,32 +332,42 @@ func TestGet_continueOnErrorServesStaleOn500(t *testing.T) {
 	require.Equal(t, body, tu.ReadFileToString(t, gotFile))
 }
 
-// TestGet_500NoCacheStreams documents the behavior when the server returns a
-// non-200 status and there is NO prior cache: because the 500 response carries
-// no no-store directive, get() takes the no-cachedResp "else" branch (which
-// only calls do()), then proceeds to stream/cache the (empty) body. The
-// unexpected-status handling only applies when a cachedResp is present, so a
-// first-ever 500 is streamed rather than surfaced as an error.
-func TestGet_500NoCacheStreams(t *testing.T) {
-	ctx := newDownloaderTestCtx(t)
+// TestGet_firstDownloadNon200Fails verifies that when there's no cached
+// download, a response with a status other than 200 fails the download, with
+// the same error as a refresh does: it's neither cached nor streamed as the
+// file. That holds with download caching enabled or not, and the response's
+// body is closed.
+func TestGet_firstDownloadNon200Fails(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+		for _, cache := range []bool{true, false} {
+			t.Run(strconv.Itoa(status)+"/cache="+strconv.FormatBool(cache), func(t *testing.T) {
+				ctx := options.NewContext(newDownloaderTestCtx(t), options.Options{
+					downloader.OptCache.Key(): cache,
+				})
 
-	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(srvr.Close)
+				srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/html")
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte("<html><body>error page</body></html>"))
+				}))
+				t.Cleanup(srvr.Close)
 
-	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
-	require.NoError(t, err)
-	require.NoError(t, dl.Clear(ctx))
+				tracker := &closeTracker{}
+				dl, err := downloader.New(t.Name(), &http.Client{Transport: tracker}, srvr.URL, tu.TempDir(t))
+				require.NoError(t, err)
+				require.NoError(t, dl.Clear(ctx))
 
-	gotFile, gotStream, gotErr := dl.Get(ctx)
-	require.NoError(t, gotErr)
-	require.Empty(t, gotFile)
-	require.NotNil(t, gotStream)
-	r := gotStream.NewReader(ctx)
-	gotStream.Seal()
-	_, err = ioz.DrainClose(r)
-	require.NoError(t, err)
+				gotFile, gotStream, gotErr := dl.Get(ctx)
+				require.Error(t, gotErr)
+				require.Contains(t, gotErr.Error(), "download: unexpected HTTP status")
+				require.Contains(t, gotErr.Error(), strconv.Itoa(status))
+				require.Empty(t, gotFile)
+				require.Nil(t, gotStream)
+				require.True(t, tracker.lastClosed(t), "the body of the response is closed")
+				require.Equal(t, downloader.Uncached, dl.State(ctx))
+			})
+		}
+	}
 }
 
 // TestGet_noStoreNotCached verifies that a no-store response is streamed but

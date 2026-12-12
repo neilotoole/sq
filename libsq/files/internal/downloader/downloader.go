@@ -242,7 +242,7 @@ func (dl *Downloader) Get(ctx context.Context) (dlFile string, dlStream *streamc
 }
 
 // get contains the main logic for getting the download.
-func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,cyclop
+func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,cyclop,gocyclo
 	dlStream *streamcache.Stream, err error,
 ) {
 	ctx := req.Context()
@@ -314,8 +314,12 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 		case fpBody != "" && (err != nil || resp.StatusCode >= 500) &&
 			req.Method == http.MethodGet && canStaleOnError(cachedResp.Header, req.Header):
 			// In case of transport failure canStaleOnError returns true,
-			// return the stale cached download.
+			// return the stale cached download. On a transport failure, resp
+			// is nil; on a 5xx, its body is open, and must be closed too.
 			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
+			if resp != nil {
+				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
+			}
 			log.Warn("Returning cached response due to transport failure", lga.Err, err)
 			return fpBody, nil, nil
 
@@ -364,7 +368,7 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	} else {
 		reqCacheControl := parseCacheControl(req.Header)
 		if _, ok := reqCacheControl["only-if-cached"]; ok {
-			resp = newGatewayTimeoutResponse(req)
+			resp = newGatewayTimeoutResponse(req) //nolint:bodyclose // A 504: closed by the status check below.
 		} else {
 			resp, err = dl.do(req) //nolint:bodyclose
 			if err != nil {
@@ -374,6 +378,20 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 
 				return "", nil, err
 			}
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			// There's no cached response to serve instead, so a response
+			// other than 200, such as a 404 page, fails the download, as it
+			// does when a cached download is refreshed. It mustn't be cached,
+			// or ingested as the source's data.
+			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
+			err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
+			if fp := dl.cacheFileOnError(req, err); fp != "" {
+				return fp, nil, nil
+			}
+
+			return "", nil, err
 		}
 	}
 

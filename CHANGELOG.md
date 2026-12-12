@@ -484,6 +484,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1773]: With [`download.cache`](https://sq.io/docs/config#downloadcache) off, a query of a
   remote source failed with `calculate file checksum`, unless the ingest cache was off too. `sq`
   now downloads and ingests the source again each time it's used, without the ingest cache.
+- [#1781]: The first download of a remote source accepted any HTTP status. A `404` page, for
+  example, was cached and ingested as the source's data, and a query then failed with an unrelated
+  error, such as a CSV parse error. Such a download now fails with
+  `download: unexpected HTTP status: 404 Not Found`, and nothing is cached.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -2434,6 +2438,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
+[#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1805]: https://github.com/neilotoole/sq/issues/1805
