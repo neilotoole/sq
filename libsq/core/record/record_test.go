@@ -23,14 +23,21 @@ func TestEqual(t *testing.T) {
 	noonPlus1 := time.Date(2024, 1, 1, 12, 0, 0, 0, time.FixedZone("", 3600))
 	onePlus2 := time.Date(2024, 1, 1, 13, 0, 0, 0, time.FixedZone("", 7200))
 	noonPlus1b := time.Date(2024, 1, 1, 12, 0, 0, 0, time.FixedZone("", 3600))
-	parsedPlus1, err := time.Parse(time.RFC3339, "2024-01-01T12:00:00+01:00")
+	// Parse in UTC, as sq's SQLite driver does, so that the result doesn't
+	// depend on the local time zone: time.Parse uses time.Local for an offset
+	// that matches it.
+	parsedPlus1, err := time.ParseInLocation(time.RFC3339, "2024-01-01T12:00:00+01:00", time.UTC)
 	require.NoError(t, err)
-	parsedPlus2, err := time.Parse(time.RFC3339, "2024-01-01T13:00:00+02:00")
+	parsedPlus2, err := time.ParseInLocation(time.RFC3339, "2024-01-01T13:00:00+02:00", time.UTC)
 	require.NoError(t, err)
 	// namedX1 and namedX2 are the same instant in zones that share a name but
-	// not an offset.
+	// not an offset. namedX1b is namedX1 in a separate zone value: Go caches
+	// unnamed whole-hour zones, so noonPlus1 and noonPlus1b share a location,
+	// but it doesn't cache named zones, so namedX1 and namedX1b don't.
 	namedX1 := time.Date(2024, 1, 1, 12, 0, 0, 0, time.FixedZone("X", 3600))
+	namedX1b := time.Date(2024, 1, 1, 12, 0, 0, 0, time.FixedZone("X", 3600))
 	namedX2 := time.Date(2024, 1, 1, 13, 0, 0, 0, time.FixedZone("X", 7200))
+	require.NotSame(t, namedX1.Location(), namedX1b.Location())
 	namedEST := time.Date(2024, 1, 1, 7, 0, 0, 0, time.FixedZone("EST", -5*3600))
 	unnamedMinus5 := time.Date(2024, 1, 1, 7, 0, 0, 0, time.FixedZone("", -5*3600))
 
@@ -96,6 +103,7 @@ func TestEqual(t *testing.T) {
 		{record.Record{parsedPlus1}, record.Record{parsedPlus2}, false},
 		{record.Record{namedX1}, record.Record{namedX2}, false},
 		{record.Record{noonPlus1}, record.Record{noonPlus1b}, true},
+		{record.Record{namedX1}, record.Record{namedX1b}, true},
 		{record.Record{namedEST}, record.Record{unnamedMinus5}, false},
 	}
 

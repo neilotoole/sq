@@ -668,6 +668,14 @@ func runSQLiteDiff(t *testing.T, ddlLeft, ddlRight, insertLeft, insertRight stri
 	args ...string,
 ) (string, error) {
 	t.Helper()
+	return runSQLiteDiffOpts(t, nil, ddlLeft, ddlRight, insertLeft, insertRight, args...)
+}
+
+// runSQLiteDiffOpts is runSQLiteDiff, with each of opts set in the config.
+func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
+	ddlLeft, ddlRight, insertLeft, insertRight string, args ...string,
+) (string, error) {
+	t.Helper()
 
 	th := testh.New(t)
 	srcLeft := source.Source{
@@ -686,6 +694,9 @@ func runSQLiteDiff(t *testing.T, ddlLeft, ddlRight, insertLeft, insertRight stri
 	th.ExecSQL(&srcRight, insertRight)
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	for k, v := range opts {
+		tr.Run.Config.Options[k] = v
+	}
 	cmdArgs := append([]string{"diff", "--data"}, args...)
 	cmdArgs = append(cmdArgs, srcLeft.Handle+".t", srcRight.Handle+".t")
 	err := tr.Exec(cmdArgs...)
@@ -825,6 +836,60 @@ func TestDiff_Data_TimeOffsetChange(t *testing.T) {
 			} else {
 				require.NotContains(t, got, "aligned by position")
 			}
+		})
+	}
+}
+
+// diffDataFormats are the formats that TestDiff_Data_SubsecondChange runs
+// the diff in. Text, CSV and TSV have their own diff writers, and the rest
+// go through the diff.RecordHunkWriter adapter.
+var diffDataFormats = []string{"text", "csv", "tsv", "json", "jsonl", "yaml", "markdown"}
+
+// TestDiff_Data_SubsecondChange verifies that a change of less than a second
+// in a datetime value is reported in every format, with the same exit
+// status. By default, the diff renders the fractional seconds, so the change
+// is visible. If format.datetime is set to a format without fractional
+// seconds, the changed record renders the same on both sides, but the diff
+// still prints it as removed and added, and exits 1.
+func TestDiff_Data_SubsecondChange(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`
+	const insertLeft = `INSERT INTO t VALUES (1, '2024-01-01T12:00:00.100Z')`
+	const insertRight = `INSERT INTO t VALUES (1, '2024-01-01T12:00:00.200Z')`
+
+	for _, fm := range diffDataFormats {
+		t.Run(fm, func(t *testing.T) {
+			t.Run("default", func(t *testing.T) {
+				got, err := runSQLiteDiff(t, ddl, ddl, insertLeft, insertRight,
+					"--unified", "0", "--format", fm,
+				)
+				require.Error(t, err, "the diff must report the change in ts")
+				require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+				require.Contains(t, got, "2024-01-01T12:00:00.1Z")
+				require.Contains(t, got, "2024-01-01T12:00:00.2Z")
+			})
+
+			t.Run("format.datetime=RFC3339", func(t *testing.T) {
+				got, err := runSQLiteDiffOpts(t, map[string]any{"format.datetime": "RFC3339"},
+					ddl, ddl, insertLeft, insertRight,
+					"--unified", "0", "--format", fm,
+				)
+				require.Error(t, err, "the diff must report the change in ts")
+				require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+				require.NotContains(t, got, ".1Z")
+
+				// The removed and added lines are identical.
+				var removed, added []string
+				for _, line := range diffDataLines(got) {
+					if strings.HasPrefix(line, "-") {
+						removed = append(removed, line[1:])
+					} else {
+						added = append(added, line[1:])
+					}
+				}
+				require.NotEmpty(t, removed)
+				require.Equal(t, removed, added)
+				require.Contains(t, strings.Join(removed, "\n"), "2024-01-01T12:00:00Z")
+			})
 		})
 	}
 }

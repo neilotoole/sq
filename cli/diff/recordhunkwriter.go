@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -98,23 +99,33 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 		return
 	}
 
+	if unified == "" {
+		if !anyChanged(pairs) {
+			// No diff was found.
+			return
+		}
+
+		// The records differ, but they render the same in this format, for
+		// example two times that differ by less than format.datetime shows.
+		// The native diff writers for text, CSV and TSV print every changed
+		// record, so that the diff reports the change whatever the format. Do
+		// the same here: print all of the hunk's records as removed, and then
+		// as added.
+		hunkHeader, hunkBody = replaceAllHunk(body1, body2)
+	} else {
+		// Trim the diff "file header"... ultimately, we should change
+		// ComputeUnified to not return this (e.g. add an arg "noHeader=true")
+		trimmed := scannerz.TrimHead(ctx, unified, 2)
+
+		var ok bool
+		if hunkHeader, hunkBody, ok = strings.Cut(trimmed, "\n"); !ok {
+			err = errz.New("hunk header not found")
+			return
+		}
+	}
+
 	body1 = nil
 	body2 = nil
-
-	if unified == "" {
-		// No diff was found.
-		return
-	}
-
-	// Trim the diff "file header"... ultimately, we should change ComputeUnified
-	// to not return this (e.g. add an arg "noHeader=true")
-	trimmed := scannerz.TrimHead(ctx, unified, 2)
-
-	var ok bool
-	if hunkHeader, hunkBody, ok = strings.Cut(trimmed, "\n"); !ok {
-		err = errz.New("hunk header not found")
-		return
-	}
 
 	if err = diffdoc.ColorizeHunks(ctx, hunk, wa.pr.Diff, strings.NewReader(hunkBody)); err != nil {
 		return
@@ -126,6 +137,60 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 
 	// hunkHeader will be passed to hunk.Seal in the top defer.
 	hunkHeader = wa.pr.Diff.Section.Sprintln(hunkHeader)
+}
+
+// anyChanged returns true if any of pairs is not equal.
+func anyChanged(pairs []record.Pair) bool {
+	for i := range pairs {
+		if !pairs[i].Equal() {
+			return true
+		}
+	}
+	return false
+}
+
+// replaceAllHunk returns the header and body of a unified diff hunk that
+// removes every line of body1 and adds every line of body2.
+func replaceAllHunk(body1, body2 []byte) (header, body string) {
+	lines1 := splitLines(body1)
+	lines2 := splitLines(body2)
+
+	sb := &strings.Builder{}
+	for _, line := range lines1 {
+		sb.WriteString("-")
+		sb.WriteString(line)
+		sb.WriteString("\n")
+	}
+	for _, line := range lines2 {
+		sb.WriteString("+")
+		sb.WriteString(line)
+		sb.WriteString("\n")
+	}
+
+	return "@@ " + hunkRange("-", len(lines1)) + " " + hunkRange("+", len(lines2)) + " @@", sb.String()
+}
+
+// hunkRange returns one side of a unified diff hunk header, such as "-1,3",
+// for count lines starting at line 1. As in diff, a count of 1 is omitted,
+// and an empty range starts at line 0.
+func hunkRange(prefix string, count int) string {
+	switch count {
+	case 0:
+		return prefix + "0,0"
+	case 1:
+		return prefix + "1"
+	default:
+		return prefix + "1," + strconv.Itoa(count)
+	}
+}
+
+// splitLines splits b into lines, without the trailing newline.
+func splitLines(b []byte) []string {
+	s := strings.TrimSuffix(stringz.UnsafeString(b), "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
 }
 
 func (wa *recordHunkWriterAdapter) renderRecords(ctx context.Context,
