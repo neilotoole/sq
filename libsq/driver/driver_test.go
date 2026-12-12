@@ -616,8 +616,13 @@ var coreDrivers = []drivertype.Type{
 	drivertype.ClickHouse,
 	drivertype.Oracle,
 	drivertype.DuckDB,
+	drivertype.Rqlite,
+	drivertype.Databricks,
 	drivertype.CSV,
 	drivertype.TSV,
+	drivertype.JSON,
+	drivertype.JSONA,
+	drivertype.JSONL,
 	drivertype.XLSX,
 }
 
@@ -630,12 +635,17 @@ var sqlDrivers = []drivertype.Type{
 	drivertype.ClickHouse,
 	drivertype.Oracle,
 	drivertype.DuckDB,
+	drivertype.Rqlite,
+	drivertype.Databricks,
 }
 
 // docDrivers is a slice of the doc driver types.
 var docDrivers = []drivertype.Type{
 	drivertype.CSV,
 	drivertype.TSV,
+	drivertype.JSON,
+	drivertype.JSONA,
+	drivertype.JSONL,
 	drivertype.XLSX,
 }
 
