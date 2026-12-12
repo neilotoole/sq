@@ -518,6 +518,21 @@ func (c *planChunk) sortsOnBound() bool {
 	return len(c.orderBinds) > 0
 }
 
+// joinReadsOrdered returns true if a join that follows c's order_by reads c's
+// SELECT as a subquery, where next is the projection after the join, or nil.
+// If the order_by sorts on a name that only c's projection defines, next
+// doesn't take that projection's place: see sortsOnBound. It reads c's SELECT
+// as a subquery, which doesn't select the columns of a table that the SELECT
+// joins. So the join shares next's SELECT instead, as in
+//
+//	.actor.actor_id:k | order_by(.k-) | join(.customer, .actor.actor_id == .customer.customer_id)
+//	  | .actor.actor_id:k, .customer.first_name
+//
+// With no projection after it, the join shares c's SELECT, as it always has.
+func (c *planChunk) joinReadsOrdered(next *ast.SegmentNode) bool {
+	return next != nil && c.readsSubquery && c.sortsOnBound()
+}
+
 // displacesOrder returns true if the aggregate projection seg, whose group_by
 // is written before it, and after c's order_by, would change the column that
 // the order_by sorts on, if the two shared c's SELECT: see sortsOnBound and
@@ -750,7 +765,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		case segJoin, segWhere, segUnique, segOrderBy, segRange:
 		}
 
-		if !cur.accepts(seg, kind) {
+		if !cur.accepts(seg, kind) || (kind == segJoin && cur.joinReadsOrdered(nextProjection(segs, i))) {
 			cur = newPlanChunk(chunks)
 			chunks = append(chunks, cur)
 		}

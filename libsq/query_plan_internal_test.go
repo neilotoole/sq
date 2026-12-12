@@ -1089,6 +1089,39 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
+			// The order_by sorts on k, which only the projection before it
+			// defines, so the projection after the join doesn't take that
+			// one's place. The join shares the later projection's SELECT,
+			// which can then select the joined table's column.
+			name: "unique-alias-order-by-alias-join-projection",
+			in:   `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.customer, .actor.actor_id == .customer.customer_id) | .actor.actor_id:k, .customer.first_name | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name | unique`,
+				`.actor.actor_id:k | order_by(.k-)`,
+				`join(.customer,.actor.actor_id==.customer.customer_id) | .actor.actor_id:k,.customer.first_name | .[0:3]`,
+			},
+		},
+		{
+			// As above, with no projection after the join: the join shares
+			// the order_by's SELECT, as it always has.
+			name: "unique-alias-order-by-alias-join",
+			in:   `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.customer, .actor.actor_id == .customer.customer_id) | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name | unique`,
+				`.actor.actor_id:k | order_by(.k-) | join(.customer,.actor.actor_id==.customer.customer_id) | .[0:3]`,
+			},
+		},
+		{
+			// As above, for an order_by on a column of the subquery, which
+			// the later projection can still take the place of.
+			name: "unique-projection-order-by-col-join-projection",
+			in:   `@sakila | .actor | .actor_id, .first_name | unique | .actor_id | order_by(.actor_id-) | join(.customer, .actor.actor_id == .customer.customer_id) | .actor.actor_id, .customer.first_name | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name | unique`,
+				`.actor_id | order_by(.actor_id-) | join(.customer,.actor.actor_id==.customer.customer_id) | .actor.actor_id,.customer.first_name | .[0:3]`,
+			},
+		},
+		{
 			// A plain projection after a row range that reads a column which
 			// the range's projection doesn't select reads the range's SELECT
 			// as a subquery, which doesn't have the column.

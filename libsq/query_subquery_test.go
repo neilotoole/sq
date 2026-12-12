@@ -4629,6 +4629,69 @@ func TestQuery_subquery(t *testing.T) {
 				assertSinkCellString(2, 0, "198"), assertSinkCellValue(2, 1, "MARY"),
 			},
 		},
+		{
+			// The order_by sorts on k, which only the projection before it
+			// defines, so the projection after the join doesn't take that
+			// one's place. The join then reads the order_by's SELECT as a
+			// subquery too: in that SELECT, the later projection couldn't
+			// select the joined table's columns. The subquery has a
+			// first_name of its own, the actor's.
+			name:         "unique-alias-order-by-alias-join-projection-of-joined-col",
+			in:           `@sakila | .actor | .actor_id, .first_name:n | unique | .actor.actor_id:k, .first_name | order_by(.k-) | join(.customer, .actor.actor_id == .customer.customer_id) | .actor.actor_id:k, .customer.first_name | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "JEANNE"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellValue(1, 1, "BETH"),
+				assertSinkCellString(2, 0, "198"), assertSinkCellValue(2, 1, "ELSIE"),
+			},
+		},
+		{
+			// As above, where the subquery has no first_name.
+			name:         "unique-alias-order-by-alias-join-projection-of-joined-col-only",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:k | order_by(.k-) | join(.customer, .actor.actor_id == .customer.customer_id) | .actor.actor_id:k, .customer.first_name | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellValue(0, 1, "JEANNE"),
+				assertSinkCellString(1, 0, "199"), assertSinkCellValue(1, 1, "BETH"),
+				assertSinkCellString(2, 0, "198"), assertSinkCellValue(2, 1, "ELSIE"),
+			},
+		},
+		{
+			// As above, for an aggregate of the joined table's column: the
+			// last of the customers' first names, and not of the actors',
+			// which is ZERO.
+			name:         "unique-alias-order-by-alias-join-max-of-joined-col",
+			in:           `@sakila | .actor | .actor_id, .first_name:n | unique | .actor.actor_id:k, .first_name | order_by(.k-) | join(.customer, .actor.actor_id == .customer.customer_id) | max(.customer.first_name):m`,
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "YVONNE")},
+		},
+		{
+			// The projection before the row range selects staff_id without a
+			// table: the subquery's column, the payment's. The customer
+			// table, which the range's SELECT joins, has no such column, so
+			// its selector doesn't name that result column.
+			name:            "unique-join-bare-col-order-by-range-projection-of-joined-table",
+			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .staff_id, .payment_id | order_by(.payment_id-) | .[0:3] | .customer.staff_id`,
+			wantErrContains: "column {.customer.staff_id} isn't selected by the subquery",
+		},
+		{
+			// As above, for a column that the subquery renamed: first_name
+			// is the subquery's n, the actor's, and not the customer's.
+			name:            "unique-join-bare-renamed-col-order-by-range-projection-of-joined-table",
+			in:              `@sakila | .actor | .actor_id, .first_name:n | unique | join(.customer, .actor.actor_id == .customer.customer_id) | .first_name, .actor.actor_id | order_by(.actor.actor_id-) | .[0:3] | .customer.first_name`,
+			wantErrContains: "column {.customer.first_name} isn't selected by the subquery",
+		},
+		{
+			// A column that the projection selects without a table, and that
+			// the subquery doesn't have, is the joined table's.
+			name:         "unique-join-bare-joined-col-order-by-range-projection-of-joined-table",
+			in:           `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .email, .payment_id | order_by(.payment_id-) | .[0:3] | .customer.email`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "PATRICIA.JOHNSON@sakilacustomer.org"),
+				assertSinkCellValue(2, 0, "PATRICIA.JOHNSON@sakilacustomer.org"),
+			},
+		},
 	}
 
 	for _, tc := range testCases {

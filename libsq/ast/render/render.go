@@ -254,8 +254,14 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 	case sc.SingleTable || sc.Bare[col]:
 		// The subquery's column that the projection selected by that
 		// column name is the table's: the subquery reads only that table,
-		// or selected the column without qualifying it.
+		// or selected the column without qualifying it. In a join, a
+		// column that's selected so, and that's known to be a column of
+		// the subquery that the join reads, isn't the column of a table
+		// that the join adds: one that isn't inside that subquery.
 		out, ok = sc.Sources[col]
+		if ok && !sc.SingleTable && sc.holdsInner(out) && !sc.Inner.Tables[tbl] {
+			ok = false
+		}
 	}
 
 	switch {
@@ -270,6 +276,17 @@ func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, ou
 	default:
 		return out, false, ins, nil
 	}
+}
+
+// holdsInner returns true if the subquery's column name is known to select a
+// column of Inner: see InnerCols.
+func (sc *SubqueryCols) holdsInner(name string) bool {
+	for _, held := range sc.InnerCols {
+		if slices.Contains(held, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // TracesInner returns true if a selector of the table tbl is traced through
