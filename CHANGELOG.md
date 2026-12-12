@@ -492,9 +492,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
   response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
   response other than `200` that an earlier version cached is no longer used.
-- [#1789]: Once [`sq version`](https://sq.io/docs/cmd/version) had run, `sq` stopped removing empty
-  dirs from its cache dir, so they piled up until the next `sq cache clear`. For example, after
-  `sq cache clear @grp/data`, the empty dir of the `grp` group stayed. `sq` now removes them again.
+- [#1789]: Once [`sq version`](https://sq.io/docs/cmd/version) had checked for a newer version,
+  `sq` stopped removing empty dirs from its cache dir, so they piled up until the whole cache was
+  cleared with `sq cache clear`. For example, after `sq cache clear @grp/data`, the empty dir of the
+  `grp` group stayed. `sq` now removes them again.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code

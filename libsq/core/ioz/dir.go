@@ -288,7 +288,8 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 
 	// Every entry (if any) is a dir, except in the root. Recursively prune each
 	// dir, tracking whether they all removed themselves. With no entries, the
-	// dir is already empty and allChildrenRemoved stays true.
+	// dir is already empty and allChildrenRemoved stays true. entry.IsDir is
+	// false for a symlink, so a symlink in the root isn't followed.
 	allChildrenRemoved := true
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -315,8 +316,8 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 		}
 	}
 
-	// dir is now empty iff every child removed itself (or it had no children).
-	// Prune it too, unless it's the root, which is never removed.
+	// A dir other than the root is now empty iff every child removed itself
+	// (or it had no children), so prune it too. The root is never removed.
 	if !isRoot && allChildrenRemoved {
 		var (
 			n    int
