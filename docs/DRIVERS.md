@@ -56,10 +56,9 @@ service instead. Databricks is the first: see
 
 **Getting started:** Examine an existing driver implementation as a reference.
 
-For a client/server SQL driver, [`postgres`](../drivers/postgres) is the most conventional template.
-The [extension guide](./ARCHITECTURE.md#extension-guide) in ARCHITECTURE.md walks through the
-[`oracle`](../drivers/oracle) driver step by step, with real code, and is the best place to see
-how a driver works around engine quirks. For an embedded SQL driver, see
+For a client/server SQL driver, [`postgres`](../drivers/postgres) is the most conventional template,
+and [`oracle`](../drivers/oracle) is the best place to see how a driver works around engine
+quirks. For an embedded SQL driver, see
 [`duckdb`](../drivers/duckdb), which also shows how `driver.AccessMode` is used to open a file
 read-only versus read-write. For a hosted engine, see [`databricks`](../drivers/databricks).
 
@@ -85,8 +84,7 @@ documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
 Most of these touchpoints aren't enforced by the compiler or by a failing test, which is how
 past drivers shipped without some of them. Work through the list.
 
-1. **Driver package**: `drivers/{driver}/` (see
-   [ARCHITECTURE.md](./ARCHITECTURE.md#extension-guide)).
+1. **Driver package**: `drivers/{driver}/` (see [Package structure](#package-structure)).
 2. **Driver type**: constant in
    [`libsq/source/drivertype/drivertype.go`](../libsq/source/drivertype/drivertype.go),
    plus a matching `typeCases` entry in
@@ -431,8 +429,11 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 - **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks),
   `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
 - **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
-  set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`;
-  Databricks has its own, for statements the default doesn't know.
+  set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`.
+  Databricks has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements
+  that return rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query
+  mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
+  by its literal statement.
 - **Ops**: The rendering of SLQ operators. Every driver uses `dialect.DefaultOps()`.
 - **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
   which has no full outer join.
@@ -444,16 +445,20 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 - **IntBool**: Whether the database uses integers (0/1) for boolean values.
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
-  time. SQLite sets it; nothing else does.
+  time. SQLite sets it; nothing else does. Without it, concurrent table copies (such as those
+  populating a cross-source join DB) contend on the file lock and fail with "database is
+  locked" ([#975](https://github.com/neilotoole/sq/issues/975)).
 - **IsRowsAffectedUnsupported** and **CountSubmittedRows**: see [Rows affected](#rows-affected).
 - **TxSupport**: see [Transactions and writes](#transactions-and-writes).
 - **StableRead**: Set when a plain read of a table can return its rows in a
   different order each time, as with parallel or shared scans. `sq diff --data`
   pairs the rows of keyless tables by position, so it needs a repeatable order.
   PostgreSQL sets `TxStmts`, which turn off `synchronize_seqscans` and parallel
-  scans for the read's transaction, and ClickHouse sets `OrderByColumns`,
+  scans for the read's transaction (this covers a sequential scan of a table, but not every
+  view), and ClickHouse, which reads a table's parts in parallel, sets `OrderByColumns`,
   `Unsortable`, `SortType` and `StoredOrder`. See
-  [#1598](https://github.com/neilotoole/sq/issues/1598).
+  [#1598](https://github.com/neilotoole/sq/issues/1598) and the
+  [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
 See the
 [dialect comparison table](./ARCHITECTURE.md#dialect-comparison-table) in
@@ -471,8 +476,10 @@ cross-source copies. How it writes depends on `Dialect.TxSupport`:
 | `TxNone`        | `BeginTx` fails                             | Databricks                                          |
 
 With `TxFull`, `DBWriter` writes in a transaction, and rolls it back on failure. Otherwise it
-writes through one connection, never claims a rollback, and a failure returns a
-`libsq.PartialWriteError` that says how many rows were written. A client whose `BeginTx` is a
+writes through one pinned connection, never claims a rollback, and a failure returns a
+`libsq.PartialWriteError` that says what was written:
+`insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been
+created by this command]: <cause>`. A client whose `BeginTx` is a
 silent no-op, as clickhouse-go's and gorqlite's are, must set `TxNoOp`, or a failed write would
 be reported as rolled back when it wasn't.
 
@@ -599,10 +606,8 @@ fields, never the client's message text.
 
 #### Database-specific quirks
 
-Document any database-specific behaviors that affect driver implementation:
+Document any database-specific behaviors that affect driver implementation, such as:
 
-- **Transaction support**: Some databases (e.g., ClickHouse, Databricks) don't support
-  traditional ACID transactions. See [Transactions and writes](#transactions-and-writes).
 - **DDL requirements**: ClickHouse's MergeTree engine requires an `ORDER BY`
   clause, and nullable columns cannot be used in the sorting key.
 - **Update syntax**: Some databases use non-standard UPDATE syntax (e.g.,
@@ -637,14 +642,26 @@ A hosted engine, such as Databricks, has no docker image, so its tests need a di
 ### Non-SQL drivers
 
 Non-SQL (document) drivers handle file-based data sources like CSV, JSON, and
-Excel files. These drivers implement only `driver.Driver`, not `driver.SQLDriver`.
+Excel files. These drivers implement only `driver.Driver`, not `driver.SQLDriver`: they have no
+`Dialect` and no Kind→DB-type mapping of their own, since the scratch database they ingest into
+supplies those. [`csv`](../drivers/csv) is the simplest complete example.
 
 Key considerations:
 
-- **Ingest pattern**: Document drivers typically "ingest" data into a scratch
-  SQLite database for query execution. See
-  [`csv/ingest.go`](../drivers/csv/ingest.go) for an example.
-- **Type detection**: Implement heuristics to detect column types from data
+- **Provider**: a document `Provider` takes an `Ingester` and `Files` in addition to the logger,
+  and one provider can serve several types (the CSV provider serves `csv` and `tsv`, so its
+  `driveri` carries its type). Set `driver.Metadata.Monotable` for a format that holds a single
+  table, as CSV does and an XLSX workbook doesn't.
+- **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
+  which manages the scratch database (SQLite) and the ingest cache, and returns a `Grip` on the
+  scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
+  [`csv/ingest.go`](../drivers/csv/ingest.go).
+- **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
+  returns a type plus a confidence score, so that competing detectors can be ranked. A format
+  with magic bytes (as XLSX has) can be far more decisive than CSV, which has to guess from
+  structure. See [`csv/detect_type.go`](../drivers/csv/detect_type.go). Register the detectors
+  with `Files.AddDriverDetectors` in `FinishRunInit`, next to the provider.
+- **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
   Types are detected from a sample of the data (`ingest.sample-size` rows), so
   pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from
