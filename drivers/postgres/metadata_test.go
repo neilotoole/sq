@@ -1,7 +1,6 @@
 package postgres_test
 
 import (
-	"context"
 	"database/sql"
 	"testing"
 	"time"
@@ -660,10 +659,10 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		// Close waits for an open transaction, which a failed check below can
-		// leave, so don't let it hang the test run.
+		// leave, so don't let it hang the test run. The session's styles
+		// needn't be reset: the pool is this test's, and closes with it.
 		done := make(chan struct{})
 		go func() {
-			_, _ = conn.ExecContext(context.Background(), "RESET DateStyle; RESET IntervalStyle")
 			_ = conn.Close()
 			close(done)
 		}()
@@ -676,14 +675,17 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	_, err = conn.ExecContext(th.Context, "SET DateStyle = 'German'; SET IntervalStyle = 'sql_standard'")
 	require.NoError(t, err)
 
-	// settings returns the session's search_path, DateStyle and
-	// IntervalStyle.
-	settings := func(q sqlz.Queryer) ([3]string, error) {
-		var s [3]string
+	// settings returns the session's search_path, DateStyle, IntervalStyle
+	// and application_name. The callbacks that fail set application_name
+	// with a plain SET, which a commit keeps and a rollback undoes.
+	settings := func(q sqlz.Queryer) ([4]string, error) {
+		var s [4]string
 		err := q.QueryRowContext(th.Context, "SELECT current_setting('search_path'), "+
-			"current_setting('DateStyle'), current_setting('IntervalStyle')").Scan(&s[0], &s[1], &s[2])
+			"current_setting('DateStyle'), current_setting('IntervalStyle'), "+
+			"current_setting('application_name')").Scan(&s[0], &s[1], &s[2], &s[3])
 		return s, err
 	}
+	const setAppName = "SET application_name = 'sq_test_in_tx'"
 	searchPath := func(q sqlz.Queryer) (string, error) {
 		s, err := settings(q)
 		return s[0], err
@@ -691,7 +693,8 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	before, err := settings(conn)
 	require.NoError(t, err)
 	require.NotEmpty(t, before[0])
-	require.Equal(t, [3]string{before[0], "German, DMY", "sql_standard"}, before)
+	require.Equal(t, [4]string{before[0], "German, DMY", "sql_standard", before[3]}, before)
+	require.NotEqual(t, "sq_test_in_tx", before[3])
 
 	// The values are read in the transaction, and checked after it ends: a
 	// failed require in it would leave the transaction open.
@@ -720,17 +723,26 @@ func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
 	require.Equal(t, before, after)
 
 	wantErr := errz.New("fail inside the transaction")
-	err = postgres.WithEmptySearchPath(th.Context, conn, func(*sql.Tx) error { return wantErr })
+	err = postgres.WithEmptySearchPath(th.Context, conn, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(th.Context, setAppName); err != nil {
+			return err
+		}
+		return wantErr
+	})
 	require.ErrorIs(t, err, wantErr)
 	after, err = settings(conn)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 
-	// A panic in fn rolls the transaction back too. If it didn't, the next
-	// query would run in the transaction and see its settings.
+	// A panic in fn rolls the transaction back too. If the transaction were
+	// left open, the next query would run in it and see its settings; if it
+	// were committed, application_name would keep its new value.
 	func() {
 		defer func() { require.Equal(t, "panic inside the transaction", recover()) }()
-		_ = postgres.WithEmptySearchPath(th.Context, conn, func(*sql.Tx) error {
+		_ = postgres.WithEmptySearchPath(th.Context, conn, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(th.Context, setAppName); err != nil {
+				return err
+			}
 			panic("panic inside the transaction")
 		})
 	}()
