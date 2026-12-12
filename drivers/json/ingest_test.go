@@ -99,7 +99,7 @@ func BenchmarkIngestJSONL_Flat(b *testing.B) {
 	}
 
 	for _, tc := range testCases {
-		newRdrFn := func(_ context.Context) (io.ReadCloser, error) { //nolint:unparam
+		newRdrFn := func(_ context.Context) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader(tc.input)), nil
 		}
 
