@@ -310,8 +310,9 @@ func (p bindPlan) convertSet(vals []any) ([]any, error) {
 }
 
 // planFor returns the bind plan for cols, from each column's native type, so
-// that a value arrives unchanged. Writes to ARRAY, MAP, STRUCT and VARIANT
-// columns are refused, with a bindError naming the column and type.
+// that a value arrives unchanged. Writes to ARRAY, MAP, STRUCT, VARIANT,
+// GEOMETRY and GEOGRAPHY columns are refused, with a bindError naming the
+// column and type.
 func planFor(cols []destCol) (bindPlan, error) {
 	plan := make(bindPlan, len(cols))
 	for i, col := range cols {
@@ -365,6 +366,10 @@ func bindFor(col destCol) (colBind, error) {
 	case "ARRAY", "MAP", "STRUCT", "VARIANT":
 		return colBind{}, newBindError(col.Name, base,
 			"writing to ARRAY, MAP, STRUCT and VARIANT columns isn't supported")
+	case "GEOMETRY", "GEOGRAPHY":
+		// Databricks has no cast from text to a geospatial type.
+		return colBind{}, newBindError(col.Name, base,
+			"writing to GEOMETRY and GEOGRAPHY columns isn't supported")
 	case "TINYINT", "BYTE", "SMALLINT", "SHORT", "INT", "INTEGER", "BIGINT", "LONG",
 		"FLOAT", "REAL", "DOUBLE", "BOOLEAN":
 		return colBind{placeholder: "CAST(? AS " + base + ")"}, nil

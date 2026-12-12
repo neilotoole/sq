@@ -282,6 +282,8 @@ Databricks Runtime 18 LTS or later.
 
 - **`ARRAY`, `MAP`, `STRUCT` and `VARIANT`** columns are refused, before anything is written.
   `sq` reads these types as JSON text, and can write that text to a `STRING` column.
+- **`GEOMETRY` and `GEOGRAPHY`** columns are refused too. `sq` reads them as WKT or EWKT text, and
+  Databricks has no cast from text to these types.
 - **`DECIMAL`**: Databricks rounds a number half up to the column's scale. If the rounded number
   doesn't fit the column, `sq` refuses it before it sends the batch.
 - **`BINARY`** takes bytes, or text, written as its bytes. A value of any other type is refused.

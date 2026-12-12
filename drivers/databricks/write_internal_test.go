@@ -185,7 +185,10 @@ func TestPlanFor_Refused(t *testing.T) {
 		require.True(t, isBindError(err))
 	})
 
-	for _, fullType := range []string{"array<int>", "map<string,int>", "struct<a:int>", "variant"} {
+	for _, fullType := range []string{
+		"array<int>", "map<string,int>", "struct<a:int>", "variant",
+		"geometry(0)", "GEOMETRY(ANY)", "geography(4326)",
+	} {
 		t.Run(fullType, func(t *testing.T) {
 			cols := []destCol{
 				newDestCol(context.Background(), "c_ok", "int"),

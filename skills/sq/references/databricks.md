@@ -32,15 +32,15 @@ sends the statement to the warehouse as is, DDL and DML included.
   or column mapping, so the warehouse won't rename their columns. To keep native types, create the
   table first (e.g. `sq tbl copy --data=false`).
 - **Values:** writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns are refused (write JSON
-  text to a `STRING` column instead). A `DECIMAL` that doesn't fit after rounding half up to the
-  column's scale is refused. `BINARY` takes bytes or text. NULL stays NULL (never a zero value),
-  so a NULL in a `NOT NULL` column is the warehouse's error. A date-time into a `STRING` column is
-  written as UTC RFC 3339 text, whatever the session `timezone`. `ansi_mode` is on by default,
-  so a failed cast is an error. Turn it off with the `driver.databricks.ansi-mode` option (which
-  overrides the location) or `ansi_mode=false` in the location. Then an invalid cast gives NULL
-  and an integer overflow wraps, though sq still refuses a `DECIMAL` that doesn't fit. For a
-  `sq sql --insert` destination that's a different source, the flag doesn't reach it; set the
-  option in the config instead.
+  text to a `STRING` column instead), and so are writes into `GEOMETRY` and `GEOGRAPHY` columns. A
+  `DECIMAL` that doesn't fit after rounding half up to the column's scale is refused. `BINARY` takes
+  bytes or text. NULL stays NULL (never a zero value), so a NULL in a `NOT NULL` column is the
+  warehouse's error. A date-time into a `STRING` column is written as UTC RFC 3339 text, whatever
+  the session `timezone`. `ansi_mode` is on by default, so a failed cast is an error. Turn it off
+  with the `driver.databricks.ansi-mode` option (which overrides the location) or `ansi_mode=false`
+  in the location. Then an invalid cast gives NULL and an integer overflow wraps, though sq still
+  refuses a `DECIMAL` that doesn't fit. For a `sq sql --insert` destination that's a different
+  source, the flag doesn't reach it; set the option in the config instead.
 - **`sq tbl copy`** uses `CREATE TABLE ... LIKE` (types, `NOT NULL`, comments, constraints,
   defaults, table properties, column mapping, identity columns with their counter), then
   `INSERT ... SELECT`; if the `INSERT` fails, it drops the copy. Copying rows into a

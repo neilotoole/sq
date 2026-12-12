@@ -470,4 +470,13 @@ func TestLive_PrepareInsertStmt(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "arr")
 	require.Contains(t, err.Error(), "ARRAY")
+
+	// So is a geospatial destination column.
+	_, err = db.ExecContext(th.Context, "CREATE TABLE geo (id INT, g GEOMETRY(4326), gg GEOGRAPHY(4326))")
+	require.NoError(t, dbxfixture.Redact(err))
+	for _, c := range []struct{ col, typ string }{{"g", "GEOMETRY"}, {"gg", "GEOGRAPHY"}} {
+		_, err = drvr.PrepareInsertStmt(th.Context, db, "geo", []string{"id", c.col}, 1)
+		require.Error(t, err, c.col)
+		require.Contains(t, err.Error(), c.typ)
+	}
 }
