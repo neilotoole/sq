@@ -276,3 +276,18 @@ func renderFuncEndsWithBinary(rc *render.Context, fn *ast.FuncNode) (string, err
 func renderFuncLikeBinary(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	return render.RenderLikeRaw(rc, fn, render.LikeRawOpts{Op: "LIKE BINARY"})
 }
+
+// renderNoMergeHint returns the optimizer hint that keeps MySQL from merging
+// the derived table alias into the query that reads from it: see
+// render.Renderer.NoMergeHint.
+//
+// MySQL merges a derived table that it can, such as "SELECT * FROM (...)",
+// into the outer query. If a derived table inside the merged one has the
+// same alias, MySQL then binds a column that the outer query's ORDER BY,
+// GROUP BY or HAVING names in full, such as `actor`.`actor_id`, to a result
+// column named actor_id, rather than to the derived table's column.
+// It was seen on MySQL 9.7. MariaDB binds the name to the derived table's
+// column, with or without the hint, which it accepts.
+func renderNoMergeHint(rc *render.Context, alias string) string {
+	return "/*+ NO_MERGE(" + rc.Dialect.Enquote(alias) + ") */"
+}

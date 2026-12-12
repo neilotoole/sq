@@ -25,13 +25,21 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 		}
 
 		switch col := col.(type) {
-		case *ast.ColSelectorNode:
-			if vals[i], err = renderSelectorNode(rc.Dialect, col); err != nil {
+		case *ast.ColSelectorNode, *ast.TblColSelectorNode:
+			if vals[i], err = renderSelectorNode(rc, col); err != nil {
 				return "", err
 			}
-		case *ast.TblColSelectorNode:
-			if vals[i], err = renderSelectorNode(rc.Dialect, col); err != nil {
-				return "", err
+
+			// A selector of a subquery column whose name differs, because
+			// the subquery aliased it, keeps the selector's name.
+			if aliasFrag == "" {
+				name, ok, rerr := subqueryColName(rc, col)
+				if rerr != nil {
+					return "", rerr
+				}
+				if colName := selectorColName(col); ok && name != colName {
+					aliasFrag = " AS " + rc.Dialect.Enquote(colName)
+				}
 			}
 		case *ast.FuncNode:
 			if vals[i], err = rc.Renderer.Function(rc, col); err != nil {
@@ -68,9 +76,40 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 			vals[i] = col.Text() // for now, we just return the raw text
 		}
 
+		if alias, ok := rc.ColAliases[i]; ok {
+			aliasFrag = " AS " + rc.Dialect.Enquote(alias)
+		}
+
 		vals[i] += aliasFrag
 	}
 
 	text := strings.Join(vals, ", ")
 	return text, nil
+}
+
+// selectorColName returns the column name of a column selector.
+func selectorColName(node ast.Node) string {
+	switch node := node.(type) {
+	case *ast.ColSelectorNode:
+		return node.ColName()
+	case *ast.TblColSelectorNode:
+		return node.ColName()
+	default:
+		return ""
+	}
+}
+
+// ColExpr renders the expression of the result column col, without its
+// alias.
+func ColExpr(rc *Context, col ast.ResultColumn) (string, error) {
+	switch col := col.(type) {
+	case *ast.ColSelectorNode, *ast.TblColSelectorNode:
+		return renderSelectorNode(rc, col)
+	case *ast.FuncNode:
+		return rc.Renderer.Function(rc, col)
+	case *ast.ExprElementNode:
+		return rc.Renderer.Expr(rc, col.ExprNode())
+	default:
+		return col.Text(), nil
+	}
 }

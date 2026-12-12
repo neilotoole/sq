@@ -2,6 +2,7 @@
 package render
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -34,13 +35,372 @@ type Context struct {
 	// #839. It's nil unless at least one result column has a forced kind.
 	ResultColumnKinds map[int]kind.Kind
 
+	// SubqueryCols, if non-nil, describes the columns of the subquery that
+	// the query reads from, so that the query's selectors refer to them.
+	SubqueryCols *SubqueryCols
+
+	// ColAliases, if non-nil, maps a result column's position to an alias
+	// that it's rendered with, in place of its own. It gives a subquery's
+	// result columns distinct names: MySQL and SQL Server reject duplicate
+	// column names in a subquery.
+	ColAliases map[int]string
+
+	// ColRefs, if non-nil, maps a column name to the rendered reference that
+	// a selector of that name, without a table, renders as: a column that the
+	// query reads, such as "payment"."customer_id", a result column, such as
+	// "n", or a result column's expression. It takes precedence over every
+	// other way of resolving the selector, other than in a function's
+	// arguments. It's set for a query's ORDER BY, GROUP BY and HAVING, for
+	// the names whose meaning is known: SQL binds a name differently in each
+	// of those clauses, and in each database.
+	//
+	// An empty reference leaves the term of that name out of an ORDER BY or
+	// a GROUP BY: the term is a constant, which doesn't order the rows, or
+	// split them into groups, and which can't be rendered there, where an
+	// integer is a result column's position.
+	ColRefs map[string]string
+
+	// OrderSkip holds the terms of an ORDER BY that are left out of it: an
+	// earlier term sorts on the same column. A later term on that column
+	// can't change the order of the rows, and SQL Server rejects a column
+	// that's repeated in ORDER BY.
+	OrderSkip map[*ast.OrderByTermNode]bool
+
+	// RowNumRefs, if non-nil, is the ColRefs for the window of rownum(),
+	// which sorts on the query's ordering, in a query that reads from
+	// tables. A window doesn't see the query's result columns, other than on
+	// a database such as ClickHouse, which binds a name to a result column
+	// before a table's column. See also SubqueryCols.RowNumOrder.
+	RowNumRefs map[string]string
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.
 	DBSemver string
 
+	// Subquery, if non-empty, is the SQL of a subquery that takes the place
+	// of the left table in the rendered FROM clause. The subquery is aliased
+	// with that table's alias or name, so that selectors such as
+	// ".actor.first_name" still refer to it. See FromSubquery.
+	Subquery string
+
 	// Dialect is the driver dialect.
 	Dialect dialect.Dialect
+}
+
+// SubqueryCols describes the columns of a subquery that a query reads from.
+// See Context.SubqueryCols.
+type SubqueryCols struct {
+	// Tables holds the names and aliases of the tables inside the subquery.
+	// A table-qualified selector, such as ".film.title", whose table is in
+	// Tables, refers to a column of the subquery.
+	Tables map[string]bool
+
+	// Cols maps a selector to the name of the subquery column it refers to.
+	// The key is "tbl.col" for a table-qualified selector, and ".col" for an
+	// unqualified one. An empty value means that the subquery has more than
+	// one column the selector could refer to. Cols is nil if the subquery
+	// selects all the columns of a table, or of a join (see SelectsJoin):
+	// then ".tbl.col" refers to the subquery's column "col".
+	Cols map[string]string
+
+	// Aliases maps a name of the outer query's result columns, as a selector
+	// can name it, to the name that the query renders the column as. See
+	// PreferAliases.
+	Aliases map[string]string
+
+	// Sources maps the name of a column that the subquery's projection
+	// selects, such as first_name in ".first_name:fn", to the name of the
+	// subquery's column that holds it, fn: the first one, if the projection
+	// selects the column more than once.
+	Sources map[string]string
+
+	// SourceCols is as Sources, with every column of the subquery that holds
+	// the column, in the projection's order.
+	SourceCols map[string][]string
+
+	// TblCols maps a table-qualified selector of the subquery's projection,
+	// "tbl.col", to the names of the subquery's columns that it selects, in
+	// the projection's order: more than one, if the projection selects the
+	// table's column more than once.
+	TblCols map[string][]string
+
+	// Inner describes the columns of the subquery that this subquery reads
+	// from, if those columns are known. A selector that names a table inside
+	// Inner, such as ".actor.first_name", is then traced through it: to
+	// Inner's column that holds the table's column, and from there to the
+	// column of this subquery that selects it (see InnerCols), under
+	// whatever names. It's nil otherwise.
+	Inner *SubqueryCols
+
+	// InnerCols maps the name of a column of Inner to the names of this
+	// subquery's columns that select it, in the projection's order.
+	InnerCols map[string][]string
+
+	// Alias is the subquery's alias.
+	Alias string
+
+	// LeftTable is the name or alias of the subquery's left table. A
+	// selector of it, such as ".film.title", refers to the subquery's
+	// column of that name: the left table's columns come first.
+	LeftTable string
+
+	// RowNumOrder is the ORDER BY clause of the window of rownum(): the
+	// query's ordering. It's empty if the query has no ordering.
+	RowNumOrder string
+
+	// SelectsJoin is true if the subquery selects all the columns of a join.
+	// Then a selector of a table that it joins can't be resolved: it would
+	// refer to the left table's column of the same name, if there's one. A
+	// selector of LeftTable can.
+	SelectsJoin bool
+
+	// PreferAliases, if true, resolves an unqualified selector that names
+	// one of Aliases to the outer query's result column, before a subquery
+	// column of that name. It's set while rendering ORDER BY, GROUP BY and
+	// HAVING, which apply after the projection. Otherwise, as in WHERE, an
+	// unqualified selector refers to a subquery column. See also
+	// Context.ColRefs, which takes precedence.
+	PreferAliases bool
+
+	// SingleTable is true if the subquery reads a single table: no join.
+	SingleTable bool
+
+	// BySource, if true, resolves an unqualified selector by the column that
+	// the subquery's projection selects (see Sources), rather than by the
+	// subquery's result column name. It's set while rendering an ORDER BY
+	// that moved out of the subquery and sorts on the columns that its
+	// projection reads.
+	BySource bool
+
+	// Joined is true if the outer query joins other tables to the subquery.
+	// Then an unqualified selector of a subquery column renders with Alias,
+	// if the subquery's columns are known: a joined table could have a
+	// column of that name. One that isn't a subquery column is left as it
+	// is: it names an alias of the outer query's projection, since a column
+	// of a joined table names its table.
+	Joined bool
+
+	// Qualify, if true, qualifies an unqualified column selector with Alias.
+	// This keeps a column of the subquery distinct from a result column
+	// alias of the same name, which ClickHouse would otherwise resolve to.
+	Qualify bool
+}
+
+// resolveCol returns the name of the subquery column that the selector
+// .tbl.col refers to. If tbl is empty, the selector is unqualified. If the
+// returned outer is true, the selector doesn't refer to a subquery column,
+// but to the outer query's result column col, or to a joined table's
+// column: see SubqueryCols.Aliases and SubqueryCols.Joined.
+func (sc *SubqueryCols) resolveCol(sel ast.Node, tbl, col string) (name string, outer bool, err error) {
+	name, outer, _, err = sc.traceCol(sel, tbl, col)
+	return name, outer, err
+}
+
+// traceCol implements resolveCol. If it traced the selector through
+// sc.Inner, it also returns ins: the names of Inner's columns that hold the
+// selector's column (see holders). It's nil otherwise. A caller that needs
+// those names takes them from here: tracing through Inner a second time, at
+// each level, would double the work with every level of nesting.
+func (sc *SubqueryCols) traceCol(sel ast.Node, tbl, col string) (name string, outer bool, ins []string, err error) {
+	if tbl == "" && sc.PreferAliases {
+		if _, ok := sc.Aliases[col]; ok {
+			return col, true, nil, nil
+		}
+	}
+
+	if sc.SelectsJoin && tbl != "" && tbl != sc.LeftTable {
+		return "", false, nil, errz.Errorf(
+			"invalid query: column {%s} is ambiguous: the subquery selects all columns of a join",
+			sel.Text(),
+		)
+	}
+
+	if sc.Cols == nil {
+		return col, false, nil, nil
+	}
+
+	var out string
+	var ok bool
+	if tbl == "" && sc.BySource {
+		out, ok = sc.Sources[col]
+	} else {
+		out, ok = sc.Cols[tbl+"."+col]
+	}
+	switch {
+	case ok || tbl == "":
+	case sc.tracesInner(tbl):
+		// The table is inside the subquery that this one reads from, whose
+		// columns have names of their own: this subquery's projection names
+		// those, not the table's columns. If more than one of them holds
+		// the table's column, the first that this subquery selects is it.
+		if ins, err = sc.Inner.holders(sel, tbl, col); err != nil {
+			return "", false, nil, err
+		}
+		for _, in := range ins {
+			if held := sc.InnerCols[in]; len(held) > 0 {
+				out, ok = held[0], true
+				break
+			}
+		}
+	case sc.SingleTable:
+		// The subquery reads only that table, so the column that its
+		// projection selected by that name is the table's. A subquery that
+		// joins tables holds a table's column only where its projection
+		// selected the column with that table: a column that it selected
+		// without one could be any table's.
+		out, ok = sc.Sources[col]
+	}
+
+	switch {
+	case !ok && tbl == "" && sc.Joined:
+		return col, true, nil, nil
+	case !ok:
+		return "", false, nil, errz.Errorf("invalid query: column {%s} isn't selected by the subquery",
+			sel.Text())
+	case out == "":
+		return "", false, nil, errz.Errorf("invalid query: column {%s} is ambiguous in the subquery",
+			sel.Text())
+	default:
+		return out, false, ins, nil
+	}
+}
+
+// tracesInner returns true if a selector of the table tbl is traced through
+// sc.Inner, whose columns are known: the table is inside it.
+func (sc *SubqueryCols) tracesInner(tbl string) bool {
+	return sc.Inner != nil && sc.Inner.Tables[tbl]
+}
+
+// holders returns the names of the subquery's columns that hold the column
+// that the selector sel, .tbl.col, refers to: the one that Resolve returns,
+// and then any other column that selects it too, as q does in
+//
+//	.actor_id:p, .actor_id:q
+//
+// A query that reads from the subquery may select any of them.
+func (sc *SubqueryCols) holders(sel ast.Node, tbl, col string) ([]string, error) {
+	first, ins, err := sc.resolve(sel, tbl, col)
+	if err != nil {
+		return nil, err
+	}
+
+	names := []string{first}
+	if sc.Cols == nil || tbl == "" {
+		return names, nil
+	}
+
+	// The projection's selectors of the table's column, as sel is written,
+	// and then its other selectors of it.
+	more := slices.Clone(sc.TblCols[tbl+"."+col])
+	switch {
+	case sc.tracesInner(tbl):
+		if ins == nil {
+			// The projection selects the table's column as sel is written,
+			// so resolving it didn't trace it through Inner.
+			if ins, err = sc.Inner.holders(sel, tbl, col); err != nil {
+				return names, nil //nolint:nilerr // Resolve found the column.
+			}
+		}
+		for _, in := range ins {
+			more = append(more, sc.InnerCols[in]...)
+		}
+	case sc.SingleTable:
+		more = append(more, sc.SourceCols[col]...)
+	}
+	for _, name := range more {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// Resolve returns the name of the subquery column that the selector sel,
+// .tbl.col, refers to, or an error if the subquery doesn't select it. If
+// tbl is empty, the selector is unqualified.
+func (sc *SubqueryCols) Resolve(sel ast.Node, tbl, col string) (string, error) {
+	name, _, err := sc.resolve(sel, tbl, col)
+	return name, err
+}
+
+// resolve implements Resolve. It also returns the names of sc.Inner's
+// columns that hold the selector's column, if it traced the selector through
+// Inner: see traceCol.
+func (sc *SubqueryCols) resolve(sel ast.Node, tbl, col string) (name string, ins []string, err error) {
+	name, outer, ins, err := sc.traceCol(sel, tbl, col)
+	if err == nil && outer {
+		return "", nil, errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
+	}
+	return name, ins, err
+}
+
+// inFuncArgs returns true if node is inside a function's arguments.
+func inFuncArgs(node ast.Node) bool {
+	for p := node.Parent(); p != nil; p = p.Parent() {
+		switch p.(type) {
+		case *ast.FuncNode:
+			return true
+		case *ast.SegmentNode:
+			return false
+		}
+	}
+	return false
+}
+
+// SubqueryColName returns the name of the subquery column that the column
+// selector node refers to, and true, or false if node doesn't refer to a
+// subquery column. See Context.SubqueryCols.
+func SubqueryColName(rc *Context, node ast.Node) (string, bool, error) {
+	return subqueryColName(rc, node)
+}
+
+// subqueryColName implements SubqueryColName.
+func subqueryColName(rc *Context, node ast.Node) (string, bool, error) {
+	sc := rc.SubqueryCols
+	if sc == nil {
+		return "", false, nil
+	}
+
+	if sc.PreferAliases && inFuncArgs(node) {
+		// A function's argument, as in "having(sum(.amount) > 100)", reads
+		// the rows' columns, not the result columns.
+		sc.PreferAliases = false
+		defer func() { sc.PreferAliases = true }()
+	}
+
+	return sc.ColName(node)
+}
+
+// ColName returns the name of the subquery column that the column selector
+// node refers to, and true, or false if node doesn't refer to a subquery
+// column, such as a selector of a joined table's column.
+func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
+	var tbl, col string
+	switch node := node.(type) {
+	case *ast.ColSelectorNode:
+		col = node.ColName()
+	case *ast.TblColSelectorNode:
+		tbl, col = node.TblName(), node.ColName()
+		if !sc.Tables[tbl] {
+			return "", false, nil
+		}
+	default:
+		return "", false, nil
+	}
+
+	name, outer, err := sc.resolveCol(node, tbl, col)
+	if err != nil || outer {
+		return "", false, err
+	}
+	return name, true, nil
+}
+
+// FromSubquery renders a FROM clause that reads from rc.Subquery, aliased
+// as alias. The alias is rendered without AS: Oracle rejects AS before a
+// table alias.
+func FromSubquery(rc *Context, alias string) string {
+	return "FROM (" + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
 }
 
 // Renderer is a set of functions for rendering ast elements into SQL.
@@ -121,9 +481,24 @@ type Renderer struct {
 	// Render renders f into a SQL query.
 	Render func(rc *Context, f *Fragments) (string, error)
 
+	// NoMergeHint, if non-nil, returns an optimizer hint that keeps the
+	// database from merging the subquery alias into the query that reads from
+	// it: see Fragments.Hint. It's nil by default. MySQL needs it: once it
+	// has merged a subquery, it can bind a column that the query names in
+	// full, such as `actor`.`actor_id`, to a result column of that name.
+	NoMergeHint func(rc *Context, alias string) string
+
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
+
+	// HavingAlias is true if a HAVING names a result column that's an
+	// expression by its alias, where it would otherwise hold the expression.
+	// It's false by default. MySQL and MariaDB need it: a HAVING there reads
+	// the result columns, aggregate functions, and the columns that the
+	// GROUP BY names, so it rejects an expression that reads any other
+	// column, though the query groups by that very expression.
+	HavingAlias bool
 }
 
 // quoteString returns s as a SQL string literal, using rc's
@@ -174,6 +549,10 @@ func NewDefaultRenderer() *Renderer {
 // Fragments holds the fragments of a SQL query.
 // It is passed to Renderer.PreRender and Renderer.Render.
 type Fragments struct {
+	// Hint is an optimizer hint, which follows the SELECT keyword. It's
+	// usually empty: see Renderer.NoMergeHint.
+	Hint string
+
 	Distinct string
 	Columns  string
 	From     string
@@ -200,6 +579,11 @@ func doRender(_ *Context, f *Fragments) (string, error) {
 	sb := strings.Builder{}
 
 	sb.WriteString("SELECT")
+
+	if f.Hint != "" {
+		sb.WriteRune(sp)
+		sb.WriteString(f.Hint)
+	}
 
 	if f.Distinct != "" {
 		sb.WriteRune(sp)
@@ -249,12 +633,45 @@ const (
 
 // renderSelectorNode renders a selector such as ".actor.first_name"
 // or ".last_name".
-func renderSelectorNode(d dialect.Dialect, node ast.Node) (string, error) {
+func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
+	d := rc.Dialect
+	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColRefs != nil && !inFuncArgs(node) {
+		if ref, ok := rc.ColRefs[col.ColName()]; ok && ref != "" {
+			return ref, nil
+		}
+	}
 	switch node := node.(type) {
-	case *ast.ColSelectorNode:
-		return d.Enquote(node.ColName()), nil
-	case *ast.TblColSelectorNode:
-		return d.Enquote(node.TblName()) + "." + d.Enquote(node.ColName()), nil
+	case *ast.ColSelectorNode, *ast.TblColSelectorNode:
+		name, ok, err := subqueryColName(rc, node)
+		if err != nil {
+			return "", err
+		}
+
+		if ok {
+			sc := rc.SubqueryCols
+			// A selector without a table, in a query that joins a table to a
+			// subquery whose columns are known, is the subquery's column,
+			// whether or not the joined table has one of that name. Where
+			// they aren't known, the only such selector names an alias of
+			// the query's projection, as the window of "rownum():rn" does
+			// for an order_by on rn.
+			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) {
+				return d.Enquote(sc.Alias) + "." + d.Enquote(name), nil
+			}
+			return d.Enquote(name), nil
+		}
+
+		if node, ok := node.(*ast.TblColSelectorNode); ok {
+			return d.Enquote(node.TblName()) + "." + d.Enquote(node.ColName()), nil
+		}
+		colName := node.(*ast.ColSelectorNode).ColName()
+		if sc := rc.SubqueryCols; sc != nil && sc.PreferAliases && !inFuncArgs(node) {
+			if alias, ok := sc.Aliases[colName]; ok {
+				// The outer query's result column, under the name it renders.
+				return d.Enquote(alias), nil
+			}
+		}
+		return d.Enquote(colName), nil
 	case *ast.TblSelectorNode:
 		return node.Table().Render(d.Enquote), nil
 	default:

@@ -145,6 +145,31 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `unexpected whitespace before ':'`. This applies to every alias, such as on a table
   (`.actor:a`), a join table or a function (`count:n`). Write the alias without the whitespace.
   Whitespace inside a row range, such as `.[ 0 : 1 ]`, is still allowed.
+- ☢️ [#1606]: An SLQ `order_by` that precedes a projection sorts on the table's column, where the
+  projection reads that column and gives its name to another result column. For example,
+  `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` sorted on the computed column, and
+  returned 800, 801, 802 first. It now sorts on the table's `actor_id`, and returns 999, 998, 997
+  first. To sort on the computed column, write the `order_by` after the projection:
+  `.actor | 1000-.actor_id:actor_id | order_by(.actor_id)`. An `order_by` on a name that only the
+  projection defines, such as `order_by(.n-) | .customer_id, count:n | group_by(.customer_id)`,
+  still sorts on that result column.
+- ☢️ [#1606]: An SLQ `order_by` on a column that the projection reads sorts on that column, where a
+  result column's name differs from the column's only in case. For example,
+  `.actor | 1000-.actor_id:ACTOR_ID | order_by(.actor_id)` sorted on the computed `ACTOR_ID` column
+  on SQLite, MySQL, SQL Server, Oracle and DuckDB, and returned 800, 801, 802 first. It now sorts
+  on the table's `actor_id` on every database, as it did on Postgres and ClickHouse, and returns
+  999, 998, 997 first. To sort on the computed column, write `order_by(.ACTOR_ID)`.
+- ☢️ [#1606]: An SLQ `order_by` that precedes a grouped projection sorts on the group key that it
+  names, where the projection gives the key's name to an aggregate. For example,
+  `.payment | group_by(.customer_id) | order_by(.customer_id-) | count:customer_id` sorted on the
+  count, and returned 46, 45, 42 first. It now sorts on `customer_id`, and returns 19, 22, 25
+  first. To sort on the count, write the `order_by` after the projection.
+- ☢️ [#1606]: An SLQ `order_by` on a group key sorts on the key, where an aggregate's alias differs
+  from the key's name only in case, wherever the `order_by` is written. For example,
+  `.payment | group_by(.customer_id) | count:CUSTOMER_ID | order_by(.customer_id-)` sorted on the
+  count on SQLite, MySQL, SQL Server, Oracle and DuckDB, and returned 46, 45, 42 first. It now
+  sorts on `customer_id` on every database, as it did on Postgres and ClickHouse, and returns 19,
+  22, 25 first. To sort on the count, write `order_by(.CUSTOMER_ID-)`.
 - [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
   schema. It used to query every table at once, so diffing two 100-table sources ran about 200
   queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
@@ -198,6 +223,66 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
   inspecting a source.
+- [#1583], [#1604]: An SLQ segment that followed `unique` or a row range, and that SQL would apply
+  before them, returned a wrong result. For example, `.actor | .first_name | unique | count`
+  returned the number of rows (200), not the number of distinct first names (128), and
+  `.actor | .[0:5] | where(.actor_id > 3)` filtered the whole table before taking five rows. This
+  affected an aggregate, `where`, `order_by`, `join` or `rownum()` after a row range, and an
+  aggregate or a projection after `unique`. Such a query now reads from a subquery, which
+  [`--render-sql`](https://sq.io/docs/cmd/sq) shows. After such a subquery, a column that it doesn't
+  select is an error: `.actor | .first_name | unique | .actor_id`. That includes a `where` or an
+  `order_by` after `unique` that reads a column the `unique` didn't keep, such as
+  `.payment | .customer_id | unique | where(.amount > 10)`, which used to filter the payments before
+  the `unique`: write the `where` before the projection instead. It also includes a projection after
+  a row range that reads a column the projection before the range didn't select, such as
+  `.actor | .actor_id | .[0:3] | .last_name`, which used to return the last names. An `order_by`
+  whose columns a later segment drops before a row range or `rownum()` is also an error, as in
+  `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
+  join can't follow such a subquery. In a join that follows `unique` or a row range, a column
+  without a table is a column of the rows before the join, and a column of the joined table names
+  its table, as in
+  `.payment | .customer_id | unique | join(.customer:c, .customer_id) | .customer_id, .c.first_name`.
+  Such a join selects its columns before another `unique` or row range: see
+  [Joins after a subquery](https://sq.io/docs/query#joins-after-a-subquery). If the subquery
+  selects all the columns of a join, a selector of a joined table other than the first, such as
+  `.film_actor.film_id`, is an error: select the join's columns first, as in
+  `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
+  MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column names.
+- [#1653]: SLQ `rownum()` didn't follow an `order_by` on a result column's alias. For example,
+  `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
+  SQLite, and failed on Postgres, SQL Server and Oracle. The rows are now numbered in the order of
+  `k`.
+- [#1606]: An SLQ `order_by` or `having`, or a `group_by` that follows its projection, on a result
+  column whose name differs from another result column's only in case used the other column on
+  some databases, and failed on others. For example,
+  `.actor | .actor_id:x, 1000-.actor_id:X | order_by(.X)` sorted on `x` on SQLite, and failed on
+  SQL Server and Oracle. Each now uses the column that it names.
+- [#1606]: An SLQ `order_by` on a name that two result columns share, as in
+  `.actor | .actor_id, count_unique(.first_name):actor_id | group_by(.actor_id) | order_by(.actor_id-)`,
+  failed as ambiguous on Postgres, SQL Server, ClickHouse and Oracle. It now sorts on the first of
+  the two.
+- [#1606]: An SLQ `order_by` that sorts on a column twice, as in
+  `.actor | order_by(.actor_id-, .actor_id)` or `.actor | .actor_id:z | order_by(.z-, .actor_id)`,
+  failed on SQL Server with `A column has been specified more than once in the order by list`.
+  The later term can't change the order of the rows, so it's now left out of the `ORDER BY`.
+- [#1606]: In a join, an SLQ `order_by`, `group_by` or `having` that named a column without its
+  table failed as ambiguous, if more than one of the tables has a column of that name. Where the
+  projection or the `group_by` names that column with one table, as in
+  `.payment | join(.customer, .payment.staff_id == .customer.customer_id) | group_by(.customer.customer_id) | order_by(.customer_id-) | .customer.customer_id:k, count:n`,
+  the name now refers to that table's column.
+- [#1606]: On ClickHouse, an SLQ `having` on a group key filtered on a computed column instead, if
+  the projection gave that column the key's name, as in
+  `.payment | group_by(.customer_id) | having(.customer_id > 590) | 1000-.customer_id:customer_id, count:n`.
+  It now filters on the key, as on the other databases.
+- [#1606]: On ClickHouse, an SLQ `group_by` on a column whose name the projection gives to an
+  aggregate failed, as in `.payment | count:customer_id | group_by(.customer_id)`. It now groups by
+  the table's column, as on the other databases.
+- [#1606]: An SLQ `group_by` on a constant result column, after `unique` or a row range, failed on
+  SQL Server, as in `.actor | .actor_id | unique | count:n, 1:g | group_by(.g)`. If a column had
+  the constant's name, as in
+  `.actor | .actor_id | unique | count:n, 1:actor_id | group_by(.actor_id)`, the query grouped by
+  that column on every database but ClickHouse. A constant doesn't split the rows into groups, so
+  both now return one row, with a count of 200.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
@@ -2495,6 +2580,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [#1568]: https://github.com/neilotoole/sq/issues/1568
 [#1579]: https://github.com/neilotoole/sq/issues/1579
+[#1583]: https://github.com/neilotoole/sq/issues/1583
+[#1604]: https://github.com/neilotoole/sq/issues/1604
+[#1606]: https://github.com/neilotoole/sq/pull/1606
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1592]: https://github.com/neilotoole/sq/issues/1592
@@ -2507,6 +2595,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1643]: https://github.com/neilotoole/sq/issues/1643
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
+[#1653]: https://github.com/neilotoole/sq/issues/1653
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1659]: https://github.com/neilotoole/sq/issues/1659
 [#1661]: https://github.com/neilotoole/sq/issues/1661

@@ -50,6 +50,30 @@ func (fn *FuncNode) FuncName() string {
 	return fn.fnName
 }
 
+// IsAggregate returns true if fn is an aggregate function, such as count or
+// sum, which computes a single value from a set of rows.
+func (fn *FuncNode) IsAggregate() bool {
+	switch strings.ToLower(fn.fnName) {
+	case FuncNameAvg, FuncNameCount, FuncNameCountUnique, FuncNameMax, FuncNameMin, FuncNameSum:
+		return true
+	default:
+		return false
+	}
+}
+
+// HasFunc returns true if node, or any of its descendants, is a function
+// for which match returns true.
+func HasFunc(node Node, match func(fn *FuncNode) bool) bool {
+	var found bool
+	_ = NewWalker(node).AddVisitor(typeFuncNode, func(_ *Walker, n Node) error {
+		if fn, ok := n.(*FuncNode); ok && match(fn) {
+			found = true
+		}
+		return nil
+	}).Walk()
+	return found
+}
+
 // IsProprietary returns true if this is a DB-proprietary function, as
 // opposed to a portable function. For example, SQLite has
 // a "strftime" function. In the SLQ, this is referenced

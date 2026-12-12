@@ -2,8 +2,12 @@ package libsq
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -19,16 +23,881 @@ type queryModel struct {
 	GroupBy  *ast.GroupByNode
 	Having   *ast.HavingNode
 	Distinct *ast.UniqueNode
-	Joins    []*ast.JoinNode
-	Cols     []ast.ResultColumn
+	// Inner, if non-nil, is the subquery that this query reads from, in place
+	// of a table. In that case, Table is nil, and any Joins join to the
+	// subquery. See planQuery.
+	Inner *queryModel
+	Joins []*ast.JoinNode
+	Cols  []ast.ResultColumn
+
+	// projSeg is the segment of the query's projection, Cols, or nil.
+	projSeg *ast.SegmentNode
+
+	// orderCols holds the columns of the subquery that the query sorts on,
+	// if orderFromInner or orderOutOfInner is true.
+	orderCols []render.OrderCol
+
+	// rowNumCols holds the columns of the subquery that the rows are ordered
+	// on, if the query can't sort on them itself, as a SELECT DISTINCT that
+	// doesn't select them. The window of rownum() still sorts on them: it
+	// numbers the subquery's rows in their order.
+	rowNumCols []render.OrderCol
+
+	// orderFromInner is true if OrderBy is Inner's, or an inner subquery's,
+	// moved out of the subquery. The query sorts on orderCols.
+	orderFromInner bool
+
+	// orderOutOfInner is true if OrderBy is the query's own, and names the
+	// columns that the subquery's projection reads: it's written before that
+	// projection, and the plan moved it after the projection, and after a
+	// unique or a row range that separates the two. See resolveMovedOrder.
+	// The query sorts on orderCols.
+	orderOutOfInner bool
+
+	// orderAfterProj is true if the order_by follows the projection in the
+	// pipeline: it refers to the projection's result columns, rather than
+	// to the columns that the projection reads.
+	orderAfterProj bool
+
+	// orderMoved is true if the order_by follows the projection only
+	// because the plan moved it there (see alignGroupBy): it's written
+	// between a group_by and the aggregate projection that the group_by
+	// groups. It sorts the groups, on the columns that an order_by before
+	// the projection sorts on: see orderBeforeProj. If the plan moved it to
+	// a later query than the projection's, that query's orderOutOfInner is
+	// set instead.
+	orderMoved bool
+
+	// groupBeforeProj is true if the group_by precedes the projection in the
+	// pipeline: it refers to the columns that the projection reads, rather
+	// than to the projection's result columns.
+	groupBeforeProj bool
+
+	// havingBeforeProj is true if the having precedes the projection in the
+	// pipeline: as for groupBeforeProj.
+	havingBeforeProj bool
 }
 
 func (qm *queryModel) String() string {
-	return fmt.Sprintf("%v | %v  |  %v", qm.Table, qm.Cols, qm.Range)
+	s := fmt.Sprintf("%v | %v  |  %v", qm.Table, qm.Cols, qm.Range)
+	if qm.Inner != nil {
+		s = "(" + qm.Inner.String() + ") | " + s
+	}
+	return s
 }
 
-// buildQueryModel creates a queryModel instance from the AST.
+// sourceTable returns the table that the query, or its innermost subquery,
+// reads from: the left table of any join. It returns nil if there's no table.
+func (qm *queryModel) sourceTable() *ast.TblSelectorNode {
+	if qm.Table != nil {
+		return qm.Table
+	}
+	if qm.Inner != nil {
+		return qm.Inner.sourceTable()
+	}
+	return nil
+}
+
+// colsLevel returns the query whose result columns are qm's: qm itself, or
+// if qm selects every column of a subquery, and joins no table, the query
+// inside it of which that isn't true. See subqueryCols.
+func (qm *queryModel) colsLevel() *queryModel {
+	for len(qm.Cols) == 0 && len(qm.Joins) == 0 && qm.Inner != nil {
+		qm = qm.Inner
+	}
+	return qm
+}
+
+// joinsLeftTableName returns true if qm's result columns include every
+// column of a join whose joined table has the name of qm's left table: qm,
+// or a query inside it whose columns it selects all of, is such a join. A
+// query with a projection hides the joins inside it.
+func (qm *queryModel) joinsLeftTableName() bool {
+	name := qm.sourceAlias()
+	for m := qm.colsLevel(); len(m.Cols) == 0; m = m.Inner.colsLevel() {
+		if m.joinsTable(name) {
+			return true
+		}
+		if m.Inner == nil {
+			break
+		}
+	}
+	return false
+}
+
+// sourceAlias returns the alias or name of qm.sourceTable, which is the
+// alias given to qm when it's rendered as a subquery. If there's no table, it
+// returns subqueryAlias.
+func (qm *queryModel) sourceAlias() string {
+	tbl := qm.sourceTable()
+	if tbl == nil {
+		return subqueryAlias
+	}
+	return tbl.TblAliasOrName().Table
+}
+
+// tableNames returns the names and aliases of the tables that qm, and its
+// subqueries, read from.
+func (qm *queryModel) tableNames() []string {
+	var names []string
+	if qm.Inner != nil {
+		names = qm.Inner.tableNames()
+	}
+
+	tbls := make([]*ast.TblSelectorNode, 0, len(qm.Joins)+1)
+	if qm.Table != nil {
+		tbls = append(tbls, qm.Table)
+	}
+	for _, join := range qm.Joins {
+		tbls = append(tbls, join.Table())
+	}
+
+	for _, tbl := range tbls {
+		names = append(names, tbl.Table().Table)
+		if tbl.Alias() != "" {
+			names = append(names, tbl.Alias())
+		}
+	}
+	return names
+}
+
+// aggregates returns true if qm groups its rows, or its projection holds
+// an aggregate function.
+func (qm *queryModel) aggregates() bool {
+	if qm.GroupBy != nil {
+		return true
+	}
+	for _, col := range qm.Cols {
+		if ast.HasFunc(col, (*ast.FuncNode).IsAggregate) {
+			return true
+		}
+	}
+	return false
+}
+
+// numbersRows returns true if qm's projection holds rownum().
+func (qm *queryModel) numbersRows() bool {
+	for _, col := range qm.Cols {
+		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
+			return true
+		}
+	}
+	return false
+}
+
+// resultNames returns the names of qm's result columns, by position, or
+// nil if qm selects all columns. A name is empty if it's not known, such as
+// for an expression without an alias.
+func (qm *queryModel) resultNames() []string {
+	if len(qm.Cols) == 0 {
+		if qm.Inner != nil && len(qm.Joins) == 0 {
+			return qm.Inner.resultNames()
+		}
+		return nil
+	}
+
+	names := make([]string, len(qm.Cols))
+	for i, col := range qm.Cols {
+		names[i] = naturalName(col)
+	}
+	return distinctNames(names)
+}
+
+// distinctNames returns names, the names of a query's result columns by
+// position, with each repeated name renamed, so that the query can render
+// as a subquery: a repeated name, as in ".a.first_name, .b.first_name",
+// gets a suffix, "first_name_1", as sq's result columns do. An empty name
+// isn't known, and stays empty. Names are compared case-insensitively:
+// SQLite, for one, matches column names that way, even quoted.
+func distinctNames(names []string) []string {
+	names = slices.Clone(names)
+	taken := map[string]bool{}
+	for _, name := range names {
+		taken[strings.ToLower(name)] = true
+	}
+	seen := map[string]bool{}
+	for i, name := range names {
+		if name == "" {
+			continue
+		}
+		if key := strings.ToLower(name); !seen[key] {
+			seen[key] = true
+			continue
+		}
+		for n := 1; ; n++ {
+			alt := name + "_" + strconv.Itoa(n)
+			if key := strings.ToLower(alt); !taken[key] {
+				names[i], taken[key], seen[key] = alt, true, true
+				break
+			}
+		}
+	}
+	return names
+}
+
+// aliasNames maps the names of qm's result columns, as a selector can name
+// them, to the names that qm renders them as: see render.SubqueryCols.Aliases.
+// If isInner is true, qm renders as a subquery, which renames a repeated
+// result column name: see resultNames.
+func (qm *queryModel) aliasNames(isInner bool) map[string]string {
+	names := qm.resultNames()
+	aliases := map[string]string{}
+	for i, col := range qm.Cols {
+		rendered := naturalName(col)
+		if isInner {
+			rendered = names[i]
+		}
+		if rendered != "" {
+			aliases[rendered] = rendered
+		}
+	}
+	for i, col := range qm.Cols {
+		if natural := naturalName(col); natural != "" && names[i] != "" {
+			if _, ok := aliases[natural]; !ok {
+				aliases[natural] = names[i]
+			}
+		}
+	}
+	return aliases
+}
+
+// orderBeforeProj returns true if qm's order_by precedes its projection in
+// the query as written, even if the plan moved it after the projection: see
+// orderMoved. A name that it sorts on is then a column that the projection
+// reads, though a result column takes that name: see resolver.orderRef.
+func (qm *queryModel) orderBeforeProj() bool {
+	return !qm.orderAfterProj || qm.orderMoved
+}
+
+// sortsOnInnerCols returns true if qm sorts on orderCols, the columns of the
+// subquery that it reads from, rather than on the names of its order_by.
+func (qm *queryModel) sortsOnInnerCols() bool {
+	return qm.orderFromInner || qm.orderOutOfInner
+}
+
+// orderResultCols returns qm's result columns that qm's ordering sorts on,
+// so that a query that reads from qm can sort on them too, or false if qm
+// doesn't select them all. Each term is resolved as qm's ORDER BY renders it
+// (see resolver.orderRef): to a result column, or to a column that qm reads,
+// which the projection must select, under any name.
+func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
+	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
+	if qm.sortsOnInnerCols() {
+		for _, oc := range qm.orderCols {
+			// qm sorts on the subquery's column, which it needn't select. A
+			// copy of the column that it does select holds the ordering too.
+			name := ""
+			for _, c := range qm.Inner.copiesOf(oc.Name) {
+				if got, ok := qm.resultColOf(c); ok {
+					name = got
+					break
+				}
+			}
+			if name == "" {
+				return nil, false
+			}
+			if !slices.ContainsFunc(cols, func(c render.OrderCol) bool { return c.Name == name }) {
+				cols = append(cols, render.OrderCol{Name: name, Direction: oc.Direction})
+			}
+		}
+		return cols, true
+	}
+
+	r := qm.resolver()
+	beforeProj := qm.orderBeforeProj()
+	for _, term := range qm.OrderBy.Terms() {
+		sel := term.Selector()
+		ref := colRef{}
+		if len(qm.Cols) > 0 {
+			ref = r.orderRef(sel, beforeProj)
+		}
+
+		var name string
+		switch ref.kind {
+		case refResult:
+			name = r.names[ref.result]
+		case refInput:
+			if i := r.resultOfInput(ref.input); i >= 0 {
+				name = r.names[i]
+			}
+		case refUnknown, refName:
+			name = qm.orderColByName(r, sel, beforeProj)
+		}
+		if name == "" {
+			return nil, false
+		}
+		if slices.ContainsFunc(cols, func(c render.OrderCol) bool { return c.Name == name }) {
+			// An earlier term sorts on the column: SQL Server rejects a
+			// column that's repeated in ORDER BY.
+			continue
+		}
+		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
+	}
+	return cols, true
+}
+
+// checkOrderNames returns an error if qm's order_by names a column that qm
+// doesn't have: qm reads from a subquery whose columns are known, and the
+// name is none of them, nor a result column of qm. It's the error that
+// rendering qm's ORDER BY returns.
+func (qm *queryModel) checkOrderNames() error {
+	if qm.OrderBy == nil || qm.Inner == nil || qm.sortsOnInnerCols() {
+		// An ordering that moved out of the subquery, or out of the query
+		// that its order_by is written in, names the columns of the query
+		// that it moved out of, which had them: see resolveMovedOrder.
+		return nil
+	}
+
+	r := qm.resolver()
+
+	// The subquery's columns aren't known if it selects every column of a
+	// table, or of a join.
+	known := r.sc.Cols != nil
+	for _, term := range qm.OrderBy.Terms() {
+		var tbl, col string
+		switch sel := term.Selector().(type) {
+		case *ast.ColSelectorNode:
+			col = sel.ColName()
+			if !known || r.resultNamed(col) >= 0 || len(qm.Joins) > 0 {
+				// A result column, or possibly a joined table's column.
+				continue
+			}
+			if _, isKey := r.groupKeyNamed(col); isKey {
+				// The group key of that name, whatever the subquery's
+				// column that holds it: see resolver.orderRef.
+				continue
+			}
+		case *ast.TblColSelectorNode:
+			tbl, col = sel.TblName(), sel.ColName()
+			switch {
+			case r.sc.Tables[tbl] && known:
+			case r.sc.Tables[tbl], qm.joinsTable(tbl):
+				// A column that isn't known, or a joined table's column,
+				// which the database checks. The tables are known.
+				continue
+			default:
+				return errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
+			}
+		default:
+			continue
+		}
+
+		if _, err := r.sc.Resolve(term.Selector(), tbl, col); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// orderColByName returns the name of qm's result column that the order_by
+// selector sel sorts on, for a selector that the resolver r can't place, or
+// for qm that has no projection: the result column of that name, or else
+// the one that selects a column of that name. It returns empty if there's
+// none.
+func (qm *queryModel) orderColByName(r *resolver, sel ast.Node, beforeProj bool) string {
+	if qm.Inner != nil {
+		// A selector that the projection selects, such as a joined table's
+		// column.
+		for i, c := range qm.Cols {
+			if sameCol(r.sc, c, sel) && r.names[i] != "" {
+				return r.names[i]
+			}
+		}
+		if sub, isSub, err := r.sc.ColName(sel); err == nil && isSub {
+			name, _ := qm.resultColOf(sub)
+			return name
+		}
+		return ""
+	}
+
+	var tbl, col string
+	switch sel := sel.(type) {
+	case *ast.ColSelectorNode:
+		col = sel.ColName()
+	case *ast.TblColSelectorNode:
+		tbl, col = sel.TblName(), sel.ColName()
+	default:
+		return ""
+	}
+
+	sc := qm.subqueryCols()
+	name, err := sc.Resolve(sel, tbl, col)
+	if err != nil && beforeProj && tbl == "" && len(qm.Cols) > 0 {
+		sc.BySource = true
+		name, err = sc.Resolve(sel, tbl, col)
+	}
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+// sameCol returns true if the column selectors a and b, of a query that reads
+// from the subquery sc, select the same column: they're the same selector, or
+// one is a column of a table that the query joins, such as ".customer.store_id",
+// and the other names that column without its table, ".store_id".
+func sameCol(sc *render.SubqueryCols, a, b ast.Node) bool {
+	if sameSelector(a, b) {
+		return true
+	}
+
+	if name := selectorColName(a); name == "" || name != selectorColName(b) {
+		return false
+	}
+	_, aQualified := a.(*ast.TblColSelectorNode)
+	_, bQualified := b.(*ast.TblColSelectorNode)
+	if aQualified == bQualified {
+		return false
+	}
+
+	// Neither is a column of the subquery.
+	for _, sel := range []ast.Node{a, b} {
+		if _, isSub, err := sc.ColName(sel); err != nil || isSub {
+			return false
+		}
+	}
+	return true
+}
+
+// sameSelector returns true if a and b are column selectors of the same
+// column, as written: ".actor.first_name" and ".actor.first_name", or
+// ".first_name" and ".first_name".
+func sameSelector(a, b ast.Node) bool {
+	switch a := a.(type) {
+	case *ast.ColSelectorNode:
+		b, ok := b.(*ast.ColSelectorNode)
+		return ok && a.ColName() == b.ColName()
+	case *ast.TblColSelectorNode:
+		b, ok := b.(*ast.TblColSelectorNode)
+		return ok && a.TblName() == b.TblName() && a.ColName() == b.ColName()
+	default:
+		return false
+	}
+}
+
+// resolveMovedOrder sets qm.orderCols, if the plan moved qm's order_by out
+// of the query that it's written in. That's an order_by between a group_by
+// and the aggregate projection that the group_by groups (see alignGroupBy),
+// after a unique or a row range that's also written there: the plan moved
+// them all after the projection, and the unique or the range puts the
+// order_by in a later query, qm, which reads the grouped query as a
+// subquery. For example:
+//
+//	group_by(.customer_id) | .[0:5] | order_by(.customer_id) | .customer_id:n, count:customer_id
+//
+// The order_by names the columns that the projection reads, as it does when
+// no unique or row range separates the two: see resolver.orderRef. So a term
+// that names a group key sorts on the result column that selects the key,
+// n, though another result column has the key's name. It's an error if no
+// result column selects the key. Any other name is a result column's.
+func (qm *queryModel) resolveMovedOrder() error {
+	proj := qm.Inner.projection()
+	if proj == nil || proj.projSeg == nil {
+		return nil
+	}
+
+	// In the query as written, the order_by precedes the projection.
+	orig, ok := proj.projSeg.Parent().(*ast.AST)
+	if !ok {
+		return nil
+	}
+	segs := orig.Segments()
+	orderIdx := slices.IndexFunc(segs, func(s *ast.SegmentNode) bool { return s == qm.OrderBy.Parent() })
+	if orderIdx < 0 || orderIdx > slices.Index(segs, proj.projSeg) {
+		return nil
+	}
+
+	r := proj.resolver()
+	sc := subqueryScope(qm)
+	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
+	for _, term := range qm.OrderBy.Terms() {
+		sel := term.Selector()
+		var name string
+		switch ref := r.orderRef(sel, true); ref.kind {
+		case refResult:
+			name = r.names[ref.result]
+		case refInput:
+			i := r.resultOfInput(ref.input)
+			if i < 0 {
+				return errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
+			}
+			name = r.names[i]
+		case refUnknown, refName:
+			sub, isSub, err := sc.ColName(sel)
+			switch {
+			case err != nil:
+				return err
+			case !isSub:
+				return errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())
+			}
+			name = sub
+		}
+		if slices.ContainsFunc(cols, func(c render.OrderCol) bool { return c.Name == name }) {
+			// An earlier term sorts on the column: SQL Server rejects a
+			// column that's repeated in ORDER BY.
+			continue
+		}
+		cols = append(cols, render.OrderCol{Name: name, Direction: term.Direction()})
+	}
+
+	qm.orderCols, qm.orderOutOfInner = cols, true
+	return nil
+}
+
+// projection returns the query whose projection gives qm's result columns:
+// qm, or the subquery that qm selects all the columns of. It returns nil if
+// there's no such projection: qm, or that subquery, selects all the columns
+// of its tables.
+func (qm *queryModel) projection() *queryModel {
+	for m := qm; m != nil; m = m.Inner {
+		switch {
+		case len(m.Cols) > 0:
+			return m
+		case len(m.Joins) > 0:
+			return nil
+		}
+	}
+	return nil
+}
+
+// resultColOf returns the name of qm's result column that selects the
+// column name of qm.Inner, or false if qm doesn't select it.
+func (qm *queryModel) resultColOf(name string) (string, bool) {
+	if len(qm.Cols) == 0 {
+		// The query selects the subquery's columns, by the same names.
+		return name, true
+	}
+
+	sc := subqueryScope(qm)
+	names := qm.resultNames()
+	for i, col := range qm.Cols {
+		if got, ok, err := sc.ColName(col); err == nil && ok && got == name && names[i] != "" {
+			return names[i], true
+		}
+	}
+	return "", false
+}
+
+// copiesOf returns the names of qm's result columns that hold the values of
+// its result column name: name itself, and then any other that selects the
+// same column, as b does in
+//
+//	.actor_id:a, .actor_id:b
+func (qm *queryModel) copiesOf(name string) []string {
+	names := []string{name}
+	proj := qm.projection()
+	if proj == nil {
+		return names
+	}
+
+	r := proj.resolver()
+	i := slices.Index(r.names, name)
+	if i < 0 {
+		return names
+	}
+	col, ok := r.inputOfResult(i)
+	if !ok {
+		return names
+	}
+	for j, other := range r.names {
+		if j == i || other == "" {
+			continue
+		}
+		if got, ok := r.inputOfResult(j); ok && got == col {
+			names = append(names, other)
+		}
+	}
+	return names
+}
+
+// keptOrderCols returns the columns of qm.Inner that qm's ORDER BY sorts on,
+// so that qm keeps the subquery's ordering, which is on cols, or false if it
+// can't keep it. A SELECT DISTINCT can only sort on columns that it selects.
+// A query that aggregates can only sort on columns that it selects or groups
+// by: it then sorts its groups, as a single SELECT does. Such a query sorts
+// on a copy of a column that it can't sort on, if it can sort on the copy:
+// see copiesOf.
+func (qm *queryModel) keptOrderCols(cols []render.OrderCol) ([]render.OrderCol, bool) {
+	if qm.Distinct == nil && !qm.aggregates() {
+		return cols, true
+	}
+
+	r := qm.resolver()
+	kept := make([]render.OrderCol, 0, len(cols))
+	for _, col := range cols {
+		copies := qm.Inner.copiesOf(col.Name)
+		i := slices.IndexFunc(copies, func(name string) bool {
+			if _, ok := qm.resultColOf(name); ok {
+				return true
+			}
+			return qm.Distinct == nil && r.groupsBySubqueryCol(name)
+		})
+		if i < 0 {
+			return nil, false
+		}
+		if !slices.ContainsFunc(kept, func(c render.OrderCol) bool { return c.Name == copies[i] }) {
+			// SQL Server rejects a column that's repeated in ORDER BY.
+			kept = append(kept, render.OrderCol{Name: copies[i], Direction: col.Direction})
+		}
+	}
+	return kept, true
+}
+
+// renamedResultCols returns the aliases, by position, that qm's result
+// columns render with when qm is a subquery: those that give the columns
+// distinct names (see resultNames), and the plain column name of a
+// table-qualified selector, which ClickHouse would otherwise name with its
+// table, as in "staff.first_name". It returns nil if there are none.
+func (qm *queryModel) renamedResultCols() map[int]string {
+	names := qm.resultNames()
+	var renamed map[int]string
+	for i, col := range qm.Cols {
+		_, qualified := col.(*ast.TblColSelectorNode)
+		if names[i] == "" || (names[i] == naturalName(col) && (!qualified || col.Alias() != "")) {
+			continue
+		}
+		if renamed == nil {
+			renamed = map[int]string{}
+		}
+		renamed[i] = names[i]
+	}
+	return renamed
+}
+
+// naturalName returns the name of the result column col, as rendered
+// without renaming: its alias, or its column name. It's empty if unknown.
+func naturalName(col ast.ResultColumn) string {
+	if col.Alias() != "" {
+		return col.Alias()
+	}
+	switch col := col.(type) {
+	case *ast.ColSelectorNode:
+		return col.ColName()
+	case *ast.TblColSelectorNode:
+		return col.ColName()
+	default:
+		return ""
+	}
+}
+
+// subqueryCols returns a description of qm's result columns, for a query
+// that reads from qm as a subquery. The caller sets its Alias and Tables.
+//
+// A selector that names a table's column, such as ".actor.first_name", is
+// the result column that holds that column, whatever the subqueries inside
+// qm name it. In
+//
+//	.actor | .actor_id:first_name, .last_name:x | unique | .first_name, .x | unique
+//
+// the table's last_name is the column x, and its actor_id is the column
+// first_name. The table's first_name isn't selected.
+func (qm *queryModel) subqueryCols() *render.SubqueryCols {
+	if len(qm.Cols) == 0 {
+		switch {
+		case len(qm.Joins) > 0:
+			// A join that reads from a subquery selects its columns, if
+			// another query reads it: see planChunk.checkJoin.
+			return &render.SubqueryCols{SelectsJoin: true}
+		case qm.Inner != nil:
+			return qm.Inner.subqueryCols()
+		default:
+			return &render.SubqueryCols{SingleTable: true}
+		}
+	}
+
+	names := qm.resultNames()
+	cols := map[string]string{}
+
+	// An unqualified selector names a result column first: after
+	// ".actor_id:first_name", ".first_name" is the actor_id column.
+	for _, name := range names {
+		if name != "" {
+			cols["."+name] = name
+		}
+	}
+
+	// A result column that's renamed to keep names distinct is still found
+	// by its own name.
+	for i, col := range qm.Cols {
+		if natural := naturalName(col); natural != "" && natural != names[i] {
+			if _, ok := cols["."+natural]; !ok {
+				cols["."+natural] = names[i]
+			}
+		}
+	}
+
+	// A selector can also name the source column of a result column.
+	sources := map[string]string{}
+	sourceCols := map[string][]string{}
+	tblCols := map[string][]string{}
+	for i, col := range qm.Cols {
+		if src := selectorColName(col); src != "" {
+			setIfAbsent(sources, src, names[i])
+			if names[i] != "" {
+				sourceCols[src] = append(sourceCols[src], names[i])
+			}
+		}
+
+		switch col := col.(type) {
+		case *ast.ColSelectorNode:
+			if _, ok := cols["."+col.ColName()]; !ok {
+				cols["."+col.ColName()] = names[i]
+			}
+		case *ast.TblColSelectorNode:
+			// The first result column that selects the table's column is
+			// it. Any other holds the same values: see TblCols.
+			key := col.TblName() + "." + col.ColName()
+			if _, ok := cols[key]; !ok {
+				cols[key] = names[i]
+			}
+			if names[i] != "" {
+				tblCols[key] = append(tblCols[key], names[i])
+			}
+		}
+	}
+
+	sc := &render.SubqueryCols{
+		Cols: cols, Sources: sources, SourceCols: sourceCols, TblCols: tblCols,
+		SingleTable: !qm.joins(),
+	}
+	if qm.Inner == nil {
+		return sc
+	}
+
+	// qm reads from a subquery, so its selectors name that subquery's
+	// columns, which can hold a table's column under another name.
+	in := subqueryScope(qm)
+	if in.Cols == nil {
+		return sc
+	}
+
+	r := newResolver(qm, in)
+	sc.Inner, sc.InnerCols = in, map[string][]string{}
+	for i := range qm.Cols {
+		got, ok := r.inputOfResult(i)
+		if !ok || got.tbl != "" || names[i] == "" {
+			continue
+		}
+		sc.InnerCols[got.name] = append(sc.InnerCols[got.name], names[i])
+	}
+	return sc
+}
+
+// setIfAbsent sets m[key] to val, unless m has key.
+func setIfAbsent(m map[string]string, key, val string) {
+	if _, ok := m[key]; !ok {
+		m[key] = val
+	}
+}
+
+// joins returns true if qm, or any of its subqueries, joins tables.
+func (qm *queryModel) joins() bool {
+	return len(qm.Joins) > 0 || (qm.Inner != nil && qm.Inner.joins())
+}
+
+// isCrossSource returns true if qm, or any of its subqueries, joins tables
+// from more than one source.
+func (qm *queryModel) isCrossSource() bool {
+	if qm.Inner != nil && qm.Inner.isCrossSource() {
+		return true
+	}
+	if qm.Table == nil || len(qm.Joins) == 0 {
+		return false
+	}
+	jc := &joinClause{leftTbl: qm.Table, joins: qm.Joins}
+	return !jc.isSingleSource()
+}
+
+// buildQueryModel creates a queryModel instance from the AST. If the query
+// needs subqueries, the returned model reads from a chain of one or more
+// inner models: see planQuery.
 func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
+	if len(a.Segments()) == 0 {
+		return nil, errz.Errorf("invalid query: no segments")
+	}
+
+	chunks, err := planQuery(a)
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		qm *queryModel
+
+		// lostOrder is an order_by whose ordering didn't reach the outer
+		// query, because a subquery doesn't select its columns, or a
+		// grouped query doesn't select or group by them.
+		lostOrder *ast.OrderByNode
+	)
+	for _, chunk := range chunks {
+		outer, err := buildSingleQueryModel(qc, chunk, qm)
+		if err != nil {
+			return nil, err
+		}
+
+		if inner := outer.Inner; inner != nil && inner.OrderBy != nil {
+			// The subquery's rows are ordered, and the outer query keeps
+			// that order, if it can sort on the ordering's columns: a
+			// subquery's row order isn't kept by SQL, and a subquery without
+			// a row range doesn't render its ORDER BY. If the outer query
+			// can't sort on them, as a SELECT DISTINCT that doesn't select
+			// them, its rownum() still numbers the subquery's rows in their
+			// order.
+			if cols, ok := inner.orderResultCols(); ok && outer.OrderBy == nil {
+				kept, keeps := outer.keptOrderCols(cols)
+				switch {
+				case keeps:
+					outer.OrderBy = inner.OrderBy
+					outer.orderFromInner = true
+					outer.orderCols = kept
+				case !outer.aggregates():
+					outer.rowNumCols = cols
+				}
+			}
+		}
+
+		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && outer.OrderBy != inner.OrderBy {
+			// The ordering didn't move out of the subquery, whose rows have
+			// no order of their own: a subquery only renders its ORDER BY
+			// for its row range, which takes the rows in that order. An
+			// ORDER BY that isn't rendered doesn't report a column that the
+			// query doesn't have, so that's checked here.
+			if err = inner.checkOrderNames(); err != nil {
+				return nil, err
+			}
+			lostOrder = inner.OrderBy
+		}
+		switch {
+		case (outer.aggregates() && outer.GroupBy == nil) || (outer.OrderBy != nil && !outer.orderFromInner):
+			// The ordering no longer matters: the query returns one row, or
+			// sorts its rows itself. A query that groups its rows returns
+			// its groups in no order.
+			lostOrder = nil
+		case lostOrder != nil && outer.Range != nil:
+			return nil, errz.Errorf(
+				"invalid query: the ordering of {%s} can't reach the row range {%s}: "+
+					"a segment between them doesn't select its columns",
+				lostOrder.Text(), outer.Range.Text(),
+			)
+		case lostOrder != nil && outer.numbersRows() && len(outer.rowNumCols) == 0:
+			// rownum() numbers the rows in their order, as a row range
+			// takes them in it.
+			return nil, errz.Errorf(
+				"invalid query: the ordering of {%s} can't reach {rownum()}: "+
+					"a segment between them doesn't select its columns",
+				lostOrder.Text(),
+			)
+		}
+
+		qm = outer
+	}
+
+	return qm, nil
+}
+
+// buildSingleQueryModel creates a queryModel instance from the AST, treating
+// it as a single query. If inner is non-nil, the query reads from inner.
+func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}
@@ -37,7 +906,7 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		ok   bool
 		err  error
 		insp = ast.NewInspector(a)
-		qm   = &queryModel{AST: a}
+		qm   = &queryModel{AST: a, Inner: inner}
 	)
 
 	qm.Table = insp.FindFirstTableSelector()
@@ -48,14 +917,18 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 	if qm.Joins, err = insp.FindJoins(); err != nil {
 		return nil, err
 	}
-	if len(qm.Joins) > 0 && qm.Table == nil {
+	if len(qm.Joins) > 0 && qm.Table == nil && qm.Inner == nil {
 		return nil, errz.Errorf("invalid query: join doesn't have a preceding table selector")
 	}
+
+	// A query that reads from a subquery has no table of its own: its leftmost
+	// table is the one that the innermost subquery reads from.
+	leftTbl := qm.sourceTable()
 	for _, join := range qm.Joins {
-		if join.Table().Handle() == "" {
+		if leftTbl != nil && join.Table().Handle() == "" {
 			// A join table without a handle belongs to the leftmost
 			// table's source, not the active source.
-			join.Table().SetHandle(qm.Table.Handle())
+			join.Table().SetHandle(leftTbl.Handle())
 		}
 		if err = specifyTableFully(qc, join.Table()); err != nil {
 			return nil, err
@@ -78,7 +951,7 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 				ast.ResultColumn(nil), seg.Text())
 		}
 
-		qm.Cols = colExprs
+		qm.Cols, qm.projSeg = colExprs, seg
 	}
 
 	whereClauses, err := insp.FindWhereClauses()
@@ -108,6 +981,33 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 	}
 	if qm.OrderBy, err = insp.FindOrderByNode(); err != nil {
 		return nil, err
+	}
+	if qm.OrderBy != nil && seg != nil {
+		after := func(segs []*ast.SegmentNode) bool {
+			return slices.Index(segs, seg) <
+				slices.IndexFunc(segs, func(s *ast.SegmentNode) bool { return s == qm.OrderBy.Parent() })
+		}
+		qm.orderAfterProj = after(a.Segments())
+		if orig, isAST := seg.Parent().(*ast.AST); isAST {
+			// The plan moved the order_by after the projection (see
+			// alignGroupBy): in the query as written, it precedes it.
+			qm.orderMoved = qm.orderAfterProj && !after(orig.Segments())
+		}
+	}
+
+	if qm.OrderBy != nil && inner != nil && (seg == nil || !qm.orderAfterProj) {
+		if err = qm.resolveMovedOrder(); err != nil {
+			return nil, err
+		}
+	}
+
+	if seg != nil {
+		precedes := func(clause ast.Node) bool {
+			return slices.Index(a.Segments(), seg) >
+				slices.IndexFunc(a.Segments(), func(s *ast.SegmentNode) bool { return s == clause.Parent() })
+		}
+		qm.groupBeforeProj = qm.GroupBy != nil && precedes(qm.GroupBy)
+		qm.havingBeforeProj = qm.Having != nil && precedes(qm.Having)
 	}
 
 	return qm, nil

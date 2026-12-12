@@ -32,7 +32,7 @@ func doExpr(rc *Context, expr *ast.ExprNode) (string, error) {
 
 		switch child := child.(type) {
 		case *ast.TblColSelectorNode, *ast.ColSelectorNode:
-			val, err = renderSelectorNode(rc.Dialect, child)
+			val, err = renderSelectorNode(rc, child)
 		case *ast.OperatorNode:
 			val, err = r.Operator(rc, child)
 		case *ast.ArgNode:
