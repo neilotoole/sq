@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/files/internal/downloader"
@@ -43,7 +44,15 @@ func TestGet_LogOmitsURLSecrets(t *testing.T) {
 
 	dl, err := downloader.New(t.Name(), httpz.NewDefaultClient(), dlURL, tu.TempDir(t))
 	require.NoError(t, err)
-	_, _, err = dl.Get(ctx)
+	_, stream, err := dl.Get(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, stream)
+	// Drain the stream, which promotes the download to the cache and closes
+	// the staging file. An open file would fail the temp dir's cleanup on
+	// Windows.
+	r := stream.NewReader(ctx)
+	stream.Seal()
+	_, err = ioz.DrainClose(r)
 	require.NoError(t, err)
 
 	got := buf.String()
