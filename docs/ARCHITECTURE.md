@@ -150,6 +150,7 @@ classDiagram
             +bool SingleWriter
             +bool IntBool
             +bool Catalog
+            +StableRead StableRead
             +bool IsRowsAffectedUnsupported
         }
     }
@@ -571,6 +572,11 @@ type Dialect struct {
     // drivers support each join type: MySQL lacks jointype.FullOuter.
     Joins []jointype.Type
 
+    // StableRead describes how to read all of a table's rows in an order
+    // that repeats from one read to the next. The zero value means that
+    // the table is read as is, with a plain read.
+    StableRead StableRead
+
     // MaxBatchValues is the maximum number of values in a batch insert.
     MaxBatchValues int
 
@@ -608,6 +614,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
 ```
@@ -629,6 +636,16 @@ authoritative cross-driver comparison.
 | Oracle     | `drivers/oracle/`     | `drivertype.Oracle`     | `:1, :2...`   | `"`     | 1000      | Yes     | No      | Yes             |
 
 #### Dialect outliers
+
+`StableRead` is set only by **PostgreSQL** and **ClickHouse**. It tells `sq diff --data` how to
+read a table without a usable key in an order that repeats from one read to the next, because it
+pairs such rows by position ([#1598](https://github.com/neilotoole/sq/issues/1598)). PostgreSQL
+sets `TxStmts` to turn off `synchronize_seqscans` and parallel scans for the read, which covers
+a sequential scan of a table, but not every view, and ClickHouse sets `OrderByColumns`,
+`Unsortable`, `SortType` and `StoredOrder`, because it reads a table's parts in parallel. A new
+driver whose plain table read can come back in a different order (parallel or shared scans) must
+set it.
+See the [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
 Three fields are set by exactly one driver each. They are easy to miss when adding a driver:
 

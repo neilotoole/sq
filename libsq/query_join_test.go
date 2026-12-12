@@ -476,23 +476,23 @@ func TestQuery_join_cross_source_duplicate_user_alias(t *testing.T) {
 }
 
 // TestQuery_join_cross_source_strips_catalog_schema asserts that any
-// Catalog/Schema overrides set on a source (via `sq add --catalog X
-// --schema Y` or config) are not leaked into the SQL rendered against
-// the join scratch DB. The scratch DB only knows the bare table names
-// copied into it; emitting `"X"."Y"."actor"` against it would fail
-// with `no such table`. The fix in joinCrossSource normalizes each
-// participant's AST table value to a scratch-local form after the
-// copy task is captured.
+// Catalog/Schema overrides set on a source (in the config) are not leaked
+// into the SQL rendered against the join scratch DB. The scratch DB only
+// knows the bare table names copied into it; emitting `"X"."Y"."actor"`
+// against it would fail with `no such table`. The fix in joinCrossSource
+// normalizes each participant's AST table value to a scratch-local form
+// after the copy task is captured.
 func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	t.Parallel()
 
 	th := testh.New(t)
-	coll := th.NewCollection(sakila.SL3, sakila.SL3Whitespace)
+	coll := th.NewCollection(sakila.Duck, sakila.SL3Whitespace)
 
 	// Simulate a source whose user-config carries explicit overrides.
-	// The values are not real SQLite schemas (SQLite has no concept of
-	// either), but specifyTableFully will still copy them onto the AST.
-	src, err := coll.Get(sakila.SL3)
+	// The values don't exist in the DuckDB database, but specifyTableFully
+	// still copies them onto the AST: DuckDB's dialect supports catalogs,
+	// so neither is dropped before the join.
+	src, err := coll.Get(sakila.Duck)
 	require.NoError(t, err)
 	src.Catalog = "fake_catalog"
 	src.Schema = "fake_schema"
@@ -500,7 +500,7 @@ func TestQuery_join_cross_source_strips_catalog_schema(t *testing.T) {
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
 	q := fmt.Sprintf(
 		`%s.actor | join(%s.actor, .actor_id) | .first_name`,
-		sakila.SL3, sakila.SL3Whitespace,
+		sakila.Duck, sakila.SL3Whitespace,
 	)
 	res, err := libsq.SLQ2SQL(th.Context, qc, q)
 	require.NoError(t, err)

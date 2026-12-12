@@ -156,7 +156,18 @@ func (c panicRowsConn) Close() error {
 }
 
 func (c panicRowsConn) Begin() (sqldriver.Tx, error) {
-	return nil, errors.New("not supported")
+	return panicRowsTx{}, nil
+}
+
+// panicRowsTx is the transaction of a panicRowsConn. It does nothing.
+type panicRowsTx struct{}
+
+func (panicRowsTx) Commit() error {
+	return nil
+}
+
+func (panicRowsTx) Rollback() error {
+	return nil
 }
 
 func (c panicRowsConn) ExecContext(context.Context, string, []sqldriver.NamedValue) (sqldriver.Result, error) {
@@ -370,17 +381,21 @@ func (g dbGrip) DB(context.Context) (*sql.DB, error) {
 
 // TestPipeline_PanicConn verifies that the SLQ pipeline returns after a
 // driver panic in a query with pre-exec statements, which the pipeline runs
-// with the query on a dedicated *sql.Conn. After a panic in Rows.Scan, the
-// rows are left open, and closing the connection would block forever, so
-// the pipeline leaves it open (gh1750).
+// with the query on a dedicated *sql.Conn, or with transaction statements,
+// which it runs with the query in a transaction. After a panic in Rows.Scan,
+// the rows are left open, and closing the connection, or rolling back the
+// transaction, would block forever, so the pipeline leaves it open (gh1750).
 func TestPipeline_PanicConn(t *testing.T) {
 	testCases := []struct {
 		name       string
+		qc         libsq.QueryContext
 		inScan     bool
 		wantLeaked bool
 	}{
-		{"next", false, false},
-		{"scan", true, true},
+		{"conn/next", libsq.QueryContext{PreExecStmts: []string{"SELECT 1"}}, false, false},
+		{"conn/scan", libsq.QueryContext{PreExecStmts: []string{"SELECT 1"}}, true, true},
+		{"tx/next", libsq.QueryContext{TxStmts: []string{"SELECT 1"}}, false, false},
+		{"tx/scan", libsq.QueryContext{TxStmts: []string{"SELECT 1"}}, true, true},
 	}
 
 	for _, tc := range testCases {
@@ -394,7 +409,7 @@ func TestPipeline_PanicConn(t *testing.T) {
 			recw := output.NewRecordWriterAdapter(th.Context, sink)
 			done := make(chan error, 1)
 			go func() {
-				done <- libsq.ExecutePipeline(th.Context, grip, []string{"SELECT 1"}, "SELECT a", recw)
+				done <- libsq.ExecutePipeline(th.Context, grip, &tc.qc, "SELECT a", recw)
 			}()
 
 			var err error
