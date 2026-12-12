@@ -159,6 +159,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1814]: Getting the size of a remote source could hang when the download's only reader had
+  closed before the download finished. It now fails at once, since no reader is left to finish
+  the download.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
@@ -2433,6 +2436,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1805]: https://github.com/neilotoole/sq/issues/1805
+[#1814]: https://github.com/neilotoole/sq/issues/1814
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
