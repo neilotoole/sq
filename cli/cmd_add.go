@@ -604,17 +604,10 @@ func resolveDriverType(
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
 				location.Redact(loc), flag.AddDriver, flag.SkipVerify)
 		}
-		// Driver inference from a resolved URL is scheme-based —
-		// location.Parse handles every URL-shaped DSN sq supports. We
-		// deliberately do NOT route through ru.Files.DetectType for
-		// URL DSNs: DetectType binds its `loc` argument to a logger
-		// attribute and embeds it in fallback error messages, both
-		// of which would leak the plaintext resolved DSN (including
-		// password) into debug logs and stderr.
+		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
-			// Error and placeholder path are safe to echo (caller typed
-			// them); the resolved value is not, so it is never included.
+			// Show a generic error with the redacted template.
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
@@ -634,12 +627,10 @@ func resolveDriverType(
 	typ, err := ru.Files.DetectType(ctx, handle, interpreted)
 	if err != nil {
 		if interpreted != loc {
-			// Detection ran on the interpreted bytes; surface the typed
-			// form too, or the error cites a path the user never typed.
-			// Redact: loc may be a DSN with inline credentials.
+			// Explain the interpretation without quoting the location,
+			// which may be a DSN with inline credentials.
 			return "", errz.Wrapf(err,
-				"location %s contains %q, which sq interpreted as an escaped literal '$'",
-				location.Redact(loc), "$$")
+				"location contains %q, which sq interpreted as an escaped literal '$'", "$$")
 		}
 		return "", err
 	}
@@ -670,11 +661,7 @@ func driverTypeFromResolved(
 	if fields.DriverType != drivertype.None {
 		return fields.DriverType, nil
 	}
-	// Non-URL: a file path, or a DSN that isn't URL-shaped, such as
-	// "alice:pw@tcp(host)/db". DetectType's own log entries record loc
-	// only as its scheme, or for a remote loc, its scheme, host and port.
-	// Its error can hold loc, so the caller doesn't show it. A remote loc
-	// still reaches the log through Source.LogValue (gh1816).
+	// Fall back to file detection for locations without a driver scheme.
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 

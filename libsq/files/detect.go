@@ -44,9 +44,8 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 // DetectType returns the driver type of loc.
 // This may result in loading files into the cache.
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
-	// loc can be unvalidated user input, such as a mistyped DSN that
-	// reached file detection: log only its scheme (gh1561).
-	log := lg.FromContext(ctx).With(lga.Handle, handle, lga.Scheme, location.Scheme(loc))
+	// Both loc and a handle inferred from it may contain credentials.
+	log := lg.FromContext(ctx).With(lga.Scheme, location.Scheme(loc))
 	fields, err := location.Parse(loc)
 	if err != nil {
 		return drivertype.None, err
@@ -85,12 +84,11 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 	}
 
 	if !ok {
-		shown := loc
 		if location.TypeOf(loc) == location.TypeHTTP {
 			// A remote file's URL may carry credentials (gh1561).
-			shown = httpz.RedactURLString(loc)
+			return drivertype.None, errz.Errorf("unable to determine driver type: %s", httpz.RedactURLString(loc))
 		}
-		return drivertype.None, errz.Errorf("unable to determine driver type: %s", shown)
+		return drivertype.None, errz.New("unable to determine driver type")
 	}
 
 	return typ, nil
@@ -127,15 +125,17 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	if len(fs.detectFns) == 0 {
 		return drivertype.None, false, nil
 	}
-	// loc can be unvalidated user input, such as a mistyped DSN that
-	// reached file detection: log only its scheme (gh1561).
-	log := lg.FromContext(ctx).With(lga.Handle, handle, lga.Scheme, location.Scheme(loc))
+	// Both loc and a handle inferred from it may contain credentials.
+	log := lg.FromContext(ctx).With(lga.Scheme, location.Scheme(loc))
 	start := time.Now()
 
 	var newRdrFn NewReaderFunc
-	if location.TypeOf(loc) == location.TypeFile {
+	locType := location.TypeOf(loc)
+	if locType == location.TypeFile {
 		newRdrFn = func(_ context.Context) (io.ReadCloser, error) {
-			return errz.Return(os.Open(loc))
+			f, openErr := os.Open(loc)
+			omitDetectionPath(openErr, loc)
+			return errz.Return(f, openErr)
 		}
 	} else {
 		newRdrFn = func(ctx context.Context) (io.ReadCloser, error) {
@@ -190,15 +190,14 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	// goroutines).
 
 	if err = g.Wait(); err != nil {
-		switch location.TypeOf(loc) {
+		switch locType {
 		case location.TypeHTTP, location.TypeStdin:
 			// The downloader masks a remote file's URL in its errors.
 			log.Error("Failed to detect driver type", lga.Err, err)
 		default:
-			// Don't log err: for a file, it's os.Open's error, which holds
-			// the whole location, such as a mistyped DSN, or a DSN
-			// resolved from a secret placeholder. Errors for other types
-			// can hold the location too (gh1561).
+			// A detector can also get a PathError while reading the file.
+			omitDetectionPath(err, loc)
+			// Other details in detector errors can include unvalidated input (gh1561).
 			log.Error("Failed to detect driver type")
 		}
 		return drivertype.None, false, err
@@ -221,6 +220,14 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 
 	log.Warn("No type detected", lga.Type, typ, lga.Elapsed, time.Since(start))
 	return drivertype.None, false, nil
+}
+
+// omitDetectionPath removes the unvalidated location from an OS error.
+// It may be a mistyped DSN. The filesystem operation and cause are retained.
+func omitDetectionPath(err error, loc string) {
+	if pathErr, ok := errz.As[*os.PathError](err); ok && pathErr.Path == loc {
+		pathErr.Path = "<location>"
+	}
 }
 
 var _ TypeDetectFunc = DetectMagicNumber

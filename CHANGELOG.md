@@ -173,6 +173,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   query reads. Before, it applied to the active source, and the query silently read the other
   source's default schema. If such a query reads more than one source, the flag is rejected
   as ambiguous.
+- [#1816]: [`sq add`](https://sq.io/docs/cmd/add) stopped exposing credentials in file detection
+  errors and logs when a connection string was mistaken for a local path.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
@@ -2505,6 +2507,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815
+[#1816]: https://github.com/neilotoole/sq/issues/1816
 [#1825]: https://github.com/neilotoole/sq/issues/1825
 [#1826]: https://github.com/neilotoole/sq/issues/1826
 [#1830]: https://github.com/neilotoole/sq/pull/1830
