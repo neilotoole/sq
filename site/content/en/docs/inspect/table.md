@@ -153,6 +153,8 @@ indexes:
   # ...
 ```
 
+Full output: [`table-sakila_pg-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
+
 ## Table
 
 These fields are at the top level of the output, and describe the table as a whole. In
@@ -213,6 +215,8 @@ row_count: 200
 columns:
 # ...
 ```
+
+Full output: [`table-sakila_pg-actor_info.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-actor_info.yaml)
 
 ### `row_count` {#table-row_count}
 
@@ -454,6 +458,8 @@ columns:
   # ...
 ```
 
+Full output: [`table-sakila_my-actor.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_my-actor.yaml)
+
 ### `generated` {#column-generated}
 
 jq: `.columns[].generated` · boolean
@@ -564,6 +570,8 @@ unique_constraints:
   # ...
 ```
 
+Full output: [`table-sakila_my-rental.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_my-rental.yaml)
+
 ## Check constraints
 
 jq: `.check_constraints[]` · object
@@ -592,6 +600,8 @@ check_constraints:
     clause: ([rating]='NC-17' OR [rating]='R' OR [rating]='PG-13' OR [rating]='PG' OR [rating]='G')
   # ...
 ```
+
+Full output: [`table-sakila_ms-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ms-film.yaml)
 
 ## Triggers
 
@@ -675,5 +685,7 @@ layout:
     - column: film_id
       direction: asc
 ```
+
+Full output: [`table-sakila_ch-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ch-film.yaml)
 
 See [Layout](/docs/inspect#layout) for a partitioned example.

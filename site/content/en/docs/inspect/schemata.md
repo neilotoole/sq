@@ -45,6 +45,8 @@ $ sq inspect @sakila_pg --schemata --yaml
   active: true
 ```
 
+Full output: [`schemata-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/schemata-sakila_pg.yaml)
+
 The output is a list, with one entry per schema.
 
 ## Schema
@@ -94,6 +96,8 @@ $ sq inspect @sakila_my --schemata --yaml
 - schema: sys
   catalog: def
 ```
+
+Full output: [`schemata-sakila_my.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/schemata-sakila_my.yaml)
 
 ### `active` {#schema-active}
 

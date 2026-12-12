@@ -76,6 +76,12 @@ bun run gen:cmd-help
 bun run gen:syntax-css
 ```
 
+The `/docs/inspect/*` output reference pages link each YAML example to the full output it was
+trimmed from, in [`examples/inspect/`](examples/inspect/). Regenerate those files with
+`examples/inspect/generate.sh` (needs `sq` and the sakiladb containers), then update any page
+snippet whose values changed. dprint skips `examples/`, so the files stay byte-for-byte `sq`
+output.
+
 ## Architecture
 
 ### Content Organization

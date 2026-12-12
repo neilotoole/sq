@@ -63,7 +63,7 @@ db_semver: v18.7.0
 # The database user sq connects as.
 user: sakila
 # Size on disk, in bytes.
-size: 17675967
+size: 17725119
 # Number of tables, not counting views.
 table_count: 16
 # Number of views.
@@ -80,6 +80,8 @@ tables:
       # ...
   # ...
 ```
+
+Full output: [`source-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg.yaml)
 
 ## Source
 
@@ -109,6 +111,8 @@ handle: "@sakila_pg"
 location: postgres://sakila:p_ssW0rd@localhost:5432/sakila
 # ...
 ```
+
+Full output: [`source-sakila_pg-overview-reveal.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview-reveal.yaml)
 
 A location that holds a [placeholder](/docs/secrets#placeholders), such as `${keyring:...}`, shows
 the placeholder. Use `--expand` to show its value instead. See
@@ -164,6 +168,8 @@ catalog: def
 # ...
 ```
 
+Full output: [`source-sakila_my-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_my-overview.yaml)
+
 On Oracle, the catalog is the database name, such as `SAKILA`.
 
 ### `driver` {#source-driver}
@@ -206,6 +212,8 @@ tables:
   - name: data
   # ...
 ```
+
+Full output: [`source-actor.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-actor.yaml)
 
 For a document source, `schema`, `catalog`, and the `db_` fields describe that database, not the
 file.
@@ -288,7 +296,7 @@ $ sq inspect @sakila_pg --yaml --overview --verbose
 <!-- dprint-ignore -->
 ```yaml
 # ...
-size: 17184447
+size: 17725119
 db_properties:
   DateStyle: ISO, MDY
   IntervalStyle: postgres
@@ -296,6 +304,8 @@ db_properties:
   allow_alter_system: true
   # ...
 ```
+
+Full output: [`source-sakila_pg-overview-verbose.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview-verbose.yaml)
 
 ## Overview
 
@@ -324,5 +334,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 17675967
+size: 17725119
 ```
+
+Full output: [`source-sakila_pg-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview.yaml)

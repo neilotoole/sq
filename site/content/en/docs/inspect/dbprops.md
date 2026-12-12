@@ -40,6 +40,8 @@ allow_system_table_mods: false
 # ...
 ```
 
+Full output: [`dbprops-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/dbprops-sakila_pg.yaml)
+
 ### SQLite
 
 SQLite reports its pragmas. Some values are lists:
@@ -65,6 +67,8 @@ collation_list:
 # ...
 ```
 
+Full output: [`dbprops-sakila_sl3.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/dbprops-sakila_sl3.yaml)
+
 ### SQL Server
 
 SQL Server reports its configuration options and its server properties together, so names in
@@ -87,6 +91,8 @@ Edition: Developer Edition (64-bit)
 ProductVersion: 16.0.4325.4
 # ...
 ```
+
+Full output: [`dbprops-sakila_ms.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/dbprops-sakila_ms.yaml)
 
 ## Output structure
 

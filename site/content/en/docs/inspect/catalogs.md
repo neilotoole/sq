@@ -36,6 +36,8 @@ $ sq inspect @sakila_pg --catalogs --yaml
   active: true
 ```
 
+Full output: [`catalogs-sakila_pg.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/catalogs-sakila_pg.yaml)
+
 The output is a list, with one entry per catalog, sorted by name. Sources that don't support
 catalogs, such as SQLite, return an error.
 
