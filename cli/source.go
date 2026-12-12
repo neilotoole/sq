@@ -50,11 +50,11 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 // read-only (sql --readonly) so the driver may override an AUTOMATIC
 // access_mode.
 //
-// qs describes the sources an SLQ query reads, and is nil for a SQL query.
-// Without --src, it decides which source --src.schema applies to: see
-// querySources.schemaTarget.
+// slqArgs are the args of an SLQ query, and are nil for a SQL query. Without
+// --src, they decide which source --src.schema applies to: see
+// slqSchemaTarget.
 func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode driver.AccessMode,
-	qs *querySources,
+	slqArgs []string,
 ) error {
 	cmd, coll := ru.Cmd, ru.Config.Collection
 	activeSrc, err := activeSrcFromFlagsOrConfig(ru)
@@ -111,20 +111,13 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 		// that it applies to the source the query reads: the active source,
 		// which may just have become @stdin, or the source the query names.
 		target := activeSrc
-		if qs != nil {
-			// Check the query's handles as the pipeline does, now that @stdin
-			// is in the collection, so that an unknown source, or @active with
-			// no active source, is reported as it is without the flag.
-			if err = libsq.CheckSLQ(ctx, run.NewQueryContext(ru, nil), qs.slq); err != nil {
+		if slqArgs != nil {
+			var ok bool
+			if target, ok, err = slqSchemaTarget(ctx, ru, slqArgs, activeSrc); err != nil {
 				return err
 			}
-			if qs.joinWithoutTable {
-				// The pipeline rejects the query, so there's no source to apply
-				// the flag to.
+			if !ok {
 				return nil
-			}
-			if target, err = qs.schemaTarget(coll, activeSrc); err != nil {
-				return err
 			}
 		}
 
@@ -136,12 +129,42 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 	return nil
 }
 
+// slqSchemaTarget returns the source that --src.schema applies to for the SLQ
+// query in args, given the active source, which may be nil. See
+// querySources.schemaTarget.
+//
+// If the query is certain to fail for a reason other than the flag, such as a
+// syntax error, an unknown source, or no source to read a table from, ok is
+// false and the flag isn't applied. The command's own checks then report the
+// failure, in the same order as without the flag. It's called after stdin
+// detection, so @stdin is in the collection.
+func slqSchemaTarget(ctx context.Context, ru *run.Run, args []string, active *source.Source,
+) (target *source.Source, ok bool, err error) {
+	slq, err := buildSLQ(args)
+	if err != nil {
+		return nil, false, nil //nolint:nilerr // The command reports it.
+	}
+	qs, err := newQuerySources(slq)
+	if err != nil || qs.joinWithoutTable {
+		return nil, false, nil //nolint:nilerr // The command reports it.
+	}
+	if err = libsq.CheckSLQ(ctx, run.NewQueryContext(ru, nil), slq); err != nil {
+		return nil, false, nil //nolint:nilerr // The command reports it.
+	}
+	if active == nil && qs.activeTable {
+		// The query reads a table from the active source, and there is none.
+		return nil, false, nil
+	}
+
+	if target, err = qs.schemaTarget(ru.Config.Collection, active); err != nil {
+		return nil, false, err
+	}
+	return target, true, nil
+}
+
 // querySources describes the sources that an SLQ query reads. It decides
 // which source --src.schema applies to when --src isn't given.
 type querySources struct {
-	// slq is the query.
-	slq string
-
 	// reads are the handles of the sources the query reads, sorted and
 	// deduplicated. An empty handle denotes the active source.
 	reads []string
@@ -149,6 +172,10 @@ type querySources struct {
 	// joinWithoutTable is true if the query has a join but no table selector
 	// before it. The pipeline rejects such a query.
 	joinWithoutTable bool
+
+	// activeTable is true if the query's leftmost table is in the active
+	// source.
+	activeTable bool
 }
 
 // newQuerySources parses the SLQ query slq, and returns its querySources. It
@@ -168,7 +195,7 @@ func newQuerySources(slq string) (*querySources, error) {
 		return nil, err
 	}
 
-	qs := &querySources{slq: slq}
+	qs := &querySources{}
 	left := insp.FindFirstTableSelector()
 	if left == nil {
 		qs.reads = []string{normalizeActiveHandle(insp.FindFirstHandle())}
@@ -176,6 +203,7 @@ func newQuerySources(slq string) (*querySources, error) {
 		return qs, nil
 	}
 
+	qs.activeTable = normalizeActiveHandle(left.Handle()) == ""
 	reads := []string{left.Handle()}
 	for _, join := range joins {
 		if h := join.Table().Handle(); h != "" {

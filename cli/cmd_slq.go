@@ -70,23 +70,12 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	ru := run.FromContext(ctx)
 	coll := ru.Config.Collection
 
-	// Without --src, --src.schema applies to the source the query reads, so
-	// parse the query first to find its sources.
-	var qs *querySources
-	if cmdFlagChanged(cmd, flag.ActiveSchema) && !cmdFlagChanged(cmd, flag.ActiveSrc) {
-		slq, err := buildSLQ(ru.Args)
-		if err != nil {
-			return err
-		}
-		if qs, err = newQuerySources(slq); err != nil {
-			return err
-		}
-	}
-
 	// Read-only intent is passed explicitly: the SLQ pipeline opens via
 	// QueryContext.AccessMode (see execSLQPrint / execSLQInsert), and the
-	// --src.schema validation pre-open is read-only (a pure read).
-	err := determineSources(ctx, ru, false, driver.ModeReadOnly, qs)
+	// --src.schema validation pre-open is read-only (a pure read). Without
+	// --src, --src.schema applies to the source the query reads, so
+	// determineSources gets the query's args.
+	err := determineSources(ctx, ru, false, driver.ModeReadOnly, ru.Args)
 	if err != nil {
 		return err
 	}

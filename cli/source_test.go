@@ -386,3 +386,73 @@ func TestFlagActiveSchema_QuerySourceDuckDB(t *testing.T) {
 	require.NoError(t, tr.Exec("--src.schema=acme", "--json", "@p.orders | .label"))
 	require.Equal(t, "@p acme", tr.JQ(".[0].label"))
 }
+
+// TestFlagActiveSchema_ErrorsMatchWithoutFlag verifies that, for an SLQ query
+// that fails for a reason other than --src.schema, adding --src.schema=main
+// doesn't change the error. The flag's own checks must not hide the command's
+// checks, such as those of --insert, or stdin detection.
+func TestFlagActiveSchema_ErrorsMatchWithoutFlag(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		// active, if non-empty, is the handle of the configured active source,
+		// and SL3 and Duck are also configured. If empty, there are no sources.
+		active string
+		// stdin, if non-empty, is piped on stdin.
+		stdin string
+		args  []string
+	}{
+		{name: "insert_unknown_dest", active: sakila.SL3, args: []string{"@zz.x", "--insert", "@nope.t"}},
+		{name: "insert_bad_value", active: sakila.SL3, args: []string{"@zz.x", "--insert", "bad"}},
+		{name: "insert_no_table", active: sakila.SL3, args: []string{"@zz.x", "--insert", "@nope"}},
+		{
+			name:   "insert_render_sql",
+			active: sakila.SL3,
+			args:   []string{"@zz.x", "--insert", "@nope.t", "--render-sql"},
+		},
+		{name: "unknown_sources", active: sakila.SL3, args: []string{"@zz | @aa.actor"}},
+		{name: "parse_error_bad_stdin", active: sakila.SL3, stdin: "x\n", args: []string{".actor | join(.x"}},
+		{name: "active_handle_no_active", args: []string{"@active.actor"}},
+		{name: "table_no_active", args: []string{".actor"}},
+		{name: "render_sql_unknown_source", active: sakila.SL3, args: []string{"--render-sql", "@missing.actor"}},
+		{
+			name:   "parse_error_bad_ingest_driver",
+			active: sakila.SL3,
+			stdin:  "id\n1\n",
+			args:   []string{"--ingest.driver=bogus", "@1abc.actor"},
+		},
+		{
+			name:   "join_without_table",
+			active: sakila.CSVActor,
+			args:   []string{"join(" + sakila.Duck + ".film_actor, .actor_id)"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			exec := func(args ...string) error {
+				th := testh.New(t)
+				tr := testrun.New(th.Context, t, nil).Hush()
+				if tc.active != "" {
+					tr.Add(*th.Source(tc.active))
+					for _, h := range []string{sakila.SL3, sakila.Duck} {
+						if h != tc.active {
+							tr.Add(*th.Source(h))
+						}
+					}
+				}
+				tr.PipeStdin(tc.stdin)
+				return tr.Exec(args...)
+			}
+
+			errWithout := exec(tc.args...)
+			require.Error(t, errWithout)
+			errWith := exec(append([]string{"--src.schema=main"}, tc.args...)...)
+			require.Error(t, errWith)
+			require.Equal(t, errWithout.Error(), errWith.Error())
+		})
+	}
+}
