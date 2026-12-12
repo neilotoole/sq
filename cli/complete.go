@@ -14,7 +14,6 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -637,13 +636,9 @@ func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source,
 	if err != nil {
 		return active, nil //nolint:nilerr // The query is incomplete.
 	}
-	a, err := ast.Parse(lg.From(cmd), slq)
-	if err != nil {
-		return active, nil //nolint:nilerr // The query is incomplete.
-	}
-	qs, err := newQuerySources(a)
-	if err != nil {
-		return nil, err
+	qs, err := newQuerySources(slq)
+	if err != nil || qs.joinWithoutTable {
+		return active, nil //nolint:nilerr // The query is incomplete or invalid.
 	}
 
 	return qs.schemaTarget(getRun(cmd).Config.Collection, active)

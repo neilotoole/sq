@@ -208,6 +208,18 @@ func TestFlagActiveSchema_Stdin(t *testing.T) {
 	}
 }
 
+// TestFlagActiveSchema_NoActiveSourceSLQ verifies that an SLQ query naming
+// @active, with --src.schema and no active source, reports the missing
+// source, as it does without the flag.
+func TestFlagActiveSchema_NoActiveSourceSLQ(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil).Hush().PipeStdin("")
+	err := tr.Exec("--src.schema=main", "@active.actor")
+	require.Error(t, err)
+	require.Equal(t, "no active source", err.Error())
+}
+
 // TestFlagActiveSchema_NoActiveSource verifies that sq sql with --src.schema
 // and no source at all reports the missing source, not the flag.
 func TestFlagActiveSchema_NoActiveSource(t *testing.T) {
@@ -290,6 +302,24 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			name:    "join_without_table",
 			active:  sakila.CSVActor,
 			query:   sakila.SL3 + " | join(" + sakila.Duck + ".film_actor, .actor_id)",
+			schema:  "main",
+			wantErr: "invalid query: join doesn't have a preceding table selector",
+		},
+		{
+			// The first unknown source in query order is reported, as without
+			// the flag.
+			name:    "unknown_sources_query_order",
+			active:  sakila.SL3,
+			query:   "@zz | @aa.actor",
+			schema:  "main",
+			wantErr: "unknown source @zz",
+		},
+		{
+			// The pipeline rejects a join without a preceding table before it
+			// looks at schemas, so the flag isn't checked against the CSV.
+			name:    "join_without_table_csv_active",
+			active:  sakila.CSVActor,
+			query:   "join(" + sakila.Duck + ".film_actor, .actor_id)",
 			schema:  "main",
 			wantErr: "invalid query: join doesn't have a preceding table selector",
 		},

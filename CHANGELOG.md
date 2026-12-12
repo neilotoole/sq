@@ -167,7 +167,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   so a query can use it on a SQLite or DuckDB database piped in. Before, it applied to the
   configured active source, or failed if there was none. And when a query doesn't read the active
   source, as in `sq --src.schema=acme '@other.orders'`, the flag now applies to the source the
-  query names. Before, it applied to the active source, and the query silently read the other
+  query reads. Before, it applied to the active source, and the query silently read the other
   source's default schema. If such a query reads more than one source, the flag is rejected
   as ambiguous.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and

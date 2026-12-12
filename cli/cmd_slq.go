@@ -78,11 +78,7 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		a, err := ast.Parse(lg.FromContext(ctx), slq)
-		if err != nil {
-			return err
-		}
-		if qs, err = newQuerySources(a); err != nil {
+		if qs, err = newQuerySources(slq); err != nil {
 			return err
 		}
 	}
