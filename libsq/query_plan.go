@@ -75,8 +75,9 @@ type planChunk struct {
 	// alias, or the name of the column that it selects, unless it selects
 	// that column with its table, and under an alias. After
 	// ".actor.actor_id:id", the column is ".id" or ".actor.actor_id", but not
-	// ".actor_id". It's nil if a result column's name isn't known: an
-	// expression without an alias.
+	// ".actor_id". A result column whose name another one has is also named
+	// as a subquery renames it: see distinctNames. It's nil if a result
+	// column's name isn't known: an expression without an alias.
 	projNames map[string]bool
 
 	// projExact holds the names of projNames as they're written. A
@@ -242,9 +243,13 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 		c.projExact[name] = true
 	}
 	namesKnown := true
+	natural := make([]string, 0, len(seg.Children()))
 	for _, child := range seg.Children() {
 		col, _ := child.(ast.ResultColumn)
 		aliased := col != nil && col.Alias() != ""
+		if col != nil {
+			natural = append(natural, naturalName(col))
+		}
 
 		name := selectorColName(child)
 		if name != "" {
@@ -261,7 +266,19 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 		if aliased {
 			addAlias(col.Alias())
 			addName(col.Alias())
-			if _, isBare := child.(*ast.ColSelectorNode); !isBare || name != col.Alias() {
+
+			// An alias that's the name of the column that it selects gives
+			// the name no other meaning: ".actor_id:actor_id", or
+			// ".actor.actor_id:actor_id" where the chunk's input holds the
+			// table's column under that name (see renames).
+			binds := true
+			switch sel := child.(type) {
+			case *ast.ColSelectorNode:
+				binds = name != col.Alias()
+			case *ast.TblColSelectorNode:
+				binds = name != col.Alias() || c.renames(sel.ColName())
+			}
+			if binds {
 				c.projBinds[col.Alias()] = true
 			}
 			continue
@@ -277,6 +294,15 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 			if !c.has[segJoin] {
 				c.projBinds[col.ColName()] = true
 			}
+		}
+	}
+
+	// A query that reads the chunk as a subquery reads a result column whose
+	// name another one has under the name that the subquery gives it, such
+	// as K_1 for the second column of ".actor_id:k, .first_name:K".
+	for i, name := range distinctNames(natural) {
+		if name != natural[i] {
+			addName(name)
 		}
 	}
 	if !namesKnown {
@@ -417,9 +443,12 @@ func (c *planChunk) keeps(seg *ast.SegmentNode) bool {
 // unique and a row range are planned for: a segment after them that SQL
 // would apply before them starts a new chunk. Otherwise, segments are
 // combined into one SELECT, as they always were.
-func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
+//
+// For an aggregate projection, clauses are the group_by and having that are
+// written after it, and that group it: see groupClausesAfter.
+func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind, clauses []*ast.SegmentNode) bool {
 	if kind == segProject && (c.narrowed() || c.readsSubquery) &&
-		(c.unbindsOrderKey(seg) || c.shadowsOrderKey(seg) || c.rebindsOrderKey(seg)) {
+		(c.unbindsOrderKey(seg, clauses...) || c.shadowsOrderKey(seg) || c.rebindsOrderKey(seg)) {
 		// The chunk's order_by, which precedes the projection, sorts on a
 		// column that the projection's alias would shadow in ORDER BY, or
 		// that the projection would have it take from another table. Or it
@@ -463,12 +492,14 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 			// DISTINCT applies to the projected columns.
 			return false
 		}
-		if c.has[segProject] && (!c.projPlain || refersToAny(seg, c.projAliases)) {
+		if c.has[segProject] && (!c.projPlain || refersToAny(seg, c.projAliases) || !c.keeps(seg)) {
 			// The projection could refer to the aliases or expressions of
 			// the chunk's projection, which it would replace. A projection
 			// of plain columns can also hold a table's column under the
 			// name of another column that the chunk reads (see renames),
-			// which seg would read instead.
+			// which seg would read instead. And seg would read a column
+			// that the chunk's projection doesn't select from the chunk's
+			// input, where the range's result doesn't have it.
 			return false
 		}
 		// Projecting before a row range selects the same rows, unless the
@@ -514,8 +545,8 @@ func (c *planChunk) accepts(seg *ast.SegmentNode, kind segKind) bool {
 // where the order_by sorts on w too, which only that projection defines.
 //
 // The projection seg can't replace the chunk's either if it, or one of
-// clauses, the group_by and having that are written before it, reads another
-// name that only the chunk's projection gives its meaning: see readsBound.
+// clauses, the group_by and having that group it, reads another name that
+// only the chunk's projection gives its meaning: see readsBound.
 func (c *planChunk) unbindsOrderKey(seg *ast.SegmentNode, clauses ...*ast.SegmentNode) bool {
 	if len(c.orderBinds) == 0 {
 		return false
@@ -538,8 +569,8 @@ func (c *planChunk) unbindsOrderKey(seg *ast.SegmentNode, clauses ...*ast.Segmen
 //	.actor_id:x, .first_name:y | unique | .y:x | order_by(.x) | .y:x
 //
 // where the order_by would sort on the subquery's x. Nor is it kept if seg, or
-// one of clauses, the group_by and having that are written before it, selects
-// a column of that name with its table, as in
+// one of clauses, the group_by and having that group it, selects a column of
+// that name with its table, as in
 //
 //	join(.customer, .customer_id) | .payment.amount:x, .customer.first_name:amount
 //
@@ -554,8 +585,8 @@ func (c *planChunk) keepsBound(seg *ast.SegmentNode, clauses []*ast.SegmentNode,
 }
 
 // readsBound returns true if the projection seg, or one of clauses, the
-// group_by and having that are written before it, reads a name that only c's
-// projection gives its meaning (see projBinds). If seg replaced that
+// group_by and having that group it, reads a name that only c's projection
+// gives its meaning (see projBinds). If seg replaced that
 // projection, the name would be another column, or none, as l would be in
 //
 //	.x, .y:z, 1000-.x:l | order_by(.z) | .x, .y:z, .l
@@ -811,7 +842,11 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		case segJoin, segWhere, segUnique, segOrderBy, segRange:
 		}
 
-		if !cur.accepts(seg, kind) {
+		var clauses []*ast.SegmentNode
+		if kind == segProject {
+			clauses = groupClausesAfter(segs, i)
+		}
+		if !cur.accepts(seg, kind, clauses) {
 			cur = newPlanChunk(chunks)
 			chunks = append(chunks, cur)
 		}
@@ -919,6 +954,27 @@ func groupClauses(segs []*ast.SegmentNode, i int) []*ast.SegmentNode {
 		end++
 	}
 	return segs[i:end]
+}
+
+// groupClausesAfter returns the group_by and having segments that group the
+// projection segs[i], and that are written after it: those before the next
+// projection, if segs[i] aggregates. See planQuery.
+func groupClausesAfter(segs []*ast.SegmentNode, i int) []*ast.SegmentNode {
+	if !ast.HasFunc(segs[i], (*ast.FuncNode).IsAggregate) {
+		return nil
+	}
+
+	var clauses []*ast.SegmentNode
+	for _, seg := range segs[i+1:] {
+		switch classifySegment(seg) {
+		case segProject:
+			return clauses
+		case segGroup:
+			clauses = append(clauses, seg)
+		case segOther, segSource, segJoin, segWhere, segUnique, segOrderBy, segRange:
+		}
+	}
+	return clauses
 }
 
 // nextProjectionAggregates returns true if the next projection after

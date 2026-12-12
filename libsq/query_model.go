@@ -98,6 +98,16 @@ func (qm *queryModel) sourceTable() *ast.TblSelectorNode {
 	return nil
 }
 
+// colsLevel returns the query whose result columns are qm's: qm itself, or
+// if qm selects every column of a subquery, and joins no table, the query
+// inside it of which that isn't true. See subqueryCols.
+func (qm *queryModel) colsLevel() *queryModel {
+	for len(qm.Cols) == 0 && len(qm.Joins) == 0 && qm.Inner != nil {
+		qm = qm.Inner
+	}
+	return qm
+}
+
 // sourceAlias returns the alias or name of qm.sourceTable, which is the
 // alias given to qm when it's rendered as a subquery. If there's no table, it
 // returns subqueryAlias.
@@ -173,11 +183,17 @@ func (qm *queryModel) resultNames() []string {
 	for i, col := range qm.Cols {
 		names[i] = naturalName(col)
 	}
+	return distinctNames(names)
+}
 
-	// A repeated name, as in ".a.first_name, .b.first_name", gets a suffix,
-	// "first_name_1", as sq's result columns do.
-	// Names are compared case-insensitively: SQLite, for one, matches
-	// column names that way, even quoted.
+// distinctNames returns names, the names of a query's result columns by
+// position, with each repeated name renamed, so that the query can render
+// as a subquery: a repeated name, as in ".a.first_name, .b.first_name",
+// gets a suffix, "first_name_1", as sq's result columns do. An empty name
+// isn't known, and stays empty. Names are compared case-insensitively:
+// SQLite, for one, matches column names that way, even quoted.
+func distinctNames(names []string) []string {
+	names = slices.Clone(names)
 	taken := map[string]bool{}
 	for _, name := range names {
 		taken[strings.ToLower(name)] = true
@@ -349,9 +365,9 @@ func (qm *queryModel) checkOrderNames() error {
 			tbl, col = sel.TblName(), sel.ColName()
 			switch {
 			case r.sc.Tables[tbl] && (known || r.sc.TracesInner(tbl)):
-			case !known, qm.joinsTable(tbl):
+			case r.sc.Tables[tbl], qm.joinsTable(tbl):
 				// A column that isn't known, or a joined table's column,
-				// which the database checks.
+				// which the database checks. The tables are known.
 				continue
 			default:
 				return errz.Errorf("invalid query: column {%s} isn't selected by the subquery", sel.Text())

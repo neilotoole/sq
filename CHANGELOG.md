@@ -194,8 +194,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   select is an error: `.actor | .first_name | unique | .actor_id`. That includes a `where` or an
   `order_by` after `unique` that reads a column the `unique` didn't keep, such as
   `.payment | .customer_id | unique | where(.amount > 10)`, which used to filter the payments before
-  the `unique`: write the `where` before the projection instead. An `order_by` whose columns a later
-  segment drops before a row range or `rownum()` is also an error, as in
+  the `unique`: write the `where` before the projection instead. It also includes a projection after
+  a row range that reads a column the projection before the range didn't select, such as
+  `.actor | .actor_id | .[0:3] | .last_name`, which used to return the last names. An `order_by`
+  whose columns a later segment drops before a row range or `rownum()` is also an error, as in
   `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
   join can't follow such a subquery. If the subquery selects all the columns of a join, a selector
   of a joined table other than the first, such as `.film_actor.film_id`, is an error: select the

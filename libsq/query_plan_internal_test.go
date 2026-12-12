@@ -996,6 +996,115 @@ func TestPlanQuery(t *testing.T) {
 				`.actor.first_name,.actor.actor_id | order_by(.first_name-,.actor_id) | .[0:3] | .actor.actor_id`,
 			},
 		},
+		{
+			// A group_by that's written after its aggregate projection reads
+			// the rows' columns too. The earlier projection's c is a
+			// constant, and the subquery's c another column, so the
+			// aggregate projection can't replace the earlier one.
+			name: "unique-alias-order-by-aggregate-keeps-alias-group-by-other-alias",
+			in:   `@sakila | .payment | .payment_id:id, .staff_id:s, .customer_id:c | unique | .s:z, 1:c | order_by(.z-) | .s:z, count:n | group_by(.z, .c)`,
+			want: []string{
+				`@sakila | .payment | .payment_id:id,.staff_id:s,.customer_id:c | unique`,
+				`.s:z,1:c | order_by(.z-)`,
+				`.s:z,count:n | group_by(.z,.c)`,
+			},
+		},
+		{
+			// As above, for a having after the aggregate projection.
+			name: "unique-alias-order-by-aggregate-keeps-alias-having-other-alias",
+			in:   `@sakila | .payment | .payment_id:id, .staff_id:s, .customer_id:c | unique | .s:z, 1:c | order_by(.z-) | .s:z, count:n | group_by(.z) | having(max(.c) == 1)`,
+			want: []string{
+				`@sakila | .payment | .payment_id:id,.staff_id:s,.customer_id:c | unique`,
+				`.s:z,1:c | order_by(.z-)`,
+				`.s:z,count:n | group_by(.z) | having(max(.c)==1)`,
+			},
+		},
+		{
+			// As above, where the group_by names only what the aggregate
+			// projection selects as the earlier one does: one SELECT.
+			name: "unique-alias-order-by-aggregate-keeps-alias-group-by-alias",
+			in:   `@sakila | .payment | .payment_id:id, .staff_id:s, .customer_id:c | unique | .s:z, 1:c | order_by(.z-) | .s:z, count:n | group_by(.z)`,
+			want: []string{
+				`@sakila | .payment | .payment_id:id,.staff_id:s,.customer_id:c | unique`,
+				`.s:z,1:c | order_by(.z-) | .s:z,count:n | group_by(.z)`,
+			},
+		},
+		{
+			// The subquery's columns k and K differ only in case, so it
+			// renders K as K_1, which is a column that the next SELECT reads.
+			// A later projection that kept the alias K_1 would have the
+			// order_by, which is then written before the projection, sort on
+			// that column.
+			name: "unique-alias-of-renamed-input-name-order-by-alias-projection-keeps-alias",
+			in:   `@sakila | .actor | .actor_id:x, .actor_id:k, .first_name:K, .last_name:l | unique | .x:K_1, .l | order_by(.K_1-, .l) | .x:K_1, .l | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:x,.actor_id:k,.first_name:K,.last_name:l | unique`,
+				`.x:K_1,.l | order_by(.K_1-,.l)`,
+				`.x:K_1,.l | .[0:3]`,
+			},
+		},
+		{
+			// A plain projection after a row range reads the range's result.
+			// The range's projection selects two columns named customer_id,
+			// the second of which a subquery holds as customer_id_1: that's
+			// not a column that the range's SELECT reads from its own input,
+			// which has a customer_id_1 too.
+			name: "unique-join-cols-of-one-name-order-by-range-projection-of-renamed-col",
+			in:   `@sakila | .payment | .payment_id, .staff_id, .customer_id, .payment_id:customer_id_1 | unique | join(.customer, .payment.staff_id == .customer.customer_id) | .payment.customer_id, .customer.customer_id, .payment.payment_id | order_by(.payment.payment_id-) | .[0:3] | .customer_id_1`,
+			want: []string{
+				`@sakila | .payment | .payment_id,.staff_id,.customer_id,.payment_id:customer_id_1 | unique`,
+				`join(.customer,.payment.staff_id==.customer.customer_id) | .payment.customer_id,.customer.customer_id,.payment.payment_id | order_by(.payment.payment_id-) | .[0:3]`,
+				`.customer_id_1`,
+			},
+		},
+		{
+			// A plain projection after a row range that reads a column which
+			// the range's projection doesn't select reads the range's SELECT
+			// as a subquery, which doesn't have the column.
+			name: "project-order-by-range-projection-of-dropped-col",
+			in:   `@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3] | .last_name`,
+			want: []string{
+				`@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:3]`,
+				`.last_name`,
+			},
+		},
+		{
+			// As above, where the range's projection selects the column: one
+			// SELECT.
+			name: "project-order-by-range-projection-of-kept-col",
+			in:   `@sakila | .actor | .actor_id, .last_name | order_by(.actor_id) | .[0:3] | .last_name`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.last_name | order_by(.actor_id) | .[0:3] | .last_name`,
+			},
+		},
+		{
+			// An alias that's the name of the table's column that it selects,
+			// where the subquery holds that column under its own name, gives
+			// the name no other meaning. So the later projection replaces
+			// the earlier one, and shares its SELECT with the order_by, which
+			// sorts on fn too.
+			name: "unique-table-col-self-alias-order-by-alias-and-later-alias-projection",
+			in:   `@sakila | .actor | .actor_id, .first_name | unique | .actor.actor_id:actor_id, .first_name | order_by(.actor_id-, .fn) | .actor.actor_id:actor_id, .first_name:fn | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id,.first_name | unique`,
+				`.actor.actor_id:actor_id,.first_name | order_by(.actor_id-,.fn) | .actor.actor_id:actor_id,.first_name:fn | .[0:3]`,
+			},
+		},
+		{
+			// As above, where the subquery holds the table's column under
+			// another name, and another column under that name: the alias
+			// first_name is the table's first names, and the subquery's
+			// first_name the IDs. The later projection doesn't replace the
+			// earlier one, which gives the order_by's first_name its
+			// meaning.
+			name: "unique-renamed-table-col-self-alias-order-by-alias-and-later-alias-projection",
+			in:   `@sakila | .actor | .actor_id:first_name, .first_name:x | unique | .actor.first_name:first_name, .actor.actor_id | order_by(.first_name-, .w) | .actor.first_name:first_name, .actor.actor_id:w | .[0:3]`,
+			want: []string{
+				`@sakila | .actor | .actor_id:first_name,.first_name:x | unique`,
+				`.actor.first_name:first_name,.actor.actor_id | order_by(.first_name-,.w)`,
+				`.actor.first_name:first_name,.actor.actor_id:w | .[0:3]`,
+			},
+		},
 	}
 
 	for _, tc := range testCases {

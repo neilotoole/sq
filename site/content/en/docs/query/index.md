@@ -1065,9 +1065,10 @@ HOFFMAN
 JOLIE
 ```
 
-The order can only reach a row range, or [`rownum`](#rownum), through segments that
-select the sort columns. If a segment between them drops one, the query is an error,
-rather than a range over rows in no particular order:
+Where the row range, or [`rownum`](#rownum), is in a later `SELECT` than the `order_by`,
+the order can only reach it through segments that select the sort columns. If a segment
+between them drops one, the query is an error, rather than a range over rows in no
+particular order:
 
 ```shell
 $ sq '.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]'
@@ -1095,7 +1096,8 @@ actor_id
 ```
 
 A name that only the columns define, such as an aggregate's [alias](#column-aliases),
-is that result column, though the `order_by` is written first:
+is that result column where the `order_by` and the columns share a `SELECT`, though the
+`order_by` is written first:
 
 ```shell
 $ sq '.payment | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | .[0:3]'
