@@ -672,10 +672,11 @@ See the [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
 `CatalogConnect` is set by **PostgreSQL**, **SQL Server** and **Databricks**. Each opens the
 connection to the source's catalog override (`--src.schema CATALOG.` or `CATALOG.SCHEMA`), so an
-unqualified table name already resolves in the override's default schema. When there is a catalog override but no
-schema override, the table name leaves the catalog off, because those databases read a two-part
-`catalog.table` name as `schema.table` ([#1840](https://github.com/neilotoole/sq/issues/1840)).
-DuckDB sets `Catalog` but stays in the source's database, so it keeps the catalog.
+unqualified table name already resolves in the override's default schema. When there is a catalog
+override but no schema override, the table name leaves the catalog off, because those databases
+read a two-part `catalog.table` name as `schema.table`
+([#1840](https://github.com/neilotoole/sq/issues/1840)). DuckDB sets `Catalog` but stays in the
+source's database, so it keeps the catalog.
 
 A few fields are set by only a few drivers. They are easy to miss when adding a driver:
 
