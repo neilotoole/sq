@@ -496,12 +496,12 @@ information:
   `sqlite_autoindex_*` entries pair up with the right UC.
 
 ```text
-NAME     TYPE   ROWS  COLS  NAME        TYPE     PK  FK  INDEXES                                 UNIQUE CONSTRAINTS
-demo_uc  table  0     5     id          int4     pk
-                            email       varchar          (demo_uc_email_key), idx_solo_unique    demo_uc_email_key
-                            first_name  varchar          (uniq_full_name)                        uniq_full_name
-                            last_name   varchar          (uniq_full_name)                        uniq_full_name
-                            nickname    varchar          idx_demo_nickname
+NAME     TYPE   ROWS  COLS  NAME        TYPE               PK  AUTO  FK  INDEXES                               UNIQUE CONSTRAINTS
+demo_uc  table  0     5     id          integer            pk
+                            email       character varying                (demo_uc_email_key), idx_solo_unique  demo_uc_email_key
+                            first_name  character varying                (uniq_full_name)                      uniq_full_name
+                            last_name   character varying                (uniq_full_name)                      uniq_full_name
+                            nickname    character varying                idx_demo_nickname
 ```
 
 A user-declared `CREATE UNIQUE INDEX` that doesn't back any formal
