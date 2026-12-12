@@ -73,11 +73,51 @@ Beyond the Keep a Changelog baseline:
 - Use **US English** ("honors" not "honours", "color" not "colour"); present
   tense for features ("Adds…"), past tense for fixes ("Fixed…").
 
+## The `next` label
+
+The [`next`](https://github.com/neilotoole/sq/labels/next) label marks issues and PRs that must
+ship in the next release. A release isn't tagged while an item labeled `next` is still open. The
+maintainer can drop an item from the release; dropping it means removing the label.
+
+An item gets `next` if it is one of:
+
+- **Security**: a vulnerability in `sq` or in a dependency it uses.
+- **A serious bug**: a regression, silently wrong results or data loss, or a hang or crash on a
+  common path. A long-standing bug counts as much as a new one.
+- **Part of unreleased work**: it completes or fixes something on `master` that hasn't been
+  released, or it changes user-facing behavior (flags, output, errors, config) along with another
+  `next` item, so the changes ship together.
+
+The label goes on both the issue and the PR that closes it. Contributor PRs and drafts can carry
+it: labeling one commits the maintainer to reviewing or finishing it for the release. A PR that is
+merely small and ready doesn't need the label, since it ships anyway, and neither does a docs-only
+change.
+
+A tracking issue gets `next` only when all of it must ship. Its sub-issues are labeled on their own
+merits: docs that follow the release, for example, don't get the label.
+
+Between releases, the label's state says where an item stands:
+
+| State          | Meaning                                   |
+| -------------- | ----------------------------------------- |
+| Open, `next`   | Must be done before the next release      |
+| Closed, `next` | On `master`, waiting for the next release |
+
+An item closed without shipping, such as one closed as not planned or as a duplicate, loses the
+label when it's closed.
+
 ## Release procedure
 
 Releases are cut by pushing a `v*` tag. A maintainer:
 
-1. **Regenerates the generated site docs** from a build of `master`, so sq.io matches the release.
+1. **Checks the `next` items.** No issue or PR labeled `next` may still be open:
+
+   ```shell
+   gh search issues --repo neilotoole/sq --label next --state open --include-prs
+   ```
+
+   Finish each one, or drop it from the release by removing the label.
+2. **Regenerates the generated site docs** from a build of `master`, so sq.io matches the release.
    With that build first on `PATH` (`make build` writes it to `dist/sq`), run in `site/`:
 
    ```shell
@@ -87,10 +127,10 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    `gen:inspect-examples` needs the sakiladb containers. If either changes any file, merge those
    changes, and any `/docs/inspect/*` snippet updates they call for, before tagging.
-2. **Finalizes the CHANGELOG**: renames `## Unreleased` to
+3. **Finalizes the CHANGELOG**: renames `## Unreleased` to
    `## [vX.Y.Z] - YYYY-MM-DD`, drops empty subsections, and adds the version
    comparison link at the bottom (per the conventions above).
-3. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
+4. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
    message is the version:
 
    ```shell
@@ -102,6 +142,17 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    To ship an urgent fix from the last release instead of `master`, see
    [Patch releases](#patch-releases).
+5. **Removes `next` from what shipped**, once the release is published. A closed item keeps the
+   label until the release that contains it, so only the items in this tag lose it: each merged
+   PR whose merge commit is in the tag, and the issues it closed. To list those PRs:
+
+   ```shell
+   gh pr list --label next --state merged --json number,mergeCommit \
+     --jq '.[] | "\(.number) \(.mergeCommit.oid)"' |
+   while read -r n sha; do
+     git merge-base --is-ancestor "$sha" vX.Y.Z && echo "#$n"
+   done
+   ```
 
 The GitHub release body is generated from the version's CHANGELOG section by
 [`scripts/release-notes.sh`](../scripts/release-notes.sh). To preview it, run
@@ -327,6 +378,8 @@ recur, so expect to rerun a failed job.
   replace the asset as described in [`install.sh`](#installsh).
 - **Docker**: `latest` moves to the patch, since it's the highest version tag. Nothing extra is
   needed.
+- **`next` label**: remove it only from the items the patch contains. Work on `master` that the
+  patch doesn't include keeps its label until the release that ships it.
 
 ### Security fixes
 
