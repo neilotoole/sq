@@ -146,6 +146,15 @@ func newRun(ctx context.Context, tb testing.TB,
 	require.NoError(tb, err)
 
 	require.NoError(tb, cli.FinishRunInit(ctx, ru))
+
+	// Close the run when the test ends, if Exec hasn't. Until then, Files
+	// holds the lock file in its temp dir open, and Windows can't remove the
+	// test's temp dir. Run.Close does nothing the second time.
+	tb.Cleanup(func() {
+		if err := ru.Close(); err != nil {
+			tb.Logf("close run: %v", err)
+		}
+	})
 	return ru, out, errOut
 }
 

@@ -62,6 +62,7 @@ func TestFiles_DetectType(t *testing.T) {
 				tu.TempDir(t, "cache"),
 			)
 			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 			fs.AddDriverDetectors(testh.DriverDetectors()...)
 
 			typ, err := fs.DetectType(ctx, "@test_"+stringz.Uniq8(), tc.loc)
@@ -193,6 +194,7 @@ func TestFiles_NewReader(t *testing.T) {
 		tu.TempDir(t, "cache"),
 	)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	g := &errgroup.Group{}
 

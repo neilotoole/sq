@@ -528,6 +528,13 @@ func (fs *Files) Close() error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
+	select {
+	case <-fs.closed:
+		// Already closed.
+		return nil
+	default:
+	}
+
 	var err error
 	for _, stream := range fs.streams {
 		select {
