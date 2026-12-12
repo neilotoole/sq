@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -62,7 +61,7 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 	// record, do the same here: print each run of changed records as
 	// removed, and then as added, without the unchanged records.
 	var hidden bool
-	if hidden, err = wa.hasHiddenChange(ctx, rm1, pairs); err != nil {
+	if hidden, err = wa.hasHiddenChange(ctx, rm1, rm2, pairs); err != nil {
 		return
 	}
 
@@ -170,13 +169,17 @@ func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
 // of consecutive changed pairs as a section of its own: the run's records in
 // rm1, each line prefixed with "-", then its records in rm2, prefixed with
 // "+". The unchanged pairs are left out. Each section has a header giving
-// its first row and number of rows. The first section's header is returned
-// as header; the others are in body.
+// the run's first row, as the other diff writers number rows, and its number
+// of lines. The first section's header is returned as header; the others are
+// in body.
 func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 	rm1, rm2 record.Meta, pairs []record.Pair, offset int,
 ) (header, body string, err error) {
 	sb := &strings.Builder{}
 	for i := 0; i < len(pairs); {
+		if ctx.Err() != nil {
+			return "", "", errz.Err(context.Cause(ctx))
+		}
 		if pairs[i].Equal() {
 			i++
 			continue
@@ -201,9 +204,10 @@ func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 			return "", "", err
 		}
 
+		lines1, lines2 := splitLines(body1), splitLines(body2)
 		row := offset + start + 1
-		sectionHeader := "@@ " + hunkRange("-", row, len(recs1)) + " " +
-			hunkRange("+", row, len(recs2)) + " @@"
+		sectionHeader := "@@ -" + diffdoc.HunkRange(row, len(lines1)) + " +" +
+			diffdoc.HunkRange(row, len(lines2)) + " @@"
 		if header == "" {
 			header = sectionHeader
 		} else {
@@ -211,12 +215,12 @@ func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 			sb.WriteString("\n")
 		}
 
-		for _, line := range splitLines(body1) {
+		for _, line := range lines1 {
 			sb.WriteString("-")
 			sb.WriteString(line)
 			sb.WriteString("\n")
 		}
-		for _, line := range splitLines(body2) {
+		for _, line := range lines2 {
 			sb.WriteString("+")
 			sb.WriteString(line)
 			sb.WriteString("\n")
@@ -237,29 +241,29 @@ func anyChanged(pairs []record.Pair) bool {
 }
 
 // hasHiddenChange returns true if any of pairs has two records that are not
-// equal, but that render the same.
+// equal, but that render the same, each with its own record meta. It renders
+// each such pair on its own, so the comparison includes anything in the
+// rendered document that comes from the meta, such as a column name in a
+// markdown header: if the tables' columns differ in that way, a pair can
+// render the same in the hunk without hasHiddenChange detecting it.
 func (wa *recordHunkWriterAdapter) hasHiddenChange(ctx context.Context,
-	rm1 record.Meta, pairs []record.Pair,
+	rm1, rm2 record.Meta, pairs []record.Pair,
 ) (bool, error) {
 	for i := range pairs {
 		if ctx.Err() != nil {
-			return false, context.Cause(ctx)
+			return false, errz.Err(context.Cause(ctx))
 		}
 
 		rec1, rec2 := pairs[i].Rec1(), pairs[i].Rec2()
-		if pairs[i].Equal() || rec1 == nil || rec2 == nil || rendersDifferently(rec1, rec2) {
+		if pairs[i].Equal() || rec1 == nil || rec2 == nil {
 			continue
 		}
 
-		// Render both records with rm1, so that a difference in the column
-		// metadata, such as a column name in a markdown header, doesn't mask
-		// two records that render the same. They have the same number of
-		// fields: see rendersDifferently.
 		b1, err := wa.renderRecords(ctx, rm1, []record.Record{rec1})
 		if err != nil {
 			return false, err
 		}
-		b2, err := wa.renderRecords(ctx, rm1, []record.Record{rec2})
+		b2, err := wa.renderRecords(ctx, rm2, []record.Record{rec2})
 		if err != nil {
 			return false, err
 		}
@@ -268,43 +272,6 @@ func (wa *recordHunkWriterAdapter) hasHiddenChange(ctx context.Context,
 		}
 	}
 	return false, nil
-}
-
-// rendersDifferently returns true if a and b are sure to render differently
-// in every format, without rendering them: they differ in length, or in an
-// integer or bool value. This lets hasHiddenChange skip rendering the common
-// change to such a value.
-func rendersDifferently(a, b record.Record) bool {
-	if len(a) != len(b) {
-		return true
-	}
-	for i := range a {
-		switch va := a[i].(type) {
-		case int64:
-			if vb, ok := b[i].(int64); ok && va != vb {
-				return true
-			}
-		case bool:
-			if vb, ok := b[i].(bool); ok && va != vb {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// hunkRange returns one side of a unified diff hunk header, such as "-4,3",
-// for count lines starting at line start. As in diff, a count of 1 is
-// omitted, and an empty range is given as the line before start.
-func hunkRange(prefix string, start, count int) string {
-	switch count {
-	case 0:
-		return prefix + strconv.Itoa(start-1) + ",0"
-	case 1:
-		return prefix + strconv.Itoa(start)
-	default:
-		return prefix + strconv.Itoa(start) + "," + strconv.Itoa(count)
-	}
 }
 
 // splitLines splits b into lines, without the trailing newline.

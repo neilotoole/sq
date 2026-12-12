@@ -918,10 +918,11 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 
 	testCases := []struct {
 		name        string
+		format      string // Defaults to jsonl.
 		insertRight string
 		lines       string
 		wantHeaders []string
-		want        []string
+		want        []string // If nil, not checked.
 	}{
 		{
 			name: "hidden_only",
@@ -960,6 +961,17 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			},
 		},
 		{
+			// In json, each record is several lines, which the headers count.
+			name:   "hidden_and_visible_apart_json",
+			format: "json",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "B", "100"), val("3", "c", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -2,7 +2,7 @@", "@@ -5,7 +5,7 @@"},
+		},
+		{
 			name: "hidden_with_removed_and_added",
 			insertRight: insert + strings.Join([]string{
 				val("1", "a", "100"), val("2", "b", "100"),
@@ -976,9 +988,12 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.format == "" {
+				tc.format = "jsonl"
+			}
 			got, err := runSQLiteDiffOpts(t, map[string]any{"format.datetime": "RFC3339"},
 				ddl, ddl, insertLeft, tc.insertRight,
-				"--unified", tc.lines, "--stop", "0", "--format", "jsonl",
+				"--unified", tc.lines, "--stop", "0", "--format", tc.format,
 			)
 			require.Error(t, err)
 			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
@@ -989,7 +1004,9 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 				}
 			}
 			require.Equal(t, tc.wantHeaders, gotHeaders)
-			require.Equal(t, tc.want, diffDataLines(got))
+			if tc.want != nil {
+				require.Equal(t, tc.want, diffDataLines(got))
+			}
 		})
 	}
 }
@@ -1011,27 +1028,53 @@ func TestDiff_Data_RemovedAndAddedRenderAlike(t *testing.T) {
 	require.Equal(t, []string{"-[1, 2]", "+[1, 2]"}, diffDataLines(got))
 }
 
-// TestDiff_Data_HiddenChangeRenamedColumn verifies that a changed record
-// that renders the same in both tables is reported when the tables' column
-// names differ, which the markdown format prints in each document's header.
-func TestDiff_Data_HiddenChangeRenamedColumn(t *testing.T) {
-	got, err := runSQLiteDiffOpts(t, map[string]any{"format.datetime": "RFC3339"},
-		`CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`,
-		`CREATE TABLE t (id INTEGER PRIMARY KEY, label TEXT, ts DATETIME)`,
-		`INSERT INTO t VALUES (1, 'a', '2024-01-01 12:00:00.100')`,
-		`INSERT INTO t VALUES (1, 'a', '2024-01-01 12:00:00.200')`,
-		"--unified", "0", "--format", "markdown",
-	)
-	require.Error(t, err)
-	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
-	require.Equal(t, []string{
-		"-| id | name | ts |",
-		"-| --- | --- | --- |",
-		"-| 1 | a | 2024-01-01T12:00:00Z |",
-		"+| id | label | ts |",
-		"+| --- | --- | --- |",
-		"+| 1 | a | 2024-01-01T12:00:00Z |",
-	}, diffDataLines(got))
+// TestDiff_Data_ColumnKindsDiffer verifies that the diff reports a column
+// whose kind differs between the tables, such as a time in one and an
+// integer in the other, in each format, rather than failing to render one
+// table's value with the other table's kind.
+func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
+	testCases := []struct {
+		name        string
+		ddlLeft     string
+		ddlRight    string
+		insertLeft  string
+		insertRight string
+	}{
+		{
+			name:        "datetime_integer",
+			ddlLeft:     `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`,
+			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts INTEGER)`,
+			insertLeft:  `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
+			insertRight: `INSERT INTO t VALUES (1, 1704110400)`,
+		},
+		{
+			name:        "text_datetime",
+			ddlLeft:     `CREATE TABLE t (id INTEGER PRIMARY KEY, ts TEXT)`,
+			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`,
+			insertLeft:  `INSERT INTO t VALUES (1, 'x')`,
+			insertRight: `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
+		},
+	}
+
+	for _, tc := range testCases {
+		for _, fm := range diffDataFormats {
+			for _, reverse := range []bool{false, true} {
+				name := tc.name + "/" + fm
+				ddlLeft, ddlRight, insertLeft, insertRight := tc.ddlLeft, tc.ddlRight, tc.insertLeft, tc.insertRight
+				if reverse {
+					name += "/reverse"
+					ddlLeft, ddlRight, insertLeft, insertRight = ddlRight, ddlLeft, insertRight, insertLeft
+				}
+				t.Run(name, func(t *testing.T) {
+					_, err := runSQLiteDiff(t, ddlLeft, ddlRight, insertLeft, insertRight,
+						"--unified", "0", "--format", fm,
+					)
+					require.Error(t, err, "the diff must report the change in ts")
+					require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+				})
+			}
+		}
+	}
 }
 
 // TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name

@@ -319,11 +319,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   didn't, such as `2024-01-01T12:00:00+01:00` and `2024-01-01T13:00:00+02:00`. The two values
   print differently by default, and the change is now reported.
 - [#1847]: When a changed row printed the same in both tables, such as a time that changed by less
-  than a `format.datetime` without fractional seconds shows, the output and exit status of
-  `sq diff --data` depended on the output format. The `text`, `csv` and `tsv` formats printed the
-  row as removed and added, and exited 1. The other formats, such as `json`, didn't report the row
-  as changed, and exited 0 unless the diff reported something else. Every format now prints the row
-  as removed and added, and exits 1.
+  than `format.datetime` shows, the output and exit status of `sq diff --data` depended on the
+  output format. The `text`, `csv` and `tsv` formats printed the row as removed and added, and
+  exited 1. The other formats, such as `json`, didn't report the row as changed, and exited 0
+  unless the diff reported something else. So did a removed row and an added row that printed the
+  same, such as in `jsona`, which leaves out column names, for tables with their columns in a
+  different order. Every format now exits 1, and in most cases prints such rows as removed and
+  added (see [`--format`](https://sq.io/docs/diff#--format)).
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.
