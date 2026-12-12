@@ -706,12 +706,14 @@ func execCopyTable(ctx context.Context, fromDB driver.Grip, fromTbl tablefq.T,
 	)
 
 	query := "SELECT * FROM " + fromTbl.Render(fromDB.SQLDriver().Dialect().Enquote)
-	err := QuerySQL(ctx, fromDB, nil, inserter, nil, query)
-	if err != nil {
-		return errz.Wrapf(err, "insert %s.%s failed", destGrip.Source().Handle, destTbl)
-	}
-
+	queryErr := QuerySQL(ctx, fromDB, nil, inserter, nil, query)
+	// Wait for the inserter even if the query failed: it may still be rolling
+	// back its tx, and the join DB may be closed and its file deleted next,
+	// which on Windows fails while the file is still open (gh1463).
 	affected, err := inserter.Wait() // Stop for the writer to finish processing
+	if queryErr != nil {
+		return errz.Wrapf(queryErr, "insert %s.%s failed", destGrip.Source().Handle, destTbl)
+	}
 	if err != nil {
 		return errz.Wrapf(err, "insert %s.%s failed", destGrip.Source().Handle, destTbl)
 	}
