@@ -49,7 +49,7 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 // access_mode.
 func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode driver.AccessMode) error {
 	cmd, coll := ru.Cmd, ru.Config.Collection
-	activeSrc, err := activeSrcAndSchemaFromFlagsOrConfig(ru, mode)
+	activeSrc, err := activeSrcFromFlagsOrConfig(ru)
 	if err != nil {
 		return err
 	}
@@ -85,6 +85,20 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 		}
 	}
 
+	// Apply --src.schema only now, after stdin detection, so that it applies
+	// to the source the query runs against: @stdin, if it just became the
+	// active source.
+	srcModified, err := processFlagActiveSchema(cmd, activeSrc)
+	if err != nil {
+		return err
+	}
+
+	if srcModified {
+		if err = verifySourceCatalogSchema(ctx, ru, activeSrc, mode); err != nil {
+			return err
+		}
+	}
+
 	if activeSrc == nil && requireActive {
 		return errz.New(msgNoActiveSrc)
 	}
@@ -92,18 +106,16 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 	return nil
 }
 
-// activeSrcAndSchemaFromFlagsOrConfig gets the active source, either
+// activeSrcFromFlagsOrConfig gets the active source, either
 // from [flag.ActiveSrc] or from srcs.Active. An error is returned
 // if the flag src is not found: if the flag src is found,
 // it is set as the active src on coll. If the flag was not
 // set and there is no active src in coll, (nil, nil) is
 // returned.
 //
-// This source also checks [flag.ActiveSchema], and changes the catalog/schema
-// of the source if the flag is set.
-//
-// See also: processFlagActiveSchema, verifySourceCatalogSchema.
-func activeSrcAndSchemaFromFlagsOrConfig(ru *run.Run, mode driver.AccessMode) (*source.Source, error) {
+// It doesn't apply [flag.ActiveSchema]: determineSources does that once it
+// knows whether @stdin is the active source.
+func activeSrcFromFlagsOrConfig(ru *run.Run) (*source.Source, error) {
 	cmd, coll := ru.Cmd, ru.Config.Collection
 	var activeSrc *source.Source
 
@@ -123,17 +135,6 @@ func activeSrcAndSchemaFromFlagsOrConfig(ru *run.Run, mode driver.AccessMode) (*
 		}
 	} else {
 		activeSrc = coll.Active()
-	}
-
-	srcModified, err := processFlagActiveSchema(cmd, activeSrc)
-	if err != nil {
-		return nil, err
-	}
-
-	if srcModified {
-		if err = verifySourceCatalogSchema(ru.Cmd.Context(), ru, activeSrc, mode); err != nil {
-			return nil, err
-		}
 	}
 
 	return activeSrc, nil
@@ -282,6 +283,19 @@ func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modi
 			flag.ActiveSchema)
 	}
 
+	// A document source (CSV, JSON, Excel, etc.) has no schemas of its own.
+	// The internal database it is ingested into is an implementation detail,
+	// so --src.schema doesn't apply to it, whatever its value.
+	d, err := ru.DriverRegistry.DriverFor(activeSrc.Type)
+	if err != nil {
+		return false, err
+	}
+	drvr, ok := d.(driver.SQLDriver)
+	if !ok {
+		return false, errz.Errorf("%s: driver {%s} does not support --%s",
+			activeSrc.Handle, activeSrc.Type, flag.ActiveSchema)
+	}
+
 	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
 	if val = strings.TrimSpace(val); val == "" {
 		return false, errz.Errorf("active catalog/schema specified via --%s, but schema is empty",
@@ -296,19 +310,6 @@ func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modi
 
 	if catalog != activeSrc.Catalog || schema != activeSrc.Schema {
 		modified = true
-	}
-
-	// A document source (CSV, JSON, Excel, etc.) has no schemas of its own.
-	// The internal database it is ingested into is an implementation detail,
-	// so --src.schema doesn't apply to it.
-	d, err := ru.DriverRegistry.DriverFor(activeSrc.Type)
-	if err != nil {
-		return false, err
-	}
-	drvr, ok := d.(driver.SQLDriver)
-	if !ok {
-		return false, errz.Errorf("%s: driver {%s} does not support --%s",
-			activeSrc.Handle, activeSrc.Type, flag.ActiveSchema)
 	}
 
 	if catalog != "" {

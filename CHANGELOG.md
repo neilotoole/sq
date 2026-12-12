@@ -159,9 +159,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
-- [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error,
-  `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so `sq`
-  now rejects the flag with `@csv: driver {csv} does not support --src.schema`.
+- [#1803]: `--src.schema` on a CSV, TSV, JSON or Excel source failed with an internal error, such
+  as `driver *csv.driveri is not of type <nil>`. A document source has no schemas of its own, so
+  `sq` now rejects the flag with an error that names the source, such as
+  `@csv: driver {csv} does not support --src.schema`. With data piped on stdin, `--src.schema` now
+  applies to `@stdin`. It was checked against the configured active source instead, then ignored.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
