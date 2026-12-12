@@ -407,11 +407,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `config keyring create`.
 - [#1561]: With logging enabled, `sq add` and shell completion could write a secret from a source
   location to the log file, such as one in a query parameter that `sq` doesn't recognize as secret.
-  They now log only the location's scheme, host and path. The query parameters `clientSecret`,
-  `accessToken` and `OAuth2Secret` are now masked like a password in redacted output.
-- [#1561]: With logging enabled, `sq` wrote the full URL of a remote file source to the log file,
-  including a password and query values such as a presigned URL's signature. The log now masks
-  them, and so does the error shown when `sq` can't determine a remote file's type.
+  They now log only the location's scheme, and the source's handle. The query parameters
+  `clientSecret`, `accessToken` and `OAuth2Secret` are now masked like a password in redacted
+  output.
+- [#1561]: With logging enabled, `sq` wrote the full URL of a remote file source to the log file
+  when downloading it, including a password and query values such as a presigned URL's signature.
+  Those log entries now mask them, as do the errors shown when the download fails or `sq` can't
+  determine the file's type.
 - [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
   location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
   resolves the reference first, as the other commands do.
