@@ -792,8 +792,8 @@ func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, co
 		_ = os.Remove(leafDir)
 	}
 
-	// Best-effort: prune handleDir (and the handle's group dirs) if now
-	// empty. Failure is fine: doCacheSweep prunes empty dirs eventually.
+	// Best-effort: prune handleDir if now empty. Failure is fine, and so is
+	// an empty group dir above it: doCacheSweep prunes empty dirs eventually.
 	_ = os.Remove(handleDir)
 
 	if errs != nil {

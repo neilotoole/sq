@@ -11,6 +11,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -61,32 +62,36 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 		default:
 		}
 		for i, val := range rec {
+			var err error
 			switch val := val.(type) {
 			case nil:
 			case []byte:
-				_, _ = w.out.Write(val)
+				_, err = w.out.Write(val)
 			case string:
-				_, _ = w.out.Write([]byte(val))
+				_, err = w.out.Write([]byte(val))
 			case bool:
-				fmt.Fprint(w.out, strconv.FormatBool(val))
+				_, err = fmt.Fprint(w.out, strconv.FormatBool(val))
 			case int64:
-				fmt.Fprint(w.out, strconv.FormatInt(val, 10))
+				_, err = fmt.Fprint(w.out, strconv.FormatInt(val, 10))
 			case float64:
-				fmt.Fprint(w.out, stringz.FormatFloat(val))
+				_, err = fmt.Fprint(w.out, stringz.FormatFloat(val))
 			case decimal.Decimal:
-				fmt.Fprint(w.out, stringz.FormatDecimal(val))
+				_, err = fmt.Fprint(w.out, stringz.FormatDecimal(val))
 			case time.Time:
 				switch w.recMeta[i].Kind() { //nolint:exhaustive
 				default:
-					fmt.Fprint(w.out, w.pr.FormatDatetime(val))
+					_, err = fmt.Fprint(w.out, w.pr.FormatDatetime(val))
 				case kind.Time:
-					fmt.Fprint(w.out, w.pr.FormatTime(val))
+					_, err = fmt.Fprint(w.out, w.pr.FormatTime(val))
 				case kind.Date:
-					fmt.Fprint(w.out, w.pr.FormatDate(val))
+					_, err = fmt.Fprint(w.out, w.pr.FormatDate(val))
 				}
 			default:
 				// should never happen
-				fmt.Fprintf(w.out, "%s", val)
+				_, err = fmt.Fprintf(w.out, "%s", val)
+			}
+			if err != nil {
+				return errz.Err(err)
 			}
 		}
 	}

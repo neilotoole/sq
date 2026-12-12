@@ -2,6 +2,7 @@ package colorz
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	"github.com/fatih/color"
@@ -201,4 +202,42 @@ func TestClone(t *testing.T) {
 		require.Equal(t, cloned2Out, cloned2.Sprint("x"))
 		require.False(t, orig.Equals(cloned2))
 	})
+}
+
+// failAfterWriter accepts n bytes, then fails every write with err.
+type failAfterWriter struct {
+	buf bytes.Buffer
+	n   int
+	err error
+}
+
+func (w *failAfterWriter) Write(p []byte) (int, error) {
+	if w.buf.Len()+len(p) > w.n {
+		return 0, w.err
+	}
+	return w.buf.Write(p)
+}
+
+func TestNewStripWriter(t *testing.T) {
+	t.Parallel()
+
+	buf := &bytes.Buffer{}
+	w := NewStripWriter(buf)
+	n, err := w.Write([]byte("\x1b[34mblue\x1b[0m plain"))
+	require.NoError(t, err)
+	require.Equal(t, len("\x1b[34mblue\x1b[0m plain"), n)
+	require.Equal(t, "blue plain", buf.String())
+
+	// The error from the destination is returned, and keeps being returned.
+	wantErr := errors.New("broken pipe")
+	dest := &failAfterWriter{n: 4, err: wantErr}
+	w = NewStripWriter(dest)
+	_, err = w.Write([]byte("\x1b[34mblue\x1b[0m"))
+	require.NoError(t, err)
+	for _, s := range []string{"no escapes", "\x1b[34mescaped"} {
+		n, err = w.Write([]byte(s))
+		require.ErrorIs(t, err, wantErr)
+		require.Zero(t, n)
+	}
+	require.Equal(t, "blue", dest.buf.String())
 }

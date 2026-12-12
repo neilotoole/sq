@@ -205,6 +205,20 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
 	err = rootCmd.ExecuteContext(ctx)
+	if outErr := outWriteErr(ru, rootCmd); outErr != nil {
+		switch {
+		case err == nil:
+			// The command succeeded only because a writer ignored a failed
+			// write.
+			err = errz.Wrap(outErr, "write output")
+		case brokenPipeEndsProcess && IsStdoutBrokenPipe(outErr):
+			// A closed stdout, as in "sq ... | head", takes precedence over
+			// the command's own error: before sq handled SIGPIPE, that failed
+			// write ended the process, so no later error was seen.
+			log.Info("Command error replaced by closed stdout", lga.Err, err)
+			err = errz.Wrap(outErr, "write output")
+		}
+	}
 	lg.WarnIfCloseError(log, "Problem closing run", ru)
 
 	return err
@@ -222,8 +236,22 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 
 	rootCmd = newRootCmd()
 	rootCmd.DisableAutoGenTag = true
-	rootCmd.SetOut(ru.Out)
+	out := ru.Out
+	if out == nil && ru.Stdout != nil {
+		// ru.Out is set later, by preRun, but cobra writes help and completion
+		// output without running preRun. Record its write errors too, for
+		// outWriteErr.
+		out = newErrRecorder(ru.Stdout)
+	}
+	rootCmd.SetOut(out)
 	rootCmd.SetErr(ru.ErrOut)
+
+	// sq prints errors itself, via PrintError. addCmd silences each of sq's
+	// commands, but cobra adds some of its own, such as "completion", and
+	// would print their errors and usage text before PrintError does.
+	// Silencing the root silences those too.
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
 	rootCmd.Flags().SortFlags = false
 	rootCmd.PersistentFlags().SortFlags = false
 
