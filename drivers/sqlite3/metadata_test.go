@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -994,4 +996,137 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	require.Len(t, md.FK.Incoming, 1)
 	require.Equal(t, "sqlite1child", md.FK.Incoming[0].Table)
 	require.Equal(t, "parent", md.FK.Incoming[0].RefTable)
+}
+
+// TestMetadata_UntypedColumn_MaxOpenOne verifies that TableMetadata and
+// SourceMetadata do not hang when conn.max-open is 1 and tables, views, or
+// virtual tables have columns with no declared type. Previously, both
+// getTableMetadata and getAllTableMetadata ran SELECT typeof(...) on the same
+// *sql.DB while the pragma_table_xinfo rows were still open, deadlocking on a
+// single-connection pool. See #1758.
+func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@untyped_max_open_one_sl3",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "untyped_max_open_one.db"),
+		Options: options.Options{
+			driver.OptConnMaxOpen.Key(): 1,
+		},
+	}
+	th.Add(src)
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	for _, stmt := range []string{
+		`CREATE TABLE t_single (v)`,
+		`INSERT INTO t_single VALUES (1), (2)`,
+		`CREATE TABLE t_multi (id INTEGER PRIMARY KEY, a, label TEXT, b, "c ""q""", d)`,
+		`INSERT INTO t_multi VALUES (1, 'hello', 'lbl', 3.5, X'CAFE', NULL)`,
+		`CREATE TABLE t_empty (x, y)`,
+		`CREATE VIEW v_untyped AS SELECT 42 AS n, 'ok' AS s`,
+		`CREATE VIRTUAL TABLE vt_fts USING fts4(title, body)`,
+		`INSERT INTO vt_fts VALUES ('hello', 'world')`,
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	// Each metadata call gets its own deadline, so a hang shows as a
+	// failure of the call that hung, and a slow runner doesn't add up the
+	// time of all the calls against one deadline.
+	callCtx := func() context.Context {
+		ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
+
+	type wantCol struct {
+		name     string
+		baseType string
+		kind     kind.Kind
+	}
+
+	wantTables := map[string]struct {
+		tableType string
+		rowCount  int64
+		cols      []wantCol
+	}{
+		"t_single": {
+			tableType: sqlz.TableTypeTable,
+			rowCount:  2,
+			cols: []wantCol{
+				{name: "v", baseType: "integer", kind: kind.Int},
+			},
+		},
+		"t_multi": {
+			tableType: sqlz.TableTypeTable,
+			rowCount:  1,
+			cols: []wantCol{
+				{name: "id", baseType: "INTEGER", kind: kind.Int},
+				{name: "a", baseType: "text", kind: kind.Text},
+				{name: "label", baseType: "TEXT", kind: kind.Text},
+				{name: "b", baseType: "real", kind: kind.Float},
+				{name: `c "q"`, baseType: "blob", kind: kind.Bytes},
+				{name: "d", baseType: "null", kind: kind.Unknown},
+			},
+		},
+		"t_empty": {
+			tableType: sqlz.TableTypeTable,
+			rowCount:  0,
+			cols: []wantCol{
+				{name: "x", baseType: "", kind: kind.Bytes},
+				{name: "y", baseType: "", kind: kind.Bytes},
+			},
+		},
+		"v_untyped": {
+			tableType: sqlz.TableTypeView,
+			rowCount:  1,
+			cols: []wantCol{
+				{name: "n", baseType: "integer", kind: kind.Int},
+				{name: "s", baseType: "text", kind: kind.Text},
+			},
+		},
+		"vt_fts": {
+			tableType: sqlz.TableTypeVirtual,
+			rowCount:  1,
+			cols: []wantCol{
+				{name: "title", baseType: "text", kind: kind.Text},
+				{name: "body", baseType: "text", kind: kind.Text},
+			},
+		},
+	}
+
+	assertTable := func(t *testing.T, label string, got *metadata.Table) {
+		t.Helper()
+		want, ok := wantTables[got.Name]
+		require.True(t, ok, "%s: unexpected table %q", label, got.Name)
+		require.Equal(t, want.tableType, got.TableType, "%s: table %s TableType", label, got.Name)
+		require.Equal(t, want.rowCount, got.RowCount, "%s: table %s RowCount", label, got.Name)
+		require.Len(t, got.Columns, len(want.cols), "%s: table %s column count", label, got.Name)
+		for i, wc := range want.cols {
+			col := got.Columns[i]
+			require.Equal(t, wc.name, col.Name, "%s: %s col %d name", label, got.Name, i)
+			require.Equal(t, wc.baseType, col.BaseType, "%s: %s.%s BaseType", label, got.Name, wc.name)
+			require.Equal(t, wc.baseType, col.ColumnType, "%s: %s.%s ColumnType", label, got.Name, wc.name)
+			require.Equal(t, wc.kind, col.Kind, "%s: %s.%s Kind", label, got.Name, wc.name)
+		}
+	}
+
+	for tblName := range wantTables {
+		tblMeta, err := grip.TableMetadata(callCtx(), tblName)
+		require.NoError(t, err, "TableMetadata(%s)", tblName)
+		assertTable(t, "TableMetadata", tblMeta)
+	}
+
+	srcMeta, err := grip.SourceMetadata(callCtx(), false)
+	require.NoError(t, err, "SourceMetadata")
+	for tblName := range wantTables {
+		tblMeta := srcMeta.Table(tblName)
+		require.NotNil(t, tblMeta, "SourceMetadata missing table %s", tblName)
+		assertTable(t, "SourceMetadata", tblMeta)
+	}
 }

@@ -1,5 +1,5 @@
-// Package oslock takes and releases exclusive OS file locks: flock on Unix,
-// LockFileEx on Windows. The kernel releases a lock when its file handle is
+// Package oslock takes and releases OS file locks, exclusive or shared: flock
+// on Unix, LockFileEx on Windows. The kernel releases a lock when its file handle is
 // closed, including when the holding process exits, so a lock is never left
 // behind by a crashed holder.
 //
@@ -12,3 +12,7 @@ import "errors"
 
 // ErrBusy is returned by TryLock when another file handle holds the lock.
 var ErrBusy = errors.New("file lock held by another file handle")
+
+// ErrLost is matched by the error from Downgrade when the downgrade failed
+// and released the lock: the file handle no longer holds it.
+var ErrLost = errors.New("file lock lost")

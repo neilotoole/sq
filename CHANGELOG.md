@@ -159,6 +159,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
+  [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
+  or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
+  inspecting a source.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is
@@ -171,6 +175,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1018]: On SQL Server, `sq inspect` and listing tables, schemas or catalogs could fail with
   "chosen as the deadlock victim" (error 1205) while another session was creating or dropping
   tables. These catalog reads are now retried, as the per-table metadata reads already were.
+- [#1795]: On ClickHouse, `sq inspect` could list a table with no columns when another session
+  dropped the table, or dropped and re-created it, while `sq` was reading the schema. A dropped
+  table is now left out, and `sq inspect @source.table` reports that it wasn't found. A
+  re-created table is listed with its new columns.
+- [#1815]: On SQLite, `sq inspect` of a source could fail with "no such table" when another process
+  or connection dropped a table with an untyped column while `sq` was reading the schema. The
+  dropped table is now left out.
 - [#1647]: An SLQ `== null` or `!= null` comparison followed by
   [`||`](https://sq.io/docs/query#operators), such as
   `where(.return_date == null || .rental_id == 1)`, rendered as `= NULL` or `!= NULL`, which is
@@ -337,6 +348,18 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1586]: `sq diff --data` could report no differences, and exit 0, when reading a table failed
   partway through, after the rows read so far had matched: for example, a SQLite view whose second
   row fails to compute. It now reports the error and exits 2.
+- [#1598]: `sq diff --data` could report differences between identical tables, or pair unrelated
+  rows, when the tables have no usable primary key and their rows are compared by position. On
+  Postgres, this happened with a table larger than a quarter of `shared_buffers` (32 MB by default)
+  after an earlier read of the table stopped partway, such as a `sq diff` that stopped at `--stop`,
+  and on a server set up to read tables with parallel scans. On ClickHouse, it happened with any
+  table stored in more than one part, or in one large part. `sq diff` now reads such tables in an
+  order that repeats from one read to the next. On ClickHouse, that means sorting the table, so a
+  diff of a large table can now fail with an error from ClickHouse, such as when the sort exceeds
+  the server's memory limit, and two ClickHouse tables with the same columns in the same order
+  now line up when they hold the same rows in a different order, apart from rows that differ only
+  in a column left out of the sort, such as one whose type differs between the tables. On other
+  databases, such tables are still reported as different.
 - [#1602]: `sq diff --data` could report a failed table read as a stopped diff: it took the row that
   failed to read for a missing row, reported a difference, and exited 1. This could happen whenever
   the diff reached its [`--stop`](https://sq.io/docs/diff#--stop) limit, which is 3 by default. It
@@ -438,6 +461,16 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   does the same: it previously waited up to the full timeout for each busy cache in turn, and
   stopped at the first one that timed out. Both forms now wait up to
   [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) in total.
+- [#1706]: `sq cache clear` could delete a source's ingest cache while another `sq` process was
+  still querying it, and delete a remote source's download while another `sq` process was still
+  downloading it. Likewise, another `sq` process could re-ingest a changed source into the cache
+  while the old copy was still being queried. These now wait, up to `cache.lock.timeout`, for the
+  other process to finish, and fail if it doesn't finish in time. Two `sq` processes no longer
+  download the same remote source at the same time: the second waits for the first. While another
+  `sq` process is reading a remote source, a query of the same source uses that source's ingest
+  cache, if it's valid, without checking the server for a newer version. With
+  [`ingest.cache`](https://sq.io/docs/config#ingestcache) off, a query no longer deletes the
+  source's existing ingest cache.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -468,6 +501,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   are now read as text like other arrays. A crash while reading or converting a row from any
   database now fails the query with an error instead. This covers a few ClickHouse types, such as
   `Map(String, Int128)`, that crash the ClickHouse Go driver itself ([#1750]).
+- [#1785]: In [`--html`](https://sq.io/docs/output#html) and
+  [`--markdown`](https://sq.io/docs/output#markdown) output, a NULL value showed the value of the
+  cell to its left in the same row, so a row `('x', NULL, 7, NULL)` printed as `x | x | 7 | 7`. A
+  NULL value is now an empty cell, as in CSV output.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2358,6 +2395,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
 [#1592]: https://github.com/neilotoole/sq/issues/1592
+[#1598]: https://github.com/neilotoole/sq/issues/1598
 [#1599]: https://github.com/neilotoole/sq/issues/1599
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1602]: https://github.com/neilotoole/sq/issues/1602
@@ -2375,9 +2413,15 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1699]: https://github.com/neilotoole/sq/issues/1699
 [#1701]: https://github.com/neilotoole/sq/issues/1701
 [#1703]: https://github.com/neilotoole/sq/issues/1703
+[#1706]: https://github.com/neilotoole/sq/issues/1706
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
+[#1758]: https://github.com/neilotoole/sq/issues/1758
+[#1785]: https://github.com/neilotoole/sq/issues/1785
+[#1795]: https://github.com/neilotoole/sq/pull/1795
+[#1805]: https://github.com/neilotoole/sq/issues/1805
+[#1815]: https://github.com/neilotoole/sq/pull/1815
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
