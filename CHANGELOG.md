@@ -285,6 +285,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   real dates are read as `0001-01-01`, and now print that way in text and YAML too, as they already
   did in JSON: a legacy zero date such as `0000-00-00` on MySQL and MariaDB ([#1826]), and text
   that isn't a valid date in a SQLite column declared `DATE`, `DATETIME` or `TIMESTAMP` ([#1832]).
+- [#1775]: `sq diff --data` didn't report a change in a column that comes after a time or decimal
+  column whose values match, such as `payment_date` after `amount` in Sakila's `payment` table. It
+  treated the two rows as equal, so when that was the only change, it exited 0. It now compares
+  every column. It also no longer reports identical rows as changed when they hold a `NaN` float
+  value.
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.
@@ -2498,6 +2503,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
+[#1775]: https://github.com/neilotoole/sq/issues/1775
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
