@@ -175,11 +175,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 			// This is a programming error; probably should panic here.
 			return 0, errz.Errorf("stdin not present in cache")
 		}
-		var total int
-		if total, err = stdinStream.Total(ctx); err != nil {
-			return 0, errz.Err(err)
-		}
-		return int64(total), nil
+		return streamTotal(ctx, stdinStream)
 
 	case location.TypeHTTP:
 		var dlStream *streamcache.Stream
@@ -189,11 +185,7 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 
 		// There's a download stream of src:
 		// block until the download completes.
-		var total int
-		if total, err = dlStream.Total(ctx); err != nil {
-			return 0, errz.Err(err)
-		}
-		return int64(total), nil
+		return streamTotal(ctx, dlStream)
 
 	case location.TypeSQL:
 		// Should be impossible.
@@ -203,6 +195,34 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		// Should be impossible.
 		return 0, errz.Errorf("unknown source location type: %s", src)
 	}
+}
+
+// streamTotal returns the total size of stream. The total is known only
+// once the stream has been read to its end, so this waits for that, but
+// not past the stream finishing: if the stream's readers all close before
+// its end, as a download's only reader closing early leaves it, no reader
+// is left to produce the total, and waiting for it would wait for ctx.
+// The stream is sealed by then, so no new reader can be made to read the
+// rest of it either. That case fails at once instead.
+func streamTotal(ctx context.Context, stream *streamcache.Stream) (int64, error) {
+	select {
+	case <-ctx.Done():
+		return 0, errz.Err(context.Cause(ctx))
+	case <-stream.Filled():
+	case <-stream.Done():
+		// A stream that was read to its end is both filled and done.
+		select {
+		case <-stream.Filled():
+		default:
+			return 0, errz.New("stream finished before it was read to its end, so its size is unknown")
+		}
+	}
+
+	total, err := stream.Total(ctx)
+	if err != nil {
+		return 0, errz.Err(err)
+	}
+	return int64(total), nil
 }
 
 // downloadFilesize finds the size of the download of src, a remote source.
