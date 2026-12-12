@@ -147,7 +147,7 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    PR whose merge commit is in the tag, and the issues it closed. To list those PRs:
 
    ```shell
-   gh pr list --label next --state merged --json number,mergeCommit \
+   gh pr list --label next --state merged --limit 200 --json number,mergeCommit \
      --jq '.[] | "\(.number) \(.mergeCommit.oid)"' |
    while read -r n sha; do
      git merge-base --is-ancestor "$sha" vX.Y.Z && echo "#$n"
