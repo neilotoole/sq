@@ -127,8 +127,9 @@ func TestFlagActiveSchema_Stdin(t *testing.T) {
 			wantErr: sakila.SL3 + ": schema {nope} doesn't exist or not referenceable",
 		},
 		{
-			// --src is checked before stdin is read, so the bad schema is
-			// reported, not the bogus ingest driver.
+			// With --src, the schema is checked before stdin detection, which
+			// validates --ingest.driver, so the bad schema is reported, not the
+			// bogus ingest driver.
 			name:   "csv/slq/src_flag_before_stdin",
 			active: sakila.SL3,
 			fpath:  sakila.PathCSVActor,
@@ -140,6 +141,8 @@ func TestFlagActiveSchema_Stdin(t *testing.T) {
 		{
 			// @stdin is the active source while data is piped in, so the
 			// flag applies to it, even though the query names another source.
+			// This pins the documented rule: determineSources doesn't read the
+			// query.
 			name:    "csv/slq/query_names_other_source",
 			active:  sakila.SL3,
 			fpath:   sakila.PathCSVActor,

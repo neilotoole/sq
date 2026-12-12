@@ -276,11 +276,12 @@ For commands that accept both `--src` and `--src.schema` flags, you can combine 
 $ sq sql 'SELECT * FROM products' --src @sakila_pg --src.schema inventory.public
 ```
 
-`--src.schema` applies to the [active source](#active-source) for that command: the `--src` source
-if you give one, otherwise [`@stdin`](/docs/query#stdin) when data is piped in, otherwise the
-configured active source. It doesn't apply to another source that the query names by handle, such
-as `@other` in `@other.actor`. To target that source, pass `--src @other`. A document source, such
-as CSV, JSON or Excel, has no schemas of its own, so `sq` rejects `--src.schema` for it.
+`--src.schema` applies to one source: the source you name with `--src`, or as an argument, as in
+`sq inspect @sakila_pg`. Otherwise it applies to the [active source](#active-source), which is
+[`@stdin`](/docs/query#stdin) while data is piped into a query or `sq inspect`. It doesn't apply to
+another source that a query names by handle, such as `@other` in `@other.actor`. To target that
+source, pass `--src @other`. A document source, such as CSV, JSON or Excel, has no schemas of its
+own, so `sq` rejects `--src.schema` for it.
 
 {{< alert icon="👉" >}}
 The `CATALOG.` form of `--src.schema` is useful when you don't
