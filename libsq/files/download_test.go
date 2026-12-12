@@ -392,9 +392,9 @@ func TestFiles_Filesize_StdinNotCached(t *testing.T) {
 }
 
 // TestFiles_Filesize_HTTP_NotDownloaded covers the Filesize HTTP path that falls
-// through to the downloader when the file is neither in downloadedFiles nor an
-// active stream. With no prior download the downloader has no cache, so Filesize
-// returns an error rather than a size (no network is touched).
+// through to the download on disk when the file is neither in downloadedFiles
+// nor an active stream. With no prior download there's no file on disk, so
+// Filesize returns an error rather than a size (no network is touched).
 func TestFiles_Filesize_HTTP_NotDownloaded(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })

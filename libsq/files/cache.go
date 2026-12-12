@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/neilotoole/streamcache"
+
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
@@ -20,7 +22,9 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/files/internal/downloader"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
@@ -54,9 +58,9 @@ func (fs *Files) TempDir() string {
 // returned dir exists or is accessible.
 //
 // For stdin, each call returns a new, unique dir, because stdin is different
-// input every time. A caller that uses the dir more than once, such as ingest,
-// which locks the dir and then writes the cache DB into it, must call
-// CacheDirFor once and pass the dir along.
+// input every time. A caller that uses the dir more than once, such as to
+// lock the dir and then write into it, must call CacheDirFor once and pass
+// the dir along. An ingest of stdin uses PrivateCacheDir instead.
 func (fs *Files) CacheDirFor(src *source.Source) (dir string, err error) {
 	handle := src.Handle
 	if err = source.ValidHandle(handle); err != nil {
@@ -165,13 +169,101 @@ func (fs *Files) CachedBackingSourceFor(ctx context.Context, src *source.Source)
 	}
 }
 
+// CachedBackingSourceOnDisk is like CachedBackingSourceFor, except that for a
+// remote source, it checks the cache against the source's download already
+// on disk, without contacting the server, or starting a download. So it
+// doesn't take the download lock (see DownloadLockAcquire). A remote source
+// has no cached backing source if it hasn't been downloaded; or if this
+// process has started a download of it that is in progress, or failed, or
+// isn't written to disk (see streamOnDisk); or if another process replaces
+// the download while it's checked; or if download caching is disabled
+// ([OptDownloadCache]): then the download on disk may be stale, and nothing
+// would refresh it.
+func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Source) (backingSrc *source.Source,
+	ok bool, err error,
+) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+
+	switch location.TypeOf(src.Location) {
+	case location.TypeFile:
+		return fs.cachedBackingSourceForFile(ctx, src)
+	case location.TypeHTTP:
+		if !OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options)) {
+			return nil, false, nil
+		}
+		_, dlFile, err := fs.downloadPaths(src)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ioz.FileAccessible(dlFile) {
+			return nil, false, nil
+		}
+		if onDiskCheckHook != nil {
+			onDiskCheckHook()
+		}
+		backingSrc, ok, err = fs.cachedBackingSourceForFile(ctx, src)
+		if errors.Is(err, os.ErrNotExist) {
+			// A download in another process, which holds only the download
+			// lock, replaced the download after it was found above.
+			return nil, false, nil
+		}
+		return backingSrc, ok, err
+	default:
+		return nil, false, errz.Errorf("caching not applicable for source: %s", src.Handle)
+	}
+}
+
+// streamOnDisk reports whether stream is the stream of a completed download
+// that is on disk at dlFile: the stream writes the download to that file in
+// the download cache (see downloader.CacheFileOf), and its source was read
+// to the end. The downloader puts the download in place before the stream
+// sees io.EOF.
+//
+// It's false for a nil stream; for a download in progress, or failed; and
+// for a download that isn't written to disk, such as that of a response with
+// "Cache-Control: no-store": then a download on disk is an earlier one. It's
+// also false for a download written to another file. Streams are registered
+// by source handle, but a source's download file also depends on the rest of
+// the source (see Files.sourceHash): a source with the same handle and
+// location but no type, as format detection uses, has another download
+// file.
+func streamOnDisk(stream *streamcache.Stream, dlFile string) bool {
+	if stream == nil {
+		return false
+	}
+	if fp, ok := downloader.CacheFileOf(stream); !ok || fp != dlFile {
+		return false
+	}
+	select {
+	case <-stream.Filled():
+		return errors.Is(stream.Err(), io.EOF)
+	default:
+		return false
+	}
+}
+
+// onDiskCheckHook, if non-nil, is called by CachedBackingSourceOnDisk after
+// it finds a remote source's download on disk, and before it checks the
+// cache against it. Tests use it to force a race; it is always nil
+// otherwise.
+var onDiskCheckHook func()
+
 // cachedBackingSourceForFile returns the underlying cached backing
 // source for src, if it exists.
 func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Source) (*source.Source, bool, error) {
+	srcFilepath, err := fs.filepath(src)
+	if err != nil {
+		return nil, false, err
+	}
+
 	if _, dlFileExists := fs.downloadedFiles[src.Handle]; !dlFileExists {
 		// It's NOT the case that the file has just been downloaded.
-		// So, we check if there's an active download happening...
-		if _, dlStreamExists := fs.streams[src.Handle]; dlStreamExists {
+		// So, we check if there's an active download happening. A
+		// download's stream stays registered after the download completes;
+		// once it has, and the download is on disk, as src's download file,
+		// it's checked below like any other.
+		if dlStream, ok := fs.streams[src.Handle]; ok && !streamOnDisk(dlStream, srcFilepath) {
 			lg.FromContext(ctx).Debug("Source has download stream, so backing cache DB not valid", lga.Src, src)
 			return nil, false, nil
 		}
@@ -187,11 +279,6 @@ func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Sou
 	}
 
 	mChecksums, err := checksum.ReadFile(checksumsPath)
-	if err != nil {
-		return nil, false, err
-	}
-
-	srcFilepath, err := fs.filepath(src)
 	if err != nil {
 		return nil, false, err
 	}
@@ -236,17 +323,31 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 ) {
 	log := lg.FromContext(ctx)
 
-	downloadedFile, _, err := fs.maybeStartDownload(ctx, src, true)
+	downloadedFile, dlStream, err := fs.maybeStartDownload(ctx, src, true)
 	if err != nil {
 		return nil, false, err
 	}
 
-	if downloadedFile == "" {
+	if downloadedFile != "" {
+		log.Debug("Found cached download file", lga.Src, src, lga.Path, downloadedFile)
+		return fs.cachedBackingSourceForFile(ctx, src)
+	}
+
+	_, dlFile, err := fs.downloadPaths(src)
+	if err != nil {
+		return nil, false, err
+	}
+	if !streamOnDisk(dlStream, dlFile) {
 		log.Debug("No cached download file", lga.Src, src)
 		return nil, false, nil
 	}
 
-	log.Debug("Found cached download file", lga.Src, src, lga.Path, downloadedFile)
+	// The stream is that of a download of src that this process has already
+	// completed: it stays registered (see maybeStartDownload). The download
+	// is on disk, so check the cache against it. Otherwise src would be
+	// ingested again, although its cache may well be valid: by now the
+	// stream is typically sealed, and can't be read again.
+	log.Debug("Found completed download", lga.Src, src, lga.Path, dlFile)
 	return fs.cachedBackingSourceForFile(ctx, src)
 }
 
@@ -339,6 +440,24 @@ func (fs *Files) sourceHash(src *source.Source) string {
 // CacheLockAcquireDir and cacheClearer.clearDir.
 const cacheLockName = "pid.lock"
 
+// downloadDirName is the name of the dir, in a source's cache dir, that
+// holds the source's downloads. It has its own cache lock: see
+// DownloadLockAcquire.
+const downloadDirName = "download"
+
+// privateDirName is the name of the dir, in the cache dir, that holds the
+// dirs returned by PrivateCacheDir.
+const privateDirName = "private"
+
+// PrivateCacheDir returns a new, unique dir for an ingest whose cache DB no
+// other ingest may use: one of stdin, or with the ingest cache disabled. The
+// dir is below the cache dir, so that clearing the cache takes its lock (see
+// CacheLockAcquireDir), but not below the dirs of the cache's sources. It is
+// not guaranteed that the returned dir exists.
+func (fs *Files) PrivateCacheDir() string {
+	return filepath.Join(fs.cacheDir, privateDirName, stringz.UniqN(32))
+}
+
 // CacheLockAcquire acquires the cache lock for src. The caller must invoke
 // the returned unlock func.
 //
@@ -353,31 +472,142 @@ func (fs *Files) CacheLockAcquire(ctx context.Context, src *source.Source) (unlo
 }
 
 // CacheLockAcquireDir acquires the cache lock for cacheDir, a dir returned by
-// CacheDirFor, honoring [OptCacheLockTimeout]. Arg label, typically the
-// source handle, is used for the progress waiter and error messages. The
-// caller must invoke the returned unlock func.
+// CacheDirFor or PrivateCacheDir, exclusive, honoring [OptCacheLockTimeout].
+// The exclusive lock is needed to write or clear the cache DB in cacheDir.
+// Arg label, typically the source handle, is used for the progress waiter
+// and error messages. The caller must invoke the returned unlock func.
+//
+// The lock is a process-level lock (see package lockfile), so it doesn't
+// exclude other goroutines of this process, except that it can't be
+// acquired while this process holds it only shared (see
+// CacheRLockAcquireDir).
 func (fs *Files) CacheLockAcquireDir(ctx context.Context, cacheDir, label string) (unlock func(), err error) {
+	return cacheDirLockAcquire(ctx, cacheDir, label, false)
+}
+
+// CacheRLockAcquireDir is like CacheLockAcquireDir, but acquires the lock
+// shared, which is enough to read the cache DB in cacheDir: it keeps
+// another process from writing or clearing the cache DB, but not from
+// reading it. If this process holds the lock exclusive, the lock is
+// downgraded to shared once the exclusive hold is released.
+func (fs *Files) CacheRLockAcquireDir(ctx context.Context, cacheDir, label string) (unlock func(), err error) {
+	return cacheDirLockAcquire(ctx, cacheDir, label, true)
+}
+
+// CacheLockAcquireIngest acquires the cache lock of cacheDir, a dir returned
+// by CacheDirFor, for an ingest into it, honoring [OptCacheLockTimeout]. Arg
+// label, typically the source handle, is used for the progress waiter and
+// error messages.
+//
+// The ingest needs the lock exclusive to write the cache DB, but it needs
+// only to read the cache DB if it's valid. So while another process holds
+// the lock, CacheLockAcquireIngest takes the lock shared whenever it can,
+// and calls valid with the shared lock held, to check the cache DB. If valid
+// reports true, CacheLockAcquireIngest returns with the lock held shared,
+// and excl false. That way, an ingest that waits for another process to
+// ingest the source goes on to read that process's cache DB alongside it,
+// rather than wait for it to finish reading too. Otherwise,
+// CacheLockAcquireIngest returns with the lock held exclusive, and excl
+// true, and the caller must check the cache DB again before ingesting.
+//
+// If readFirst is true, each attempt tries the lock shared first, and then
+// exclusive; otherwise exclusive first, and then shared. The caller must
+// invoke the returned unlock func, which releases the lock in the mode it's
+// held. When the lock is held exclusive, and this process also holds it
+// shared, unlock downgrades the lock to shared, and returns an error if that
+// fails: see lockfile.Lockfile.Unlock.
+func (fs *Files) CacheLockAcquireIngest(ctx context.Context, cacheDir, label string, readFirst bool,
+	valid func() (bool, error),
+) (unlock func() error, excl bool, err error) {
 	lock, err := lockfile.New(filepath.Join(cacheDir, cacheLockName))
+	if err != nil {
+		return nil, false, errz.Wrapf(err, "cache lock for %s", label)
+	}
+
+	timeout := OptCacheLockTimeout.Get(options.FromContext(ctx))
+	log := lg.FromContext(ctx).With(lga.Timeout, timeout, lga.Lock, lock)
+	log.Debug("Acquiring cache lock for ingest")
+
+	bar := progress.FromContext(ctx).NewTimeoutWaiter(label+": acquire lock", time.Now().Add(timeout))
+	defer bar.Stop()
+
+	// tryRead takes the lock shared, if no other process holds it
+	// exclusive, and keeps it if valid reports true.
+	tryRead := func() (ok bool, err error) {
+		if err = lock.RLock(ctx, 0); err != nil {
+			if errors.Is(err, lockfile.ErrBusy) {
+				return false, nil
+			}
+			return false, err
+		}
+		if ok, err = valid(); err != nil || !ok {
+			if errUnlock := lock.RUnlock(); errUnlock != nil {
+				log.Warn("Failed to release cache lock", lga.Err, errUnlock)
+			}
+			return false, err
+		}
+		return true, nil
+	}
+
+	// attempt makes one attempt to acquire the lock. It returns the error
+	// of the exclusive attempt if the lock is busy, so that the error for a
+	// timeout reports why the lock couldn't be acquired exclusive.
+	attempt := func() error {
+		if readFirst {
+			if ok, errRead := tryRead(); errRead != nil || ok {
+				return errRead
+			}
+		}
+		errLock := lock.Lock(ctx, 0)
+		if errLock == nil {
+			excl = true
+			return nil
+		}
+		if readFirst || !errors.Is(errLock, lockfile.ErrBusy) {
+			return errLock
+		}
+		if ok, errRead := tryRead(); errRead != nil || ok {
+			return errRead
+		}
+		return errLock
+	}
+
+	if timeout == 0 {
+		err = attempt()
+	} else {
+		err = retry.Do(ctx, timeout, attempt, func(err error) bool { return errors.Is(err, lockfile.ErrBusy) })
+	}
+	if err != nil {
+		return nil, false, errz.Wrap(err, label+": acquire cache lock")
+	}
+
+	unlockFn := lock.RUnlock
+	if excl {
+		unlockFn = lock.Unlock
+	}
+	return func() error {
+		return errz.Wrap(unlockFn(), label+": release cache lock")
+	}, excl, nil
+}
+
+// cacheDirLockAcquire acquires the cache lock for dir, shared or exclusive,
+// honoring [OptCacheLockTimeout].
+func cacheDirLockAcquire(ctx context.Context, dir, label string, shared bool) (unlock func(), err error) {
+	lock, err := lockfile.New(filepath.Join(dir, cacheLockName))
 	if err != nil {
 		return nil, errz.Wrapf(err, "cache lock for %s", label)
 	}
 
-	return lockAcquire(ctx, lock, label)
+	return lockAcquireTimeout(ctx, lock, label, OptCacheLockTimeout.Get(options.FromContext(ctx)), shared)
 }
 
-// lockAcquire acquires lock, honoring [OptCacheLockTimeout] from ctx
-// options and displaying a progress waiter labeled with label. The caller
-// must invoke the returned unlock func.
-func lockAcquire(ctx context.Context, lock lockfile.Lockfile, label string) (unlock func(), err error) {
-	return lockAcquireTimeout(ctx, lock, label, OptCacheLockTimeout.Get(options.FromContext(ctx)))
-}
-
-// lockAcquireTimeout is like lockAcquire, but waits up to lockTimeout instead
-// of [OptCacheLockTimeout].
+// lockAcquireTimeout acquires lock, shared or exclusive, waiting up to
+// lockTimeout, and displaying a progress waiter labeled with label. The
+// caller must invoke the returned unlock func.
 func lockAcquireTimeout(ctx context.Context, lock lockfile.Lockfile, label string,
-	lockTimeout time.Duration,
+	lockTimeout time.Duration, shared bool,
 ) (unlock func(), err error) {
-	log := lg.FromContext(ctx).With(lga.Timeout, lockTimeout, lga.Lock, lock)
+	log := lg.FromContext(ctx).With(lga.Timeout, lockTimeout, lga.Lock, lock, "shared", shared)
 	log.Debug("Acquiring cache lock")
 
 	bar := progress.FromContext(ctx).NewTimeoutWaiter(
@@ -385,27 +615,32 @@ func lockAcquireTimeout(ctx context.Context, lock lockfile.Lockfile, label strin
 		time.Now().Add(lockTimeout),
 	)
 
-	err = lock.Lock(ctx, lockTimeout)
+	lockFn, unlockFn := lock.Lock, lock.Unlock
+	if shared {
+		lockFn, unlockFn = lock.RLock, lock.RUnlock
+	}
+
+	err = lockFn(ctx, lockTimeout)
 	bar.Stop()
 	if err != nil {
 		return nil, errz.Wrap(err, label+": acquire cache lock")
 	}
 
 	return func() {
-		if err = lock.Unlock(); err != nil {
+		if err := unlockFn(); err != nil {
 			log.Warn("Failed to release cache lock", lga.Err, err)
 		}
 	}, nil
 }
 
 // CacheClearAll clears the entire cache dir. The cache lock of each dir in
-// the cache is acquired before that dir is cleared, so an ingest in another
-// sq process is not disrupted: the clear waits for it, up to
-// [OptCacheLockTimeout] for the clear as a whole. A dir whose lock can't be
-// acquired in time is left as it is, the rest of the cache is still
-// cleared, and an error is returned. The lock is a process-level lock, so it
-// does not keep out an ingest in this process. Note that this operation is
-// distinct from Files.doCacheSweep.
+// the cache is acquired before that dir is cleared, so an ingest, a read of
+// a cache DB, or a download in another sq process is not disrupted: the
+// clear waits for it, up to [OptCacheLockTimeout] for the clear as a whole.
+// A dir whose lock can't be acquired in time is left as it is, the rest of
+// the cache is still cleared, and an error is returned. The lock is a
+// process-level lock, so it does not keep out an ingest in this process.
+// Note that this operation is distinct from Files.doCacheSweep.
 func (fs *Files) CacheClearAll(ctx context.Context) error {
 	if cause := context.Cause(ctx); cause != nil {
 		return errz.Err(cause)
@@ -423,10 +658,11 @@ func (fs *Files) CacheClearAll(ctx context.Context) error {
 }
 
 // CacheClearDir clears the ingest cache in cacheDir, a dir returned by
-// CacheDirFor. If clearDownloads is true, the download dir is also cleared.
-// Arg handle is used for logging and error messages. It is used by ingest,
-// which holds cacheDir's lock (see CacheLockAcquireDir). An error is returned
-// if cacheDir is not a dir below the cache dir.
+// CacheDirFor or PrivateCacheDir. If clearDownloads is true, the download dir
+// is also cleared, under its own lock. Arg handle is used for logging and
+// error messages. It is used by ingest, which holds cacheDir's lock
+// exclusive (see CacheLockAcquireDir). An error is returned if cacheDir is
+// not a dir below the cache dir.
 func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, clearDownloads bool) error {
 	// filepath.Rel returns "." for the cache dir itself. The check for ""
 	// is defensive: Rel isn't expected to return it with a nil error.
@@ -443,7 +679,7 @@ func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, cle
 		return nil
 	}
 
-	if err = clearCacheDirContents(cacheDir, clearDownloads, handle); err != nil {
+	if err = fs.clearCacheDirContents(ctx, cacheDir, clearDownloads, handle); err != nil {
 		return err
 	}
 
@@ -463,10 +699,12 @@ func (fs *Files) CacheClearDir(ctx context.Context, cacheDir, handle string, cle
 // orphaned by changed options, catalog, or schema, and requires no
 // secret resolution. Downloads are cleared too.
 //
-// Each leaf's cache lock is acquired before that leaf is cleared, so an
-// ingest in another sq process is not disrupted: the clear waits for it, up
-// to [OptCacheLockTimeout] for the clear as a whole. A leaf whose lock can't
-// be acquired in time is left as it is, the other leaves are still cleared,
+// Each leaf's cache lock is acquired before that leaf is cleared, and the
+// lock of its download dir before that is cleared (see
+// cacheClearer.clearDir), so an ingest, a read of the cache DB, or a
+// download in another sq process is not disrupted: the clear waits for it,
+// up to [OptCacheLockTimeout] for the clear as a whole. A dir whose lock
+// can't be acquired in time is left as it is, the rest is still cleared,
 // and an error is returned.
 //
 // collHandles is the set of all handles in the active collection. It is
@@ -517,7 +755,10 @@ func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, co
 		return errz.Wrapf(err, "%s: clear cache", handle)
 	}
 
-	deadline := time.Now().Add(OptCacheLockTimeout.Get(options.FromContext(ctx)))
+	c := &cacheClearer{
+		cacheDir: fs.cacheDir,
+		deadline: time.Now().Add(OptCacheLockTimeout.Get(options.FromContext(ctx))),
+	}
 	var errs error
 	for _, entry := range entries {
 		if !entry.IsDir() || nested[entry.Name()] {
@@ -533,25 +774,12 @@ func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, co
 			return errs
 		}
 
-		// Acquire the leaf's cache lock before touching it: a concurrent
-		// ingest (Grips.OpenIngest) holds this lock for the duration of
-		// the ingest, and must not have the cache yanked out from under
-		// it mid-write.
+		// Clear the leaf under its cache lock, and its download dir under
+		// that dir's lock: see cacheClearer.clearDir. An ingest, a reader
+		// of the cache DB, or a download in another process holds one of
+		// those locks, and mustn't have the cache yanked out from under it.
 		leafDir := filepath.Join(handleDir, entry.Name())
-		lock, lockErr := lockfile.New(filepath.Join(leafDir, cacheLockName))
-		if lockErr != nil {
-			errs = errz.Append(errs, errz.Wrapf(lockErr, "%s: clear cache", handle))
-			continue
-		}
-		unlock, lockErr := lockAcquireTimeout(ctx, lock, handle, max(time.Until(deadline), 0))
-		if lockErr != nil {
-			errs = errz.Append(errs, lockErr)
-			continue
-		}
-
-		err = clearCacheDirContents(leafDir, true, handle)
-		unlock()
-		if err != nil {
+		if err = c.clearDir(ctx, leafDir); err != nil {
 			errs = errz.Append(errs, err)
 			continue
 		}
@@ -576,28 +804,43 @@ func (fs *Files) CacheClearSourceAll(ctx context.Context, src *source.Source, co
 	return nil
 }
 
-// clearCacheDirContents removes the contents of the cache dir, always
-// preserving pid.lock (which may be held, including by the caller), and
-// preserving the download dir if clearDownloads is false. Arg handle is
-// used for error messages only.
-func clearCacheDirContents(cacheDir string, clearDownloads bool, handle string) error {
+// clearCacheDirContents removes the contents of the cache dir, whose lock
+// the caller holds, always preserving pid.lock, and preserving the download
+// dir if clearDownloads is false. The download dir is cleared under its own
+// lock, which a download in progress holds (see cacheClearer.clearDir). Arg
+// handle is used for error messages only.
+func (fs *Files) clearCacheDirContents(ctx context.Context, cacheDir string, clearDownloads bool,
+	handle string,
+) error {
 	entries, err := os.ReadDir(cacheDir)
 	if err != nil {
 		return errz.Wrapf(err, "%s: clear cache", handle)
 	}
 
 	for _, entry := range entries {
+		fp := filepath.Join(cacheDir, entry.Name())
 		switch entry.Name() {
 		case cacheLockName:
 			continue
-		case "download":
+		case downloadDirName:
 			if !clearDownloads {
+				continue
+			}
+			if entry.IsDir() {
+				c := &cacheClearer{
+					cacheDir: fs.cacheDir,
+					deadline: time.Now().Add(OptCacheLockTimeout.Get(options.FromContext(ctx))),
+				}
+				if err = c.clearDir(ctx, fp); err != nil {
+					return err
+				}
+				_ = os.Remove(fp)
 				continue
 			}
 		default:
 		}
 
-		if err = os.RemoveAll(filepath.Join(cacheDir, entry.Name())); err != nil {
+		if err = os.RemoveAll(fp); err != nil {
 			return errz.Wrapf(err, "%s: clear cache", handle)
 		}
 	}
@@ -677,11 +920,17 @@ type cacheClearer struct {
 // below it, while holding dir's cache lock (dir/pid.lock). Each subdir is
 // cleared the same way, under its own lock, and then removed.
 //
-// An ingest holds the lock of its source's cache dir (see CacheDirFor) for
-// the whole ingest, so taking the lock of every dir before deleting anything
-// in it means that no ingest's cache is deleted while the ingest is in
-// progress, without having to tell a source's cache dir apart from the dirs
-// above it. The locks of dir's ancestors stay held while dir is cleared.
+// An ingest into the ingest cache holds the lock of its source's cache dir
+// (see CacheDirFor) exclusive for the whole ingest, and then shared for as
+// long as the cache DB is open. An ingest with the ingest cache disabled
+// holds the lock of its private cache dir (see PrivateCacheDir) until its
+// cache DB is closed, and, while it ingests a remote source, the lock of
+// the source's cache dir, shared. A download holds the lock of the download
+// dir in the source's cache dir until the download completes. So taking the
+// lock of every dir before deleting anything in it means that no cache DB
+// or download is deleted while it's in use, without having to tell a
+// source's cache dir apart from the dirs above or below it. The locks of
+// dir's ancestors stay held while dir is cleared.
 //
 // Nothing is removed with os.RemoveAll: that would also unlink a lock file
 // held by another process, letting a third process create and lock a new
@@ -703,7 +952,7 @@ func (c *cacheClearer) clearDir(ctx context.Context, dir string) error {
 		return errz.Wrapf(err, "%s: clear cache", label)
 	}
 
-	unlock, err := lockAcquireTimeout(ctx, lock, label, max(time.Until(c.deadline), 0))
+	unlock, err := lockAcquireTimeout(ctx, lock, label, max(time.Until(c.deadline), 0), false)
 	if err != nil {
 		return err
 	}
@@ -766,6 +1015,8 @@ func (fs *Files) doCacheSweep() {
 		defer unlock()
 	}
 
+	fs.sweepPrivateDirs(ctx)
+
 	count, err := ioz.PruneEmptyDirTree(ctx, fs.cacheDir)
 	if err != nil {
 		log.Warn("Problem sweeping cache dir", lga.Err, err, "deleted_dirs", count)
@@ -773,6 +1024,54 @@ func (fs *Files) doCacheSweep() {
 	}
 
 	log.Info("Swept cache dir", "deleted_dirs", count)
+}
+
+// privateDirMinSweepAge is how old a private cache dir must be for
+// sweepPrivateDirs to remove it.
+const privateDirMinSweepAge = time.Minute
+
+// sweepPrivateDirs removes the private cache dirs (see PrivateCacheDir) whose
+// cache lock no process holds. An ingest holds its private dir's lock until
+// it removes the dir, so such a dir was left behind by a process that was
+// killed, or crashed, during or after its ingest. A dir whose lock is held,
+// by another process or by this one, is left alone. So is a dir modified in
+// the last privateDirMinSweepAge: an ingest creates its private dir before it
+// locks it, and in between, the sweep could take the lock. In this process,
+// as the lock is re-entrant, the ingest would then go on to share the
+// sweep's hold, and have its cache DB deleted.
+func (fs *Files) sweepPrivateDirs(ctx context.Context) {
+	log := fs.log.With(lga.Dir, fs.cacheDir)
+	parent := filepath.Join(fs.cacheDir, privateDirName)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Warn("Sweep private cache dirs", lga.Err, err)
+		}
+		return
+	}
+
+	// A deadline of now means that a dir whose lock is busy is skipped at
+	// once.
+	c := &cacheClearer{deadline: time.Now(), cacheDir: fs.cacheDir}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if info, errInfo := entry.Info(); errInfo != nil || time.Since(info.ModTime()) < privateDirMinSweepAge {
+			continue
+		}
+		dir := filepath.Join(parent, entry.Name())
+		lock, err := lockfile.New(filepath.Join(dir, cacheLockName))
+		if err != nil || lock.HeldByProcess() {
+			continue
+		}
+		if err = c.clearDir(ctx, dir); err != nil {
+			log.Debug("Sweep private cache dir: skipped", lga.Path, dir, lga.Err, err)
+			continue
+		}
+		_ = os.Remove(dir)
+		log.Info("Swept private cache dir", lga.Path, dir)
+	}
 }
 
 // DefaultCacheDir returns the sq cache dir. This is generally
