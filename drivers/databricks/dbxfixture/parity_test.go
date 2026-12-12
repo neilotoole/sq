@@ -165,11 +165,17 @@ func mysqlToDatabricks(colType string) string {
 func TestParitySchema(t *testing.T) {
 	p := newParity(t)
 
+	// Both sides read only the Sakila tables. Other tests create and drop
+	// their own tables in the shared MySQL sakila database while this test
+	// runs, so reading every base table there would count theirs too.
+	sakilaTbls := "('" + strings.Join(sakila.AllTbls(), "', '") + "')"
+
 	want := map[string]string{}
 	for _, r := range p.myRows(t, `SELECT c.table_name, c.column_name, c.column_type, c.is_nullable
 FROM information_schema.columns c JOIN information_schema.tables tb
   ON tb.table_schema = c.table_schema AND tb.table_name = c.table_name
-WHERE c.table_schema = DATABASE() AND tb.table_type = 'BASE TABLE'`) {
+WHERE c.table_schema = DATABASE() AND tb.table_type = 'BASE TABLE'
+  AND c.table_name IN `+sakilaTbls) {
 		want[r[0]+"."+r[1]] = mysqlToDatabricks(r[2]) + " " + r[3]
 	}
 	require.Len(t, want, 89)
@@ -179,7 +185,7 @@ WHERE c.table_schema = DATABASE() AND tb.table_type = 'BASE TABLE'`) {
 FROM information_schema.columns c JOIN information_schema.tables tb
   ON tb.table_schema = c.table_schema AND tb.table_name = c.table_name
 WHERE c.table_schema = 'sakila' AND tb.table_type <> 'VIEW'
-  AND c.table_name IN ('`+strings.Join(sakila.AllTbls(), "', '")+`')`, "c.table_name, c.column_name") {
+  AND c.table_name IN `+sakilaTbls, "c.table_name, c.column_name") {
 		got[r[0]+"."+r[1]] = strings.ToLower(r[2]) + " " + r[3]
 	}
 	require.Equal(t, want, got)
