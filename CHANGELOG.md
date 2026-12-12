@@ -180,6 +180,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1780]: `sq diff --data` in the `text`, `csv` and `tsv` formats left fragments of color
+  sequences at the start of lines when the output was redirected or piped, such as `31m-4406`.
+  The diff writers emitted color sequences even with color off, and a sequence split across
+  writes survived as text. They now write no sequences when color is off.
 - [#698]: `sq add` without `--handle` failed with `unable to suggest a handle` for a location whose
   password is a `${...}` placeholder, such as `postgres://alice:${env:PGPASS}@localhost/sakila`. It
   now suggests a handle, as it does for a literal password.

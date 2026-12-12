@@ -694,6 +694,57 @@ func runSQLiteDiff(t *testing.T, ddlLeft, ddlRight, insertLeft, insertRight stri
 	return got, err
 }
 
+// TestDiff_Data_NoColorFragments verifies that a data diff larger than
+// 32 KiB leaves no fragments of color sequences at the start of lines when
+// the output is not a color terminal (issue #1780). The text, csv and tsv
+// diff writers used to emit color sequences even with color off; the strip
+// writer removed them per Write call, so a sequence split across the
+// 32 KiB io.Copy chunks in the differ leaked its tail as text. Every output
+// line must start with a space, +, - or @, and no line may contain ESC.
+func TestDiff_Data_NoColorFragments(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER, v TEXT)`
+	gen := func(side string) string {
+		return `WITH RECURSIVE s(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM s WHERE i < 15999) ` +
+			`INSERT INTO t(id, n, v) SELECT i, i % 200, '` + side + `' || i FROM s`
+	}
+
+	for _, format := range []string{"text", "csv", "tsv"} {
+		t.Run(format, func(t *testing.T) {
+			th := testh.New(t)
+			srcLeft := source.Source{
+				Handle:   "@test_left",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "left.db"),
+			}
+			srcRight := source.Source{
+				Handle:   "@test_right",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "right.db"),
+			}
+			th.ExecSQL(&srcLeft, ddl)
+			th.ExecSQL(&srcRight, ddl)
+			th.ExecSQL(&srcLeft, gen("left"))
+			th.ExecSQL(&srcRight, gen("right"))
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+			err := tr.Exec("diff", "--data", "--stop", "0", "--format", format,
+				srcLeft.Handle+".t", srcRight.Handle+".t")
+			require.Error(t, err, "diff must report differences")
+			require.Equal(t, 1, errz.ExitCode(err))
+
+			got := tr.Out.String()
+			require.NotContains(t, got, "\x1b", "format %s output must contain no escape sequences", format)
+			for i, line := range strings.Split(got, "\n") {
+				if line == "" {
+					continue
+				}
+				require.Contains(t, " +-@", line[:1],
+					"format %s line %d starts with a color fragment: %q", format, i+1, line)
+			}
+		})
+	}
+}
+
 // diffDataLines returns the "+" and "-" data lines of a diff, excluding the
 // ---/+++ file header lines.
 func diffDataLines(got string) []string {
