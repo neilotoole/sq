@@ -142,3 +142,28 @@ func TestRecordWriter_EscapeInlineSyntax(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordWriter_NullAfterValue verifies that a NULL cell is rendered
+// empty, and not with the value of the cell before it in the same row.
+func TestRecordWriter_NullAfterValue(t *testing.T) {
+	const want = `| a | b | c | d |
+| --- | --- | --- | --- |
+| x |  | 7 |  |
+`
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "a", Kind: kind.Text}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "b", Kind: kind.Text}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "c", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "d", Kind: kind.Int}, ""),
+	}
+	recs := []record.Record{{"x", nil, int64(7), nil}}
+
+	buf := &bytes.Buffer{}
+	w := markdownw.NewRecordWriter(buf, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, recs))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, want, buf.String())
+}

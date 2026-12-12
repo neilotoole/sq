@@ -9,7 +9,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -203,4 +206,79 @@ func TestParseSemver(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+type countingDB struct {
+	sqlz.DB
+	queryRowCalls int
+}
+
+func (c *countingDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	c.queryRowCalls++
+	return c.DB.QueryRowContext(ctx, query, args...)
+}
+
+// TestPopulateUntypedColumns_SingleQuery verifies that populateUntypedColumns
+// issues a single SELECT typeof(...) query per table regardless of how many
+// untyped columns the table has, and issues no queries when every column has
+// a declared type. See #1758.
+func TestPopulateUntypedColumns_SingleQuery(t *testing.T) {
+	ctx := context.Background()
+	dbFile := filepath.Join(tu.TempDir(t), "untyped_batch.db")
+
+	db, err := sql.Open(dbDrvr, dbFile)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	db.SetMaxOpenConns(1)
+
+	_, err = db.ExecContext(ctx, `
+CREATE TABLE multi (id INTEGER, a, b, c);
+INSERT INTO multi VALUES (1, 'hello', 42, 3.5);
+CREATE TABLE empty_untyped (x, y);
+CREATE TABLE all_typed (id INTEGER, name TEXT);`)
+	require.NoError(t, err)
+
+	cdb := &countingDB{DB: db}
+
+	multiMeta := &metadata.Table{
+		Name: "multi",
+		Columns: []*metadata.Column{
+			{Name: "id", BaseType: "INTEGER", ColumnType: "INTEGER", Kind: kind.Int},
+			{Name: "a"},
+			{Name: "b"},
+			{Name: "c"},
+		},
+	}
+	require.NoError(t, populateUntypedColumns(ctx, cdb, multiMeta))
+	require.Equal(t, 1, cdb.queryRowCalls, "expected one query for all untyped columns")
+	require.Equal(t, "INTEGER", multiMeta.Columns[0].BaseType)
+	require.Equal(t, "text", multiMeta.Columns[1].BaseType)
+	require.Equal(t, kind.Text, multiMeta.Columns[1].Kind)
+	require.Equal(t, "integer", multiMeta.Columns[2].BaseType)
+	require.Equal(t, kind.Int, multiMeta.Columns[2].Kind)
+	require.Equal(t, "real", multiMeta.Columns[3].BaseType)
+	require.Equal(t, kind.Float, multiMeta.Columns[3].Kind)
+
+	cdb.queryRowCalls = 0
+	emptyMeta := &metadata.Table{
+		Name:    "empty_untyped",
+		Columns: []*metadata.Column{{Name: "x"}, {Name: "y"}},
+	}
+	require.NoError(t, populateUntypedColumns(ctx, cdb, emptyMeta))
+	require.Equal(t, 1, cdb.queryRowCalls)
+	require.Empty(t, emptyMeta.Columns[0].BaseType)
+	require.Equal(t, kind.Bytes, emptyMeta.Columns[0].Kind)
+	require.Empty(t, emptyMeta.Columns[1].BaseType)
+	require.Equal(t, kind.Bytes, emptyMeta.Columns[1].Kind)
+
+	cdb.queryRowCalls = 0
+	typedMeta := &metadata.Table{
+		Name: "all_typed",
+		Columns: []*metadata.Column{
+			{Name: "id", BaseType: "INTEGER", ColumnType: "INTEGER", Kind: kind.Int},
+			{Name: "name", BaseType: "TEXT", ColumnType: "TEXT", Kind: kind.Text},
+		},
+	}
+	require.NoError(t, populateUntypedColumns(ctx, cdb, typedMeta))
+	require.Equal(t, 0, cdb.queryRowCalls, "expected no query when all columns have declared types")
 }

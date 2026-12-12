@@ -235,7 +235,230 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Ops:                       dialect.DefaultOps(),
 		Joins:                     jointype.All(),
 		IsRowsAffectedUnsupported: true,
+		StableRead: dialect.StableRead{
+			OrderByColumns: true,
+			Unsortable:     unsortableType,
+			SortType:       sortType,
+			StoredOrder:    storedOrder,
+		},
 	}
+}
+
+// unsortableTypeNames are the ClickHouse types that can't appear in ORDER BY,
+// alone or nested in another type such as Array or Tuple. ClickHouse rejects
+// them with code 44 (ILLEGAL_COLUMN).
+var unsortableTypeNames = map[string]struct{}{
+	"AggregateFunction": {},
+	"Dynamic":           {},
+	// Geometry is a Variant of the geo types.
+	"Geometry": {},
+	"QBit":     {},
+	"Variant":  {},
+}
+
+// unsortableType reports whether a column of ClickHouse type colType, as in
+// system.columns.type (for example "Array(Variant(String, UInt8))"), can't
+// appear in ORDER BY. It looks for a type name from unsortableTypeNames among
+// the identifiers in colType, skipping quoted text (see quotedEnd). It
+// implements dialect.StableRead.Unsortable.
+//
+// A Tuple field or JSON path whose name needs no quoting isn't told apart
+// from a type, so a field named Dynamic, as in "Tuple(Dynamic String)", makes
+// the column unsortable. That only leaves the column out of the order.
+//
+// A plain read of a ClickHouse table reads its parts in parallel, and returns
+// the rows in a different order from one read to the next, so sq diff orders
+// the read. That's cheap when the order starts with the table's sorting key,
+// because each part of a MergeTree table is stored sorted by it, and ClickHouse
+// merges the sorted parts rather than sorting the whole table.
+func unsortableType(colType string) bool {
+	for i := 0; i < len(colType); {
+		c := colType[i]
+		switch {
+		case c == '\'' || c == '`':
+			i = quotedEnd(colType, i)
+		case isIdentByte(c):
+			j := i
+			for j < len(colType) && isIdentByte(colType[j]) {
+				j++
+			}
+			if _, ok := unsortableTypeNames[colType[i:j]]; ok {
+				return true
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return false
+}
+
+// quotedEnd returns the index just after the quoted text in a ClickHouse type
+// that starts at s[i], which is its opening quote: a single quote, as around
+// an Enum label or a time zone, or a backquote, as around a Tuple field name
+// that needs quoting, such as `it's`. A backslash in the text escapes the
+// next character. It returns len(s) if the text has no closing quote.
+func quotedEnd(s string, i int) int {
+	quote := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			j++ // Skip the escaped character.
+		case quote:
+			return j + 1
+		}
+	}
+	return len(s)
+}
+
+// sortWrappers are the ClickHouse type wrappers that don't change how the
+// wrapped type sorts its values: Nullable adds NULL, which sorts after every
+// value, and LowCardinality changes only how the values are stored.
+var sortWrappers = map[string]struct{}{
+	"LowCardinality": {},
+	"Nullable":       {},
+}
+
+// sortTypeClasses maps a ClickHouse type name, as system.columns.type has
+// it, to the name of the types that sort its values in the same order. Every
+// integer type sorts by numeric value, and so do every floating-point type
+// and every Decimal type. Both date types sort by date, and both
+// date-and-time types by point in time.
+var sortTypeClasses = map[string]string{
+	"Int8": "Int", "Int16": "Int", "Int32": "Int", "Int64": "Int", "Int128": "Int", "Int256": "Int",
+	"UInt8": "Int", "UInt16": "Int", "UInt32": "Int", "UInt64": "Int", "UInt128": "Int", "UInt256": "Int",
+	"BFloat16": "Float", "Float32": "Float", "Float64": "Float",
+	"Date": "Date", "Date32": "Date",
+	"DateTime": "DateTime", "DateTime64": "DateTime",
+	"Decimal": "Decimal",
+}
+
+// sortClassesNoArgs are the classes of sortTypeClasses whose types take
+// arguments that don't change how the type sorts its values: the precision
+// and scale of a Decimal, and the precision and time zone of a DateTime or
+// DateTime64, which changes only how a value is shown.
+var sortClassesNoArgs = map[string]struct{}{
+	"DateTime": {},
+	"Decimal":  {},
+}
+
+// sortType returns the type that a column of ClickHouse type colType, as in
+// system.columns.type, sorts like, so that two types that sort the same
+// values in the same order give the same result. It drops the sortWrappers,
+// at any depth, and renames each type in sortTypeClasses to its class,
+// without its arguments if the class is in sortClassesNoArgs. So
+// "Array(Nullable(UInt32))" gives "Array(Int)", and "DateTime64(3, 'UTC')"
+// gives "DateTime". Quoted text, such as an Enum label or a quoted Tuple
+// field name, is kept as it is (see quotedEnd). It implements
+// dialect.StableRead.SortType.
+//
+// Any other two types that differ are taken to sort differently. Some do:
+// ClickHouse sorts an Enum by its numbers rather than its labels, and a UUID
+// by its two 64-bit halves, so neither sorts like a String holding the same
+// text, which is how sq reads them.
+func sortType(colType string) string {
+	var sb strings.Builder
+	// drops records, for each open parenthesis, whether its closing
+	// parenthesis is dropped too, because it closes a wrapper.
+	var drops []bool
+	for i := 0; i < len(colType); {
+		c := colType[i]
+		switch {
+		case c == '\'' || c == '`':
+			// Copy the quoted text as it is.
+			j := quotedEnd(colType, i)
+			sb.WriteString(colType[i:j])
+			i = j
+		case isIdentByte(c):
+			j := i
+			for j < len(colType) && isIdentByte(colType[j]) {
+				j++
+			}
+			name := colType[i:j]
+			if _, ok := sortWrappers[name]; ok && j < len(colType) && colType[j] == '(' {
+				drops = append(drops, true)
+				i = j + 1
+				continue
+			}
+			if class, ok := sortTypeClasses[name]; ok {
+				name = class
+				if _, noArgs := sortClassesNoArgs[class]; noArgs && j < len(colType) && colType[j] == '(' {
+					j = parenEnd(colType, j)
+				}
+			}
+			sb.WriteString(name)
+			i = j
+		case c == '(':
+			drops = append(drops, false)
+			sb.WriteByte(c)
+			i++
+		case c == ')':
+			var drop bool
+			if n := len(drops); n > 0 {
+				drop, drops = drops[n-1], drops[:n-1]
+			}
+			if !drop {
+				sb.WriteByte(c)
+			}
+			i++
+		default:
+			sb.WriteByte(c)
+			i++
+		}
+	}
+	return sb.String()
+}
+
+// parenEnd returns the index just after the parenthesized text in a
+// ClickHouse type that starts at s[i], which is its opening parenthesis, such
+// as a type's arguments: the index just after the matching closing
+// parenthesis. A parenthesis in quoted text doesn't count (see quotedEnd). It
+// returns len(s) if the text has no matching closing parenthesis.
+func parenEnd(s string, i int) int {
+	depth := 0
+	for i < len(s) {
+		switch s[i] {
+		case '\'', '`':
+			i = quotedEnd(s, i)
+			continue
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+		i++
+	}
+	return len(s)
+}
+
+// storedOrder returns the virtual columns that give the position at which a
+// table of the given engine, as in system.tables.engine, stores each row, or
+// nil if the engine has none. It implements dialect.StableRead.StoredOrder.
+//
+// Every engine of the MergeTree family, such as ReplacingMergeTree or
+// ReplicatedMergeTree, has _part_index, the index of the row's part among the
+// parts that the query reads, and _part_offset, the row's offset in that
+// part. Ordered by them, the rows come back as a read on one thread returns
+// them: part by part, and within a part in the order it stores them. The
+// parts come in the order of their partition IDs, as text, so partition 10
+// comes before partition 2, and within a partition in the order of their
+// block numbers. A merge of parts keeps rows that tie on the sorting key in
+// that order, so the order of such rows doesn't change when parts are merged.
+//
+// The order doesn't use _part, the part's name, because it sorts as text:
+// all_10_10_0 sorts before all_2_2_0, though the table stores it after.
+func storedOrder(engine string) []string {
+	if strings.HasSuffix(engine, "MergeTree") {
+		return []string{"_part_index", "_part_offset"}
+	}
+	return nil
+}
+
+// isIdentByte reports whether c can appear in a ClickHouse type identifier.
+func isIdentByte(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 // placeholders generates SQL placeholder strings for parameterized queries.

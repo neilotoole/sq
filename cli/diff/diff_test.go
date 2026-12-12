@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -835,6 +836,10 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 			fellBack := strings.Contains(got, "rows aligned by position")
 			if wantFallback[handle] {
 				require.True(t, fellBack, "expected positional fallback for %s", handle)
+				// The SQLite side isn't sorted, so the note must keep the same
+				// rows in a different order, even though a ClickHouse side is
+				// sorted (sq#1598).
+				require.Contains(t, got, "or the same rows in a different order show as changes")
 				return
 			}
 
@@ -851,6 +856,96 @@ func TestDiff_Data_PKAlignAllDrivers(t *testing.T) {
 			}
 			require.Equal(t, wantRemoved, removed, "one removed line per deleted actor")
 			require.Zero(t, added)
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse verifies that a data diff of two keyless
+// ClickHouse tables that hold the same rows reports no differences when the
+// tables store the rows in a different part layout (sq#1598). The left table
+// holds its rows in one part, and the right table holds the even rows and the
+// odd rows in separate parts. A plain read returns the rows in part order (and
+// in parallel, in a different order each time), so the positional diff must
+// read both sides in the same order: the sorting key positions the two tables
+// share, then the other columns.
+func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
+	const rows = 20000
+
+	testCases := []struct {
+		name string
+		// left and right are the ORDER BY clauses of the two tables. v sorts
+		// in a different order from id: "10" sorts before "2".
+		left, right string
+		// cols are more column definitions, after id and v.
+		cols string
+		// alter, if set, is run on both tables after the rows are inserted,
+		// as ALTER TABLE <table> <alter>.
+		alter string
+	}{
+		{name: "no_sorting_key", left: "tuple()", right: "tuple()"},
+		{name: "same_sorting_key", left: "(v, id)", right: "(v, id)"},
+		{name: "shared_start", left: "(v, id)", right: "v"},
+		{name: "different_sorting_keys", left: "id", right: "v"},
+		{name: "one_sorting_key", left: "v", right: "tuple()"},
+		{name: "expr_in_sorting_key", left: "(v, -id)", right: "(v, -id)"},
+		{
+			// SELECT * returns none of these columns, and an EPHEMERAL column,
+			// which isn't stored, can't be ordered by.
+			name:  "columns_not_returned",
+			left:  "tuple()",
+			right: "tuple()",
+			cols:  ", e UInt8 EPHEMERAL, m String MATERIALIZED upper(v), al UInt64 ALIAS id * 2",
+		},
+		{
+			// v holds strings such as "5", which toDate can't parse. SELECT *
+			// doesn't evaluate the ALIAS column, but ORDER BY would.
+			name:  "alias_column_that_fails",
+			left:  "tuple()",
+			right: "tuple()",
+			cols:  ", d Date ALIAS toDate(v)",
+		},
+		{
+			// A MATERIALIZED column that ALTER TABLE adds isn't stored in the
+			// parts written before, so reading it computes toDate(v) for every
+			// row, which fails. SELECT * doesn't read it.
+			name:  "materialized_column_added_later",
+			left:  "tuple()",
+			right: "tuple()",
+			alter: "ADD COLUMN d Date MATERIALIZED toDate(v)",
+		},
+		{
+			name:  "desc_sorting_key",
+			left:  "v DESC SETTINGS allow_experimental_reverse_key = 1",
+			right: "v DESC SETTINGS allow_experimental_reverse_key = 1",
+		},
+	}
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, orderBy := range map[string]string{left: tc.left, right: tc.right} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String"+tc.cols+
+					") ENGINE = MergeTree ORDER BY "+orderBy)
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			}
+
+			insert := "INSERT INTO `%s` (id, v) SELECT number, toString(number %% 1000) FROM numbers(%d)"
+			th.ExecSQL(src, fmt.Sprintf(insert, left, rows))
+			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 0", right, rows))
+			th.ExecSQL(src, fmt.Sprintf(insert+" WHERE number %% 2 = 1", right, rows))
+			if tc.alter != "" {
+				for _, tbl := range []string{left, right} {
+					th.ExecSQL(src, "ALTER TABLE `"+tbl+"` "+tc.alter)
+				}
+			}
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
+			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
 		})
 	}
 }
@@ -880,6 +975,713 @@ func TestDiff_Data_StopCancelsQueryAllDrivers(t *testing.T) {
 			require.Contains(t, tr.Out.String(), "stopped after 1 difference; more exist")
 		})
 	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse_SortFails verifies that a data diff of
+// two keyless ClickHouse tables fails if ClickHouse rejects the ORDER BY of the
+// stable read, rather than reading the tables unordered, which could pair
+// unrelated rows (sq#1598). Here the source's max_rows_to_sort setting is below
+// the tables' row count.
+func TestDiff_Data_StableRead_ClickHouse_SortFails(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		th.ExecSQL(src, "INSERT INTO `"+tbl+"` SELECT number, toString(number) FROM numbers(1000)")
+	}
+
+	limited := withDSNParams(src, "@sq1598_sort_limit", "max_rows_to_sort=10")
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*limited)
+	err := tr.Exec("diff", "--data", limited.Handle+"."+left, limited.Handle+"."+right)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "in sorted order")
+}
+
+// TestDiff_Data_StableRead_ClickHouse_Note verifies the positional note that
+// ends a diff of two keyless ClickHouse tables that differ (sq#1598). If both
+// tables are sorted by every column, the same rows in a different order line
+// up, and the note leaves them out. If a column is left out of the sort, as v
+// is when its type differs between the tables, rows that differ only in that
+// column can come out in a different order, so the note includes them.
+func TestDiff_Data_StableRead_ClickHouse_Note(t *testing.T) {
+	const (
+		noteSorted = "rows sorted, then aligned by position, " +
+			"so an insert, a delete, or a changed value that moves a row shows as changes"
+		noteUnsorted = "rows aligned by position, " +
+			"so an insert, a delete, or the same rows in a different order show as changes"
+	)
+
+	testCases := []struct {
+		name string
+		// rightCols are the column definitions of the right table. The left
+		// table's are "id UInt32, v String".
+		rightCols        string
+		want, wantAbsent string
+	}{
+		{name: "sorted_by_every_column", rightCols: "id UInt32, v String", want: noteSorted, wantAbsent: noteUnsorted},
+		{
+			name:       "column_left_out",
+			rightCols:  "id UInt32, v Enum8('d' = 1, 'c' = 2, 'b' = 3, 'a' = 4)",
+			want:       noteUnsorted,
+			wantAbsent: noteSorted,
+		},
+	}
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, cols := range map[string]string{left: "id UInt32, v String", right: tc.rightCols} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = MergeTree ORDER BY tuple()")
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			}
+			// The same rows, in a different order, each insert its own part,
+			// and the right table has one more row.
+			for _, row := range []string{"(3,'c')", "(1,'a')", "(2,'b')"} {
+				th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
+			}
+			for _, row := range []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"} {
+				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+row)
+			}
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
+			got := tr.Out.String()
+			t.Log("diff output:\n" + got)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err))
+			require.Contains(t, got, "+4  d")
+			require.Contains(t, got, tc.want)
+			require.NotContains(t, got, tc.wantAbsent)
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse_TypesDiffer verifies that a data diff of
+// two keyless ClickHouse tables that hold the same rows reports no differences
+// when a column has a different type, or a different name, in each table
+// (sq#1598).
+//
+// In the enum cases, ClickHouse sorts the Enum8 column by its numbers, but
+// sorts the String column by its text, so the diff leaves the column out of
+// both orders. It orders by the other column, and then by each table's stored
+// order:
+//
+//   - In enum_ties and tied_rows, rows tie on that other column, and both
+//     tables store them in the same order. Ordered by the Enum8 column too,
+//     tied rows would come out in a different order in the two tables. Left
+//     to ClickHouse's sort, they also would: its sort of a String column
+//     doesn't keep tied rows in order, but its sort of a LowCardinality
+//     column does.
+//   - In enum_only_column, there's no other column, so both tables are read
+//     in their stored order alone. The left table stores each row in its own
+//     part, and the name of its tenth part sorts as text before that of its
+//     second.
+//   - In renamed_and_retyped, the column also has a different name in each
+//     table.
+//
+// In the nullable, low_cardinality, int_widths, date_widths,
+// datetime_precisions and decimal_precisions cases, both types sort the same
+// values in the same order, so the diff still orders by the column: the rows
+// tie on the other column, and would otherwise come back in each table's
+// stored order, which differs.
+//
+// In fixed_string_only_column, the diff doesn't know that the types sort
+// alike. A Log table has no stored order to read it in, and the diff has no
+// other column to order by, so it orders by the column.
+//
+// In swapped_names and the hidden_column cases, the columns to compare have
+// different names, and a column of one table has the name of a column of the
+// other that it isn't compared with. The diff compares the columns by
+// position, so it orders by them by position too.
+func TestDiff_Data_StableRead_ClickHouse_TypesDiffer(t *testing.T) {
+	const (
+		// reversedParts inserts each row on its own, as its own part, into
+		// the left table in the order of rows, and into the right table in
+		// the reverse order.
+		reversedParts = iota
+		// onePart inserts the rows into each table in one INSERT, so that
+		// both tables store them in the order of rows, in one part.
+		onePart
+		// partsAndOnePart inserts each row on its own, as its own part, into
+		// the left table, and all the rows in one INSERT into the right
+		// table, so that both tables store them in the order of rows.
+		partsAndOnePart
+	)
+
+	// tiedRows are 100 rows of a level and a status. Many rows share a level,
+	// and the statuses of those rows are in no particular order.
+	tiedRows := make([]string, 100)
+	for i := range tiedRows {
+		level := []string{"info", "warn", "error"}[(i*7+i/5)%3]
+		status := []string{"a", "b", "c"}[(i*i+i/3)%3]
+		tiedRows[i] = fmt.Sprintf("('%s', '%s')", level, status)
+	}
+
+	testCases := []struct {
+		name string
+		// left and right are the column definitions of the two tables.
+		left, right string
+		// engine is the ENGINE clause of both tables.
+		engine string
+		// rows are the rows of both tables.
+		rows []string
+		// insert is how the rows are inserted: reversedParts, onePart or
+		// partsAndOnePart.
+		insert int
+	}{
+		{
+			name:   "enum_no_sorting_key",
+			left:   "v Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:  "v String, id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 2)"},
+		},
+		{
+			name:   "enum_in_sorting_key",
+			left:   "v Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:  "v String, id UInt32",
+			engine: "MergeTree ORDER BY (v, id)",
+			rows:   []string{"('a', 1)", "('b', 2)"},
+		},
+		{
+			name:   "enum_ties",
+			left:   "id UInt32, v Enum8('b' = 1, 'a' = 2)",
+			right:  "id UInt32, v String",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"(1, 'a')", "(1, 'b')", "(2, 'a')", "(2, 'b')"},
+			insert: onePart,
+		},
+		{
+			name:   "tied_rows",
+			left:   "level LowCardinality(String), status Enum8('b' = 1, 'a' = 2, 'c' = 3)",
+			right:  "level Nullable(String), status Nullable(String)",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   tiedRows,
+			insert: onePart,
+		},
+		{
+			name:   "enum_only_column",
+			left:   "v Enum8('b' = 1, 'a' = 2, 'c' = 3)",
+			right:  "v String",
+			engine: "MergeTree ORDER BY tuple()",
+			rows: []string{
+				"('a')", "('b')", "('c')", "('c')", "('b')", "('a')",
+				"('b')", "('a')", "('c')", "('a')", "('c')", "('b')",
+			},
+			insert: partsAndOnePart,
+		},
+		{
+			name:   "renamed_and_retyped",
+			left:   "status Enum8('b' = 1, 'a' = 2), id UInt32",
+			right:  "state String, id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 1)", "('a', 2)", "('b', 2)"},
+			insert: onePart,
+		},
+		{
+			name:   "nullable",
+			left:   "v String, id UInt32",
+			right:  "v Nullable(String), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+		},
+		{
+			name:   "low_cardinality",
+			left:   "v String, id UInt32",
+			right:  "v LowCardinality(String), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('a', 1)", "('b', 1)", "('c', 1)"},
+		},
+		{
+			name:   "int_widths_in_sorting_key",
+			left:   "v String, id UInt32",
+			right:  "v String, id UInt64",
+			engine: "MergeTree ORDER BY id",
+			rows:   []string{"('x', 1)", "('x', 2)", "('x', 3)"},
+		},
+		{
+			name:   "date_widths",
+			left:   "v Date, id UInt32",
+			right:  "v Date32, id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('2024-01-01', 1)", "('2024-01-02', 1)", "('2024-01-03', 1)"},
+		},
+		{
+			name:   "datetime_precisions",
+			left:   "v DateTime('UTC'), id UInt32",
+			right:  "v DateTime64(3, 'UTC'), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows: []string{
+				"('2024-01-01 00:00:00', 1)", "('2024-01-01 00:00:01', 1)", "('2024-01-02 00:00:00', 1)",
+			},
+		},
+		{
+			name:   "decimal_precisions",
+			left:   "v Decimal(9, 2), id UInt32",
+			right:  "v Decimal(18, 4), id UInt32",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"(1.5, 1)", "(2.25, 1)", "(10, 1)"},
+		},
+		{
+			name:   "fixed_string_only_column",
+			left:   "v String",
+			right:  "v FixedString(1)",
+			engine: "Log",
+			rows:   []string{"('a')", "('b')", "('c')", "('d')", "('e')"},
+		},
+		{
+			name:   "swapped_names",
+			left:   "a String, b UInt8",
+			right:  "b String, a UInt8",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('x', 2)", "('y', 1)"},
+		},
+		{
+			// SELECT * returns neither ALIAS column.
+			name:   "hidden_column_shares_name",
+			left:   "a UInt8, id UInt8, b String ALIAS 'unused'",
+			right:  "b UInt8, id UInt8, a UInt16 ALIAS 0",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"(2, 1)", "(1, 2)"},
+		},
+		{
+			// The right table's hidden a is of a type that can't be ordered
+			// by.
+			name:   "hidden_unsortable_column_shares_name",
+			left:   "a String",
+			right:  "b String, a Variant(String, UInt8) ALIAS b",
+			engine: "MergeTree ORDER BY tuple()",
+			rows:   []string{"('e')", "('d')", "('c')", "('b')", "('a')"},
+		},
+	}
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, cols := range map[string]string{left: tc.left, right: tc.right} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` ("+cols+") ENGINE = "+tc.engine)
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+			}
+
+			allRows := strings.Join(tc.rows, ", ")
+			switch tc.insert {
+			case onePart:
+				th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+allRows)
+				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+allRows)
+			case partsAndOnePart:
+				for _, row := range tc.rows {
+					th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
+				}
+				th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+allRows)
+			case reversedParts:
+				for i, row := range tc.rows {
+					th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+row)
+					th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+tc.rows[len(tc.rows)-1-i])
+				}
+			}
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
+			require.NoError(t, err, "tables with the same rows must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse_MetadataFails verifies that a side of a
+// diff of keyless ClickHouse tables fails when its table's metadata, which
+// gives the order of its sorted read, can't be fetched, instead of reading the
+// table unordered, which could pair unrelated rows (sq#1598). The limited
+// source's max_query_size rejects the metadata query, but not a plain read. A
+// table with no rows, or one that doesn't exist, needs no order, so its diff
+// goes on. Each case runs with the default --stop, and with --stop 0, which
+// reads all the data.
+func TestDiff_Data_StableRead_ClickHouse_MetadataFails(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	empty1 := stringz.UniqTableName("sq1598_empty1")
+	empty2 := stringz.UniqTableName("sq1598_empty2")
+	missing := stringz.UniqTableName("sq1598_missing")
+	for _, tbl := range []string{left, right, empty1, empty2} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	}
+	// The same rows, each insert its own part, in the opposite order.
+	rows := []string{"(1,'a')", "(2,'b')", "(3,'c')", "(4,'d')"}
+	for i := range rows {
+		th.ExecSQL(src, "INSERT INTO `"+left+"` VALUES "+rows[i])
+		th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES "+rows[len(rows)-1-i])
+	}
+
+	// Reading the failing view fails before its first row.
+	failing := stringz.UniqTableName("sq1598_failing")
+	th.ExecSQL(src, "CREATE VIEW `"+failing+"` AS SELECT id, v, "+
+		"throwIf(id > 0, 'sq1598 read fails') AS t FROM `"+left+"`")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP VIEW IF EXISTS `"+failing+"`") })
+
+	limited := withDSNParams(src, "@sq1598_query_size", "max_query_size=100")
+
+	// The skipping source also skips the first row of every query's result,
+	// so that a table with one row reads as having none, if the side's
+	// check for rows doesn't run the side's read itself.
+	skipping := limited.Clone()
+	skipping.Handle = "@sq1598_offset"
+	skipping.Location += "&offset=1"
+
+	testCases := []struct {
+		name        string
+		left, right string
+		// wantErr is in the error, or empty if the diff must not fail.
+		wantErr string
+		// wantErrToo is also in the error, if not empty.
+		wantErrToo string
+		// wantExit is the exit code if the diff doesn't fail with an error.
+		wantExit int
+		// wantOut is in the output.
+		wantOut string
+	}{
+		{
+			// Both sides fail at once, so the error can name either one.
+			name:    "both_fail",
+			left:    limited.Handle + "." + left,
+			right:   limited.Handle + "." + right,
+			wantErr: " in sorted order: fetch table metadata",
+		},
+		{
+			// The error names the side whose metadata couldn't be fetched.
+			name:    "right_fails",
+			left:    src.Handle + "." + left,
+			right:   limited.Handle + "." + right,
+			wantErr: "read " + limited.Handle + "." + right + " in sorted order: fetch table metadata",
+		},
+		{
+			// The plain read of each table returns three of its four rows.
+			name:    "offset_setting",
+			left:    skipping.Handle + "." + left,
+			right:   skipping.Handle + "." + right,
+			wantErr: " in sorted order: fetch table metadata",
+		},
+		{
+			// The error of a read that fails before its first row comes
+			// with the metadata error, which names the side.
+			name:       "read_fails",
+			left:       limited.Handle + "." + failing,
+			right:      src.Handle + "." + right,
+			wantErr:    "read " + limited.Handle + "." + failing + " in sorted order: fetch table metadata",
+			wantErrToo: "sq1598 read fails",
+		},
+		{
+			name:  "no_rows",
+			left:  limited.Handle + "." + empty1,
+			right: limited.Handle + "." + empty2,
+		},
+		{
+			// A missing table has no metadata, and needs no order, and the
+			// other side is still sorted: its rows are stored in descending
+			// order, one part each. The default --stop shows only the first
+			// three.
+			name:     "missing_table",
+			left:     src.Handle + "." + right,
+			right:    src.Handle + "." + missing,
+			wantExit: 1,
+			wantOut:  "-1  a\n-2  b\n-3  c\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		for _, stopArgs := range [][]string{nil, {"--stop", "0"}} {
+			name := tc.name + "/stop_default"
+			if stopArgs != nil {
+				name = tc.name + "/stop_0"
+			}
+			t.Run(name, func(t *testing.T) {
+				tr := testrun.New(th.Context, t, nil).Hush().Add(*src, *limited, *skipping)
+				args := append(append([]string{"diff", "--data"}, stopArgs...), tc.left, tc.right)
+				err := tr.Exec(args...)
+				got := tr.Out.String()
+				t.Log("diff output:\n" + got)
+
+				switch {
+				case tc.wantErr != "":
+					require.Error(t, err)
+					require.Equal(t, 2, errz.ExitCode(err))
+					require.ErrorContains(t, err, tc.wantErr)
+					require.ErrorContains(t, err, tc.wantErrToo)
+				case tc.wantExit == 0:
+					require.NoError(t, err)
+				default:
+					require.Error(t, err)
+					require.Equal(t, tc.wantExit, errz.ExitCode(err))
+				}
+				require.Contains(t, got, tc.wantOut)
+			})
+		}
+	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse_Materialized verifies that the stable
+// read of two keyless ClickHouse tables with a MATERIALIZED column pairs the
+// same rows (sq#1598). SELECT * doesn't return such a column by default, so the
+// diff doesn't compare it, unless the source sets
+// asterisk_include_materialized_columns. The same goes for an ALIAS column and
+// asterisk_include_alias_columns.
+func TestDiff_Data_StableRead_ClickHouse_Materialized(t *testing.T) {
+	testCases := []struct {
+		name string
+		// cols are more column definitions, after id UInt32 and m UInt32
+		// MATERIALIZED id.
+		cols string
+		// orderBy is the ORDER BY clause of both tables.
+		orderBy string
+		// left and right are the (id, m) rows inserted into each table, with
+		// m set explicitly.
+		left, right string
+		// dsnParams are appended to the source location.
+		dsnParams string
+	}{
+		{
+			// m is in the sorting key, but isn't compared, and the two tables
+			// hold different m values for the same id. Ordered by m first, the
+			// two sides would come back in a different order.
+			name:    "sorting_key",
+			orderBy: "m",
+			left:    "(1, 1), (2, 2)",
+			right:   "(1, 2), (2, 1)",
+		},
+		{
+			// The source setting makes SELECT * return m, so the diff compares
+			// it, and the read must order by it too: the rows tie on id.
+			name:      "asterisk_include_materialized_columns",
+			orderBy:   "tuple()",
+			left:      "(1, 2), (1, 1)",
+			right:     "(1, 1), (1, 2)",
+			dsnParams: "asterisk_include_materialized_columns=1",
+		},
+		{
+			// The source setting makes SELECT * return a, computed from m,
+			// which it doesn't return. The two tables hold different m values
+			// for the same (id, a) rows, so the read must order by a, before
+			// m: ordered by m first, the rows would come back in a different
+			// order on each side.
+			name:      "asterisk_include_alias_columns",
+			cols:      ", a UInt32 ALIAS m % 2",
+			orderBy:   "tuple()",
+			left:      "(1, 2), (1, 3)",
+			right:     "(1, 2), (1, 1)",
+			dsnParams: "asterisk_include_alias_columns=1",
+		},
+	}
+
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			for tbl, rows := range map[string]string{left: tc.left, right: tc.right} {
+				th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, m UInt32 MATERIALIZED id"+tc.cols+")"+
+					" ENGINE = MergeTree ORDER BY "+tc.orderBy)
+				t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+				th.ExecSQL(src, "INSERT INTO `"+tbl+"` (id, m) SETTINGS insert_allow_materialized_columns = 1"+
+					" VALUES "+rows)
+			}
+
+			diffSrc := src
+			if tc.dsnParams != "" {
+				diffSrc = withDSNParams(src, "@sq1598_dsn_params", tc.dsnParams)
+			}
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*diffSrc)
+			err := tr.Exec("diff", "--data", "--stop", "0", diffSrc.Handle+"."+left, diffSrc.Handle+"."+right)
+			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
+// withDSNParams returns a copy of src, with the handle handle, whose location
+// also has the query parameters params, such as "max_rows_to_sort=10".
+func withDSNParams(src *source.Source, handle, params string) *source.Source {
+	src = src.Clone()
+	src.Handle = handle
+	sep := "?"
+	if strings.Contains(src.Location, "?") {
+		sep = "&"
+	}
+	src.Location += sep + params
+	return src
+}
+
+// TestDiff_Data_StableRead_ClickHouse_ResultColumnOrder verifies that the
+// stable reads of two keyless ClickHouse tables are ordered by the columns
+// that each read returns, in the order it returns them, which isn't always
+// the order in which the table declares them (sq#1598). With
+// asterisk_include_alias_columns set on the source, SELECT * returns an ALIAS
+// column after the table's ordinary columns, wherever the table declares it.
+// The left table declares its ALIAS column a first, but its read returns
+// (b, a), as the right table's does. So the diff compares each table's b with
+// the other's, and both reads must be ordered by b, then a. Ordered by its
+// first declared column, a, the left table's rows would come back in the
+// opposite order from the right table's.
+func TestDiff_Data_StableRead_ClickHouse_ResultColumnOrder(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	diffSrc := withDSNParams(src, "@sq1598_dsn_params", "asterisk_include_alias_columns=1")
+
+	// Each case is the ORDER BY clause of both tables.
+	for _, orderBy := range []string{"b", "tuple()"} {
+		t.Run(orderBy, func(t *testing.T) {
+			left := stringz.UniqTableName("sq1598_left")
+			right := stringz.UniqTableName("sq1598_right")
+			th.ExecSQL(src, "CREATE TABLE `"+left+"` (a UInt8 ALIAS 3 - b, b UInt8)"+
+				" ENGINE = MergeTree ORDER BY "+orderBy)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+			th.ExecSQL(src, "CREATE TABLE `"+right+"` (b UInt8, a UInt8)"+
+				" ENGINE = MergeTree ORDER BY "+orderBy)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+			th.ExecSQL(src, "INSERT INTO `"+left+"` (b) VALUES (1), (2)")
+			th.ExecSQL(src, "INSERT INTO `"+right+"` VALUES (1, 2), (2, 1)")
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*diffSrc)
+			err := tr.Exec("diff", "--data", "--stop", "0", diffSrc.Handle+"."+left, diffSrc.Handle+"."+right)
+			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_ClickHouse_ResultColumnsFail verifies that a data
+// diff fails, naming the side, if it can't get the columns that the sorted
+// read of a ClickHouse table returns, which give the read its order, instead
+// of reading the table unordered (sq#1598). The view has metadata, but can't
+// be read, even for no rows: the column v of its underlying table was dropped
+// after the view was created.
+func TestDiff_Data_StableRead_ClickHouse_ResultColumnsFail(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	base := stringz.UniqTableName("sq1598_base")
+	broken := stringz.UniqTableName("sq1598_broken")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{base, right} {
+		th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, v String) ENGINE = MergeTree ORDER BY tuple()")
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		th.ExecSQL(src, "INSERT INTO `"+tbl+"` VALUES (1, 'a'), (2, 'b')")
+	}
+	th.ExecSQL(src, "CREATE VIEW `"+broken+"` AS SELECT id, v FROM `"+base+"`")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP VIEW IF EXISTS `"+broken+"`") })
+	th.ExecSQL(src, "ALTER TABLE `"+base+"` DROP COLUMN v")
+
+	for _, stopArgs := range [][]string{nil, {"--stop", "0"}} {
+		name := "stop_default"
+		if stopArgs != nil {
+			name = "stop_0"
+		}
+		t.Run(name, func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			args := append(append([]string{"diff", "--data"}, stopArgs...),
+				src.Handle+"."+broken, src.Handle+"."+right)
+			err := tr.Exec(args...)
+			require.Error(t, err)
+			require.Equal(t, 2, errz.ExitCode(err))
+			require.ErrorContains(t, err, "read "+src.Handle+"."+broken+" in sorted order: get result columns")
+			// ClickHouse's own error says what failed: UNKNOWN_IDENTIFIER.
+			require.ErrorContains(t, err, "code: 47")
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_Postgres verifies that a data diff of two identical
+// keyless Postgres tables reports no differences after an earlier scan of the
+// left table stopped partway (sq#1598). With synchronize_seqscans on (the
+// default), a scan of a table larger than a quarter of shared_buffers can start
+// where the earlier scan stopped, so the diff must read with the setting off.
+func TestDiff_Data_StableRead_Postgres(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+
+	th.ExecSQL(src, `CREATE TABLE "`+left+`" AS
+SELECT g AS id, repeat('x', 100) || g AS v FROM generate_series(1, 400000) g`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(left)) })
+	th.ExecSQL(src, `CREATE TABLE "`+right+`" AS SELECT * FROM "`+left+`"`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(right)) })
+
+	// The table must exceed the synchronized scan threshold.
+	var tblBytes, thresholdBytes int64
+	require.NoError(t, th.OpenDB(src).QueryRowContext(th.Context, `SELECT pg_relation_size($1),
+(SELECT setting::bigint FROM pg_settings WHERE name = 'shared_buffers') * 8192 / 4`, left).
+		Scan(&tblBytes, &thresholdBytes))
+	if tblBytes <= thresholdBytes {
+		t.Skipf("table size %d bytes doesn't exceed the synchronized scan threshold of %d bytes",
+			tblBytes, thresholdBytes)
+	}
+
+	// Stop a scan of the left table partway. A later scan of the table with
+	// synchronize_seqscans on starts near where this one stopped.
+	th.ExecSQL(src, `SELECT * FROM "`+left+`" LIMIT 50000`)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
+	require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+}
+
+// TestDiff_Data_StableRead_Postgres_LockingView verifies that the stable read
+// of a Postgres view that locks rows (SELECT ... FOR SHARE) succeeds. The read
+// runs in a transaction, which must not be read-only: Postgres rejects a
+// row lock in a read-only transaction (sq#1598).
+func TestDiff_Data_StableRead_Postgres_LockingView(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	tbl := stringz.UniqTableName("sq1598_tbl")
+	view := stringz.UniqTableName("sq1598_view")
+
+	th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	th.ExecSQL(src, `INSERT INTO "`+tbl+`" VALUES (1,'a'),(2,'b')`)
+	th.ExecSQL(src, `CREATE VIEW "`+view+`" AS SELECT * FROM "`+tbl+`" FOR SHARE`)
+	t.Cleanup(func() { th.ExecSQL(src, `DROP VIEW IF EXISTS "`+view+`"`) })
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", src.Handle+"."+view, src.Handle+"."+view)
+	require.NoError(t, err, "got:\n%s", tr.Out.String())
+}
+
+// TestDiff_Data_StableRead_Postgres_Note verifies that a diff of two keyless
+// Postgres tables that differ ends with the positional note that includes the
+// same rows in a different order: a Postgres read is stable, but not sorted,
+// so those rows don't line up (sq#1598).
+func TestDiff_Data_StableRead_Postgres_Note(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Pg)
+	left := stringz.UniqTableName("sq1598_left")
+	right := stringz.UniqTableName("sq1598_right")
+	for _, tbl := range []string{left, right} {
+		th.ExecSQL(src, `CREATE TABLE "`+tbl+`" (id integer, v text)`)
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+	}
+	th.ExecSQL(src, `INSERT INTO "`+left+`" VALUES (1,'a'),(2,'b'),(3,'c')`)
+	th.ExecSQL(src, `INSERT INTO "`+right+`" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d')`)
+
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	err := tr.Exec("diff", "--data", src.Handle+"."+left, src.Handle+"."+right)
+	got := tr.Out.String()
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Contains(t, got, "+4  d")
+	require.Contains(t, got, "or the same rows in a different order show as changes")
 }
 
 // TestDiff_Data_StopTrailer verifies that the --stop trailer appears only when
