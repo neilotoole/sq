@@ -1,11 +1,15 @@
 package postgres_test
 
 import (
+	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/postgres"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -550,7 +554,8 @@ func TestPostgres_Matview(t *testing.T) {
 	ix := stringz.UniqTableName("mv_idx")
 
 	_, err := db.ExecContext(th.Context,
-		`CREATE TABLE `+tbl+` (id INT, label TEXT)`)
+		`CREATE TABLE `+tbl+` (id INT, label TEXT, code VARCHAR(16), rating public.mpaa_rating,
+			year public.year)`)
 	require.NoError(t, err)
 
 	_, err = db.ExecContext(th.Context,
@@ -558,7 +563,7 @@ func TestPostgres_Matview(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = db.ExecContext(th.Context,
-		`CREATE MATERIALIZED VIEW `+mv+` AS SELECT id, label FROM `+tbl+` WHERE id > 0`)
+		`CREATE MATERIALIZED VIEW `+mv+` AS SELECT id, label, code, rating, year FROM `+tbl+` WHERE id > 0`)
 	require.NoError(t, err)
 
 	_, err = db.ExecContext(th.Context,
@@ -585,6 +590,7 @@ func TestPostgres_Matview(t *testing.T) {
 	require.NotNil(t, pgIndexByName(mvMd.Indexes, ix),
 		"index %q should appear in matview indexes", ix)
 	require.Equal(t, int64(3), mvMd.RowCount, "RowCount should match inserted rows")
+	requirePgMatviewTypeFields(t, mvMd)
 
 	// Source-wide path.
 	srcMd, err := th.Open(src).SourceMetadata(th.Context, false)
@@ -602,4 +608,145 @@ func TestPostgres_Matview(t *testing.T) {
 	require.NotEmpty(t, mvFromSrc.Columns, "matview columns must be populated in source-wide path")
 	require.NotNil(t, pgIndexByName(mvFromSrc.Indexes, ix),
 		"index %q should be attached in source-wide path", ix)
+	requirePgMatviewTypeFields(t, mvFromSrc)
+}
+
+// requirePgMatviewTypeFields checks the type fields of the columns of
+// TestPostgres_Matview's matview, which come from pg_attribute rather than
+// information_schema, but follow the same rules (#1365).
+func requirePgMatviewTypeFields(t *testing.T, mv *metadata.Table) {
+	t.Helper()
+	l := int64(16)
+	want := map[string]metadata.Column{
+		"id":    {BaseType: "integer", ColumnType: "integer", Kind: kind.Int},
+		"label": {BaseType: "text", ColumnType: "text", Kind: kind.Text},
+		"code": {
+			BaseType: "character varying", ColumnType: "character varying(16)",
+			TypeParams: &sqlz.TypeParams{Length: &l}, Kind: kind.Text,
+		},
+		"rating": {BaseType: "mpaa_rating", TypeSchema: "public", ColumnType: "public.mpaa_rating", Kind: kind.Unknown},
+		"year": {
+			BaseType: "year", TypeSchema: "public", ColumnType: "public.year",
+			UnderlyingType: &sqlz.TypeInfo{BaseType: "integer", ColumnType: "integer"}, Kind: kind.Int,
+		},
+	}
+	require.Len(t, mv.Columns, len(want))
+	for _, col := range mv.Columns {
+		w, ok := want[col.Name]
+		require.True(t, ok, col.Name)
+		require.Equal(t, w.BaseType, col.BaseType, col.Name)
+		require.Equal(t, w.TypeSchema, col.TypeSchema, col.Name)
+		require.Equal(t, w.ColumnType, col.ColumnType, col.Name)
+		require.Equal(t, w.TypeParams, col.TypeParams, col.Name)
+		require.Equal(t, w.UnderlyingType, col.UnderlyingType, col.Name)
+		require.Equal(t, w.Kind, col.Kind, col.Name)
+	}
+}
+
+// TestPostgres_EmptySearchPath_Restored checks that the settings the column
+// queries run with (an empty search_path, and pg_dump's date and interval
+// styles) stay in their transaction: the session's settings are the same
+// afterward, whether the transaction commits, rolls back or panics. It runs
+// on one connection, so the check is on the same session, which uses
+// nondefault date and interval styles.
+func TestPostgres_EmptySearchPath_Restored(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	db := th.OpenDB(th.Source(sakila.Pg))
+	conn, err := db.Conn(th.Context)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		// Close waits for an open transaction, which a failed check below can
+		// leave, so don't let it hang the test run. The session's styles
+		// needn't be reset: the pool is this test's, and closes with it.
+		done := make(chan struct{})
+		go func() {
+			_ = conn.Close()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("closing the connection blocked: a transaction is still open")
+		}
+	})
+	_, err = conn.ExecContext(th.Context, "SET DateStyle = 'German'; SET IntervalStyle = 'sql_standard'")
+	require.NoError(t, err)
+
+	// settings returns the session's search_path, DateStyle, IntervalStyle
+	// and application_name. The callbacks that fail set application_name
+	// with a plain SET, which a commit keeps and a rollback undoes.
+	settings := func(q sqlz.Queryer) ([4]string, error) {
+		var s [4]string
+		err := q.QueryRowContext(th.Context, "SELECT current_setting('search_path'), "+
+			"current_setting('DateStyle'), current_setting('IntervalStyle'), "+
+			"current_setting('application_name')").Scan(&s[0], &s[1], &s[2], &s[3])
+		return s, err
+	}
+	const setAppName = "SET application_name = 'sq_test_in_tx'"
+	searchPath := func(q sqlz.Queryer) (string, error) {
+		s, err := settings(q)
+		return s[0], err
+	}
+	before, err := settings(conn)
+	require.NoError(t, err)
+	require.NotEmpty(t, before[0])
+	require.Equal(t, [4]string{before[0], "German, DMY", "sql_standard", before[3]}, before)
+	require.NotEqual(t, "sq_test_in_tx", before[3])
+
+	// The values are read in the transaction, and checked after it ends: a
+	// failed require in it would leave the transaction open.
+	var inTx, enum, builtin, date, interval string
+	err = postgres.WithEmptySearchPath(th.Context, conn, func(tx *sql.Tx) error {
+		var err error
+		if inTx, err = searchPath(tx); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(th.Context,
+			"SELECT format_type('public.mpaa_rating'::regtype, -1), format_type('int4'::regtype, -1), "+
+				"'2024-02-07'::date::text, '7.123 seconds'::interval::text").
+			Scan(&enum, &builtin, &date, &interval)
+	})
+	require.NoError(t, err)
+	require.Empty(t, inTx)
+	// A type outside pg_catalog is schema-qualified, and a built-in type
+	// isn't.
+	require.Equal(t, "public.mpaa_rating", enum)
+	require.Equal(t, "integer", builtin)
+	// Dates and intervals print in pg_dump's styles, not the session's.
+	require.Equal(t, "2024-02-07", date)
+	require.Equal(t, "00:00:07.123", interval)
+	after, err := settings(conn)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+
+	wantErr := errz.New("fail inside the transaction")
+	err = postgres.WithEmptySearchPath(th.Context, conn, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(th.Context, setAppName); err != nil {
+			return err
+		}
+		return wantErr
+	})
+	require.ErrorIs(t, err, wantErr)
+	after, err = settings(conn)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+
+	// A panic in fn rolls the transaction back too. If the transaction were
+	// left open, the next query would run in it and see its settings; if it
+	// were committed, application_name would keep its new value.
+	func() {
+		defer func() { require.Equal(t, "panic inside the transaction", recover()) }()
+		_ = postgres.WithEmptySearchPath(th.Context, conn, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(th.Context, setAppName); err != nil {
+				return err
+			}
+			panic("panic inside the transaction")
+		})
+	}()
+	after, err = settings(conn)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 }

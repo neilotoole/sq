@@ -26,23 +26,27 @@ tables:
   - name: actor_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('actor_actor_id_seq'::regclass)
+    default_value: nextval('public.actor_actor_id_seq'::regclass)
   - name: first_name
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   - name: last_name
     position: 3
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   - name: last_update
@@ -96,22 +100,26 @@ tables:
   - name: actor_id
     position: 1
     primary_key: false
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: true
   - name: first_name
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: true
   - name: last_name
     position: 3
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: true
   - name: film_info
@@ -131,51 +139,61 @@ tables:
   - name: address_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('address_address_id_seq'::regclass)
+    default_value: nextval('public.address_address_id_seq'::regclass)
   - name: address
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: false
   - name: address2
     position: 3
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: district
     position: 4
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(20)
+    type_params:
+      length: 20
     kind: text
     nullable: false
   - name: city_id
     position: 5
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: postal_code
     position: 6
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(10)
+    type_params:
+      length: 10
     kind: text
     nullable: true
   - name: phone
     position: 7
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(20)
+    type_params:
+      length: 20
     kind: text
     nullable: false
   - name: last_update
@@ -257,16 +275,18 @@ tables:
   - name: category_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('category_category_id_seq'::regclass)
+    default_value: nextval('public.category_category_id_seq'::regclass)
   - name: name
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(25)
+    type_params:
+      length: 25
     kind: text
     nullable: false
   - name: last_update
@@ -314,22 +334,24 @@ tables:
   - name: city_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('city_city_id_seq'::regclass)
+    default_value: nextval('public.city_city_id_seq'::regclass)
   - name: city
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: false
   - name: country_id
     position: 3
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -394,16 +416,18 @@ tables:
   - name: country_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('country_country_id_seq'::regclass)
+    default_value: nextval('public.country_country_id_seq'::regclass)
   - name: country
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: false
   - name: last_update
@@ -451,50 +475,56 @@ tables:
   - name: customer_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('customer_customer_id_seq'::regclass)
+    default_value: nextval('public.customer_customer_id_seq'::regclass)
   - name: store_id
     position: 2
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: first_name
     position: 3
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   - name: last_name
     position: 4
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   - name: email
     position: 5
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: address_id
     position: 6
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: active
     position: 7
     primary_key: false
-    base_type: bool
+    base_type: boolean
     column_type: boolean
     kind: bool
     nullable: false
@@ -620,7 +650,7 @@ tables:
   - name: id
     position: 1
     primary_key: false
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: true
@@ -634,36 +664,46 @@ tables:
   - name: address
     position: 3
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: zip code
     position: 4
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(10)
+    type_params:
+      length: 10
     kind: text
     nullable: true
   - name: phone
     position: 5
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(20)
+    type_params:
+      length: 20
     kind: text
     nullable: true
   - name: city
     position: 6
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: country
     position: 7
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: notes
@@ -676,7 +716,7 @@ tables:
   - name: sid
     position: 9
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: true
@@ -690,16 +730,18 @@ tables:
   - name: film_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('film_film_id_seq'::regclass)
+    default_value: nextval('public.film_film_id_seq'::regclass)
   - name: title
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(255)
+    type_params:
+      length: 255
     kind: text
     nullable: false
   - name: description
@@ -712,28 +754,32 @@ tables:
   - name: release_year
     position: 4
     primary_key: false
-    base_type: int4
-    column_type: integer
+    base_type: year
+    type_schema: public
+    column_type: public.year
+    underlying_type:
+      base_type: integer
+      column_type: integer
     kind: int
     nullable: true
   - name: language_id
     position: 5
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: original_language_id
     position: 6
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: true
   - name: rental_duration
     position: 7
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -742,14 +788,17 @@ tables:
     position: 8
     primary_key: false
     base_type: numeric
-    column_type: numeric
+    column_type: numeric(4,2)
+    type_params:
+      precision: 4
+      scale: 2
     kind: decimal
     nullable: false
     default_value: "4.99"
   - name: length
     position: 9
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: true
@@ -757,7 +806,10 @@ tables:
     position: 10
     primary_key: false
     base_type: numeric
-    column_type: numeric
+    column_type: numeric(5,2)
+    type_params:
+      precision: 5
+      scale: 2
     kind: decimal
     nullable: false
     default_value: "19.99"
@@ -765,15 +817,16 @@ tables:
     position: 11
     primary_key: false
     base_type: mpaa_rating
-    column_type: USER-DEFINED
+    type_schema: public
+    column_type: public.mpaa_rating
     kind: unknown
     nullable: true
-    default_value: "'G'::mpaa_rating"
+    default_value: "'G'::public.mpaa_rating"
   - name: special_features
     position: 12
     primary_key: false
     base_type: _text
-    column_type: ARRAY
+    column_type: text[]
     kind: unknown
     nullable: true
   - name: last_update
@@ -897,14 +950,14 @@ tables:
   - name: actor_id
     position: 1
     primary_key: true
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: film_id
     position: 2
     primary_key: true
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -969,14 +1022,14 @@ tables:
   - name: film_id
     position: 1
     primary_key: true
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: category_id
     position: 2
     primary_key: true
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -1055,15 +1108,17 @@ tables:
   - name: fid
     position: 1
     primary_key: false
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: true
   - name: title
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(255)
+    type_params:
+      length: 255
     kind: text
     nullable: true
   - name: description
@@ -1076,21 +1131,26 @@ tables:
   - name: category
     position: 4
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(25)
+    type_params:
+      length: 25
     kind: text
     nullable: true
   - name: price
     position: 5
     primary_key: false
     base_type: numeric
-    column_type: numeric
+    column_type: numeric(4,2)
+    type_params:
+      precision: 4
+      scale: 2
     kind: decimal
     nullable: true
   - name: length
     position: 6
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: true
@@ -1098,7 +1158,8 @@ tables:
     position: 7
     primary_key: false
     base_type: mpaa_rating
-    column_type: USER-DEFINED
+    type_schema: public
+    column_type: public.mpaa_rating
     kind: unknown
     nullable: true
   - name: actors
@@ -1118,15 +1179,17 @@ tables:
   - name: film_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
   - name: title
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(255)
+    type_params:
+      length: 255
     kind: text
     nullable: false
   - name: description
@@ -1154,22 +1217,22 @@ tables:
   - name: inventory_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('inventory_inventory_id_seq'::regclass)
+    default_value: nextval('public.inventory_inventory_id_seq'::regclass)
   - name: film_id
     position: 2
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: store_id
     position: 3
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -1250,16 +1313,18 @@ tables:
   - name: language_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('language_language_id_seq'::regclass)
+    default_value: nextval('public.language_language_id_seq'::regclass)
   - name: name
     position: 2
     primary_key: false
-    base_type: bpchar
-    column_type: character
+    base_type: character
+    column_type: character(20)
+    type_params:
+      length: 20
     kind: text
     nullable: false
   - name: last_update
@@ -1330,15 +1395,17 @@ tables:
   - name: fid
     position: 1
     primary_key: false
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: true
   - name: title
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(255)
+    type_params:
+      length: 255
     kind: text
     nullable: true
   - name: description
@@ -1351,21 +1418,26 @@ tables:
   - name: category
     position: 4
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(25)
+    type_params:
+      length: 25
     kind: text
     nullable: true
   - name: price
     position: 5
     primary_key: false
     base_type: numeric
-    column_type: numeric
+    column_type: numeric(4,2)
+    type_params:
+      precision: 4
+      scale: 2
     kind: decimal
     nullable: true
   - name: length
     position: 6
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: true
@@ -1373,7 +1445,8 @@ tables:
     position: 7
     primary_key: false
     base_type: mpaa_rating
-    column_type: USER-DEFINED
+    type_schema: public
+    column_type: public.mpaa_rating
     kind: unknown
     nullable: true
   - name: actors
@@ -1393,29 +1466,29 @@ tables:
   - name: payment_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('payment_payment_id_seq'::regclass)
+    default_value: nextval('public.payment_payment_id_seq'::regclass)
   - name: customer_id
     position: 2
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: staff_id
     position: 3
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: rental_id
     position: 4
     primary_key: false
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: true
@@ -1423,7 +1496,10 @@ tables:
     position: 5
     primary_key: false
     base_type: numeric
-    column_type: numeric
+    column_type: numeric(5,2)
+    type_params:
+      precision: 5
+      scale: 2
     kind: decimal
     nullable: false
   - name: payment_date
@@ -1521,11 +1597,11 @@ tables:
   - name: rental_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('rental_rental_id_seq'::regclass)
+    default_value: nextval('public.rental_rental_id_seq'::regclass)
   - name: rental_date
     position: 2
     primary_key: false
@@ -1536,14 +1612,14 @@ tables:
   - name: inventory_id
     position: 3
     primary_key: false
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
   - name: customer_id
     position: 4
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -1557,7 +1633,7 @@ tables:
   - name: staff_id
     position: 6
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -1677,8 +1753,10 @@ tables:
   - name: category
     position: 1
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(25)
+    type_params:
+      length: 25
     kind: text
     nullable: true
   - name: total_sales
@@ -1739,29 +1817,33 @@ tables:
   - name: staff_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('staff_staff_id_seq'::regclass)
+    default_value: nextval('public.staff_staff_id_seq'::regclass)
   - name: first_name
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   - name: last_name
     position: 3
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   - name: address_id
     position: 4
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
@@ -1775,21 +1857,23 @@ tables:
   - name: email
     position: 6
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: store_id
     position: 7
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: active
     position: 8
     primary_key: false
-    base_type: bool
+    base_type: boolean
     column_type: boolean
     kind: bool
     nullable: false
@@ -1797,15 +1881,19 @@ tables:
   - name: username
     position: 9
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(16)
+    type_params:
+      length: 16
     kind: text
     nullable: false
   - name: password
     position: 10
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(40)
+    type_params:
+      length: 40
     kind: text
     nullable: true
   - name: last_update
@@ -1914,7 +2002,7 @@ tables:
   - name: id
     position: 1
     primary_key: false
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: true
@@ -1928,42 +2016,52 @@ tables:
   - name: address
     position: 3
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: zip code
     position: 4
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(10)
+    type_params:
+      length: 10
     kind: text
     nullable: true
   - name: phone
     position: 5
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(20)
+    type_params:
+      length: 20
     kind: text
     nullable: true
   - name: city
     position: 6
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: country
     position: 7
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(50)
+    type_params:
+      length: 50
     kind: text
     nullable: true
   - name: sid
     position: 8
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: true
@@ -1977,22 +2075,22 @@ tables:
   - name: store_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('store_store_id_seq'::regclass)
+    default_value: nextval('public.store_store_id_seq'::regclass)
   - name: manager_staff_id
     position: 2
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
   - name: address_id
     position: 3
     primary_key: false
-    base_type: int2
+    base_type: smallint
     column_type: smallint
     kind: int
     nullable: false
