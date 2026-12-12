@@ -484,6 +484,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   are now read as text like other arrays. A crash while reading or converting a row from any
   database now fails the query with an error instead. This covers a few ClickHouse types, such as
   `Map(String, Int128)`, that crash the ClickHouse Go driver itself ([#1750]).
+- [#1785]: In [`--html`](https://sq.io/docs/output#html) and
+  [`--markdown`](https://sq.io/docs/output#markdown) output, a NULL value showed the value of the
+  cell to its left in the same row, so a row `('x', NULL, 7, NULL)` printed as `x | x | 7 | 7`. A
+  NULL value is now an empty cell, as in CSV output.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2395,6 +2399,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
+[#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
