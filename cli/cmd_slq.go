@@ -82,7 +82,9 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		qs = newQuerySources(a)
+		if qs, err = newQuerySources(a); err != nil {
+			return err
+		}
 	}
 
 	// Read-only intent is passed explicitly: the SLQ pipeline opens via
@@ -171,8 +173,8 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 
 	// Check the query before running it, so that a syntax error or an
 	// unknown handle fails before the query opens any source. With
-	// --src.schema, determineSources has already opened the active source
-	// read-only, to check the schema.
+	// --src.schema, determineSources has already opened the source the flag
+	// applies to read-only, to check the schema.
 	if err = libsq.CheckSLQ(ctx, qc, slq); err != nil {
 		return err
 	}
@@ -430,7 +432,7 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 
 	cmd.Flags().String(flag.ActiveSchema, "", flag.ActiveSchemaUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ActiveSchema,
-		activeSchemaCompleter{getActiveSourceViaFlag}.complete))
+		activeSchemaCompleter{getSchemaTargetViaQuery}.complete))
 
 	// The driver flag can be used if data is piped to sq over stdin
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)

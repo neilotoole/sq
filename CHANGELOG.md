@@ -168,8 +168,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   configured active source, or failed if there was none. And when a query doesn't read the active
   source, as in `sq --src.schema=acme '@other.orders'`, the flag now applies to the source the
   query names. Before, it applied to the active source, and the query silently read the other
-  source's default schema. If the query names more than one source, the flag is rejected as
-  ambiguous.
+  source's default schema. If such a query reads more than one source, the flag is rejected
+  as ambiguous.
 - [#1568]: `sq diff`, without `--data`, failed with an error on DuckDB, SQL Server, ClickHouse and
   Oracle when a table existed in only one source, both for a table diff, such as
   `sq diff @a.actor @b.actor`, and for a diff of two sources, such as `sq diff @a @b`. The table is

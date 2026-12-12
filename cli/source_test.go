@@ -262,12 +262,27 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			wantErr: duckNope,
 		},
 		{
-			name:   "ambiguous",
-			active: sakila.CSVActor,
-			query:  sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
-			schema: "main",
-			wantErr: "--src.schema is ambiguous: the query reads " + sakila.Duck + " and " + sakila.SL3 +
-				", and not the active source",
+			// @active is named, but the query reads only the table's source.
+			name:    "active_handle_unused",
+			active:  sakila.SL3,
+			query:   "@active | " + sakila.Duck + ".actor",
+			schema:  "nope",
+			wantErr: duckNope,
+		},
+		{
+			name:    "ambiguous",
+			active:  sakila.CSVActor,
+			query:   sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
+			schema:  "main",
+			wantErr: "--src.schema is ambiguous: the query reads " + sakila.Duck + " and " + sakila.SL3,
+		},
+		{
+			// An unknown source is reported as such, not as an ambiguity.
+			name:    "unknown_source",
+			active:  sakila.CSVActor,
+			query:   sakila.Duck + ".actor | join(@nope.film_actor, .actor_id)",
+			schema:  "main",
+			wantErr: "unknown source @nope",
 		},
 	}
 

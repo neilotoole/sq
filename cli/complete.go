@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -619,6 +620,33 @@ func getActiveSourceViaFlag(cmd *cobra.Command, _ []string) (*source.Source, err
 	}
 
 	return src, nil
+}
+
+// getSchemaTargetViaQuery returns the source that --src.schema applies to for
+// a query command: the --src source, or, for an SLQ query in args, the source
+// that querySources.schemaTarget picks. For sq sql, or if args don't hold a
+// complete SLQ query, it returns the same as getActiveSourceViaFlag. This
+// function is intended for use with activeSchemaCompleter.activeSourceFunc.
+func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source, error) {
+	active, err := getActiveSourceViaFlag(cmd, args)
+	if err != nil || cmdFlagChanged(cmd, flag.ActiveSrc) || cmd.Name() == "sql" || len(args) == 0 {
+		return active, err
+	}
+
+	slq, err := buildSLQ(args)
+	if err != nil {
+		return active, nil //nolint:nilerr // The query is incomplete.
+	}
+	a, err := ast.Parse(lg.From(cmd), slq)
+	if err != nil {
+		return active, nil //nolint:nilerr // The query is incomplete.
+	}
+	qs, err := newQuerySources(a)
+	if err != nil {
+		return nil, err
+	}
+
+	return qs.schemaTarget(getRun(cmd).Config.Collection, active)
 }
 
 // getActiveSourceViaArgs returns the active source, either from the

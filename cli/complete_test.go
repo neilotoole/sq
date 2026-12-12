@@ -89,12 +89,13 @@ type completion struct {
 // result. See gh #595.
 const sourceCompletionTimeout = time.Second * 10
 
-// setCompletionTimeout sets cli.OptShellCompletionTimeout in tr's config store.
-// The store is what testComplete's run loads from, so the value must be
-// persisted, not just set on tr's in-memory config.
-func setCompletionTimeout(tb testing.TB, tr *testrun.TestRun, d time.Duration) {
+// setCompletionTimeout sets cli.OptShellCompletionTimeout to
+// sourceCompletionTimeout in tr's config store. The store is what
+// testComplete's run loads from, so the value must be persisted, not just set
+// on tr's in-memory config.
+func setCompletionTimeout(tb testing.TB, tr *testrun.TestRun) {
 	tb.Helper()
-	tr.Run.Config.Options[cli.OptShellCompletionTimeout.Key()] = d
+	tr.Run.Config.Options[cli.OptShellCompletionTimeout.Key()] = sourceCompletionTimeout
 	require.NoError(tb, tr.Run.ConfigStore.Save(tr.Context, tr.Run.Config))
 }
 
@@ -185,7 +186,7 @@ func TestCompleteFlagActiveSchema_query_cmds(t *testing.T) { //nolint:tparallel
 
 					th := testh.New(t)
 					tr := testrun.New(th.Context, t, nil)
-					setCompletionTimeout(t, tr, sourceCompletionTimeout)
+					setCompletionTimeout(t, tr)
 					for _, handle := range tc.handles {
 						tr.Add(*th.Source(handle))
 					}
@@ -300,7 +301,7 @@ func TestCompleteFlagActiveSchema_inspect(t *testing.T) {
 
 			th := testh.New(t)
 			tr := testrun.New(th.Context, t, nil)
-			setCompletionTimeout(t, tr, sourceCompletionTimeout)
+			setCompletionTimeout(t, tr)
 			for _, handle := range tc.handles {
 				tr.Add(*th.Source(handle))
 			}
@@ -462,7 +463,7 @@ func TestCompleteFilterActiveGroup(t *testing.T) {
 			require.NoError(t, tr.Run.Config.Collection.SetActiveGroup(tc.activeGroup))
 			// Cases such as "inspect @prod/sal" complete table names, which
 			// opens the source.
-			setCompletionTimeout(t, tr, sourceCompletionTimeout)
+			setCompletionTimeout(t, tr)
 
 			got := testComplete(t, tr, tc.args...)
 			assert.Equal(t, tc.wantDirective, got.result,
@@ -705,4 +706,24 @@ func enableCompletionLog(ctx context.Context) context.Context {
 
 	o[cli.OptShellCompletionLog.Key()] = true
 	return ctx
+}
+
+// TestCompleteFlagActiveSchema_querySource verifies that, for an SLQ query
+// that doesn't read the active source, --src.schema completion offers the
+// schemas of the source the query names, which is the source the flag
+// applies to.
+func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil)
+	setCompletionTimeout(t, tr)
+	// SL3 is the active source. It offers no catalog, so the case fails if
+	// the query is ignored.
+	tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
+
+	got := testComplete(t, tr, "slq", sakila.Duck+".actor", "--"+flag.ActiveSchema, "sak")
+	assert.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
+		cobra.ShellCompDirectiveNoSpace, got.result)
+	require.Contains(t, got.values, "sakila.")
 }

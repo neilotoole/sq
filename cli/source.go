@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -126,49 +127,72 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 // querySources describes the sources that an SLQ query reads. It decides
 // which source --src.schema applies to when --src isn't given.
 type querySources struct {
-	// handles are the handles the query names, sorted and deduplicated.
-	handles []string
-
-	// readsActive is true if the query reads the active source: its leftmost
-	// table, or the query itself if it has no table, has no handle. A join
-	// table without a handle belongs to the leftmost table's source.
-	readsActive bool
+	// reads are the handles of the sources the query reads, sorted and
+	// deduplicated. An empty handle denotes the active source.
+	reads []string
 }
 
-// newQuerySources returns the querySources for the parsed SLQ query a.
-func newQuerySources(a *ast.AST) *querySources {
+// newQuerySources returns the querySources for the parsed SLQ query a. It
+// resolves sources as the query pipeline does: the query's base source is
+// its leftmost table's source, or, for a query without a table, its first
+// handle; either may be the active source. A join table without a handle
+// belongs to the base source.
+func newQuerySources(a *ast.AST) (*querySources, error) {
 	insp := ast.NewInspector(a)
-	qs := &querySources{handles: ast.ExtractHandles(a)}
+
+	var base string
 	if left := insp.FindFirstTableSelector(); left != nil {
-		qs.readsActive = left.Handle() == ""
+		base = left.Handle()
 	} else {
-		qs.readsActive = insp.FindFirstHandle() == ""
+		base = insp.FindFirstHandle()
 	}
-	return qs
+
+	reads := []string{base}
+	joins, err := insp.FindJoins()
+	if err != nil {
+		return nil, err
+	}
+	for _, join := range joins {
+		if h := join.Table().Handle(); h != "" {
+			reads = append(reads, h)
+		}
+	}
+
+	for i := range reads {
+		if reads[i] == source.ActiveHandle {
+			reads[i] = ""
+		}
+	}
+	slices.Sort(reads)
+
+	return &querySources{reads: slices.Compact(reads)}, nil
 }
 
 // schemaTarget returns the source that --src.schema applies to, given the
 // active source, which may be nil. That's the active source if the query
-// reads it, and otherwise the one source that the query names. If the query
-// names more than one source, and not the active source, the flag is
+// reads it, and otherwise the one source that the query reads. If the query
+// reads more than one source, and not the active source, the flag is
 // ambiguous, and an error is returned.
 func (qs *querySources) schemaTarget(coll *source.Collection, active *source.Source) (*source.Source, error) {
-	if qs.readsActive || len(qs.handles) == 0 {
-		return active, nil
-	}
-
-	for _, h := range qs.handles {
-		if h == source.ActiveHandle || (active != nil && h == active.Handle) {
+	others := make([]*source.Source, 0, len(qs.reads))
+	for _, h := range qs.reads {
+		if h == "" || (active != nil && h == active.Handle) {
 			return active, nil
 		}
+
+		src, err := coll.Get(h)
+		if err != nil {
+			return nil, err
+		}
+		others = append(others, src)
 	}
 
-	if len(qs.handles) == 1 {
-		return coll.Get(qs.handles[0])
+	if len(others) == 1 {
+		return others[0], nil
 	}
 
-	return nil, errz.Errorf("--%s is ambiguous: the query reads %s, and not the active source",
-		flag.ActiveSchema, joinAnd(qs.handles))
+	return nil, errz.Errorf("--%s is ambiguous: the query reads %s",
+		flag.ActiveSchema, joinAnd(qs.reads))
 }
 
 // joinAnd joins items as a list in prose: "a and b", or "a, b, and c".
@@ -363,19 +387,19 @@ func getCmdSource(cmd *cobra.Command, args []string, mode driver.AccessMode) (*s
 }
 
 // processFlagActiveSchema processes the --src.schema flag, setting appropriate
-// [source.Source.Catalog] and [source.Source.Schema] values on activeSrc. If
-// the src is modified by this function, modified returns true. If
-// [flag.ActiveSchema] is not set, this is no-op. If activeSrc is nil, an error
-// is returned.
+// [source.Source.Catalog] and [source.Source.Schema] values on src, the source
+// the flag applies to. If src is modified by this function, modified returns
+// true. If [flag.ActiveSchema] is not set, this is no-op. If src is nil, an
+// error is returned.
 //
 // See also: verifySourceCatalogSchema.
-func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modified bool, err error) {
+func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified bool, err error) {
 	ru := run.FromContext(cmd.Context())
 	if !cmdFlagChanged(cmd, flag.ActiveSchema) {
 		// Nothing to do here
 		return false, nil
 	}
-	if activeSrc == nil {
+	if src == nil {
 		return false, errz.Errorf("active catalog/schema specified via --%s, but active source is nil",
 			flag.ActiveSchema)
 	}
@@ -383,14 +407,14 @@ func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modi
 	// A document source (CSV, JSON, Excel, etc.) has no schemas of its own.
 	// The internal database it is ingested into is an implementation detail,
 	// so --src.schema doesn't apply to it, whatever its value.
-	d, err := ru.DriverRegistry.DriverFor(activeSrc.Type)
+	d, err := ru.DriverRegistry.DriverFor(src.Type)
 	if err != nil {
 		return false, err
 	}
 	drvr, ok := d.(driver.SQLDriver)
 	if !ok {
 		return false, errz.Errorf("%s: driver {%s} does not support --%s",
-			activeSrc.Handle, activeSrc.Type, flag.ActiveSchema)
+			src.Handle, src.Type, flag.ActiveSchema)
 	}
 
 	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
@@ -405,20 +429,20 @@ func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modi
 			flag.ActiveSchema)
 	}
 
-	if catalog != activeSrc.Catalog || schema != activeSrc.Schema {
+	if catalog != src.Catalog || schema != src.Schema {
 		modified = true
 	}
 
 	if catalog != "" {
 		if !drvr.Dialect().Catalog {
-			return false, errz.Errorf("driver {%s} does not support catalog", activeSrc.Type)
+			return false, errz.Errorf("driver {%s} does not support catalog", src.Type)
 		}
 
-		activeSrc.Catalog = catalog
+		src.Catalog = catalog
 	}
 
 	if schema != "" {
-		activeSrc.Schema = schema
+		src.Schema = schema
 	}
 
 	return modified, nil
