@@ -290,6 +290,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   at all, and a query of it failed. It is now widened to text, as in JSON.
 - [#1388]: SQL Server and DuckDB UUID values were returned as raw bytes. They are now canonical
   lowercase text, such as `01234567-89ab-cdef-0123-456789abcdef`.
+- [#1825]: Text and YAML output printed a `TIME` of midnight, `00:00:00`, as `NULL` on DuckDB and
+  SQL Server. A `DATE` of `0001-01-01`, and a `DATETIME` or `TIMESTAMP` of `0001-01-01 00:00:00`,
+  printed as `NULL` too, on DuckDB, SQLite, Postgres, SQL Server, MySQL, MariaDB and Oracle. These
+  values now print as themselves, as they already did in JSON and CSV. Some values that aren't
+  real dates are read as `0001-01-01`, and now print that way in text and YAML too, as they already
+  did in JSON: a legacy zero date such as `0000-00-00` on MySQL and MariaDB ([#1826]), and text
+  that isn't a valid date in a SQLite column declared `DATE`, `DATETIME` or `TIMESTAMP` ([#1832]).
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.
@@ -524,6 +531,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
   response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
   response other than `200` that an earlier version cached is no longer used.
+- [#1789]: Once [`sq version`](https://sq.io/docs/cmd/version) had checked for a newer version,
+  `sq` stopped removing empty dirs from its cache dir, so they piled up until the whole cache was
+  cleared with `sq cache clear`. For example, after `sq cache clear @grp/data`, the empty dir of the
+  `grp` group stayed. `sq` now removes them again.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -2502,10 +2513,14 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
+[#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815
+[#1825]: https://github.com/neilotoole/sq/issues/1825
+[#1826]: https://github.com/neilotoole/sq/issues/1826
+[#1832]: https://github.com/neilotoole/sq/issues/1832
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
