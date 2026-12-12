@@ -4856,6 +4856,19 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The order_by sorts on the customer table's store_id, which the
+			// projections before and after the row range name. The last
+			// projection doesn't name it, so it can't share the range's
+			// SELECT: it reads the range's rows as a subquery, which have
+			// payment_id, and replaces the projection before it.
+			name:         "join-projection-order-by-range-projection-projection-of-other-col",
+			in:           `@sakila | .payment | join(.customer, .customer_id) | .customer.store_id, .payment.payment_id | order_by(.store_id, .payment.payment_id) | .[0:3] | .customer.store_id | .payment.payment_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "2"), assertSinkCellString(2, 0, "3"),
+			},
+		},
+		{
 			// An aggregate after a projection after the row range reads that
 			// projection's rows, which don't have customer_id.
 			name:            "unique-join-projection-order-by-range-projection-sum-of-dropped-col",

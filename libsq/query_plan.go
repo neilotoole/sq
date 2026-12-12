@@ -541,9 +541,8 @@ func (c *planChunk) misreadsRanged(seg *ast.SegmentNode) bool {
 // row range, if nothing else follows the range: c is then as it was when the
 // range was added. A projection that directly follows those replaces them,
 // as columns that directly follow other columns always have. If it reads the
-// range's rows as a subquery (see misreadsRanged), those have the columns
-// that the range took them with, and not those of a projection that it
-// replaces. In
+// range's rows as a subquery (see accepts), those have the columns that the
+// range took them with, and not those of a projection that it replaces. In
 //
 //	join(.customer, .customer_id) | .customer.store_id, .payment.payment_id | .[0:3] | .payment_id | .store_id
 //
@@ -853,7 +852,7 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		}
 
 		if !cur.accepts(seg, kind) || (kind == segJoin && cur.joinReadsOrdered(projectionAfterJoin(segs, i))) {
-			if kind == segProject && !cur.readsProjAlias(seg) && cur.misreadsRanged(seg) && !readsManyRows(seg) {
+			if kind == segProject && !cur.readsProjAlias(seg) && !readsManyRows(seg) {
 				cur.dropProjectionsAfterRange()
 			}
 			cur = newPlanChunk(chunks)
