@@ -362,9 +362,9 @@ func TestFilesize_downloadPutInPlace(t *testing.T) {
 			// Filesize takes the lock if the other process releases it, and
 			// then has it as it looks again.
 			stats := countStats(t, fs)
-			stat := downloadStatHook
+			countStat := downloadStatHook
 			downloadStatHook = func() {
-				if stat(); *stats == 2 && tc.releases && !lock.HeldByProcess() {
+				if countStat(); *stats == 2 && tc.releases && !lock.HeldByProcess() {
 					t.Error("Filesize looked again without holding the download lock")
 				}
 			}
@@ -429,9 +429,9 @@ func TestFilesize_downloadNotThere(t *testing.T) {
 	}
 
 	stats := countStats(t, fs)
-	stat := downloadStatHook
+	countStat := downloadStatHook
 	downloadStatHook = func() {
-		if stat(); *stats == 2 && !lock.HeldByProcess() {
+		if countStat(); *stats == 2 && !lock.HeldByProcess() {
 			t.Error("Filesize looked again without holding the download lock")
 		}
 	}
