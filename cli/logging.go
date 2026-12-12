@@ -272,7 +272,7 @@ func getLogLevel(ctx context.Context, osArgs []string, cfg *config.Config) slog.
 			lga.Env, config.EnvarLogLevel, lga.Val, val)
 
 		lvl := new(slog.Level)
-		if err = lvl.UnmarshalText([]byte(val)); err != nil {
+		if err = lvl.UnmarshalText([]byte(val)); err == nil {
 			return *lvl
 		}
 		bootLog.Error("Invalid log level specified by envar",
