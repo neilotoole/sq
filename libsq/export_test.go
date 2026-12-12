@@ -2,12 +2,14 @@ package libsq
 
 import (
 	"context"
+	"database/sql"
+	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// This file exports internal join-copy fan-in symbols for white-box testing
+// This file exports internal symbols for white-box testing
 // from the external libsq_test package (which can import testh; the internal
 // libsq test package cannot, as testh imports libsq).
 
@@ -38,4 +40,20 @@ func WriteCopyTable(ctx context.Context, task *JoinCopyTask, buf *CopyBuffer) er
 // ExecuteCopyTasksFanIn is exported for testing.
 func ExecuteCopyTasksFanIn(ctx context.Context, tasks []*JoinCopyTask) error {
 	return executeCopyTasksFanIn(ctx, tasks)
+}
+
+// CloseQueryConn is exported for testing.
+func CloseQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
+	closeQueryConn(log, conn, queryErr)
+}
+
+// ExecutePipeline is exported for testing. It executes query against grip
+// as the SLQ pipeline does, running the statements of qc first: its
+// PreExecStmts on the same connection, or, if it has TxStmts, those and its
+// PreExecStmts in the same transaction.
+func ExecutePipeline(ctx context.Context, grip driver.Grip, qc *QueryContext,
+	query string, recw RecordWriter,
+) error {
+	p := &pipeline{qc: qc, targetGrip: grip, targetSQL: query}
+	return p.execute(ctx, recw)
 }

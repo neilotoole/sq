@@ -342,6 +342,66 @@ func TestGet_noStoreNotCached(t *testing.T) {
 	require.Equal(t, downloader.Uncached, dl.State(ctx))
 }
 
+// TestCacheFileOf verifies that CacheFileOf reports the cache file that the
+// stream returned by Get writes the download to: there is one for a
+// cacheable response, but not for a response that may not be stored, or with
+// caching disabled.
+func TestCacheFileOf(t *testing.T) {
+	testCases := []struct {
+		name         string
+		cacheControl string
+		optCache     bool
+		want         bool
+	}{
+		{name: "cacheable", optCache: true, want: true},
+		{name: "no_store", cacheControl: "no-store", optCache: true, want: false},
+		{name: "cache_disabled", optCache: false, want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := newDownloaderTestCtx(t)
+			ctx = options.NewContext(ctx, options.Options{
+				downloader.OptCache.Key(): tc.optCache,
+			})
+
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.cacheControl != "" {
+					w.Header().Set("Cache-Control", tc.cacheControl)
+				}
+				_, _ = w.Write([]byte("body"))
+			}))
+			t.Cleanup(srvr.Close)
+
+			dl, err := downloader.New("cache_file_of", httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
+			require.NoError(t, err)
+
+			gotFile, gotStream, err := dl.Get(ctx)
+			require.NoError(t, err)
+			require.Empty(t, gotFile)
+			require.NotNil(t, gotStream)
+			streamFile, ok := downloader.CacheFileOf(gotStream)
+			require.Equal(t, tc.want, ok)
+
+			r := gotStream.NewReader(ctx)
+			gotStream.Seal()
+			_, err = ioz.DrainClose(r)
+			require.NoError(t, err)
+
+			// The download is in the cache only if the stream wrote it
+			// there, and then it's in the file that CacheFileOf named.
+			cacheFile, err := dl.CacheFile(ctx)
+			if tc.want {
+				require.NoError(t, err)
+				require.Equal(t, cacheFile, streamFile)
+			} else {
+				require.Error(t, err)
+				require.Empty(t, streamFile)
+			}
+		})
+	}
+}
+
 // TestGet_etagRevalidation exercises the ETag conditional-request branch in
 // get(): the cached response carries an ETag, so the stale refresh sends an
 // If-None-Match header and the server replies 304, returning the cached file.

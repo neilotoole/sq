@@ -521,7 +521,11 @@ $ cat actor.csv | sq '.data | .first_name, .last_name'
 $ cat actor.csv | sq inspect
 ```
 
-However, note that `stdin` sources can't take advantage of the ingest cache, because
+The piped data becomes a source with the handle [`@stdin`](/docs/query#stdin). If `sq` can't
+detect the data's format, or detects the wrong format, specify the driver with `--ingest.driver`,
+e.g. `--ingest.driver csv`.
+
+Note that `stdin` sources can't take advantage of the ingest cache, because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
 repeatedly use the same `stdin` data, you should probably just [`sq add`](/docs/source#add) it.
 {{< /alert >}}
@@ -531,14 +535,17 @@ repeatedly use the same `stdin` data, you should probably just [`sq add`](/docs/
 For remote document sources, `sq` downloads the source document to a local
 file, which is cached and re-used. On subsequent invocations, `sq` checks
 whether the cached file is fresh or stale (possibly making an HTTP request to do so),
-and downloads a fresh copy if necessary.
+and downloads a fresh copy if necessary. The exception is while another `sq` process
+is reading the same source: `sq` then uses the source's ingest cache, if it's valid,
+without checking the remote server for a newer version.
 
-There is currently no option to disable download caching. `sq`'s cache implementation
-is (mostly) compliant with the HTTP spec regarding caching
+`sq`'s cache implementation is (mostly) compliant with the HTTP spec regarding caching
 ([RFC 7234](https://datatracker.ietf.org/doc/html/rfc7234)) and
 is intelligent enough to detect when the remote document has changed, assuming
 the remote server follows the HTTP spec. However, if you want to force a
 cache invalidation and re-download, you can use [`sq cache clear @remote_src`](/docs/cmd/cache-clear).
+To turn off download caching, set the [`download.cache`](/docs/config#downloadcache) option to
+`false`: `sq` then downloads and ingests the document again each time it's used.
 
 If a remote document is already cached but stale, `sq` makes an HTTP request
 to the server to check whether the document has changed. If the server
@@ -560,13 +567,15 @@ with the cache.
 
 The most relevant of these are [`sq cache enable`](/docs/cmd/cache-enable),
 [`sq cache disable`](/docs/cmd/cache-disable), and
-[`sq cache clear`](/docs/cmd/cache-clear). Note that the cache can be enabled,
-disabled or cleared on a default or per-source basis.
+[`sq cache clear`](/docs/cmd/cache-clear). Note that the ingest cache can be enabled or
+disabled, and the cache cleared, on a default or per-source basis. Enabling or disabling the
+ingest cache doesn't affect download caching, which the
+[`download.cache`](/docs/config#downloadcache) option controls.
 
 ```shell
 # Clear the cache for the active source
 $ sq cache clear @active
 
-# Disable the cache for @sakila_csv
+# Disable the ingest cache for @sakila_csv
 $ sq cache disable @sakila_csv
 ```

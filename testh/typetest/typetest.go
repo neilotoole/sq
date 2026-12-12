@@ -1,11 +1,23 @@
 // Package typetest is a shared harness for testing how a SQL driver handles
 // each of its database's column types. A driver declares a table of cases,
 // one per column type, and Run checks what sq reports for each: the inspect
-// fields (base_type, column_type, kind, nullable, default_value, the
-// identity, auto_increment and generated flags, generated_expr, and
-// collation where a case sets it) from both
+// fields (base_type, type_schema, column_type, type_params, underlying_type,
+// kind, nullable, default_value, the identity, auto_increment and generated
+// flags, generated_expr, and collation where a case sets it) from both
 // the single-table and the source-wide inspect paths, the kind of the query
 // result column, and the values read back through sq's query pipeline.
+//
+// # Rebuilding column_type
+//
+// A driver that sets Config.Rebuild also has its rebuild rule checked: for
+// every column, the column_type rebuilt from the type fields of its inspect
+// output, as sq inspect --json prints a table, must be the case's expected
+// column_type, or Want.RebuiltColumnType where the rebuild is a canonical
+// spelling of it. The expected value is written out in the case, not taken
+// from what the driver reports, so a bug in the driver's formatter can't
+// pass its own test. A column whose type is outside the type_params
+// vocabulary is exempt, with Want.RebuildExempt saying why. See DiffRebuild
+// and #1365's spec, D7.
 //
 // Expectations record what sq does today, including values known to be
 // wrong. A known-wrong expectation carries the issue that tracks it in
@@ -108,6 +120,7 @@ package typetest
 
 import (
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
 
 // Variant identifies one of the columns created for a case. A case tests one
@@ -258,6 +271,34 @@ type Want struct {
 
 	// ColumnType is the expected column_type. Required after resolution.
 	ColumnType Opt[string]
+
+	// TypeSchema is the expected type_schema, the schema of a user-defined
+	// type. Defaults to "" (a built-in type).
+	TypeSchema Opt[string]
+
+	// TypeParams is the expected type_params. Defaults to none: a nil or
+	// empty TypeParams, which inspect output omits.
+	TypeParams Opt[sqlz.TypeParams]
+
+	// UnderlyingType is the expected underlying_type, the built-in type
+	// under a user-defined type. Defaults to nil (none).
+	UnderlyingType Opt[*sqlz.TypeInfo]
+
+	// RebuiltColumnType is the expected column_type rebuilt from the type
+	// fields by Config.Rebuild. Defaults to ColumnType. Set it where the
+	// rebuild is the canonical spelling of a column_type the database keeps
+	// as declared: SQLite reports DECIMAL(05,+02), which rebuilds as
+	// DECIMAL(5,2). It must not be empty. See DiffRebuild.
+	RebuiltColumnType Opt[string]
+
+	// RebuildExempt, if set, says why the column's type is outside the
+	// type_params vocabulary, so that Config.Rebuild isn't checked on it, or
+	// on its underlying_type: an enum, array, composite or interval (the
+	// spec's D7), or a free-form SQLite name such as WHATEVER(7, 2). An
+	// exempt column needn't fail the rebuild: a bare Postgres interval, for
+	// one, rebuilds anyway. It must not be empty, and can't be set with
+	// RebuiltColumnType. See DiffRebuild.
+	RebuildExempt Opt[string]
 
 	// Default is the expected default_value. Defaults to "" (no default).
 	Default Opt[string]
@@ -470,9 +511,25 @@ type Column struct {
 	GenClause string
 
 	BaseType      string
+	TypeSchema    string
 	ColumnType    string
 	Default       string
 	GeneratedExpr string
+
+	// TypeParams is the expected type_params; its zero value means none.
+	TypeParams sqlz.TypeParams
+
+	// UnderlyingType is the expected underlying_type, or nil for none.
+	UnderlyingType *sqlz.TypeInfo
+
+	// RebuiltColumnType is the expected column_type rebuilt from the type
+	// fields: Want.RebuiltColumnType, or ColumnType. Empty also means
+	// ColumnType, for a Column built by hand rather than by Resolve.
+	RebuiltColumnType string
+
+	// RebuildExempt, if not empty, says why column_type isn't rebuilt from
+	// the type fields. See Want.RebuildExempt.
+	RebuildExempt string
 
 	// Collation, if set, is the expected collation. Unset means it isn't
 	// checked (see Want.Collation).

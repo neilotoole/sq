@@ -1,13 +1,15 @@
-Enable caching by default or for a specific source.
+Enable the ingest cache, by default or for a specific source. This sets
+the ingest.cache option. The caching of downloads of remote sources is set by
+the download.cache option.
 
 Usage:
   sq cache enable [@HANDLE]
 
 Examples:
-  # Enable caching by default
+  # Enable the ingest cache by default
   $ sq cache enable
 
-  # Enable caching for a particular source
+  # Enable the ingest cache for a particular source
   $ sq cache enable @sakila
 
 Flags:

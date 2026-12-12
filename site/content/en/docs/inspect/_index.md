@@ -1,5 +1,5 @@
 ---
-title: Inspect
+title: Inspect Guide
 description: Inspect source or table metadata
 lead: ""
 draft: false
@@ -7,11 +7,20 @@ images:
 weight: 1037
 toc: true
 url: /docs/inspect
+sidebar_skip: true
+docs_navigation: true
+section_nav: true
+section_nav_index: Inspect Guide
 ---
 
 [`sq inspect`](/docs/cmd/inspect) inspects metadata (schema/structure, tables, columns) for a source,
 or for an individual table. When used with `--json`, the output of `sq inspect` can
 be fed into other tools such as [jq](https://jqlang.github.io/jq/) to enable complex data pipelines.
+
+This page is a guide to `sq inspect`. For what each field of the output means, see the output
+reference for [source](/docs/inspect/source), [table](/docs/inspect/table),
+[database properties](/docs/inspect/dbprops), [catalogs](/docs/inspect/catalogs) and
+[schemata](/docs/inspect/schemata).
 
 Let's start off with a single source, a Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database:
 
@@ -35,13 +44,28 @@ You can also use `sq inspect` with `stdin`, e.g.:
 $ cat actor.csv | sq inspect
 ```
 
-However, note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
+If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
+with `--ingest.driver`:
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq inspect --ingest.driver csv
+SOURCE  DRIVER  NAME    FQ NAME  SIZE   TABLES  VIEWS  LOCATION
+@stdin  csv     @stdin  @stdin   27.0B  1       0      @stdin
+
+NAME  TYPE   ROWS  COLS
+data  table  2     name, score
+```
+
+Note that `stdin` sources can't take advantage of [ingest caching](/docs/source#ingest), because
 the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
-repeatedly inspect the same `stdin` data, you should probably just [`sq add`](#add) it.
+repeatedly inspect the same `stdin` data, you should probably just [`sq add`](/docs/source#add) it.
 {{< /alert >}}
 
 This output includes the source
 metadata, and the schema structure (tables, columns, etc.).
+
+For what each field in the `--json` and `--yaml` output means, see the
+[source output reference](/docs/inspect/source).
 
 ## Output formats
 
@@ -295,6 +319,9 @@ Here's `--dbprops` from a [SQLite](/docs/drivers/sqlite/) database (in `--yaml` 
 
 ![sq inspect source dbprops sqlite yaml](sq_inspect_source_dbprops_sqlite_yaml.png)
 
+For more about the output, see the
+[database properties output reference](/docs/inspect/dbprops).
+
 ## Catalogs
 
 The `--catalogs` mode lists the [catalogs](/docs/concepts#schema--catalog) (databases)
@@ -302,12 +329,17 @@ available in the source.
 
 ![sq inspect source catalogs pg yaml](sq_inspect_source_catalogs_yaml.png)
 
+For what each field means, see the [catalogs output reference](/docs/inspect/catalogs).
+
 ## Schemata
 
 Like `--catalogs`, the `--schemata` mode lists the [schemas](/docs/concepts#schema--catalog)
 available in the source.
 
 ![sq inspect source schemata pg yaml](sq_inspect_source_schemata_yaml.png)
+
+For what each field in the `--json` and `--yaml` output means, see the
+[schemata output reference](/docs/inspect/schemata).
 
 To list the schemas in a specific catalog, supply `CATALOG.` to the
 [`--src.schema`](/docs/source#source-override) flag:
@@ -334,6 +366,9 @@ Use `--verbose` mode for more detail:
 And, as you might expect, you can also see the output in `--json` and `--yaml` formats.
 
 ![sq inspect table json](sq_inspect_table_json.png)
+
+For what each field in the `--json` and `--yaml` output means, see the
+[table output reference](/docs/inspect/table).
 
 {{< alert icon="👉" >}}
 Note that the `--overview` and `--dbprops` flags apply only to inspecting sources,

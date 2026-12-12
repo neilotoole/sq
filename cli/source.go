@@ -365,7 +365,7 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 			return nil, err
 		}
 		if typ == drivertype.None {
-			return nil, errz.New("unable to detect type of stdin: use flag --driver")
+			return nil, errz.New("unable to detect type of stdin")
 		}
 	}
 

@@ -3,10 +3,12 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/debugz"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
@@ -43,6 +45,10 @@ func (g *grip) Source() *source.Source {
 	return g.src
 }
 
+// errTableLookupNoRows is returned inside grip.TableMetadata when its table
+// lookup finds no rows; TableMetadata replaces it with a NotExistError.
+var errTableLookupNoRows = errors.New("sqlserver: table lookup found no rows")
+
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
@@ -53,19 +59,35 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 FROM INFORMATION_SCHEMA.TABLES
 WHERE TABLE_NAME = @p1`
 
-	var catalog, schema, tblType string
-	err := g.db.QueryRowContext(ctx, query, tblName).Scan(&catalog, &schema, &tblType)
+	// The lookup and the per-table catalog queries can lose a lock race
+	// against concurrent DDL and be chosen as a deadlock victim (error 1205);
+	// retry them together. A table that isn't found isn't retried.
+	md, err := loadWithRetry(ctx, func() (*metadata.Table, error) {
+		var catalog, schema, tblType string
+		err := g.db.QueryRowContext(ctx, query, tblName).Scan(&catalog, &schema, &tblType)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, errz.Err(errTableLookupNoRows)
+			}
+			return nil, errw(err)
+		}
+
+		return getTableMetadata(ctx, g.db, catalog, schema, tblName, tblType, true)
+	})
+	if errors.Is(err, errTableLookupNoRows) {
+		// INFORMATION_SCHEMA.TABLES matches the name in every schema, using
+		// the database's collation, as SQL Server resolves it. But it doesn't
+		// list synonyms, which a query finds.
+		err = driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
+		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+	}
 	if err != nil {
-		return nil, errw(err)
+		return nil, err
 	}
 	progress.Incr(ctx, 1)
 	debugz.DebugSleep(ctx)
 
-	// The per-table catalog queries can lose a lock race against concurrent
-	// DDL and be chosen as a deadlock victim (error 1205); retry.
-	return loadWithRetry(ctx, func() (*metadata.Table, error) {
-		return getTableMetadata(ctx, g.db, catalog, schema, tblName, tblType, true)
-	})
+	return md, nil
 }
 
 // SourceMetadata implements driver.Grip.

@@ -30,9 +30,40 @@ func IsSymlinkOpen(err error) bool {
 
 // TryLock takes an exclusive lock on f without blocking. It returns ErrBusy
 // if another file handle holds the lock.
+//
+// If f already holds a shared lock, TryLock converts it, but on failure f may
+// hold no lock at all: Linux removes the shared lock before checking for
+// conflicts, and doesn't restore it.
 func TryLock(f *os.File) error {
+	return tryFlock(f, unix.LOCK_EX)
+}
+
+// TryRLock takes a shared lock on f without blocking. It returns ErrBusy if
+// another file handle holds the lock exclusively.
+func TryRLock(f *os.File) error {
+	return tryFlock(f, unix.LOCK_SH)
+}
+
+// Downgrade converts the exclusive lock held on f to a shared lock. No other
+// file handle can hold the lock to conflict with the shared lock, so the
+// conversion fails only where flock isn't atomic: older Linux kernels, such
+// as 3.10, release the lock part way through, and a non-blocking attempt by
+// another file handle can take it in between. f then holds no lock, and
+// taking it again wouldn't help: by then the other holder may have removed
+// the lock file, and a lock on the removed file excludes no one. So the
+// error from a failed conversion always matches ErrLost.
+func Downgrade(f *os.File) error {
+	if err := tryFlock(f, unix.LOCK_SH); err != nil {
+		return errz.Wrapf(ErrLost, "downgrade: %v", err)
+	}
+	return nil
+}
+
+// tryFlock takes the flock of type how (LOCK_EX or LOCK_SH) on f without
+// blocking.
+func tryFlock(f *os.File, how int) error {
 	err := control(f, func(fd int) error {
-		return unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		return unix.Flock(fd, how|unix.LOCK_NB)
 	})
 	if isBusyLock(err, errors.Is(err, unix.EACCES) && isCIFS(f)) {
 		return errz.Err(ErrBusy)
@@ -69,7 +100,14 @@ func IsBusyOpen(error) bool {
 	return false
 }
 
-// Unlock releases the lock on f taken by TryLock.
+// IsRemovedOpen reports whether err, from opening the lock file at path,
+// means that the open failed because another process was removing the file.
+// On Unix, no open error means that.
+func IsRemovedOpen(string, error) bool {
+	return false
+}
+
+// Unlock releases the lock on f taken by TryLock or TryRLock.
 func Unlock(f *os.File) error {
 	return errz.Err(control(f, func(fd int) error {
 		return unix.Flock(fd, unix.LOCK_UN)

@@ -20,6 +20,17 @@ func TryLock(*os.File) error {
 	return errz.Err(errors.ErrUnsupported)
 }
 
+// TryRLock returns errors.ErrUnsupported: this platform has no file locking
+// that the package supports.
+func TryRLock(*os.File) error {
+	return errz.Err(errors.ErrUnsupported)
+}
+
+// Downgrade returns errors.ErrUnsupported.
+func Downgrade(*os.File) error {
+	return errz.Err(errors.ErrUnsupported)
+}
+
 // IsUnsupported reports whether err, from TryLock, means that file locking
 // isn't supported.
 func IsUnsupported(err error) bool {
@@ -48,6 +59,13 @@ func IsSymlinkOpen(error) bool {
 // another process holds the file in a way that will soon end. It's always
 // false on this platform.
 func IsBusyOpen(error) bool {
+	return false
+}
+
+// IsRemovedOpen reports whether err, from opening the lock file at path,
+// means that the open failed because another process was removing the file.
+// It's always false on this platform.
+func IsRemovedOpen(string, error) bool {
 	return false
 }
 

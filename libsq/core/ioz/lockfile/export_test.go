@@ -14,11 +14,19 @@ func SetAfterOpenHook(fn func()) (restore func()) {
 	return func() { afterOpenHook = nil }
 }
 
-// SetTryLockFn sets the func that acquire uses to take the OS lock, and
-// returns a func that restores the default.
+// SetTryLockFn sets the func that takes the OS lock exclusive, and returns a
+// func that restores the default. acquire uses it for Lock, and release
+// uses it to find out if a shared holder is the only holder.
 func SetTryLockFn(fn func(f *os.File) error) (restore func()) {
 	tryLockFn = fn
 	return func() { tryLockFn = oslock.TryLock }
+}
+
+// SetDowngradeFn sets the func that downgrades the OS lock from exclusive to
+// shared, and returns a func that restores the default.
+func SetDowngradeFn(fn func(f *os.File) error) (restore func()) {
+	downgradeFn = fn
+	return func() { downgradeFn = oslock.Downgrade }
 }
 
 // MaxAcquireRestarts is maxAcquireRestarts.

@@ -1,29 +1,41 @@
-// Package lockfile implements a process-level lock backed by a lock file.
+// Package lockfile implements a process-level reader/writer lock backed by a
+// lock file.
 //
-// The lock is exclusive across processes: while one process holds it, Lock
-// in another process fails or waits. It uses an OS file lock (flock on Unix,
-// LockFileEx on Windows), which the kernel releases when the holder exits,
-// so a crashed holder never leaves a stale lock behind.
+// Lock takes the lock exclusive, and RLock takes it shared. Any number of
+// processes can hold the lock shared at once, but while one process holds it
+// exclusive, no other process holds it at all: Lock or RLock in another
+// process fails or waits. It uses an OS file lock (flock on Unix, LockFileEx
+// on Windows), which the kernel releases when the holder exits, so a crashed
+// holder never leaves a stale lock behind.
 //
-// Within a process the lock is re-entrant: Lock on a path the process
-// already holds succeeds at once, from any goroutine, and adds a hold. Each
-// Lock must be matched by an Unlock, and the lock is released by the last
-// Unlock. The lock doesn't exclude goroutines of one process from each other.
+// Within a process the lock is re-entrant: Lock or RLock on a path the
+// process already holds adds a hold, from any goroutine. Each Lock must be
+// matched by an Unlock, and each RLock by an RUnlock, and the lock is
+// released when the process's last hold is. The lock doesn't exclude
+// goroutines of one process from each other, with one exception: while the
+// process holds the lock only shared, Lock is busy, just as if another
+// process held it shared. Lock doesn't upgrade a shared lock to exclusive:
+// on Linux, a failed upgrade loses the shared lock. The other way round, when
+// the process releases its last exclusive hold while shared holds remain,
+// the lock is downgraded to shared, atomically on Windows, and on Unix
+// without any other process being able to take the lock in between.
 // Holds are keyed by the cleaned path (filepath.Clean), so reaching the same
 // file through a symlinked dir or a differently cased spelling is a
 // different lock within the process, and waits on the first. (On Linux NFS
 // mounts, where flock is emulated with per-process locks, it doesn't wait:
 // avoid locking one file through two spellings.)
 //
-// The lock file is created by Lock and removed by the last Unlock. On Unix,
-// it isn't removed if the file at the path is no longer the one that was
+// The lock file is created by Lock or RLock, and removed when the process
+// releases the lock, unless another process holds it shared. On Unix, it
+// isn't removed if the file at the path is no longer the one that was
 // locked. On Windows the removal is best-effort: it fails while another
-// process has the file open, and that process can then lock it. Lock fails
-// if the lock path is a symlink, rather than following it.
+// process has the file open, and that process can then lock it. Lock and
+// RLock fail if the lock path is a symlink, rather than following it.
 //
 // Lock writes the holder's PID into the lock file, for diagnostics only: it
 // plays no part in locking. It writes only into a file that is empty or
-// already holds just a PID, and leaves any other content alone.
+// already holds just a PID, and leaves any other content alone. RLock
+// doesn't write it, as the lock can have several holders.
 //
 // On a filesystem without file locking support, such as an NFS mount
 // without lock support, Lock fails with ErrUnsupported.
@@ -82,25 +94,43 @@ func New(fp string) (Lockfile, error) {
 	return Lockfile(fp), nil
 }
 
-// Lock attempts to acquire the lock, retrying if necessary, until the timeout
-// expires. If timeout is zero, retry will not occur. On success, nil is
+// Lock acquires the lock exclusive, retrying if necessary, until the timeout
+// expires. If timeout is zero, Lock makes one attempt, without backoff: if
+// another process holds the lock, Lock fails at once. An attempt can still
+// start over a bounded number of times, such as after an open that failed
+// while another process was removing the lock file. On success, nil is
 // returned. An error is returned if the lock cannot be acquired for any reason.
 func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
-	log := lg.FromContext(ctx).With(lga.Lock, l, lga.Timeout, timeout)
+	return l.lock(ctx, timeout, false)
+}
+
+// RLock acquires the lock shared, retrying if necessary, until the timeout
+// expires. A zero timeout works as for Lock. On success, nil is returned.
+// An error is returned if the lock cannot be acquired for any reason.
+func (l Lockfile) RLock(ctx context.Context, timeout time.Duration) error {
+	return l.lock(ctx, timeout, true)
+}
+
+// lock implements Lock and RLock.
+func (l Lockfile) lock(ctx context.Context, timeout time.Duration, shared bool) error {
+	log := lg.FromContext(ctx).With(lga.Lock, l, lga.Timeout, timeout, "shared", shared)
 
 	if err := requireDir(filepath.Dir(string(l))); err != nil {
 		return errz.Wrapf(err, "failed to create parent dir of lockfile: %s", string(l))
 	}
 
 	if timeout == 0 {
-		if err := l.tryLock(); err != nil {
-			log.Warn("Failed to acquire lock", lga.Err, err)
+		if err := l.tryLock(shared); err != nil {
+			// A busy lock is expected of a single attempt, which callers
+			// such as a retry loop of their own make over and over.
+			level := slog.LevelWarn
 			if errors.Is(err, oslock.ErrBusy) {
-				return errz.Errorf("locked by other process: %s", l)
+				level = slog.LevelDebug
 			}
-			return errz.Wrapf(err, "acquire lock: %s", l)
+			log.Log(ctx, level, "Failed to acquire lock", lga.Err, err)
+			return l.lockErr(err)
 		}
-		lg.Depth(log, slog.LevelDebug, 1, "Acquired lock")
+		lg.Depth(log, slog.LevelDebug, 2, "Acquired lock")
 		return nil
 	}
 
@@ -110,7 +140,7 @@ func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 		ctx, timeout,
 		func() error {
 			attempts++
-			return l.tryLock()
+			return l.tryLock(shared)
 		},
 		func(err error) bool { return errors.Is(err, oslock.ErrBusy) },
 	)
@@ -121,34 +151,126 @@ func (l Lockfile) Lock(ctx context.Context, timeout time.Duration) error {
 			lga.Elapsed, time.Since(start),
 			lga.Err, err,
 		)
-
-		if errors.Is(err, oslock.ErrBusy) {
-			return errz.Errorf("locked by other process: %s", l)
-		}
-
-		return errz.Wrapf(err, "acquire lock: %s", l)
+		return l.lockErr(err)
 	}
 
-	lg.Depth(log, slog.LevelDebug, 1, "Acquired lock")
+	lg.Depth(log, slog.LevelDebug, 2, "Acquired lock")
 	return nil
 }
 
-// Unlock releases a hold on the lock taken by Lock. The lock itself is
-// released, and the lock file removed, when the process's last hold is
-// released. It is an error to call Unlock without a matching Lock.
+// ErrBusy is matched, with errors.Is, by the error from Lock or RLock when
+// the lock is busy: another process holds it in a conflicting mode, or, for
+// Lock, this process holds it only shared.
+var ErrBusy = oslock.ErrBusy
+
+// busyError is the error from Lock or RLock when the lock is busy. It
+// matches ErrBusy.
+type busyError struct {
+	msg string
+}
+
+func (e *busyError) Error() string {
+	return e.msg
+}
+
+func (*busyError) Unwrap() error {
+	return ErrBusy
+}
+
+// lockErr returns the error for a failure of lock with err.
+func (l Lockfile) lockErr(err error) error {
+	var heldShared *heldSharedError
+	switch {
+	case errors.As(err, &heldShared):
+		return errz.Err(&busyError{msg: "locked shared by this process: " + l.String()})
+	case errors.Is(err, oslock.ErrBusy):
+		return errz.Err(&busyError{msg: "locked by other process: " + l.String()})
+	default:
+		return errz.Wrapf(err, "acquire lock: %s", l)
+	}
+}
+
+// Unlock releases a hold on the lock taken by Lock. If the process still
+// holds the lock shared (see RLock), and this was its last exclusive hold,
+// the lock is downgraded to shared. The lock itself is released, and the
+// lock file removed, when the process's last hold is released. It is an
+// error to call Unlock without a matching Lock.
 func (l Lockfile) Unlock() error {
+	return l.unlock(false)
+}
+
+// RUnlock releases a hold on the lock taken by RLock. The lock itself is
+// released, and the lock file removed, when the process's last hold is
+// released. It is an error to call RUnlock without a matching RLock.
+func (l Lockfile) RUnlock() error {
+	return l.unlock(true)
+}
+
+// unlock implements Unlock and RUnlock.
+func (l Lockfile) unlock(shared bool) error {
 	heldMu.Lock()
 	defer heldMu.Unlock()
 
+	mode := "exclusive"
+	if shared {
+		mode = "shared"
+	}
+
 	h := heldBy[l.key()]
-	if h == nil {
-		return errz.Errorf("unlock: lock not held by this process: %s", l)
+	var n *int
+	switch {
+	case h == nil:
+	case shared:
+		n = &h.nShared
+	default:
+		n = &h.nExcl
 	}
-	if h.n--; h.n > 0 {
+	if n == nil || *n == 0 {
+		return errz.Errorf("unlock: lock not held %s by this process: %s", mode, l)
+	}
+
+	*n--
+	switch {
+	case h.nExcl > 0:
 		return nil
+	case h.nShared > 0:
+		if !h.excl {
+			return nil
+		}
+		// The process's last exclusive hold is gone, but shared holds
+		// remain: downgrade the lock. If that fails on Windows, the lock
+		// stays exclusive, which still excludes every process that the
+		// shared lock would, and a later Unlock tries again. On Unix, a
+		// failed downgrade may have released the lock (see
+		// oslock.Downgrade), and another process may hold it now. Then f is
+		// closed, but the lock file is left in place, as it may be the
+		// other process's, and the remaining holds hold nothing (see
+		// held.f).
+		err := downgradeFn(h.f)
+		if err == nil && oslock.RemoveWhileHeld && !isFileAt(h.f, l.key()) {
+			// The conversion may have let another process take the lock in
+			// between (see oslock.Downgrade), and remove the lock file
+			// before releasing it. Then f's shared lock is on the removed
+			// file, and excludes no one.
+			err = errz.Wrap(oslock.ErrLost, "lock file removed during downgrade")
+		}
+		if err != nil {
+			if errors.Is(err, oslock.ErrLost) {
+				_ = h.f.Close()
+				h.f, h.excl = nil, false
+			}
+			return errz.Wrapf(err, "unlock: downgrade lock to shared: %s", l)
+		}
+		h.excl = false
+		return nil
+	default:
+		delete(heldBy, l.key())
+		if h.f == nil {
+			// The lock was lost: there's nothing to release.
+			return nil
+		}
+		return release(l.key(), h.f, h.excl)
 	}
-	delete(heldBy, l.key())
-	return release(l.key(), h.f)
 }
 
 // key returns the key of l in heldBy, which is also the path that is
@@ -157,6 +279,14 @@ func (l Lockfile) Unlock() error {
 // path can name a different file than the key.
 func (l Lockfile) key() string {
 	return filepath.Clean(string(l))
+}
+
+// HeldByProcess reports whether this process holds the lock, shared or
+// exclusive.
+func (l Lockfile) HeldByProcess() bool {
+	heldMu.Lock()
+	defer heldMu.Unlock()
+	return heldBy[l.key()] != nil
 }
 
 // String returns the Lockfile's absolute path.
@@ -169,11 +299,39 @@ type LockFunc func(ctx context.Context) (unlock func(), err error)
 
 // held is a lock held by this process.
 type held struct {
-	// f is the open lock file, which holds the OS lock.
+	// f is the open lock file, which holds the OS lock. It's nil if a
+	// failed downgrade lost the lock (see unlock): the process's remaining
+	// holds then hold nothing, and the process can't take the lock again
+	// until they're released.
 	f *os.File
 
-	// n is the number of Lock calls not yet matched by Unlock.
-	n int
+	// nExcl is the number of Lock calls not yet matched by Unlock.
+	nExcl int
+
+	// nShared is the number of RLock calls not yet matched by RUnlock.
+	nShared int
+
+	// excl is true if the OS lock on f is exclusive, and false if it's
+	// shared.
+	excl bool
+}
+
+// errLost is returned by tryLock while the process's holds on a lost lock
+// remain: see held.f.
+var errLost = errors.New("lock lost by a failed downgrade, and not yet released by this process")
+
+// heldSharedError is returned by tryLock when Lock is called while this
+// process holds the lock only shared. It matches oslock.ErrBusy, so Lock
+// retries until the process's shared holds are released or the timeout
+// expires.
+type heldSharedError struct{}
+
+func (*heldSharedError) Error() string {
+	return "lock held shared by this process"
+}
+
+func (*heldSharedError) Unwrap() error {
+	return oslock.ErrBusy
 }
 
 var (
@@ -188,32 +346,49 @@ var (
 	heldBy = map[string]*held{}
 )
 
-// tryLock makes one attempt to acquire the lock, returning an error that
-// matches oslock.ErrBusy if another process holds it.
-func (l Lockfile) tryLock() error {
+// tryLock makes one attempt to acquire the lock, shared or exclusive,
+// returning an error that matches oslock.ErrBusy if another process holds
+// it, or if this process holds it only shared and shared is false.
+func (l Lockfile) tryLock(shared bool) error {
 	heldMu.Lock()
 	defer heldMu.Unlock()
 
 	if h := heldBy[l.key()]; h != nil {
-		h.n++
+		switch {
+		case h.f == nil:
+			return errz.Err(errLost)
+		case shared:
+			h.nShared++
+		case h.excl:
+			h.nExcl++
+		default:
+			return errz.Err(&heldSharedError{})
+		}
 		return nil
 	}
 
-	f, err := acquire(l.key())
+	f, err := acquire(l.key(), shared)
 	if err != nil {
 		return err
 	}
-	heldBy[l.key()] = &held{f: f, n: 1}
+	h := &held{f: f, excl: !shared}
+	if shared {
+		h.nShared = 1
+	} else {
+		h.nExcl = 1
+	}
+	heldBy[l.key()] = h
 	return nil
 }
 
 // maxAcquireRestarts bounds how many times acquire starts over: after
-// locking a file that another process had already removed, after finding
+// locking a file that another process had already removed, after an open
+// that failed while another process was removing the file, after finding
 // the lock file's dir removed, or after a stale NFS file handle. If any
-// pass found the lock file replaced, other processes are taking and
-// releasing the lock, so acquire reports it as busy and Lock retries; a
-// condition that persists then surfaces on a later attempt. Otherwise the
-// condition isn't going away, and acquire returns it.
+// pass found the lock file replaced or being removed, other processes are
+// taking and releasing the lock, so acquire reports it as busy and Lock
+// retries; a condition that persists then surfaces on a later attempt.
+// Otherwise the condition isn't going away, and acquire returns it.
 const maxAcquireRestarts = 10
 
 // afterOpenHook, if non-nil, is called by acquire between opening the lock
@@ -221,9 +396,14 @@ const maxAcquireRestarts = 10
 // otherwise.
 var afterOpenHook func()
 
-// tryLockFn takes the OS lock on an open lock file. Tests replace it to
-// simulate filesystem behavior.
-var tryLockFn = oslock.TryLock
+// tryLockFn, tryRLockFn and downgradeFn take the OS lock on an open lock
+// file exclusive, take it shared, and downgrade it from exclusive to shared.
+// Tests replace them to simulate filesystem behavior.
+var (
+	tryLockFn   = oslock.TryLock
+	tryRLockFn  = oslock.TryRLock
+	downgradeFn = oslock.Downgrade
+)
 
 // openFn opens the lock file. Tests replace it to simulate filesystem
 // behavior.
@@ -268,12 +448,18 @@ func requireDir(dir string) error {
 var errSymlink = errors.New("lock file is a symlink")
 
 // acquire opens the lock file at path, creating it if needed, and takes the
-// OS lock on it without blocking. It returns an error that matches
-// oslock.ErrBusy if another process holds the lock.
-func acquire(path string) (*os.File, error) {
+// OS lock on it, shared or exclusive, without blocking. It returns an error
+// that matches oslock.ErrBusy if another process holds the lock in a mode
+// that conflicts.
+func acquire(path string, shared bool) (*os.File, error) {
+	lockFn := tryLockFn
+	if shared {
+		lockFn = tryRLockFn
+	}
+
 	// restartErr is why the last pass started over. replaced records
-	// whether any pass found the lock file replaced, meaning other processes
-	// are taking and releasing the lock.
+	// whether any pass found the lock file replaced or being removed,
+	// meaning other processes are taking and releasing the lock.
 	var (
 		restartErr error
 		replaced   bool
@@ -295,6 +481,16 @@ func acquire(path string) (*os.File, error) {
 				return nil, errz.Err(err)
 			case oslock.IsBusyOpen(err):
 				return nil, errz.Err(oslock.ErrBusy)
+			case oslock.IsRemovedOpen(path, err):
+				// A releasing holder is removing the lock file, which
+				// takes moments. Start over rather than report the lock
+				// as busy: on Windows, IsRemovedOpen may have created the
+				// file, and the next pass most likely locks it, rather
+				// than leave it behind unowned when Lock, with a zero
+				// timeout, gives up.
+				replaced = true
+				restartErr = oslock.ErrBusy
+				continue
 			case errors.Is(err, os.ErrNotExist):
 				// The lock file's dir was removed after Lock created it,
 				// as sq cache clear does to a cache leaf after releasing
@@ -316,7 +512,7 @@ func acquire(path string) (*os.File, error) {
 			afterOpenHook()
 		}
 
-		if err = tryLockFn(f); err != nil {
+		if err = lockFn(f); err != nil {
 			_ = f.Close()
 			if oslock.IsStale(err) {
 				// On NFS, another host removed the file after we opened it.
@@ -346,7 +542,9 @@ func acquire(path string) (*os.File, error) {
 		fiPath, err = pathStatFn(path)
 		switch {
 		case err == nil && os.SameFile(fiLocked, fiPath):
-			writePID(f)
+			if !shared {
+				writePID(f)
+			}
 			return f, nil
 		case err == nil && fiPath.Mode()&os.ModeSymlink != 0:
 			// A symlink replaced the lock file after it was opened.
@@ -427,10 +625,33 @@ func isPIDContent(b []byte) bool {
 	return true
 }
 
-// release releases the OS lock held via f, closes f, and removes the lock
-// file at path.
-func release(path string, f *os.File) error {
+// isFileAt reports whether path names the file that f has open.
+func isFileAt(f *os.File, path string) bool {
+	fiLocked, err := fileStatFn(f)
+	if err != nil {
+		return false
+	}
+	fiPath, err := pathStatFn(path)
+	return err == nil && os.SameFile(fiLocked, fiPath)
+}
+
+// release releases the OS lock held via f, exclusive if excl is true and
+// shared otherwise, closes f, and removes the lock file at path, unless
+// another process holds the lock shared.
+func release(path string, f *os.File, excl bool) error {
 	if oslock.RemoveWhileHeld {
+		if !excl {
+			// Another process may hold the lock shared too, and removing the
+			// file would let a third process create a new file at path and
+			// lock it exclusive. So convert to exclusive first: that succeeds
+			// only if no other process holds the lock. If it fails, leave the
+			// file for the other holders: closing f releases the lock (a
+			// failed conversion may already have, on Linux).
+			if err := tryLockFn(f); err != nil {
+				return errz.Err(f.Close())
+			}
+		}
+
 		// Remove the file before releasing the lock, so that no other
 		// process can lock the file between the release and the removal.
 		// A process already waiting on the removed file restarts; see
