@@ -104,7 +104,7 @@ func Test_diffColumns(t *testing.T) {
 
 	// An exempt column skips only the rebuild: DiffMeta's checks still run.
 	exempt := c
-	exempt.Want.RebuildExempt = Is("free-form name")
+	exempt.Want.RebuildExempt = Is("free-form name (#1365)")
 	cols, err = Resolve([]Case{exempt}, "v9.1.0")
 	require.NoError(t, err)
 	msgs = diffColumns("TableMetadata", cfg, "v9.1.0", tbl, cols)

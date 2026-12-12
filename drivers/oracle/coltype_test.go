@@ -93,11 +93,9 @@ var oraTypeCases = []typetest.Case{
 	// candidate issue (#1388): FLOAT is kind float in inspect, but its query result
 	// kind is decimal, and its values come back as decimals.
 	typetest.NewCase("float", "FLOAT", fixt.FloatZ, fixt.Float, "FLOAT", "FLOAT(126)", kind.Float).
-		WithWant(typetest.Want{
-			QueryKind: typetest.Is(kind.Decimal),
-			Zero:      typetest.Is[any](decimal.New(0, 0)),
-			Val:       typetest.Is[any](decimal.New(77, -1)),
-		}).
+		WithKnownKindMismatch(kind.Decimal, "#1388").
+		WithWantZero(decimal.New(0, 0)).
+		WithWantVal(decimal.New(77, -1)).
 		WithWantDefault(""),
 
 	typetest.NewCase("binary_float", "BINARY_FLOAT", fixt.FloatZ, fixt.Float, "BINARY_FLOAT", "BINARY_FLOAT",
@@ -191,20 +189,16 @@ var oraTypeCases = []typetest.Case{
 	// decimals 0 and 1, and JSON values as bytes.
 	typetest.NewCase("boolean", "BOOLEAN", fixt.BoolZ, fixt.Bool, "BOOLEAN", "BOOLEAN", kind.Unknown).
 		WithMinVer("v23.0.0").
-		WithWant(typetest.Want{
-			QueryKind: typetest.Is(kind.Decimal),
-			Zero:      typetest.Is[any](decimal.New(0, 0)),
-			Val:       typetest.Is[any](decimal.New(1, 0)),
-		}).
+		WithKnownKindMismatch(kind.Decimal, "#1366").
+		WithWantZero(decimal.New(0, 0)).
+		WithWantVal(decimal.New(1, 0)).
 		WithIssue("#1366").
 		WithWantDefault(""),
 	typetest.NewCase("json", "JSON", fixt.JSONZ, fixt.JSON, "JSON", "JSON", kind.Unknown).
 		WithMinVer("v21.0.0").
-		WithWant(typetest.Want{
-			QueryKind: typetest.Is(kind.Bytes),
-			Zero:      typetest.Is[any]([]byte(`{}`)),
-			Val:       typetest.Is[any]([]byte(`{"val":7}`)),
-		}).
+		WithKnownKindMismatch(kind.Bytes, "#1366").
+		WithWantZero([]byte(`{}`)).
+		WithWantVal([]byte(`{"val":7}`)).
 		WithIssue("#1366").
 		WithWantDefault(""),
 

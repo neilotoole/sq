@@ -448,13 +448,16 @@ func TestFiles_AddStdin_Twice(t *testing.T) {
 
 // TestFiles_Ping_HTTP_TransportError covers the Ping HTTP branch where the HTTP
 // client's Do fails (here, connection refused on a loopback port nothing
-// listens on).
+// listens on). The error must not show the URL's query (gh1561).
 func TestFiles_Ping_HTTP_TransportError(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/x.csv"}
-	require.Error(t, fs.Ping(ctx, src))
+	const secret = "S3CRET"
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/x.csv?sig=" + secret}
+	err := fs.Ping(ctx, src)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), secret)
 }
 
 // TestFiles_Ping_HTTP_BadRequestURL covers the Ping HTTP branch where
@@ -466,6 +469,9 @@ func TestFiles_Ping_HTTP_BadRequestURL(t *testing.T) {
 
 	// Classified as an HTTP location, but http.NewRequestWithContext can't
 	// parse it.
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://\x7f/x.csv"}
-	require.Error(t, fs.Ping(ctx, src))
+	const secret = "S3CRET"
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://\x7f/x.csv?sig=" + secret}
+	err := fs.Ping(ctx, src)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), secret)
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/contextio"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 )
@@ -91,10 +92,11 @@ func (c *cache) paths(req *http.Request) (header, body, sum string) {
 //   - The body file exists
 //   - The checksums.txt file exists
 //   - The checksum in checksums.txt matches a freshly computed checksum of the body
+//   - The stored response's status, if it can be read, is 200
 //
 // If the cache is inconsistent (some files exist but not others, or checksums
-// don't match), exists calls [cache.clearIfInconsistent] to clean up the
-// invalid state before returning false.
+// don't match), or its stored status isn't 200, exists calls
+// [cache.clearIfInconsistent] to clean it up before returning false.
 //
 // The request is used to determine the cache file paths and to provide
 // context for logging.
@@ -119,7 +121,9 @@ func (c *cache) exists(req *http.Request) bool {
 	return ok
 }
 
-// clearIfInconsistent deletes the cache if it is in an inconsistent state.
+// clearIfInconsistent deletes the cache if it is in an inconsistent state, or
+// if the stored response's status was read and isn't 200 (see
+// [cache.storedStatus]).
 //
 // A cache is inconsistent if some but not all of the three required files
 // (header, body, checksums.txt) exist, or if the stored checksum doesn't match
@@ -130,10 +134,12 @@ func (c *cache) exists(req *http.Request) bool {
 //   - Disk corruption affected some files
 //   - Manual tampering with cache files
 //
-// This method is called by [cache.exists] before checking validity. If the
-// cache is empty or fully consistent, this method is a no-op and returns nil.
-// If an inconsistency is detected, [cache.clear] is called to remove all
-// cache files.
+// This method is called by [cache.exists] before checking validity. If an
+// inconsistency is detected, or a stored status other than 200 is read,
+// [cache.clear] is called to remove all cache files. Otherwise, the cache is
+// left alone: that includes a stored header that can't be read, which is
+// left to the reader of the cached response. An error is returned if the
+// cache dir can't be read, or the cache can't be cleared.
 func (c *cache) clearIfInconsistent(req *http.Request) error {
 	mainDir := filepath.Join(c.dir, "main")
 	if !ioz.DirExists(mainDir) {
@@ -172,14 +178,43 @@ func (c *cache) clearIfInconsistent(req *http.Request) error {
 		lg.FromContext(req.Context()).Warn("Deleting inconsistent cache", lga.Dir, c.dir)
 		return c.clear(req.Context())
 	}
+
+	if status, ok := c.storedStatus(req, fpHeader); ok && status != http.StatusOK {
+		// The cache never stores a response whose status isn't 200, but an
+		// earlier version of sq did, such as a 404 page on a first download.
+		// Serving it would ingest the page as the source's data.
+		lg.FromContext(req.Context()).Warn("Deleting cached response with unexpected HTTP status",
+			lga.Dir, c.dir, lga.Status, status)
+		return c.clear(req.Context())
+	}
 	return nil
+}
+
+// storedStatus returns the status of the response stored in fpHeader, the
+// cache's header file, and true. It returns false if the header can't be
+// read: that's for the reader of the cached response to deal with.
+func (c *cache) storedStatus(req *http.Request, fpHeader string) (status int, ok bool) {
+	f, err := os.Open(fpHeader)
+	if err != nil {
+		return 0, false
+	}
+	defer lg.WarnIfCloseError(lg.FromContext(req.Context()), msgCloseCacheHeaderFile, f)
+
+	resp, err := httpz.ReadResponseHeader(bufio.NewReader(f), req) //nolint:bodyclose // No body is read.
+	if err != nil {
+		return 0, false
+	}
+	return resp.StatusCode, true
 }
 
 // get retrieves a cached HTTP response for the given request, if available.
 //
 // If no valid cache exists, get returns (nil, nil). A valid cache requires
-// the header file to exist and be accessible, and for the cached checksums
-// to match (see [cache.checksumsMatch]).
+// the header file to exist and be accessible, for the cached checksums to
+// match (see [cache.checksumsMatch]), and for the stored response's status
+// to be 200 (see [cache.clearIfInconsistent], which deletes a response with
+// another status, if it can). If the stored response can't be read or
+// parsed, get returns an error.
 //
 // On success, get returns the reconstructed [http.Response] with a readable
 // Body. The response is reconstructed by:
@@ -234,6 +269,14 @@ func (c *cache) get(ctx context.Context, req *http.Request) (*http.Response, err
 	if err != nil {
 		lg.WarnIfCloseError(log, msgCloseCacheBodyFile, bodyFile)
 		return nil, errz.Err(err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		// The cache never stores such a response, but an earlier version of sq
+		// did. [cache.clearIfInconsistent] deletes it, but if that failed, it's
+		// still here: it mustn't be served.
+		lg.WarnIfCloseError(log, msgCloseCacheBodyFile, bodyFile)
+		return nil, nil //nolint:nilnil
 	}
 
 	// We need to explicitly close bodyFile. To do this (on the happy path),

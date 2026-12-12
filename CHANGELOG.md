@@ -333,7 +333,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1561]: [`sq add`](https://sq.io/docs/cmd/add) showed a password in its error message for an
   invalid location when the password was in a query parameter such as `sslpassword` or
   `access_token`, as in `postgres://alice@db:99999999999999999999/sakila?sslpassword=pw`. The
-  password is now shown as `xxxxx`.
+  password is now shown as `xxxxx`. `sq add -p` could also show such a location, with its password,
+  when the location wasn't a valid URL. It no longer shows the location.
 - [#1498]: `sq diff --data` hung on a table whose name contains `"`. It
   now compares that table like any other, as well as tables whose names contain `\`.
 - [#1498]: `sq diff --data` treated a table as empty when the source listed it but querying it
@@ -484,6 +485,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1773]: With [`download.cache`](https://sq.io/docs/config#downloadcache) off, a query of a
   remote source failed with `calculate file checksum`, unless the ingest cache was off too. `sq`
   now downloads and ingests the source again each time it's used, without the ingest cache.
+- [#1781]: When a remote source had no cached download, `sq` accepted the server's response
+  whatever its HTTP status. A `404` page, for example, was cached and ingested as the source's
+  data: a query returned the page as data, or failed with an unrelated error, such as a CSV parse
+  error. Such a download now fails, naming the source, as in
+  `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
+  response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
+  response other than `200` that an earlier version cached is no longer used.
 - [#1699]: In `sq inspect --markdown`, a view definition with a line of three backticks, such as
   one inside a SQL comment, closed the `sql` code block early, and the rest of the definition was
   output as Markdown, including any HTML in it. The whole definition now stays inside the code
@@ -518,6 +526,30 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`--markdown`](https://sq.io/docs/output#markdown) output, a NULL value showed the value of the
   cell to its left in the same row, so a row `('x', NULL, 7, NULL)` printed as `x | x | 7 | 7`. A
   NULL value is now an empty cell, as in CSV output.
+- [#1561]: With [logging](https://sq.io/docs/config#logging) enabled, `sq` wrote its whole command
+  line to the log file, including a password in a source location, such as in
+  `sq add postgres://alice:pw@db/sakila`, and the secret value given to
+  [`sq config keyring create`](https://sq.io/docs/cmd/config-keyring-create) or
+  `sq config keyring update`. The log now records only the command, such as `add` or
+  `config keyring create`.
+- [#1561]: With logging enabled, several log entries written by `sq add` and shell completion
+  recorded a source location, including any secret in it, such as one in a query parameter that
+  `sq` doesn't recognize as secret. Those entries now record only the source's handle and the
+  location's scheme. The query parameters `clientSecret`, `accessToken` and `OAuth2Secret` are now
+  masked like a password in redacted output.
+- [#1561]: With logging enabled, the log entries for a remote file source's HTTP requests and
+  responses showed the file's full URL, including a password and query values such as a presigned
+  URL's signature. In the default log format, they also showed every response header as is,
+  including cookies. Those entries now show only the URL's scheme, host and port, and mask cookies
+  and URL-valued headers. The errors shown when a download fails, or when `sq` can't determine the
+  file's type, show the URL the same way.
+- [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
+  location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
+  resolves the reference first, as the other commands do.
+- [#1740]: The `SQ_LOG_LEVEL` envar had no effect. A valid level, such as `debug`, was reported in
+  the log as invalid, and the level from config was used instead. An invalid level set the level
+  to `info`, without reporting it. A valid level now applies, and an invalid one is reported in the
+  log, with the level from config used instead.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2430,10 +2462,12 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1706]: https://github.com/neilotoole/sq/issues/1706
 [#1711]: https://github.com/neilotoole/sq/issues/1711
 [#1736]: https://github.com/neilotoole/sq/issues/1736
+[#1740]: https://github.com/neilotoole/sq/pull/1740
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
+[#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1805]: https://github.com/neilotoole/sq/issues/1805

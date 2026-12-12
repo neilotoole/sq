@@ -133,7 +133,7 @@ var rqTypeCases = []typetest.Case{
 	// candidate issue (#1388): JSON has no kind in inspect, but its query result kind
 	// is text.
 	typetest.NewCase("json", "JSON", fixt.JSONZ, fixt.JSON, "JSON", "JSON", kind.Unknown).
-		WithWant(typetest.Want{QueryKind: typetest.Is(kind.Text)}).
+		WithKnownKindMismatch(kind.Text, "#1388").
 		WithWantDefault("'{\"val\": 7}'"),
 
 	// A column declared with no type, and one with a type name SQLite doesn't
@@ -153,16 +153,16 @@ var rqTypeCases = []typetest.Case{
 		WithPerVariant(typetest.PerVariant{
 			NotNull:   typetest.Want{QueryErr: typetest.Is(untypedQueryErr)},
 			Nullable:  typetest.Want{QueryErr: typetest.Is(untypedQueryErr)},
-			Defaulted: typetest.Want{QueryKind: typetest.Is(kind.Text)},
+			Defaulted: typetest.Want{KindMismatch: typetest.KnownKindMismatch(kind.Text, "#1388")},
 		}).
 		WithWantDefault("'seven'"),
 	typetest.NewCase("widget", "WIDGET", fixt.IntZ, fixt.Text, "WIDGET", "WIDGET", kind.Unknown).
-		WithWant(typetest.Want{
-			QueryKind: typetest.Is(kind.Float),
-			Zero:      typetest.Is[any](float64(0)),
-		}).
+		WithKnownKindMismatch(kind.Float, "#1388").
+		WithWantZero(float64(0)).
 		WithWantDefault("'seven'").
-		WithPerVariant(typetest.PerVariant{Defaulted: typetest.Want{QueryKind: typetest.Is(kind.Text)}}),
+		WithPerVariant(typetest.PerVariant{
+			Defaulted: typetest.Want{KindMismatch: typetest.KnownKindMismatch(kind.Text, "#1388")},
+		}),
 
 	// A value that doesn't match the declared type: SQLite stores the text
 	// "seven" in an INTEGER column as text, and querying the column then
