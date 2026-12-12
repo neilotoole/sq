@@ -173,8 +173,9 @@ type querySources struct {
 	// before it. The pipeline rejects such a query.
 	joinWithoutTable bool
 
-	// activeTable is true if the query's leftmost table is in the active
-	// source.
+	// activeTable is true if the query's leftmost table has no handle, or
+	// the @active handle, and so needs an active source. It's false if the
+	// table names the active source by its own handle.
 	activeTable bool
 }
 
