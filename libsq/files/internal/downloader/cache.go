@@ -134,10 +134,11 @@ func (c *cache) exists(req *http.Request) bool {
 //   - Disk corruption affected some files
 //   - Manual tampering with cache files
 //
-// This method is called by [cache.exists] before checking validity. If the
-// cache is empty, or fully consistent with a stored status of 200, this method
-// is a no-op and returns nil. Otherwise, [cache.clear] is called to remove all
-// cache files.
+// This method is called by [cache.exists] before checking validity. If an
+// inconsistency is detected, or a stored status other than 200 is read,
+// [cache.clear] is called to remove all cache files. Otherwise, this method
+// is a no-op and returns nil: that includes a stored header that can't be
+// read, which is left to the reader of the cached response.
 func (c *cache) clearIfInconsistent(req *http.Request) error {
 	mainDir := filepath.Join(c.dir, "main")
 	if !ioz.DirExists(mainDir) {
@@ -208,8 +209,10 @@ func (c *cache) storedStatus(req *http.Request, fpHeader string) (status int, ok
 // get retrieves a cached HTTP response for the given request, if available.
 //
 // If no valid cache exists, get returns (nil, nil). A valid cache requires
-// the header file to exist and be accessible, and for the cached checksums
-// to match (see [cache.checksumsMatch]).
+// the header file to exist and be accessible, for the cached checksums to
+// match (see [cache.checksumsMatch]), and for the stored response's status
+// to be 200 (see [cache.clearIfInconsistent], which deletes a response with
+// another status, if it can).
 //
 // On success, get returns the reconstructed [http.Response] with a readable
 // Body. The response is reconstructed by:
