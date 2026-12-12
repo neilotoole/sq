@@ -5098,6 +5098,20 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
+			// The last projection names film_id with its table, and the one
+			// before it selects film_id without one: the rows of a join's
+			// projection hold a table's column only where the projection
+			// named the table. So the last one replaces it, as it does
+			// without the row range.
+			name:         "join-range-projection-bare-col-projection-with-table",
+			in:           `@sakila | .actor:a | join(.film_actor:f, .a.actor_id == .f.actor_id) | order_by(.a.actor_id, .f.film_id) | .[0:3] | .a.first_name, .film_id | .first_name, .f.film_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "PENELOPE"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(1, 1, "23"), assertSinkCellString(2, 1, "25"),
+			},
+		},
+		{
 			// The second projection replaces the first, so the third doesn't
 			// read the first one's alias: it replaces both, and reads the
 			// table's last_name. The order_by sorts on the table's actor_id.
@@ -5129,6 +5143,15 @@ func TestQuery_subquery(t *testing.T) {
 			name:            "unique-join-group-by-rownum-alias",
 			in:              `@sakila | .payment | .payment_id, .staff_id | unique | join(.customer:c, .staff_id == .c.customer_id) | group_by(.first_name) | rownum():first_name, count:n | order_by(.n-)`,
 			wantErrContains: "column {.first_name} doesn't name its table, in a join after unique or a row range",
+		},
+		{
+			// The same where the name is a column of the unique's rows, under
+			// the alias q: the query groups by it, and not by the customer's
+			// customer_id, which the database would find for the name.
+			name:         "unique-join-group-by-rownum-alias-of-subquery-col",
+			in:           `@sakila | .payment | .payment_id, .staff_id, .customer_id:q | unique | join(.customer:c, .staff_id == .c.customer_id) | rownum():customer_id, count:n | group_by(.customer_id) | order_by(.n-)`,
+			wantRecCount: 599,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
 		},
 		{
 			// A projection that reads an alias of the projection before it

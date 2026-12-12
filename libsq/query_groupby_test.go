@@ -120,6 +120,15 @@ func TestQuery_groupby(t *testing.T) {
 			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 2,
 		},
+		{
+			// A query can't group by rownum() either, which numbers the
+			// groups: customer_id is the table's column, though rownum()
+			// takes its name.
+			name:         "group_by/name-of-rownum-alias",
+			in:           `@sakila | .payment | rownum():customer_id, count:n | group_by(.customer_id) | order_by(.n-) | .[0:2]`,
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 1, "46"), assertSinkCellString(1, 1, "45")},
+		},
 	}
 
 	for _, tc := range testCases {

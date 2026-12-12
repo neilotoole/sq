@@ -1176,11 +1176,12 @@ window leaves that term out. Nor does grouping by a constant split the rows, so 
 a projection that aggregates leaves it out too. A projection that doesn't aggregate only groups
 its rows if it has a `GROUP BY`, which then names the constant's alias.
 
-A query can't group by an aggregate, so a `group_by` name that's an aggregate's alias, as in
-`count:customer_id | group_by(.customer_id)`, is a column that the query reads
-(`resolver.groupRef`). An `order_by` that precedes that projection then sorts on the key, not on
-the count. So is a name that no result column has as it's written, and that only aggregates have
-in another case, as in `group_by(.customer_id) | count:CUSTOMER_ID`: an `order_by(.customer_id)`
+A query can't group by an aggregate, or by `rownum()`, which numbers the groups. So a `group_by`
+name that's the alias of one, as in `count:customer_id | group_by(.customer_id)`, is a column that
+the query reads (`resolver.groupRef`). An `order_by` that precedes that projection then sorts on
+the key, not on the count. So is a name that no result column has as it's written, and that only
+such columns have in another case, as in `group_by(.customer_id) | count:CUSTOMER_ID`: an
+`order_by(.customer_id)`
 sorts on the key wherever it's written (`resolver.orderRef`), though databases that match names
 case-insensitively would sort on the count. And in a query that reads from tables, a `group_by` that precedes the projection leaves
 its name to the database, which binds it to a table's column first, though a result column takes
@@ -1220,7 +1221,10 @@ projection's rows instead. A later projection replaces the two only if it refers
 aliases that the first of them gives (`planChunk.replacesAll`). In a `SELECT` that joins, the name
 of a column that a projection selects with its table, as in `.c.first_name`, counts as its alias
 if the next projection reads no column that it doesn't select: a `.first_name` after it reads its
-rows, and so the customer's column, whichever columns of that name the range's rows have. A
+rows, and so the customer's column, whichever columns of that name the range's rows have. The
+rows of a join's projection hold a table's column only where the projection named the table, so a
+projection that names a column with its table, after one that selected the column without a table,
+replaces that one too (`planChunk.holdsTableCols`). A
 `SELECT` that has no `unique` or row range of its own renders only its last projection, as a query
 with no subquery does, so `.[2:5] | count | count` counts the range's rows once.
 Likewise, an `order_by` that follows a projection can sort on a name that only that projection

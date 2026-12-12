@@ -552,7 +552,13 @@ func (c *planChunk) readsProjAlias(seg *ast.SegmentNode) bool {
 //	join(.customer:c, ...) | .[0:3] | .c.first_name | .actor_id, .first_name
 //
 // does, can't read its rows. It replaces the projection, as it would without
-// the row range.
+// the row range. So does one that names a column with its table, where the
+// projection selected the column without one, as the last one does in
+//
+//	join(.film_actor:f, ...) | .[0:3] | .a.first_name, .film_id | .first_name, .f.film_id
+//
+// since a join's rows hold a table's column only where the projection named
+// the table: see holdsTableCols.
 func (c *planChunk) replacedBy(seg *ast.SegmentNode) bool {
 	switch {
 	case readsManyRows(seg):
@@ -560,8 +566,33 @@ func (c *planChunk) replacedBy(seg *ast.SegmentNode) bool {
 	case !c.readsProjAlias(seg):
 		return true
 	default:
-		return !refersToAny(seg, c.projOwnAliases) && !c.keeps(seg)
+		return !refersToAny(seg, c.projOwnAliases) && (!c.keeps(seg) || !c.holdsTableCols(seg))
 	}
+}
+
+// holdsTableCols returns true if the rows of c's projection, read as a
+// subquery, hold each column that seg names with its table. The rows of a
+// SELECT that joins hold a table's column only where the projection selected
+// it with that table, as it's written: a column that it selected without one
+// could be any table's (see render.SubqueryCols). The rows of any other
+// SELECT hold each column that the projection keeps: see keeps.
+func (c *planChunk) holdsTableCols(seg *ast.SegmentNode) bool {
+	if !c.has[segJoin] {
+		return true
+	}
+
+	holds := true
+	_ = ast.NewWalker(seg).
+		AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+			sel := n.(*ast.TblColSelectorNode)
+			if !slices.ContainsFunc(c.projCols, func(pc keptCol) bool {
+				return pc.tbl == sel.TblName() && pc.name == sel.ColName()
+			}) {
+				holds = false
+			}
+			return nil
+		}).Walk()
+	return holds
 }
 
 // replacesAll returns true if the projection seg replaces each of c's

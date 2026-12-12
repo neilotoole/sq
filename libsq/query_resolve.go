@@ -485,14 +485,15 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 // written before the query's projection: the name is a column that the
 // projection reads, if that's known. Otherwise it's a result column first.
 //
-// A query can't group by an aggregate. So a group_by name that's the alias of
-// one, as customer_id is in
+// A query can't group by an aggregate, or by rownum(), which numbers the
+// groups. So a group_by name that's the alias of one, as customer_id is in
 //
 //	.payment | max(.staff_id):customer_id, count | group_by(.customer_id)
 //
 // is a column that the query reads, wherever the group_by is written. So is
-// a name that no result column has as it's written, and that only aggregates
-// have in another case, as in "count:CUSTOMER_ID | group_by(.customer_id)".
+// a name that no result column has as it's written, and that only such
+// columns have in another case, as in
+// "count:CUSTOMER_ID | group_by(.customer_id)".
 //
 // A query that reads from tables renders the name as it always has: the
 // database binds it, to a table's column first. A column that's known is
@@ -525,7 +526,7 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 		}
 	}
 
-	if !having && (result >= 0 && aggregates(r.qm.Cols[result]) || result < 0 && r.onlyAggregatesTake(name)) {
+	if !having && (result >= 0 && readsManyRows(r.qm.Cols[result]) || result < 0 && r.onlyAggregatesTake(name)) {
 		result = -1
 		if !known {
 			col, known = r.loneInputCol(name)
@@ -559,15 +560,15 @@ func aggregates(col ast.ResultColumn) bool {
 }
 
 // onlyAggregatesTake returns true if a result column has the name, in any
-// case, and every result column that does holds an aggregate function. See
-// takesName.
+// case, and every result column that does holds an aggregate function or
+// rownum(): see readsManyRows and takesName.
 func (r *resolver) onlyAggregatesTake(name string) bool {
 	found := false
 	for _, col := range r.qm.Cols {
 		if !strings.EqualFold(naturalName(col), name) {
 			continue
 		}
-		if !aggregates(col) {
+		if !readsManyRows(col) {
 			return false
 		}
 		found = true
