@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -46,6 +47,13 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 
 	if errors.Is(err, errz.ErrNoMsg) {
 		// errNoMsg is a sentinel err that sq doesn't want to print
+		return
+	}
+
+	if IsStdoutBrokenPipe(err) {
+		// The reader of stdout went away, as in "sq ... | head". That's not
+		// something to report: the user closed the pipe on purpose.
+		log.Info("Stdout closed by reader", lga.Err, err)
 		return
 	}
 
@@ -265,4 +273,14 @@ func hasNonCancelErr(err error) bool {
 		err = errors.Unwrap(err)
 	}
 	return false
+}
+
+// IsStdoutBrokenPipe returns true if err is a failed write to stdout because
+// the reader of the pipe went away, as in "sq ... | head" once head exits.
+// A broken pipe on any other file, or on a network connection, is not
+// matched: that's a real error.
+func IsStdoutBrokenPipe(err error) bool {
+	pathErr, ok := errors.AsType[*fs.PathError](err)
+	return ok && pathErr.Op == "write" && pathErr.Path == os.Stdout.Name() &&
+		isBrokenPipeErrno(pathErr.Err)
 }

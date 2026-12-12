@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	colorable "github.com/mattn/go-colorable"
@@ -29,6 +30,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
@@ -680,7 +682,9 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		// won't be colorized either way. Unlike the stderr switch above, there's
 		// no progress bar riding on stdout, so the terminal-vs-not distinction
 		// makes no observable difference here; a single arm covers both.
-		outCfg.out = colorable.NewNonColorable(stdout)
+		// NewStripWriter, unlike colorable.NewNonColorable, returns write
+		// errors, so that sq stops when the reader of a pipe goes away.
+		outCfg.out = colorz.NewStripWriter(stdout)
 		outCfg.outPr.EnableColor(false)
 	}
 
@@ -697,7 +701,75 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		cmd.SetContext(progress.NewContext(ctx, prog))
 	}
 
+	// Record the first error writing to out, as some writers ignore write
+	// errors. ExecuteWith checks it via outWriteErr, so that a failed write
+	// doesn't pass for success.
+	outCfg.out = newErrRecorder(outCfg.out)
+
 	return outCfg
+}
+
+// outWriteErr returns the first error from writing to ru.Out, or to
+// rootCmd's output, if getOutputConfig and newCommandTree wrapped them in an
+// errRecorder.
+func outWriteErr(ru *run.Run, rootCmd *cobra.Command) error {
+	if ru != nil {
+		if rec, ok := ru.Out.(*errRecorder); ok {
+			if err := rec.Err(); err != nil {
+				return err
+			}
+		}
+	}
+	if rootCmd != nil {
+		if rec, ok := rootCmd.OutOrStdout().(*errRecorder); ok {
+			return rec.Err()
+		}
+	}
+	return nil
+}
+
+// errRecorder is an io.Writer that records the first error from writing to
+// w. After that, every write returns the error without writing. Some writers
+// ignore write errors, so the recorded error is checked once the command is
+// done. It is safe for concurrent use: writes are serialized, and Err doesn't
+// wait for a write that is blocked, as on a full pipe.
+type errRecorder struct {
+	w       io.Writer
+	err     error
+	writeMu sync.Mutex
+	errMu   sync.Mutex
+}
+
+func newErrRecorder(w io.Writer) *errRecorder {
+	return &errRecorder{w: w}
+}
+
+// Write implements io.Writer.
+func (r *errRecorder) Write(p []byte) (int, error) {
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+
+	if err := r.Err(); err != nil {
+		return 0, err
+	}
+
+	n, err := r.w.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		r.errMu.Lock()
+		r.err = err
+		r.errMu.Unlock()
+	}
+	return n, err
+}
+
+// Err returns the first error from writing to w, if any.
+func (r *errRecorder) Err() error {
+	r.errMu.Lock()
+	defer r.errMu.Unlock()
+	return r.err
 }
 
 func getFormat(cmd *cobra.Command, o options.Options) format.Format {

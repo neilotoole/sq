@@ -3,6 +3,7 @@ package raww_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image/gif"
 	"testing"
 
@@ -65,4 +66,29 @@ func TestRecordWriter_TblBytes(t *testing.T) {
 	require.Equal(t, fBytes, buf.Bytes())
 	_, err = gif.Decode(bytes.NewReader(buf.Bytes()))
 	require.NoError(t, err)
+}
+
+// countingFailWriter fails every write with err, counting the writes.
+type countingFailWriter struct {
+	err    error
+	writes int
+}
+
+func (w *countingFailWriter) Write([]byte) (int, error) {
+	w.writes++
+	return 0, w.err
+}
+
+// TestRecordWriter_WriteError verifies that the writer returns the first write
+// error, instead of writing every remaining value to a closed pipe.
+func TestRecordWriter_WriteError(t *testing.T) {
+	ctx := context.Background()
+	recMeta, recs := testh.RecordsFromTbl(t, sakila.Duck, sakila.TblActor)
+
+	wantErr := errors.New("broken pipe")
+	dest := &countingFailWriter{err: wantErr}
+	w := raww.NewRecordWriter(dest, output.NewPrinting())
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.ErrorIs(t, w.WriteRecords(ctx, recs), wantErr)
+	require.Equal(t, 1, dest.writes)
 }
