@@ -45,12 +45,9 @@ func checkDefaultRoundTrip(t *testing.T, th *testh.Helper, src *source.Source, c
 		return
 	}
 
-	colDecl := cfg.ColumnDecl
-	if colDecl == nil {
-		colDecl = DefaultColumnDecl
-	}
-	rtTbl := stringz.UniqTableName("type_test_rt")
-	if !createRoundTripTable(t, th, src, cfg, serverVer, rtTbl, rtCols, checks, colDecl) {
+	colDecl := columnDecl(cfg)
+	rtTbl, ok := createRoundTripTable(t, th, src, cfg, serverVer, rtCols, checks)
+	if !ok {
 		return
 	}
 
@@ -73,17 +70,19 @@ func checkDefaultRoundTrip(t *testing.T, th *testh.Helper, src *source.Source, c
 	})
 }
 
-// createRoundTripTable creates table rtTbl of rtCols on a connection of its
-// own, after cfg.CheckSettings, and registers its drop. If the table can't be
-// created, it fails t and, to point at the cause, tries each column of checks
-// declared alone in a table of its own, reporting each that fails too. It
-// reports whether rtTbl was created. The connection is closed before it
+// createRoundTripTable creates a table of rtCols on a connection of its own,
+// after cfg.CheckSettings, registers its drop, and returns its name. If the
+// table can't be created, it fails t and, to point at the cause, tries each
+// column of checks declared alone in a table of its own, reporting each that
+// fails too. ok reports whether the table was created. The connection is closed before it
 // returns, so that inspecting the table can use it, as it must with a pool of
 // one connection (conn.max-open=1).
-func createRoundTripTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, serverVer,
-	rtTbl string, rtCols, checks []Column, colDecl func(decl string, v Variant, expr string) string,
-) bool {
+func createRoundTripTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, serverVer string,
+	rtCols, checks []Column,
+) (rtTbl string, ok bool) {
 	t.Helper()
+	colDecl := columnDecl(cfg)
+	rtTbl = stringz.UniqTableName("type_test_rt")
 	conn, err := th.OpenDB(src).Conn(th.Context)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close()) }()
@@ -95,7 +94,7 @@ func createRoundTripTable(t *testing.T, th *testh.Helper, src *source.Source, cf
 	create := CreateTable(rtTbl, cfg.RowIDDecl, rtCols, colDecl, cfg.TableSuffix)
 	if _, err = conn.ExecContext(th.Context, create); err == nil {
 		t.Cleanup(func() { th.DropTable(src, tablefq.From(rtTbl)) })
-		return true
+		return rtTbl, true
 	}
 
 	t.Errorf("server %s: default round trip: create table: %v\n%s", serverVer, err, create)
@@ -110,7 +109,15 @@ func createRoundTripTable(t *testing.T, th *testh.Helper, src *source.Source, cf
 		}
 		th.DropTable(src, tablefq.From(one))
 	}
-	return false
+	return "", false
+}
+
+// columnDecl returns cfg.ColumnDecl, or DefaultColumnDecl if it's nil.
+func columnDecl(cfg Config) func(decl string, v Variant, expr string) string {
+	if cfg.ColumnDecl == nil {
+		return DefaultColumnDecl
+	}
+	return cfg.ColumnDecl
 }
 
 // roundTripColumns returns the columns of the round-trip table: cols, with

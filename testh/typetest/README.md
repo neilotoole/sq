@@ -127,7 +127,8 @@ case.
 
 A column's query result kind is expected to be its inspect kind, as
 [#1365](https://github.com/neilotoole/sq/issues/1365)'s spec requires (D8): a
-difference is a bug. Where one is known, record it with
+difference is a bug, apart from the SQLite and rqlite columns whose kind comes
+from their values, which D8 excepts. Where one is known, record it with
 `WithKnownKindMismatch`, citing the issue that tracks it, and say what differs
 in a comment on the case:
 
@@ -144,7 +145,9 @@ that doesn't cite one issue (`#1388`, or `owner/repo#123`), and one whose query
 kind is the inspect kind, so a mismatch that's fixed has its record removed.
 There's no other way to expect a different query kind, so every tolerated
 mismatch is listed with its issue, and a new one fails the test. Phase A of
-#1365 ships only with no new mismatch on any driver.
+#1365 ships only with no new mismatch on any driver. Nothing tells the
+mismatches recorded before phase A from one added since, so a new
+`WithKnownKindMismatch` is for review to catch.
 
 ### Server versions and settings
 
@@ -191,25 +194,34 @@ parentheses around an expression), and `WithDefaultExpr` replaces it for one
 case. Every case states the `default_value` the driver reports for it, with
 `WithWantDefault`, written out even where the text follows a pattern, so a
 change in what the driver reports shows up as a changed expectation. Dump mode
-drafts them.
-
-#1365's spec (D18) makes `default_value` DDL-ready: `DEFAULT` followed by it
-is valid in a column definition, and the column it creates reports the same
-`default_value`. A driver that sets `Config.DefaultRoundTrip` has that checked.
-After the other checks, `Run` creates one more table, declaring each Defaulted
-column as its type with `DEFAULT` and the `default_value` that column reports,
-and requires each to report the same `default_value` again, from both
-`TableMetadata` and `SourceMetadata`. A failure names the column and shows its
-declaration, the reported `default_value` and the one read back. Generated
-columns, which have no default, and Identity columns, whose default names a
-sequence created for their own table, aren't redeclared. The cases should
-cover the defaults D18 names: general expressions, `CURRENT_TIMESTAMP` or the
-engine's equivalent, and string literals that are empty, contain a quote, or
-contain a backslash. A driver whose `default_value` isn't DDL-ready yet leaves
-`DefaultRoundTrip` false; its phase A change turns it on. A type that can't take a default leaves `Defaulted` out with
+drafts them. A type that can't take a default leaves `Defaulted` out with
 `WithVariants`; one that can't on older servers lists the variants to create
 there in its version override, for example
 `typetest.Override{Before: "v8.0.13", Variants: []typetest.Variant{typetest.NotNull, typetest.Nullable}}`.
+
+### The default round trip
+
+[#1365](https://github.com/neilotoole/sq/issues/1365)'s spec (D18) makes
+`default_value` DDL-ready: `DEFAULT` followed by it is valid in a column
+definition, and the column it creates reports the same `default_value`. A driver
+that sets `Config.DefaultRoundTrip` has that checked. After the other checks,
+`Run` creates one more table, declaring each Defaulted column as its type with
+`DEFAULT` and the `default_value` that column reports, and requires each to
+report the same `default_value` again, from both `TableMetadata` and
+`SourceMetadata`. A failure names the column and shows its declaration, the
+reported `default_value` and the one read back. Generated columns, which have no
+default, and Identity columns, whose default names a sequence created for their
+own table, aren't redeclared. The cases should cover the defaults D18 names:
+general expressions, `CURRENT_TIMESTAMP` or the engine's equivalent, and string
+literals that are empty, contain a quote, or contain a backslash. A driver whose
+`default_value` isn't DDL-ready yet leaves `DefaultRoundTrip` false; its phase A
+change turns it on.
+
+The round trip's table holds the tested table's other columns too, declared as
+before, so that a default that refers to another column still works. It's
+created after `Config.CheckSettings`, as the tested table is. If it can't be
+created, each redeclared column is tried in a table of its own, and each that
+fails alone is reported.
 
 ### Expression defaults
 
@@ -310,13 +322,18 @@ A column whose type is outside the `type_params` vocabulary is exempt from the
 rebuild rule, and so is its `underlying_type`: the types #1365's spec lists in
 D7 (enums, arrays, composites and intervals), and free-form SQLite type names
 such as `WHATEVER(7, 2)`. Exempt it with `WithRebuildExempt`, giving the reason,
-which must cite the issue that tracks the gap, such as
-`"interval fields have no type_params field (#681)"`; `Resolve` rejects a
-reason that cites none. The spec's out-of-scope types have theirs: intervals
-(#681), arrays (#545), composites (#609) and vectors (#1309).
-An exempt column isn't required to fail the rebuild: some such types rebuild
-anyway, such as a bare Postgres `interval`. A driver that doesn't report
-`type_params` yet leaves `Config.Rebuild` nil, and nothing is rebuilt.
+which must cite the issue that tracks the gap, such as `"interval fields have no
+type_params field (#681)"`; `Resolve` rejects a reason that cites none. The
+spec's out-of-scope types have theirs: intervals
+([#681](https://github.com/neilotoole/sq/issues/681)), arrays
+([#545](https://github.com/neilotoole/sq/issues/545)), composites
+([#609](https://github.com/neilotoole/sq/issues/609)) and vectors
+([#1309](https://github.com/neilotoole/sq/issues/1309)). A gap D7 accepts for
+good, such as a free-form SQLite name, cites the spec's issue,
+[#1365](https://github.com/neilotoole/sq/issues/1365). An exempt column isn't
+required to fail the rebuild: some such types rebuild anyway, such as a bare
+Postgres `interval`. A driver that doesn't report `type_params` yet leaves
+`Config.Rebuild` nil, and nothing is rebuilt.
 
 ## Dump mode
 

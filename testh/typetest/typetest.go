@@ -340,7 +340,8 @@ type Want struct {
 	// exempt column needn't fail the rebuild: a bare Postgres interval, for
 	// one, rebuilds anyway. It must cite the issue that tracks the gap, such
 	// as #681 for intervals, so that the exempt list stays tied to work that
-	// would remove it, and can't be set with RebuiltColumnType. See
+	// would remove it, or #1365 for a gap D7 accepts for good, such as a
+	// free-form SQLite name. It can't be set with RebuiltColumnType. See
 	// DiffRebuild.
 	RebuildExempt Opt[string]
 
