@@ -274,7 +274,7 @@ If your table is not on the required protocol version it will be upgraded. Colum
 `timestampNtz` feature to hold a `TIMESTAMP_NTZ` column, and the `timeType` feature to hold a
 `TIME` column. A table created with such a column has the feature, but adding such a column to a
 table without the feature fails. `TIME` is in beta on Databricks, and needs Databricks SQL or
-Databricks Runtime 18 or later.
+Databricks Runtime 18 LTS or later.
 
 ### Values
 

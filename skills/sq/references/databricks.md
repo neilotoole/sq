@@ -27,10 +27,10 @@ sends the statement to the warehouse as is, DDL and DML included.
   limit`.
 - **Tables `--insert` creates** are typed by kind: `text`, `uuid`, `null` and `unknown` as `STRING`;
   `int` `BIGINT`; `float` `DOUBLE`; `decimal` `DECIMAL(38,9)`; `bool` `BOOLEAN`; `datetime`
-  `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks, needs Databricks SQL or Runtime
-  18+); `bytes` `BINARY`. No constraints, defaults, table properties or column mapping, so the
-  warehouse won't rename their columns. To keep native types, create the table first (e.g.
-  `sq tbl copy --data=false`).
+  `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks, needs Databricks SQL or
+  Databricks Runtime 18 LTS or later); `bytes` `BINARY`. No constraints, defaults, table properties
+  or column mapping, so the warehouse won't rename their columns. To keep native types, create the
+  table first (e.g. `sq tbl copy --data=false`).
 - **Values:** writes into `ARRAY`, `MAP`, `STRUCT` and `VARIANT` columns are refused (write JSON
   text to a `STRING` column instead). A `DECIMAL` that doesn't fit after rounding half up to the
   column's scale is refused. `BINARY` takes bytes or text. NULL stays NULL (never a zero value),
@@ -46,8 +46,8 @@ sends the statement to the warehouse as is, DDL and DML included.
   `INSERT ... SELECT`; if the `INSERT` fails, it drops the copy. Copying rows into a
   `GENERATED ALWAYS AS IDENTITY` column fails. Views can't be copied.
 - **`sq tbl truncate`** prints no count: Databricks doesn't report one.
-- `sq` never enables table features: adding a `TIMESTAMP_NTZ` column needs the table to have the
-  `timestampNtz` feature already.
+- `sq` never enables table features: adding a `TIME` column needs the table to have the `timeType`
+  feature already, and adding a `TIMESTAMP_NTZ` column the `timestampNtz` feature.
 
 ## Add a source
 
