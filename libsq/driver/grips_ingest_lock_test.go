@@ -621,18 +621,7 @@ func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
 	// the ingest cache was valid, and src wasn't ingested.
 	ingest := func(dlCache bool) (data, dbPath string) {
 		t.Helper()
-		optReg := &options.Registry{}
-		optReg.Add(files.OptCacheLockTimeout)
-		ctx := options.NewContext(context.Background(), options.Options{
-			files.OptCacheLockTimeout.Key(): "5s",
-			files.OptDownloadCache.Key():    dlCache,
-		})
-		noopLock := func(context.Context) (func(), error) { return func() {}, nil }
-		fs, err := files.New(ctx, optReg, noopLock, tu.TempDir(t, "temp"), cacheDir)
-		require.NoError(t, err)
-		gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil,
-			newScratchSrcFn(func(name string) { dbPath = name }))
-
+		ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, dlCache, func(name string) { dbPath = name })
 		g, err := gs.OpenIngest(ctx, src, true, func(ctx context.Context, _ driver.Grip) error {
 			r, errReader := fs.NewReader(ctx, src, true)
 			if errReader != nil {
@@ -647,17 +636,19 @@ func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.NoError(t, g.Close())
-		require.NoError(t, gs.Close())
-		require.NoError(t, fs.Close())
 		return data, dbPath
 	}
 
-	requirePrivate := func(dbPath string) {
+	isPrivate := func(dbPath string) bool {
 		t.Helper()
 		require.NotEmpty(t, dbPath, "src wasn't ingested")
 		rel, err := filepath.Rel(cacheDir, filepath.Dir(dbPath))
 		require.NoError(t, err)
-		require.True(t, strings.HasPrefix(rel, "private"+string(filepath.Separator)), dbPath)
+		return strings.HasPrefix(rel, "private"+string(filepath.Separator))
+	}
+	requirePrivate := func(dbPath string) {
+		t.Helper()
+		require.True(t, isPrivate(dbPath), dbPath)
 	}
 
 	// Download caching is off from the start.
@@ -671,15 +662,66 @@ func TestGrips_OpenIngest_downloadCacheOff(t *testing.T) {
 
 	// A process with download caching on leaves a download and an ingest
 	// cache behind. Then the source changes.
-	data, dbPath = ingest(true)
+	data, cacheDB := ingest(true)
 	require.Equal(t, "a,b\n1,2\n", data)
-	require.NotEmpty(t, dbPath)
+	require.False(t, isPrivate(cacheDB), cacheDB)
 	body.Store("a,b\n1,2\n3,4\n")
 
 	data, dbPath = ingest(false)
 	require.Equal(t, "a,b\n1,2\n3,4\n", data)
 	requirePrivate(dbPath)
 	require.Equal(t, int32(4), requests.Load())
+	require.True(t, ioz.FileAccessible(cacheDB), "the ingest cache DB is left alone")
+}
+
+// newDownloadCacheIngester returns a ctx, Files and Grips over cacheDir, as a
+// new sq process has, with download caching on or off. Its cache DBs are
+// reported to onCreate. The Files and Grips are closed when t ends.
+func newDownloadCacheIngester(t *testing.T, cacheDir string, dlCache bool, onCreate func(name string),
+) (context.Context, *files.Files, *driver.Grips) {
+	t.Helper()
+	optReg := &options.Registry{}
+	optReg.Add(files.OptCacheLockTimeout)
+	ctx := options.NewContext(context.Background(), options.Options{
+		files.OptCacheLockTimeout.Key(): "5s",
+		files.OptDownloadCache.Key():    dlCache,
+	})
+	noopLock := func(context.Context) (func(), error) { return func() {}, nil }
+	fs, err := files.New(ctx, optReg, noopLock, tu.TempDir(t, "temp"), cacheDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	gs := driver.NewGrips(&fakeProvider{drvr: &fakeDriver{}}, fs, nil, newScratchSrcFn(onCreate))
+	t.Cleanup(func() { require.NoError(t, gs.Close()) })
+	return ctx, fs, gs
+}
+
+// TestGrips_OpenIngest_downloadCacheOffSourceOption verifies that OpenIngest
+// reads download.cache from the context, as the downloader does, and not
+// from the source's own options. Were it to read the source's options too,
+// a source whose own options have download caching on, opened with a
+// context that has it off, would go into the ingest cache, while the
+// downloader doesn't keep the download on disk: the ingest would then fail
+// to compute the ingest cache's checksum. (Grips puts a source's own
+// options into the context before it opens the source.)
+func TestGrips_OpenIngest_downloadCacheOffSourceOption(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("a,b\n1,2\n"))
+	}))
+	t.Cleanup(srvr.Close)
+
+	cacheDir := tu.TempDir(t, "cache")
+	var dbPath string
+	ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, false, func(name string) { dbPath = name })
+	src := remoteSource(srvr.URL)
+	src.Options = options.Options{files.OptDownloadCache.Key(): true}
+
+	g, err := gs.OpenIngest(ctx, src, true, readingIngestFn(fs, src))
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
+	rel, err := filepath.Rel(cacheDir, filepath.Dir(dbPath))
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(rel, "private"+string(filepath.Separator)), dbPath)
 }
 
 // TestGrips_OpenIngest_downloadCacheOffLocalFile verifies that download

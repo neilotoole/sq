@@ -90,8 +90,9 @@ var OptCache = options.NewBool(
 	nil,
 	true,
 	"Cache downloads",
-	`Cache downloaded remote files. When false, the download cache is not used and
-the file is re-downloaded on each command.`,
+	`Cache downloaded remote files. When false, the download cache is not used, and
+the file is downloaded again on each command. The ingest cache isn't used for
+the source either, so the data is ingested again too.`,
 	options.TagSource,
 )
 
