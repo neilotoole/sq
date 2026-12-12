@@ -3,6 +3,11 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"net"
+	"os"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 // e2eErrorDetail and friends mirror the relevant subset of sq's JSON error
@@ -161,4 +167,68 @@ func TestPrintError_HumanReadable_EndToEnd(t *testing.T) {
 func TestHumanizeError_ContextPrecedence(t *testing.T) {
 	err := errz.WithHuman(errz.Err(context.Canceled), "@x: confident domain diagnosis")
 	require.Equal(t, "canceled", cli.HumanizeError(err).Error())
+}
+
+func TestIsStdoutBrokenPipe(t *testing.T) {
+	stdoutEPIPE := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
+
+	testCases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "stdout_epipe", err: stdoutEPIPE, want: true},
+		{name: "stdout_epipe_wrapped", err: errz.Wrap(stdoutEPIPE, "write output"), want: true},
+		{
+			name: "stdout_other_errno",
+			err:  &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.ENOSPC},
+			want: false,
+		},
+		{
+			name: "stdout_read",
+			err:  &fs.PathError{Op: "read", Path: os.Stdout.Name(), Err: syscall.EPIPE},
+			want: false,
+		},
+		{
+			name: "other_file_epipe",
+			err:  &fs.PathError{Op: "write", Path: "/tmp/fifo", Err: syscall.EPIPE},
+			want: false,
+		},
+		{
+			name: "socket_epipe",
+			err:  &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)},
+			want: false,
+		},
+		{name: "plain_epipe", err: syscall.EPIPE, want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, cli.IsStdoutBrokenPipe(tc.err))
+		})
+	}
+}
+
+// failWriter fails every write with err.
+type failWriter struct {
+	err error
+}
+
+func (w failWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+// TestExecute_droppedOutputWriteError verifies that a failed write to stdout
+// fails the command, even when the output writer ignores the error, as the
+// text writer does.
+func TestExecute_droppedOutputWriteError(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	wantErr := errors.New("write failed")
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	tr.Run.Stdout = failWriter{err: wantErr}
+	err := tr.Exec("--text", ".actor")
+	require.ErrorIs(t, err, wantErr)
 }

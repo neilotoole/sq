@@ -36,6 +36,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -215,6 +216,13 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
 	err = rootCmd.ExecuteContext(ctx)
+	if err == nil {
+		// The command may have succeeded only because a writer ignored a
+		// failed write, e.g. to a closed pipe in "sq ... | head".
+		if outErr := outWriteErr(ru); outErr != nil {
+			err = errz.Wrap(outErr, "write output")
+		}
+	}
 	lg.WarnIfCloseError(log, "Problem closing run", ru)
 
 	return err

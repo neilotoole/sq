@@ -10,6 +10,7 @@ import (
 	colorable "github.com/mattn/go-colorable"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 )
 
 // NewPrinter returns a new Printer that uses c for colorization. If c is nil,
@@ -315,4 +316,34 @@ func Strip(b []byte) []byte {
 	buf := bytes.Buffer{}
 	_, _ = colorable.NewNonColorable(&buf).Write(b)
 	return buf.Bytes()
+}
+
+// NewStripWriter returns a writer that removes terminal color sequences from
+// what it writes to w, like [colorable.NewNonColorable]. Unlike that writer,
+// it returns the error from w: NonColorable discards it, so a caller writing
+// to a closed pipe would never find out. Once a write to w fails, every later
+// write returns the same error without writing.
+func NewStripWriter(w io.Writer) io.Writer {
+	sw := &stripWriter{dest: &ioz.WrittenWriter{W: w}}
+	sw.nc = colorable.NewNonColorable(sw.dest)
+	return sw
+}
+
+type stripWriter struct {
+	nc   io.Writer
+	dest *ioz.WrittenWriter
+}
+
+// Write implements io.Writer.
+func (sw *stripWriter) Write(p []byte) (int, error) {
+	if sw.dest.Err != nil {
+		return 0, sw.dest.Err
+	}
+
+	// NonColorable always reports success; the real outcome is in sw.dest.
+	_, _ = sw.nc.Write(p)
+	if sw.dest.Err != nil {
+		return 0, sw.dest.Err
+	}
+	return len(p), nil
 }

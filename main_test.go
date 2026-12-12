@@ -1,0 +1,126 @@
+//go:build !windows
+
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// envarRunMain, when set, makes the test binary run sq's main function
+// instead of the tests, so that a test can run sq as a child process.
+const envarRunMain = "SQ_TEST_RUN_MAIN"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(envarRunMain) != "" {
+		main()
+		os.Exit(0)
+	}
+
+	os.Exit(m.Run())
+}
+
+// newSQCmd returns a command that runs this test binary as sq with args,
+// with stdin as its input. Its config, cache and temp dirs are in tmpDir.
+func newSQCmd(t *testing.T, tmpDir, stdin string, args ...string) *exec.Cmd {
+	t.Helper()
+
+	cmd := exec.Command(os.Args[0], args...)
+	// Drop SQ_ROOT: the test harness, which is in this binary too, warns on
+	// stderr if it's set.
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "SQ_ROOT=")
+	})
+	env = append(env,
+		envarRunMain+"=1",
+		"HOME="+tmpDir,
+		"XDG_CACHE_HOME="+filepath.Join(tmpDir, "cache"),
+		"XDG_CONFIG_HOME="+filepath.Join(tmpDir, "config"),
+		"SQ_CONFIG="+filepath.Join(tmpDir, "sqconfig"),
+		"TMPDIR="+tmpDir,
+	)
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(stdin)
+	return cmd
+}
+
+// sqTempDirs returns the per-process temp dirs that sq left in tmpDir.
+func sqTempDirs(t *testing.T, tmpDir string) []string {
+	t.Helper()
+
+	matches, err := filepath.Glob(filepath.Join(tmpDir, "sq", "*", "files_*"))
+	require.NoError(t, err)
+	return matches
+}
+
+// TestBrokenPipe verifies that when the reader of sq's stdout goes away, as in
+// "sq ... | head", sq removes its temp dir, prints nothing, and is killed by
+// SIGPIPE, the same exit that the shell saw before sq handled SIGPIPE.
+func TestBrokenPipe(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := tu.TempDir(t)
+	cmd := newSQCmd(t, tmpDir, "a,b\n1,2\n", "--ingest.driver=csv", "--csv", ".data")
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	cmd.Stdout = w
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+
+	require.NoError(t, cmd.Start())
+	// Close both ends in this process, so that sq's first write to stdout
+	// fails.
+	require.NoError(t, w.Close())
+	require.NoError(t, r.Close())
+
+	err = cmd.Wait()
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	require.True(t, ok, "want *exec.ExitError, got: %v", err)
+	ws, ok := exitErr.Sys().(syscall.WaitStatus)
+	require.True(t, ok)
+	require.True(t, ws.Signaled(), "want killed by signal, got: %v", err)
+	require.Equal(t, syscall.SIGPIPE, ws.Signal())
+	require.Empty(t, stderr.String())
+	require.Empty(t, sqTempDirs(t, tmpDir))
+}
+
+// TestSIGTERM verifies that sq handles SIGTERM like an interrupt: it cancels
+// the command, removes its temp dir, and exits 1.
+func TestSIGTERM(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := tu.TempDir(t)
+	// The query runs until canceled.
+	const query = `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c)
+SELECT count(*) FROM c, data`
+	cmd := newSQCmd(t, tmpDir, "a,b\n1,2\n", "--ingest.driver=csv", "sql", query)
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	require.NoError(t, cmd.Start())
+
+	// sq creates its temp dir after it starts listening for signals.
+	require.Eventually(t, func() bool {
+		return len(sqTempDirs(t, tmpDir)) > 0
+	}, 30*time.Second, 10*time.Millisecond)
+	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
+
+	err := cmd.Wait()
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	require.True(t, ok, "want *exec.ExitError, got: %v", err)
+	require.Equal(t, 1, exitErr.ExitCode(), "stderr: %s", stderr.String())
+	require.Equal(t, "sq: canceled\n", stderr.String())
+	require.Empty(t, sqTempDirs(t, tmpDir))
+}

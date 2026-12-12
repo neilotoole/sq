@@ -29,8 +29,10 @@ import (
 	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -680,7 +682,9 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		// won't be colorized either way. Unlike the stderr switch above, there's
 		// no progress bar riding on stdout, so the terminal-vs-not distinction
 		// makes no observable difference here; a single arm covers both.
-		outCfg.out = colorable.NewNonColorable(stdout)
+		// NewStripWriter, unlike colorable.NewNonColorable, returns write
+		// errors, so that sq stops when the reader of a pipe goes away.
+		outCfg.out = colorz.NewStripWriter(stdout)
 		outCfg.outPr.EnableColor(false)
 	}
 
@@ -697,7 +701,24 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		cmd.SetContext(progress.NewContext(ctx, prog))
 	}
 
+	// Record the first error writing to out, as some writers ignore write
+	// errors. ExecuteWith checks it via outWriteErr, so that a failed write
+	// doesn't pass for success.
+	outCfg.out = &ioz.WrittenWriter{W: outCfg.out}
+
 	return outCfg
+}
+
+// outWriteErr returns the first error from writing to ru.Out, if ru.Out was
+// created by getOutputConfig.
+func outWriteErr(ru *run.Run) error {
+	if ru == nil {
+		return nil
+	}
+	if ww, ok := ru.Out.(*ioz.WrittenWriter); ok {
+		return ww.Err
+	}
+	return nil
 }
 
 func getFormat(cmd *cobra.Command, o options.Options) format.Format {
