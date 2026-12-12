@@ -203,6 +203,9 @@ func (wa *recordHunkWriterAdapter) changedRunsHunk(ctx context.Context,
 		if body2, err = wa.renderRecords(ctx, rm2, recs2); err != nil {
 			return "", "", err
 		}
+		if ctx.Err() != nil {
+			return "", "", errz.Err(context.Cause(ctx))
+		}
 
 		lines1, lines2 := splitLines(body1), splitLines(body2)
 		row := offset + start + 1

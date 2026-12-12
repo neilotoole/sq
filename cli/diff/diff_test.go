@@ -694,6 +694,9 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	th.ExecSQL(&srcRight, insertRight)
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	// The tests match lines by prefix, which color codes would break, such as
+	// when FORCE_COLOR is set.
+	tr.Run.Config.Options["monochrome"] = true
 	for k, v := range opts {
 		tr.Run.Config.Options[k] = v
 	}
@@ -900,7 +903,7 @@ func TestDiff_Data_SubsecondChange(t *testing.T) {
 // and TSV prints a hunk with a changed record that renders the same in both
 // tables, here because format.datetime omits fractional seconds. The hunk
 // prints each run of changed records, as removed and then added, under a
-// header that gives the run's first row and number of rows, and leaves out
+// header that gives the run's first row and number of lines, and leaves out
 // the unchanged records: here, the context records, and those between runs.
 func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`
@@ -1039,6 +1042,10 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 		ddlRight    string
 		insertLeft  string
 		insertRight string
+		// wantLeft and wantRight are in the added lines, when the table is on
+		// the left and on the right.
+		wantLeft  string
+		wantRight string
 	}{
 		{
 			name:        "datetime_integer",
@@ -1046,6 +1053,8 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts INTEGER)`,
 			insertLeft:  `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
 			insertRight: `INSERT INTO t VALUES (1, 1704110400)`,
+			wantLeft:    "2024-01-01",
+			wantRight:   "1704110400",
 		},
 		{
 			name:        "text_datetime",
@@ -1053,28 +1062,65 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 			ddlRight:    `CREATE TABLE t (id INTEGER PRIMARY KEY, ts DATETIME)`,
 			insertLeft:  `INSERT INTO t VALUES (1, 'x')`,
 			insertRight: `INSERT INTO t VALUES (1, '2024-01-01 12:00:00')`,
+			wantLeft:    "x",
+			wantRight:   "2024-01-01",
 		},
 	}
 
 	for _, tc := range testCases {
-		for _, fm := range diffDataFormats {
-			for _, reverse := range []bool{false, true} {
-				name := tc.name + "/" + fm
-				ddlLeft, ddlRight, insertLeft, insertRight := tc.ddlLeft, tc.ddlRight, tc.insertLeft, tc.insertRight
-				if reverse {
-					name += "/reverse"
-					ddlLeft, ddlRight, insertLeft, insertRight = ddlRight, ddlLeft, insertRight, insertLeft
-				}
-				t.Run(name, func(t *testing.T) {
-					_, err := runSQLiteDiff(t, ddlLeft, ddlRight, insertLeft, insertRight,
-						"--unified", "0", "--format", fm,
-					)
-					require.Error(t, err, "the diff must report the change in ts")
-					require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fm := range diffDataFormats {
+				t.Run(fm, func(t *testing.T) {
+					for _, reverse := range []bool{false, true} {
+						t.Run("reverse="+strconv.FormatBool(reverse), func(t *testing.T) {
+							ddlLeft, ddlRight := tc.ddlLeft, tc.ddlRight
+							insertLeft, insertRight := tc.insertLeft, tc.insertRight
+							wantRight := tc.wantRight
+							if reverse {
+								ddlLeft, ddlRight = ddlRight, ddlLeft
+								insertLeft, insertRight = insertRight, insertLeft
+								wantRight = tc.wantLeft
+							}
+							got, err := runSQLiteDiff(t, ddlLeft, ddlRight, insertLeft, insertRight,
+								"--unified", "0", "--format", fm,
+							)
+							require.Error(t, err, "the diff must report the change in ts")
+							require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+							var added string
+							for _, line := range diffDataLines(got) {
+								if strings.HasPrefix(line, "+") {
+									added += line + "\n"
+								}
+							}
+							require.Contains(t, added, wantRight)
+						})
+					}
 				})
 			}
-		}
+		})
 	}
+}
+
+// TestDiff_Data_HiddenChangeXML verifies that a changed record that renders
+// the same as its counterpart is reported, though it differs in an integer
+// value. The xml format gives the columns "n-a", "n a" and "n.a" the same
+// element name, and leaves out a NULL value, so the records (1, 2, NULL) and
+// (NULL, 1, 2) render alike. The next record has a visible change, so the
+// hunk's text diff isn't empty.
+func TestDiff_Data_HiddenChangeXML(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, "n-a" INTEGER, "n a" INTEGER, ` +
+		`"n.a" INTEGER, name TEXT)`
+	got, err := runSQLiteDiff(t, ddl, ddl,
+		`INSERT INTO t VALUES (1, 1, 2, NULL, 'a'), (2, 0, 0, 0, 'b')`,
+		`INSERT INTO t VALUES (1, NULL, 1, 2, 'a'), (2, 0, 0, 0, 'B')`,
+		"--unified", "0", "--format", "xml",
+	)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+	lines := diffDataLines(got)
+	require.Contains(t, lines, "-    <id>1</id>", "record 1 must be printed as removed")
+	require.Contains(t, lines, "+    <id>1</id>", "record 1 must be printed as added")
+	require.Contains(t, lines, "+    <name>B</name>")
 }
 
 // TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name
