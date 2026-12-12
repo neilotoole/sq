@@ -343,8 +343,8 @@ func generateCandidates(ctx context.Context, shape driver.LocationShape,
 	// segment (e.g. a fully closed URL with no trailing introducer).
 	// Log so the empty result is diagnosable. The loc is partial user
 	// input that may carry inline credentials, possibly under a key that
-	// Redact doesn't recognize, so log only its outline (gh1561).
+	// Redact doesn't recognize, so log only its scheme (gh1561).
 	lg.FromContext(ctx).Debug("No candidates for current segment",
-		lga.Loc, location.Outline(m.Loc), "current", m.Current)
+		lga.Scheme, location.Scheme(m.Loc), "current", m.Current)
 	return nil
 }

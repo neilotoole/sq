@@ -43,7 +43,8 @@ func TestNewSource_LogOmitsSecrets(t *testing.T) {
 		require.Error(t, err)
 
 		got := buf.String()
-		require.Contains(t, got, "postgres://host/db")
+		require.Contains(t, got, "handle=@pg")
+		require.Contains(t, got, "scheme=postgres")
 		require.NotContains(t, got, secret1)
 		require.NotContains(t, got, secret2)
 	}

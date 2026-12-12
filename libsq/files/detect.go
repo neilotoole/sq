@@ -45,8 +45,8 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 // This may result in loading files into the cache.
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
 	// loc can be unvalidated user input, such as a mistyped DSN that
-	// reached file detection: log only its outline (gh1561).
-	log := lg.FromContext(ctx).With(lga.Loc, location.Outline(loc))
+	// reached file detection: log only its scheme (gh1561).
+	log := lg.FromContext(ctx).With(lga.Handle, handle, lga.Scheme, location.Scheme(loc))
 	fields, err := location.Parse(loc)
 	if err != nil {
 		return drivertype.None, err
@@ -128,8 +128,8 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 		return drivertype.None, false, nil
 	}
 	// loc can be unvalidated user input, such as a mistyped DSN that
-	// reached file detection: log only its outline (gh1561).
-	log := lg.FromContext(ctx).With(lga.Loc, location.Outline(loc))
+	// reached file detection: log only its scheme (gh1561).
+	log := lg.FromContext(ctx).With(lga.Handle, handle, lga.Scheme, location.Scheme(loc))
 	start := time.Now()
 
 	var newRdrFn NewReaderFunc

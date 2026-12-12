@@ -124,146 +124,20 @@ func WithPassword(loc, passw string) (string, error) {
 	return u.String(), nil
 }
 
-// outlineSchemeRx matches a plausible URL scheme, such as "postgres" or
-// "jdbc:databricks". Outline keeps the scheme of a URL that doesn't
-// parse only if it matches. Only a "jdbc:" prefix may contain a colon:
-// any other colon before "://" may separate a username and password, as
-// in "alice:pw://host".
-var outlineSchemeRx = regexp.MustCompile(`^(?i:jdbc:)?[A-Za-z][A-Za-z0-9+.-]*$`)
-
-// outlinePlaceholderRx matches a location that is a single whole
-// placeholder for one of sq's secret resolvers, whose reference is a
-// plain name or path, such as "${env:PG_DSN}" or
-// "${file:///run/secrets/pg.dsn}".
-var outlinePlaceholderRx = regexp.MustCompile(`^\$\{(env|file|keyring|op):[A-Za-z0-9_.~/-]+\}$`)
-
-// outlineHostRx matches a URL host name or IP address that Outline keeps.
-var outlineHostRx = regexp.MustCompile(`^(?:[A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])$`)
-
-// outlinePathRx matches a URL path that Outline keeps.
-var outlinePathRx = regexp.MustCompile(`^[A-Za-z0-9._~/-]*$`)
-
-// OutlineHidden is what Outline returns for a location that may carry
-// credentials but has no recognizable structure to keep.
-const OutlineHidden = "<location>"
-
-// Outline returns a credential-free outline of loc, for logging a
-// location that hasn't been validated, such as one typed at "sq add" or
-// during shell completion. Unlike Redact, it doesn't look for secrets to
-// mask. It keeps only the parts of loc that fit a narrow pattern and
-// hides the rest, so that it keeps no secret under an unrecognized key,
-// nor one that defeats URL parsing.
-//
-//   - A whole placeholder for one of sq's secret resolvers (env, file,
-//     keyring, op) whose reference holds only letters, digits and
-//     "_.~/-", such as "${env:PG_DSN}", is returned as is.
-//   - A sqlite3 or duckdb location keeps its path, minus any query or
-//     fragment, unless loc holds an "@", or the path holds a ";", "=" or
-//     "&", or a colon other than a Windows drive letter's or that of
-//     ":memory:".
-//   - Any other URL keeps only its scheme, host name and path, dropping
-//     userinfo, port, query and fragment. The host name and path must hold
-//     only letters, digits and "._~/-" (or be an IPv6 address), and loc
-//     may hold at most one "@", in the userinfo. A URL with a port but no
-//     userinfo drops its path too: in "postgres://alice:1234/pw", the
-//     "1234/pw" may be a password typed before its "@". If a check
-//     fails, or the URL doesn't parse or is opaque (as is a JDBC URL),
-//     only the scheme is kept.
-//   - A scheme-less loc is returned as is if it looks like a plain file
-//     path, and as OutlineHidden otherwise, since it may be a scheme-less
-//     DSN such as "alice:pw@tcp(host)/db".
+// Scheme returns the URL scheme of loc, such as "postgres" or "https",
+// for logging a location that hasn't been validated. It returns "" if
+// loc has no "://", or if the text before it isn't a plain scheme:
+// letters, digits and "+.-", starting with a letter. Scheme returns no
+// other part of loc, so its result can't hold a secret from loc's
+// userinfo, host, path or query.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
-func Outline(loc string) string {
-	if loc == "" {
+func Scheme(loc string) string {
+	scheme, _, ok := strings.Cut(loc, "://")
+	if !ok || scheme == "" || !urlSchemePattern.MatchString(scheme) {
 		return ""
 	}
-
-	if outlinePlaceholderRx.MatchString(loc) {
-		return loc
-	}
-
-	scheme, rest, ok := strings.Cut(loc, "://")
-	if !ok {
-		if outlineMayHoldSecret(loc) {
-			return OutlineHidden
-		}
-		return loc
-	}
-
-	if !outlineSchemeRx.MatchString(scheme) {
-		return OutlineHidden
-	}
-	hidden := scheme + "://" + OutlineHidden
-
-	if typ := drivertype.Type(strings.ToLower(scheme)); typ == drivertype.SQLite || typ == drivertype.DuckDB {
-		if strings.Contains(rest, "@") {
-			return hidden
-		}
-		fpath, _, _ := strings.Cut(rest, "?")
-		fpath, _, _ = strings.Cut(fpath, "#")
-		if fpath != ":memory:" && outlineMayHoldSecret(strings.TrimPrefix(fpath, "/")) {
-			return hidden
-		}
-		return scheme + "://" + fpath
-	}
-
-	u, err := url.Parse(loc)
-	if err != nil || u.Scheme == "" || u.Opaque != "" {
-		return hidden
-	}
-
-	maxAt := 0
-	if u.User != nil {
-		maxAt = 1
-	}
-	if strings.Count(rest, "@") > maxAt {
-		// The parser took only the last "@" in the authority as the end
-		// of the userinfo, or took none: a password containing "@", "/",
-		// "?" or "#" puts part of itself in the host, path or query.
-		return hidden
-	}
-
-	host := u.Hostname()
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]" // IPv6
-	}
-	if !outlineHostRx.MatchString(host) {
-		return hidden
-	}
-
-	fpath := u.Path
-	if u.Port() != "" && u.User == nil {
-		fpath = ""
-	}
-	if !outlinePathRx.MatchString(fpath) {
-		return hidden
-	}
-
-	return (&url.URL{Scheme: u.Scheme, Host: host, Path: fpath}).String()
-}
-
-// outlineMayHoldSecret reports whether s, a scheme-less location or a
-// file path, may hold a secret: it contains a character used by DSNs,
-// connection strings or URLs to set off credentials, or a colon other
-// than a Windows drive letter's.
-func outlineMayHoldSecret(s string) bool {
-	return strings.ContainsAny(s, "@;=?&#") || outlineHasNonDriveColon(s)
-}
-
-// outlineHasNonDriveColon reports whether s contains a colon other than
-// a Windows drive letter's, as in "C:\data" or "C:/data".
-func outlineHasNonDriveColon(s string) bool {
-	idx := strings.IndexByte(s, ':')
-	if idx < 0 {
-		return false
-	}
-	isDrive := idx == 1 && (s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z') &&
-		(len(s) == 2 || s[2] == '\\' || s[2] == '/')
-	if !isDrive {
-		return true
-	}
-	return strings.IndexByte(s[idx+1:], ':') >= 0
+	return scheme
 }
 
 // Short returns a short location string. For example, the

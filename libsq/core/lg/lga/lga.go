@@ -60,6 +60,7 @@ const (
 	ScanType      = "scan_type"
 	Stack         = "stack"
 	Schema        = "schema"
+	Scheme        = "scheme"
 	Status        = "status"
 	Table         = "table"
 	Target        = "target"

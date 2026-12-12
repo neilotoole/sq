@@ -852,11 +852,11 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 	}
 }
 
-// TestOutline verifies that Outline keeps no secret from a location,
-// valid or not.
+// TestScheme verifies that Scheme returns only a plain URL scheme, and
+// nothing else from a location, valid or not.
 //
 // See: https://github.com/neilotoole/sq/issues/1561.
-func TestOutline(t *testing.T) {
+func TestScheme(t *testing.T) {
 	const secret = "S3CRET"
 
 	testCases := []struct {
@@ -864,104 +864,31 @@ func TestOutline(t *testing.T) {
 		want string
 	}{
 		{loc: "", want: ""},
-		{loc: "/path/to/sakila.db", want: "/path/to/sakila.db"},
-		{loc: "relative/sakila.csv", want: "relative/sakila.csv"},
-		{loc: `C:\data\sakila.db`, want: `C:\data\sakila.db`},
-		{loc: "C:/data/sakila.db", want: "C:/data/sakila.db"},
-		{loc: "sqlite3:///path/to/sakila.db", want: "sqlite3:///path/to/sakila.db"},
-		{loc: "sqlite3:///path/to/sakila.db?_auth_pass=" + secret, want: "sqlite3:///path/to/sakila.db"},
-		{loc: `sqlite3://C:\data\sakila.db`, want: `sqlite3://C:\data\sakila.db`},
-		{loc: "duckdb:///data/sakila.duckdb#" + secret, want: "duckdb:///data/sakila.duckdb"},
-		{loc: "sqlite3://alice:" + secret, want: "sqlite3://" + location.OutlineHidden},
-		{loc: "sqlite3://alice:" + secret + "?tail@db/sakila", want: "sqlite3://" + location.OutlineHidden},
-		{loc: "sqlite3:///C:/data/sakila.db", want: "sqlite3:///C:/data/sakila.db"},
-		{loc: "duckdb://:memory:", want: "duckdb://:memory:"},
-		{loc: "${env:PG_DSN}", want: "${env:PG_DSN}"},
-		{loc: "${file:///run/secrets/pg.dsn}", want: "${file:///run/secrets/pg.dsn}"},
-		{loc: "${keyring:pg/prod}", want: "${keyring:pg/prod}"},
-		{loc: "${op://vault/item/password}", want: "${op://vault/item/password}"},
-		{
-			// A placeholder passes only for a known resolver with a plain
-			// reference.
-			loc:  "${env:postgres://alice:" + secret + "@db/x}",
-			want: location.OutlineHidden,
-		},
-		{loc: "${x:alice:" + secret + "}", want: location.OutlineHidden},
-		{loc: "u:" + secret, want: location.OutlineHidden},
-		{loc: "postgres://alice:" + secret + "@host:5432/db", want: "postgres://host/db"},
-		{loc: "postgres://alice@host/db?sslpassword=" + secret, want: "postgres://host/db"},
-		{loc: "postgres://alice:" + secret + "@[::1]:5432/db", want: "postgres://[::1]/db"},
-		{
-			// A secret under a key that IsSecretQueryParam doesn't know.
-			loc:  "databricks://alice@host:443/sql/1.0/warehouses/w?clientSecrt=" + secret,
-			want: "databricks://host/sql/1.0/warehouses/w",
-		},
-		{
-			// A port with no userinfo drops the path: it may be a password
-			// typed before its "@".
-			loc:  "postgres://alice:1234/" + secret,
-			want: "postgres://alice",
-		},
-		{loc: "postgres://db:5432/sakila", want: "postgres://db"},
-		{loc: "postgres://alice@db:5432/sakila", want: "postgres://db/sakila"},
-		{loc: "https://example.com/data/sakila.csv", want: "https://example.com/data/sakila.csv"},
-		{
-			// A password holding "@" and "/", "?" or "#": the parser takes
-			// the first "@" as the end of the userinfo.
-			loc:  "postgres://alice:p@" + secret + "/word@db/sakila",
-			want: "postgres://" + location.OutlineHidden,
-		},
-		{loc: "postgres://alice:p@" + secret + "?x@db/sakila", want: "postgres://" + location.OutlineHidden},
-		{loc: "postgres://alice:p@" + secret + "#x@db/sakila", want: "postgres://" + location.OutlineHidden},
-		{loc: "postgres://alice:p@ss@db/sakila", want: "postgres://" + location.OutlineHidden},
-		{
-			// Connection-string pairs in the host or path.
-			loc:  "sqlserver://db;password=" + secret + ";database=x",
-			want: "sqlserver://" + location.OutlineHidden,
-		},
-		{loc: "postgres://db/sakila;password=" + secret, want: "postgres://" + location.OutlineHidden},
-		{loc: "postgres://db/sakila,password=" + secret, want: "postgres://" + location.OutlineHidden},
-		{
-			// A partially typed, all-digit password parses as a port.
-			loc:  "postgres://alice:12345",
-			want: "postgres://alice",
-		},
-		{
-			// A "/" in the password ends the authority early.
-			loc:  "postgres://alice:1234/" + secret + "@host/db",
-			want: "postgres://" + location.OutlineHidden,
-		},
-		{
-			// So does a "#" or a "?".
-			loc:  "postgres://alice:1234#" + secret + "@host/db",
-			want: "postgres://" + location.OutlineHidden,
-		},
-		{
-			loc:  "postgres://alice:1234?" + secret + "@host/db",
-			want: "postgres://" + location.OutlineHidden,
-		},
-		{loc: "postgres://alice:" + secret + "@ho st/db", want: "postgres://" + location.OutlineHidden},
-		{
-			loc:  "jdbc:databricks://host:443/default;UID=token;PWD=" + secret,
-			want: "jdbc:databricks://" + location.OutlineHidden,
-		},
-		{
-			// Only "jdbc:" may precede the scheme: anything else before
-			// "://" that contains a colon may be "user:password".
-			loc:  "alice:" + secret + "://host/db",
-			want: location.OutlineHidden,
-		},
-		{loc: "postgres:alice:" + secret + "://host/db", want: location.OutlineHidden},
-		{loc: "token:" + secret + "@host:443/sql/1.0/warehouses/w", want: location.OutlineHidden},
-		{loc: "alice:" + secret + "@tcp(localhost:3306)/db", want: location.OutlineHidden},
-		{loc: "alice:" + secret, want: location.OutlineHidden},
-		{loc: "host=localhost user=u password=" + secret, want: location.OutlineHidden},
-		{loc: "a b:" + secret + "@host://x", want: location.OutlineHidden},
+		{loc: "postgres://alice:" + secret + "@db/sakila", want: "postgres"},
+		{loc: "postgres://alice:" + secret + "/x@db:5432/sakila", want: "postgres"},
+		{loc: "sqlserver://db;password=" + secret, want: "sqlserver"},
+		{loc: "https://example.com/data.csv?sig=" + secret, want: "https"},
+		{loc: "HTTPS://example.com/data.csv", want: "HTTPS"},
+		{loc: "sqlite3:///C:/data/sakila.db", want: "sqlite3"},
+		{loc: "git+ssh://host/repo", want: "git+ssh"},
+		{loc: "/path/to/sakila.db", want: ""},
+		{loc: `C:\data\sakila.db`, want: ""},
+		{loc: "sqlite3:sakila.db", want: ""},
+		{loc: "${env:PG_DSN}", want: ""},
+		{loc: "${env:postgres://alice:" + secret + "@db/x}", want: ""},
+		{loc: "alice:" + secret + "://host/db", want: ""},
+		{loc: "postgres:alice:" + secret + "://host/db", want: ""},
+		{loc: "jdbc:databricks://host:443/default;PWD=" + secret, want: ""},
+		{loc: "a b:" + secret + "@host://x", want: ""},
+		{loc: "1abc://host", want: ""},
+		{loc: "://host", want: ""},
+		{loc: "alice:" + secret + "@tcp(localhost:3306)/db", want: ""},
+		{loc: "host=localhost user=u password=" + secret, want: ""},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
-			got := location.Outline(tc.loc)
+			got := location.Scheme(tc.loc)
 			require.Equal(t, tc.want, got)
 			require.NotContains(t, got, secret)
 		})
