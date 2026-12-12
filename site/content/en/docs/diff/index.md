@@ -196,7 +196,9 @@ Datetime and time values that have fractional seconds are printed with them, suc
 `2024-01-01T12:00:00.1Z`, so that a change of less than a second shows. If you've set
 [`format.datetime`](/docs/config/#formatdatetime) or [`format.time`](/docs/config/#formattime),
 that format is used instead. A row that changed but prints the same in both tables, such as a time
-that changed by less than the format shows, is still printed as removed and added, in every format.
+that changed by less than the format shows, is still printed as removed and added, in every format. In
+formats other than `text`, `csv` and `tsv`, a hunk with such a row prints just its changed rows,
+without the unchanged rows around them.
 
 {{< alert icon="👉" >}}
 The `--format` flag only works in conjunction with row data diff (`--data`). Metadata

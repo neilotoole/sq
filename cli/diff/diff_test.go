@@ -899,61 +899,139 @@ func TestDiff_Data_SubsecondChange(t *testing.T) {
 // TestDiff_Data_HiddenChangeHunk verifies how a format other than text, CSV
 // and TSV prints a hunk with a changed record that renders the same in both
 // tables, here because format.datetime omits fractional seconds. The hunk
-// prints only its changed records, as removed and then added, starting at
-// the first of them: both the hidden change and a visible change next to it,
-// but not the unchanged records around them.
+// prints each run of changed records, as removed and then added, under a
+// header that gives the run's first row and number of rows, and leaves out
+// the unchanged records: here, the context records, and those between runs.
 func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`
-	const insertLeft = `INSERT INTO t VALUES
-(1, 'a', '2024-01-01 12:00:00.100'), (2, 'b', '2024-01-01 12:00:00.100'),
-(3, 'c', '2024-01-01 12:00:00.100'), (4, 'd', '2024-01-01 12:00:00.100'),
-(5, 'e', '2024-01-01 12:00:00.100'), (6, 'f', '2024-01-01 12:00:00.100'),
-(7, 'g', '2024-01-01 12:00:00.100')`
-	opts := map[string]any{"format.datetime": "RFC3339"}
+	const insert = `INSERT INTO t VALUES `
+	val := func(id, name, ms string) string {
+		return "(" + id + ", '" + name + "', '2024-01-01 12:00:00." + ms + "')"
+	}
 	row := func(sign, id, name string) string {
 		return sign + `{"id": ` + id + `, "name": "` + name + `", "ts": "2024-01-01T12:00:00Z"}`
 	}
+	insertLeft := insert + strings.Join([]string{
+		val("1", "a", "100"), val("2", "b", "100"), val("3", "c", "100"),
+		val("4", "d", "100"), val("5", "e", "100"), val("6", "f", "100"),
+	}, ", ")
 
 	testCases := []struct {
 		name        string
 		insertRight string
 		lines       string
-		wantHeader  string
+		wantHeaders []string
 		want        []string
 	}{
 		{
 			name: "hidden_only",
-			insertRight: strings.Replace(insertLeft,
-				"(5, 'e', '2024-01-01 12:00:00.100')", "(5, 'e', '2024-01-01 12:00:00.200')", 1),
-			lines:      "3",
-			wantHeader: "@@ -5 +5 @@",
-			want:       []string{row("-", "5", "e"), row("+", "5", "e")},
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"), val("3", "c", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -5 +5 @@"},
+			want:        []string{row("-", "5", "e"), row("+", "5", "e")},
 		},
 		{
-			name: "hidden_and_visible",
-			insertRight: strings.Replace(strings.Replace(insertLeft,
-				"(5, 'e', '2024-01-01 12:00:00.100')", "(5, 'e', '2024-01-01 12:00:00.200')", 1),
-				"(4, 'd',", "(4, 'D',", 1),
-			lines:      "0",
-			wantHeader: "@@ -4,2 +4,2 @@",
+			name: "hidden_and_visible_adjacent",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"), val("3", "c", "100"),
+				val("4", "D", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "0",
+			wantHeaders: []string{"@@ -4,2 +4,2 @@"},
 			want: []string{
 				row("-", "4", "d"), row("-", "5", "e"),
 				row("+", "4", "D"), row("+", "5", "e"),
+			},
+		},
+		{
+			name: "hidden_and_visible_apart",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "B", "100"), val("3", "c", "100"),
+				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -2 +2 @@", "@@ -5 +5 @@"},
+			want: []string{
+				row("-", "2", "b"), row("+", "2", "B"),
+				row("-", "5", "e"), row("+", "5", "e"),
+			},
+		},
+		{
+			name: "hidden_with_removed_and_added",
+			insertRight: insert + strings.Join([]string{
+				val("1", "a", "100"), val("2", "b", "100"),
+				val("4", "d", "200"), val("5", "e", "100"), val("6", "f", "100"), val("7", "g", "100"),
+			}, ", "),
+			lines:       "3",
+			wantHeaders: []string{"@@ -3,2 +3 @@", "@@ -6,0 +7 @@"},
+			want: []string{
+				row("-", "3", "c"), row("-", "4", "d"), row("+", "4", "d"),
+				row("+", "7", "g"),
 			},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := runSQLiteDiffOpts(t, opts, ddl, ddl, insertLeft, tc.insertRight,
-				"--unified", tc.lines, "--format", "jsonl",
+			got, err := runSQLiteDiffOpts(t, map[string]any{"format.datetime": "RFC3339"},
+				ddl, ddl, insertLeft, tc.insertRight,
+				"--unified", tc.lines, "--stop", "0", "--format", "jsonl",
 			)
 			require.Error(t, err)
 			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
-			require.Contains(t, got, tc.wantHeader+"\n")
+			var gotHeaders []string
+			for _, line := range strings.Split(got, "\n") {
+				if strings.HasPrefix(line, "@@") {
+					gotHeaders = append(gotHeaders, line)
+				}
+			}
+			require.Equal(t, tc.wantHeaders, gotHeaders)
 			require.Equal(t, tc.want, diffDataLines(got))
 		})
 	}
+}
+
+// TestDiff_Data_RemovedAndAddedRenderAlike verifies that a removed record
+// and an added record that render the same are still reported. The tables
+// have their columns in a different order, so the jsona format, which doesn't
+// print column names, renders the removed id 1 and the added id 2 alike.
+func TestDiff_Data_RemovedAndAddedRenderAlike(t *testing.T) {
+	got, err := runSQLiteDiff(t,
+		`CREATE TABLE t (id INTEGER PRIMARY KEY, payload INTEGER)`,
+		`CREATE TABLE t (payload INTEGER, id INTEGER PRIMARY KEY)`,
+		`INSERT INTO t VALUES (1, 2)`,
+		`INSERT INTO t VALUES (1, 2)`,
+		"--unified", "0", "--format", "jsona",
+	)
+	require.Error(t, err, "the diff must report the removed and added rows")
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+	require.Equal(t, []string{"-[1, 2]", "+[1, 2]"}, diffDataLines(got))
+}
+
+// TestDiff_Data_HiddenChangeRenamedColumn verifies that a changed record
+// that renders the same in both tables is reported when the tables' column
+// names differ, which the markdown format prints in each document's header.
+func TestDiff_Data_HiddenChangeRenamedColumn(t *testing.T) {
+	got, err := runSQLiteDiffOpts(t, map[string]any{"format.datetime": "RFC3339"},
+		`CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`,
+		`CREATE TABLE t (id INTEGER PRIMARY KEY, label TEXT, ts DATETIME)`,
+		`INSERT INTO t VALUES (1, 'a', '2024-01-01 12:00:00.100')`,
+		`INSERT INTO t VALUES (1, 'a', '2024-01-01 12:00:00.200')`,
+		"--unified", "0", "--format", "markdown",
+	)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+	require.Equal(t, []string{
+		"-| id | name | ts |",
+		"-| --- | --- | --- |",
+		"-| 1 | a | 2024-01-01T12:00:00Z |",
+		"+| id | label | ts |",
+		"+| --- | --- | --- |",
+		"+| 1 | a | 2024-01-01T12:00:00Z |",
+	}, diffDataLines(got))
 }
 
 // TestDiff_Data_PKQuotedNameFallsBack verifies that a key column whose name
