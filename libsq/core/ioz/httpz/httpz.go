@@ -107,10 +107,9 @@ const redactMask = "xxxxx"
 // credential: a password or token in the userinfo, a token in the path,
 // or a presigned URL's signature in the query.
 //
-// If u holds an "@" (or "%40") outside its userinfo, is opaque, or has no
-// host name,
-// RedactURL keeps only the scheme, as in "https://xxxxx", and only if
-// it's "http" or "https"; otherwise it returns "xxxxx". A password
+// If u holds an "@" (or "%40") outside its userinfo, is opaque, or has
+// no host name, RedactURL keeps only the scheme, as in "https://xxxxx",
+// and only if it's "http" or "https"; otherwise it returns "xxxxx". A password
 // holding "/", "?" or "#" ends the authority early, so its "@" lands in
 // the path, query or fragment, and the parser takes part of the
 // password, or the username, for the host and port:
@@ -207,17 +206,10 @@ func (e *maskedCauseError) Is(target error) bool {
 }
 
 // Timeout reports whether cause is a timeout, as *url.Error.Timeout
-// checks.
+// checks it: on cause itself, not its chain.
 func (e *maskedCauseError) Timeout() bool {
-	var t interface{ Timeout() bool }
-	return errors.As(e.cause, &t) && t.Timeout()
-}
-
-// statusText returns the status line text for code, such as "200 OK".
-// It's used for logging instead of http.Response.Status, which holds the
-// reason phrase the server sent, and that can be any text.
-func statusText(code int) string {
-	return strconv.Itoa(code) + " " + http.StatusText(code)
+	t, ok := e.cause.(interface{ Timeout() bool })
+	return ok && t.Timeout()
 }
 
 // ResponseLogValue implements slog.LogValuer for http.Response.
@@ -235,7 +227,9 @@ func ResponseLogValue(resp *http.Response) slog.Value {
 	}
 	attrs = append(attrs,
 		slog.String("proto", resp.Proto),
-		slog.String("status", statusText(resp.StatusCode)))
+		// Not resp.Status, which holds the server's reason phrase, and
+		// that can be any text.
+		slog.String("status", StatusText(resp.StatusCode)))
 
 	if hAttrs := headerLogAttrs(resp.Header); len(hAttrs) > 0 {
 		attrs = append(attrs, slog.Any("headers", slog.GroupValue(hAttrs...)))
@@ -322,9 +316,6 @@ func RequestLogValue(req *http.Request) slog.Value {
 
 	if req.Proto != "" {
 		attrs = append(attrs, slog.String("proto", req.Proto))
-	}
-	if req.Host != "" {
-		attrs = append(attrs, slog.String("host", req.Host))
 	}
 
 	attrs = append(attrs, headerLogAttrs(req.Header)...)
@@ -428,7 +419,11 @@ func fixPragmaCacheControl(header http.Header) {
 
 func badStringError(what, val string) error { return fmt.Errorf("%s %q", what, val) }
 
-// StatusText is like http.StatusText, but also includes the code, e.g. "200 OK".
+// StatusText is like http.StatusText, but also includes the code, e.g.
+// "200 OK". For a code with no standard text, it returns just the code.
 func StatusText(code int) string {
-	return strconv.Itoa(code) + " " + http.StatusText(code)
+	if text := http.StatusText(code); text != "" {
+		return strconv.Itoa(code) + " " + text
+	}
+	return strconv.Itoa(code)
 }

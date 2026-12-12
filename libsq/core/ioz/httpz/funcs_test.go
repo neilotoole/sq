@@ -79,6 +79,7 @@ func TestStatusText(t *testing.T) {
 	require.Equal(t, "200 OK", httpz.StatusText(http.StatusOK))
 	require.Equal(t, "404 Not Found", httpz.StatusText(http.StatusNotFound))
 	require.Equal(t, "418 I'm a teapot", httpz.StatusText(http.StatusTeapot))
+	require.Equal(t, "599", httpz.StatusText(599))
 }
 
 func TestNopTripFunc(t *testing.T) {

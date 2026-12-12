@@ -171,6 +171,18 @@ func TestRedactURLError(t *testing.T) {
 	var netErr interface{ Timeout() bool }
 	require.ErrorAs(t, err, &netErr)
 	require.True(t, netErr.Timeout())
+
+	// The masked cause doesn't unwrap to the original, so nothing that
+	// walks the chain, such as an error stack printer, formats its text.
+	ue := &url.Error{}
+	require.ErrorAs(t, err, &ue)
+	require.NoError(t, errors.Unwrap(ue.Err))
+
+	// A quote left after masking replaces the whole cause.
+	for _, msg := range []string{`unterminated "` + secret, `stray " then "q` + secret + `"`} {
+		err = httpz.RedactURLError(&url.Error{Op: "Get", URL: "https://example.com", Err: errors.New(msg)})
+		require.Equal(t, `Get "https://example.com": request failed`, err.Error())
+	}
 }
 
 // timeoutError is a timeout error that wraps context.DeadlineExceeded.
