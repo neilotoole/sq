@@ -4989,13 +4989,26 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.fa.film_id} isn't selected by the subquery",
 		},
 		{
-			// In a join after a unique, the name of a column that a projection
-			// selects with its table is a name that the projection gives it: the
-			// last projection reads the rows of the one before it, which don't
-			// have the actor's first_name.
-			name:            "unique-join-range-projection-with-table-projection-more-cols",
-			in:              `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor:fa, .actor_id) | .actor.first_name, .fa.film_id, .actor.actor_id | order_by(.actor.actor_id, .fa.film_id) | .[0:3] | .fa.film_id | .film_id, .actor.first_name`,
-			wantErrContains: "column {.actor.first_name} isn't selected by the subquery",
+			// The last projection names a column of the one before it without
+			// its table, and reads a column that it doesn't select: it replaces
+			// that projection, in a join after a unique as in a join of tables.
+			name:         "unique-join-range-projection-with-table-projection-more-cols",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor:fa, .actor_id) | .actor.first_name, .fa.film_id, .actor.actor_id | order_by(.actor.actor_id, .fa.film_id) | .[0:3] | .fa.film_id | .film_id, .actor.first_name`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "23"), assertSinkCellString(2, 0, "25"),
+				assertSinkColValue(1, "PENELOPE"),
+			},
+		},
+		{
+			// The same, where the last projection reads only that column: it
+			// reads the rows of the projection before it.
+			name:         "unique-join-range-projection-with-table-projection-same-col",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.film_actor:fa, .actor_id) | .actor.first_name, .fa.film_id, .actor.actor_id | order_by(.actor.actor_id, .fa.film_id) | .[0:3] | .fa.film_id | .film_id`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(1, 0, "23"), assertSinkCellString(2, 0, "25"),
+			},
 		},
 		{
 			// A selector that names a table finds only a column that the join's

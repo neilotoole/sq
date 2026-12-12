@@ -68,7 +68,7 @@ type planChunk struct {
 
 	// projOwnAliases holds those of projAliases that the projection itself
 	// gives: every one but the name of a column that it selects with its
-	// table, without an alias, in a join of tables. See replacedBy.
+	// table, without an alias, in a SELECT that joins. See replacedBy.
 	projOwnAliases map[string][]string
 
 	// projCols holds the columns that the chunk's most recent projection
@@ -291,7 +291,7 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 		if col, ok := child.(*ast.TblColSelectorNode); ok && c.renames(col.ColName()) {
 			// The result column may be another column than the one that
 			// its name selects.
-			addAlias(col.ColName(), c.readsSubquery || !c.has[segJoin])
+			addAlias(col.ColName(), !c.has[segJoin])
 			if !c.has[segJoin] {
 				c.projBinds[col.ColName()] = true
 			}
@@ -526,8 +526,8 @@ func (c *planChunk) readsProjAlias(seg *ast.SegmentNode) bool {
 // it instead, as it always has. So does one that refers to an alias of that
 // projection.
 //
-// In a join of tables, the name of a column that the projection selects with
-// its table counts as its alias (see renames), so that
+// In a SELECT that joins, the name of a column that the projection selects
+// with its table counts as its alias (see renames), so that
 //
 //	join(.film_actor, .actor_id) | .[0:3] | .actor.first_name | .first_name
 //
