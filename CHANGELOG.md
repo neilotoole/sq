@@ -235,8 +235,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1830]: When the reader of `sq`'s output exited early, as in `sq ... | head`, `sq` exited
   without removing its temp files. It now removes them, and still exits with status 141, with no
   message.
-- [#1830]: With `--text` or `--raw` output, a failed write of the output, such as to a full disk
-  with `--output`, was ignored, and `sq` exited 0. The command now fails.
+- [#1830]: A failed write of the output, such as to a full disk, could be ignored, and `sq` exited
+  0: for most output formats when stdout was redirected to a file, and for `--text`, `--raw` and
+  `--xlsx` output with `--output`. The command now fails.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
