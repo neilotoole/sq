@@ -1107,9 +1107,11 @@ customer_id  n
 144          42
 ```
 
-After `unique` or a row range, an `order_by` that sorts on an alias of the columns before
-it sorts those columns' rows, and columns written after it read the sorted rows as a
-subquery. So it can't also sort on an alias that only the later columns define:
+After `unique` or a row range, an `order_by` that sorts on an alias that the columns
+before it define sorts those columns' rows, and columns written after it read the sorted
+rows as a subquery, as does a join written between the two. An alias that repeats the
+column's own name, as in `.actor_id:actor_id`, defines nothing. So the `order_by` can't
+also sort on an alias that only the later columns define:
 
 ```shell
 $ sq '.actor | .first_name, .last_name | unique | .first_name:f, .last_name | order_by(.f-, .l) | .f, .last_name:l | .[0:3]'
