@@ -277,6 +277,23 @@ func TestFlagActiveSchema_QuerySource(t *testing.T) {
 			wantErr: "--src.schema is ambiguous: the query reads " + sakila.Duck + " and " + sakila.SL3,
 		},
 		{
+			// An unknown source is reported even if the query doesn't read it.
+			name:    "unknown_source_unread",
+			active:  sakila.CSVActor,
+			query:   "@nope | " + sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id)",
+			schema:  "main",
+			wantErr: "unknown source @nope",
+		},
+		{
+			// A join without a preceding table isn't ambiguous: the pipeline
+			// rejects the query.
+			name:    "join_without_table",
+			active:  sakila.CSVActor,
+			query:   sakila.SL3 + " | join(" + sakila.Duck + ".film_actor, .actor_id)",
+			schema:  "main",
+			wantErr: "invalid query: join doesn't have a preceding table selector",
+		},
+		{
 			// An unknown source is reported as such, not as an ambiguity.
 			name:    "unknown_source",
 			active:  sakila.CSVActor,

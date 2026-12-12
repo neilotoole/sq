@@ -280,7 +280,7 @@ $ sq sql 'SELECT * FROM products' --src @sakila_pg --src.schema inventory.public
 `sq inspect @sakila_pg`, the flag applies to that source. Otherwise it applies to the
 [active source](#active-source), which is [`@stdin`](/docs/query#stdin) while data is piped into a
 query or `sq inspect`. The exception is a query that doesn't read the active source: the flag then
-applies to the source the query names, such as `@other` in `@other.actor`. If that query names more
+applies to the source the query reads, such as `@other` in `@other.actor`. If that query reads more
 than one source, as in a join, `sq` rejects `--src.schema` as ambiguous. A document source, such as
 CSV, JSON or Excel, has no schemas of its own, so `sq` rejects `--src.schema` for it.
 

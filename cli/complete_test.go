@@ -723,7 +723,7 @@ func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
 	tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
 
 	got := testComplete(t, tr, "slq", sakila.Duck+".actor", "--"+flag.ActiveSchema, "sak")
-	assert.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
 		cobra.ShellCompDirectiveNoSpace, got.result)
 	require.Contains(t, got.values, "sakila.")
 }

@@ -130,6 +130,10 @@ type querySources struct {
 	// reads are the handles of the sources the query reads, sorted and
 	// deduplicated. An empty handle denotes the active source.
 	reads []string
+
+	// handles are all the handles the query names, sorted and deduplicated,
+	// whether or not it reads them.
+	handles []string
 }
 
 // newQuerySources returns the querySources for the parsed SLQ query a. It
@@ -140,14 +144,17 @@ type querySources struct {
 func newQuerySources(a *ast.AST) (*querySources, error) {
 	insp := ast.NewInspector(a)
 
-	var base string
-	if left := insp.FindFirstTableSelector(); left != nil {
-		base = left.Handle()
-	} else {
-		base = insp.FindFirstHandle()
+	left := insp.FindFirstTableSelector()
+	if left == nil {
+		// A query without a table reads its first handle. A join needs a
+		// preceding table, so the pipeline rejects any join in such a query.
+		return &querySources{
+			reads:   []string{normalizeActiveHandle(insp.FindFirstHandle())},
+			handles: ast.ExtractHandles(a),
+		}, nil
 	}
 
-	reads := []string{base}
+	reads := []string{left.Handle()}
 	joins, err := insp.FindJoins()
 	if err != nil {
 		return nil, err
@@ -159,13 +166,20 @@ func newQuerySources(a *ast.AST) (*querySources, error) {
 	}
 
 	for i := range reads {
-		if reads[i] == source.ActiveHandle {
-			reads[i] = ""
-		}
+		reads[i] = normalizeActiveHandle(reads[i])
 	}
 	slices.Sort(reads)
 
-	return &querySources{reads: slices.Compact(reads)}, nil
+	return &querySources{reads: slices.Compact(reads), handles: ast.ExtractHandles(a)}, nil
+}
+
+// normalizeActiveHandle returns "", which denotes the active source, if handle
+// is the reserved [source.ActiveHandle], and otherwise returns handle.
+func normalizeActiveHandle(handle string) string {
+	if handle == source.ActiveHandle {
+		return ""
+	}
+	return handle
 }
 
 // schemaTarget returns the source that --src.schema applies to, given the
@@ -174,6 +188,17 @@ func newQuerySources(a *ast.AST) (*querySources, error) {
 // reads more than one source, and not the active source, the flag is
 // ambiguous, and an error is returned.
 func (qs *querySources) schemaTarget(coll *source.Collection, active *source.Source) (*source.Source, error) {
+	// Check every handle the query names, as the pipeline does, so that an
+	// unknown source is reported as such, whatever the query reads.
+	for _, h := range qs.handles {
+		if h == source.ActiveHandle {
+			continue
+		}
+		if _, err := coll.Get(h); err != nil {
+			return nil, err
+		}
+	}
+
 	others := make([]*source.Source, 0, len(qs.reads))
 	for _, h := range qs.reads {
 		if h == "" || (active != nil && h == active.Handle) {
