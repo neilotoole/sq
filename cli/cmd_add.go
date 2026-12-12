@@ -33,13 +33,9 @@ import (
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
-func newSrcAddCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:               "add [--handle @HANDLE] LOCATION",
-		RunE:              execSrcAdd,
-		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeAddLocation,
-		Example: `
+// srcAddExample is the Example text for "sq add". It lives outside
+// newSrcAddCmd to keep that function within the funlen limit.
+const srcAddExample = `
 When adding a data source, LOCATION is the only required arg.
 
   $ sq add ./actor.csv
@@ -108,6 +104,8 @@ Available source driver types can be listed via "sq driver ls". At a
 minimum, the following drivers are bundled:
 
   sqlite3    SQLite
+  rqlite     rqlite
+  duckdb     DuckDB
   postgres   PostgreSQL
   sqlserver  Microsoft SQL Server
   mysql      MySQL
@@ -180,9 +178,17 @@ More examples:
   $ sq add ./actor.csv --handle @csv/actor
 
   # Add a currently unreachable source
-  $ sq add postgres://user:pass@db.offline.com/sakila --skip-verify`,
-		Short: "Add data source",
-		Long:  `Add data source specified by LOCATION, optionally identified by @HANDLE.`,
+  $ sq add postgres://user:pass@db.offline.com/sakila --skip-verify`
+
+func newSrcAddCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               "add [--handle @HANDLE] LOCATION",
+		RunE:              execSrcAdd,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeAddLocation,
+		Example:           srcAddExample,
+		Short:             "Add data source",
+		Long:              `Add data source specified by LOCATION, optionally identified by @HANDLE.`,
 	}
 
 	cmdMarkRequiresConfigLock(cmd)
