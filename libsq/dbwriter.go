@@ -277,6 +277,18 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 				w.rollback(ctx, tx, ctx.Err())
 				return
 
+			case err = <-w.bi.ErrCh:
+				// The batch inserter stops before its RecordCh is closed only
+				// if an insert fails, e.g. on a constraint violation, or ctx is
+				// done. Without this case, a failure isn't seen until the next
+				// record arrives, and the source query may never produce one
+				// (gh1841).
+				if err == nil {
+					err = errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
+				}
+				w.fail(ctx, tx, err)
+				return
+
 			case rec := <-w.recordCh:
 				if rec == nil {
 					// No more results on recordCh, it has been closed.
@@ -331,7 +343,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 				// rec is not nil, therefore we write it to the db
 				err = w.doInsert(ctx, rec)
 				if err != nil {
-					w.rollback(ctx, tx, err)
+					w.fail(ctx, tx, err)
 					return
 				}
 
@@ -399,6 +411,17 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 				w.endFailure(ctx, ctx.Err())
 				return
 
+			case err := <-w.bi.ErrCh:
+				// As on the tx path: the batch inserter stops before its
+				// RecordCh is closed only if an insert fails or ctx is done,
+				// and the source query may never produce the next record
+				// (gh1841).
+				if err == nil {
+					err = errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
+				}
+				w.failNoTx(ctx, err)
+				return
+
 			case rec := <-w.recordCh:
 				if rec == nil {
 					// recordCh is closed. That alone doesn't mean success:
@@ -408,7 +431,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 				}
 
 				if err := w.doInsert(ctx, rec); err != nil {
-					w.endFailure(ctx, err)
+					w.failNoTx(ctx, err)
 					return
 				}
 			}
@@ -449,11 +472,33 @@ func (w *DBWriter) endSuccess(ctx context.Context) {
 	w.releaseConn(ctx)
 }
 
+// failNoTx ends a write on the no-transaction path that failed with err, as
+// endFailure does, and also cancels the source query that feeds w via the
+// cancelFn passed to Open, as fail does on the tx path (gh1841). The error is
+// sent on errCh before the cancel.
+func (w *DBWriter) failNoTx(ctx context.Context, err error) {
+	w.reportFailure(ctx, err)
+	// Cancel before releasing the conn: releasing it may wait on the
+	// destination, e.g. to close a remote session.
+	if w.cancelFn != nil {
+		w.cancelFn()
+	}
+	w.releaseConn(ctx)
+}
+
 // endFailure ends a failed write on the no-transaction path. It stops the
 // batch inserter, waits for it to finish, records the one error that
 // partialWriteErr builds from causes, and releases the conn. Rows that the
 // inserter has already written stay written: there is no tx to roll back.
 func (w *DBWriter) endFailure(ctx context.Context, causes ...error) {
+	w.reportFailure(ctx, causes...)
+	w.releaseConn(ctx)
+}
+
+// reportFailure is the part of endFailure before it releases the conn: it
+// stops the batch inserter, waits for it to finish, and records the one error
+// that partialWriteErr builds from causes.
+func (w *DBWriter) reportFailure(ctx context.Context, causes ...error) {
 	if w.bi != nil {
 		w.biCancel()
 		for err := range w.bi.ErrCh {
@@ -476,7 +521,6 @@ func (w *DBWriter) endFailure(ctx context.Context, causes ...error) {
 			lga.Err, err)
 		w.addErrs(err)
 	}
-	w.releaseConn(ctx)
 }
 
 // partialWriteErr returns the error of a failed write on the no-transaction
@@ -603,20 +647,51 @@ func (w *DBWriter) addErrs(errs ...error) {
 	}
 }
 
-// rollback rolls back tx. Note that rollback or commit of the tx
-// will close each of the tx's prepared statements, so we don't
-// need to close those manually.
+// fail handles err, an insert error: it reports err, cancels the source query
+// that feeds w via the cancelFn passed to Open, and then rolls back tx. The
+// query may be blocked waiting for its next row, and so wouldn't otherwise
+// see err until that row arrives, if ever (gh1841).
+//
+// err is sent on errCh before the cancel, so that QuerySQL reports err rather
+// than the cancellation. Other code that sends records to w should report
+// Wait's error in place of a cancellation, via PreferWriterErr. The rollback
+// comes last: it waits for any insert statement that is still running, and
+// the cancel stops that statement too.
+func (w *DBWriter) fail(ctx context.Context, tx *sql.Tx, err error) {
+	w.logRollback(ctx, err)
+	w.addErrs(err)
+
+	if w.cancelFn != nil {
+		w.cancelFn()
+	}
+
+	w.addErrs(w.rollbackTx(ctx, tx))
+}
+
+// rollback rolls back tx, and then reports causeErrs, of which there's at
+// least one, and any rollback error. Note that rollback or commit of the tx
+// will close each of the tx's prepared statements, so we don't need to close
+// those manually.
 func (w *DBWriter) rollback(ctx context.Context, tx *sql.Tx, causeErrs ...error) {
-	// Guaranteed to be at least one causeErr
-	lg.FromContext(ctx).Error("failed to insert data: tx will rollback",
-		lga.Target, w.destGrip.Source().Handle+"."+w.destTbl,
-		lga.Err, causeErrs[0])
-
-	rollbackErr := errz.Err(tx.Rollback())
-	lg.WarnIfError(lg.FromContext(ctx), lgm.TxRollback, rollbackErr)
-
+	w.logRollback(ctx, causeErrs[0])
+	rollbackErr := w.rollbackTx(ctx, tx)
 	w.addErrs(causeErrs...)
 	w.addErrs(rollbackErr)
+}
+
+// logRollback logs that the insert failed with cause, and that the tx will be
+// rolled back.
+func (w *DBWriter) logRollback(ctx context.Context, cause error) {
+	lg.FromContext(ctx).Error("failed to insert data: tx will rollback",
+		lga.Target, w.destGrip.Source().Handle+"."+w.destTbl,
+		lga.Err, cause)
+}
+
+// rollbackTx rolls back tx, and returns any error, which it also logs.
+func (w *DBWriter) rollbackTx(ctx context.Context, tx *sql.Tx) error {
+	rollbackErr := errz.Err(tx.Rollback())
+	lg.WarnIfError(lg.FromContext(ctx), lgm.TxRollback, rollbackErr)
+	return rollbackErr
 }
 
 func (w *DBWriter) doInsert(ctx context.Context, rec record.Record) error {

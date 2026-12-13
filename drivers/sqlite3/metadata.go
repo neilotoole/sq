@@ -407,6 +407,9 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
+		// cid counts from 0, but Position counts from 1, as on the other
+		// drivers (gh1570).
+		col.Position++
 
 		if hidden == 1 {
 			// Virtual-table hidden column: excluded from inspect to match
@@ -811,6 +814,7 @@ ORDER BY m.name, p.cid
 			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
+		col.Position++ // cid counts from 0; see getTableMetadata.
 
 		if strings.HasPrefix(curTblName, "sqlite_") {
 			// Skip system table "sqlite_sequence" etc.

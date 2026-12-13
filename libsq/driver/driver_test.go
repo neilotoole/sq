@@ -616,8 +616,13 @@ var coreDrivers = []drivertype.Type{
 	drivertype.ClickHouse,
 	drivertype.Oracle,
 	drivertype.DuckDB,
+	drivertype.Rqlite,
+	drivertype.Databricks,
 	drivertype.CSV,
 	drivertype.TSV,
+	drivertype.JSON,
+	drivertype.JSONA,
+	drivertype.JSONL,
 	drivertype.XLSX,
 }
 
@@ -630,12 +635,17 @@ var sqlDrivers = []drivertype.Type{
 	drivertype.ClickHouse,
 	drivertype.Oracle,
 	drivertype.DuckDB,
+	drivertype.Rqlite,
+	drivertype.Databricks,
 }
 
 // docDrivers is a slice of the doc driver types.
 var docDrivers = []drivertype.Type{
 	drivertype.CSV,
 	drivertype.TSV,
+	drivertype.JSON,
+	drivertype.JSONA,
+	drivertype.JSONL,
 	drivertype.XLSX,
 }
 
@@ -723,6 +733,7 @@ func TestGrip_TableMetadata(t *testing.T) { //nolint:tparallel
 			require.True(t, strings.EqualFold(sakila.TblActor, tblMeta.Name),
 				"table name got %q want ~%q", tblMeta.Name, sakila.TblActor)
 			require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+			requirePositionsFrom1(t, tblMeta)
 		})
 	}
 }
@@ -741,7 +752,18 @@ func TestGrip_SourceMetadata(t *testing.T) {
 			require.True(t, strings.EqualFold(sakila.TblActor, md.Tables[0].Name),
 				"first table name got %q want ~%q", md.Tables[0].Name, sakila.TblActor)
 			require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
+			requirePositionsFrom1(t, md.Tables[0])
 		})
+	}
+}
+
+// requirePositionsFrom1 requires that tbl's column positions count from 1, as
+// they do on every driver (gh1570).
+func requirePositionsFrom1(t *testing.T, tbl *metadata.Table) {
+	t.Helper()
+	require.NotEmpty(t, tbl.Columns)
+	for i, col := range tbl.Columns {
+		require.Equal(t, int64(i+1), col.Position, "column %q", col.Name)
 	}
 }
 

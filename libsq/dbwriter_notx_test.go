@@ -1050,3 +1050,52 @@ func TestDBWriter_NoTx_CreateHookClassified(t *testing.T) {
 		})
 	}
 }
+
+// TestDBWriter_NoTx_BatchFailureCancelsSource verifies that on the
+// no-transaction path, when a batch fails while the source has no next record
+// to send, the writer reports the failure and cancels the source, rather than
+// waiting for a record that may never arrive (gh1841).
+func TestDBWriter_NoTx_BatchFailureCancelsSource(t *testing.T) {
+	const batchRows = 200
+	grip, drvr, begins := newNoTxGrip(t, 2*batchRows)
+	createNoTxTable(t, grip.db)
+	execErr := errz.New("exec failed")
+	drvr.execScript = func(int64, func() (int64, error)) (int64, error) { return 0, execErr }
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	w := libsq.NewDBWriter("test", grip, noTxTbl, 16)
+	recCh, errCh, err := w.Open(ctx, cancel, noTxRecMeta())
+	require.NoError(t, err)
+
+	// Send exactly one batch, then nothing more, and don't close recCh: as a
+	// source query blocked waiting for its next row.
+	for i := range batchRows {
+		recCh <- noTxRecord(i)
+	}
+
+	select {
+	case chErr := <-errCh:
+		require.ErrorIs(t, chErr, execErr)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "writer did not report the failed batch")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "writer did not cancel the source")
+	}
+	close(recCh)
+
+	_, err = waitWithin(t, w, 5*time.Second)
+	require.ErrorIs(t, err, execErr)
+	// The counts are right after the select took the inserter's error: the
+	// failed batch's rows are unconfirmed, and none were written.
+	pwe, ok := errors.AsType[*libsq.PartialWriteError](err)
+	require.True(t, ok, "want *libsq.PartialWriteError, got: %v", err)
+	require.Zero(t, pwe.Written)
+	require.Equal(t, int64(batchRows), pwe.Unconfirmed)
+	require.Zero(t, begins.Load(), "BeginTx must not be called")
+	require.Zero(t, grip.db.Stats().InUse, "conn still in use after Wait returned")
+}

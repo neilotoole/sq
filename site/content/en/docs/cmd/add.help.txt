@@ -73,6 +73,8 @@ Available source driver types can be listed via "sq driver ls". At a
 minimum, the following drivers are bundled:
 
   sqlite3    SQLite
+  rqlite     rqlite
+  duckdb     DuckDB
   postgres   PostgreSQL
   sqlserver  Microsoft SQL Server
   mysql      MySQL

@@ -145,6 +145,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `unexpected whitespace before ':'`. This applies to every alias, such as on a table
   (`.actor:a`), a join table or a function (`count:n`). Write the alias without the whitespace.
   Whitespace inside a row range, such as `.[ 0 : 1 ]`, is still allowed.
+- ☢️ [#1570]: [`sq inspect`](https://sq.io/docs/cmd/inspect) reports a column's `position`
+  counting from 1 on SQLite and rqlite, and on document sources such as CSV and XLSX, as it already
+  did on every other driver. It counted from 0 there, so `sq diff --schema` between SQLite and
+  another engine showed every column's position as changed. Anything that relies on the old output
+  may need updating.
 - [#1586]: `sq diff --data` diffs at most 16 tables at once, as `sq diff` already did for the
   schema. It used to query every table at once, so diffing two 100-table sources ran about 200
   queries at the same time. Set [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit)
@@ -274,6 +279,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1830]: A failed write of the output, such as to a full disk, could be ignored, and `sq` exited
   0: for most output formats when stdout was redirected to a file, and for `--text`, `--raw` and
   `--xlsx` output with `--output`. The command now fails.
+- [#1841]: When inserting query results with `--insert`, a failed insert, such as one that violates
+  a `CHECK` constraint, wasn't reported until the source query returned its next row, so `sq` hung
+  if that row was slow to arrive or never arrived. The insert error is now reported at once.
 - [#1579]: The SLQ [`count_unique`](https://sq.io/docs/query#count_unique) function, which counts
   the distinct values of a column, failed with `unexpected 'count_unique'`. It had been broken since
   `v0.36.2`.
@@ -2498,6 +2506,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1561]: https://github.com/neilotoole/sq/issues/1561
 [#1563]: https://github.com/neilotoole/sq/issues/1563
 [#1568]: https://github.com/neilotoole/sq/issues/1568
+[#1570]: https://github.com/neilotoole/sq/issues/1570
 [#1579]: https://github.com/neilotoole/sq/issues/1579
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1586]: https://github.com/neilotoole/sq/pull/1586
@@ -2542,6 +2551,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1832]: https://github.com/neilotoole/sq/issues/1832
 [#1840]: https://github.com/neilotoole/sq/issues/1840
+[#1841]: https://github.com/neilotoole/sq/issues/1841
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
