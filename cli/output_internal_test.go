@@ -25,7 +25,10 @@ func TestGetOutputConfig_ForcedColorNonFileStdout(t *testing.T) {
 
 	outCfg := getOutputConfig(nil, nil, nil, format.JSON, options.Options{}, stdout, stderr)
 	require.NotNil(t, outCfg)
-	require.Same(t, stdout, outCfg.out)
+	// out records write errors, around the unchanged stdout.
+	rec, ok := outCfg.out.(*errRecorder)
+	require.True(t, ok)
+	require.Same(t, stdout, rec.w)
 	require.Same(t, stderr, outCfg.errOut)
 	require.False(t, outCfg.outPr.IsMonochrome())
 	require.False(t, outCfg.errOutPr.IsMonochrome())

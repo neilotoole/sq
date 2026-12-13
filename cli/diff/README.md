@@ -102,7 +102,7 @@ decode as equal. This is accepted for now (see [Known limitations](#known-limita
 ### Positional matching
 
 Without a usable key, `collatePositional` pairs row 1 with row 1, row 2 with row 2, and so on, in
-whatever order the database returns them. This works when the tables differ only in place. A
+the order the database returns them. This works when the tables differ only in place. A
 single inserted or deleted row, though, puts every following row out of step, and the diff
 reports all of them. For example, with ids `1,3,4,6` on the left and `1,2,3,4,5,6` on the right,
 positional matching compares `3` with `2`, `4` with `3`, and so on to the end of the table.
@@ -112,26 +112,302 @@ This cascade was the original problem in
 [#947](https://github.com/neilotoole/sq/issues/947): two copies of a MySQL table that differed by
 5 rows produced a diff of over 31,000 lines. When the diff falls back to positional matching, it
 says so with a note at the end of the output, so a cascade is never mistaken for real
-differences.
+differences. If one table has no rows, or doesn't exist, every row is one-sided and nothing can be
+out of step, so the note is left out.
+
+#### Stable reads
+
+SQL doesn't guarantee row order without `ORDER BY`, and some databases return a plain table read
+in a different order each time, so positional matching could pair unrelated rows, and report
+differences between identical tables
+([#1598](https://github.com/neilotoole/sq/issues/1598)):
+
+- PostgreSQL, with `synchronize_seqscans` on (the default), can start a sequential scan of a table
+  larger than a quarter of `shared_buffers` where an earlier scan of the table stopped, or join a
+  concurrent scan. A diff that stops early with `--stop` leaves exactly that state behind. A server
+  tuned for parallel queries can also read the table with a parallel sequential scan, whose
+  workers return rows in whatever order they read them.
+- ClickHouse reads a table's parts in parallel, so any table with more than one part, or with one
+  large part, comes back in a different order each time.
+
+So each side reads its table as its dialect's `dialect.StableRead` describes (`stableRead` and
+`stableOrders` in `stableread.go`):
+
+- **PostgreSQL** runs the query in a transaction, rolled back afterwards, after turning off
+  `synchronize_seqscans` and setting `max_parallel_workers_per_gather` to 0 for the transaction
+  (`StableRead.TxStmts`, run by the query pipeline from `libsq.QueryContext.TxStmts`). The first
+  two statements each set a setting with `set_config`, from the setting's row in `pg_settings`
+  (`stableReadSetting`), so on a server that doesn't have the setting it does nothing. `SET LOCAL`
+  fails there: PostgreSQL 9.5 has no `max_parallel_workers_per_gather`, and with `SET LOCAL` a diff
+  of keyless tables failed on it with `unrecognized configuration parameter`. Those two read
+  `pg_settings`, which every role can by default. On a server where `SELECT` on `pg_settings` is
+  revoked from `PUBLIC`, the diff fails with `permission denied for view pg_settings`, and the error
+  gives the statement that failed. The settings end with the transaction, so they can't stay on a
+  pooled connection or reach another client behind a pooler such as PgBouncer. A third statement,
+  `DISCARD PLANS`, makes the server plan the query under the settings. The driver keeps each query
+  as a prepared statement on its connection, and the server keeps the plan of a prepared statement
+  that has no parameters, even when a setting changes. Without `DISCARD PLANS`, a connection that
+  had read the table before, outside the transaction, read it again with that plan, parallel
+  workers included: on a pool of one connection that had read the left table once, with parallel
+  scans favored, a diff of two identical 450,000-row tables reported differences in 6 of 6 runs on
+  PostgreSQL 9.6 and on 18, and with `DISCARD PLANS`, in none. The plan made under the settings
+  stays cached after the transaction ends: a later read of the table on that server connection can
+  run without parallel workers, until the server plans it again, and a pooler such as PgBouncer can
+  give the connection to another client. A pooler in statement mode rejects the
+  transaction: through PgBouncer with `pool_mode = statement`, the diff fails with
+  `transaction blocks not allowed in statement pooling mode`. The rollback also undoes a write the
+  query makes, such as an audit row inserted by a function that a view calls, which a read outside a
+  transaction keeps. It doesn't undo everything: a sequence that `nextval` advanced stays advanced.
+  The settings cover a sequential scan of a table, not every query. They don't choose the plan: if
+  the planner reads the table another way, the rows come back in that plan's order. With
+  `enable_seqscan` off, for example, a table that has an index on all its columns is read by an
+  index-only scan, in the index's order. A view can still return its rows in a different order each
+  time: a `UNION ALL` over `postgres_fdw` foreign tables on different foreign servers, with
+  `async_capable` set, returns each table's rows as they arrive, and a diff of such a view against
+  itself, with 20,000 rows in each table, reported differences in 8 of 8 runs, with or without the
+  settings. Each read runs the three statements first: each of the first two looks up one row of
+  `pg_settings`, and `DISCARD PLANS` makes the server plan each prepared statement on the
+  connection again the next time it runs. Ordering the query instead, on a table with no index that
+  gives the order, would cost a full sort of the table before the first row arrives: on 5M rows, an
+  early `--stop` took 1.4 s with an integer first column and about 9 s with a text first column,
+  against 0.2 to 0.5 s unordered.
+- **ClickHouse** orders the query by the table's columns (`StableRead.OrderByColumns`), except those
+  whose type can't appear in `ORDER BY` (`Variant`, `Dynamic`, `AggregateFunction`, `QBit` and
+  `Geometry`, alone or nested). The columns of the table's sorting key come first, as `sq inspect`
+  reports it in `layout.sort_order`, and the other columns follow, in the order the read returns
+  them. Each part is stored sorted by the sorting key, so ClickHouse merges the sorted parts, and
+  usually sorts only the rows that share a key value. Ordered by the columns in column order
+  instead, unless that order starts with the sorting key, it sorts the whole table before it returns
+  the first row. On a 50M-row table whose sorting key is its second column, an early `--stop` read
+  about 2.5M rows of each table and used 60 MiB of server memory, against all 50M rows and 1.2 GiB
+  ordered by the columns in column order.
+  - The sorting key is used up to its first expression, such as `toDate(ts)`, because SLQ's
+    `order_by` takes only columns
+    ([#1671](https://github.com/neilotoole/sq/issues/1671)), or its first column that `SELECT *`
+    doesn't return, a hidden MATERIALIZED column. The diff doesn't compare such a column, so two
+    copies can hold different values in it for the same compared row, such as a value set
+    explicitly on insert, and ordering by it would put their rows in a different order. A table
+    whose sorting key starts with a hidden MATERIALIZED column is sorted in full.
+  - Only the columns that `SELECT *` returns, which the diff compares, are ordered by. It doesn't
+    return EPHEMERAL columns, and by default doesn't return MATERIALIZED and ALIAS columns; the
+    source settings `asterisk_include_materialized_columns` and `asterisk_include_alias_columns`
+    make it return those. It doesn't always return the columns in the table's column order, either:
+    an ALIAS column that the setting includes comes after the table's ordinary columns, wherever
+    the table declares it, and on ClickHouse 25.8 with the old analyzer (`enable_analyzer = 0`), so
+    does an included MATERIALIZED column. The table's metadata doesn't say any of that, so the diff
+    asks ClickHouse. Before a sorted read of a table, it runs the read for no rows
+    (`resultColumns`, which adds `LIMIT 0`), and takes the columns, and their order, from the
+    result. With no row to return, ClickHouse usually doesn't read the table's data: on a 20M-row
+    table, and on a view that aggregates it and a view that sorts it, the query read 0 rows. Some
+    views do make it read rows, though. Over a 1M-row table, on ClickHouse 25.8 and 26.11, the read
+    for no rows of a view with a scalar subquery, and of a view whose `WHERE` has an `IN` subquery,
+    each read all 1M rows, and that of a view with a subquery in its `FROM` read none. On 25.8,
+    that of a view with a window function read 327,680 of the 1M rows; on 26.11, it read none. The
+    order doesn't need a hidden column: rows that tie on every column the diff compares look the
+    same to the diff, in any order. Ordering by a hidden column would also bring in values the diff
+    can't see, and can fail where `SELECT *` doesn't: ClickHouse rejects an `ORDER BY` on an
+    EPHEMERAL column, which has no value, and computes an ALIAS column, or a MATERIALIZED column
+    that `ALTER TABLE` added after a part was written, for every row, which fails if its expression
+    does, as `toDate(s)` does on a string that isn't a date.
+  - The read for no rows runs before the data read, as a separate query, so the table can change
+    in between. If its column order changes, as after `ALTER TABLE ... MODIFY COLUMN ... FIRST`,
+    that run's order was built for the old columns, and the rows can come out of step. A diff of
+    a two-row table against a view of the same rows, which exited 0 before and after such a
+    change, showed both rows as changed during it, under the note for sorted rows, and exited 1.
+    Every diff reads a table's metadata before its rows, with the same gap.
+  - Both tables must be read in the same order for their rows to line up. The diff compares the two
+    tables' columns by position: the first column that `SELECT *` returns from one table with the
+    first from the other, whatever their names. So if both are ClickHouse tables, the two orders are
+    built by position too (`pairedOrders`). Each table is ordered by its own column at each
+    position, and both use only the sorting key positions that the two keys share at their start, in
+    the same direction. Two copies of a table with the same sorting key share all of it. A column
+    that's renamed in one table is still ordered with its counterpart, and a column isn't ordered
+    with a column of the other table that only shares its name, such as a hidden ALIAS column.
+  - If both are ClickHouse tables, a column whose type sorts differently in the two tables is left
+    out of both orders, and the shared sorting key ends before it; the key columns after it are
+    ordered with the other columns. ClickHouse sorts each table by its own type, and two types can
+    read as the same values but sort them differently: `Enum8('b' = 1, 'a' = 2)` sorts by the
+    numbers, so `b` comes before `a`, but `String` sorts `a` first, and `UUID` sorts by its two
+    64-bit halves rather than as text. Ordered by such a column, rows that tie on every other column
+    come out in a different order in the two tables wherever the two types order their values
+    differently, and do so every time. `StableRead.SortType` says which types sort alike: on
+    ClickHouse, a type sorts like the type it wraps in `Nullable` or `LowCardinality`, every integer
+    type sorts like every other, and so do every floating-point type and every `Decimal` type,
+    whatever its precision and scale. `Date` sorts like `Date32`, and `DateTime` like `DateTime64`,
+    at any precision and in any time zone. Any other two types that differ are taken to sort
+    differently.
+  - If an order leaves out a column that the diff compares, because of its type, the table's stored
+    order comes last (`StableRead.StoredOrder`, `storedOrder`). On a table of the MergeTree family,
+    that's the virtual columns `_part_index` and `_part_offset`: the row's part, and its place in
+    the part. Rows that tie on the ordered columns, but differ in a column left out, then come back
+    in the order the table stores them, which is the order a read on one thread returns them in, so
+    a table and a copy that store those rows in the same order line up. Without the stored order,
+    ClickHouse's sort decides the order of such rows, and can decide differently for each table: its
+    sort of a `String` column doesn't keep tied rows in order, but its sort of a
+    `LowCardinality(String)` column does. A 100-row table of a `LowCardinality(String)` column and
+    an `Enum8` column, diffed against its `sq --insert` copy, whose columns are both
+    `Nullable(String)`, then showed differences in each of 3 runs. The order doesn't use
+    `_part`, the part's name: it sorts as text, so `all_10_10_0` comes before `all_2_2_0`, and the
+    order of tied rows would change when parts are merged. If no compared column is left out, the
+    stored order isn't added: rows that tie on every compared column look the same to the diff.
+    Sorting by the two columns costs memory. On a 20M-row table of four narrow columns, a full read
+    ordered from the sorting key took 3.3 to 3.6 s and 335 MiB of server memory without them, and
+    3.5 to 5.4 s and 490 MiB with them. Sorted in full, it took 4.5 s and 345 MiB without them, and
+    4.8 s and 680 MiB with them. The read also needs the `SELECT` privilege on the two columns. A
+    user whose grant lists the table's columns, such as `GRANT SELECT(k, v)`, needs `_part_index`
+    and `_part_offset` in the list too. Without them, the diff fails with ClickHouse's access
+    error, which names the missing grant.
+  - If that leaves no column that both tables can be ordered by, such as when every column's type
+    differs, both tables are read in their stored order alone. Their rows then line up only if both
+    tables store them in the same order, which a copy written in another order doesn't: a table in
+    3 parts and its `sq --insert` copy, read that way, showed differences in each of 3 runs. If
+    either table has no stored order, as a view or a `Log` table doesn't, both reads are ordered by
+    the columns whose types differ after all, so that each read still repeats, and two types that
+    differ but do sort alike still line up.
+  - A table with no column to order by, and no stored order, is read as it is: for example, a view
+    whose only column is a `Variant`. The diff doesn't fail for want of an order. sq can't read a
+    `Variant` value yet, though, so the diff of such a view fails at its first row with a scan
+    error, as any read of it does.
+  - A table with no sorting key, or none that it shares with the other table, is sorted in full.
+    Diffing two keyless 50M-row tables used 1.2 GiB of server memory, and took 1.4 to 6.9 s to
+    stop early.
+  - A descending `Nullable` key column is also sorted in full: the table stores its NULLs first,
+    but `ORDER BY col DESC` puts them last, and SLQ's `order_by` can't say `NULLS FIRST`.
+  - If the other table isn't a ClickHouse table, only the ClickHouse side is ordered (`sideOrder`),
+    by its whole sorting key and then its other columns. The rows line up only if the other table is
+    stored in the same order, such as a table loaded in order of its first column.
+
+  Ordering also makes the result independent of the part layout: `max_threads = 1` would make a
+  read repeatable, but two copies of a table with different part layouts, which background merges
+  change at any time, would still differ.
+
+  If ClickHouse rejects the `ORDER BY`, the diff fails, and the error says that sq read the table
+  in sorted order (`execDataQuery`). That happens when the sort exceeds a server limit, such as
+  `max_rows_to_sort` or `max_memory_usage`, or a column's type can't be ordered, such as a type
+  added in a later release that `Unsortable` doesn't know. Reading the table unordered instead
+  would pair unrelated rows, and the diff would report differences between identical tables.
+- Every other driver reads the table as is. SQLite, DuckDB, MySQL and SQL Server returned the
+  same order on every repeated read tested, and MySQL and SQL Server also during concurrent scans
+  of the same table.
+
+On every driver but ClickHouse, the order is stable, but it is still the order in which each
+table is stored, so two tables that hold the same rows in a different order still don't line up.
+For example, PostgreSQL writes an updated row's new version elsewhere in the table, and SQL Server
+writes a parallel `SELECT ... INTO` copy in a different order. The fallback note says so. Matching
+keyless tables on the whole row, instead of by position, would fix that (see
+[Prior art](#prior-art)).
+
+ClickHouse sorts the rows, so two ClickHouse tables whose columns sort alike, position by position,
+line up when they hold the same rows, whatever order they store them in. The exception is rows that
+tie in the sort but that the diff tells apart. Rows that differ only in a column left out of the
+sort come back in each table's stored order, so they line up only if both tables store them in the
+same order. Rows that differ only in values that ClickHouse sorts as equal but sq reads as
+different, such as `[-0]` and `[0]` in an `Array(Float64)` column, come back in whatever order the
+sort leaves them. The reverse is values that ClickHouse sorts apart but sq reads as the same: sq
+reads an array as its elements joined by commas
+([#545](https://github.com/neilotoole/sq/issues/545)), so `['a,b']` and `['a','b']` in an
+`Array(String)` column both read as `a,b`. The diff can't tell such rows apart. If two tables
+differ only in such values, and the values sort to the same places in both, the diff shows no
+difference. If a value sorts its row to another place in one table, past rows that read
+differently, the diff shows rows that look the same, in a different order. A ClickHouse table and a
+table from another driver line up only if
+the other table is stored in the same order. When both tables were read sorted by every column the
+diff compares, each sorted the same way in both (`sameOrder` from `stableOrders`), the note leaves
+out the same rows in a different order, and adds a changed value that moves a row: the row's new
+place in the sort puts the rows between its old and new places out of step. If either sort left out
+a column, the note is the same as on any other driver.
+
+A ClickHouse side whose table metadata can't be fetched, or reports that the table doesn't exist,
+or whose read for no rows fails (`sortedColumns`), has no order to read its table in. Its read runs
+unsorted, and is stopped at its first row (`readUnsorted`): if there is one, the side fails, as
+when the sort itself fails, and the error is reported as that side's query error, at once. If the
+read returns no rows, it's the side's result, as from any read. The read is the check for a row,
+run once, so that the two can't disagree, as they could for a view that returns rows at random, or
+under a source setting such as ClickHouse's `offset`. If the read fails before its first row, the
+error includes the error that left the side without an order, which names the table. A table that
+doesn't exist needs no order either, so its diff goes on. When the fetch of the pair fails, the
+metadata of each sorted side is fetched on its own, so that the error names the side that failed,
+and the other side is still sorted.
 
 ### Prior art
 
-Every database diff tool surveyed matches rows by key. Only generic text diffs compare by
-position.
+Database diff tools match rows by key. Without one, they refuse, ask the user for key columns, or
+treat the whole row as the key. Only generic text diffs, and sq's fallback, compare by position.
 
-| Tool                                                                                                                                               | Matches rows by                                          | Without a key           |
-| -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------- |
-| [SQLite `sqldiff`](https://sqlite.org/sqldiff.html)                                                                                                | rowid, or the declared primary key with `--primarykey`   | uses rowid              |
-| [SQL Server `tablediff`](https://learn.microsoft.com/en-us/sql/tools/tablediff-utility)                                                            | primary key, identity or ROWGUID column                  | refuses                 |
-| [Redgate SQL Data Compare](https://documentation.red-gate.com/sdc/troubleshooting/unexpected-behavior-technical-questions/what-s-a-comparison-key) | primary key, unique index or constraint, or a custom key | can't compare the table |
-| [Datafold `data-diff`](https://docs.datafold.com/data-diff/how-datafold-diffs-data)                                                                | a key given with `-k`, which needn't be declared         | requires a key          |
-| [Dolt](https://docs.dolthub.com/concepts/dolt/sql/primary-key)                                                                                     | primary key                                              | adds and deletes only   |
-| daff                                                                                                                                               | key columns given with `--id`                            | heuristic               |
+| Tool                                         | Matches rows by                                          | Without a key                                                                     |
+| -------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [SQLite `sqldiff`][sqldiff]                  | rowid, or the declared primary key with `--primarykey`   | uses rowid                                                                        |
+| [SQL Server `tablediff`][tablediff]          | primary key, identity or ROWGUID column                  | refuses                                                                           |
+| [Redgate SQL Data Compare][redgate]          | primary key, unique index or constraint, or a custom key | needs a custom key                                                                |
+| [dbForge Data Compare][dbforge]              | primary key, unique identifier, or a custom key          | excludes the rows; optionally uses the first column, or all mapped columns        |
+| [DBeaver Data Compare][dbeaver]              | unique key, or key columns chosen by the user            | the user chooses key columns                                                      |
+| [Oracle `DBMS_COMPARISON`][oracle]           | an index column that uniquely identifies rows            | not supported                                                                     |
+| [data-diff][data-diff], [reladiff][reladiff] | a key given with `-k`, which needn't be declared         | assumes a column named `id`                                                       |
+| [Google Data Validation Tool][dvt]           | `--primary-key`                                          | no row-level validation                                                           |
+| [datacompy][datacompy]                       | `join_columns`                                           | requires join columns                                                             |
+| [spark-extension `diff`][spark-ext]          | optional id columns                                      | matches whole rows: inserts and deletes only                                      |
+| [Dolt][dolt]                                 | primary key                                              | adds and deletes only                                                             |
+| [daff][daff]                                 | key columns given with `--id`                            | heuristic                                                                         |
+| [qsv `diff`][qsv]                            | key columns, default column 0                            | uses column 0                                                                     |
+| [SQL Workbench/J `WbDataDiff`][wbdiff]       | primary key                                              | needs a key                                                                       |
+| [DataGrip Compare Data][datagrip]            | not documented                                           | not documented; a "Tolerance" setting treats rows differing in N columns as equal |
 
-Dolt's handling of keyless tables is described in
-[this post](https://www.dolthub.com/blog/2020-12-21-keyless-tables): with no row identity, every
-change is an add or a delete. That is a better fallback than positional matching, and a candidate
-for future work.
+Notes:
+
+- **Duplicate key values.** Tools that accept a user-chosen key warn that it must be unique.
+  DBeaver says results can be incorrect, dbForge marks such rows as conflicts, and datacompy pairs
+  duplicates within a key arbitrarily.
+- **Whole-row matching** is the established fallback for tables with no key: Dolt, spark-extension
+  without id columns, and dbForge's all-mapped-columns option. Dolt's handling of keyless tables is
+  described in [this post](https://www.dolthub.com/blog/2020-12-21-keyless-tables): with no row
+  identity, every change is an add or a delete. That is a better fallback than positional matching,
+  and a candidate for future work ([#1390](https://github.com/neilotoole/sq/issues/1390)).
+- **data-diff** was archived by Datafold on May 17, 2024. [reladiff][reladiff] is a fork by its
+  main author that keeps the same CLI. [namidiff][namidiff], a fork of reladiff, added string keys
+  on MySQL and PostgreSQL by forcing a code-point collation on the key in the `ORDER BY`
+  (`COLLATE "C"` on PostgreSQL, a binary collation on MySQL), so the database order matches an
+  in-process comparison
+  ([NamiLinkLabs/namidiff#8](https://github.com/NamiLinkLabs/namidiff/pull/8)).
+- **DataGrip** compares 500 rows by default. It's an interactive viewer, not a tool for comparing
+  whole tables.
+
+### In-database checksums
+
+Several tools avoid reading both tables in full. Each database hashes ranges of rows, only the
+hashes cross the network, and the tool drills into the ranges whose hashes differ:
+
+- data-diff's `hashdiff` splits the key range into segments and bisects the segments that differ.
+- [pg_comparator][pg_comparator] (PostgreSQL, MySQL, SQLite) checksums each row, then combines
+  the checksums with XOR into a tree of summaries and explores only the branches that differ.
+- Oracle `DBMS_COMPARISON` splits the index column's range into buckets, hashes each bucket with
+  `ORA_HASH` on both sides, and splits and rescans the buckets that differ.
+- [Percona `pt-table-checksum`][pt-checksum] checksums chunks of rows, chunked by primary key or
+  unique index, to check MySQL replicas.
+- Google's Data Validation Tool can compare a hash of the selected columns (`--hash`).
+
+All of them need a key or index to define the ranges, and the hash only matches if both sides
+render each value identically, which across engines means per-engine normalization of types such
+as timestamps and floats. sq reads both tables in full instead.
+
+[data-diff]: https://github.com/datafold/data-diff
+[datacompy]: https://capitalone.github.io/datacompy/pandas_usage.html
+[datagrip]: https://www.jetbrains.com/help/datagrip/compare-data.html
+[daff]: https://pypi.org/project/daff
+[dbeaver]: https://dbeaver.com/docs/dbeaver/Data-compare/
+[dbforge]: https://docs.devart.com/data-compare-for-postgresql/comparing-data/what-is-a-comparison-key.html
+[dolt]: https://docs.dolthub.com/concepts/dolt/sql/primary-key
+[dvt]: https://pypi.org/project/google-pso-data-validator/
+[namidiff]: https://github.com/NamiLinkLabs/namidiff
+[oracle]: https://docs.oracle.com/en/database/oracle/oracle-database/19/arpls/DBMS_COMPARISON.html
+[pg_comparator]: https://www.cri.minesparis.psl.eu/people/coelho/sw/pg_comparator/
+[pt-checksum]: https://docs.percona.com/percona-toolkit/pt-table-checksum.html
+[qsv]: https://github.com/jqnatividad/qsv
+[redgate]: https://documentation.red-gate.com/sdc/troubleshooting/unexpected-behavior-technical-questions/what-s-a-comparison-key
+[reladiff]: https://github.com/erezsh/reladiff
+[spark-ext]: https://github.com/G-Research/spark-extension/blob/v2.12.0/DIFF.md
+[sqldiff]: https://sqlite.org/sqldiff.html
+[tablediff]: https://learn.microsoft.com/en-us/sql/tools/tablediff-utility
+[wbdiff]: https://www.sql-workbench.eu/manual/compare-commands.html
 
 ## Invariants
 
@@ -203,6 +479,9 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 - Key column names must match exactly, so Oracle (which reports upper-case names) falls back
   when compared with another database.
 - ClickHouse doesn't report a primary key, so its tables always fall back.
+- Positional matching pairs rows in each table's stored order, so two tables that hold the same rows
+  in a different order show as different, except two ClickHouse tables whose columns sort alike,
+  which are sorted first (see [Stable reads](#stable-reads)).
 - The left start line in `@@` headers drifts after the first hunk once the two sides have
   different row counts. The diff body is correct, but `patch` applies such a diff without
   complaint and puts the later hunks' rows in the wrong place.
@@ -214,10 +493,20 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 
 - `keymerge_internal_test.go`: eligibility, the streaming merge, key comparison and query
   building.
+- `stableread_internal_test.go`: the order of a stable read, using synthetic table metadata:
+  the compared columns, the sorting key prefix, the order of one side and of a pair, and the
+  ordered query.
 - `tabledata_internal_test.go`: hunk grouping, the stop trailer, the fallback note and collation
   edge cases, using synthetic record streams.
-- `tabledata_test.go` and `listing_test.go`: runs of a single table's diff against SQLite
-  files, for query errors, stops, failed table listings and a failed or blocked hunk writer.
-- `diff_test.go`: end-to-end runs of `sq diff` against SQLite files, plus
-  `TestDiff_Data_PKAlignAllDrivers` and `TestDiff_Data_StopCancelsQueryAllDrivers`, which run
-  against every SQL driver's test database.
+- `tabledata_test.go` and `listing_test.go`: runs of a single table's diff against local files,
+  mostly SQLite, for query errors, stops, failed table listings, a failed or blocked hunk writer,
+  and the read for no rows.
+- `internal_test.go` and `render_internal_test.go`: metadata rendered as YAML, hunk offsets, and
+  the matching of table names between two listings.
+- `benchmark_test.go`: a benchmark of a single table's diff.
+- `diff_test.go`: end-to-end runs of `sq diff` against local files, mostly SQLite, plus the tests
+  that need a database server. `TestDiff_Data_PKAlignAllDrivers`,
+  `TestDiff_Data_StopCancelsQueryAllDrivers` and `TestDiff_Table_MissingOneSide_AllDrivers` run
+  against every SQL driver's test database. The `TestDiff_Data_StableRead_ClickHouse*` tests run
+  against the ClickHouse test database, and the `TestDiff_Data_StableRead_Postgres*` tests and
+  `TestDiff_Table_CaseMismatchExactEngine` against the Postgres one.

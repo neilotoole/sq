@@ -105,17 +105,41 @@ $ sq diff @sakila/prod.actor @sakila/staging.actor --data -U1
 
 Otherwise, rows are compared by position: the first row of each table, then the second, and so
 on. That works when the tables differ only in place, but a single inserted or deleted row puts
-every following row out of step, and they are all reported as different. When this happens, the
+every following row out of step, and they are all reported as different. Likewise, two tables
+that hold the same rows in a different order, such as a copy of a table that was loaded in a
+different order, are reported as different. The exception is two ClickHouse tables with the same
+columns in the same order: `sq` sorts each one by its columns before comparing, so the same rows
+line up whatever order they're stored in. A column of a type ClickHouse can't sort by is left out
+of the sort. So is a column whose type differs between the two tables, such as `Enum8` in one and
+`String` in the other, because the two types can sort the same values in a different order. A
+column whose types differ only by `Nullable` or `LowCardinality` is still sorted, and so is one that
+holds integers in both tables, or floating-point numbers, decimals, dates, or dates with times in
+both. Rows that differ only in a column left out of the sort stay in the order a MergeTree table
+stores them, so they line up only if both tables store them in the same order. Rows that differ
+only in values that ClickHouse sorts as equal, such as `[-0]` and `[0]` in an `Array(Float64)`
+column, can come out in any order. When tables compared by position differ, and both have rows, the
 output ends with a note:
 
 ```text
-… (no usable primary key; rows aligned by position — inserts/deletes may cascade)
+… (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-A table that exists in only one of the sources is treated as empty, so its rows are all shown as
-removed or added. If the table exists in neither source, `sq diff` reports an error and exits 2.
-It does the same if a source lists the table but can't read it, such as a SQLite view whose
-underlying table was dropped, with or without `--data`.
+Between two ClickHouse tables that were sorted alike by every column, the note leaves out the same
+rows in a different order. It adds a changed value that moves a row, because the changed row sorts
+to a new place, which puts the rows between its old and new places out of step:
+
+```text
+… (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)
+```
+
+If the sort of a ClickHouse table that has rows fails, such as when it exceeds a server limit, or
+`sq` can't fetch the table's metadata, which gives the order, `sq diff` reports an error and exits
+2, rather than compare unsorted rows.
+
+A table that exists in only one of the sources is treated as empty. When one of the tables has no
+rows, the other's rows are shown as removed or added, with no note. If the table exists in neither
+source, `sq diff` reports an error and exits 2. It does the same if a source lists the table but
+can't read it, such as a SQLite view whose underlying table was dropped, with or without `--data`.
 
 A table you have no privileges on can look the same as a table that doesn't exist. On SQL Server
 and ClickHouse, `sq diff` reports the permission error. Postgres leaves such a table out of the

@@ -78,9 +78,12 @@ func (w *RecordWriter) Close(ctx context.Context) error {
 }
 
 func (w *RecordWriter) writeRecord(rec record.Record) error {
-	var s string
 	for i, field := range rec {
 		w.buf.WriteString("| ")
+
+		// Declared per field, so that a nil field renders as empty, and not as
+		// the previous field's value.
+		var s string
 
 		switch val := field.(type) {
 		default:

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -23,4 +24,16 @@ func UsesKeyMerge(ctx context.Context, ru *run.Run, td1, td2 source.Table) (bool
 	}
 	_, ok := pkMergeKey(r1.Meta, r2.Meta)
 	return ok, nil
+}
+
+// ResultColumns is exported for testing.
+func ResultColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) ([]string, error) {
+	return resultColumns(ctx, qc, td)
+}
+
+// SortedColumns is exported for testing.
+func SortedColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) (names []string,
+	unsortedErr error,
+) {
+	return sortedColumns(ctx, qc, td)
 }

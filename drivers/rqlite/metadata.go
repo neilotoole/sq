@@ -556,6 +556,9 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		); err != nil {
 			return nil, errw(err)
 		}
+		// cid counts from 0, but Position counts from 1, as on the other
+		// drivers (gh1570).
+		col.Position++
 		if hidden == 1 {
 			// Virtual-table hidden column: excluded to match the
 			// user-visible column set pragma_table_info reports.
@@ -722,6 +725,7 @@ ORDER BY m.name, p.cid
 		); err != nil {
 			return nil, errw(err)
 		}
+		col.Position++ // cid counts from 0; see getTableMetadata.
 
 		if strings.HasPrefix(curTblName, "sqlite_") {
 			// Skip system tables such as sqlite_sequence.

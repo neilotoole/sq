@@ -103,6 +103,11 @@ var mysqlTypeCases = []typetest.Case{
 
 	// BOOLEAN is stored as TINYINT(1). It's reported as kind int, and its
 	// values come back as 1 and 0.
+	//
+	// Release gate for #1365's phase A (the spec's D17): a signed TINYINT(1)
+	// must be kind bool by default (driver.mysql.tinyint1-as is bool) in both
+	// inspect and query results before phase A ships. The MySQL driver's
+	// phase A change updates this case.
 	typetest.NewCase("tinyint_1", "TINYINT(1)", fixt.IntZ, int64(1), "tinyint", "tinyint(1)", kind.Int).
 		WithIssue("#1365").
 		WithWantDefault("1"),

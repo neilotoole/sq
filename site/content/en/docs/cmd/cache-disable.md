@@ -1,13 +1,13 @@
 ---
 title: "sq cache disable"
-description: "Disable the cache"
+description: "Disable the ingest cache"
 group: cache
 draft: false
 images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/cache-disable
 ---
 

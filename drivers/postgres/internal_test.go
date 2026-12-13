@@ -16,6 +16,7 @@ import (
 var (
 	GetTableColumnNames   = getTableColumnNames
 	IsErrRelationNotExist = isErrRelationNotExist
+	StableReadSetting     = stableReadSetting
 )
 
 func TestPlaceholders(t *testing.T) {

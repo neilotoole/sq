@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/mdcache"
 )
 
@@ -87,6 +88,13 @@ type Run struct {
 
 	// DriverRegistry is a registry of driver implementations.
 	DriverRegistry *driver.Registry
+
+	// ExtraDriverProviders holds driver providers, by driver type, that
+	// cli.FinishRunInit registers with DriverRegistry after the built-in
+	// providers. sq itself never sets it: tests use it to add a fake driver.
+	// A provider added to DriverRegistry directly would be dropped, because
+	// the command's pre-run rebuilds the registry.
+	ExtraDriverProviders map[drivertype.Type]driver.Provider
 
 	// SecretRegistry resolves ${scheme:path} placeholders in source Locations
 	// at connect time. Initialized once per run by preRun.

@@ -5,6 +5,7 @@ package record
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -51,7 +52,8 @@ func Valid(rec Record) (i int, err error) {
 }
 
 // Equal returns true if each element of a and b are equal values. Note that
-// [time.Time] values compare both time and location components.
+// [time.Time] values compare both time and location components, and that two
+// NaN float64 values are equal, so that identical records are equal.
 func Equal(a, b Record) bool {
 	switch {
 	case a == nil && b == nil:
@@ -77,7 +79,15 @@ func Equal(a, b Record) bool {
 			if !bytes.Equal(va, vb) {
 				return false
 			}
-		case int64, float64, bool, string:
+		case float64:
+			var vb float64
+			if vb, ok = b[i].(float64); !ok {
+				return false
+			}
+			if va != vb && !(math.IsNaN(va) && math.IsNaN(vb)) {
+				return false
+			}
+		case int64, bool, string:
 			switch vb := b[i].(type) {
 			case int64, float64, bool, string:
 				if vb != va {
@@ -91,14 +101,17 @@ func Equal(a, b Record) bool {
 			if vb, ok = b[i].(decimal.Decimal); !ok {
 				return false
 			}
-			return va.Equal(vb)
+			if !va.Equal(vb) {
+				return false
+			}
 		case time.Time:
 			var vb time.Time
 			if vb, ok = b[i].(time.Time); !ok {
 				return false
 			}
-
-			return equalTimes(va, vb)
+			if !equalTimes(va, vb) {
+				return false
+			}
 		default:
 			return false
 		}

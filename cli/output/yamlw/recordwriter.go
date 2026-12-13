@@ -165,11 +165,6 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 			}
 
 			if tm, ok := val.(time.Time); ok {
-				if tm.IsZero() {
-					buf.WriteString(w.null)
-					continue
-				}
-
 				var s string
 				s, err = w.renderTime(w.recMeta[j], tm)
 				if err != nil {
@@ -249,10 +244,6 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 
 	if tm, ok = val.(time.Time); !ok {
 		return "", errz.Errorf("unexpected value type: expected %T, but got %T", tm, val)
-	}
-
-	if tm.IsZero() {
-		return w.null, nil
 	}
 
 	switch fieldMeta.Kind() { //nolint:exhaustive

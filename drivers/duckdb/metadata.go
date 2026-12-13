@@ -360,7 +360,6 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(log, rows)
 
 	var tables []*metadata.Table
 	// countNames holds the fully qualified name of each table, in the
@@ -370,6 +369,7 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		var tblCatalog, tblSchema, tblName, tblType string
 		var comment sql.NullString
 		if err = rows.Scan(&tblCatalog, &tblSchema, &tblName, &tblType, &comment); err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
 
@@ -389,7 +389,9 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		tables = append(tables, tbl)
 		countNames = append(countNames, qualifiedName(tblCatalog, tblSchema, tblName))
 	}
-	if err = rows.Err(); err != nil {
+	err = rows.Err()
+	sqlz.CloseRows(log, rows)
+	if err != nil {
 		return nil, errw(err)
 	}
 
@@ -548,13 +550,8 @@ LIMIT 1`
 func getColumnMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName string) ([]*metadata.Column, error) {
 	log := lg.FromContext(ctx)
 
-	rows, err := db.QueryContext(ctx, stmtColumns, schemaName, tblName)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(log, rows)
-
-	// Collect primary key column names for this table so we can mark them below.
+	// Collect primary key column names before opening the columns rows so we
+	// do not require a second connection when conn.max-open is 1.
 	pkCols, err := getPKColumnNames(ctx, db, schemaName, tblName)
 	if err != nil {
 		return nil, err
@@ -563,6 +560,12 @@ func getColumnMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName stri
 	for _, pk := range pkCols {
 		pkSet[pk] = true
 	}
+
+	rows, err := db.QueryContext(ctx, stmtColumns, schemaName, tblName)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(log, rows)
 
 	var cols []*metadata.Column
 	for rows.Next() {

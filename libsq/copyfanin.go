@@ -147,12 +147,12 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 // shared by the fan-in writer and execCopyTable so the two copy paths create
 // join dest tables identically.
 func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
-	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) error {
+	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
 		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
 		if err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef); err != nil {
-			return errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
+			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
-		return nil
+		return true, nil
 	}
 }
 

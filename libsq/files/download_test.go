@@ -237,6 +237,7 @@ func newFilesAtDir(t *testing.T, tmpDir, cacheDir string) (context.Context, *fil
 	optReg.Add(files.OptCacheLockTimeout)
 	fs, err := files.New(ctx, optReg, testh.TempLockFunc(t), tmpDir, cacheDir)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 	return ctx, fs
 }
 
@@ -392,9 +393,9 @@ func TestFiles_Filesize_StdinNotCached(t *testing.T) {
 }
 
 // TestFiles_Filesize_HTTP_NotDownloaded covers the Filesize HTTP path that falls
-// through to the downloader when the file is neither in downloadedFiles nor an
-// active stream. With no prior download the downloader has no cache, so Filesize
-// returns an error rather than a size (no network is touched).
+// through to the download on disk when the file is neither in downloadedFiles
+// nor an active stream. With no prior download there's no file on disk, so
+// Filesize returns an error rather than a size (no network is touched).
 func TestFiles_Filesize_HTTP_NotDownloaded(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
@@ -447,13 +448,16 @@ func TestFiles_AddStdin_Twice(t *testing.T) {
 
 // TestFiles_Ping_HTTP_TransportError covers the Ping HTTP branch where the HTTP
 // client's Do fails (here, connection refused on a loopback port nothing
-// listens on).
+// listens on). The error must not show the URL's query (gh1561).
 func TestFiles_Ping_HTTP_TransportError(t *testing.T) {
 	ctx, fs := newTestFiles(t)
 	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/x.csv"}
-	require.Error(t, fs.Ping(ctx, src))
+	const secret = "S3CRET"
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://127.0.0.1:1/x.csv?sig=" + secret}
+	err := fs.Ping(ctx, src)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), secret)
 }
 
 // TestFiles_Ping_HTTP_BadRequestURL covers the Ping HTTP branch where
@@ -465,6 +469,9 @@ func TestFiles_Ping_HTTP_BadRequestURL(t *testing.T) {
 
 	// Classified as an HTTP location, but http.NewRequestWithContext can't
 	// parse it.
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://\x7f/x.csv"}
-	require.Error(t, fs.Ping(ctx, src))
+	const secret = "S3CRET"
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://\x7f/x.csv?sig=" + secret}
+	err := fs.Ping(ctx, src)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), secret)
 }

@@ -4,7 +4,7 @@ description: Detect driver type, headers, and column kinds
 lead: ""
 draft: false
 images: []
-weight: 1039
+weight: 1045
 toc: true
 url: /docs/detect
 ---
@@ -165,14 +165,14 @@ table_type_db: table
 row_count: 200
 columns:
   - name: actor_id
-    position: 0
+    position: 1
     primary_key: false
     base_type: INTEGER
     column_type: INTEGER
     kind: int
     nullable: true
   - name: first_name
-    position: 1
+    position: 2
     primary_key: false
     base_type: TEXT
     column_type: TEXT

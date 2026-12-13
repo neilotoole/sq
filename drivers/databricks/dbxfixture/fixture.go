@@ -229,7 +229,7 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) error {
 				return errz.Errorf("catalog {%s} is an abandoned build: building since %s (%s ago)",
 					name, at.Format(time.RFC3339), f.now().Sub(at).Round(time.Second))
 			}
-			if strings.HasPrefix(name, runCatalogPref) {
+			if IsRunCatalog(name) {
 				// A run catalog is built only on this host, and this process
 				// holds the host's lock: nobody is building it, so the build
 				// failed or was interrupted.
@@ -502,7 +502,7 @@ func (f *Fixture) Sweep(ctx context.Context, olderThan time.Duration, exclude ..
 	var errs []error
 	for _, info := range infos {
 		m := parseMarker(info.Comment)
-		if !strings.HasPrefix(info.Name, runCatalogPref) || slices.Contains(exclude, info.Name) ||
+		if !IsRunCatalog(info.Name) || slices.Contains(exclude, info.Name) ||
 			ValidateCatalogName(info.Name) != nil || m.state == markerNone ||
 			info.CreatedAt.IsZero() || f.now().Sub(info.CreatedAt) < olderThan ||
 			(m.state == markerBuilding && !f.buildAbandoned(info.CreatedAt, m.since)) {

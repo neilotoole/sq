@@ -55,6 +55,7 @@
     </div>
   </nav>
   <main class="docs-content col-lg-11 col-xl{{ if eq .Site.Params.options.fullWidth false }}-9{{ end }}">
+      {{ partial "main/docs-breadcrumb.html" . -}}
       <h1>{{ .Title }}</h1>
       {{ .Content }}
       {{ range $sections }}

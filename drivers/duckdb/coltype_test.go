@@ -191,11 +191,9 @@ var duckTypeCases = []typetest.Case{
 		WithWantDefault("list_value(1, 7)"),
 	typetest.NewCase("float_array_3", "FLOAT[3]", typetest.SQL("[0, 0, 0]::FLOAT[3]"),
 		typetest.SQL("[1, 2, 3]::FLOAT[3]"), "FLOAT[3]", "FLOAT[3]", kind.Unknown).
-		WithWant(typetest.Want{
-			QueryKind: typetest.Is(kind.Text),
-			Zero:      typetest.Is[any]("[0 0 0]"),
-			Val:       typetest.Is[any]("[1 2 3]"),
-		}).
+		WithKnownKindMismatch(kind.Text, "#1305").
+		WithWantZero("[0 0 0]").
+		WithWantVal("[1 2 3]").
 		WithIssue("#1305").
 		WithWantDefault("CAST(list_value(1, 2, 3) AS FLOAT[3])"),
 	typetest.NewCase("struct", "STRUCT(a INTEGER, b VARCHAR)", typetest.SQL("{'a': 0, 'b': ''}"),

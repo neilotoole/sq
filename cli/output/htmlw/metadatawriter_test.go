@@ -379,3 +379,31 @@ func TestMetadataWriter_InspectEnrichment(t *testing.T) {
 	require.NotContains(t, plainGot, "View definition")
 	require.NotContains(t, plainGot, "<pre><code>")
 }
+
+// TestHTMLERD_UnknownRowCount checks that a row count of -1, which means
+// unknown, omits the row-count phrase from the table summary, while a known
+// zero is still shown.
+func TestHTMLERD_UnknownRowCount(t *testing.T) {
+	var size int64 = 2048
+	tbl := &metadata.Table{
+		Name: "t", TableType: "table", RowCount: -1,
+		Columns: []*metadata.Column{{Name: "a", ColumnType: "int"}},
+	}
+
+	buf := &bytes.Buffer{}
+	w := htmlw.NewMetadataWriter(buf, output.NewPrinting(), false)
+	require.NoError(t, w.TableMetadata(tbl))
+	got := buf.String()
+	require.Contains(t, got, `<p class="summary">table</p>`)
+	require.NotContains(t, got, "rows</p>")
+
+	buf.Reset()
+	tbl.Size = &size
+	require.NoError(t, w.TableMetadata(tbl))
+	require.Contains(t, buf.String(), `<p class="summary">table · 2.0KB</p>`)
+
+	buf.Reset()
+	tbl.Size, tbl.RowCount = nil, 0
+	require.NoError(t, w.TableMetadata(tbl))
+	require.Contains(t, buf.String(), `<p class="summary">table · 0 rows</p>`)
+}

@@ -82,7 +82,7 @@ func (w *mdWriter) doTableMeta(md *metadata.Table) error {
 	row := []string{
 		md.Name,
 		md.TableType,
-		strconv.FormatInt(md.RowCount, 10),
+		formatRowCount(md.RowCount),
 		strings.Join(colNames, ", "),
 	}
 	rows = append(rows, row)
@@ -227,7 +227,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 			rows = append(rows, []string{
 				tbl.Name,
 				tbl.TableType,
-				strconv.FormatInt(tbl.RowCount, 10),
+				formatRowCount(tbl.RowCount),
 				"0",
 				"", "", "", "", "", "", "",
 			})
@@ -237,7 +237,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 		row = []string{
 			tbl.Name,
 			tbl.TableType,
-			strconv.FormatInt(tbl.RowCount, 10),
+			formatRowCount(tbl.RowCount),
 			strconv.Itoa(len(tbl.Columns)),
 			tbl.Columns[0].Name,
 			tbl.Columns[0].BaseType,
@@ -459,7 +459,7 @@ func (w *mdWriter) printTables(tables []*metadata.Table) error {
 		row = []string{
 			tbl.Name,
 			tbl.TableType,
-			strconv.FormatInt(tbl.RowCount, 10),
+			formatRowCount(tbl.RowCount),
 			w.tbl.pr.String.Sprint(strings.Join(colNames, ", ")),
 		}
 
@@ -693,4 +693,13 @@ func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) er
 		rows = append(rows, row)
 	}
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
+}
+
+// formatRowCount returns the ROWS cell for rowCount: empty for an unknown
+// count (-1), as documented on [metadata.Table.RowCount].
+func formatRowCount(rowCount int64) string {
+	if rowCount < 0 {
+		return ""
+	}
+	return strconv.FormatInt(rowCount, 10)
 }

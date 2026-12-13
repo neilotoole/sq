@@ -4,7 +4,7 @@ description: "Postgres driver"
 draft: false
 images: []
 weight: 4020
-toc: false
+toc: true
 url: /docs/drivers/postgres
 ---
 
